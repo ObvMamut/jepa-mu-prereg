@@ -1,0 +1,347 @@
+# Experiment Design — The μ Pre-Flight Gauge
+
+**Role:** hypothesis & experiment designer · **Date:** 2026-11-09
+**Binding inputs:** `research-question.md` (hypotheses H1–H5 and all pre-registered
+thresholds), `decision-memo.md` §4.2 (the eight folded-in changes) and §4.3 (gates),
+`research/constraints.md` (measured throughput: **1,390 img/s** ViT-Tiny-class 5.4M @ 32×32
+supervised AMP bf16; JEPA ≈ 2–2.5× cost; peak VRAM 1.12 GiB @ b256 / 2.18 GiB @ b512;
+usable 3.3 GiB; plan at 8–9 TFLOPS bf16 sustained).
+**Budget law:** planned total **≤ 240 GPU-h** (this plan: **≈ 177 h**, honoring the
+decision memo's ≤ ~180 h re-budget); longest single run ≪ 96 h; every headline number ≥ 3
+seeds; scratch arms 5 seeds.
+
+Pedagogical convention: every design choice carries a **Why** — the user is learning, and
+the pre-registration document will reuse these justifications verbatim.
+
+---
+
+## 0. Design philosophy in four sentences
+
+1. **Predictions are filed before compute is burned** — the μ pipeline is frozen,
+   code-hashed and timestamped before the first GPU run, because a post-hoc-tunable
+   predictor (tokenizer, mask, aggregation each a free knob) can always be bent to "predict"
+   any grid (review 1 §4.4), and because the timestamp is our scoop insurance in a
+   ~10-papers/week field.
+2. **The comparison is matched or it is meaningless** — plateau stopping (a fixed horizon
+   *masked* the tabular negative until 2609.25541 removed it), total-compute matching
+   (otherwise "benefit" is partly "extra compute"), and equal tuning budget per arm
+   (2003.08505: unequal tuning manufactures orderings).
+3. **Mediators are logged for every run** — cheap SVDs on cached embeddings cost ~nothing
+   and convert any null from a shrug into a which-link-broke statement (decision-memo
+   change 3, non-negotiable).
+4. **The cheapest decisive experiment runs first** — zero-GPU μ computation, then a ~10 h
+   pilot that re-derives every cost on *this* GPU (A100-hours are never 3050-hours; honest
+   conversion 3–8×, review 1 §2), then the time-series grid (~14 h) as the first
+   pre-registered benefit test.
+
+---
+
+## 1. Datasets (all free, auto-downloadable, pinned; total ≈ 7 GB ≪ 30 GB cap)
+
+The grid has **8 dataset slots: 3 time series + 2 audio + 3 tabular** (≥ 2 per domain, as
+required by the decision memo's pilot-budget trigger), plus one anchor dataset outside the
+grid. Primary slots below are the pre-registration defaults; **slot membership is finalized
+at week-one gate 3 from pilot measurements** (the only thing the pilot may change is which
+named candidate fills a slot — never the count, domains, or thresholds).
+
+| Slot | Dataset (pinned version) | Size / split | Why this one |
+|---|---|---|---|
+| TS-1 | **FordA** — UCR Archive 2018 (`UCRArchive_2018.zip`, timeseriesclassification.com, free) | 3,601 train / 1,320 test, len 500, 2 classes | Test n ≥ 1000 (power fix, change 4); the classic "sensor" UCR benchmark |
+| TS-2 | **ElectricDevices** — UCR 2018 | 8,926 train / 7,711 test, len 96, 7 classes | Largest-test-n cheap UCR slot; short series → near-free epochs |
+| TS-3 | **PenDigits** — UEA 2018 multivariate (`Multivariate2018` archive, same host) | 7,494 train / 3,498 test, 2 ch × len 8, 10 classes | Honors the "UCR/UEA" scope with one multivariate slot; big test set |
+| AU-1 | **SpeechCommands v2** (`speech_commands_v0.02`, CC-BY-4.0, torchaudio auto-download, ~2.4 GB) | 84,843 train / 11,005 test (official lists), **35-class** variant pinned | The binding question names it; v2 + 35-class pinned in writing (review 1 §4.7 pin 4) |
+| AU-2 | **AudioMNIST** (github soundata mirror, pinned release/commit, ~1 GB) | 30,000 clips, 10 classes; pinned speaker-disjoint 80/20 split (seed 0) | Cheap second audio slot so audio has ≥ 2 datasets; spoken digits = different label structure than SC keywords |
+| TAB-1..3 | **3 cheap-end tabular sets from T-JEPA's benchmark list (arXiv:2410.05016), restricted to the ≤ 0.5 A100-h class** (candidates: Adult, Helena, Jannis, California-Housing-class sets via OpenML, pinned by OpenML dataset ID + 80/20 split seed 0) | each ≤ ~100k rows | The ≤ 0.5 A100-h restriction is **load-bearing** (review 1 §2: mid-range T-JEPA sets at 5× conversion = 10 h/cell = instant death); exact 3 IDs fixed at gate 3 from pilot timing |
+| Anchor | **CIFAR-100** (torchvision, 170 MB) — *outside the grid* | 50k/10k | Ties our μ implementation to the theory's validated home regime (2610.02344 ran ViT-S/4 on CIFAR); if link 1 fails *here*, our code is wrong, not the theory |
+
+**Why these and not more:** every published train/test count above is re-verified at
+download time and recorded in the pre-registration (dataset conventions are one of the four
+documented fragility channels — review 1 §4.7). UCR/UEA defaults splits are used as-is; no
+split re-rolling. Alternates (pre-listed, used only if a pilot measurement or download
+fails): StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian (UCR);
+SpokenArabicDigits (UEA); SC-v2 12-class view (audio, weaker — flagged as same-source);
+next-cheapest T-JEPA sets (tabular).
+
+**Storage/IO:** everything but SC and AudioMNIST lives in RAM (31 GB); spectrograms are
+precomputed once to disk (float16) so epochs are GPU-bound, not IO-bound.
+
+---
+
+## 2. Tokenizers and masks (inputs to the frozen μ pipeline — gate 1 artifacts)
+
+μ's data-side term is computed from the token correlation spectrum **under the chosen
+tokenizer and mask distribution**, so these are part of the predictor being tested and must
+be frozen first (change 2). One pinned recipe per domain, deliberately boring — mask-design
+science is explicitly out of scope (that is gap 6/9's paper, not this one):
+
+| Domain | Tokenizer | Mask distribution (pinned) |
+|---|---|---|
+| Time series | Non-overlapping patches: len-500 → patch 16 (31 tok); len-96 → patch 8 (12 tok); PenDigits: per-channel patches + channel embedding | Contiguous-span masking, ratio 0.5, mean span 4 tokens |
+| Audio | 32×32 log-mel spectrogram (32 mel bins × 32 frames per 1 s clip), patch 4 → 64 tokens — the **pilot-fixed ≤ 32×32-equivalent tokenization** the question mandates (review 1 §2: 64×64 would cost 17–21 h/cell and kill the plan) | Time×freq block masks, ratio 0.5, 4×4-token blocks |
+| Tabular | One token per feature (FT-Transformer-style numerical/categorical embedding) | Random feature-subset masking, ratio 0.5 (T-JEPA semantics, 2410.05016) |
+| Anchor (CIFAR-100) | 32×32 RGB, patch 4 → 64 tokens | I-JEPA-style multi-block (2301.08243 defaults at our scale) |
+
+**μ computation:** transcribed from the Drive-vs-Decay released code (`jose-melo/
+drive-vs-decay`, slice 04), adapted only for our tokenizers; per-cell data-side spectra ×
+predictor-side term; **primary aggregation = unstable-mode count**; pre-listed secondaries
+(max μ, fraction μ > 1) reported but never promoted. The whole pipeline is code-hashed and
+timestamped at gate 1 — before any GPU run.
+
+---
+
+## 3. Model configs (fit to the measured VRAM numbers)
+
+Three **backbone families** = three complete pinned recipes (encoder + embedding dim +
+predictor proportions). Why recipes and not bare encoders: μ's predictor-side term sees the
+predictor parametrization; practitioners adopt whole recipes; and 2609.31680's
+backbone-dependence was reported at recipe resolution. All predictors stay in the theory's
+parametrization class (narrow transformer predictors, I-JEPA-style) so the predictor-side μ
+term is well-defined.
+
+| Family | Encoder | Params | Predictor (narrow ViT-style) | Params | Why in the grid |
+|---|---|---|---|---|---|
+| B1 Transformer | ViT-Tiny-class: dim 192, depth 12, heads 3 | ~5.4 M | depth 6, dim 96 | ~1.3 M | **The measured reference config** (constraints.md: 1,390 img/s, 1.12 GiB @ b256) — every wall-clock estimate anchors here |
+| B2 Conv/TCN | 4-stage conv (2D for spectrograms/images, 1D TCN for TS, 1D conv-over-feature-tokens for tabular), width 128 | ~4 M | depth 3, dim 128 | ~0.9 M | The family 2609.31680-style studies report *opposite-sign* benefit for; convolutional inductive bias |
+| B3 Mixer/MLP | all-MLP token mixer, dim 256, depth 8 | ~5 M | depth 2, dim 256 | ~1.1 M | Attention-free extreme; widest predictor-side μ spread across families |
+
+**Training objective (fixed across the grid):** EMA-teacher masked-latent JEPA
+(I-JEPA-class), EB-JEPA reference stack (2602.03604). Why EMA and not SIGReg: μ is derived
+in the EMA/predictor regime — testing the theory outside its objective class would confound
+the external-validity question. One objective, held fixed, is also 2609.31680's design.
+AdamW, AMP bf16, batch 256, cosine LR; checkpoint/resume every 10 min (constraints.md:
+assume crashes).
+
+**VRAM accounting (against 3.3 GiB usable):** measured 1.12 GiB (b256, supervised ViT-Tiny).
+JEPA adds the EMA copy (+~11–22 MB weights, *no* grads/optimizer) and the predictor
+(+~1 M params trained) → projected peak **≤ ~2.3 GiB at b256** for the largest (B1, 64-token)
+cells; the review's independent check agrees ("VRAM: no issue… 2.18 GiB measured peak;
+all transplant backbones smaller"). TS/tabular cells use ≤ 32 tokens → far below. Fallback
+at any OOM: b128 (halves activations; throughput cost ~10–20%). No gradient checkpointing
+needed at these sizes.
+
+---
+
+## 4. Arms, endpoints, mediator logging
+
+**Arm P (pretrain):** JEPA-pretrain the encoder unsupervised on the slot's train split →
+freeze → linear probe. **3 seeds.**
+**Arm S (scratch):** same encoder trained supervised from scratch. **5 seeds** (change 4 —
+scratch arms are the noisier denominator of every benefit estimate and are cheap).
+**Arm R (floor control):** random-init encoder + frozen probe (near-free; contextualizes
+Arm P against "any features at all," cf. 2610.32067's random-init controls).
+
+**Matching rules (all pre-registered, review 1 §4.7):**
+- **Stopping:** plateau-based (validation metric, patience pinned) **primary**;
+  fixed-horizon re-read as sensitivity analysis. Why: 2609.25541's fixed horizon *masked*
+  the negative result — the stopping rule is itself part of the measurement.
+- **Compute matching:** Arm S's compute is *capped* at Arm P's total (pretrain + probe);
+  both arms may plateau earlier. Why: otherwise benefit confounds with budget.
+- **Tuning parity:** each arm gets the identical budget — a 3-point LR sweep on seed 0,
+  winner reused for all seeds. Why: 2003.08505 — undertuned baselines manufacture gaps,
+  and μ would get credit for predicting an artifact.
+
+**Primary endpoint:** frozen linear probe (+BN in the probe head — 2304.03456, 2407.12210)
+at a **fixed, pre-registered layer** (final encoder block output, mean-pooled over tokens),
+3 probe seeds, sub-minute per fit at our scale (2501.18452). Why fixed:
+validation-selected probe layers reverse readings (2610.32067).
+**Secondary endpoints:** kNN (k ∈ {10, 20, 200}, cosine — no tunable training, 2407.12210);
+attentive-probe delta reported once per domain (linear probes understate patch-local models
+— 2506.10178).
+**Benefit:** Δ = acc(P) − acc(S); **effect size d = Δ / pooled seed SD** is the grid
+quantity (review 1 §4.3: raw accuracy deltas are incommensurable across domains; effect
+sizes are what within-domain ranks and the variance decomposition consume).
+
+**Mediator logging (every pretraining run, change 3):** cached-embedding SVDs on a fixed
+2,048-sample probe set every ¼ epoch for the first 5 epochs, then every 5 epochs: effective
+rank (RankMe, 2210.02885) **and** centred variant — two-sided, because rank can *rise*
+under degradation (2610.09647); realized unstable-mode count; final-checkpoint
+retrieval-bits-vs-chance audit (2608.20516 — probe+rank can both read healthy on an empty
+representation; this is the cheap gate that catches it). The **one-epoch diagnostic** for
+H5 is the epoch-1 rank slope — read from these same logs, zero extra GPU cost.
+
+---
+
+## 5. Baselines run at our scale (named)
+
+| Baseline | What it is | Cost |
+|---|---|---|
+| Matched scratch training (Arm S) | The benefit comparator itself, 5 seeds, plateau/compute/tuning-matched | in matrix |
+| Random-init probe floor (Arm R) | Untrained-encoder frozen probe | ~0 (probe only) |
+| Dataset size n | trivial μ-competitor (H5) | CPU |
+| Spectral-decay slope | slope of token-correlation eigenspectrum — "it's just the spectrum" control | CPU |
+| Intrinsic dimension | MST estimator on raw token embeddings (2606.03338; most reliable label-free family per 2608.23182) | CPU |
+| Side-ablated μ | data-side-only and predictor-side-only μ (which factor works?) | CPU |
+| One-epoch diagnostic | epoch-1 rank-trajectory slope from mediator logs | 0 extra |
+
+**Not rerun, quoted only (constraints.md rule):** published-scale I-JEPA/LeJEPA/V-JEPA
+numbers (2301.08243, 2511.08544, …) — comparisons to them appear only as framing, clearly
+labeled as 1000× our compute.
+
+---
+
+## 6. The run matrix
+
+Throughput planning numbers are derived from the measured anchor (1,390 img/s supervised
+ViT-Tiny @ 32×32/64 tokens; JEPA ÷ 2.5 ≈ 560 img/s) **with a further 20–25% thermal
+discount** for multi-hour runs (constraints.md: short benches hide throttling) → plan at
+**~470 img/s JEPA / ~1,100 img/s supervised** for 64-token cells; ≤ 32-token cells scale
+≈ 2× faster. B2/B3 are assumed B1-cost (they are smaller; conservative). **Every per-cell
+number below is replaced by a measured one at the week-one pilot (gate 2) and the grid is
+re-budgeted ≤ 180 h (change 1) before any grid run starts.**
+
+| # | Phase | Runs | Config | Epochs (cap, plateau may stop earlier) | Est. wall-clock/run | Seeds | GPU-h |
+|---|---|---|---|---|---|---|---|
+| 0 | P0 μ-freeze + pre-registration | 0 | full μ pipeline on all 24 cells + controls, CPU only; code hash + timestamp | — | — | — | **0** |
+| 1 | P1 pilot: per-slot timing | 8 | 1 backbone (B1) × 1 run per dataset slot, short (≤ 30 ep) | 30 | ~0.75 h avg | 1 | 6.0 |
+| 2 | P1 pilot: μ-boundary smoke test | 2 | CIFAR-100, B1, two configs pinned to straddle the published μ boundary (mask-ratio knob) | 75 | ~1.7 h | 1 | 3.4 |
+| 3 | P1 pilot: thermal re-bench | — | 1 h sustained-load re-run of `tools/bench_gpu.py` | — | — | — | 1.0 |
+| 4 | P2 TS pretrain (Arm P) | 27 | 3 backbones × 3 TS slots | 300 | ~0.35 h | 3 | 9.5 |
+| 5 | P2 TS scratch (Arm S) | 45 | same cells, supervised | compute-capped | ~0.10 h | 5 | 4.5 |
+| 6 | P3 AudioMNIST pretrain | 9 | 3 backbones × AU-2 | 100 | ~1.2 h | 3 | 11.0 |
+| 7 | P3 AudioMNIST scratch | 15 | same | compute-capped | ~0.30 h | 5 | 4.5 |
+| 8 | P4 SpeechCommands pretrain | 9 | 3 backbones × AU-1 @ 32×32 | 80 (pilot-fixed) | ~3.7 h | 3 | 33.0 |
+| 9 | P4 SpeechCommands scratch | 15 | same | compute-capped | ~0.80 h | 5 | 12.0 |
+| 10 | P5 tabular pretrain | 27 | 3 backbones × 3 TAB slots (≤ 0.5 A100-h class ⇒ ≤ ~1.6 3050-h at 5× conversion) | pilot-fixed | ~1.6 h | 3 | 43.0 |
+| 11 | P5 tabular scratch | 45 | same | compute-capped | ~0.25 h | 5 | 11.0 |
+| 12 | P6 anchor cell | 6 | CIFAR-100, B1 + B3 | 200 | ~5.0 h | 3 | 30.0 |
+| 13 | P7 eval: probes, kNN, attentive delta, retrieval audits, Arm R floors | ~250 fits | all cells, frozen features | — | ~1–2 min | 3 probe seeds | 5.0 |
+| 14 | Mediator-logging overhead | — | SVD snapshots inside all training runs (~3%) | — | — | — | 3.0 |
+| | **TOTAL (planned)** | **~208 runs** | | | | | **≈ 177 h** |
+
+**Budget verdict:** 177 h planned ≤ 180 h (decision-memo re-budget) ≤ **240 h working cap**,
+leaving a **63 h reserve** for failed runs, re-runs, and the held-out confirmation option in
+§9 — honoring constraints.md's ≥ 20% margin. Longest single run ≈ 5 h (anchor) ≪ 96 h cap.
+Seeds: 3 on every pretrained arm, 5 on every scratch arm, 3 probe seeds on every fit —
+nothing reported below 3 seeds.
+
+**Why this phase order (cheapest decisive first):**
+- **P0 before everything** — zero GPU, decisive twice over: it is the falsifiable-prediction
+  filing *and* the pipeline trigger test (if the unstable-mode count is degenerate across
+  the grid — all-zero/all-saturated under every pre-listed secondary — we switch to the
+  fallback having spent ~nothing).
+- **P1 before the grid** — the review found two silent hardware assumptions worth > 100 h of
+  swing (SC tokenization; tabular slot class); 10 h of pilot retires both and re-derives
+  every number on this GPU. The smoke test (#2) checks link 1 in the theory's home regime
+  with our code: if our μ implementation can't reproduce the published boundary on CIFAR,
+  every later reading would be uninterpretable — better to learn that for 3.4 h.
+- **P2 (TS) is the first decisive grid block** — ~14 h buys the first complete within-domain
+  rank + sign test, in the domain that directly engages 2609.31680.
+- **P3 → P4 (audio)** completes a second domain cheaply (AudioMNIST first — 4× cheaper than
+  SC), so a two-domain interim analysis exists before the two most expensive blocks.
+- **P5 (tabular)** last of the transplant domains: it is the noise-limited-risk domain
+  (decision memo residual risk 1) — if it proves sign-unresolvable, the two-domain core is
+  already banked.
+- **P6 (anchor)** last: it is reporting/tie-in, not go/no-go (the smoke test already carried
+  the go/no-go weight in week one).
+
+**Week-one gates (decision memo §4.3, in order):** (1) μ pipeline frozen + timestamped;
+(2) per-slot pilot measured; (3) grid composition fixed in the pre-registration from pilot
+numbers; (4) commit-time scoop re-sweep (re-run review 1's q1–q8; watch for 2610.02344
+revisions/follow-ups — still v1 as of this session's live check). Only then does grid
+training start. Switch triggers (scoop / pilot-budget / pipeline) and the fallback are as
+in decision-memo §5.
+
+---
+
+## 7. Metrics and eval protocol (standard protocols + their slice-07 failure modes)
+
+| Instrument | Standard source | Known failure mode (slice 07) | Our mitigation |
+|---|---|---|---|
+| Frozen linear probe + BN | 2304.03456, 2407.12210 | hyperparameter-sensitive; layer selection reverses readings (2610.32067); understates patch-local models (2506.10178) | BN pinned in head; layer + LR protocol frozen in prereg; attentive-probe delta reported |
+| kNN (10/20/200, cosine) | 2407.12210 | ranking-valid, absolute-numbers-invalid | used for ranks only, secondary |
+| Effective rank (RankMe) | 2210.02885 | one-sided monitors misrank — rank can *rise* under degradation (2610.09647); probe+rank jointly insufficient (2608.20516) | centred + uncentred, two-sided; mediator variable only, never an endpoint |
+| Retrieval-bits-vs-chance | 2608.20516 | — (it *is* the audit) | run on every final checkpoint; degenerate cells flagged, not silently kept |
+| Intrinsic dimension (MST) | 2606.03338, 2608.23182 | dataset-type-dependent reliability | control variable in H5 only |
+| Plateau stopping | 2609.25541 | fixed horizons mask negatives | plateau primary, fixed-horizon sensitivity |
+
+Protocol-fragility note: the literature's catastrophic 84%→8% collapse came from
+undocumented *planning* conventions (2608.10145); this design has no planning arm, and the
+four surviving fragility channels (stopping rule, probe/layer, endpoint type, dataset
+conventions) are each pinned above — review 1 judged the pinned design "*less* fragile than
+the field's norm."
+
+---
+
+## 8. Statistical plan
+
+- **Reporting:** every cell = mean ± SD over seeds (3 pretrain × 5 scratch × 3 probe seeds);
+  no seed is ever dropped (constraints.md; a cherry-picked seed is worth ~1 SD, 2109.08203).
+- **What counts as an effect:** a cell's benefit is **sign-resolvable** iff its 95% cluster
+  bootstrap CI (resampling seeds within arm) excludes 0 — with SE(Δ) ≈ √(σ²ₚ/3 + σ²ₛ/5) ≈
+  0.9–1.5 pts at per-seed σ of 1–2 pts and test n ≥ 1000, this is why the power fixes
+  (big test sets, 5 scratch seeds) exist (review 1 §4.1).
+- **Primary outcomes (H1, H2):** within-domain Spearman between unstable-mode count and d
+  (per domain: n = 9/6/9 cells), pooled by a pre-registered hierarchical estimate
+  (cell-weighted mean of domain ρ's with cluster-bootstrap CI over datasets-within-domain);
+  within-domain **balanced** sign accuracy over resolvable cells. Exact thresholds and
+  falsifiers live in `research-question.md` §4 and are frozen at gate 1.
+- **Secondary:** global Spearman (with the ≥ 0.7 gate, demoted) + a disattenuated companion
+  (observed ρ ÷ √R̂, reliability R̂ estimated from split-seed benefit estimates) — so a
+  noise-attenuated true ρ ≈ 0.8 cannot masquerade as a theory failure.
+- **H3:** two-way random-effects decomposition of the d grid (backbone main + dataset main +
+  interaction; seed replicates as the error stratum — the 2103.03098 variance-accounting
+  pattern instantiated for JEPA), variance shares with bootstrap CIs.
+- **H5:** paired bootstrap on pooled within-domain ρ, μ vs each control; one-sided 90% CIs.
+- **Multiplicity:** H1+H2 are the confirmatory family (both must be stated pass/fail);
+  H3–H5 first-class but labeled secondary; everything else exploratory and marked so.
+- **Budget-conditional honesty:** all curves reported at the compute actually spent
+  (1909.03004 discipline); no extrapolated "with more epochs this would…" claims.
+
+---
+
+## 9. Outcome decision tree
+
+```mermaid
+flowchart TD
+    accTitle: Outcome decision tree for the mu pre-flight gauge study
+    accDescr: The tree branches on the three mediator links and the hypothesis outcomes, mapping every result, including nulls and mixed outcomes, to a specific paper framing and next action.
+
+    start["Grid + mediator logs complete"] --> l1{"L1: does μ rank realized\nearly collapse off-domain?"}
+    l1 -- "no (in ≥1 domain)" --> scope["Theory-scoping null:\n'where Drive-vs-Decay breaks'\n+ benefit grid as artifact\n(anchor cell proves our code is sound)"]
+    l1 -- "yes" --> l2{"L2: does realized collapse\ntrajectory rank benefit?"}
+    l2 -- "no" --> mech["Mechanism-level null:\nearly stability ≠ benefit bottleneck —\neliminates the lead candidate for\n2609.31680's puzzle"]
+    l2 -- "yes" --> h12{"H1+H2: within-domain\nrank + balanced sign pass?"}
+    h12 -- "yes" --> h5{"H5: μ beats the\n1-epoch diagnostic?"}
+    h12 -- "mixed (e.g. tabular\nunresolvable)" --> mixed["Scoped-validity map +\nvariance-decomposition reading;\ntabular contributes to sign/mediator only"]
+    h5 -- "yes" --> win["Full positive: external validity +\nzero-GPU gauge corollary.\nOptional: spend ≤10h reserve on a\npre-registered 2-dataset held-out confirmation"]
+    h5 -- "no" --> demote["Honest demotion: 'collapse diagnostics\npredict benefit' — mediator chain is\nthe headline, gauge dropped"]
+    h12 -.-> h3{"H3: interaction-dominated grid?"}
+    h3 -- "yes" --> structural["Theory-native negative:\nfactorized μ structurally insufficient\nfor the backbone puzzle"]
+
+    classDef pos fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef null fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    classDef mid fill:#dbeafe,stroke:#2563eb,color:#1e3a5f
+    class win pos
+    class scope,mech,structural null
+    class mixed,demote,h12,h5,h3,l1,l2,start mid
+```
+
+Plus the standing non-scientific branches: **scoop trigger / pilot-budget trigger /
+pipeline trigger** → switch to the fallback (`jepa-scaling-down-phase-diagram` in review 3's
+repaired form) per decision-memo §5; the anchor-cell infrastructure (JEPA loop, SVD
+instrumentation, probe/kNN eval) carries over at ~no loss.
+
+---
+
+## 10. Risk register (abbreviated; mitigations already in the matrix)
+
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| Thermal throttling > 25% on multi-hour runs | medium | discount already applied; P1 #3 re-bench; 63 h reserve |
+| SC at 32×32 underpowers audio benefit spread | medium | AudioMNIST second slot; pilot may subsample SC (pre-listed option) instead of re-tokenizing |
+| Tabular sign-unresolvable (~1 pt spreads, 2609.25541) | medium-high | tolerated by design — domain feeds sign/mediator analyses; disclosed as decision-memo residual risk 1 |
+| μ degenerate on pilot data | low | pipeline trigger → fallback at ~zero sunk GPU cost |
+| Download/format breakage on a slot | low | pre-listed alternates per domain (§1), swap logged in prereg |
+| Scoop during the 3–4 week run window | low-moderate | gate-1 timestamp = insurance; gate-4 + weekly re-sweeps (review 1 q1–q8) |
+
+---
+
+## 11. Deliverables checklist (what the paper ships)
+
+1. Pre-registration document (frozen thresholds + μ-pipeline hash + timestamp) — week one.
+2. The 24-cell benefit grid with all seeds, both arms, floors, and mediator logs (CSV/JSON,
+   local tracking per constraints.md).
+3. μ values + all control predictors per cell, with the H1–H5 scorecard.
+4. The variance decomposition and mediator-chain analysis.
+5. Code: μ pipeline, training/eval harness, exact dataset manifests (versions, hashes,
+   splits) — everything needed for a $0-API, single-GPU reproduction.

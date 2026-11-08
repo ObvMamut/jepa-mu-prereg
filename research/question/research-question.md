@@ -1,0 +1,332 @@
+# Research Question — The μ Pre-Flight Gauge
+
+**Role:** hypothesis & experiment designer (post-selection stage) · **Date:** 2026-11-09
+**Inputs:** `research/question/decision-memo.md` (§4 changes are **binding** on this document),
+`research/question/candidates.md` §1, `research/question/reviews/review-1-mu-preflight-gauge.md`,
+`research/constraints.md`, `research/gaps/gap-analysis.md` (gap 4), literature slices 00/02/04/07.
+**Citation discipline:** every arXiv ID below appears in the repo's `research/` files. One live
+check was made this session (2026-11-09, arXiv Atom API): **2610.02344 is still v1** — the
+scoop window is unchanged since review 1's sweep. No ID is cited from memory.
+**Companion:** `experiment-design.md` (same directory) is the executable plan for everything here.
+
+---
+
+## 1. The question (binding form, from decision-memo §4.1)
+
+> **Does the stability ratio μ = γ/σ of Drive-vs-Decay (arXiv:2610.02344) — computed on CPU
+> before any training, with the full μ pipeline (tokenizers, mask distributions, aggregation
+> statistic = unstable-mode count primary) frozen, code-hashed, and timestamped before the
+> first GPU run — predict, under pre-registration, the within-domain rank-ordering and
+> within-domain balanced sign of JEPA-pretraining benefit over matched from-scratch training
+> (plateau-stopped, total-compute-matched, equal-tuning-budget arms; frozen linear probe at a
+> fixed layer as primary endpoint) across a 3-backbone × 8-dataset grid spanning time series
+> (UCR/UEA, test n ≥ 1000), audio (SpeechCommands at pilot-fixed ≤32×32-equivalent
+> tokenization), and cheap-end tabular (≤0.5 A100-h-class) datasets — with μ's incremental
+> predictive power reported over trivial baselines (dataset size, spectral-decay slope,
+> intrinsic dimension, side-ablated μ) and a one-epoch training diagnostic, every null
+> localized by the pre-registered three-link mediator chain (μ → early rank/collapse
+> trajectory → benefit), and μ's factorized data-side × predictor-side structure tested
+> against a pre-registered variance decomposition of the benefit grid (backbone main +
+> dataset main + interaction)?**
+
+**Headline framing (decision-memo change 8, binding):** the paper leads as (a) the **first
+external-validity test of the field's only quantitative JEPA dynamics theory (2610.02344)
+outside its home regime**, and (b) the **first candidate mechanism for the backbone-dependence
+puzzle of 2609.31680**. The zero-GPU go/no-go gauge is the *corollary*, explicitly scoped to
+small-scale transplants. The global Spearman ≥ 0.7 gate is a **secondary** outcome (at n = 24
+cells, measurement noise alone attenuates a true ρ = 0.8 to an observed ~0.66–0.72 — review 1
+§4.1 — so a single global gate could decide the headline on noise, not theory).
+
+---
+
+## 2. Why it matters — positioning against specific papers
+
+### 2.1 Two literatures with zero cross-citation
+
+**The theory camp.** Drive-vs-Decay (arXiv:2610.02344) is the first quantitative training-
+dynamics theory for JEPAs: linearizing the coupled encoder–predictor gradient flow around the
+trivial (collapsed) fixed point yields a per-mode stability ratio μᵢ = γᵢ/σᵢ — a driving force
+(structure the mask leaves predictable, pulling the mode away from collapse) against a decay
+force (pull toward the trivial solution). Three published properties make it uniquely testable
+here:
+
+1. **The unstable-mode count tracks emergent representation rank** — μ is not a vibe, it
+   predicts a measurable trajectory.
+2. **μ factorizes into a data-side term × a predictor-side term** — a structural claim about
+   *what kind of* benefit pattern it could ever explain (see H3).
+3. **EMA rate, mask ratio, and predictor scale are equivalent knobs on μ** — the theory
+   unifies the collapse heuristics, which is exactly why the field will care whether it
+   transports.
+
+Its validation is strictly **in-regime**: a phase boundary confirmed across 800+ Tabular-JEPA
+configs plus CIFAR/STL/ImageNet I-JEPA, all on one A100 (slice 04). Nobody has tested whether
+μ predicts anything *outside* the collapse question, or outside those substrates.
+
+**The transplant-negatives camp.** A 2026 wave of careful negative/diagnostic results asks
+"when does JEPA pretraining help at all?" and answers with a shrug: benefit is **a property of
+the backbone, not the dataset**, in time series — mechanism explicitly "handed to the
+community" (arXiv:2609.31680, 9 backbones × 11 benchmarks); flat-negative on 147 tabular
+datasets (arXiv:2609.25541); negative on longitudinal EHRs (arXiv:2610.29528); near-chance OOD
+in lung ultrasound with a full ranking reversal across endpoints (arXiv:2609.16551). Slices
+02, 06 and 08 all state it: **no predictive theory of domain fit exists.**
+
+These two literatures do not cite each other. μ is the only published quantity that *could*
+bridge them: it is computable before training, per (dataset, tokenizer, mask, predictor
+parametrization) cell, and its factorization predicts precisely the "backbone-main-effect"
+structure 2609.31680 reports. Either the bridge holds (the field gains its first domain-fit
+predictor) or it measurably fails (the field's only dynamics theory gets its first scoping
+result, and the leading mechanism candidate for 2609.31680 is eliminated). Both outcomes are
+citable by both camps — that is the design's core asset.
+
+### 2.2 Near-neighbors we must position against (not scoops — review 1 §1, verified live)
+
+- **arXiv:2609.32481** — the existing member of the pre-training-time-score instrument class
+  (CPU-computable mask-recoverability predicting downstream outcomes, images only). Our
+  novelty is the *target* (pretrain-vs-scratch benefit, cross-domain), not the instrument
+  class. Cite as precedent, not competitor.
+- **Transferability estimation** (arXiv:2610.17573, arXiv:2602.23916) — predicts *which
+  trained checkpoint* to adapt; requires trained models; says nothing about
+  pretrain-vs-scratch. One related-work paragraph prevents the "this is just TE" misreading.
+- **arXiv:2610.32067** — controlled pretrain-vs-random-init grids with multi-seed rigor exist
+  for EEG (single domain). Our subsidiary claim is therefore scoped to: **first
+  *cross-domain* controlled benefit grid with pre-registered predictions.** (It also
+  documents that validation-selected probes reverse readings — which is why our probe layer
+  is frozen in the pre-registration.)
+
+### 2.3 Why this compute class is the *right* scale, not a compromise
+
+The "CIFAR-scale, who cares" objection is structurally preempted: UCR/UEA, SpeechCommands,
+and small tabular are the **native scales of the literature under test** — 2609.25541 ran 147
+tabular datasets; 2609.31680 ran 9 backbones × 11 TS benchmarks; T-JEPA pretrains in 0.34–3.64
+A100-h per dataset (arXiv:2410.05016); TS-JEPA ran on one V100 at batch 32 (arXiv:2509.25449).
+The claims being adjudicated live at exactly this compute class. The residual objection —
+extrapolating the gauge upward to video/robotics — is **disclaimed, not defended** (§6).
+
+### 2.4 What decision actually changes if μ works
+
+Honestly: not compute savings — in these domains pretraining costs hours, so a go/no-go gauge
+saves little. The decision that changes is **backbone selection**: 2609.31680 showed benefit
+rides on the backbone, and practitioners currently pick backbones blind. A μ-based backbone
+go/no-go is a real design decision even when compute is cheap, and the ~620-hit X-JEPA
+transplant genre computes it for free. (This reframing is review 1's §3, folded in as binding.)
+
+---
+
+## 3. Background mechanics, pedagogically (what you need to hold in your head)
+
+**What μ is.** Early in JEPA training, each latent "mode" (think: a direction in embedding
+space, associated with a mode of the token-correlation spectrum) is in a tug-of-war. The
+*drive* γᵢ comes from predictable structure: if visible tokens carry information about masked
+tokens along this mode, the prediction loss pushes the mode to grow. The *decay* σᵢ is the
+pull toward the trivial solution (everything maps to a constant — the collapse JEPA folklore
+fears). μᵢ = γᵢ/σᵢ > 1 means the mode escapes and contributes rank; μᵢ < 1 means it dies. The
+**unstable-mode count** (#{i : μᵢ > 1}) is our primary aggregation statistic because it is the
+quantity the theory itself ties to emergent rank (decision-memo change 2 freezes this choice
+*before* any GPU run precisely so it cannot be tuned post hoc — review 1 §4.4 calls the
+alternative a garden of forking paths).
+
+**Why μ is computable before training.** The data-side term needs only the token correlation
+spectrum under the chosen tokenizer and mask distribution — statistics of the dataset, CPU
+work. The predictor-side term needs only the pinned predictor parametrization at init. No
+gradients, no GPU.
+
+**What "external validity" means here.** The theory was built and validated as an
+*early-collapse* account in its home regime. We are asking it to do two harder things at
+once: (1) operate on substrates it never saw (UCR/UEA series, SpeechCommands spectrograms,
+new tabular sets under our tokenizers), and (2) predict a quantity it was never validated
+against (downstream transplant benefit vs matched scratch training, through a frozen probe).
+The mediator chain (§4, H4) is what keeps these two leaps separable when something breaks.
+
+**The one subtlety about "backbone".** In this design a *backbone family* is a complete
+pinned recipe — encoder architecture + embedding dim + predictor proportions — the unit a
+practitioner actually adopts. μ's predictor-side term sees the recipe through the predictor
+parametrization and embedding spectrum. We therefore test μ at the resolution the transplant
+literature reports its puzzle (whole recipes), and we pre-register side-ablated μ variants
+(data-only, predictor-only) to show which side does the work. What we cannot do at 3 families
+is fully disentangle encoder-architecture effects from predictor-parametrization effects —
+stated as a scope limit (§6), with 2610.32562's predictor-width reversal as the cautionary
+precedent.
+
+---
+
+## 4. Hypotheses
+
+Format per hypothesis: **mechanism → quantitative prediction → falsification criterion.** All
+thresholds below are the pre-registered values; they are frozen (with the μ pipeline hash) at
+week-one gate 1, before any GPU run. Primary family: H1 + H2. H3–H5 are first-class but
+secondary for multiplicity control.
+
+### H1 — Off-domain rank transport (the external-validity core)
+
+- **Mechanism.** Modes with μ > 1 grow during early pretraining and carry representational
+  rank; a frozen linear probe can only read structure that pretraining actually banked.
+  Within a domain (shared endpoint units and tokenizer family), cells whose (data, recipe)
+  pair licenses more unstable modes bank more probe-readable structure, so JEPA benefit over
+  matched scratch training is larger.
+- **Quantitative prediction.** Within-domain Spearman ρ(unstable-mode count, benefit effect
+  size d) ≥ +0.5 in ≥ 2 of 3 domains, and the pooled hierarchical within-domain rank estimate
+  (pre-registered estimator, experiment-design §8) > 0 with 95% bootstrap CI excluding 0.
+- **Falsification.** Pooled estimate's CI includes 0, **or** domain-level ρ ≤ 0 in ≥ 2 of 3
+  domains. (Secondary, not falsifying: the global cross-domain Spearman and its ≥ 0.7 gate,
+  reported with a disattenuated companion estimate.)
+
+### H2 — Phase-boundary sign prediction (the go/no-go corollary)
+
+- **Mechanism.** The theory is a *phase* story: below the stability boundary, modes die, the
+  encoder banks ~nothing transferable, and pretraining is a compute tax (benefit ≤ 0); above
+  it, banked structure yields positive benefit. So a threshold on the unstable-mode count —
+  calibrated once on the theory's published home-regime boundary plus our CIFAR anchor cell,
+  then frozen — should classify benefit *sign*.
+- **Quantitative prediction.** Within-domain **balanced** sign accuracy ≥ 0.75 (chance 0.5),
+  computed only over sign-resolvable cells (benefit CI excluding 0), in each domain with ≥ 6
+  resolvable cells. Balanced-within-domain scoring is mandatory: tabular benefit is plausibly
+  uniformly negative (2609.25541), and a constant "negative" guess must earn zero credit
+  (review 1 §4.2).
+- **Falsification.** Balanced accuracy's 95% CI includes 0.5 in ≥ 2 domains with enough
+  resolvable cells; **or** < 12 of 24 cells are sign-resolvable, in which case H2 is declared
+  *underpowered* (reported as such, never spun as support).
+
+### H3 — Factorization ↔ the backbone-dependence mechanism (the sharpest theory-native test)
+
+- **Mechanism.** μ factorizes into data-side × predictor-side terms, so log μ is additive in
+  dataset and recipe. A factorized score is *structurally incapable* of predicting
+  backbone × dataset interactions (crossed rankings); it can carry main effects and their
+  product only. 2609.31680's claim is that benefit is backbone-main-effect-dominated — if μ
+  is the mechanism behind that puzzle, the benefit grid must be main-effect-shaped **and**
+  the backbone ordering must match μ's predictor-side factor.
+- **Quantitative prediction.** (a) In the pre-registered variance decomposition of the
+  benefit grid (backbone main + dataset main + interaction, seed replicates as error),
+  main effects jointly account for ≥ 60% of non-seed variance. (b) The predictor-side μ
+  factor's backbone ordering matches the fitted backbone main-effect ordering (exact match of
+  3 ranks; chance 1/6) in ≥ 2 of 3 domains.
+- **Falsification.** Interaction variance share exceeds the combined main effects (an
+  interaction-dominated grid): μ then fails *for a structural reason the theory itself
+  predicts* — the most informative possible negative (review 1 §4.6). Or backbone-ordering
+  mismatch in ≥ 2 domains while H1 holds (μ predicts, but not through its claimed
+  factorization).
+
+### H4 — The three-link mediator chain (what makes every null citable)
+
+- **Mechanism.** μ is an early-dynamics quantity; if it predicts benefit at all, the causal
+  route must pass through the realized early rank/collapse trajectory. Logging that
+  trajectory for every run (cheap SVDs on cached embeddings) splits any failure into a
+  *which-link* statement: L1: μ → realized early rank growth; L2: realized trajectory →
+  benefit; L3: μ → benefit (≈ L1 ∘ L2).
+- **Quantitative prediction.** L1: within-domain ρ(μ, realized early-rank slope) ≥ +0.7 in
+  all 3 domains — this is the theory's own validated claim transported, and should be the
+  *easiest* link. Mediation: in each domain, |ρ(trajectory, d)| ≥ |ρ(μ, d)| − 0.1 (μ should
+  not beat the realized dynamics it claims to summarize).
+- **Falsification (localizing, not global).** L1 fails in a domain (ρ < 0.4 or CI includes
+  0) → **the theory itself does not transport there** (link-1 scoping null — a result about
+  2610.02344's domain of validity, publishable on its own). L1 holds and L2 fails → **early
+  collapse is not the bottleneck for transplant benefit** (the mechanism-level null three
+  repo-cited papers name as open). μ consistently beating the realized trajectory by > 0.1
+  would contradict the mediation account itself — flagged exploratory and reported.
+
+### H5 — Incremental value over trivial baselines (the "so it's just the spectrum" defense)
+
+- **Mechanism.** μ's data-side term is a function of the token correlation spectrum, which
+  co-varies with mundane statistics. The theory's content is the specific drive/decay
+  *competition*, not the raw spectrum; if any trivial statistic matches μ's predictions, the
+  theory adds nothing here. The most dangerous competitor is not pre-training at all: a
+  one-epoch rank-trajectory diagnostic ("JEPA helps when it trains stably — a 5-minute probe
+  tells me the same," review 1 §3).
+- **Quantitative prediction.** μ's pooled within-domain rank correlation exceeds that of
+  *each* control — dataset size, spectral-decay slope, intrinsic dimension (MST estimator),
+  data-side-only μ, predictor-side-only μ, and the one-epoch diagnostic — by ≥ 0.10 (paired
+  bootstrap, one-sided 90% CI above 0).
+- **Falsification.** Any control ties or beats μ. Specifically: one-epoch-diagnostic parity
+  kills the "before any training" headline — the paper then leads with the mediator chain and
+  theory scoping (decision-memo change 8 already pre-commits this reframe), and reports
+  honestly that collapse diagnostics, not the a-priori theory, carry the predictive power.
+
+---
+
+## 5. The null-result story
+
+The design is built so that **no outcome is a shrug** (review 1 §4.9 called this the single
+most important change, and the decision memo made it non-negotiable):
+
+| Outcome | What it means | Who must cite it |
+|---|---|---|
+| H1+H2 hold, H5 holds | Theory transports; first pre-training-time domain-fit predictor; backbone mechanism for 2609.31680 | theory camp, transplant camp, X-JEPA genre |
+| H1 holds, H5 fails (1-epoch ties μ) | "Collapse diagnostics predict benefit" — gauge demoted, mediator chain is the result | transplant camp, metrics/diagnostics line |
+| L1 fails off-domain | First scoping result for the field's only dynamics theory: where the linearization breaks (anchor cell proves it is the domain, not our code) | theory camp (2610.02344 follow-ups must engage) |
+| L1 holds, L2 fails | Mechanism-level null: early-phase stability is *not* the bottleneck for transplant benefit — the leading candidate mechanism for 2609.31680 is eliminated | both camps |
+| Interaction-dominated grid (H3 falsified) | Factorized μ is structurally insufficient; the backbone puzzle needs an interaction-capable account | theory camp, 2609.31680 line |
+| Mixed across domains | Scoped validity map (e.g. holds for TS/audio, noise-limited in tabular) — exactly the kind of boundary the transplant genre lacks | transplant camp |
+
+Unconditionally, the project delivers the **first cross-domain controlled
+pretrain-vs-scratch benefit grid with pre-registered predictions** (24 cells × matched arms ×
+3–5 seeds, plateau-stopped, tuning-parity) — reusable baseline numbers both camps need,
+scoped against 2610.32067's single-domain precedent. Because every prediction is filed and
+timestamped before training, a failed prediction is a clean falsification, not a fishing
+expedition.
+
+---
+
+## 6. Scope limits — what a 4 GB-VRAM study will NOT claim, and how the paper frames it
+
+1. **No upward extrapolation.** The gauge is validated where pretraining costs hours. We say
+   nothing about ImageNet-scale, video, or robotic JEPA transplants — the regimes where a
+   go/no-go gauge would save real compute are exactly the regimes we cannot test. The paper
+   states this as a limitation and frames the gauge's decision value as *backbone selection*
+   at small scale (§2.4), never compute savings at large scale.
+2. **One JEPA instantiation.** EMA-teacher masked-latent JEPA (I-JEPA-class, 2301.08243, via
+   the EB-JEPA reference stack 2602.03604) — the regime μ's derivation lives in. We claim
+   nothing about SIGReg/LeJEPA-style training (2511.08544); whether μ-like quantities govern
+   teacher-free dynamics is explicitly future work. This mirrors 2609.31680's own
+   single-instantiation limitation, and we say so.
+3. **Endpoint scope.** Frozen linear probe (+BN) at a pre-registered fixed layer, kNN
+   secondary. Fine-tuning endpoints can fully reorder methods (2609.16551); our claims are
+   probe-scoped, and the paper says "benefit" always means "frozen-probe benefit."
+4. **Statistical reach.** n = 24 cells. Global cross-domain correlations are
+   attenuation-fragile (review 1 §4.1), hence within-domain primaries and the demoted global
+   gate. Per-cell benefit SEs (~0.9–1.5 pts even at test n ≥ 1000 and 3–5 seeds) mean
+   cells with true |benefit| ≲ 1 pt are sign-unresolvable by design; H2's resolvability rule
+   handles this honestly rather than hiding it.
+5. **Tabular may be noise-limited.** 2609.25541's spreads are ~1 pt and flat-negative; the
+   domain may contribute mostly to sign and mediator analyses (decision-memo residual risk 1
+   — tolerated, disclosed).
+6. **Backbone-vs-predictor entanglement.** With 3 pinned recipes we cannot separate encoder
+   architecture from predictor parametrization within a family (2610.32562 shows predictor
+   width alone can reverse small-scale orderings). Side-ablated μ controls partially address
+   this; the full factorial is future work.
+7. **Single-GPU determinism scope.** Identical configs can differ by up to 4 probe points
+   across GPU types (2609.32481); all our numbers are one-GPU-type numbers, stated as such.
+8. **No planning/world-model claims.** No planning arms; nothing about rollout or control
+   endpoints. (This also removes the worst protocol-fragility channel, 2608.10145.)
+
+The paper's framing sentence, pre-committed: *"We test whether the field's only quantitative
+JEPA dynamics theory predicts transplant benefit in the one regime where a controlled,
+multi-seed, pre-registered test is possible at all — the native scale of the transplant
+literature itself — and we map which link of the mechanism survives."*
+
+---
+
+## 7. Mediator chain at a glance
+
+```mermaid
+flowchart LR
+    accTitle: Three-link mediator chain for the mu pre-flight gauge
+    accDescr: mu computed on CPU before training feeds link 1 to the realized early rank and collapse trajectory, which feeds link 2 to the pretrain-versus-scratch benefit. Link 3 is the direct mu-to-benefit prediction. Each link failing localizes a different null result.
+
+    mu["μ pipeline (CPU, frozen, hashed)<br/>unstable-mode count per cell"]
+    traj["Realized early dynamics<br/>rank/collapse trajectory<br/>(cheap SVDs, logged every run)"]
+    ben["Benefit d = (probe acc pretrain − scratch)<br/>per cell, effect-size units"]
+
+    mu -- "L1: theory transports?" --> traj
+    traj -- "L2: collapse is the bottleneck?" --> ben
+    mu -. "L3 = headline prediction" .-> ben
+
+    classDef cpu fill:#dbeafe,stroke:#2563eb,color:#1e3a5f
+    classDef gpu fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef out fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    class mu cpu
+    class traj gpu
+    class ben out
+```
+
+L1 failing → theory-scoping null. L1 holding + L2 failing → mechanism-level null. All links
+holding → the bridge exists, and H5 decides whether the *a-priori* theory or merely the
+realized diagnostics carry it.
