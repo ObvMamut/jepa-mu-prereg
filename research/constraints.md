@@ -9,12 +9,21 @@ no matter how interesting.
 | Resource | Value | Planning assumption |
 |---|---|---|
 | GPU | NVIDIA RTX 3050 Laptop (GA107, Ampere) | bf16/fp16 tensor cores available |
-| VRAM | 4 GB | **≤ 3.5 GB usable** after CUDA context overhead |
-| Peak compute | ~5–7 TFLOPs FP32, ~20+ TFLOPS fp16 tensor (spec) | **Plan at 60–70% of peak** — laptop thermal throttling on multi-hour runs |
+| VRAM | 4 GB (3.68 GiB visible to torch) | **≤ 3.3 GiB usable** after CUDA context overhead |
+| Peak compute | **measured** (tools/bench_gpu.py, 2026-11-08): 11.35 TFLOPS bf16 matmul, 2.57 TFLOPS fp32 | **Plan at ~8-9 TFLOPS bf16 sustained** — short bench captures no thermal throttling; discount 20-30% for multi-hour runs |
 | System RAM | 31 GB | small datasets can live fully in RAM |
 | CPU | 20 cores | dataloading, augmentation, CPU-side environment simulation are cheap |
 | Disk free | ~95 GB | **datasets ≤ 30 GB** preferred; everything (data + checkpoints + logs) ≤ 60 GB |
 | Uptime | laptop can run 24/7 for weeks | but assume crashes: all training must checkpoint/resume |
+
+### Measured reference workload (tools/bench_gpu.py, torch 2.15.0+cu132, 2026-11-08)
+
+ViT-Tiny-class model (5.4M params, 32×32 input, patch 4, AMP bf16, AdamW):
+~1,390 img/s at batch 256–512; peak VRAM 1.12 GiB (b256) / 2.18 GiB (b512).
+→ one CIFAR-sized epoch (50k images) ≈ 36 s; 1000 supervised epochs ≈ 10 h.
+JEPA-style training (online encoder + EMA target + predictor, masked targets) costs roughly
+2–2.5× this per epoch → **a full 800-epoch JEPA pretrain of a ViT-Tiny on CIFAR-scale data
+≈ 20–30 h = entirely feasible**; ablation variants at 200–400 epochs ≈ 5–15 h each.
 
 ## Compute budget (MUST)
 
