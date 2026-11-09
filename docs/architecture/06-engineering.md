@@ -225,6 +225,15 @@ The price is that an edit to a helper re-versions every dataset, and the same go
 comment edit in a dataset's own module (it re-versions every dataset that module defines). That
 is accepted: a spurious new generation is cheap, a silent one is not.
 
+**Tabular and anchor loaders (Phase 1 Task 9).** The OpenML loaders (`tabular.py`) and the CIFAR-100 anchor (`cifar.py`) add no
+helper module: the only shared code they call beyond the lists above is `ts_common.label_map`, which
+is already on the list, and CIFAR needs only `io`, `splits`, `hashing` and `numeric`. `cifar100` is
+the one anchor dataset; the 17 `cifar100ctx*` / `cifar100pis*` smoke slugs are mu cells over its
+arrays and have no registry entry. The tabular manifest contract that the frozen tokenizer (Task 4)
+reads is the `manifest["tabular"]` object documented in the `tabular.py` module docstring (column
+orders, level strings in code order, train-split level counts, imputation counts). The one-hot slot
+rule is derived from those counts by the tokenizer, never stored.
+
 **Raw-tree record and downloads (Phase 1 Task 8 fix round).** Two registry details matter to
 every fetcher. (1) A raw tree of 1,000 files or fewer is recorded in the manifest as the per-file
 `raw_sha256` map; a larger one (SpeechCommands: ~105,800 clips) is recorded as `raw_tree_sha256`

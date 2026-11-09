@@ -89,7 +89,9 @@ HELPER_MODULES = (
 # Modules whose import registers dataset entries (Tasks 7-9 append here).
 ENTRY_MODULES: tuple[str, ...] = (
     "jepa_mu.data.audiomnist",
+    "jepa_mu.data.cifar",
     "jepa_mu.data.speech",
+    "jepa_mu.data.tabular",
     "jepa_mu.data.ucr",
     "jepa_mu.data.uea",
 )
