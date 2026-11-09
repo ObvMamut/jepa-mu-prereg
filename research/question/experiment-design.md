@@ -44,6 +44,18 @@ grid. Primary slots below are the pre-registration defaults; **slot membership i
 at week-one gate 3 from pilot measurements** (the only thing the pilot may change is which
 named candidate fills a slot — never the count, domains, or thresholds).
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of the same
+> day. "Never the count" has one pre-registered exception. If the gate-3 pilot projects
+> total spend above 180 h, an outcome-blind degradation rule may drop **one tabular slot**,
+> leaving 7 slots (3 TS + 2 audio + 2 tabular, still ≥ 2 per domain) and 21 grid cells.
+> - *Which slot.* The tabular slot with the highest pilot-projected cost; ties go to the
+>   slug first in byte order. It reads timing only, like the SC rule.
+> - *What does not change.* The domains and the thresholds. Every μ prediction stays
+>   filed, and H2's θ\* is not recomputed.
+> - The full rule is under §6 (the budget gloss) and in
+>   `docs/architecture/05-experiments.md` G3. Record: `docs/architecture/07-mu-estimator.md`
+>   §8 item 13.
+
 | Slot | Dataset (pinned version) | Size / split | Why this one |
 |---|---|---|---|
 | TS-1 | **FordA** — UCR Archive 2018 (`UCRArchive_2018.zip`, timeseriesclassification.com, free) | 3,601 train / 1,320 test, len 500, 2 classes | Test n ≥ 1000 (power fix, change 4); the classic "sensor" UCR benchmark |
@@ -166,6 +178,18 @@ Arm P against "any features at all," cf. 2610.32067's random-init controls).
   winner reused for all seeds. Why: 2003.08505 — undertuned baselines manufacture gaps,
   and μ would get credit for predicting an artifact.
 
+  > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of
+  > the same day. The sweep may be cut, **at gate 3 only**, to the 2 points {3e-4, 1e-3}
+  > of the pinned grid {3e-4, 1e-3, 3e-3}.
+  > - *When.* Either the measured 3-point sweep estimate exceeds 25 GPU-h
+  >   (`docs/architecture/05-experiments.md` §5.3, pre-registered earlier), or the
+  >   degradation rule reaches its second step (§6 budget gloss).
+  > - *Parity is unchanged.* The cut applies identically to every cell and both arms, and
+  >   each arm still gets the identical budget, now 2 truncated runs. The winner is still
+  >   reused for all seeds.
+  > - Record: `docs/architecture/07-mu-estimator.md` §8 item 13;
+  >   `docs/architecture/02-training.md` §4.2.
+
 **Primary endpoint:** frozen linear probe (+BN in the probe head — 2304.03456, 2407.12210)
 at a **fixed, pre-registered layer** (final encoder block output, mean-pooled over tokens),
 3 probe seeds, sub-minute per fit at our scale (2501.18452). Why fixed:
@@ -243,7 +267,7 @@ re-budgeted ≤ 180 h (change 1) before any grid run starts.**
 | 14 | Mediator-logging overhead | — | SVD snapshots inside all training runs (~3%) | — | — | — | 3.0 |
 | | **TOTAL (planned)** | **~208 runs** | | | | | **≈ 177 h** |
 
-> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved), row 2:** the two smoke configs
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** row 2: the two smoke configs
 > vary the **predictor init scale** (the paper's Eq. 9 / Mechanism 1), not the mask-ratio
 > knob.
 > - *Why.* At our D6 init (std 0.02), mask ratio provably cannot reach |U| = 0 on any data
@@ -262,7 +286,7 @@ re-budgeted ≤ 180 h (change 1) before any grid run starts.**
 > - The 7 mask-ratio settings stay in the μ pool as report-only rows. Record: 07 §8
 >   items 1 and 7.
 
-> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved), row 10:** "≤ 0.5 A100-h class ⇒
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** row 10: "≤ 0.5 A100-h class ⇒
 > ≤ ~1.6 3050-h" does not hold for any candidate (see the §1 gloss: Table 11 gives 0.84 /
 > 1.03 / 1.27 A100-h). The slots are fixed at gate 3 from pilot timing instead.
 > - *P5 budget risk.* Scaling this row linearly by Table 11's mean (1.05 against 0.5
@@ -289,6 +313,44 @@ were never the intent (they would add ~50–70 h and buy nothing: LR failures ex
 (b) the seed-0 **fixed-horizon sensitivity continuations** past the plateau ≈ **5–8 GPU-h**.
 Both leave ≥ ~35 h of true reserve for failures and §9's held-out option. Operational specs:
 `docs/architecture/02-training.md` §1.6/§4.2, `05-experiments.md` §5.3.
+
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of the same
+> day, and a correction of the row 10 gloss above.
+> - *Correction.* The row 10 gloss says the 224 h / 236 h extrapolation is "within the
+>   240 h working cap". That holds for the matrix rows only. The two reserve-funded items
+>   in the paragraph above, LR sweeps 15–20 h and continuations 5–8 h, come out of the
+>   same 240 h. The headroom is then 16 h (224 h) or 4 h (236 h) before them, and the
+>   committed spend is ≈ 244–252 h or 256–264 h. Both are **over** the 240 h cap that
+>   holds constraints.md's ≥ 20% margin, though under the 300 h budget. At those rates the
+>   gate-3 test "≤ 180 h" fails as planned, and the pilot-budget trigger would fire.
+> - *The degradation rule (user ruling).* If the gate-3 pilot projects **total spend**
+>   above 180 h, the grid is degraded in a pre-registered, outcome-blind order:
+>   1. first drop to **2 tabular slots**, still ≥ 2 datasets per domain. The dropped slot
+>      is the tabular slot with the highest pilot-projected cost, ties to the slug first
+>      in byte order;
+>   2. then cut the LR sweep to **{3e-4, 1e-3}** for every cell and both arms (§4 gloss);
+>   3. if neither brings the total to ≤ 180 h, the pilot-budget trigger fires
+>      (decision-memo §5 trigger 2).
+>
+>   The SC rule (A → B → C, `docs/architecture/03-data.md` §6) is applied inside each
+>   step. Every input is pilot timing; no μ value or outcome enters.
+> - *Executor pinning, inside the ruling.* "Total spend" is read as the matrix rows
+>   **plus** the two reserve-funded items above. That matches the ruling's words and
+>   decision-memo §4.3's "≥ 60 h true reserve". The SC nesting and the slot-cost
+>   definition are executor pins too. All three are marked for the user's confirmation
+>   (`docs/architecture/07-mu-estimator.md` Flag 30).
+> - *The budget with the rule applied* (planning arithmetic; the pilot replaces it). Each
+>   entry is the all-in projection, with the reserve items at their planning values:
+>
+>   | Rates | Rule's choice | Projected total spend |
+>   |---|---|---|
+>   | planning (row 10 = 43 h) | 3 tabular slots kept, SC-B (or SC-C at the top of the reserve range) | 174.4–182.4 h at SC-B, 163.2–171.2 h at SC-C |
+>   | Table 11 for row 10 (≈ 90 h) | drop Jannis (the costliest at 1.27 A100-h), SC-C | 170.1–178.1 h |
+>   | Table 11 for rows 10 and 11 | drop Jannis, SC-C, plus the 2-point sweep at the top of the range | 176.5–184.5 h without the sweep cut, 171.5–177.8 h with it |
+>
+>   Even the original 177 h plan is 197–205 h all-in at SC-A. The full 9-row table is in
+>   `docs/architecture/05-experiments.md` G3.
+> - Record: `docs/architecture/07-mu-estimator.md` §8 item 13; ledger entry 2.
 
 **Why this phase order (cheapest decisive first):**
 - **P0 before everything** — zero GPU, decisive twice over: it is the falsifiable-prediction

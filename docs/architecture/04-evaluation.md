@@ -54,6 +54,13 @@ explicitly-marked exceptions are instantiated at gate 3 by frozen *rules*: the H
 threshold θ\* in §7.3 and the audio tokenization candidate in `03-data.md` §6). After
 gate 1, changing any of them is a reportable deviation, not a judgment call.
 
+*Fix round 1 (user ruling 2026-11-09, second checkpoint).* θ\* is **no longer** a
+gate-3 exception: it is the per-domain median `frac_unstable`, computed from μ alone and
+frozen with the predictions at gate 1 (§7.3). The gate-3 exceptions are now the audio
+candidate (`03-data.md` §6) and the outcome-blind budget degradation rule
+(`05-experiments.md` G3), which may drop one tabular slot and may cut the LR sweep to
+{3e-4, 1e-3} (`02-training.md` §4.2). All of them read pilot timing only.
+
 ---
 
 ## 1. The features under evaluation: the fixed-layer rule
@@ -271,7 +278,7 @@ dataset — ties are handled by average ranks in Spearman):
 | # | Control | Exact definition (frozen) | Level |
 |---|---|---|---|
 | C1 | Dataset size | log₁₀(n_train) (train-split sample count, `03-data.md` §4) | dataset |
-| C2 | Spectral-decay slope | OLS slope of log λ_i vs log i over ranks i = 1…min(64, #nonzero), computed on **`lam_centred`**: the eigenvalues of the **centred (not standardized) covariance** of the identical flattened raw-token subsample the μ pipeline used for that cell (`07-mu-estimator.md` D2; `03-data.md` §5.2). "It's just the spectrum" is thus tested on literally the same data μ saw. μ's own data side stays uncentred (Eq. 2); C2 is centred so that the mean's rank-one term does not dominate λ₁ (user ruling 2026-11-09, 07 §8 item 9, glossed in experiment-design §5) | cell (tokenizer-dependent) |
+| C2 | Spectral-decay slope | OLS slope of log λ_i vs log i over ranks i = 1…min(64, #nonzero), computed on **`lam_centred`**, as `c2_spectral_slope(ds.lam_centred)` and never on `ds.lam` (07 §7.1): the eigenvalues of the **centred (not standardized) covariance** of the identical flattened raw-token subsample the μ pipeline used for that cell (`07-mu-estimator.md` D2; `03-data.md` §5.2). "It's just the spectrum" is thus tested on literally the same data μ saw. μ's own data side stays uncentred (Eq. 2); C2 is centred so that the mean's rank-one term does not dominate λ₁ (user ruling 2026-11-09, 07 §8 item 9, glossed in experiment-design §5) | cell (tokenizer-dependent) |
 | C3 | Intrinsic dimension | MST-based ID estimator (arXiv:2606.03338 — the most reliable label-free family per arXiv:2608.23182) on the raw tokenized representations of the 2,048-sample medprobe set (pre-encoder, flattened per sample), CPU | dataset×tokenizer |
 | C4 | Data-side-only μ | unstable-mode count with the predictor-side factor replaced by its grid-wide geometric mean (exact construction in `01-model.md`; which side does the work?) | cell |
 | C5 | Predictor-side-only μ | the mirror ablation: data-side factor replaced by its grid-wide geometric mean | cell |
@@ -322,6 +329,17 @@ flowchart TD
 ### 7.1 Units and uncertainty, once
 
 - Cells: 24 = 3 backbones × 8 datasets; domains: TS 9 cells, audio 6, tabular 9.
+- **If gate 3's degradation rule drops a tabular slot** (05 G3; user ruling 2026-11-09,
+  second checkpoint): 21 = 3 × 7 cells; TS 9, audio 6, tabular 6. Every per-domain
+  statistic then runs on that domain's actual cells, and every "24" that counts cells
+  becomes 21:
+  - H1's weights become w_dom = n_cells(dom) / Σ n_cells = (9, 6, 6)/21;
+  - the global gate's Spearman is over 21 cells;
+  - research-question §4's thresholds are unchanged, including H2's absolute "< 12
+    resolvable cells → underpowered" (research-question §1 gloss). With 6 tabular cells,
+    H2 scores the tabular domain only if all 6 are resolvable with both signs present;
+  - θ\* is **not** recomputed (§7.3). The dropped slot's μ rows stay filed in
+    `predictions-v1.csv` and are reported, but they enter no test.
 - All Spearman correlations use average ranks for ties (dataset-level controls produce
   ties by construction).
 - The generic uncertainty engine is the **cluster bootstrap**: datasets are the clusters
@@ -336,7 +354,8 @@ flowchart TD
   cells (n = 9/6/9).
 - **Pooled hierarchical estimate (the pre-registered estimator):**
   ρ_pooled = Σ_dom w_dom · ρ_dom with w_dom = n_cells(dom)/24, i.e.
-  (9·ρ_TS + 6·ρ_AU + 9·ρ_TAB)/24. CI: nested cluster bootstrap — resample datasets within
+  (9·ρ_TS + 6·ρ_AU + 9·ρ_TAB)/24 (or (9·ρ_TS + 6·ρ_AU + 6·ρ_TAB)/21 after a tabular drop,
+  §7.1). CI: nested cluster bootstrap — resample datasets within
   each domain (with their backbone triplets), and training seeds within each cell
   (propagating benefit noise into the ranks); recompute ρ_dom and ρ_pooled per replicate;
   percentile 95% CI.
@@ -355,8 +374,15 @@ flowchart TD
 
 ### 7.3 H2 — balanced sign prediction (confirmatory)
 
-- **Predictor:** sign(benefit) = positive iff the cell's unstable-mode **fraction**
-  `frac_unstable` > θ\*. θ\* is expressed in `frac_unstable` units, the fraction of
+- **Predictor (as ruled at the second checkpoint, 2026-11-09; 07 D13, §8 item 12):**
+  sign(benefit) = positive iff the cell's `frac_unstable` **>=** θ\*_dom, where θ\*_dom
+  is the **median `frac_unstable` of its domain's primary cells**. Both sides are the
+  unrounded float64 64-draw means. The prediction is filed per cell as
+  `h2_predicted_positive` next to `theta_star_domain` (07 D15, §7.1). The text below
+  through "Consequence" is the first checkpoint's version, kept for the record.
+- **Predictor (first checkpoint, superseded):** sign(benefit) = positive iff the cell's
+  unstable-mode **fraction** `frac_unstable` > θ\*. θ\* is expressed in `frac_unstable`
+  units, the fraction of
   non-excluded pairs with μ > 1 (user ruling 2026-11-09, 07 §8 item 5; glossed on
   research-question H2). *Why a fraction:* the pair count n_valid_data · L_valid differs
   across cells by orders of magnitude (N from tens of tabular features to 3,072 CIFAR
@@ -381,6 +407,30 @@ flowchart TD
     cell has `frac_unstable` > 0 (07 D13 proof), so this classifier predicts "positive"
     in all 24 cells. Its balanced accuracy is then exactly 0.5 in every domain with both
     signs. H2 is decided in advance unless it is declared underpowered.
+- **θ\* provenance as ruled at the second checkpoint (single stage, frozen at gate 1).**
+  - *The rule.* θ\*_dom = `np.median` of `frac_unstable` over the domain's primary cells:
+    TS `forda`, `elecdev`, `pendigits` × b1/b2/b3 (9 cells, median x₅); audio `sc35`,
+    `audiomnist` × b1/b2/b3 (6 cells, median (x₃ + x₄)/2); tabular `adult`, `helena`,
+    `jannis` × b1/b2/b3 (9 cells, median x₅). It reads μ only, no outcome data.
+  - *When.* Computed at P0 and frozen with the predictions at gate 1. It is never
+    recomputed: not after G2, not after a gate-3 swap, SC choice or tabular drop. A
+    domain's grid cells therefore need not split evenly around θ\* after gate 3.
+  - *Why `>=`.* A saturated cell has `frac_unstable` = 1.0 exactly. If more than half a
+    domain's cells saturate, θ\* = 1.0, and a strict `>` would predict no positive cell,
+    the constant classifier again. `>=` keeps both classes non-empty unless every cell of
+    the domain has the same value (07 D13).
+  - *What H2 now tests.* Within each domain, whether the cells μ places in the upper half
+    have positive benefit and those in the lower half non-positive: "do higher-μ cells
+    benefit more", scored on sign. It is a relative test, and it no longer tests the
+    theory's absolute μ = 1 boundary, which every primary cell exceeds at the D6 init.
+  - *The superseded fact, kept.* Under θ\* = 0, every primary cell was predicted
+    positive. Balanced accuracy was then exactly 0.5 in every domain whose resolvable
+    cells had both signs, and the stratified bootstrap CI below was the single point 0.5.
+    H2 failed in every domain where it could be scored; the edge rule or the
+    underpowered clause could only change which non-pass verdict it got. That is why the
+    user replaced the calibration.
+  - The G2 smoke pair no longer enters H2 at all. It remains the μ-collapse sanity check
+    (05 P1).
 - **Scoring:** per domain, over **sign-resolvable cells only** (§4), balanced accuracy
   = ½·(TPR + TNR), where the positive class is "benefit > 0." Balanced-within-domain
   scoring is mandatory: tabular is plausibly uniformly negative (arXiv:2609.25541), and a
@@ -481,6 +531,10 @@ early-rank slope stays H4's primary with the realized count as secondary (flag 5
 doc's κ = 1 definition of the realized count supersedes 02's earlier τ-calibration; a
 report-only leverage diagnostic is added to the prereg (flag 8).**
 
+*Fix round 1 (2026-11-09):* the flag 2 ruling is superseded. The user's second checkpoint
+made θ\* a single-stage freeze at gate 1, the per-domain median from μ alone (§7.3;
+flags 2, 9, 10).
+
 1. **Probe-LR grid vs "frozen LR protocol."** Experiment-design §4 says the probe "layer
    + LR protocol [is] frozen in prereg"; this doc operationalizes LR as a pinned,
    symmetric 3-point validation-selected grid (§2) rather than one global constant.
@@ -492,6 +546,10 @@ report-only leverage diagnostic is added to the prereg (flag 8).**
    CIFAR smoke test* (a GPU run). §7.3 resolves this as rule-frozen-at-gate-1,
    value-instantiated-at-gate-3, before any grid run. The pre-registration text must
    state this two-stage freeze explicitly, or H2 is attackable.
+
+   *Closed 2026-11-09 (second checkpoint, 07 §8 item 12):* θ\* is now the per-domain
+   median of μ alone, frozen at gate 1 in a single stage. No GPU run enters it, so the
+   timeline conflict no longer exists.
 3. **d's noisy denominator.** The design's d = Δ/pooled-SD at n = 3+5 seeds has a noisy
    denominator that can inflate |d| in lucky-low-variance cells. We keep the design's d
    as primary and add a Hedges-corrected sensitivity column (§4). Red team: decide
@@ -541,3 +599,23 @@ adjudication in `99-redteam-report.md` §6.4).**
    - Any remedy, such as a different calibration target or a different H2 statistic,
      would amend binding text and needs the user before gate 1.
    - C2 now uses the centred spectrum `lam_centred` (§6, 07 D2).
+
+   *Settled 2026-11-09 (second checkpoint, 07 §8 item 12):* the user replaced the
+   calibration with the per-domain median (Flag 10). The constant-classifier fact stays
+   in §7.3 for the record.
+
+**Added 2026-11-09 (Phase 1, Task 3b fix round 1: the user's second checkpoint;
+adjudication in `99-redteam-report.md` §6.4).**
+
+10. **H2's θ\* is the per-domain median, `>=`, frozen at gate 1 (§7.3); a tabular drop
+    gives 21 cells (§7.1).**
+    - The comparison is `>=`, where the first H2 gloss and the old §7.3 said "exceeds" /
+      `>`. That is a knock-on of the median rule: ties at the top come from saturation,
+      and `>` would empty the positive class whenever the median is 1.0. The second
+      research-question H2 gloss records it.
+    - H2 is now a within-domain median split. A pass means μ's ordering carries sign
+      information inside a domain. It says nothing about the absolute μ = 1 boundary.
+    - After a tabular drop the thresholds are unchanged, as the user's rule keeps ≥ 2
+      datasets per domain. The tabular domain then has 6 cells, so H2 can score it only
+      if all 6 are resolvable with both signs. That is a power cost of the rule, stated
+      here so it is not discovered later.

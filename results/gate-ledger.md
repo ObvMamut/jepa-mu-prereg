@@ -15,6 +15,10 @@ analysis lives.
 
 - **Append-only.** Never edit or delete a past entry. A correction is a new entry that
   names the entry it corrects and says why.
+  - *One-time exception, used once.* Entry 1 was revised in place on 2026-11-09 by Task 3b
+    fix round 1, before any later entry existed: its commit base was wrong (review M1),
+    and its budget item misstated the headroom (review I1). Its closing revision note
+    lists every change and keeps the old wording. From Entry 2 on there is no exception.
 - **One commit per entry.** Commit the entry with the gate's other files, or right after
   them, under the user's git identity.
 - **Number entries sequentially** (`## Entry N`), oldest first.
@@ -110,20 +114,29 @@ gate that covers its week.
   P1 bullets), `research-question.md` §1 and H2, and `decision-memo.md` §4.1, §4.2 and
   §5.
 - **Commit / tag:** this entry's commit, subject `docs: write gate-1 checkpoint rulings
-  into spec; gate ledger`. It is based on `09b8d7f` (docs(03): candidate-pool review
-  fixes round 1). There is no tag, because this is not G1.
+  into spec; gate ledger`. Its commit on `phase1-p0` is `d25760a` (parent `2714991`,
+  feat(data): SpeechCommands, AudioMNIST, log-mel cache). It is a cherry-pick of worktree
+  commit `0662e59`, which was based on `09b8d7f` (docs(03): candidate-pool review fixes
+  round 1). There is no tag, because this is not G1.
 - **Open items carried forward:**
   - **H2 is decided in advance at the D6 init** (07 Flag 23; 04 Flag 9). With θ\* = 0,
     every primary cell has `frac_unstable` > 0, so H2 predicts "positive" in all 24 cells.
     Its balanced accuracy is then 0.5 in every two-sign domain, so H2 fails unless it is
     declared underpowered. The rulings were written in as given. Any remedy amends binding
-    text, so **the user must decide it before G1.**
+    text, so **the user must decide it before G1.** *Settled in Entry 2 (θ\* = the
+    per-domain median).*
   - **P0 CPU time** is ≈ 2.5 h single-threaded (pessimistic), against the plan's "under
     1 h", with 0 GPU-h (07 Flag 21).
   - **P5 budget risk:** at Table 11's rates, experiment-design row 10 becomes ≈ 90 GPU-h
     instead of 43 (+47 h, ≈ 224 h planned). It is ≈ 236 h if the scratch runs in row 11
     scale too. That is above the 180 h target but within the 240 h cap and the 300 h
     budget. G3's pilot-budget trigger decides.
+    - *Corrected (review I1):* "within the 240 h cap" holds for the matrix rows only.
+      experiment-design §6 charges the LR sweeps (15–20 h) and the fixed-horizon
+      continuations (5–8 h) to the same reserve. That leaves 16 h or 4 h of headroom
+      before them, and committed spend is ≈ 244–264 h, **over** the 240 h cap, though
+      under the 300 h budget. At these rates G3's "≤ 180 h" fails as planned. Entry 2's
+      degradation rule now decides.
   - **The init-gain smoke runs** scale only `in_proj` and `out_proj` (upstream tabular
     scales every ≥ 2-D predictor parameter). LayerNorm makes the realized output scale
     roughly as g, while μ's linear path scales as g² (07 Flag 22; 02 Flag 10).
@@ -131,5 +144,103 @@ gate that covers its week.
     "equivalent knobs on μ") and Flag 19b (research-question.md:62, "plus
     CIFAR/STL/ImageNet I-JEPA"). Each needs a user ruling or a marked gloss before the
     paper quotes it.
+- **Revision note (one-time exception, 2026-11-09, Task 3b fix round 1).** Three changes,
+  made before Entry 2 was appended:
+  1. *Commit / tag:* the old text was "It is based on `09b8d7f` (docs(03): candidate-pool
+     review fixes round 1)". That is the base of the worktree commit `0662e59`, not of
+     the commit on `phase1-p0` (review M1).
+  2. *P5 budget risk:* the "Corrected (review I1)" sub-item was added. The original
+     sentence is kept above it.
+  3. *H2 open item:* the "Settled in Entry 2" pointer was added.
 
-<!-- Next: Entry 2 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->
+---
+
+## Entry 2 — Pre-freeze: second design checkpoint (2026-11-09)
+
+- **Event:** pre-freeze design checkpoint, the second one. The review of Entry 1's
+  write-in found two Important and seven Minor issues, and two of them needed the user:
+  H2 was decided in advance, and the budget had no rule for what to cut. This is not G1.
+  Nothing is hashed or tagged, and no μ value has been computed on real data.
+- **Date (UTC):** 2026-11-09
+- **Decided by:** the user (rulings B1–B4 below). The executor pinned the details each
+  ruling left open, listed under each item and marked for confirmation where they are
+  readings rather than arithmetic.
+- **Evidence:** the Task 3b review findings (I1, I2, M1–M7), 07 D13's proof that every
+  primary cell has |U| ≥ L_valid at D6, experiment-design §6's matrix and reserve items,
+  and T-JEPA's Table 11 rates (Adult 0.84, Helena 1.03, Jannis 1.27 A100-h).
+- **Outcome:** ruled. These rulings are binding, and the spec now carries them:
+  1. **B1 — H2's threshold: θ\*_dom = the per-domain median `frac_unstable` of the
+     primary cells**, computed from μ alone and frozen in the pre-registration at G1. It
+     replaces the smoke-pair calibration. The G2 smoke pair stays as the μ-collapse sanity
+     check and no longer sets θ\*.
+     - Cells: `ts` = forda, elecdev, pendigits × b1/b2/b3 (9); `audio` = sc35,
+       audiomnist × b1/b2/b3 (6); `tab` = adult, helena, jannis × b1/b2/b3 (9).
+     - Each cell's value is the unrounded float64 64-draw mean. The median is
+       `np.median`: x₅ for 9 cells, (x₃ + x₄)/2 for 6.
+     - A cell is predicted positive iff `frac_unstable >= θ*_dom`. `>=` because saturated
+       cells tie at exactly 1.0, and `>` would then empty the positive class.
+     - Fields: `theta_star_domain` and `h2_predicted_positive`, in each cell JSON and as
+       the last two columns of `predictions-v1.csv`. Both are null on anchor-domain rows.
+     - Never recomputed after G1, including after a G3 swap or a dropped slot.
+     - What H2 now tests: within each domain, do the cells μ places in its upper half
+       benefit, and the lower half not? The old θ\* = 0 made H2 constant (balanced
+       accuracy exactly 0.5), which is why it was replaced; that fact stays on record.
+     - (07 D13, §8 item 12; 04 §7.3; research-question H2 and decision-memo §4.2 change 4
+       glosses.)
+  2. **B2 — the G3 degradation rule (pre-registered, outcome-blind).** If the G3 pilot
+     projects total spend above 180 h, G3 first drops to 2 tabular slots (still ≥ 2
+     datasets per domain), then cuts the LR sweep's breadth. If neither is enough, the
+     pilot-budget trigger fires.
+     - The dropped slot is the tabular slot with the highest pilot-projected slot cost.
+       Ties go to the slug first in byte order.
+     - The cut sweep is {3e-4, 1e-3} (3e-3 dropped), for every cell and both arms.
+     - 03 §6's SC rule (A → B → C) runs inside each level. The order is L0-A … L2-C, and
+       the first combination at ≤ 180 h is chosen.
+     - (05 G3, with the re-stated budget table; experiment-design §1, §4 and §6,
+       research-question §1, decision-memo §4.1, §4.2 change 1 and §5 trigger 2 glosses;
+       07 §8 item 13.)
+  3. **B3 — confirmed:** the extra glosses (research-question §1; decision-memo §4.1,
+     §4.2 change 1, §5 trigger 2) stay. The upstream sorted count stays a report-only
+     diagnostic, filed on the three anchor-row cells (anchor × b1/b2/b3), and is not
+     required to tie to 1,507 / 147,072. (07 D1, §8 item 14; 99 §6.4.)
+  4. **B4 — downloads start early.** *Plan Task 14 notes:* dataset downloads start
+     early, in the background, as each loader passes review: audio and time series
+     first, then tabular and CIFAR. Downloads are resumable. Plan Task 14 Step 2 then
+     verifies the manifests instead of downloading. No spec text changes.
+
+  The review's other findings were fixed in the same round: the plan interfaces for the
+  new fields (07 §7.1), Entry 1's commit base, the gloss markers, "anchor cell only",
+  the predictor's final LayerNorm (01 §4.4), each smoke run's step-0 |U| (02 §1.8), the
+  source of "the user's call" (plan Task 14 Step 7) and the superseded H2 wording.
+- **Records:** `docs/architecture/07-mu-estimator.md` §8 items 12–14, §7.1 and Flags
+  29–32; `05-experiments.md` G3; `99-redteam-report.md` §6.4 lines 20–38. The new
+  glosses use the same marker, "Gloss (gate-1 checkpoint, 2026-11-09, user-approved)",
+  and say "second checkpoint" in their first line. They are in
+  `research/question/experiment-design.md` §1, §4 and §6, `research-question.md` §1 and
+  H2, and `decision-memo.md` §4.1, §4.2 changes 1 and 4, and §5 trigger 2.
+- **Commit / tag:** this entry's commit, subject `docs: gate-1 checkpoint fixes round 1
+  (budget, H2 θ*, interfaces)`. It follows `360a58f` on `phase1-p0` and relies on
+  `d25760a` (Entry 1). There is no tag, because this is not G1.
+- **Open items carried forward:**
+  - **The reading of "total spend" (B2).** The executor read it as all-in: the matrix
+    rows plus the LR sweeps and the fixed-horizon continuations (07 Flag 30). Under that
+    reading, SC-A no longer fits even at planning rates (the 177 h plan is 197–205 h
+    all-in). At Table 11's rates the study survives only at SC-C with 2 tabular slots,
+    and needs the 2-point sweep too if row 11 scales. Under the matrix-only reading the
+    choices would be SC-A at 176.9 h (planning rates), or drop Jannis with SC-B at 161.3 h
+    or 167.7 h (Table 11 rates). **The user should confirm the reading before G1.**
+  - **The 15–20 h sweep estimate** is a planning number. Applied to every cell at 25% of
+    each arm's budget (02 §4.2), it may be low at Table 11's tabular rates. G3 replaces
+    it with a measurement.
+  - **The TAB selection rule among the filed rows** ("the three IDs are fixed at G3 from
+    pilot timing") is still not pinned exactly: which three, in what order, against what
+    limit. This gap predates this round. It must be pinned before G1, or G3 inherits a
+    free choice.
+  - **The SC nesting and the slot-cost definition** inside B2 are executor pins (07
+    Flag 30).
+  - **P0 CPU time** stays ≈ 2.5 h single-threaded, pessimistic, plus about 4 min for the
+    sorted count's extra `eigh` (07 D1), with 0 GPU-h.
+  - **Still open from Entry 1:** 07 Flag 19a (research-question.md:57) and Flag 19b
+    (research-question.md:62).
+
+<!-- Next: Entry 3 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->

@@ -476,6 +476,13 @@ opened `results/gate-ledger.md` as entry 1. Lines 1–11 are the user's rulings.
 not proposals, and this report does not re-adjudicate them. Lines 12–19 adjudicate the
 new flags Task 3b raised while writing the rulings in.
 
+Lines 20 onward are new in **Task 3b fix round 1** (2026-11-09). The review of the
+write-in found two Important and seven Minor issues, and the user then ruled four more
+items at a **second checkpoint** the same day. Lines 20–23 are those rulings (07 §8
+items 12–14; ledger entry 2), lines 24–32 record the review fixes, and lines 33–38
+adjudicate the flags the round raised. Earlier lines keep their text and gain closing
+notes where the second checkpoint changed them.
+
 1. *07 §8 item 1 (§6.2 lines 13, 14, 20; §6.3 line 12) — the smoke pair:* **RULED by user
    2026-11-09: option B.**
    - The two G2 runs vary the predictor init gain g ∈ {1, 2.5, 5, 10, 25, 40, 50, 100,
@@ -498,6 +505,10 @@ new flags Task 3b raised while writing the rulings in.
    paired Eq. 51 primary.** Upstream's sorted count is filed report-only on
    `cifar100__b1/b2/b3` as `upstream_sorted_count`, `upstream_sorted_total` and
    `upstream_sorted_frac` (07 D1 recipe).
+   - *Fix round 1 (M3, line 22):* the ruling's "anchor cell only" is the anchor **row**,
+     three cells, anchor × b1/b2/b3, consistent with line 11's anchor μ for all three
+     backbones. **Confirmed by user 2026-11-09**, with the report-only status and no
+     requirement to tie to 1,507 / 147,072.
 4. *07 §8 item 4 (§6.2 lines 5, 8) — realized mask moments and p_tgt:* **RULED by user
    2026-11-09: confirmed.**
 5. *07 §8 item 5 (§6.2 line 13) — θ\* units:* **RULED by user 2026-11-09: `frac_unstable`
@@ -506,6 +517,9 @@ new flags Task 3b raised while writing the rulings in.
      pair, θ\* = 0.
    - Two-stage: the rule at gate 1, the value at gate 3 only if G2 passes (07 D13;
      04 §7.3).
+   - *Superseded by line 20 (second checkpoint):* the units stand. The calibration,
+     θ\* = 0 and the two-stage freeze are replaced by the per-domain median, frozen at
+     gate 1.
 6. *07 §8 item 6 (§6.2 line 15) — oracle, not transcription:* **RULED by user 2026-11-09:
    approved.** Glossed in experiment-design §2.
 7. *07 §8 item 7 (§6.2 line 17) — "published boundary":* **RULED by user 2026-11-09: the
@@ -531,6 +545,13 @@ new flags Task 3b raised while writing the rulings in.
       decision-memo §4.1, §4.2 change 1 and §5 trigger 2.
     - P5 budget risk: ≈ +47 h (+59 h with scratch), for a planned total of ≈ 224–236 h
       against the 180 h target.
+    - *The extra glosses* (research-question §1; decision-memo §4.1, §4.2 change 1 and
+      §5 trigger 2): **confirmed by user 2026-11-09** (second checkpoint, line 22). They
+      stay.
+    - *Corrected in fix round 1 (I1, line 24):* "within the 240 h cap" holds for the
+      matrix only. With the reserve-funded LR sweeps (15–20 h) and continuations (5–8 h),
+      committed spend is ≈ 244–264 h, **over** the 240 h cap, and G3's ≤ 180 h test
+      fails as planned. The user's degradation rule (line 21) now decides.
 11. *§6.3 lines 4, 7, 10, 15 — the pool:* **RULED by user 2026-11-09: as listed.**
     - MNIST stays out; `spokenarabicdigits`, `aloi` and `sc11` stay in.
     - Anchor μ uses all three backbones (the R9 superset is accepted).
@@ -552,6 +573,9 @@ new flags Task 3b raised while writing the rulings in.
       before any GPU run unless it is underpowered.
     - The rulings were written in as given. A remedy would amend binding text and needs
       the user before gate 1.
+    - **Resolved by user 2026-11-09 (second checkpoint, line 20):** θ\* is the
+      per-domain median `frac_unstable`. The constant-classifier fact stays on record in
+      07 D13 and 04 §7.3.
 15. *07 Flag 24 / 01 Flag 16 / 05 Flag 12 — the ruled trigger and readout written into the
     contracts:* **ACCEPT.** `degeneracy_report.json`, `smoke_pair.json`, the CSV's four new
     columns and `pred_init_gain` are named field by field (07 §7).
@@ -568,6 +592,89 @@ new flags Task 3b raised while writing the rulings in.
     it.** Task 11's `predictor_side(…, gain=1.0)` and `degeneracy_report` fields, Task 13's
     CSV columns and `smoke_pair.json`, Task 14 Step 7's trigger, and Task 14's creation of
     `results/gate-ledger.md` (it now exists; P0 appends) all follow 07, not the plan text.
+    - *Extended in fix round 1 (I2, line 25; 07 §7.1, Flag 31).* The controller must also
+      carry:
+      - Task 11: `data_side_from_x(x, m_mean, m_outer)` replaces
+        `data_side_from_sigma(sigma, …)`, because `lam_centred` needs X. `DataSide` gains
+        `lam_centred`, `a_all` (all N eigenvalues of Σ₁₁, clamped at 0) and `gamma_data`
+        (Σ_X1's singular values), with shapes and order as in 07 §7.1. There is a new
+        helper `centred_covariance(x)`. `PredSide` gains `p_tgt`, `overlap` and
+        `spectral_radius_over_smax`. `upstream_sorted_count(ds, ps)` and
+        `h2_theta_star(summaries, domain_cells)` are new.
+      - Task 12: it consumes `DataSide.lam_centred`, not `DataSide.lam`, and calls
+        `c2_spectral_slope(ds.lam_centred)`.
+      - Task 13: 30 CSV columns, ending `theta_star_domain, h2_predicted_positive`; null
+        is an empty field and a bool is `true`/`false`; θ\* is computed before any file
+        is written.
+      - Task 14: `preregistration.md` quotes the three θ\* values.
+
+20. *Second checkpoint — H2's θ\* (07 Flag 23 / 04 Flag 9, line 14):* **RULED by user
+    2026-11-09 (second checkpoint): θ\*_dom = the per-domain median `frac_unstable` of the
+    primary cells, from μ alone, frozen at G1.**
+    - It replaces the smoke-pair calibration. G2's pair stays as the μ-collapse sanity
+      check only.
+    - Written into 07 D13, D15, §7 and §7.1, 04 §7.3, 05 §4.2 and G1–G3, 01 §6.4 and 02 §9.
+      It is glossed on research-question H2 and decision-memo §4.2 change 4.
+    - The executor's pins: the cell sets 9 / 6 / 9, the unrounded means, `np.median`,
+      `>=`, no recomputation, and the two field names (line 33).
+21. *Second checkpoint — the G3 budget degradation rule (I1):* **RULED by user 2026-11-09
+    (second checkpoint): if the G3 pilot projects total spend > 180 h, first drop to 2
+    tabular slots (still ≥ 2 datasets per domain), then cut LR-sweep breadth;
+    pre-registered and outcome-blind.**
+    - The full rule and the re-stated budget table are in 05 G3. It is glossed on
+      experiment-design §1, §4 and §6, research-question §1 and decision-memo §4.1, §4.2
+      change 1 and §5 trigger 2. The ledger's open items carry it.
+    - The executor's pins are at line 34.
+22. *Second checkpoint — confirmations:* **RULED by user 2026-11-09 (second checkpoint):
+    the extra glosses stay (line 10), and the upstream sorted count stays report-only on
+    the three anchor-row cells and need not tie (lines 3 and 16).**
+23. *Second checkpoint — downloads:* **RULED by user 2026-11-09 (second checkpoint):
+    downloads start early, in the background, as each loader passes review.** No spec
+    text changes. The ledger records it under the Task 14 notes.
+24. *Review I1 — budget headroom:* **FIXED.** Every "within the 240 h working cap" now
+    states the reserve items and the 244–264 h committed spend: the experiment-design §6
+    gloss (a new marked gloss, original kept), 05 G3, 07 §8 and the ledger (entry 1, by
+    its one-time revision note).
+25. *Review I2 — plan interfaces for the new fields:* **FIXED** in 07 §7.1, which
+    supersedes plan Tasks 11 and 12 where they differ. The carry list is in line 19 and
+    07 Flag 28.
+26. *Review M1 — the ledger's commit base:* **FIXED.** Entry 1 now names `d25760a` on
+    `phase1-p0` (parent `2714991`), cherry-picked from worktree commit `0662e59` (based on
+    `09b8d7f`).
+27. *Review M2 — gloss markers:* **FIXED.** The row labels in experiment-design §6 now
+    follow the bold marker, so `grep` on the marker finds every gloss.
+28. *Review M3 — "anchor cell only":* **FIXED** (line 3; 07 D1).
+29. *Review M4 — the predictor's final LayerNorm:* **FIXED.** 01 §4.4–§4.6 pin pre-norm
+    blocks plus a final LayerNorm(d_pred) before `out_proj`, as in I-JEPA and upstream
+    (`vision_transformer.py:228`, 284, 287). 07 D6's caveat now says the realized scale is
+    ≈ g, and would be between g and g² without the norm.
+30. *Review M5 — the smoke runs' own init:* **FIXED.** Each G2 run logs its step-0 |U|
+    from its actual torch W_out·W_in in `step0_mu.json` (02 §1.8; 05 G2; 07 D13 caveat
+    4).
+31. *Review M6 — "the user's call":* **FIXED.** 05 G1 and 07 D9 cite plan Task 14 Step 7.
+    The decision memo says "Switch … if any of these fires".
+32. *Review M7 — H2 wording:* **FIXED** in 07 D13's superseded block. H2 "failed in every
+    domain where it could be scored", and the edge rule and the underpowered clause
+    could only change which non-pass verdict it got.
+33. *07 Flag 29 / 04 Flag 10 — θ\* details:* **ACCEPT.** `>=` is forced by the median
+    rule: with `>`, saturation would empty the positive class. It supersedes "exceeds θ\*"
+    in the first H2 gloss, and the second H2 gloss records that.
+34. *07 Flag 30 / 05 Flag 13 / 03 Flag 26 / 02 Flag 11 — the degradation rule's executor
+    pins:* **ACCEPT, with one point for the user to confirm.**
+    - Accepted: the slot cost, the byte-order tie-break, the existing 2-point grid, and
+      the SC rule nested in each level.
+    - For the user: the **all-in reading of "total spend" (R2)**. It matches the ruling's
+      words and decision-memo §4.3's "≥ 60 h true reserve", and it is the only reading
+      under which step 2 can ever act. But it also means SC-A no longer fits even at
+      planning rates. Under R1, matrix rows only, the rule's choices would be L0-A,
+      L1-B and L1-B in the three scenarios.
+35. *07 Flag 31 — §7.1 signatures:* **ACCEPT; the controller must carry it** (line 19).
+36. *07 Flag 32 — the step-0 record:* **ACCEPT.** It is a diagnostic only, never a re-seed.
+37. *01 Flag 17 — the final LayerNorm:* **ACCEPT.** It is a recipe fact, and the
+    parameter counts are unchanged at their precision.
+38. *Pre-existing gap carried, not fixed:* the exact rule by which G3 picks the 3
+    tabular IDs "from pilot timing" among the filed rows is still not pinned. It predates
+    this round. It is in the ledger's open items.
 
 **Still open after the checkpoint** (not on its list):
 - 07 Flag 19a: research-question.md:57, "EMA rate, mask ratio, and predictor scale are
@@ -660,6 +767,8 @@ Both still need a user ruling or a marked gloss before the paper quotes them.
    names the CIFAR anchor as a calibration input, so the two-stage structure is
    implicit upstream; 05's Stage A item 4 now requires the prereg to state it
    explicitly. Value lands at gate 3, before any grid run, never revised.
+   *Superseded 2026-11-09 (second checkpoint, §6.4 line 20):* θ\* is now the per-domain
+   median of μ alone, a single-stage freeze at gate 1, so no value lands at gate 3.
 3. *d's noisy denominator:* keep the design's d as primary (binding), Hedges column as
    sensitivity — **and** the rank-based primaries do *not* make it moot (denominator
    noise can reorder cells); that is exactly why the Hedges column and the cluster

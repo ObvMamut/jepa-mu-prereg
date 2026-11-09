@@ -853,6 +853,20 @@ runs) keeps the **re-budgeted whole-grid total ≤ 180 GPU-h** (decision-memo ch
 none does, the **pilot-budget trigger** fires and the project switches to the fallback per
 decision-memo §5 — that outcome is also pre-registered, not a judgment call.
 
+*Amended before the freeze by the user's degradation rule (2026-11-09, second checkpoint;
+`05-experiments.md` G3; `07-mu-estimator.md` §8 item 13).* Two phrases of the rule above
+change meaning, and the A → B → C order does not change:
+
+- "the re-budgeted whole-grid total" is the all-in projected spend P of 05 G3: the matrix
+  rows plus the LR sweeps and the fixed-horizon continuations;
+- "if none does" now hands over to the next level of the degradation rule instead of
+  firing the trigger. The A → B → C search runs at L0 (3 tabular slots), then at L1 (one
+  tabular slot dropped), then at L2 (also the 2-point LR sweep). The pilot-budget trigger
+  fires only if no level has a fitting SC candidate.
+
+The selection still reads timing only. The rule nests SC inside each level, so SC is
+subsampled before a tabular slot is dropped (05 G3 says why).
+
 **The freeze record (gate 3).** The pre-registration appends: chosen candidate, measured
 s/epoch, projected block cost, re-budgeted grid total, and the (already-filed) μ values of
 the chosen candidate marked as *the* audio predictions. After gate 3, re-tokenization or
@@ -1158,3 +1172,14 @@ The flags below keep their original text.
     - The mask-ratio rows stay, now report-only.
     - §5.2's C2 sentence is corrected for the centred spectrum (07 D2).
     - Proposed adjudication: `99-redteam-report.md` §6.4.
+
+**Added 2026-11-09 (Task 3b fix round 1, the user's second checkpoint).**
+
+26. **§6's SC rule now nests inside G3's degradation rule.** The user ruled that when the
+    pilot projects total spend above 180 h, G3 first drops to 2 tabular slots and then
+    cuts the LR sweep to 2 points (`05-experiments.md` G3; 07 §8 item 13). §6's A → B → C
+    rule is unchanged inside each level. Its "if none does" now moves to the next level,
+    and its total is the all-in projection. Running SC inside each level, so that SC is
+    subsampled before a tabular slot is dropped, is an executor pin (07 Flag 30). After a
+    drop, the dropped slot's μ rows stay in the pool and in `predictions-v1.csv`: filed
+    rows are never removed. Proposed adjudication: `99-redteam-report.md` §6.4.

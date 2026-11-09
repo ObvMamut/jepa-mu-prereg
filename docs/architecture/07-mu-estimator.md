@@ -68,9 +68,11 @@ where they *should* differ is recorded with its size.
   upstream line it **Mirrors**, and any **Deviation**, which is flagged.
 - §5 is the deviation register against upstream and against the plan's defaults.
 - §6 is the oracle contract.
-- §7 is the implementation contract for Tasks 5, 10, 11 and 13.
-- §8 records the user's gate-1 checkpoint rulings (2026-11-09), item by item: what was
-  asked, what was ruled, and where in 07 and its siblings the ruling is written.
+- §7 is the implementation contract for Tasks 5, 10, 11, 12 and 13. §7.1 pins the exact
+  signatures, which supersede the plan's where they differ.
+- §8 records the user's checkpoint rulings (2026-11-09; items 1–11 from the first
+  checkpoint, items 12–14 from the second), item by item: what was asked, what was
+  ruled, and where in 07 and its siblings the ruling is written.
 - Appendix A holds the data-free sanity check (plan Task 2 Step 5). Appendix B holds the
   oracle numbers.
 
@@ -514,7 +516,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     fixture: upstream sorted count 0 against our paired count 18 on F1 (Appendix B).
     The user ruled (2026-11-09, §8 item 3) that the paired count stays the primary and
     that upstream's sorted count is **also filed, report-only, on the anchor row only**
-    (recipe below).
+    (recipe below). The anchor row is three cells, anchor × b1/b2/b3, and the sorted
+    count is a diagnostic that does not tie to upstream's 1,507 / 147,072. The user
+    confirmed both readings on 2026-11-09 (§8 item 14).
   - `r_tight_tilde` was a pre-listed secondary in round 0. experiment-design §2
     (lines 86–87) pre-lists only max μ and fraction μ > 1, so it is demoted to
     report-only. It is the paper's headline validated statistic, so it is still filed.
@@ -523,7 +527,10 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
 - **Upstream's sorted count, report-only (ruled by the user 2026-11-09, §8 item 3).**
   - *Where.* The three anchor-row cells only: `cifar100__b1`, `cifar100__b2`,
     `cifar100__b3`. No other cell files it, including `cifar100ctx85` and
-    `cifar100pis0002`, whose configuration equals the anchor's.
+    `cifar100pis0002`, whose configuration equals the anchor's. The ruling's wording was
+    "the anchor cell only". Three cells are consistent with ruling 11, which computes
+    anchor μ for all three backbones. The user confirmed this reading on 2026-11-09
+    (§8 item 14).
   - *Fields.* `upstream_sorted_count` (the mean over the 64 draws of count_i),
     `upstream_sorted_total` (the mean of total_i) and `upstream_sorted_frac` (the mean of
     count_i / total_i). They never enter the trigger (D9), the smoke-pair rule (D13) or
@@ -550,10 +557,19 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     V5 (p_tgt = 0.15) and V7 (one init). This field changes only the pairing (V1) on our
     factors, so it is **not** expected to reproduce 1,507 / 147,072. Set beside our
     paired count, it isolates V1's size on the real anchor. Set beside upstream's number,
-    it shows how much the remaining deviations move the count.
+    it shows how much the remaining deviations move the count. The ruling's wording
+    ("so the record ties to upstream's 1,507 / 147,072") cannot be met for that reason.
+    The user confirmed on 2026-11-09 that the field stays a report-only diagnostic and
+    is not required to tie (§8 item 14; Flag 25).
+  - *Inputs* (§7): `DataSide.a_all` (step 1), `DataSide.gamma_data` (step 2),
+    `PredSide.s` and `PredSide.p_tgt` (step 3). Every data side computes `a_all` and
+    `gamma_data`, so no pool row is a special case in code. Only the three anchor-row
+    cells file the result.
   - *Cost.* Two sorts of 589,824 (B1) or 786,432 (B3) values per draw, which is about
-    1.5 s per 64 sorts single-threaded, plus one extra 3,072² `eigh`, about 10 s. That
-    is under a minute for the three cells, at 0 GPU-h.
+    1.5 s per 64 sorts single-threaded. The extra 3,072² `eigh` for `gamma_data` takes
+    about 10 s per CIFAR data side. There are 25 such data sides, including the
+    replicates (D3), so that is about 4 min in all; every other row has N ≤ 1,196 and
+    costs well under a second. The total is 0 GPU-h.
 
 ### D2 — Data space
 
@@ -578,7 +594,11 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
        at its default, re-ordered descending.
 
     It is stored in each cell's JSON (D15). Task 11 computes it and Task 12's
-    `c2_spectral_slope` reads only it.
+    `c2_spectral_slope` reads only it. Because the recipe starts from X, not from Σ,
+    Task 11's data-side entry point receives the subsample X itself:
+    `data_side_from_x(x, m_mean, m_outer)` (§7). C = Σ − x̄x̄ᵀ would be the same matrix in
+    exact arithmetic, but it is not the pinned recipe. Where the mean dominates, as it does
+    for raw pixels, it would also lose most of C's significant digits to cancellation.
   - **The μ data side stays uncentred.** Σ, Σ₁₁ and Σ_X1 are Eq. 2's raw second moments
     E[·]. Centring applies to C2 alone.
 - **Why C2 is centred while μ is not.**
@@ -899,12 +919,21 @@ the grid and selection are in D13).
   Those are the two maps μ reads (D5), so the gain moves exactly the predictor factor
   that the smoke test is meant to probe. Scaling the blocks as well would move the
   training dynamics through parameters μ never sees. Flag 22.
-- **Caveat: LayerNorm before the output map.** μ's W_p is the linear path
-  W_out·W_in, which scales as g². In the network's forward pass, the residual stream
-  passes through the blocks before `out_proj`, and in an I-JEPA-style predictor through a
-  final LayerNorm, which removes most of in_proj's scale. The realized output scale then
-  grows roughly as g, not g². D5 already ignores the blocks, so this is the same
-  approximation every cell makes, but the gain grid makes it bite. G2 reads its result
+- **Caveat: the final LayerNorm before the output map.** μ's W_p is the linear path
+  W_out·W_in, which scales as g². Our predictor applies a **final LayerNorm to the whole
+  sequence before `out_proj`** (pinned in 01 §4.4–§4.6). This is the I-JEPA convention,
+  and upstream does the same: `predictor_norm` is built at `vision_transformer.py:228`
+  and applied at line 284, before `predictor_proj` at line 287. Its blocks are pre-norm
+  (lines 148 and 152).
+  - *With the final norm (our case).* The norm rescales every token to unit scale, so the
+    factor g on `in_proj` does not reach the output. Only `out_proj`'s factor g survives.
+    The realized output scale therefore grows as **≈ g**.
+  - *Without a final norm.* The output would scale **between g and g²**. The `in_proj`
+    path would carry g², while the pre-norm blocks' own contributions, which do not grow
+    with the stream's scale, would carry only g.
+
+  D5 already ignores the blocks, so this is the same approximation every cell makes, but
+  the gain grid makes it bite: μ sees g², and the forward pass sees g. G2 reads its result
   with this caveat (D13). Flag 22.
 
 ### D7 — Exclusion
@@ -1056,8 +1085,9 @@ the grid and selection are in D13).
 
   Plan Task 14 Step 7 reads `trigger_fires`. If it is true, it stops, writes a trigger
   record in `results/gate-ledger.md` and reports to the user, as the step says. The
-  switch to the fallback remains the user's call (decision-memo §5). The report-only
-  fields never change `trigger_fires`.
+  switch to the fallback remains the user's call. That rule comes from plan Task 14 Step
+  7; decision-memo §5 itself says "Switch to the fallback if any of these fires". The
+  report-only fields never change `trigger_fires`.
 - **The I.8 readout (report-only; ruled by the user 2026-11-09, §8 item 2).** μ with the
   predictor factor moved to the theory's equilibrium scale: I.8 reports that
   λ_max(W_pᵀW_p) re-equilibrates to 0.80–1.10 during training (§1.8), and the readout
@@ -1221,7 +1251,7 @@ grids are filed at P0, both on CIFAR-100 with B1 and the anchor's data side:
 
 | Grid | Settings | Role | What it decides |
 |---|---|---|---|
-| init-gain grid (below) | 10 values of the gain g on the D6 draws, anchor mask | **the G2 candidates** | `-mulo` / `-muhi` (Case 1), and θ\*'s calibration |
+| init-gain grid (below) | 10 values of the gain g on the D6 draws, anchor mask | **the G2 candidates** | `-mulo` / `-muhi` (Case 1). Since the second checkpoint (§8 item 12) it no longer sets θ\* |
 | mask-ratio grid (round 1, kept) | 7 values of `enc_mask_scale`, D6 init | **report-only** | nothing. It is filed, with its replicate separation readout, because it is pre-listed and costs only CPU |
 
 ```mermaid
@@ -1504,6 +1534,15 @@ fixes to it are pinned here so that the readout is well defined:
   the LayerNorm-ed targets, so the first steps' loss and gradients are large. Gradient
   clipping at global norm 1.0 (02 §1.2) bounds the update. A non-finite loss is a G2
   failure, handled as below; it is not a reason to change g.
+- *Caveat 4 — one torch draw, not 64 numpy draws.* The classification above holds for the
+  64 D6 numpy draws. A training run starts from **one** torch draw, which matches them in
+  distribution only (D6). One draw can fall outside the 64-draw band. For example, a
+  zero setting's run gives |U| ≥ 1 if its own s_min falls below the 64-draw minimum
+  s_min⁻. So each smoke run computes and logs its own step-0 |U| from its actual
+  W_out·W_in, read through `predictor_linear_path`, against the filed anchor data side
+  (02 §1.8, `runs/{run_id}/step0_mu.json`). A disagreement is recorded and read at G2.
+  The run is never re-seeded on it, because picking a seed after seeing its |U| would
+  select on μ.
 - *If G2 fails*, 05's path applies unchanged: debug the μ and training code, re-run from
   the reserve, and escalate to the pipeline trigger if failure persists after about 10 h
   of reserve spent on the smoke test. Because of caveats 1 and 2, a failure is
@@ -1511,45 +1550,129 @@ fixes to it are pinned here so that the readout is well defined:
   theory's own scope on images. The ledger record must say which reading the debugging
   supports.
 
-**θ\* (ruled: `frac_unstable` units, §8 item 5; calibrated against this pair, §8 items 1
-and 7; 04 §7.3).**
+**θ\* (H2's threshold): the per-domain median, from μ alone** (ruled by the user
+2026-11-09 at the second checkpoint, §8 item 12; units ruled at the first checkpoint, §8
+item 5; 04 §7.3). This replaces the first checkpoint's calibration against the smoke pair,
+which is kept below for the record. The G2 smoke pair stays as the code's μ-collapse
+sanity check, and it no longer sets θ\*.
 
-- *Units.* θ\* is a threshold on a cell's `frac_unstable`. H2's classifier predicts
-  benefit > 0 iff the cell's `frac_unstable` > θ\* (research-question H2, glossed). A
+- *Units* (§8 item 5, unchanged). θ\* is a threshold on a cell's `frac_unstable`. A
   fraction is comparable across cells whose pair counts n_valid_data · L_valid differ by
   orders of magnitude. A raw count is not, and a CIFAR-unit count would have decided H2 in
   advance in the small-N domains.
-- *Stage 1, the rule, frozen at gate 1.* θ\* is the threshold that classifies both the
-  paper's tabular phase boundary (Fig. 4, μ = 1) and the D13 smoke pair. In fraction units
-  the theory's boundary is `frac_unstable` = 0 against > 0, "any unstable mode", and the
-  pair is selected on exactly that split (`-mulo` has `frac_unstable` = 0, `-muhi` has
-  `frac_unstable` > 0). Hence **θ\* = 0**: predict positive iff `frac_unstable` > 0.
-  Under Case 1 this is the rule's only output, and nothing is fitted.
-- *Stage 2, the value, recorded at gate 3.* θ\* = 0 is written into the gate-3 amendment
-  **only if G2 passes**, that is, only if the pair's predicted ordering shows up in
-  training. It is recorded before any grid run and never revised (04 §7.3's two-stage
-  freeze). If G2 does not pass, no θ\* is recorded, and H2 follows G2's failure path.
-- **Consequence noted at write-in (not ruled; for the user).** At the D6 init every primary
-  cell has |U| ≥ L_valid ≥ 96 in every draw (proof above; D9), so every primary cell has
-  `frac_unstable` > 0. H2's classifier then predicts "positive" in **all 24 cells**.
-  - A constant prediction has balanced accuracy ½(TPR + TNR) = ½(1 + 0) = 0.5 exactly, in
-    every domain where both signs occur. Domains with only one sign are excluded by
-    04 §7.3's edge rule.
-  - H2's prediction (≥ 0.75) cannot then be met, and its falsification clause ("CI
-    includes 0.5 in ≥ 2 domains") is met whenever two domains have both signs. H2 is
-    thus decided before any GPU run, unless fewer than 12 cells are sign-resolvable, in
-    which case it is declared underpowered.
-  - The same holds for every θ\* in [0, f_min), where f_min > 0 is the smallest
-    primary-cell `frac_unstable`. Only a θ\* inside the primary grid's own range could
-    discriminate. The pair can place θ\* only within [0, frac(−muhi)), and `-muhi` sits
-    at a gain of at least 5, where t is at least 25× smaller than at D6, so
+- *The rule.* θ\*_dom is the **median `frac_unstable` of the domain's primary cells**,
+  computed from μ alone and frozen at gate 1. The primary cells are the 03 §1b.2 rows with
+  role `primary`, each × {b1, b2, b3}:
+
+  | Domain (`domain` column) | Primary datasets | Cells |
+  |---|---|---|
+  | `ts` | `forda`, `elecdev`, `pendigits` | 9 |
+  | `audio` | `sc35`, `audiomnist` | 6 |
+  | `tab` | `adult`, `helena`, `jannis` | 9 |
+
+  These are exactly the 24 cells `degeneracy_report.json` covers (D9). `predict.py`
+  builds this map from the pool's `role` and `domain` columns and asserts the counts
+  9 / 6 / 9 on the real pool; only a `--fixture` run, whose pool is the fixture's, skips
+  that assertion (§7.1).
+- *The value each cell contributes* is its unrounded float64 64-draw mean `frac_unstable`
+  (D8), the same value the trigger reads (D9). The `%.12g` JSON value is for reading only.
+- *The median, exactly.* Sort the n values ascending as x₁ ≤ … ≤ xₙ.
+  - For n = 9 (`ts`, `tab`) the median is x₅, the value of an actual cell.
+  - For n = 6 (`audio`) it is (x₃ + x₄)/2, computed in float64.
+  - Pinned implementation: `float(np.median(np.asarray(fracs, dtype=np.float64)))`.
+    `np.median` returns exactly these two forms.
+- *The prediction.* A cell in domain dom is predicted positive (benefit > 0) iff
+  `frac_unstable >= theta_star[dom]`, compared on the unrounded float64 values. The
+  comparison is **`>=`**.
+- *Why `>=` and not `>`.* Both settle ties at the median deterministically. They differ
+  in which tie can wipe out one class.
+  - The tie to expect is at the **top**. A saturated cell has `frac_unstable` = 1.0
+    exactly, because every pair is unstable in every draw. Appendix A has 33 of its 36
+    flat-spectrum (α = 0.5) cells exactly saturated.
+  - If more than half of a domain's cells are saturated, the median is 1.0. With `>`, no
+    cell could exceed 1.0, so the domain would predict no positive cell at all. That is
+    the same constant classifier this ruling exists to remove. With `>=`, the saturated
+    cells are predicted positive and the rest negative.
+  - The mirror-image tie, at the bottom, cannot come from an exact zero at the D6 init:
+    every primary cell has `frac_unstable` > 0 (proof above). Below saturation the
+    fractions are ratios of different pair counts, so exact ties between different cells
+    are not expected. If one occurs anyway, `>=` puts the tied cells on the positive side,
+    deterministically.
+  - Under `>=` a domain's prediction is constant only if all its cells have the same
+    fraction, for example all saturated. Then no threshold of any kind could separate
+    them. In that domain H2 again scores exactly 0.5 if both signs occur. If all 24 cells
+    are saturated, the pipeline trigger fires first (D9).
+  - With distinct values, `>=` predicts 5 positive and 4 negative for n = 9, and 3 and 3
+    for n = 6.
+
+  *Worked example (illustrative numbers, not data).* Audio fractions 0.41, 0.55, 0.62,
+  0.70, 1.0, 1.0 give θ\* = (0.62 + 0.70)/2 = 0.66, so the last three cells are predicted
+  positive. Time-series fractions with five of the nine cells at 1.0 give θ\* = 1.0. Under
+  `>=` those five are predicted positive and four negative; under `>` all nine would be
+  negative.
+- *Which rows carry a prediction.* Every pool row whose domain is `ts`, `audio` or `tab`
+  carries one against its domain's θ\*, alternates included. An alternate that gate 3
+  swaps in therefore already has its H2 prediction on file, as the pool exists to ensure
+  (05 §4.2 item 3). Rows of domain `anchor` (the anchor and both smoke grids) carry none.
+- *Frozen at gate 1; never recomputed.* The three values are computed at P0 from the 24
+  primary cells and filed with the predictions. Gate 3 may swap a slot for an alternate,
+  fix the SC variant, or drop a tabular slot under the degradation rule (05 G3, §8 item
+  13). None of these recomputes θ\*. The ruling freezes the value at G1, and recomputing it
+  after G3 would make θ\* depend on a later choice, a second forking path, even though that
+  choice is outcome-blind. As a consequence, after a swap or a drop a domain's grid cells
+  need not split evenly around its θ\*.
+- *Outcome-blind.* The rule reads `frac_unstable` only. It reads no benefit, accuracy,
+  pilot timing or resolvability. Resolvability is an outcome, so all 9 / 6 / 9 cells enter
+  the median whether or not they later turn out sign-resolvable.
+- *What H2 now tests.* Within each domain: do the cells that μ places in the upper half
+  (`frac_unstable` ≥ the domain's median) have positive benefit, and those in the lower
+  half non-positive? It is scored by balanced accuracy over the sign-resolvable cells
+  (04 §7.3). In short, "do higher-μ cells benefit more", scored on sign. This is a
+  relative, within-domain test. It does not test the theory's absolute μ = 1 boundary,
+  because at the D6 init every primary cell lies above that boundary (|U| ≥ L_valid).
+  H1 asks whether μ ranks the effect sizes d; H2 asks whether μ's median split predicts
+  their sign.
+- *Fields.*
+  - Each cell JSON (D15) gets `theta_star_domain` (float, its domain's θ\*) and
+    `h2_predicted_positive` (bool). Both are JSON `null` on `anchor`-domain cells.
+  - `prereg/predictions-v1.csv` gets the same two columns, appended last (§7).
+  - Computed by `aggregate.h2_theta_star` (§7) after every cell summary exists. Task 13
+    therefore writes the cell files and the CSV only after all summaries are computed.
+  - `prereg/preregistration.md` quotes the three values.
+
+**Superseded: θ\* = 0 (first checkpoint, §8 item 5), kept for the record.**
+
+- *What it was.* θ\* was calibrated on the paper's tabular boundary (Fig. 4, μ = 1) plus
+  this smoke pair. In fraction units both split at "any unstable mode" (`-mulo` has
+  `frac_unstable` = 0 and `-muhi` has `frac_unstable` > 0). That gave **θ\* = 0**: predict
+  positive iff `frac_unstable` > 0. The rule froze at G1, and the value was to be recorded
+  at G3 only if G2 passed.
+- *Why it made H2 constant.* At the D6 init every primary cell has |U| ≥ L_valid ≥ 96 in
+  every draw (proof above; D9), so every primary cell has `frac_unstable` > 0. The
+  classifier predicted "positive" in all 24 cells.
+  - In a domain whose resolvable cells include both signs, a constant "positive" has
+    TPR = 1 and TNR = 0, so balanced accuracy ½(TPR + TNR) is exactly 0.5. 04 §7.3's
+    stratified bootstrap keeps both signs in every replicate, so the 95% CI is the single
+    point 0.5.
+  - H2's pass criterion (≥ 0.75) therefore failed in every domain where H2 could be scored,
+    that is, every domain with ≥ 6 resolvable cells of both signs. Its falsification clause
+    (CI includes 0.5 in ≥ 2 such domains) was met as soon as two such domains existed.
+  - A domain whose resolvable cells all had one sign was excluded by the edge rule, and
+    fewer than 12 resolvable cells made H2 underpowered.
+  - Which of these happened depended on the outcomes, but none of them could be a pass.
+    The verdict was fixed before any GPU run.
+  - The same held for every θ\* in [0, f_min), where f_min > 0 is the smallest
+    primary-cell fraction. The pair could place θ\* only within [0, frac(−muhi)). `-muhi`
+    sits at a gain of at least 5, where t is at least 25× smaller than at D6, so
     frac(−muhi) is expected to lie far below every primary cell's fraction.
-  - 07 does not re-decide the ruling. The consequence is recorded in Flag 23, in 99 §6.4
-    and in the gate ledger's "noted at write-in" list.
+- *How it was settled.* Task 3b recorded this for the user (Flag 23). The user replaced
+  the calibration with the median rule above at the second checkpoint (§8 item 12;
+  Flag 29).
 
 **Flags.** Flag 12 (Case 2 forced on the mask grid; now ruled moot for G2), Flag 13 (the
 predictor-scale lever, now adopted), Flag 17 (the mask grid, now report-only), Flag 22
-(the init-gain grid's construction), Flag 23 (θ\* = 0 and H2).
+(the init-gain grid's construction), Flag 23 (θ\* = 0 made H2 constant; superseded),
+Flag 29 (θ\* = the per-domain median, `>=`), Flag 32 (each smoke run's step-0 |U|).
 
 ### D14 — Licensing and provenance: oracle, not transcription
 
@@ -1588,6 +1711,7 @@ predictor-scale lever, now adopted), Flag 17 (the mask grid, now report-only), F
   | pre-listed secondaries | `frac_unstable`, `frac_unstable_sd`, `mu_max`, `mu_max_min`, `mu_max_max` |
   | report-only | `r_tight_tilde`, `r_tight_tilde_min`, `r_tight_tilde_max`; `frac_unstable_rayleigh` (the same mean fraction with t^R in place of t, D5 R5); `unstable_count_eq`, `frac_unstable_eq`, `mu_max_eq` (the I.8 readout, D9; every cell); anchor-row cells only: `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` (D1); mask-grid cells only: `frac_unstable_replicate` (D13) |
   | C2 input | `lam_centred` (all N eigenvalues of the centred covariance, descending, D2; one per dataset row, repeated in its cells) |
+  | H2 prediction (D13 θ\*; ts, audio and tab cells; JSON `null` on anchor-domain cells) | `theta_star_domain` (float: the cell's domain median, the same in every cell of that domain), `h2_predicted_positive` (bool: `frac_unstable >= theta_star_domain` on unrounded values) |
   | diagnostics | `n_valid_data`, `n_excluded_data`, `n_excluded_pred` (64 ints), `n_negative_c`, `decoupling_residual` |
   | H5 controls and H3b (D10, D11) | `data_side_only` (C4, an int), `pred_side_only` (C5, a float: the mean over draws), `pred_factor_scalar` (T_b of the cell's backbone), and the grid constants they used, `t_bar` and `r_bar` (the same in every cell, repeated so each file is self-contained) |
   | predictor non-normality (report-only, per backbone, repeated in its cells) | `spectral_radius_over_smax` (64 floats), `overlap_median` (median \|⟨u_ℓ, y_ℓ⟩\| over draws and valid modes) |
@@ -1604,6 +1728,9 @@ predictor-scale lever, now adopted), Flag 17 (the mask grid, now report-only), F
     from §6.3's float32 size-map values, which 12 digits recover exactly.)
   - **Run-level outputs** besides the cell files: `degeneracy_report.json` (D9) and
     `smoke_pair.json` (D13), both canonical JSON and both covered by `OUTPUTS.sha256`.
+  - **Write order.** `theta_star_domain` depends on all 24 primary cells, so the writer
+    computes every cell summary first, then θ\* (§7 `h2_theta_star`), and only then
+    writes the cell files and the CSV.
   - **Row-specific fields.** Two cells whose configurations are equal (03 §1b.2:
     `cifar100ctx85` and `cifar100pis0002` against `cifar100`) must agree bit for bit on
     every field they share. The fields only one role carries (`upstream_sorted_*`,
@@ -1685,7 +1812,9 @@ upstream's list and must be excluded (counted) on ours.
 Our side is built through the same entry points P0 uses. The predictor side is
 `pred_side_from_matrices(w_p, p_tgt = 0.5)` (D5), with w_p = W_proj · W_embed rebuilt from
 the golden's integer numerators and denominators and stacked as a single draw. The data
-side is the fixture's Σ with the analytic Bernoulli(0.5) moments.
+side is `data_side_from_x` (§7) on the 512 tokens the golden stores, with the analytic
+Bernoulli(0.5) coordinate moments ρ = 0.5·1 and P = 0.25·11ᵀ + 0.25·I. Its Σ = XᵀX/512 is
+the fixture's Σ exactly, because every entry of X is ±1.
 
 | Quantity (golden key) | Our quantity | Fixtures |
 |---|---|---|
@@ -1768,21 +1897,22 @@ anchor, and 0.4324–0.4331 against 0.4353–0.4365 across the mask grid.
 
 ---
 
-## 7. Implementation contract (what Tasks 5, 10, 11 and 13 must not guess)
+## 7. Implementation contract (what Tasks 5, 10, 11, 12 and 13 must not guess)
 
 | Item | Pinned in |
 |---|---|
 | Linear algebra (frozen core): `scipy.linalg.eigh(S)` with S = (A + Aᵀ)/2 and every other argument at its scipy 1.17.1 default, for Σ₁₁ (vectors) and Σ (`eigvals_only=True`); results re-ordered descending. `scipy.linalg.svd(W_p, compute_uv=False, lapack_driver="gesdd")` for s. Report-only diagnostics: `scipy.linalg.svd(W_p, lapack_driver="gesdd")` for u, y and `scipy.linalg.eigvals(W_p)` for the spectral radius. The prototype (Appendix A) uses `numpy.linalg` and is not bound by this row | D2, D4, D5 |
-| `DataSide.lam` = eig(Σ) desc (report-only); `DataSide.lam_centred` = eig of the centred covariance C = X_cᵀX_c/n, symmetrized, `scipy.linalg.eigh(eigvals_only=True)`, desc (the only C2 input; `c2_spectral_slope(ds.lam_centred)`); `.a`, `.c` (signed), `.r = \|c\|/a` on non-excluded k; `.n_excluded`; `.decoupling_residual` | D2, D4, D7 |
+| `DataSide.lam` = eig(Σ) desc (report-only); `DataSide.lam_centred` = eig of the centred covariance C = X_cᵀX_c/n, symmetrized, `scipy.linalg.eigh(eigvals_only=True)`, desc (the only C2 input; `c2_spectral_slope(ds.lam_centred)`); `.a`, `.c` (signed), `.r = \|c\|/a` on non-excluded k; `.a_all` and `.gamma_data` (all N values, for the sorted count); `.n_excluded`; `.decoupling_residual`. Entry point `data_side_from_x(x, m_mean, m_outer)`, which receives the subsample X itself. Exact fields, shapes, dtypes, order and steps: §7.1 | D1, D2, D4, D7, §7.1 |
 | `masked_moments(Σ, ρ, P) → (Σ ⊙ P, Σ·diag(ρ))`, where ρ and P are coordinate-level exact means over 1,024 draws | D3 |
-| `PredSide.s` (64 × d_fam, desc); `.t = p_tgt/s`, NaN where excluded; `.n_excluded` per draw | D5, D7 |
+| `PredSide.s` (64 × d_fam, desc); `.t = p_tgt/s`, NaN where excluded; `.n_excluded` per draw; `.p_tgt`; report-only `.overlap` and `.spectral_radius_over_smax` (§7.1) | D5, D7, §7.1 |
 | `pred_side_from_matrices(w_p: ndarray (n_draws, d_fam, d_fam), p_tgt: float) -> PredSide`, deterministic; `predictor_side(recipe, p_tgt, n_draws, rng, gain: float = 1.0) -> PredSide` builds W_p = (gain·W_out) · (gain·W_in) from `init_draws` (each factor scaled once in float64, then multiplied) and must call it; `test_upstream_oracle` calls it on the golden's W_p. This signature supersedes plan Task 11's | D5, D6, §6.2 |
 | `init_draws`: `default_rng(0)` per backbone; W_in (d_pred × d_fam) drawn before W_out (d_fam × d_pred), 0.02·N(0,1); assert \|w\| < 2 on the unscaled draws | D6 |
 | torch predictor for the two G2 runs: after `build_predictor` and before the optimizer, under `torch.no_grad()`, `in_proj.weight.mul_(g)` and `out_proj.weight.mul_(g)` with g = the run config's `pred_init_gain`; the runner asserts `pred_init_gain == 1.0` unless the run id ends in `-mulo` / `-muhi` | D6 |
 | `unstable_count(r, t, thresh=1.0)`: drop NaN t first; return exactly `int((r[:, None] * t[None, :] > thresh).sum())` without materializing it. Pinned method: sort t ascending, j = searchsorted(t, thresh / r, side="right"), then move each j left while `r[k] * t[j-1] > thresh` and right while `not r[k] * t[j] > thresh` (valid because rounded multiplication is monotone in t). π_k and π_ℓ and `mu_max` = fl(r_max · t_max) follow from the same monotonicity | D1 |
 | `test_unstable_count_exact` (Task 11): equality with the materialized brute force, integer for integer, at thresh ∈ {1, 1 − 1e-6, 1 + 1e-6}, on (i) random log-normal r and t and (ii) adversarial t containing thresh / r_k, `nextafter(thresh / r_k, 0)` and `nextafter(thresh / r_k, inf)` for every k | D1 |
 | `cell_summary`: the D8 aggregation table, field by field, including the I.8 readout (`s_eq = s / s[:, :1]`, `t_eq = p_tgt / s_eq`, NaN where D7 excludes, then D1's counter); JSON `null` for excluded t | D8, D9, D15 |
-| `upstream_sorted_count` (anchor-row cells only): D1's six-step sorted recipe, float64 quotient, absolute 1e-12 floor; fields `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` | D1 |
+| `upstream_sorted_count(ds, ps) -> dict` (anchor-row cells only): D1's six-step sorted recipe on `ds.a_all`, `ds.gamma_data`, `ps.s` and `ps.p_tgt`, float64 quotient, absolute 1e-12 floor; fields `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` | D1, §7.1 |
+| `h2_theta_star(summaries, domain_cells) -> dict[str, float]`: θ\*_dom = `float(np.median(...))` of the unrounded `frac_unstable` over the domain's primary cells; then each `ts`/`audio`/`tab` row gets `theta_star_domain` and `h2_predicted_positive = frac_unstable >= theta_star_domain`, and every other row gets `null` for both | D13, D15, §7.1 |
 | `degeneracy_report(summaries, grid_cells) -> dict`: exactly D9's field table (`n_cells`, `saturation_statistic`, `saturation_threshold`, `cells`, `n_saturated`, `n_zero`, `saturated_cells`, `zero_cells`, `all_saturated`, `all_zero`, `trigger_fires`, and report-only `n_distinct`, `frac_unstable_range`, `frac_unstable_eq_range`); `saturated` = `frac_unstable >= 0.99` and `zero` = `unstable_count == 0.0`, on unrounded float64 means; `trigger_fires` = all 24 saturated or all 24 zero. This supersedes plan Task 11's "per statistic: all_zero, all_saturated, n_distinct" and Task 14 Step 7's reading | D9 |
 | `smoke_pair.json`: classification zero / positive / mixed from `unstable_count_max` / `unstable_count_min`; `-mulo` = smallest-g zero, `-muhi` = largest-g positive; the five order checks; `pair: null` plus a reason on escalation; `mask_grid_readout` with the paired SD | D13 |
 | `side_ablations`: t̄ and r̄ pooled geometric means over grid cells (anchor out); C4 over k, C5 over ℓ; output fields `data_side_only`, `pred_side_only`, `pred_factor_scalar`, `t_bar`, `r_bar` | D10, D11, D15 |
@@ -1790,8 +1920,166 @@ anchor, and 0.4324–0.4331 against 0.4353–0.4365 across the mask grid.
 | mask seeding: a fresh `np.random.default_rng(12345)` per pool row, consumed sequentially within the row; the mask-grid replicate uses a fresh `np.random.default_rng(12346)` per mask setting | D3 |
 | p_tgt = mean target fraction over the same 1,024 draws | D5 |
 | init-gain grid (10 rows, the G2 candidates) and mask-ratio grid (7 rows, report-only, plus the replicate), both computed at P0 | D13 |
-| predictions CSV (`prereg/predictions-v1.csv`), one line per (pool row × backbone) = 77 lines plus a header, sorted by `cell_id`, floats `%.12g`. Columns in order: `cell_id, dataset, backbone, domain, role, unstable_count, unstable_count_sd, unstable_count_min, unstable_count_max, unstable_count_eps_lo, unstable_count_eps_hi, mu_max, frac_unstable, data_side_only, pred_side_only, pred_factor_scalar, c1_log_size, c2_spectral_slope, c3_mst_id, n_modes, n_excluded, decoupling_residual, mu_subsample_sha256, mask_moments_sha256, frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain`. This is plan Task 13's list with the last four columns appended; it supersedes that list | D9, D13, D15 |
+| predictions CSV (`prereg/predictions-v1.csv`), one line per (pool row × backbone) = 77 lines plus a header, sorted by `cell_id`, floats `%.12g`. Columns in order: `cell_id, dataset, backbone, domain, role, unstable_count, unstable_count_sd, unstable_count_min, unstable_count_max, unstable_count_eps_lo, unstable_count_eps_hi, mu_max, frac_unstable, data_side_only, pred_side_only, pred_factor_scalar, c1_log_size, c2_spectral_slope, c3_mst_id, n_modes, n_excluded, decoupling_residual, mu_subsample_sha256, mask_moments_sha256, frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain, theta_star_domain, h2_predicted_positive` (30 columns). This is plan Task 13's 24-column list with the last six columns appended; it supersedes that list. Two serialization pins for the new columns: JSON `null` is an empty CSV field, and a bool is written `true` / `false` (lowercase, as in JSON). `theta_star_domain` is `%.12g` like every float | D9, D13, D15 |
 | run outputs: `cells/{cell_id}.json`, `degeneracy_report.json`, `smoke_pair.json`, `OUTPUTS.sha256` (covering all of them), plus `../predictions-v1.csv` | D9, D13, D15 |
+
+### 7.1 Pinned signatures (fix round 1, 2026-11-09)
+
+**Why this subsection exists.** Plan Task 11 gives `DataSide` six fields and an entry
+point `data_side_from_sigma(sigma, m_mean, m_outer)` that receives Σ only. Two of the
+checkpoint's rulings need more than Σ:
+
+- C2's `lam_centred` is computed from the centred subsample X_c (D2). Σ alone does not
+  contain x̄, and the shortcut C = Σ − x̄x̄ᵀ is not the pinned recipe.
+- Upstream's sorted count (D1) needs **all N** clamped eigenvalues of Σ₁₁ and the singular
+  values of Σ_X1. The plan's `DataSide.a` holds only the non-excluded eigenvalues, and
+  nothing holds Σ_X1's singular values.
+
+Plan Task 12 also still says it consumes `DataSide.lam`, which the C2 ruling replaced with
+`lam_centred` (§8 item 9).
+
+The signatures below therefore **supersede** plan Task 11's `DataSide`,
+`data_side_from_sigma` and `PredSide`, and plan Task 12's "Consumes: `DataSide.lam`". The
+plan file is not edited. Where it and this subsection disagree, this subsection wins
+(Flag 31). Every array is `float64` unless stated otherwise, and "desc" means descending
+order, obtained by reversing scipy's ascending output.
+
+```python
+# spectrum.py
+@dataclass(frozen=True)
+class DataSide:
+    lam: np.ndarray  # (N,) eigh(Σ), desc. Report-only (D2)
+    lam_centred: np.ndarray  # (N,) eigh(C), desc. The only C2 input (D2)
+    a: np.ndarray  # (n_valid,) non-excluded eigh(Σ11), desc (D4, D7)
+    c: np.ndarray  # (n_valid,) signed v_kᵀ Σ_X1 v_k, in a's order (D4)
+    r: np.ndarray  # (n_valid,) |c| / a, in a's order; filed as r_modes (D15)
+    a_all: np.ndarray  # (N,) all eigh(Σ11), desc, clamped at 0 (D1 step 1)
+    gamma_data: np.ndarray  # (N,) singular values of Σ_X1, desc (D1 step 2)
+    n_excluded: int  # N - n_valid (D7)
+    decoupling_residual: float  # δ_dec over the non-excluded modes (D4)
+
+
+def second_moment(x: np.ndarray) -> np.ndarray:
+    """(n, N) -> (N, N): S = xᵀx / n, returned as (S + Sᵀ) / 2 (D2)."""
+
+
+def centred_covariance(x: np.ndarray) -> np.ndarray:
+    """(n, N) -> (N, N): X_c = x - mean(x, axis=0); C = X_cᵀX_c / n; returns (C + Cᵀ) / 2."""
+
+
+def data_side_from_x(x: np.ndarray, m_mean: np.ndarray, m_outer: np.ndarray) -> DataSide:
+    """x: (n, N) float64, C-contiguous, rows in mu_subsample.json order (03 §5.1).
+
+    m_mean (N,) and m_outer (N, N) are the coordinate-level ρ and P of D3, i.e. the
+    output of expand_moments. expand_moments and masked_moments keep plan Task 11's
+    signatures.
+    """
+
+
+# predictor_side.py
+@dataclass(frozen=True)
+class PredSide:
+    s: np.ndarray  # (n_draws, d_fam) all singular values, desc (D5)
+    t: np.ndarray  # (n_draws, d_fam) p_tgt / s, NaN where D7 excludes
+    n_excluded: np.ndarray  # (n_draws,) int64
+    p_tgt: float  # the cell's realized p_tgt (D5)
+    overlap: np.ndarray  # (n_draws, d_fam) |<u_l, y_l>|, NaN where excluded. Report-only
+    spectral_radius_over_smax: np.ndarray  # (n_draws,) report-only (Appendix A.1b)
+
+
+# aggregate.py
+def upstream_sorted_count(ds: DataSide, ps: PredSide) -> dict[str, float]:
+    """D1's sorted recipe. Called on the three anchor-row cells only."""
+
+
+def h2_theta_star(
+    summaries: Mapping[str, Mapping[str, Any]],
+    domain_cells: Mapping[str, Sequence[str]],
+) -> dict[str, float]:
+    """{domain: float(np.median(frac_unstable over domain_cells[domain]))} (D13)."""
+
+
+# controls.py (plan Task 12): the signature is unchanged; the argument is lam_centred
+def c2_spectral_slope(lam: np.ndarray) -> float:
+    """Called as c2_spectral_slope(ds.lam_centred), never on ds.lam."""
+```
+
+**`data_side_from_x`, step by step.** The steps are numbered so that a test can name the
+one it checks. Steps 1–6 are the frozen μ core. Steps 7–9 feed report-only fields and C2.
+
+1. Assert `x.dtype == float64`, `x.ndim == 2`, `x.flags.c_contiguous`, a finite x,
+   `m_mean.shape == (N,)` and `m_outer.shape == (N, N)`.
+2. Σ = `second_moment(x)`; `lam` = `scipy.linalg.eigh(Σ, eigvals_only=True)`, reversed.
+3. (Σ₁₁, Σ_X1) = `masked_moments(Σ, m_mean, m_outer)` (D3).
+4. (a_raw, V) = `scipy.linalg.eigh((Σ₁₁ + Σ₁₁ᵀ)/2)`. Reverse a_raw and V's columns
+   together.
+5. n_valid = #{k : a_raw,k > 1e-12 · a_raw,1} (D7). Because a_raw is descending, the
+   valid modes are its first n_valid entries, so `a` = a_raw[:n_valid] and V_v =
+   V[:, :n_valid]. `n_excluded` = N − n_valid.
+6. M = V_vᵀ Σ_X1 V_v; `c` = diag(M); `r` = |c| / a; `decoupling_residual` =
+   ‖M − diag(diag M)‖_F / ‖M‖_F (D4).
+7. `a_all` = max(a_raw, 0), all N entries. On the valid modes the clamp changes nothing,
+   so `a == a_all[:n_valid]` holds exactly; a test asserts it.
+8. B = Σ_X1ᵀ Σ_X1; `gamma_data` = √max(0, `scipy.linalg.eigh((B + Bᵀ)/2,
+   eigvals_only=True)`), reversed (D1 step 2).
+9. `lam_centred` = `scipy.linalg.eigh(centred_covariance(x), eigvals_only=True)`,
+   reversed (D2).
+
+`n_negative_c` (D15) = `int(np.count_nonzero(ds.c < 0.0))`, over the non-excluded modes
+only. An excluded mode has a_k ≈ 0, so its Rayleigh quotient is rounding noise of either
+sign and would make the count meaningless. `n_valid_data` = `len(ds.a)`.
+
+**`pred_side_from_matrices`, step by step** (signature as in the §7 table).
+
+1. Assert `w_p.dtype == float64` and `w_p.ndim == 3` with shape (n_draws, d_fam, d_fam).
+2. Per draw: `s` = `scipy.linalg.svd(W_p, compute_uv=False, lapack_driver="gesdd")`
+   (frozen core); excluded where s_ℓ ≤ 1e-12 · s₁ (D7); `t` = p_tgt / s, NaN where
+   excluded.
+3. Per draw, report-only: (U, _, Vh) = `scipy.linalg.svd(W_p, lapack_driver="gesdd")`;
+   `overlap`[ℓ] = |U[:, ℓ] · Vh[ℓ, :]| (y_ℓ = Vh[ℓ, :] is an eigenvector of W_pᵀW_p,
+   D5 R5), NaN where step 2 excludes; `spectral_radius_over_smax` =
+   max|`scipy.linalg.eigvals`(W_p)| / s₁.
+
+Step 3's singular values are never used: s always comes from step 2. The Rayleigh
+readout t^R = t · overlap (D5 R5) is computed inside `cell_summary` for
+`frac_unstable_rayleigh`. `overlap_median` (D15) is `np.nanmedian` over all draws and
+modes.
+
+**`h2_theta_star` and the two H2 fields.**
+
+- `summaries` maps `cell_id` to that cell's `cell_summary` output, with unrounded float64
+  values. `domain_cells` maps each of `ts`, `audio`, `tab` to its primary `cell_id`s (D13
+  table). `predict.py` builds `domain_cells` from the pool's `role == "primary"` rows and
+  asserts the lengths 9 / 6 / 9, except under `--fixture`.
+- It returns `{domain: float(np.median(np.asarray([summaries[c]["frac_unstable"] for c in
+  cells], dtype=np.float64)))}`. It raises if a domain's list is empty or names a cell not
+  in `summaries`.
+- `predict.py` then sets the two fields on every row. If the row's domain has a θ\*:
+  `theta_star_domain = theta[domain]` and `h2_predicted_positive = bool(frac_unstable >=
+  theta[domain])`, both on unrounded values. Otherwise (`anchor`) both are `None`, which
+  is JSON `null`.
+- Only then are the cell files and the CSV written (D15, write order).
+
+**Memory and cost.** At the CIFAR anchor, X and X_c are each 20,000 × 3,072 float64 =
+492 MB, and each N × N matrix (Σ, Σ₁₁, Σ_X1, V, B, C) is 75 MB. Peak resident memory is
+about 1.5 GB of the laptop's 31 GB (constraints.md). Step 8's extra `eigh` costs about
+10 s per CIFAR data side (D1). All of it is CPU: 0 GPU-h against the 300 GPU-h budget.
+
+**What each test pins** (Task 11, in addition to the plan's list):
+
+- `test_data_side_fields`: shapes and dtypes as above; `a == a_all[:n_valid]` exactly;
+  `a_all >= 0`; every desc array non-increasing.
+- `test_lam_centred_shift_invariant`: centring removes a constant shift, so
+  `lam_centred` of X + 1e4·11ᵀ equals `lam_centred` of X (unit-scale Gaussian X, n = 2,000,
+  N = 32, `default_rng(0)`) to 1e-9 relative. The shortcut Σ − x̄x̄ᵀ fails this test: at
+  that shift Σ's entries are about 1e8, and float64 rounding of them alone is about 1e-8
+  absolute. Measured during this write-up (uv numpy, seed 0): worst relative error
+  5.2e-14 for the recipe and 7.7e-7 for the shortcut.
+- `test_gamma_data_is_svd`: `gamma_data` equals `scipy.linalg.svdvals(Σ_X1)` to 1e-10
+  relative on non-zero values.
+- `test_h2_theta_star`: odd and even counts, the n = 6 midpoint, a domain with ≥ 5 of 9
+  values at exactly 1.0 (θ\* = 1.0, and `>=` predicts those cells positive), and the
+  `null` fields on an anchor row.
 
 ---
 
@@ -1802,6 +2090,12 @@ one touches a binding file, or a pin the hierarchy puts above 07. It gave option
 consequences, the reviewer's recommendation and a provisional pin. The user ruled on all
 of them at plan Task 3 Step 6, on 2026-11-09, and Task 3b wrote the rulings in. The
 rulings are also entry 1 of `results/gate-ledger.md`.
+
+The review of that write-in raised two more questions only the user could settle: H2 was
+decided in advance under θ\* = 0, and the budget had no rule for what to cut when the
+pilot overruns. The user ruled on both, and confirmed two readings, at a **second
+checkpoint** the same day. Those are items 12–14, written in by Task 3b fix round 1, and
+entry 2 of the gate ledger.
 
 Each item keeps its original number, so older cross-references still resolve. Items 10
 and 11 were raised outside 07 (by 03 and by the reviewer) and ruled at the same
@@ -1822,6 +2116,9 @@ original text visible.
 | 9 | C2's spectrum | **Centred, not standardized** covariance of the same subsample (`lam_centred`); μ stays uncentred | D2, D15, §7; 03 §5.2; 04 §6; gloss on experiment-design §5 |
 | 10 | TAB "≤ 0.5 A100-h" restriction | **Replaced by the pilot-timing rule** already in that row | glosses on experiment-design §1 and §6 row 10, research-question §1, decision-memo §4.1, §4.2 and §5; 05 G3 |
 | 11 | The candidate pool | **As listed** in 03 §1b | 03 §1b.6, Flag 24 |
+| 12 | *(second checkpoint)* H2's θ\*, given that θ\* = 0 made H2 constant | **θ\*_dom = the per-domain median `frac_unstable` of the primary cells**, from μ alone, frozen at G1. The smoke pair no longer sets θ\* | D13 (θ\*), D15, §7, §7.1; 01 §6.4; 02 §9; 04 §7.3; 05 §4.2, G1–G3; glosses on research-question H2 and decision-memo §4.2 change 4; Flags 23, 29 |
+| 13 | *(second checkpoint)* What G3 cuts if the pilot projects total spend > 180 h | **A pre-registered, outcome-blind degradation rule:** first drop to 2 tabular slots, then cut LR-sweep breadth; otherwise the pilot-budget trigger | 05 G3, §5.3, §5.5, §5.6, §8.2; 02 §4.2; 03 §6; 04 §7.1; glosses on experiment-design §1, §4, §6, research-question §1 and decision-memo §4.1, §4.2 change 1, §5 trigger 2; ledger; Flag 30 |
+| 14 | *(second checkpoint)* Keep the extra glosses? Sorted count report-only? | **Both confirmed:** the glosses on research-question §1 and decision-memo §4.1, §4.2 and §5 trigger 2 stay; the sorted count stays report-only, on the three anchor-row cells, and need not tie to 1,507 / 147,072 | D1; 99 §6.4; Flag 25 |
 
 **1. The smoke pair** (Flags 12, 13, 17, 22). *Asked:* option A, the 7-setting
 mask-ratio grid with an ordinal Case 2 (pinned until ruled), or option B, a
@@ -1860,6 +2157,9 @@ Upstream's sorted count is filed report-only on `cifar100__b1/b2/b3` as
 `upstream_sorted_count`, `upstream_sorted_total` and `upstream_sorted_frac`, by D1's
 six-step recipe. It isolates V1 on the real anchor. It is not expected to reproduce
 upstream's 1,507 / 147,072, which also carries V2, V3, V5 and V7.
+- The ruling said "the anchor row". That row is three cells, anchor × b1/b2/b3, which is
+  consistent with ruling 11's anchor μ for all three backbones. The user confirmed this
+  reading, and the report-only status, at the second checkpoint (item 14).
 
 **4. Realized mask moments and p_tgt** (Flags 4, 7). *Ruled:* **confirmed.** The anchor's
 p_tgt is the realized ≈ 0.435, not upstream's 0.15, and the masks' exact moments replace
@@ -1871,6 +2171,9 @@ research-question H2 carries the gloss. Calibrated against the Case 1 pair and t
 tabular boundary, θ\* = 0: positive iff `frac_unstable` > 0. The rule freezes at gate 1,
 and the value is recorded at gate 3 only if G2 passes (D13; 04 §7.3). See "noted at
 write-in" below for what this does to H2.
+- **Superseded in part by item 12.** The units stand. The calibration against the pair,
+  and with it θ\* = 0 and the gate-3 recording, are replaced by the per-domain median,
+  frozen at gate 1 (D13).
 
 **6. Oracle, not transcription** (Flag 14). *Ruled:* **approved.** experiment-design §2
 carries the gloss "specified from the paper's equations; released code used as a test
@@ -1918,6 +2221,52 @@ SpokenArabicDigits (299 tokens), ALOI (128 tokens) and `sc11` stay in. Anchor μ
 computed for all three backbones (03 Flag 24 / R9, the superset accepted). Jannis's exact
 counts (60,287 / 6,699 / 16,747) are confirmed.
 
+**12. H2's θ\*: the per-domain median** (second checkpoint; Flags 23, 29). *Asked:* the
+write-in found that θ\* = 0 made H2's classifier constant (below, "noted at write-in"), so
+H2 was decided before any GPU run. *Ruled:* **θ\*_dom is the per-domain median
+`frac_unstable` of the primary cells, computed from μ alone and frozen in the
+pre-registration at G1.** The G2 smoke pair stays as the μ-collapse sanity check and no
+longer sets θ\*.
+- *Pinned at write-in* (D13, D15, §7.1):
+  - the cell sets `ts` 9, `audio` 6, `tab` 9 (03 §1b.2 primaries × b1/b2/b3);
+  - the unrounded 64-draw mean as each cell's value;
+  - `np.median` (x₅ for n = 9; (x₃ + x₄)/2 for n = 6);
+  - the prediction `frac_unstable >= θ*_dom`, with `>=` so that a median of 1.0 from
+    saturated cells does not empty the positive class;
+  - the fields `theta_star_domain` and `h2_predicted_positive`, in the cell JSON and as
+    the CSV's last two columns;
+  - no recomputation at G3, after a swap or a dropped slot.
+- *What H2 now tests:* within each domain, whether the cells μ ranks in the upper half
+  have positive benefit and the lower half non-positive. It no longer tests the absolute
+  μ = 1 boundary, which every primary cell already exceeds at D6.
+- *Knock-on, recorded:* the first H2 gloss's "exceeds θ\*" and 04's `> θ*` become `>=`.
+  The second gloss on research-question H2 says so (Flag 29).
+
+**13. The G3 degradation rule** (second checkpoint; Flag 30; 05 G3 holds the full rule).
+*Asked:* what G3 cuts when the pilot projects more than 180 h. *Ruled:* **first drop to 2
+tabular slots, keeping ≥ 2 datasets per domain; then cut the LR sweep's breadth;
+pre-registered and outcome-blind.**
+- *Pinned at write-in:*
+  - the quantity is projected **total** spend P: matrix rows 1–14 plus the two named
+    reserve items, the LR sweeps and the fixed-horizon continuations;
+  - the dropped slot is the tabular slot with the highest pilot-projected slot cost, ties
+    to the slug first in byte order;
+  - "cut LR-sweep breadth" is 05 §5.3's pre-registered 2-point sweep {3e-4, 1e-3},
+    dropping 3e-3, for every cell and both arms;
+  - 03 §6's SC rule (A → B → C) is applied inside each level, so the order is L0-A,
+    L0-B, L0-C, L1-A, …, L2-C, and the first combination with P ≤ 180 h is chosen;
+  - if none fits, the pilot-budget trigger fires.
+- *Bad news, stated plainly:* with the named items included, even the planning-rate
+  plan (177 h + 20–28 h) is over 180 h at SC-A. At Table 11's rates the rule keeps the
+  study only at SC-C with 2 tabular slots, and also needs the 2-point sweep if row 11
+  scales too. Table: 05 G3.
+
+**14. Confirmations** (second checkpoint; Flag 25). *Ruled:* the glosses Task 3b added
+beyond the minimum (research-question §1; decision-memo §4.1, §4.2 change 1, §5 trigger 2)
+stay. Upstream's sorted count stays a report-only diagnostic and is not required to tie
+to 1,507 / 147,072. It is filed on the three anchor-row cells, anchor × b1/b2/b3, which is
+consistent with ruling 11 (D1).
+
 **Noted at write-in (not ruled; for the user, also in the gate ledger).**
 
 - **H2 is decided in advance at the D6 init** (Flag 23). With θ\* = 0 in fraction units,
@@ -1927,6 +2276,8 @@ counts (60,287 / 6,699 / 16,747) are confirmed.
   is declared underpowered. The same holds for any θ\* below the smallest primary-cell
   fraction. This follows from rulings 1, 3 and 7 together with the D13 proof. 07 records
   it and does not re-decide.
+  - **Resolved at the second checkpoint by item 12.** Under the median rule both classes
+    are non-empty in every domain unless all its cells share one fraction (D13).
 - **P0's CPU time** (Flag 21): ≈ 2.5 h single-threaded, pessimistic, against plan Task 14
   Step 5's "under 1 h". The init-gain rows add ≤ 60 min and the replicate ≤ 40 min.
   The cost is 0 GPU-h.
@@ -1935,10 +2286,20 @@ counts (60,287 / 6,699 / 16,747) are confirmed.
   planned total of ≈ 224 h. If row 11's compute-capped scratch runs scale the same way,
   add +12 h, for ≈ 236 h. Both are above the 180 h re-budget target, within the 240 h
   cap and the 300 GPU-h budget. G3's pilot-budget trigger decides.
+  - **Corrected in fix round 1.** "Within the 240 h cap" holds for the matrix alone. The
+    same experiment-design §6 charges the LR sweeps (15–20 h) and the fixed-horizon
+    continuations (5–8 h) to the reserve. With them, the headroom to 240 h is 16 h or 4 h
+    before those items, and committed spend is ≈ 244–264 h, **over** the 240 h cap that
+    holds constraints.md's 20% margin, though under the 300 h budget. At these rates G3's
+    "go only if ≤ 180 h" fails at L0, and the item 13 rule decides.
 - **The init-gain smoke runs and the forward pass** (Flag 22). μ's linear path scales as
   g², but a LayerNorm-ed residual stream before `out_proj` makes the realized output scale
   roughly as g. Only `in_proj` and `out_proj` are scaled; upstream tabular scales every
   ≥ 2-D predictor parameter.
+  - **Made precise in fix round 1.** The predictor has a final LayerNorm over the whole
+    sequence before `out_proj` (01 §4.4, as in I-JEPA and upstream). So the realized
+    output scale is ≈ g, not "roughly"; without that norm it would lie between g and g²
+    (D6).
 - **Still open, not ruled at this checkpoint:** Flag 19a (research-question.md:57, "EMA
   rate … equivalent knobs on μ", against D12) and Flag 19b (research-question.md:62,
   "plus CIFAR/STL/ImageNet I-JEPA", against K.2). Both still need a user ruling or a
@@ -2263,7 +2624,8 @@ pre-crop context sizes and the never-context sets. sha256
 adjudications are in `99-redteam-report.md` §6, "Phase-1 implementation findings". The
 user ruled on every §8 item on 2026-11-09. Flags 1–20 keep their original text, and a
 closing "Ruled" note says how each user-facing one was settled. Flags 21–28 are new in
-Task 3b; 99 §6.4 adjudicates them.**
+Task 3b; 99 §6.4 adjudicates them. Flags 29–32 are new in Task 3b fix round 1, after the
+user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
 
 1. **D1 — paired, not sorted.** The primary count uses Eq. 51's eigenvector pairing on the
    data side. The upstream sort is not adopted, even as a secondary. §5 calls Table 2's
@@ -2391,12 +2753,20 @@ Task 3b; 99 §6.4 adjudicates them.**
     - caveat: a LayerNorm-ed stream before `out_proj` makes the realized output scale
       roughly as g while μ's W_p scales as g², and large gains give large early losses
       (clipped at 1.0).
+
+    *Made precise in fix round 1:* the predictor applies a final LayerNorm to the whole
+    sequence before `out_proj` (01 §4.4; I-JEPA convention and upstream
+    `vision_transformer.py:228`, 284, 287). The realized output scale is therefore ≈ g.
+    Without that norm it would lie between g and g² (D6).
 23. **D13 — θ\* = 0 makes H2's classifier constant at the D6 init (noted, not ruled).**
     Every primary cell has `frac_unstable` > 0 (D13 proof), so H2 predicts "positive"
     for all 24 cells. Its balanced accuracy is then 0.5 in every domain with both signs,
     and H2 is decided before any GPU run unless it is underpowered. Any θ\* below the
     smallest primary-cell fraction does the same. This follows from rulings 1, 3 and 7;
     07 records it for the user and does not re-decide.
+
+    *Superseded 2026-11-09 (second checkpoint, §8 item 12):* the user replaced θ\* = 0
+    with the per-domain median (Flag 29). The fact itself is kept in D13 for the record.
 24. **D9 — the trigger is ruled, and the I.8 readout is report-only.** "Saturated" is
     `frac_unstable >= 0.99` on the unrounded mean, and "zero" is `unstable_count == 0.0`.
     The trigger fires iff all 24 cells are saturated or all 24 are zero. The zero branch
@@ -2406,6 +2776,9 @@ Task 3b; 99 §6.4 adjudicates them.**
     the pairing, so it is not expected to equal upstream's 1,507 / 147,072. It uses the D5
     SVD's s² where upstream uses `eigvalsh(W_pᵀW_p)`; the two agree to rounding above the
     absolute 1e-12 floor.
+
+    *Confirmed by the user 2026-11-09 (second checkpoint, §8 item 14):* report-only, not
+    required to tie, filed on the three anchor-row cells (anchor × b1/b2/b3).
 26. **D2 — C2 reads `lam_centred`, not `lam`.** This is ruled against
     experiment-design §5's literal "token-correlation" (centred, not standardized). The
     divisor is n. 03 §5.2's "literally the same spectrum μ saw" is corrected accordingly.
@@ -2420,3 +2793,65 @@ Task 3b; 99 §6.4 adjudicates them.**
     trigger reading, and Task 14's "create `results/gate-ledger.md`" (the ledger now
     exists; P0 appends to it). The plan file was not edited (outside this task's file
     list); dispatches for Tasks 11, 13 and 14 must point at 07 §7, D9 and D13.
+
+    *Extended in fix round 1 (the controller's carry list; details in §7.1, Flag 31):*
+    - Task 11: `DataSide` gains `lam_centred`, `a_all` and `gamma_data`;
+      `data_side_from_sigma(sigma, …)` is replaced by `data_side_from_x(x, m_mean,
+      m_outer)`, which receives X; new helper `centred_covariance(x)`; `PredSide` gains
+      `p_tgt`, `overlap` and `spectral_radius_over_smax`; new `upstream_sorted_count(ds,
+      ps)` and `h2_theta_star(summaries, domain_cells)` in `aggregate.py`.
+    - Task 12: "Consumes: `DataSide.lam`" becomes `DataSide.lam_centred`;
+      `c2_spectral_slope` keeps its signature and is called on `ds.lam_centred`.
+    - Task 13: the CSV gains `theta_star_domain` and `h2_predicted_positive` (30 columns,
+      six appended in all); null is an empty field, a bool is `true` / `false`; the writer
+      computes θ\* after every summary and before writing any file.
+    - Task 14: `prereg/preregistration.md` quotes the three θ\* values.
+    - Phase 2 (02 §1.8): each G2 smoke run writes `runs/{run_id}/step0_mu.json` (Flag 32).
+29. **D13 — θ\* = the per-domain median, `>=`, frozen at G1 (§8 item 12).** The user
+    ruled the median. The executor pinned the details the ruling left open, so that
+    Task 13 has nothing to guess:
+    - the cell sets: 03 §1b.2 primaries × b1/b2/b3, 9 / 6 / 9;
+    - each cell's value: the unrounded float64 mean, as the trigger reads it;
+    - the even-count median: (x₃ + x₄)/2, via `np.median`;
+    - the comparison: `>=`. With `>`, a median of 1.0 from saturated cells would predict
+      no positive cell, the constant classifier again. This supersedes the first H2
+      gloss's "exceeds θ\*" and the old `> θ*` in 04 §7.3; the second H2 gloss says so;
+    - never recomputed at G3, after a swap or a dropped slot;
+    - the fields `theta_star_domain` and `h2_predicted_positive`, null on anchor-domain
+      rows.
+
+    What H2 now tests is a within-domain median split, not the μ = 1 boundary.
+30. **05 G3 — the degradation rule's executor pins (§8 item 13).** The user ruled the two
+    steps and their order. Four readings were the executor's, stated so they can be
+    challenged:
+    - *"Total spend" is all-in* (reading R2): the matrix rows plus the LR sweeps and the
+      fixed-horizon continuations. The other reading (R1, matrix rows only) would leave
+      step 2 inert in every scenario of the 05 G3 table and gives L0-A at 176.9 h in (a),
+      and L1-B at 161.3 h in (b) or 167.7 h in (c).
+    - *The slot cost* is the sum of the projected GPU-h of every run the slot adds, with
+      ties to the slug first in byte order.
+    - *SC nests inside each level*: SC is subsampled before a tabular slot is dropped.
+    - *"Cut LR-sweep breadth"* is 05 §5.3's existing 2-point grid {3e-4, 1e-3}, which
+      drops the highest LR, for every cell and both arms.
+
+    Under R2, SC-A no longer fits even at planning rates, and at Table 11's rates the
+    study survives only at SC-C with 2 tabular slots. The 15–20 h sweep estimate is a
+    planning number that the 05 G3 table holds fixed. 02 §4.2's horizon definition (25%
+    of each arm's budget, every cell) may make it low at Table 11's tabular rates. The
+    pilot replaces it.
+31. **§7.1 — the interfaces for the new fields (review finding I2).** Plan Task 11's
+    `data_side_from_sigma(sigma, …)` could not produce `lam_centred`, which needs X, or
+    the sorted count's inputs, which need all N clamped Σ₁₁ eigenvalues and Σ_X1's
+    singular values. Plan Task 12 still consumed `DataSide.lam`. §7.1 pins:
+    - `data_side_from_x(x, m_mean, m_outer)`;
+    - `DataSide` with `lam_centred`, `a_all` and `gamma_data` added;
+    - `PredSide` with `p_tgt`, `overlap` and `spectral_radius_over_smax` added;
+    - `upstream_sorted_count(ds, ps)` and `h2_theta_star(summaries, domain_cells)`;
+    - `c2_spectral_slope(ds.lam_centred)`.
+
+    It supersedes the plan where they differ, and Flag 28 carries the list.
+32. **D13 caveat 4 / 02 §1.8 — each smoke run's step-0 |U| (review finding M5).** The
+    64 numpy draws classify a setting in distribution. The training run starts from one
+    torch draw, so it logs its own step-0 |U| (`step0_mu.json`, read at G2). It is never
+    re-seeded on that value, because choosing a seed after seeing its |U| would select
+    on μ.

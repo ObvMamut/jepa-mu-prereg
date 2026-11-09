@@ -251,7 +251,7 @@ Exactly the benchmarked `tools/bench_gpu.py` trunk, so all measured numbers tran
 | Trunk | pre-norm ViT: dim 192, depth 12, heads 3, MLP ratio 4, GELU, LayerNorm, biases on, no dropout, no CLS token |
 | Readout | final-block output, mean-pooled over tokens (the pre-registered fixed probe layer) |
 | Trunk params | **5,338,752** (12 × 444,864 + final LN 384); + embedding stage ≤ 0.03 M per domain → ≈ 5.4 M total, matching the measured 5.4 M |
-| Predictor | pre-norm ViT: dim 96, depth 6, heads 3, MLP ratio 4; input proj 192→96, output proj 96→192, learned mask query (96), learned predictor positional embedding (T × 96) |
+| Predictor | pre-norm ViT: dim 96, depth 6, heads 3, MLP ratio 4; input proj 192→96, output proj 96→192, learned mask query (96), learned predictor positional embedding (T × 96); a **final LayerNorm(96)** over the whole sequence after the last block and before the output proj [PIN:G1]. The final norm is the I-JEPA convention, and upstream has it too (`predictor_norm`, `vision_transformer.py:228`, applied at 284 before `predictor_proj` at 287). It is why the smoke runs' init gain changes the realized output scale by ≈ g (07 D6; Flag 17) |
 | Predictor params | **≈ 0.71 M** (6 × 111,840 + projections + extras) — see Flag 1: experiment-design §3 says "~1.3 M", which does not match depth 6 / dim 96 arithmetic |
 
 ### 4.5 B2 — Conv/TCN family
@@ -270,7 +270,7 @@ Experiment-design's "2D for spectrograms/images" admits a raw-input reading too 
 | Why GroupNorm, not BatchNorm | batch-size-independent (the pinned b128 OOM fallback would otherwise change normalization statistics mid-study) and no running-stats state to checkpoint |
 | Readout | final feature map, mean-pooled over the token lattice (dim 128) |
 | Trunk params | 24 × 147,584 + norms ≈ **3.55 M**; + embedding ≤ 0.02 M (design's "~4 M" nominal) |
-| Predictor | ViT-style: dim 128, depth 3, heads 4, MLP ratio 4; projections 128↔128; mask query + positional |
+| Predictor | ViT-style: dim 128, depth 3, heads 4, MLP ratio 4; projections 128↔128; mask query + positional; the same structure as B1's predictor, pre-norm blocks and a final LayerNorm(128) before the output proj |
 | Predictor params | **≈ 0.64 M** (design table "~0.9 M" — Flag 1) |
 
 ### 4.6 B3 — Mixer/MLP family
@@ -281,7 +281,7 @@ Experiment-design's "2D for spectrograms/images" admits a raw-input reading too 
 | Token-mix hidden | fixed 128 for every domain [PIN:G1] — a single constant rather than a function of T, so the recipe is one pinned object across the grid (T varies 12–64) |
 | Readout | final-block output, mean-pooled (dim 256) |
 | Trunk params | T = 64: 8 × 543,168 + final LN ≈ **4.35 M**; T = 12: ≈ 4.24 M (token-mix params scale with T; channel MLPs dominate) |
-| Predictor | ViT-style: dim 256, depth 2, heads 8, MLP ratio 4; projections 256↔256; mask query + positional |
+| Predictor | ViT-style: dim 256, depth 2, heads 8, MLP ratio 4; projections 256↔256; mask query + positional; the same structure as B1's predictor, pre-norm blocks and a final LayerNorm(256) before the output proj |
 | Predictor params | **≈ 1.73 M** (design table "~1.1 M" — Flag 1) |
 
 ### 4.7 Arm-S variant and probe head (shared across families)
@@ -470,6 +470,7 @@ This is a summary only. 07 is canonical, and every symbol below is defined there
 | `upstream_sorted_count`, `_total`, `_frac` | upstream's independently sorted count on our factors (anchor row only) | report-only; isolates V1 (07 D1) |
 | `lam_centred` | eigenvalues of the centred covariance of the μ subsample | the C2 input (07 D2; §6.5) |
 | `pred_init_gain` | the init gain g (1.0 except the smoke init-gain rows) | provenance (07 D6) |
+| `theta_star_domain`, `h2_predicted_positive` | H2's per-domain threshold θ\*_dom (the median `frac_unstable` of the domain's primary cells) and the cell's prediction `frac_unstable >= θ*_dom`; `null` on anchor-domain rows | H2's pre-registered prediction, frozen at G1 (07 D13, D15; user ruling of 2026-11-09, second checkpoint) |
 | `n_excluded_data`, `n_excluded_pred`, `n_negative_c`, `decoupling_residual` | 07 D4, D7 diagnostics | report-only |
 | `data_side_only`, `pred_side_only`, `pred_factor_scalar` | C4 = #{k : r_k·t̄ > 1}; C5 = #{ℓ : r̄·t_ℓ > 1}; H3b scalar = geometric mean of t_ℓ per backbone | H5 controls (experiment-design §5) and H3b (07 D10, D11) |
 | `degeneracy_report` | run-level file `degeneracy_report.json` over the 24 primary cells: per cell `saturated` (`frac_unstable >= 0.99`) and `zero` (`unstable_count == 0.0`); `n_saturated`, `n_zero`, `all_saturated`, `all_zero`, `trigger_fires`; report-only `n_distinct` and ranges (full field list in 07 D9) | feeds the decision-memo §5 **pipeline trigger** at gate 1. As ruled 2026-11-09, it fires iff all 24 cells are saturated or all are zero (07 D9, §8 item 2) |
@@ -721,3 +722,17 @@ adjudication in `99-redteam-report.md` §6.4).**
     - §6.5: C2 reads the centred spectrum.
 
     07 is canonical for every field; this document only summarizes.
+
+**Added 2026-11-09 (Phase 1, Task 3b fix round 1: the user's second checkpoint and the
+review's findings; adjudication in `99-redteam-report.md` §6.4).**
+
+17. **§4.4–§4.6: the predictor's final LayerNorm is now pinned.** The predictor tables
+    did not say whether a LayerNorm sits between the last block and `out_proj`. It does,
+    in every family: pre-norm blocks, then LayerNorm(d_pred) over the whole sequence, then
+    the output projection. This is a recipe fact. It is the I-JEPA convention, and upstream
+    `vision_transformer.py:228`/284/287 builds and applies it the same way. Its
+    consequence for the G2 smoke runs is that the realized output scale is ≈ g where μ's
+    linear path scales as g² (07 D6, Flag 22). It adds 2·d_pred parameters per
+    family (192, 256, 512), which leaves the ≈ 0.71 M / 0.64 M / 1.73 M counts unchanged
+    at their stated precision. §6.4 gains the two H2 fields
+    (07 D13, §8 item 12).

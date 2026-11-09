@@ -37,6 +37,21 @@ scoop window is unchanged since review 1's sweep. No ID is cited from memory.
 > gate 1. Record: `docs/architecture/07-mu-estimator.md` §8 item 10; experiment-design §1
 > and §6 row 10 (budget risk for P5).
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of the same
+> day. The grid may shrink from **8 datasets to 7** (3 time series + 2 audio + 2 tabular,
+> 21 cells), and only by one route.
+> - *The route.* If the gate-3 pilot projects total spend above 180 h, a pre-registered,
+>   outcome-blind rule drops the tabular slot with the highest pilot-projected cost. Only
+>   if that is not enough is the LR sweep cut to 2 points (experiment-design §1, §4 and §6
+>   glosses).
+> - *What stays.* Every domain keeps ≥ 2 datasets, and the three domains, the backbones
+>   and the arms are unchanged.
+> - *The thresholds in §4 are unchanged,* including H2's absolute "< 12 sign-resolvable
+>   cells → underpowered", which then counts out of 21 cells. Each per-domain statistic
+>   runs on that domain's actual cells (`docs/architecture/04-evaluation.md` §7.1).
+> - Record: `docs/architecture/07-mu-estimator.md` §8 item 13;
+>   `docs/architecture/05-experiments.md` G3.
+
 **Headline framing (decision-memo change 8, binding):** the paper leads as (a) the **first
 external-validity test of the field's only quantitative JEPA dynamics theory (2610.02344)
 outside its home regime**, and (b) the **first candidate mechanism for the backbone-dependence
@@ -203,6 +218,39 @@ secondary for multiplicity control.
   > - The Quantitative prediction and Falsification below are unchanged.
   >
   > Record: `docs/architecture/07-mu-estimator.md` D13, §8 items 1, 5 and 7;
+  > `docs/architecture/04-evaluation.md` §7.3.
+
+  > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of
+  > the same day. It **replaces the calibration** in the gloss above. The fraction units
+  > stand.
+  > - *The threshold.* θ\*_dom is the **median `frac_unstable` of the domain's primary
+  >   cells**, computed from μ alone (no outcome data) and frozen in the pre-registration
+  >   at gate 1:
+  >   - time series: 3 datasets × 3 backbones = 9 cells, median = the 5th value;
+  >   - audio: 2 × 3 = 6 cells, median = the mean of the 3rd and 4th values;
+  >   - tabular: 3 × 3 = 9 cells, median = the 5th value.
+  >
+  >   Each cell's value is the unrounded mean over the 64 predictor-init draws. θ\* is
+  >   never recomputed, including after a gate-3 swap or a dropped slot.
+  > - *The prediction.* A cell is predicted positive iff its fraction is **≥** θ\*_dom.
+  >   This replaces "exceeds" above. A saturated cell has a fraction of exactly 1.0, and if
+  >   more than half a domain saturates the median is 1.0, so "exceeds" would predict no
+  >   positive cell at all.
+  > - *What H2 now tests.* Within each domain: do the cells μ places in its upper half
+  >   benefit, and those in its lower half not? It is a relative, within-domain sign test
+  >   ("do higher-μ cells benefit more?"). It no longer tests the absolute μ = 1 boundary,
+  >   which every primary cell exceeds at the pre-registered init.
+  > - *Why the calibration was replaced (kept for the record).* Under θ\* = 0 every
+  >   primary cell was predicted positive, because at the pre-registered init every cell
+  >   has unstable modes. Such a constant classifier has balanced accuracy exactly 0.5, and
+  >   its bootstrap CI is the single point 0.5. So H2 failed in every domain where it could
+  >   be scored, and the outcome was fixed before any GPU run.
+  > - *The smoke pair* no longer sets θ\*. It stays as the μ-collapse sanity check. The
+  >   two-stage calibration in the gloss above is withdrawn.
+  > - The Quantitative prediction and Falsification below are unchanged, including the
+  >   absolute "< 12 of 24 cells".
+  >
+  > Record: `docs/architecture/07-mu-estimator.md` D13, §8 item 12;
   > `docs/architecture/04-evaluation.md` §7.3.
 - **Quantitative prediction.** Within-domain **balanced** sign accuracy ≥ 0.75 (chance 0.5),
   computed only over sign-resolvable cells (benefit CI excluding 0), in each domain with ≥ 6

@@ -237,6 +237,11 @@ is half-published.
 > among rows whose μ prediction was filed at gate 1
 > (`docs/architecture/07-mu-estimator.md` §8 item 10).
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of the same
+> day. The tabular domain may run **2** datasets instead of 3, by one pre-registered,
+> outcome-blind route: the gate-3 degradation rule under §5 trigger 2 below. Every domain
+> keeps ≥ 2 datasets. Record: `docs/architecture/07-mu-estimator.md` §8 item 13.
+
 Headline framing (change 8): the paper leads as the **first external-validity test of the
 field's only quantitative dynamics theory (2610.02344) outside its home regime, and the
 first candidate mechanism for 2609.31680's backbone-dependence puzzle**. The zero-GPU
@@ -259,6 +264,15 @@ true ρ = 0.8 read as ~0.66–0.72).
    > candidate meets 0.5 A100-h on T-JEPA's Table 11 (0.84 / 1.03 / 1.27). The ≤ ~180 h
    > re-budget is unchanged and is now at risk for P5: a linear extrapolation gives
    > ≈ 224–236 h planned (experiment-design §6 row 10 gloss). The pilot decides.
+
+   > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of
+   > the same day. "≤ ~180 h" is tested on the projected **total** spend: the matrix rows
+   > plus the reserve-funded LR sweeps and fixed-horizon continuations (experiment-design
+   > §6). Counted that way, the 224–236 h above is ≈ 244–264 h committed, over the 240 h
+   > working cap. If the pilot projects more than 180 h, the pre-registered degradation
+   > rule applies (§5 trigger 2 gloss). The all-in reading is the executor's and is marked
+   > for the user's confirmation (`docs/architecture/07-mu-estimator.md` §8 item 13,
+   > Flag 30).
 2. **Freeze and timestamp the full μ pipeline** (tokenizers, mask distributions,
    aggregation = unstable-mode count primary, listed secondaries) with a code hash before
    any GPU run. This is also the scoop insurance — a hard week-one milestone.
@@ -269,6 +283,21 @@ true ρ = 0.8 read as ~0.66–0.72).
    pre-registered disattenuated/hierarchical estimate alongside raw Spearman; primary
    outcomes = within-domain rank prediction + within-domain *balanced* sign accuracy with
    bootstrap CIs; global Spearman ≥ 0.7 secondary.
+
+   > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of
+   > the same day. The *balanced* sign accuracy is scored against a threshold θ\* that is
+   > the **per-domain median `frac_unstable` of the primary cells**, computed from μ alone
+   > and frozen at gate 1. A cell is predicted positive iff its fraction is ≥ its domain's
+   > median.
+   > - *Why.* The earlier calibration gave θ\* = 0, which predicted "positive" in every
+   >   cell. A constant classifier scores balanced accuracy exactly 0.5, so the sign test
+   >   was decided before any GPU run.
+   > - *What it tests.* Within each domain, whether μ's upper half benefits and its lower
+   >   half does not.
+   > - *What does not change.* The power fix's other requirements and research-question
+   >   §4's thresholds.
+   > - Record: `docs/architecture/07-mu-estimator.md` D13, §8 item 12; research-question
+   >   H2 gloss.
 5. **Trivial-baseline + one-epoch-diagnostic controls.** μ must beat dataset size,
    spectral-decay slope, intrinsic dimension, data-side-only μ, predictor-side-only μ, and
    a 1-epoch training diagnostic; report incremental predictive power. (This defuses the
@@ -326,6 +355,19 @@ actually costed; scoop sweep re-run at commit time.
    > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "no viable ≤0.5
    > A100-h-class tabular slots" reads as "no tabular slots viable at the measured pilot
    > timing", because the A100-h class is replaced by the pilot-timing rule (§4.1 gloss).
+
+   > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of
+   > the same day. "Cannot bring the grid under ~180 h" is read **after** a
+   > pre-registered, outcome-blind degradation rule:
+   > 1. first drop to **2 tabular slots**, still ≥ 2 datasets per domain. The dropped slot
+   >    is the tabular slot with the highest pilot-projected cost, ties to the slug first
+   >    in byte order;
+   > 2. then cut the LR sweep's breadth to {3e-4, 1e-3} for every cell and both arms.
+   >
+   > The SC subsample rule applies inside each step. The trigger fires only if no step
+   > brings the projected total spend to ≤ ~180 h. Every input is pilot timing. Record:
+   > `docs/architecture/05-experiments.md` G3; `docs/architecture/07-mu-estimator.md` §8
+   > item 13.
 3. **Pipeline trigger:** the μ computation itself fails to produce a stable, pre-specifiable
    statistic on the pilot data (e.g. the unstable-mode count is degenerate — all-zero or
    all-saturated — across the grid under every pre-listed secondary), making the

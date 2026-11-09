@@ -63,7 +63,7 @@ flowchart TD
     G1 -- ok --> P1["P1 pilot: 8 slot timings +<br/>2 μ-boundary smoke runs +<br/>thermal re-bench (~10.4 GPU-h)"]
     P1 --> G2{"G2: pilot measured;<br/>smoke test reproduces<br/>home-regime boundary?"}
     G2 -- "code bug" --> FIX["debug μ/train code,<br/>re-run smoke (reserve)"] --> G2
-    G2 -- ok --> G3{"G3: grid re-budgeted ≤ 180 h<br/>with ≥2 datasets/domain?"}
+    G2 -- ok --> G3{"G3: projected total spend ≤ 180 h<br/>after the degradation rule,<br/>with ≥2 datasets/domain?"}
     G3 -- no --> FB
     G3 -- ok --> G4{"G4: commit-time scoop<br/>re-sweep clean?"}
     G4 -- scooped --> FB
@@ -233,6 +233,12 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
    2026-11-09, θ\* is in `frac_unstable` units, and the rule is calibrated on the paper's
    tabular boundary (Fig. 4) plus 07 D13's init-gain smoke pair, which gives θ\* = 0. It is
    recorded at gate 3 only if G2 passes (04 Flag 9 notes what this implies for H2).
+   *Superseded at the second checkpoint (user ruling 2026-11-09; 07 D13, §8 item 12):*
+   the freeze is **single-stage**. θ\*_dom is the median `frac_unstable` of each domain's
+   primary cells, computed from μ alone at P0 and frozen at gate 1, in
+   `predictions-v1.csv` (`theta_star_domain`, `h2_predicted_positive`) and quoted in
+   `prereg/preregistration.md`. The smoke pair no longer sets it, and no later gate
+   recomputes it.
 5. **Controls**: computed values of the H5 trivial baselines per candidate cell (dataset
    size, spectral-decay slope, intrinsic dimension via MST estimator — arXiv:2606.03338)
    — these are CPU quantities and freeze with the predictions so no control can be
@@ -329,7 +335,12 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     - The trigger fires iff all 24 primary cells are saturated, or all 24 are zero. G1
       reads `trigger_fires` in `prereg/mu-v1/degeneracy_report.json`.
     - The switch to the fallback stays the user's call. The I.8 readout
-      (`frac_unstable_eq`) is report-only and never enters it.
+      (`frac_unstable_eq`) is report-only and never enters it. *Source of "the user's
+      call":* plan Task 14 Step 7, not decision-memo §5, which says "Switch to the
+      fallback if any of these fires" (07 D9).
+  - **θ\* filed:** `predictions-v1.csv` carries `theta_star_domain` for every `ts`,
+    `audio` and `tab` row, and the three values (one per domain) appear in
+    `prereg/preregistration.md` (07 D13; 04 §7.3).
   - **Smoke pair selected:** `smoke_pair.json` names `-mulo` and `-muhi` (07 D13). If its
     `pair` is `null`, there is no G2 smoke test to run as pre-registered. The escalation
     goes into the gate ledger and to the user before any GPU time.
@@ -369,7 +380,14 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     - A G2 failure is therefore consistent both with "our code is wrong" and with the
       theory's own scope on images (K.2). The ledger record must say which reading the
       debugging supports.
-    - θ\* = 0 is recorded at G3 only if this gate passes (04 §7.3).
+    - θ\* = 0 is recorded at G3 only if this gate passes (04 §7.3). *Superseded at the
+      second checkpoint (07 §8 item 12):* G2 no longer sets or records θ\*, which was
+      frozen at G1. The pair is the μ-collapse sanity check only.
+    - *Step-0 record (fix round 1; 02 §1.8; 07 D13 caveat 4).* Each smoke run logs its
+      own step-0 |U| from its actual torch W_out·W_in, in `runs/{run_id}/step0_mu.json`.
+      G2 reads `class_agrees`: a `-mulo` run whose own draw has |U| ≥ 1, or a `-muhi` run
+      whose draw has |U| = 0, is recorded in the ledger with the G2 reading. It is never
+      a reason to re-seed, because choosing a seed after seeing its |U| would select on μ.
 - **Gate G3 (grid-freeze):** re-budget every phase from measured rates (including the
   measured thermal discount); fix TAB-1..3 (≤ 0.5 A100-h class only — the load-bearing
   restriction; *as ruled 2026-11-09, replaced by the pilot-timing rule:* the three IDs
@@ -385,6 +403,95 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   **Go only if** planned total
   ≤ 180 h with ≥ 2 datasets per domain and all power requirements intact (decision-memo
   §4.2 change 4); otherwise **pilot-budget trigger → fallback**.
+  - **Correction (fix round 1): "within the 240 h cap" was wrong once the reserve items
+    are counted.** The +47 / +12 h arithmetic stands: 224 h or 236 h for the matrix rows.
+    But experiment-design §6 also charges the LR sweeps (15–20 h) and the fixed-horizon
+    continuations (5–8 h) to the reserve. Against the 240 h working cap, that leaves
+    16 h or 4 h of headroom before those two items, so committed spend is
+    ≈ 224 + 20–28 = **244–252 h**, or 236 + 20–28 = **256–264 h**. Both are **over** the
+    240 h cap, which is what holds constraints.md's ≥ 20% margin, though under the 300 h
+    budget. At those rates "go only if ≤ 180 h" fails as planned, and without the rule
+    below the pilot-budget trigger would fire.
+  - **The degradation rule (pre-registered, outcome-blind; ruled by the user
+    2026-11-09 at the second checkpoint, 07 §8 item 13).** If the pilot projects total
+    spend above 180 h, G3 first drops to 2 tabular slots, then cuts the LR sweep's
+    breadth. Pinned exactly:
+    1. **The quantity.** P = the projected **total** GPU-h of the study: every matrix row
+       of experiment-design §6 (rows 1–3 at their spent values, rows 4–14 projected from
+       measured pilot rates with the measured thermal discount), **plus** the two named
+       reserve items projected from the same rates: the LR sweeps (02 §4.2: points ×
+       seed 0 × both arms × every grid cell, each at 25% of the arm's budget) and the
+       seed-0 fixed-horizon continuations (02 §1.6). *Why total:* the user's rule says
+       "total spend", and decision-memo §4.3 wants ≥ 60 h of true reserve under the
+       240 h cap. Only an all-in 180 h leaves that. The matrix alone at 180 h would leave
+       240 − 180 − (20 to 28) = 32–40 h.
+    2. **The levels.**
+       - **L0:** as planned: 3 tabular slots, the 3-point sweep {3e-4, 1e-3, 3e-3}.
+       - **L1:** drop one tabular slot, leaving 2, so every domain keeps ≥ 2 datasets.
+         The dropped slot is the tabular slot with the **highest slot cost**, i.e. the
+         sum of the projected GPU-h of every run it would add (its P5 pretrain and
+         scratch runs, its sweep runs, its continuations). Ties go to the slug that is
+         **first in byte order**. Why the most expensive: it frees the most budget for
+         the least loss of cells, and its cost comes from timing alone.
+       - **L2:** L1, plus the 2-point sweep **{3e-4, 1e-3}** (3e-3 dropped) for every
+         cell and both arms. This is the grid §5.3 already pre-registers as the sweep's
+         fallback, so no new grid is introduced. Parity holds: both arms get 2 truncated
+         runs (02 §4.2).
+    3. **The order, with the SC rule nested.** 03 §6's SC rule (A → B → C) runs inside
+       each level. G3 takes the **first** combination in the order L0-A, L0-B, L0-C,
+       L1-A, L1-B, L1-C, L2-A, L2-B, L2-C whose P ≤ 180 h. *Why nested:* 03 §6's rule
+       is gate-1 text and is applied verbatim inside L0. Subsampling SC keeps every
+       cell, while dropping a slot loses three. The user ruled the order between the two
+       tabular steps, not between them and SC, so the nesting is an executor pin (07
+       Flag 30).
+    4. **Independent of the level:** if the measured 3-point sweep estimate exceeds
+       25 h, §5.3's 2-point sweep applies at every level, as before.
+    5. **If no combination fits**, the pilot-budget trigger fires → fallback
+       (decision-memo §5 trigger 2; §8.2).
+    6. **Outcome-blind.** Every input is pilot timing. No μ value, accuracy or loss
+       enters. Every candidate's μ was filed at G1, and θ\* is not recomputed (07 D13),
+       so no choice the rule makes can bend a prediction.
+    7. **The record.** The G3 ledger entry and amendment 1 list P for every combination
+       tried, the slot costs, the chosen combination, the dropped slug if any, and the
+       sweep grid. After a drop the grid has 21 cells; 04 §7.1 says how each statistic
+       adapts. The thresholds are unchanged (research-question §1 gloss).
+  - **The budget re-stated with the rule applied** (planning arithmetic only; the pilot
+    replaces it). The matrix rows are experiment-design §6's. SC-B and SC-C scale rows 8–9
+    by the sample fraction (03 §6). A dropped slot removes its share of rows 10–11 by
+    Table 11's A100-h (Adult 0.84, Helena 1.03, Jannis 1.27), or one third at planning
+    rates. The named items are held at their planning values: sweeps 15–20 h (3-point) or
+    10.0–13.3 h (2-point, 2/3 of the runs), continuations 5–8 h. That is conservative
+    for L1, L2, SC-B and SC-C, whose own sweeps would also be cheaper. Each entry is the
+    P range over the named items' range: **fits** means P ≤ 180 h at the top of the
+    range, *straddles* means only the bottom fits, and "over" means neither does.
+
+    | Combination | (a) planning rates (row 10 = 43 h) | (b) Table 11 for row 10 (90 h) | (c) Table 11 for rows 10 and 11 (90 + 23 h) |
+    |---|---|---|---|
+    | L0-A | 196.9–204.9 over | 243.9–251.9 over | 255.9–263.9 over |
+    | L0-B | 174.4–182.4 *straddles* | 221.4–229.4 over | 233.4–241.4 over |
+    | L0-C | 163.2–171.2 **fits** | 210.2–218.2 over | 222.2–230.2 over |
+    | L1-A | 178.9–186.9 *straddles* | 203.8–211.8 over | 210.2–218.2 over |
+    | L1-B | 156.4–164.4 **fits** | 181.3–189.3 over | 187.7–195.7 over |
+    | L1-C | 145.2–153.2 **fits** | 170.1–178.1 **fits** | 176.5–184.5 *straddles* |
+    | L2-A | 173.9–180.2 *straddles* | 198.8–205.2 over | 205.2–211.6 over |
+    | L2-B | 151.4–157.7 **fits** | 176.3–182.7 *straddles* | 182.7–189.1 over |
+    | L2-C | 140.2–146.5 **fits** | 165.1–171.4 **fits** | 171.5–177.8 **fits** |
+    | **Rule's choice** | L0-B or L0-C: 3 tabular slots kept, SC subsampled | **L1-C**: drop `jannis` (1.27, the highest), SC-C | **L1-C** (bottom of range) or **L2-C** (top): drop `jannis`, SC-C, and the 2-point sweep at the top |
+
+    Fixed part of every entry: rows 1–3 (10.4), 12–14 (38.0), TS rows 4–5 (14.0) and
+    AudioMNIST rows 6–7 (15.5), 77.9 h in all. Rows 8–9 are 45.0 / 22.5 / 11.25 h for SC-A
+    / B / C. Rows 10–11 are 54.0 / 36.0 h in (a) at 3 / 2 slots, 101.0 / 60.9 h in (b),
+    and 113.0 / 67.3 h in (c). Each entry is therefore 77.9 + rows 8–9 + rows 10–11 + the
+    named items. For example, (b) L1-C = 77.9 + 11.25 + 60.9 + (20.0 to 28.0) =
+    170.1–178.1 h. The table was computed with numpy during Task 3b fix round 1 and can be
+    checked by hand from these parts.
+
+    *Bad news, stated plainly.* With the named items counted, **SC-A no longer fits even
+    at planning rates**: the original 177 h plan is 197–205 h all-in. At Table 11's rates
+    the study survives only at SC-C with 2 tabular slots, and needs the 2-point sweep as
+    well if row 11 scales too. Under the other reading (matrix rows only ≤ 180 h, 07
+    Flag 30) the choices would be L0-A at 176.9 h in (a), and L1-B at 161.3 h in (b) or
+    167.7 h in (c).
 - **Gate G4 (scoop re-sweep):** re-run review 1's q1–q8 against the arXiv API; check
   2610.02344 for revisions/follow-ups. Any μ-bridge / transplant-benefit-prediction hit →
   **scoop trigger → fallback**. Clean → record in gate ledger; grid training starts.
@@ -422,7 +529,8 @@ The single most expensive transplant block. Runs at the gate-3-pinned variant
 
 The noise-limited-risk domain runs last among transplant domains by design: if its cells
 prove sign-unresolvable (expected risk — arXiv:2609.25541's ~1 pt spreads), the two-domain
-core is already banked. QC gate.
+core is already banked. QC gate. If G3's degradation rule dropped a tabular slot, P5 runs
+the 2 remaining slots: 18 `jepa` + 30 `sup` runs.
 
 ### P6 — anchor (~30 h: 6 `jepa` runs, CIFAR-100 × {b1, b3} × 3 seeds)
 
@@ -461,6 +569,9 @@ reserve:
   at G3 with measured rates. If the measured estimate exceeds 25 h, the pre-registered
   fallback is a 2-point sweep ({3e-4, 1e-3}) — this choice belongs to G3, not to mid-grid
   discretion.
+- The same 2-point sweep is level L2 of G3's degradation rule (user ruling 2026-11-09,
+  second checkpoint; P1 → G3 above). Either rule can select it, only at G3, and it then
+  applies to every cell and both arms (`02-training.md` §4.2).
 - Tuning runs produce no endpoint rows; their GPU-h land in the budget ledger under
   `tuning`. Parity holds by construction: both arms get exactly one sweep of identical
   shape.
@@ -502,6 +613,9 @@ append entries in that format.
    spent + Σ(remaining planned × measured-rate/planned-rate). Projected > 240 h →
    activate degradation ladder (§5.6). Projected > 240 h even after the full ladder →
    pilot-budget trigger → fallback.
+   *Fix round 1:* "remaining planned" includes the named reserve items still to run (LR
+   sweeps, fixed-horizon continuations), so this is the same all-in quantity P that G3
+   tests against 180 h (P1 → G3), here tested against the 240 h cap.
 5. **Thermal/throughput:** weekly thermal summary from the monitor (06 §5); sustained
    throughput < 75% of pilot rate → investigate before continuing.
 6. **Scoop watch:** weekly during P2–P6 (and at every gate): re-run the q1–q8 sweep;
@@ -524,6 +638,15 @@ machine:
 **Never cuttable:** seeds (3/5/3 floors), arms, any of the 3 domains, ≥2 datasets per
 domain, mediator logging, the retrieval audit. If the ladder cannot save the plan, the
 honest move is the fallback switch, not a weakened grid (decision-memo §5 trigger 2).
+
+*How this ladder relates to G3's degradation rule (fix round 1).* They are two different
+instruments. G3's rule (P1 → G3) acts **once**, at G3, before any grid run, against the
+180 h target: it may drop one tabular slot and cut the sweep to 2 points. This ladder acts
+**at later phase gates**, against the 240 h cap, on whatever grid G3 froze. The two never
+re-decide each other's choices. A slot G3 dropped is not restored, and this ladder never
+drops a second dataset: "≥ 2 datasets per domain" is never cuttable, and after a G3 drop
+the tabular domain has exactly 2. If G3 already chose a subsampled SC variant, item 4
+here is spent.
 
 ---
 
@@ -646,7 +769,9 @@ The three standing triggers (decision-memo §5, verbatim conditions):
    transplant-benefit experiments.
 2. **Pilot-budget trigger** — G3 cannot hold ≤ ~180 h with ≥ 2 datasets/domain and the
    power requirements; or a later budget gate exhausts the degradation ladder (§5.5
-   item 4).
+   item 4). *As ruled 2026-11-09 (second checkpoint):* at G3 this means no combination of
+   the degradation rule (L0–L2 × SC-A/B/C) brings projected total spend P to ≤ 180 h
+   (P1 → G3).
 3. **Pipeline trigger** — μ degenerate at G1 under every pre-listed statistic; or the
    smoke-test escalation path in G2. *As ruled 2026-11-09:* "degenerate" means all 24
    primary cells saturated (`frac_unstable` ≥ 0.99) or all 24 zero (`unstable_count` ==
@@ -761,3 +886,17 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
 
     The research-file wording is changed only by marked glosses there. Proposed
     adjudication: `99-redteam-report.md` §6.4.
+13. **Fix round 1 (Task 3b, 2026-11-09): the second checkpoint and the review's
+    findings.** The knock-ons in this document:
+    - §4.2 item 4: θ\* is a single-stage freeze at G1, the per-domain median (07 §8
+      item 12).
+    - G1: θ\* filed; "the user's call" now cites plan Task 14 Step 7.
+    - G2: no longer sets θ\*; each smoke run's step-0 |U| is read (02 §1.8).
+    - G3: the 240 h headroom corrected (committed ≈ 244–264 h at Table 11's rates), the
+      degradation rule written in, and the budget re-stated with it applied.
+    - §5.3, §5.5 item 4, §5.6, §8.2 trigger 2, P5 and the §1.2 diagram follow.
+    - Executor pins inside the user's rule, to check: the all-in reading of "total
+      spend", the slot-cost definition, the SC nesting, and holding the named items at
+      planning values in the table (07 Flag 30). The TAB selection rule among the filed
+      rows ("fixed at G3 from pilot timing") is still not pinned exactly. That gap
+      predates this round and is carried in the ledger.

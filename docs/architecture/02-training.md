@@ -214,6 +214,33 @@ TensorBoard (constraints.md: no hosted tracking).
   LayerNorm-ed targets (§1.1), so early losses and gradient norms are large. Gradient
   clipping at 1.0 (§1.2) applies unchanged. Neither gain nor clipping is adjusted after
   the fact: a non-finite loss is a G2 failure handled by 05's G2 path.
+- **Each smoke run logs its own step-0 |U| (`runs/{run_id}/step0_mu.json`).**
+  - *Why.* P0 classified each init-gain setting from 64 numpy draws (07 D13). A training
+    run starts from **one** torch draw, which matches those draws in distribution only
+    (07 D6). That one draw can fall outside the 64-draw band: for example, a zero
+    setting's run has |U| ≥ 1 if its own smallest singular value falls below the 64-draw
+    minimum. The 64 numpy draws therefore do not certify the run's init, so the run
+    measures its own (07 D13 caveat 4).
+  - *When.* Once, on a fresh start, after the gain multiply and before the first
+    optimizer step. A resumed run does not recompute it: the file written at the fresh
+    start stands, as the gain multiply itself is never re-applied on resume.
+  - *How.* `w_p = predictor_linear_path(predictor)`, the float64 `out_proj.weight @
+    in_proj.weight` of plan Task 10, gives the run's W_p. The frozen μ core turns it into
+    a predictor side with `pred_side_from_matrices(w_p[None], p_tgt)` (07 §7), using the
+    filed `p_tgt` of the setting's cell `cifar100pisNNNN__b1` (03 §1b). The count is
+    `unstable_count(r_modes, ps.t[0])`, where `r_modes` is read from that cell's filed
+    JSON (its data side is the anchor's). The cost is one 192 × 192 SVD on the CPU.
+  - *Fields.* `run_id`, `cell_id`, `pred_init_gain`, `unstable_count` (int),
+    `frac_unstable`, `mu_max`, `n_excluded_pred`, `filed_unstable_count_min`,
+    `filed_unstable_count_max` (copied from the cell JSON), `setting_class` (`zero` or
+    `positive`, from `smoke_pair.json`) and `class_agrees` (bool: `unstable_count == 0`
+    for a zero setting, `>= 1` for a positive one). Canonical JSON, as 07 D15.
+  - *What it changes.* Nothing in the run. A disagreement is recorded and read at G2
+    (05 P1). The run is **never re-seeded** on it: choosing a seed after seeing its |U|
+    would select on μ.
+  - `r_modes` is the filed `%.12g` value, so a pair within about 1e-11 of the threshold
+    could count differently from a float64 recount (07 D15). That is far below anything
+    this diagnostic can resolve.
 
 ---
 
@@ -307,6 +334,19 @@ is re-estimated at gate 3]
 Sweep cost across the grid ≈ 15–20 GPU-h (harmonized with 05-experiments §5.3 and the
 red-team addition to experiment-design §6; re-estimated at gate 3); this line is not in
 experiment-design §6's matrix rows and is charged to the 63 h reserve — Flag 4.
+
+**The 2-point sweep (pre-registered; fixed at gate 3 only).** The sweep runs on the
+2-point grid **{3e-4, 1e-3}** instead, dropping 3e-3, if either of two gate-3 rules
+demands it:
+
+- 05 §5.3's existing rule: the measured 3-point sweep estimate exceeds 25 GPU-h;
+- the user's degradation rule (ruled 2026-11-09, second checkpoint; 05 G3): level L2,
+  reached when the projected total spend is still > 180 h after dropping one tabular slot.
+
+The choice is made once at G3 and applies identically to every cell and both arms, so
+parity still holds by construction: both arms get exactly 2 × 25%-horizon runs. The
+selection metric, horizon and reuse rules are unchanged. A 2-point sweep costs 2/3 of the
+3-point one, ≈ 10–13 GPU-h at planning rates. It is never adopted mid-grid. Flag 11.
 
 Why 25% horizons are enough for LR selection: LR failures at these scales (divergence,
 obvious under-training) express themselves early; the sweep's job is to avoid a
@@ -533,11 +573,17 @@ deliver.
 | P4 SpeechCommands v2 (35-class) | 80 (pilot-fixed) | 8 | compute-capped | largest dataset; ~3.7 h/run plan |
 | P5 Tabular × 3 | [PIN:G3 from pilot] | formula §1.6 | compute-capped | slots fixed at gate 3 |
 | P6 Anchor CIFAR-100 (B1, B3) | 200 | 20 | compute-capped | home-regime tie-in |
-| P1 smoke test (CIFAR-100, B1, 2 configs straddling the μ boundary) | 75 | — (fixed horizon) | — | *deliberately not plateau-stopped*: it reproduces the published boundary protocol, and is the calibration input for H2's sign threshold θ\* (rule frozen at gate 1, value instantiated at gate 3 — 04-evaluation §7.3). *As ruled 2026-11-09:* the two configs are 07 D13's init-gain pair, set through `pred_init_gain` (§1.8). "The published boundary" is the paper's tabular boundary (Fig. 4) plus that pair, and θ\* = 0 in `frac_unstable` units |
+| P1 smoke test (CIFAR-100, B1, 2 configs straddling the μ boundary) | 75 | — (fixed horizon) | — | *deliberately not plateau-stopped*: it reproduces the published boundary protocol, and is the calibration input for H2's sign threshold θ\* (rule frozen at gate 1, value instantiated at gate 3 — 04-evaluation §7.3). *As ruled 2026-11-09:* the two configs are 07 D13's init-gain pair, set through `pred_init_gain` (§1.8). "The published boundary" is the paper's tabular boundary (Fig. 4) plus that pair, and θ\* = 0 in `frac_unstable` units. *Superseded at the second checkpoint (2026-11-09, 07 §8 item 12):* the pair **no longer sets θ\***. θ\* is the per-domain median `frac_unstable` of the primary cells, computed from μ alone and frozen at gate 1; the pair stays the μ-collapse sanity check, and each run logs its own step-0 \|U\| (§1.8) |
 
 All GPU-hour totals, seeds-per-arm, and the 177 h / 240 h budget verdict are
 experiment-design §6's and are unchanged by this spec, except for the two reserve-funded
 additions flagged below (LR sweeps, fixed-horizon re-reads).
+
+*Fix round 1 (2026-11-09).* Gate 3 tests **projected total spend** against 180 h: the
+matrix rows plus those two reserve-funded additions, as the user's degradation rule
+defines it (05 G3). Those two additions are therefore no longer outside the number G3
+tests. If that rule drops a tabular slot, the P5 row runs 2 slots; if it reaches level
+L2, §4.2's sweep runs on 2 points.
 
 ---
 
@@ -604,3 +650,17 @@ adjudication in `99-redteam-report.md` §6.4).**
     The §9 P1 row now names the init-gain pair and θ\* = 0. Executor choices inside the
     ruling are stated in 07 Flag 22: only the two maps μ reads are scaled, and large
     gains are not tamed after the fact.
+
+**Added 2026-11-09 (Phase 1, Task 3b fix round 1: the user's second checkpoint and the
+review's findings; adjudication in `99-redteam-report.md` §6.4).**
+
+11. **§1.8 step-0 record, §4.2 2-point sweep, §9 θ\* provenance.**
+    - §1.8: each G2 smoke run writes `step0_mu.json`, its own |U| at step 0 from its
+      actual torch W_out·W_in, against the filed anchor data side. It is never a reason
+      to re-seed (07 D13 caveat 4, Flag 32).
+    - §4.2: the sweep's breadth can be cut, at gate 3 only, to {3e-4, 1e-3}, by 05
+      §5.3's > 25 h rule or by the user's degradation rule at level L2 (05 G3; 07 Flag
+      30). Executor pin to check: the cut drops the highest LR, because that is the grid
+      05 §5.3 already pre-registered as the fallback. No new grid is introduced.
+    - §9: the P1 pair no longer sets θ\* (07 §8 item 12), and G3 tests projected total
+      spend, reserve-funded additions included.
