@@ -83,7 +83,7 @@ section; review 1 §4.4 called the un-frozen alternative "a garden of forking pa
 | Hypotheses + experiment design (~208 runs, ≈177 GPU-h) | ✅ done | `research/question/research-question.md`, `experiment-design.md` |
 | Documentation pass (this file, architecture specs, paper outline, red-team audit) | ✅ done | `docs/` (audit log: `docs/architecture/99-redteam-report.md`) |
 | Implementation (code) | ⬜ not started | `src/`, `configs/` (do not exist yet) |
-| μ-pipeline freeze (gate 1) | ⬜ not started | pre-registration doc, hash, timestamp |
+| μ-pipeline freeze (gate 1) | ⬜ not started (the pre-freeze design checkpoint was signed off by the user on 2026-11-09; the P0 run has not happened) | pre-registration doc, hash, timestamp; `results/gate-ledger.md` entry 1; `docs/architecture/07-mu-estimator.md` §8 |
 | Pilot (gate 2) + grid freeze (gates 3–4) | ⬜ not started | — |
 | Grid phases P2–P7 | ⬜ not started | `runs/` (does not exist yet) |
 | Analysis, paper, arXiv submission | ⬜ not started | `docs/paper/` |
@@ -146,8 +146,8 @@ flowchart TD
 | Milestone | What happens | GPU-h | Exit criterion |
 |---|---|---|---|
 | M1 Implementation | Build from `docs/architecture/` specs: μ pipeline (CPU), dataset manifests + loaders, JEPA + supervised training loops with checkpoint/resume, SVD mediator logging, probe/kNN eval. Test on tiny synthetic data. | 0 | All unit/smoke tests pass on CPU + a minutes-long GPU sanity run |
-| M2 Gate 1 | Run μ on all 24 cells + all H5 controls (CPU). Write the pre-registration document (thresholds copied verbatim from `research-question.md` §4), hash the μ code, timestamp both. | 0 | Hash + timestamp committed; unstable-mode count non-degenerate (else **pipeline trigger**) |
-| M3 Gate 2 (pilot) | P1: one B1 run per dataset slot (≤30 epochs) to measure real wall-clock; CIFAR-100 μ-boundary smoke test (2 configs straddling the published boundary); 1 h sustained thermal re-bench. | ~10.4 | Measured per-cell costs recorded; smoke test reproduces the home-regime boundary (else our μ code is wrong — fix before proceeding) |
+| M2 Gate 1 | Run μ on all 24 cells + all H5 controls (CPU). Write the pre-registration document (thresholds copied verbatim from `research-question.md` §4), hash the μ code, timestamp both. | 0 | Hash + timestamp committed; unstable-mode count non-degenerate (else **pipeline trigger**; ruled reading 2026-11-09: fires iff all 24 cells have `frac_unstable` ≥ 0.99, or all 24 have zero unstable modes — `07-mu-estimator.md` D9) |
+| M3 Gate 2 (pilot) | P1: one B1 run per dataset slot (≤30 epochs) to measure real wall-clock; CIFAR-100 μ-boundary smoke test (2 configs straddling the published boundary — ruled 2026-11-09: the predictor init-gain pair `-mulo`/`-muhi` that P0 selects from a pre-listed grid, `07-mu-estimator.md` D13); 1 h sustained thermal re-bench. | ~10.4 | Measured per-cell costs recorded; smoke test reproduces the home-regime boundary (else our μ code is wrong — fix before proceeding) |
 | M4 Gates 3+4 | Fix the 8 slots (swap in pre-listed alternates only if a pilot measurement or download failed), re-budget the matrix ≤ 180 h, re-run review 1's scoop queries q1–q8. | 0 | Pre-registration amended + re-timestamped; budget ≤ 180 h (else **pilot-budget trigger**); no scoop (else **scoop trigger**) |
 | M5 Grid | P2 TS (~14 h) → P3 AudioMNIST (~15.5 h) → P4 SpeechCommands (~45 h) → P5 tabular (~54 h) → P6 anchor (~30 h). Order = cheapest decisive first; a two-domain interim analysis exists before the two expensive blocks. | ~158.5 (+ ~3 mediator overhead inside the runs) | All 24 cells × arms P/S/R complete with ≥ planned seeds; mediator logs present for every pretraining run |
 | M6 Analysis | P7 probe/kNN/attentive/retrieval-audit fits; H1–H5 scorecard against frozen thresholds; mediator-chain link verdicts; variance decomposition; identify the outcome branch. | ~5 | Every pre-registered statistic computed; outcome branch of `experiment-design.md` §9 identified |
@@ -197,7 +197,7 @@ if you believe it contains an error, flag it, don't silently diverge.
 | File | Role |
 |---|---|
 | `docs/00-PROJECT.md` | This file — entry point, roadmap, repo map, resume instructions |
-| `docs/architecture/` | Implementable component specs (all written, red-team-passed 2026-11-09): `01-model.md` (tokenizers, masks, backbones, JEPA wrapper, μ pipeline, VRAM), `02-training.md` (arms P/S/R, matching, stopping, checkpoint/resume), `03-data.md` (datasets, the §1b candidate pool, splits, caching, integrity), `04-evaluation.md` (endpoints, benefit metric, mediators, statistical plan), `05-experiments.md` (run matrix operationalized, freeze mechanics), `06-engineering.md` (env, src layout, monitoring, laptop playbook), `07-mu-estimator.md` (the μ estimator: paper, upstream code and our pins reconciled; decisions D1–D15, oracle tests, decisions pending the user), `99-redteam-report.md` (cross-doc audit: issues, fixes, flag adjudications; §6 holds the Phase-1 findings) |
+| `docs/architecture/` | Implementable component specs (all written, red-team-passed 2026-11-09): `01-model.md` (tokenizers, masks, backbones, JEPA wrapper, μ pipeline, VRAM), `02-training.md` (arms P/S/R, matching, stopping, checkpoint/resume), `03-data.md` (datasets, the §1b candidate pool, splits, caching, integrity), `04-evaluation.md` (endpoints, benefit metric, mediators, statistical plan), `05-experiments.md` (run matrix operationalized, freeze mechanics), `06-engineering.md` (env, src layout, monitoring, laptop playbook), `07-mu-estimator.md` (the μ estimator: paper, upstream code and our pins reconciled; decisions D1–D15, oracle tests; §8 is the record of the user's gate-1 checkpoint rulings, 2026-11-09), `99-redteam-report.md` (cross-doc audit: issues, fixes, flag adjudications; §6 holds the Phase-1 findings) |
 | `docs/paper/outline.md` | Paper skeleton: titles, hedged abstract, section plan mapped to H1–H5, outcome-branch claims, figure plan, venue notes, threats to validity |
 
 ### `tools/` and future directories
@@ -207,6 +207,7 @@ if you believe it contains an error, flag it, don't silently diverge.
 | `tools/bench_gpu.py` | The GPU micro-benchmark behind every number in `constraints.md`; re-run for 1 h sustained at pilot stage (thermal re-bench) |
 | `src/` *(future, M1)* | Library code: μ pipeline, data, models, training, eval. Layout per `docs/architecture/` engineering spec |
 | `configs/` *(future, M1)* | One config file per run in the matrix; configs are the pre-registration's executable form |
+| `results/gate-ledger.md` | Append-only ledger of gate decisions: one entry per gate event (G1–G4 and the pre-freeze checkpoint), each with date, who decided, the evidence and pointers. Committed |
 | `runs/` *(future, M3+)* | Local experiment tracking only (CSV/JSON + TensorBoard per `constraints.md`); never committed |
 | `data/` *(future, M1/M3)* | Downloaded datasets (~7 GB total), pinned versions + hashes in manifests; never committed |
 

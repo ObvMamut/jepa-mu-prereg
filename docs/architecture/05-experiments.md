@@ -120,7 +120,7 @@ Examples:
 | run_id | Meaning |
 |---|---|
 | `p1-forda-b1-jepa-s0` | pilot timing run, FordA, ViT family, JEPA arm, seed 0 |
-| `p1-cifar100-b1-jepa-s0-mulo` / `-muhi` | the two μ-boundary smoke runs (below/above the published boundary via the mask-ratio knob) |
+| `p1-cifar100-b1-jepa-s0-mulo` / `-muhi` | the two μ-boundary smoke runs: the predictor init gain of the smallest-gain \|U\| = 0 setting (`-mulo`) and the largest-gain \|U\| > 0 setting (`-muhi`) of 07 D13's init-gain grid, as P0 writes them to `smoke_pair.json` (user ruling 2026-11-09; this replaces "via the mask-ratio knob") |
 | `p2-elecdev-b3-jepa-s2` | grid pretraining run |
 | `p2-elecdev-b3-sup-s4` | matched scratch run (5 scratch seeds: s0–s4) |
 | `p2-elecdev-b3-jepa-s0-lrA` | LR-sweep tuning run, point A of 3 (§5.3) — **tuning runs never produce `results.csv` endpoint rows** |
@@ -167,7 +167,14 @@ configs/
   `configs/runs/{run_id}.yaml`. **The resolved file is flat and self-contained** — you can
   read one file and know everything about the run, with no include-chasing.
 - Per-run fields are exactly: `run_id`, `seed`, `lr` (the sweep winner, §5.3), `phase`,
-  and (scratch arms only) `compute_cap_gpu_s` (§5.4).
+  (scratch arms only) `compute_cap_gpu_s` (§5.4), and (the two P1 smoke runs only)
+  `pred_init_gain`.
+  - `pred_init_gain` is the gain g of the selected setting, copied from
+    `prereg/mu-v1/smoke_pair.json`: `mulo_gain` for `-mulo` and `muhi_gain` for `-muhi`.
+  - The runner multiplies `in_proj.weight` and `out_proj.weight` by g once, after
+    initialization and before the optimizer is built (07 D6; 02 §1.8).
+  - Every other run omits the field, which means 1.0, and the runner asserts it.
+  - The anchor's P6 runs use the D6 init, std 0.02.
 - The generated set for the grid is a **gate-3 artifact**: committed in one commit, listed
   file-by-file with SHA-256 in the gate-3 pre-registration amendment (§4.4). After that
   commit, editing a run config requires a new amendment — there is no such thing as a
@@ -204,15 +211,16 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
    fraction μ > 1) and side-ablated variants (data-only, predictor-only).
 3. **Predictions**: `prereg/predictions-v1.csv` — one row per (dataset-candidate ×
    backbone), produced by running the frozen pipeline on CPU. **Candidate-pool rule:**
-   the rows are exactly those of **`03-data.md` §1b, the authoritative pool** (27 slugs:
-   8 primary, 1 anchor, 11 alternate, 7 smoke), not a list kept here. It contains the 8
+   the rows are exactly those of **`03-data.md` §1b, the authoritative pool** (37 slugs:
+   8 primary, 1 anchor, 11 alternate, 17 smoke — 7 mask-ratio rows, report-only, and 10
+   predictor init-gain rows, the G2 candidates; 77 CSV lines), not a list kept here. It contains the 8
    primary slots *and every pre-listed alternate* from experiment-design §1
    (StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian, SpokenArabicDigits,
    the SC-v2 12-class view — which is 11 classes, slug `sc11` — and the next-cheapest
    T-JEPA tabular sets, which resolve to Higgs and ALOI), plus the anchor, plus — for
    SpeechCommands — **all three pre-listed variants** (SC-A full, SC-B 50% subsample,
-   SC-C 25% subsample, subsample seed 0 — `03-data.md` §6), plus the smoke-grid settings
-   (B1 only). The tokenizer, mask, p_tgt and split of every row are pinned in §1b before
+   SC-C 25% subsample, subsample seed 0 — `03-data.md` §6), plus both smoke grids' settings
+   (B1 only), and `smoke_pair.json`, which names the selected G2 pair (07 D13). The tokenizer, mask, p_tgt and split of every row are pinned in §1b before
    the freeze; a row added after P0 is a deviation.
    *Why:* gate 3 may swap a slot based on pilot timing; because every swap target's
    prediction is already filed, no swap can ever require a post-hoc μ computation. This is
@@ -221,14 +229,18 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
    verbatim from `research-question.md` §4 into `prereg/preregistration.md`, together with
    the H2 sign-threshold calibration rule (home-regime boundary + CIFAR anchor cell,
    frozen before grid runs) **stated explicitly as a two-stage freeze** — rule at gate 1,
-   numeric θ\* instantiated at gate 3, never revised (04-evaluation §7.3).
+   numeric θ\* instantiated at gate 3, never revised (04-evaluation §7.3). As ruled on
+   2026-11-09, θ\* is in `frac_unstable` units, and the rule is calibrated on the paper's
+   tabular boundary (Fig. 4) plus 07 D13's init-gain smoke pair, which gives θ\* = 0. It is
+   recorded at gate 3 only if G2 passes (04 Flag 9 notes what this implies for H2).
 5. **Controls**: computed values of the H5 trivial baselines per candidate cell (dataset
    size, spectral-decay slope, intrinsic dimension via MST estimator — arXiv:2606.03338)
    — these are CPU quantities and freeze with the predictions so no control can be
    "re-tuned" after outcomes are visible.
 6. **Recipe parametrization** (red-team addition 2026-11-09; amended Phase 1 Task 2):
    - the three backbone families' predictor dims and depths;
-   - the predictor init distribution (`07-mu-estimator.md` D6);
+   - the predictor init distribution (`07-mu-estimator.md` D6), and the pre-listed
+     init-gain grid for the two smoke runs (07 D13);
    - the EMA schedule (m₀ = 0.996 → 1.0, linear over the epoch cap).
 
    The predictor dims and the init distribution are μ's predictor-side inputs
@@ -311,6 +323,16 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     candidate grid — not all-zero and not all-saturated, *and* the same holds for every
     pre-listed secondary (decision-memo §5 trigger 3). If degenerate under every
     statistic: **switch to fallback** having spent 0 GPU-h.
+    - *As ruled 2026-11-09 (07 D9, §8 item 2; glossed in decision-memo §5).* A primary
+      cell is saturated iff `frac_unstable` ≥ 0.99 (on the unrounded 64-draw mean) and
+      zero iff `unstable_count` == 0.
+    - The trigger fires iff all 24 primary cells are saturated, or all 24 are zero. G1
+      reads `trigger_fires` in `prereg/mu-v1/degeneracy_report.json`.
+    - The switch to the fallback stays the user's call. The I.8 readout
+      (`frac_unstable_eq`) is report-only and never enters it.
+  - **Smoke pair selected:** `smoke_pair.json` names `-mulo` and `-muhi` (07 D13). If its
+    `pair` is `null`, there is no G2 smoke test to run as pre-registered. The escalation
+    goes into the gate ledger and to the user before any GPU time.
   - μ determinism test passes (bitwise-identical outputs on two runs — 06 §7).
 - **Output:** `prereg/` tree, `predictions-v1.csv`, dataset manifests.
 
@@ -322,6 +344,14 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   pinned to straddle the published boundary of arXiv:2610.02344), 75 epochs, with full
   mediator logging; (c) 1 h sustained thermal re-bench (`tools/bench_gpu.py` variant,
   06 §5) to set the measured throttle discount.
+  - *As ruled 2026-11-09 (07 §8 items 1 and 7).* (b) varies the **predictor init gain**,
+    not the mask ratio.
+  - "The published boundary" is the paper's tabular boundary (Fig. 4) plus 07 D13's
+    pair. The two runs use the pair's gains from `smoke_pair.json`, through
+    `pred_init_gain` (§3), on the anchor's mask and data. Each is still one B1 run of
+    75 epochs (≈ 1.7 h, 3.4 GPU-h for both, unchanged).
+  - The B1 training-memory envelope does not depend on the init values, so peak VRAM is
+    unchanged: 1.12 GiB at batch 256.
 - **Gate G2 (go/no-go):**
   - All 8 slots measured; any slot that fails to download/parse → pre-listed alternate
     substituted (logged; its prediction is already filed per §4.2).
@@ -331,9 +361,24 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     (experiment-design §1, anchor rationale) → debug and re-run from the 63 h reserve;
     this gate cannot be waived. Persistent failure after debugging (reserve spend
     > ~10 h on the smoke test alone) escalates to the pipeline trigger.
+    - *Reading under the ruling (07 D13, "G2 reading").* The pair is Case 1: `-mulo` has
+      |U| = 0 in all 64 draws and `-muhi` has |U| ≥ 1 in all 64.
+    - Caveat (I.8): the predictor re-equilibrates to λ_max(W_pᵀW_p) ≈ 0.8–1.1 during
+      training, so collapse is **not guaranteed even at |U| = 0**.
+    - Caveat (D6): the forward pass sees roughly g where μ sees g².
+    - A G2 failure is therefore consistent both with "our code is wrong" and with the
+      theory's own scope on images (K.2). The ledger record must say which reading the
+      debugging supports.
+    - θ\* = 0 is recorded at G3 only if this gate passes (04 §7.3).
 - **Gate G3 (grid-freeze):** re-budget every phase from measured rates (including the
   measured thermal discount); fix TAB-1..3 (≤ 0.5 A100-h class only — the load-bearing
-  restriction) and the SC variant; verify from the measured timings that **no cell's
+  restriction; *as ruled 2026-11-09, replaced by the pilot-timing rule:* the three IDs
+  are fixed at G3 from the measured pilot timing among the filed tabular rows. T-JEPA's
+  Table 11 puts every candidate above 0.5 A100-h: Adult 0.84, Helena 1.03, Jannis 1.27.
+  P5 budget risk: scaling row 10 by Table 11 gives ≈ 90 GPU-h instead of 43, so the plan
+  rises to ≈ 224 h, or ≈ 236 h if the scratch row scales too. That is above the 180 h
+  target, within the 240 h cap and the 300 GPU-h budget. The pilot-budget trigger below
+  decides) and the SC variant; verify from the measured timings that **no cell's
   epoch exceeds ~10 min** (else that cell gets mid-epoch checkpointing — 06 §6.3's
   epoch-boundary relaxation is licensed by this check); regenerate `configs/runs/`,
   `cells.csv`, `queue.csv`; freeze the degradation ladder (§5.6); file amendment 1.
@@ -439,7 +484,10 @@ is the unbiased version of that; min/max would couple the cap to seed luck.
 ### 5.5 The standard QC/budget gate (end of every grid phase)
 
 Checklist, recorded as a block in `results/gate-ledger.md` (one markdown file, append-only,
-committed after each gate — the human-readable spine of the whole study):
+committed after each gate — the human-readable spine of the whole study). The ledger
+exists from the pre-freeze design checkpoint on: entry 1 (2026-11-09) records the user's
+gate-1 rulings, and the entry format is defined at its top. G1–G4 and every phase gate
+append entries in that format.
 
 1. **Completeness:** every planned run of the phase has `status=done` and all its
    endpoint rows exist (dedupe-key count check against the queue).
@@ -600,7 +648,9 @@ The three standing triggers (decision-memo §5, verbatim conditions):
    power requirements; or a later budget gate exhausts the degradation ladder (§5.5
    item 4).
 3. **Pipeline trigger** — μ degenerate at G1 under every pre-listed statistic; or the
-   smoke-test escalation path in G2.
+   smoke-test escalation path in G2. *As ruled 2026-11-09:* "degenerate" means all 24
+   primary cells saturated (`frac_unstable` ≥ 0.99) or all 24 zero (`unstable_count` ==
+   0), read from `degeneracy_report.json`'s `trigger_fires` (07 D9).
 
 **Switch procedure (so the decision is auditable, not a mood):**
 
@@ -688,9 +738,26 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
       which changes how G2's "collapse-side behavior" is read. That wording is left
       unchanged here until the user rules (07 §8 items 1 and 7).
 
-    Proposed adjudication: `99-redteam-report.md` §6.
+    Proposed adjudication: `99-redteam-report.md` §6. *Ruled 2026-11-09:* option B, the
+    init-gain pair (Case 1), so G2's wording stands as Case 1 reads it, with the I.8
+    caveat (Flag 12).
 11. **§4.2 item 3 now points at `03-data.md` §1b (Phase 1 Task 3, 2026-11-09).** The pool
     list lives in one place. The named "SC-v2 12-class" alternate is an 11-class view
     (03 Flag 20), the "next-cheapest T-JEPA tabular sets" are Higgs and ALOI, and MNIST,
     also on that list, is not admitted (03 Flag 17). Proposed adjudication:
     `99-redteam-report.md` §6.3.
+12. **The gate-1 checkpoint rulings written in (Phase 1 Task 3b, 2026-11-09).** These
+    are the knock-ons in this document:
+    - §2.3: the smoke runs vary the predictor init gain.
+    - §3: the per-run field `pred_init_gain`, smoke runs only.
+    - §4.2 items 3, 4 and 6: 37 pool slugs, θ\* in fraction units with θ\* = 0, and the
+      init-gain grid in the frozen set.
+    - G1: the ruled trigger reading and the `smoke_pair.json` check.
+    - P1 and G2: the init-gain pair, with the I.8 and LayerNorm caveats.
+    - G3: the TAB restriction replaced by the pilot-timing rule, with the P5 budget risk
+      (≈ +47 h, or +59 h with scratch).
+    - §5.5: the ledger exists from entry 1.
+    - §8.2 trigger 3: the ruled reading.
+
+    The research-file wording is changed only by marked glosses there. Proposed
+    adjudication: `99-redteam-report.md` §6.4.

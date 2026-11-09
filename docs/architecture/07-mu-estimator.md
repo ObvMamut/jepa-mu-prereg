@@ -2,7 +2,10 @@
 
 **Status:** binding definition of the μ pre-flight gauge for gate 1 (P0). Written
 2026-11-09 (Phase 1, Task 2) and revised the same day after red-team round 0 (fix round 1).
-Items that only the user can settle are collected, undecided, in §8. It supersedes the estimator text of `01-model.md` §6.3 and the
+The user ruled on every item that only the user could settle at the gate-1 design
+checkpoint (2026-11-09, plan Task 3 Step 6). Task 3b wrote those rulings in: §8 is now the
+record of the rulings, and D1, D2, D3, D6, D8, D9, D13, D15, §6.3, §7 and Appendix A follow
+them. It supersedes the estimator text of `01-model.md` §6.3 and the
 `mu_modes` field of §6.4. 01 §6.1–§6.2 and §6.5–§6.6 (purpose, inputs, H5 baselines,
 determinism contract) stay in force.
 
@@ -66,8 +69,8 @@ where they *should* differ is recorded with its size.
 - §5 is the deviation register against upstream and against the plan's defaults.
 - §6 is the oracle contract.
 - §7 is the implementation contract for Tasks 5, 10, 11 and 13.
-- §8 lists the decisions pending the user checkpoint (Task 3), with options, consequences
-  and the reviewer's recommendation. 07 pins one option for each until the user rules.
+- §8 records the user's gate-1 checkpoint rulings (2026-11-09), item by item: what was
+  asked, what was ruled, and where in 07 and its siblings the ruling is written.
 - Appendix A holds the data-free sanity check (plan Task 2 Step 5). Appendix B holds the
   oracle numbers.
 
@@ -92,6 +95,9 @@ higher document, it says so in a flag.
 | t_ℓ | p_tgt / s_ℓ — the predictor factor, or "alignment ratio" (Eq. 31, R5) |
 | μ_kℓ | r_k · t_ℓ (D1) |
 | U | {(k, ℓ) : μ_kℓ > 1} — the unstable modes; \|U\| is the primary statistic |
+| g | predictor init gain: both D6 maps multiplied by g, so s scales by g² and t by 1/g². g = 1 everywhere except the smoke init-gain grid (D6, D13) |
+| s_eq, t_eq | the I.8 readout: s rescaled per draw so that s_max = 1, and t_eq = p_tgt/s_eq (report-only, D9) |
+| C = Cov(x) | centred covariance of x, the input of the C2 control only (D2) |
 
 ---
 
@@ -436,17 +442,20 @@ flowchart LR
         MM --> S11
         S11 --> EIG["scipy eigh(Σ₁₁) → a_k, v_k<br/>c_k = v_kᵀ Σ_X1 v_k (D4)<br/>exclude a_k ≤ 1e-12·a_max (D7)"]
         EIG --> R["r_k = |c_k| / a_k"]
+        X --> C2["C = centred covariance → lam_centred<br/>C2 control only, never μ (D2)"]
     end
     subgraph PRED["Predictor side (per backbone; data-free)"]
-        I["64 init draws, rng(0)<br/>W_in, W_out ~ N(0, 0.02²) (D6)"] --> WP["W_p = W_out · W_in"]
+        I["64 init draws, rng(0)<br/>W_in, W_out ~ N(0, 0.02²) (D6)<br/>× gain g on the smoke init grid only (D13)"] --> WP["W_p = W_out · W_in"]
         WP --> SV["scipy SVD → s_ℓ<br/>exclude s_ℓ ≤ 1e-12·s_max (D7)"]
         SV --> T["t_ℓ = p_tgt / s_ℓ<br/>(D5; R5: singular values)"]
     end
     R --> MU["μ_kℓ = r_k · t_ℓ (D1)<br/>exact fl(r·t) > 1 count, per draw"]
     T --> MU
     MM -. p_tgt .-> T
-    MU --> AGG["per-draw stats, then mean / SD / min / max (D8)<br/>secondaries, ablations C4/C5 (D10), H3b scalar (D11)"]
+    MU --> AGG["per-draw stats, then mean / SD / min / max (D8)<br/>secondaries, ablations C4/C5 (D10), H3b scalar (D11)<br/>report-only: I.8 readout (D9), upstream sorted count (D1)"]
     AGG --> OUT["per-cell canonical JSON<br/>stores r and per-draw t (D15)"]
+    AGG --> DEG["degeneracy_report.json<br/>24 primary cells → pipeline trigger (D9)"]
+    AGG --> SP["smoke_pair.json<br/>init-gain grid → -mulo / -muhi (D13)"]
 ```
 
 Why two independent halves: the data half never sees the backbone, and the predictor
@@ -503,12 +512,48 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     validated form. It is not, so the sorted count is **not** a secondary. Upstream's
     pairing is recorded as deviation V1 (§5), and its size is measured on the oracle
     fixture: upstream sorted count 0 against our paired count 18 on F1 (Appendix B).
-    Whether to also file upstream's sorted count on the anchor, report-only, is §8 item 3.
+    The user ruled (2026-11-09, §8 item 3) that the paired count stays the primary and
+    that upstream's sorted count is **also filed, report-only, on the anchor row only**
+    (recipe below).
   - `r_tight_tilde` was a pre-listed secondary in round 0. experiment-design §2
     (lines 86–87) pre-lists only max μ and fraction μ > 1, so it is demoted to
     report-only. It is the paper's headline validated statistic, so it is still filed.
     Appendix A shows it sits at, or a hair below, min(N, L_valid) at init in every
     synthetic cell, so it is expected to be uninformative here. Flags 1, 2.
+- **Upstream's sorted count, report-only (ruled by the user 2026-11-09, §8 item 3).**
+  - *Where.* The three anchor-row cells only: `cifar100__b1`, `cifar100__b2`,
+    `cifar100__b3`. No other cell files it, including `cifar100ctx85` and
+    `cifar100pis0002`, whose configuration equals the anchor's.
+  - *Fields.* `upstream_sorted_count` (the mean over the 64 draws of count_i),
+    `upstream_sorted_total` (the mean of total_i) and `upstream_sorted_frac` (the mean of
+    count_i / total_i). They never enter the trigger (D9), the smoke-pair rule (D13) or
+    any hypothesis test.
+  - *Recipe.* It mirrors `mu_utils.py:179–222` step by step, applied to **our** factors:
+    1. a = the D4 eigenvalues of Σ₁₁, all N of them, descending, each clamped at 0
+       (`eig_Sigma_11`, `.clamp(min=0)`, lines 179, 188).
+    2. γ_data = √max(0, λ), where λ are the eigenvalues of (B + Bᵀ)/2 with
+       B = Σ_X1ᵀΣ_X1, from `scipy.linalg.eigh(eigvals_only=True)`, descending (lines
+       180–181: the singular values of Σ_X1, V4).
+    3. Per draw i, take all d_fam singular values s from the D5 SVD, with no D7
+       exclusion: p = s² and q = p_tgt·s (lines 183, 189, 192). Upstream computes p as
+       `eigvalsh(W_pᵀW_p)`. The SVD gives the same values to rounding, and the
+       difference can matter only for modes that step 5's absolute floor already
+       drops. p_tgt is the cell's realized value (D5), not upstream's 0.15.
+    4. σ_all = vec(a ⊗ p) and γ_all = vec(γ_data ⊗ q), each N·d_fam long, each sorted
+       descending, **independently** (lines 187–200).
+    5. valid_j ⇔ σ_sorted,j > 1e-12, an absolute floor (line 204).
+    6. μ_j = γ_sorted,j / σ_sorted,j on valid j, a float64 **quotient** as upstream
+       computes it, not D1's product. count_i = #{valid j : μ_j > 1.0} and
+       total_i = #{valid j} (lines 206–222, `n_learning` and `n_total`).
+  - *What it ties to, and what it does not.* Upstream's own recorded anchor count,
+    1,507 of 147,072 (§2.1), also carries V2 (embedded, pooled tokens), V3 (p = 0.85),
+    V5 (p_tgt = 0.15) and V7 (one init). This field changes only the pairing (V1) on our
+    factors, so it is **not** expected to reproduce 1,507 / 147,072. Set beside our
+    paired count, it isolates V1's size on the real anchor. Set beside upstream's number,
+    it shows how much the remaining deviations move the count.
+  - *Cost.* Two sorts of 589,824 (B1) or 786,432 (B3) values per draw, which is about
+    1.5 s per 64 sorts single-threaded, plus one extra 3,072² `eigh`, about 10 s. That
+    is under a minute for the three cells, at 0 GPU-h.
 
 ### D2 — Data space
 
@@ -522,13 +567,39 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     paper instead: N is the dimension of x and n is the number of samples.
   - Σ = XᵀX / n, **uncentred**, float64, then symmetrized as (Σ + Σᵀ)/2.
   - `DataSide.lam` holds the eigenvalues of Σ in descending order, from
-    `scipy.linalg.eigh(S, eigvals_only=True)` with S the symmetrized Σ (§7). They feed the
-    H5 spectral-slope baseline (01 §6.5).
-  - Caveat on `lam` (Flag 19f). Because Σ is uncentred, a non-zero data mean shows up as
-    one large top eigenvalue (for raw pixels, the mean image), and that shifts C2's
-    fitted slope. experiment-design §5 (line 179) calls C2's input the "token-correlation
-    eigenspectrum", which suggests a centred, standardized matrix. 07 keeps `lam` = eig(Σ)
-    until the user rules (§8 item 9), and C2 must state which matrix it used.
+    `scipy.linalg.eigh(S, eigvals_only=True)` with S the symmetrized Σ (§7). It is
+    report-only. C2 does not read it.
+  - **C2's input is `DataSide.lam_centred`** (ruled by the user 2026-11-09, §8 item 9).
+    It is the eigenvalues of the **centred, not standardized** covariance of the same
+    flattened raw-token subsample (the same n rows, drawn with `rng(0)`):
+    1. X_c = X − 1·x̄ᵀ, where x̄ is the mean of X's n rows, in float64;
+    2. C = X_cᵀX_c / n (divisor n, not n − 1), then symmetrized as (C + Cᵀ)/2;
+    3. `lam_centred` = `scipy.linalg.eigh(C, eigvals_only=True)` with every other argument
+       at its default, re-ordered descending.
+
+    It is stored in each cell's JSON (D15). Task 11 computes it and Task 12's
+    `c2_spectral_slope` reads only it.
+  - **The μ data side stays uncentred.** Σ, Σ₁₁ and Σ_X1 are Eq. 2's raw second moments
+    E[·]. Centring applies to C2 alone.
+- **Why C2 is centred while μ is not.**
+  - Σ = C + x̄x̄ᵀ: the uncentred matrix is the covariance plus a rank-one mean term. For raw
+    pixels that term is the mean image and dominates λ₁, so a slope fitted from i = 1
+    would mostly measure the mean, not the spectrum's decay. Centring removes exactly
+    that one term and nothing else.
+  - μ must use the uncentred moments, because they are what Eq. 2 defines. C2 is a
+    competitor statistic, "it's just the spectrum", and it should describe the data's
+    spread, which is the covariance.
+  - It is **not standardized**, although experiment-design §5 (line 179) says
+    "token-correlation eigenspectrum". Dividing each coordinate by its own SD would
+    re-weight coordinates in a way μ's data side never does, so C2 would no longer
+    describe the geometry μ reads. It would also be undefined (0/0) on zero-variance
+    coordinates, such as the empty pooled one-hot slot of 03 R6. This is a ruling
+    against the binding sentence's literal wording, recorded with a marked gloss in
+    experiment-design §5 (§8 item 9).
+  - The divisor n matches Σ's. The slope of log λ on log i does not depend on it, but
+    pinning it keeps `lam_centred` reproducible byte for byte.
+  - Cost: one more `eigh(eigvals_only=True)` per dataset row, about 10 s at N = 3,072
+    single-threaded.
 - **Why.**
   - The paper's x is the encoder's input, and its Σ's are raw second moments E[·], not
     covariances (Eq. 2).
@@ -558,12 +629,22 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   - Then Σ₁₁ = Σ ⊙ P and Σ_X1 = Σ · diag(ρ).
   - TS, audio and tabular: context = ¬target (01 §3.2). Those masks are drawn per sample,
     so the 1,024 draws are independent.
-  - Anchor and smoke grid: context = the multiblock context under D13 batch semantics.
+  - Anchor and both smoke grids (the init-gain rows use the anchor's own mask): context =
+    the multiblock context under D13 batch semantics.
     **Each of the 1,024 draws is the first sample of an independently simulated batch of
     256.** That is 1,024 simulated batches per mask setting. The other 255 samples of each
     batch are simulated only because the batch-minimum crop depends on them, and are then
     discarded. This is a pre-freeze deviation from round 0's "4 consecutive batches"
-    (Flag 16, §8 item 8). The global pin of 1,024 mask draws is unchanged.
+    (Flag 16). The user confirmed it on 2026-11-09 (§8 item 8). The global pin of 1,024
+    mask draws is unchanged.
+  - **Seeding (pinned; §8 item 8).** Every pool row creates its **own fresh**
+    `np.random.default_rng(12345)` for its mask draws. The generator is consumed
+    sequentially within that row (batch j, or sample j for the per-sample masks, starts
+    from the state batch j − 1 left) and is never shared between rows or carried over
+    from one row to the next. Row order therefore cannot change any row's masks. This is
+    what makes `cifar100ctx85` and `cifar100pis0002` reproduce `cifar100` bit for bit
+    (03 §1b.2). The mask-grid replicate (D13) follows the same rule with its own fresh
+    `np.random.default_rng(12346)` per mask setting.
 - **Why.**
   - If the mask is drawn independently of x, then E[(m₁ ⊙ x)(m₁ ⊙ x)ᵀ] = E[m₁m₁ᵀ] ⊙ E[xxᵀ]
     and E[x(m₁ ⊙ x)ᵀ] = E[xxᵀ]·diag(E[m₁]) hold **exactly**. These are Eq. 2's own
@@ -598,12 +679,23 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     (D13). Under the independent-batch rule every entry of ρ and P is a mean of 1,024
     i.i.d. 0/1 variables, so its standard error is √(P_ij(1 − P_ij)/1024) ≤ 0.016. The
     estimate is deterministic given the pinned seed either way.
-  - **Cost of the rule.** 1,024 × 256 = 262,144 simulated sample masks per setting, on
-    the CPU at P0, for the anchor and the 6 other smoke settings. Upstream's own torch
-    collator runs at 0.6–1 ms per sample on this laptop (the oracle's timing, bookkeeping
-    included). That bounds the cost at under 5 minutes per setting and about half an hour
-    for all 7, which is pessimistic for a numpy sampler. GPU cost: 0 GPU-h against the
-    300 GPU-h budget.
+  - **Cost of the rule.** 1,024 × 256 = 262,144 simulated sample masks per CIFAR row, on
+    the CPU at P0. Upstream's own torch collator runs at 0.6–1 ms per sample on this
+    laptop (the oracle's timing, bookkeeping included), which bounds the mask simulation
+    at under 5 minutes per row. That bound is pessimistic for a numpy sampler.
+  - **Cost of every CIFAR row at P0** (single-threaded, measured on this laptop for the
+    linear algebra): mask simulation ≤ 5 min; `eigh` of Σ₁₁ with vectors at N = 3,072,
+    21 s; `eigvalsh` of Σ and of C (D2), about 10 s each; the matrix products for c_k and
+    δ_dec, a few seconds. That is ≤ 6 min per row. The rows that simulate the multiblock
+    mask are the anchor, the 7 mask-grid rows, the 10 init-gain rows and the 7 replicate
+    records (D13), 25 in all. Pessimistically that is ≈ 2.5 h of CPU, where plan Task 14
+    Step 5 expected under 1 h for the whole pool. The 10 init-gain rows account for
+    ≤ 60 min of it and the replicate for ≤ 40 min. Every other pool row has N ≤ 1,196
+    and closed-form or per-sample masks, so it costs seconds. GPU cost: 0 GPU-h against
+    the 300 GPU-h budget. The init-gain rows' data side equals the anchor's bit for bit,
+    but like every pool row they are computed independently, with no special case in
+    code (03 §1b.2). That is why they appear in the cost, and it is what makes the
+    equality a free determinism check. Flag 21.
   - Flag 4.
 
 ### D4 — Data factor
@@ -667,9 +759,10 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     - Anchor: the realized target-union fraction, ≈ 0.435 (Appendix B).
   - **Entry point.** `pred_side_from_matrices(w_p, p_tgt) -> PredSide` takes a float64
     array of shape (n_draws, d_fam, d_fam) and is deterministic: SVD, D7 exclusion,
-    t = p_tgt/s. `predictor_side(recipe, p_tgt, n_draws, rng)` builds W_p = W_out · W_in
-    from the D6 draws and **must** call it, so the oracle test (§6.2), which feeds the
-    golden's fixed W_p, exercises the same code path as P0 (§7).
+    t = p_tgt/s. `predictor_side(recipe, p_tgt, n_draws, rng, gain=1.0)` builds
+    W_p = (g·W_out) · (g·W_in) from the D6 draws (g = `gain`; D6 "init gain") and
+    **must** call it, so the oracle test (§6.2), which feeds the golden's fixed W_p,
+    exercises the same code path as P0 (§7).
 - **Why.**
   - Upstream does exactly this: `W_p = W_proj @ W_embed` (`mu_utils.py:176`). K.1
     describes it: "the estimator of Section 5 reads the predictor's two linear maps".
@@ -733,7 +826,8 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   image computation, which reports μ₅₀⁽⁰⁾ at the nominal p_m1 = 0.85 (App. I.4, Table 19).
   Reason: under multiblock, context and target are not complements, so 1 − context_ratio
   is not E[M₂]. Mixing upstream's 0.15 with our realized context moments (D3) would also
-  be internally inconsistent. §8 item 4.
+  be internally inconsistent. The user confirmed the realized p_tgt on 2026-11-09 (§8
+  item 4).
   - Effect: t_ℓ is about 2.9× larger than under upstream's convention, which pushes the
     anchor count toward saturation (Appendix A.1). Flag 7.
 
@@ -765,6 +859,53 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   B2/B3 have square W_in and W_out, so W_p has very small trailing singular values and
   t_max ≈ 7×10⁴ (Appendix A.1). Those are genuine modes, not numerical zeros: D7 keeps
   them.
+
+**Init gain: the smoke init-gain grid only** (ruled by the user 2026-11-09, §8 item 1;
+the grid and selection are in D13).
+
+- **What does not change.** Every primary grid cell, the anchor, every alternate and
+  every mask-grid row use the D6 init above with g = 1. The anchor's training runs (P6)
+  use std 0.02. Only the 10 init-gain pool rows (μ) and the two G2 smoke runs (training)
+  use g ≠ 1.
+- **μ side.** `predictor_side(recipe, p_tgt, n_draws, rng, gain=g)` draws exactly as
+  above, in the same order and with the same assert on the **unscaled** draws. It then
+  forms, in float64, W_in ← g·W_in and W_out ← g·W_out (each factor scaled once), and
+  then W_p = W_out · W_in, passed to `pred_side_from_matrices`. The order matters for bit
+  reproducibility: scaling each factor and then multiplying is not bit-identical to
+  multiplying and then scaling by g². g = 1 multiplies by 1.0, which is exact, so
+  `gain=1.0` is bit-identical to the D6 path. The default is `gain=1.0`.
+- **Torch side (the two G2 smoke runs only).** `build_predictor` initializes per D6. Then
+  once, under `torch.no_grad()`, after model construction and before the optimizer is
+  built: `in_proj.weight.mul_(g)` and `out_proj.weight.mul_(g)`. Nothing else is touched:
+  biases stay 0, and the transformer blocks, norms, mask query and positional table keep
+  their own init. The value comes from the per-run config field `pred_init_gain`
+  (05 §3), which is 1.0 for every other run. The runner asserts that it is 1.0 unless the
+  run id ends in `-mulo` or `-muhi`. The EMA teacher is a copy of the context encoder
+  and holds no predictor, so the gain does not reach it.
+- **Why a gain on the frozen draws, not a fresh draw at std 0.02·g.**
+  - Every setting then uses the **same** 64 draws, so s(g) = g²·s(1) up to rounding. The
+    settings differ only by Eq. 9's scale, with no draw-to-draw noise between them. That
+    makes the D13 classification a deterministic function of r_max, which can be checked
+    in advance (D13's bracket table).
+  - At g = 1 it is bit-identical to the anchor.
+  - Nominal std = 0.02·g. The truncation bound never binds at D6: max |w| over B1's draws
+    is 0.107, which is 5.35 SD. So the scaled weights are N(0, (0.02·g)²) in
+    distribution.
+- **Mirrors.** Upstream tabular applies its `pred_init_scale` the same way, as a
+  multiplier after init: `scale_factor = pred_init_scale / default_std`, with
+  `default_std = 0.02`, then `param.mul_(scale_factor)` (`tabular/experiment_2.py:240–247`).
+- **Deviation.** Upstream multiplies **every** predictor parameter with `dim() >= 2`,
+  which includes the transformer blocks. We multiply only `in_proj` and `out_proj`.
+  Those are the two maps μ reads (D5), so the gain moves exactly the predictor factor
+  that the smoke test is meant to probe. Scaling the blocks as well would move the
+  training dynamics through parameters μ never sees. Flag 22.
+- **Caveat: LayerNorm before the output map.** μ's W_p is the linear path
+  W_out·W_in, which scales as g². In the network's forward pass, the residual stream
+  passes through the blocks before `out_proj`, and in an I-JEPA-style predictor through a
+  final LayerNorm, which removes most of in_proj's scale. The realized output scale then
+  grows roughly as g, not g². D5 already ignores the blocks, so this is the same
+  approximation every cell makes, but the gain grid makes it bite. G2 reads its result
+  with this caveat (D13). Flag 22.
 
 ### D7 — Exclusion
 
@@ -807,9 +948,15 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   | `mu_max` (secondary) | fl(r_max · t_max,i), which equals the largest materialized product because rounded multiplication is monotone | mean; `mu_max_min`, `mu_max_max` |
   | `r_tight_tilde` (report-only) | min(\|π_ℓU_i\|, \|π_kU_i\|, d_fam, N) | mean; `_min`, `_max` |
   | `n_excluded_pred` | excluded predictor modes in draw i | per-draw list (64 ints) |
+  | `unstable_count_eq`, `frac_unstable_eq`, `mu_max_eq` (report-only, I.8 readout, D9) | the same three statistics with t_eq,i in place of t_i | mean of each |
+  | `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` (report-only, anchor row only, D1) | count_i, total_i, count_i / total_i of D1's sorted recipe | mean of each |
+  | `frac_unstable_replicate` (report-only, mask-grid rows only, D13) | `frac_unstable`'s per-draw value on the replicate mask stream | mean |
 
   - The 64 s-draws per backbone are shared by every cell of that backbone. Only p_tgt
-    changes t.
+    changes t, except on the init-gain grid, where s is the same draws times g² (D6).
+  - Means are computed in float64 and compared, wherever a rule compares them (D9, D13),
+    **before** the `%.12g` serialization. The rounded value in the JSON is for reading
+    only.
 - **Why.** The count is a property of the init *distribution*, not of one seed (01 §6.3).
   The mean of counts is pinned explicitly because it is not the same as the count at the
   mean t, and the same holds for every other statistic, which is why all of them are
@@ -848,32 +995,96 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   3. **The paper's equilibrium predictor scale is O(1)** (I.8: λ_max(W_pᵀW_p) ≈ 0.8–1.1).
      That is about 12× (B3) to 65× (B2) our init s_max², so a post-equilibration μ would
      be far less saturated.
-- **The pipeline trigger, read strictly (pinned until the user rules, §8 item 2).**
+- **The pipeline trigger (ruled by the user 2026-11-09, §8 item 2).**
   decision-memo §5 (lines 312–315) fires the pipeline trigger when "the unstable-mode
   count is degenerate — all-zero or all-saturated — across the grid under every
   pre-listed secondary". experiment-design (lines 236–238) and plan Task 14 Step 7 say
-  the same. `degeneracy_report` therefore computes, over the 24 primary grid cells and
-  for each of `unstable_count`, `frac_unstable` and `mu_max`:
+  the same. The user ruled what those words mean, and both binding files carry a marked
+  gloss saying so:
+  - A primary grid cell is **saturated** iff its filed `frac_unstable` ≥ 0.99. The
+    comparison is `>=`, on the float64 mean over the 64 draws (D8), evaluated before
+    serialization.
+  - A primary grid cell is **zero** iff its `unstable_count` == 0. That is the float64
+    64-draw mean compared exactly with 0.0. A mean of non-negative integers is 0.0 iff
+    every draw's count is 0, so this is the same event as `unstable_count_max` == 0.
+  - The trigger **fires iff all 24 primary cells are saturated, or all 24 are zero.**
+    Nothing else fires it: not 23 of 24, and not a grid split between saturated and zero
+    cells, which is two-valued but not degenerate.
+- **Why this reading.**
+  - *Saturated.* At `frac_unstable` ≥ 0.99 the count is within 1% of
+    n_valid_data · L_valid, so it measures **dimensions** (scope risk 2), not stability.
+    A grid made entirely of such cells would make the pre-registration vacuous, which is
+    exactly the memo's concern.
+  - *"Under every pre-listed secondary."* Both branches are now one event across the
+    statistics. "Zero" is the same event for the count, for `frac_unstable` (0) and for
+    `mu_max` (≤ 1 in every draw). "Saturated" is defined on `frac_unstable`, which is
+    itself a pre-listed secondary, and `mu_max` has no saturated state to consult.
+  - *Unrounded `>=`.* A cell at 0.989999999999996 prints as 0.99 in `%.12g`. Comparing
+    the unrounded mean, and filing the boolean, means no reader ever re-derives a
+    different verdict from the rounded JSON.
+- **The strict reading could never fire at the D6 init** (recorded, §8 item 2). Before
+  the ruling, the trigger was read strictly: all-zero, or every pair unstable in every
+  draw, under every pre-listed secondary. Neither branch was reachable:
+  - *Saturation* could not satisfy "every pre-listed secondary", because `mu_max` has no
+    saturated state.
+  - *Zero* needs some draw with |U| = 0. The worst-draw t_min = p_tgt/s_max at
+    p_tgt = 0.5 is **3.009 (B1), 3.583 (B2) and 1.855 (B3)**, all > 1 (Appendix A.4).
+    Every primary cell has p_tgt ≥ 0.5 (03 §1b.4), and t_min > 1 needs only
+    p_tgt > s_max, the worst draw's s_max being 0.1662 / 0.1395 / 0.2695. With
+    max_k r_k ≥ 1 (D13 proof), |U| ≥ L_valid in every draw of every cell.
 
-  | Field | `unstable_count`, `frac_unstable` | `mu_max` |
+  Under the ruled reading the zero branch is still unreachable at D6, for the same
+  reason, but the **saturation branch is reachable**. Appendix A has 58 of its 108
+  synthetic cells at `frac_unstable` ≥ 0.99, so an all-saturated grid on flat spectra is
+  a live possibility.
+- **`degeneracy_report.json`** (Task 11 `degeneracy_report`, written by Task 13). It is
+  canonical JSON (sorted keys, `%.12g`). Over exactly the 24 primary cells:
+
+  | Field | Type | Definition |
   |---|---|---|
-  | `all_zero` | every cell has `unstable_count_max` = 0 (no unstable pair in any draw) | every cell has `mu_max_max` ≤ 1 (the same event) |
-  | `all_saturated` | every cell has `unstable_count_min` = n_valid_data · L_valid (every pair unstable in every draw) | no saturated state exists: always `null` |
-  | `n_distinct` | number of distinct filed values over the 24 cells | same |
+  | `n_cells` | int | 24, asserted |
+  | `saturation_statistic` | str | `"frac_unstable"` |
+  | `saturation_threshold` | float | 0.99 |
+  | `cells` | list of 24 objects, sorted by `cell_id` | each `{cell_id, frac_unstable, unstable_count, saturated, zero}`. `saturated` = (`frac_unstable >= 0.99`) and `zero` = (`unstable_count == 0.0`), both booleans computed on the unrounded float64 means |
+  | `n_saturated`, `n_zero` | int | number of cells with `saturated` / `zero` true |
+  | `saturated_cells`, `zero_cells` | list of str, sorted | the `cell_id`s with `saturated` / `zero` true |
+  | `all_saturated` | bool | `n_saturated == 24` |
+  | `all_zero` | bool | `n_zero == 24` |
+  | `trigger_fires` | bool | `all_saturated or all_zero` |
+  | `n_distinct` (report-only) | object | for each of `unstable_count`, `frac_unstable`, `mu_max`: the number of distinct `%.12g` values over the 24 cells |
+  | `frac_unstable_range`, `frac_unstable_eq_range` (report-only) | [float, float] | [min, max] over the 24 cells of `frac_unstable` and of the I.8 readout's `frac_unstable_eq` |
 
-  The trigger fires only if `unstable_count` is all-zero or all-saturated **and** each
-  pre-listed secondary is too. `mu_max` has no saturated state, so **an all-saturated
-  grid does not fire the trigger under this reading**, and neither does a grid where most
-  cells sit near saturation. Round 0's A.3 and D9 treated the trigger as the safety net
-  for saturation. It is not one as written. The report also prints, report-only, the
-  number of cells with `frac_unstable` ≥ 0.99, so the user sees how close the grid is to
-  a dimension count before the freeze.
-- **The equilibrium-scale alternative.** The spec-faithful alternative evaluates the
-  predictor factor at the theory's own equilibrium scale (I.8). It is **not adopted**:
-  Step 5 did not find degeneracy for every plausible spectrum (Appendix A.3). Whether to
-  pre-list it as a report-only secondary, and whether to define "saturated" more loosely
-  for the trigger, are user decisions because both touch decision-memo §5 (§8 item 2).
-  Flags 8, 18.
+  Plan Task 14 Step 7 reads `trigger_fires`. If it is true, it stops, writes a trigger
+  record in `results/gate-ledger.md` and reports to the user, as the step says. The
+  switch to the fallback remains the user's call (decision-memo §5). The report-only
+  fields never change `trigger_fires`.
+- **The I.8 readout (report-only; ruled by the user 2026-11-09, §8 item 2).** μ with the
+  predictor factor moved to the theory's equilibrium scale: I.8 reports that
+  λ_max(W_pᵀW_p) re-equilibrates to 0.80–1.10 during training (§1.8), and the readout
+  takes λ_max = 1, that is s_max = 1, in every draw.
+  - *Formula.* Per draw i, with s_i the D5 singular values (descending) and the D7
+    exclusion mask computed from s_i as usual:
+    `s_eq = s / s[:, :1]` (float64 division by each draw's own s_max),
+    `t_eq = p_tgt / s_eq`, NaN at the excluded modes. Then D1's exact counter and D8's
+    per-draw-then-mean aggregation give `unstable_count_eq` (mean of count_eq,i),
+    `frac_unstable_eq` (mean of count_eq,i / (n_valid_data · L_valid,i)) and `mu_max_eq`
+    (mean of fl(r_max · t_eq,max,i)).
+  - *Fields.* All three go in every cell's JSON (D15) and in the predictions CSV (§7).
+  - *What it is.* It is data-free on the predictor side and deterministic, and it uses
+    the same 64 draws. It is invariant to the init scale (s_eq does not depend on g up to
+    rounding), so the init-gain rows all show the same readout as the anchor. It changes
+    only the top of the predictor spectrum, not its shape, so it is not a model of
+    equilibration. It is a readout of how much of the count is the init scale.
+  - *What it can and cannot show.* It cannot be zero: t_eq,max = p_tgt·s_max/s_min, and
+    for B1 the smallest per-draw s_max/s_min is 10.13 (Appendix A.4), so
+    t_eq,max ≥ 0.435·10.13 ≈ 4.4 > 1 even at the pool's smallest p_tgt (the anchor's),
+    and max r ≥ 1 does the rest. B2 and B3 have far larger ratios (their t_max/t_min is
+    above 10³ in every draw, Appendix A.1). It saturates only if every valid data mode has
+    r_k > 1/p_tgt ≈ 2, which the trace identity makes unusual: when every c_k ≥ 0, the
+    a-weighted mean of r is 1.
+  - *Where it never enters.* `trigger_fires`, the smoke-pair selection (D13), θ\*, and
+    every hypothesis test H1–H5. It is filed so that the user and a reader can see the
+    sensitivity, as `frac_unstable_rayleigh` does for R5. Flags 8, 18, 24.
 
 ### D10 — Side ablations (H5 controls C4 and C5)
 
@@ -936,8 +1147,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   - **Binding conflict, named not edited.** research-question.md:57 lists "EMA rate, mask
     ratio, and predictor scale" as "equivalent knobs on μ". Under D12 the EMA is not a
     knob on the unstable-mode count. That sentence is the theory's claim as the abstract
-    phrases it, and it needs a marked gloss at the user checkpoint ("knobs on the
-    dynamics μ governs; only mask ratio and predictor scale move the init-time count").
+    phrases it, and it needs a marked gloss ("knobs on the dynamics μ governs; only mask
+    ratio and predictor scale move the init-time count"). It was not on the 2026-11-09
+    checkpoint's list and is still **open**.
   - Flags 10, 19a.
 
 ### D13 — Anchor mask and the smoke-pair rule
@@ -1002,10 +1214,33 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   one shared `_rand` for both sizes and an unqualified aspect range (0.75, 1.5); both were
   wrong, and the size map in §6.3 now tests the corrected rule exactly.
 
-**Smoke-pair rule (fills the gap in 02/05; Task 13 computes it at P0).**
+**Smoke-pair rule** (fills the gap in 02/05; Task 13 computes it at P0). The user ruled
+on 2026-11-09 for **option B** (§8 item 1): the two G2 smoke runs on CIFAR-100 B1 vary
+the **predictor init scale** (Eq. 9, Mechanism 1), not the mask ratio. Two pre-listed
+grids are filed at P0, both on CIFAR-100 with B1 and the anchor's data side:
+
+| Grid | Settings | Role | What it decides |
+|---|---|---|---|
+| init-gain grid (below) | 10 values of the gain g on the D6 draws, anchor mask | **the G2 candidates** | `-mulo` / `-muhi` (Case 1), and θ\*'s calibration |
+| mask-ratio grid (round 1, kept) | 7 values of `enc_mask_scale`, D6 init | **report-only** | nothing. It is filed, with its replicate separation readout, because it is pre-listed and costs only CPU |
+
+```mermaid
+flowchart TB
+    accTitle: How the smoke pair is selected at P0
+    accDescr: The anchor data side is combined with the D6 predictor draws scaled by each of ten pre-listed gains. Each setting is classified as zero, positive or mixed from its 64 per-draw counts. The smallest-gain zero setting becomes mulo and the largest-gain positive setting becomes muhi. If no setting is zero, or an order check fails, no pair is selected and the user is asked at P0 before any GPU time. The mask-ratio grid is filed alongside as a report-only readout.
+
+    DS["anchor data side<br/>r_k, r_max (D2–D4, D13 anchor mask)"] --> G["10 gains g = 1, 2.5, 5, …, 500<br/>W_p = (g·W_out)(g·W_in), 64 D6 draws"]
+    G --> CL["classify each setting from counts_per_draw:<br/>zero / positive / mixed"]
+    CL --> Q{"some setting zero,<br/>g = 1 positive,<br/>order checks pass?"}
+    Q -- yes --> P["-mulo = smallest-g zero setting<br/>-muhi = largest-g positive setting<br/>smoke_pair.json"]
+    Q -- no --> E["pair = null + reason<br/>gate-ledger entry; user decides at P0<br/>0 GPU-h spent"]
+    MG["mask-ratio grid, 7 settings<br/>+ rng(12346) replicate"] --> RO["report-only separation readout<br/>(never selects a pair)"]
+```
+
+**The mask-ratio grid (report-only since the ruling).**
 
 - **Pre-listed grid** for CIFAR-100 B1, varying the mask-ratio knob only (experiment-design
-  §6 row 2). There are 7 settings of `enc_mask_scale`:
+  §6 row 2's original wording). There are 7 settings of `enc_mask_scale`:
 
   | upstream context_ratio | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 0.85 |
   |---|---|---|---|---|---|---|---|
@@ -1013,8 +1248,8 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
 
   All other anchor constants are as above. This mirrors the paper's p_m1 axis
   (Fig. 3: {0.2, …, 0.7}) plus its image operating point 0.85 (B.2). Every setting gets
-  its full μ record filed at P0. The grid itself is not changed here; whether to use it at
-  all is §8 item 1.
+  its full μ record filed at P0. The grid is unchanged by the ruling; only its role
+  changed, from G2 candidates to report-only.
 - **What the grid actually does at 8×8** (oracle, batch 256, 10,240 samples per setting;
   Appendix B):
 
@@ -1043,7 +1278,8 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     0.170 (0.85). 0.7 and 0.85 are 0.02 apart. Under round 0's 4-batch rule the
     Monte-Carlo SD of a setting's realized context was 0.03 (D3), so they could not be
     told apart. Under the independent-batch rule it is 0.0014–0.0018, so they can.
-- **Why |U| = 0 is unreachable on this grid, on any data (proof).** Round 0 argued this
+- **Why |U| = 0 is unreachable on this grid, and at g = 1, on any data (proof).** This is
+  why the user moved G2 to the init scale. Round 0 argued this
   from Bernoulli masks with a unit diagonal, which the anchor does not have. The
   argument below needs only that the mask is drawn independently of x.
   1. *Trace identity.* m₁ ∈ {0,1}, so P_ii = E[m_i²] = E[m_i] = ρ_i. Hence
@@ -1064,84 +1300,256 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
      s_max at D6 lies in [0.150, 0.166] over the 64 draws, so t_min ≥ 2.6 > 1 in every
      draw.
   5. *Conclusion.* Take k* = argmax r. Then r_k*·t_ℓ ≥ t_min > 1 for every valid ℓ, so
-     |U| ≥ L_valid = 96 in every draw of every setting. **Case 1 below cannot occur at
-     the D6 init; Case 2 is forced.**
+     |U| ≥ L_valid = 96 in every draw of every setting. **On the mask-ratio grid Case 1
+     cannot occur at the D6 init, so only an ordinal Case 2 was possible there.** The
+     same argument makes g = 1 positive in every draw on the init-gain grid.
 
   Appendix A checks steps 1–2 numerically: min over its 108 synthetic cells of max_k r_k
   is 1.36, and over 300 random block-mask cases on uncentred, non-unit-diagonal data it
   is 1.015. The reviewer's independent check on 300 structured cases gave 1.105.
 
-  *Corollary, for §8 item 1.* |U| = 0 needs r_max·t_max ≤ 1, that is,
+  *Corollary: the basis of the init-gain grid.* |U| = 0 needs r_max·t_max ≤ 1, that is,
   **s_min ≥ p_tgt·r_max** on the valid modes. That can only come from the predictor
   side. For B1 at D6, s_min is 0.0123–0.0156, so the singular values would have to grow
   by a factor κ ≥ 35·r_max (worst draw). Since both maps scale, that means an init std of
   at least 0.02·√(35·r_max) ≈ 0.12·√r_max, with r_max ≥ 1 known only after the data side
   is computed. The resulting s_max ≈ 5.5·r_max is at least 5× the paper's equilibrium
   s_max ≈ 1 (I.8: λ_max(W_pᵀW_p) ≈ 0.8–1.1). For B2 and B3 (square, so s_min is near 0)
-  the required factor is of order 10⁴–10⁷.
-- **Selection** uses the filed **`frac_unstable`**, not the raw count:
-  - *Why the fraction.* Near saturation unstable_count ≈ n_valid_data·L_valid (D9). L_valid
-    is 96 for every setting, but n_valid_data can differ between settings: a
-    rarely-context token that never appears in the 1,024 draws has ρ = 0, and its 48
-    coordinates are excluded. The oracle's 10,240 draws see the same 15 never-context
-    tokens for every setting, but 1,024 draws can miss rare ones. An argmax on the raw
-    count could therefore reward a setting for its exclusions rather than for μ.
-    Dividing by the pair count removes that.
-  - *Rule (Case 2).* `-mulo` = argmin `frac_unstable` and `-muhi` = argmax
-    `frac_unstable` over the 7 settings. An exact tie (equal 12-digit filed values) goes
-    to the smaller **nominal** context ratio for `-mulo` and the larger for `-muhi`. The
-    realized ratios cannot break ties, because several are identical.
-  - *Separation, required before any GPU run.* Let SE_s = `frac_unstable_sd`/√64. The pair
-    counts as separated only if both of these hold:
-    - frac(−muhi) − frac(−mulo) > 3·√(SE_mulo² + SE_muhi²);
-    - the same ordering holds on a replicate record of the 7 smoke cells, computed from an
-      independent mask stream `rng(12346)`. The replicate is report-only and used by this
-      rule alone. It is there because SE_s measures only the predictor-draw noise, and
-      the replicate is the only measure of the mask noise.
+  the required factor is of order 10⁴–10⁷, which is why the init-gain grid is B1 only.
+  The grid below turns this corollary into a pre-listed bracket.
 
-    If the pair is not separated, **no pair is selected**. The smoke test cannot run as
-    pre-registered; the outcome is written to the gate ledger and escalated to the user at
-    P0, before any GPU is spent. The rule is not loosened after the fact.
-  - *Case 1* (|U| = 0 in all 64 draws for some setting, and |U| > 0 in all draws for
-    another) is kept only because it becomes reachable if the user chooses the
-    predictor-scale lever (§8 item 1, option B). Then, over that lever's pre-listed
-    values: `-mulo` = the |U| = 0 setting closest to the boundary (the smallest such
-    scale), and `-muhi` = the |U| > 0 setting closest to it (the largest such scale). This
-    is the plan's "closest to the boundary on each side".
-- **G2 reading.**
-  - Case 2 (forced at D6). The expectation is **ordinal**: the realized early-rank slope
-    (04 §5) of `-muhi` must be strictly greater than that of `-mulo`, one run each, as 05
-    schedules. "Collapse-side" is read relative to `-muhi`.
-  - *If G2 fails under Case 2*, 05's path applies unchanged: debug the μ and training
-    code, re-run from the reserve, and escalate to the pipeline trigger if failure
-    persists after about 10 h of reserve spent on the smoke test. One caveat must go into
-    the ledger record. 05 reads a failure as "our code is wrong, not the theory", but
-    under Case 2 a failure is also consistent with the paper's own statement that the
-    init-time quantity is null on images (D9, scope risk 1). The escalation record has to
-    say which reading the debugging supports.
-  - Case 1 (option B only): as 05 states it — `-muhi` shows rank growth and `-mulo` shows
-    collapse-side behaviour.
-- **θ\* calibration rule (04 §7.3), stated against these settings.**
-  - Case 2. H2 (research-question.md:178) calibrates θ\* "once on the theory's published
-    home-regime boundary plus our CIFAR anchor cell". The published boundary sits at
-    |U| = 0, which no setting can reach (above), so the two constraints cannot both hold.
-    If G2 passes, θ\* = √(count(−mulo)·count(−muhi)), the geometric mean of the two filed
-    `unstable_count` values. It stays a raw count because H2 thresholds "the
-    unstable-mode count". This **drops the published-boundary half of H2's calibration
-    sentence**. That is a binding conflict, named here and not resolved by 07 (Flag 19c,
-    §8 items 5 and 7).
-  - Case 1 (option B only): θ\* = 0. "Any unstable mode" is the theory's own boundary, and
-    it classifies both the home-regime boundary and the smoke pair.
-  - In both cases the numeric value is instantiated at gate 3 and never revised, per 04's
-    two-stage freeze.
-- **Flags.**
-  - Case 2 changes 05's G2 wording and makes θ\* a CIFAR-unit count, whose transfer to
-    cells with different N and L is unresolved (§8 item 5). Flag 12.
-  - The only lever that reaches |U| = 0 is predictor scale (Eq. 9). Using it would
-    contradict experiment-design's "mask-ratio knob" and touch D6, so it is presented to
-    the user, not adopted (§8 item 1). Flag 13.
-  - The grid is near-degenerate at 8×8, the selection statistic is `frac_unstable`, and
-    the separation rule adds the replicate stream `rng(12346)`. Flag 17.
+**The init-gain grid: the G2 candidates** (ruled by the user 2026-11-09, §8 item 1).
+
+- **Settings.** CIFAR-100, B1, the anchor's data side exactly (anchor mask, batch 256,
+  `rng(12345)`; n = 20,000 samples drawn with `rng(0)`), and the D6 draws multiplied by g
+  on both maps (D6 "init gain"):
+
+  | Pool slug (03 §1b.5) | 07 key | gain g | nominal init std = 0.02·g | s scale g² |
+  |---|---|---|---|---|
+  | `cifar100pis0002` | `smoke_pis0002` | 1 | 0.02 (= D6, the anchor's own init) | 1 |
+  | `cifar100pis0005` | `smoke_pis0005` | 2.5 | 0.05 | 6.25 |
+  | `cifar100pis0010` | `smoke_pis0010` | 5 | 0.1 | 25 |
+  | `cifar100pis0020` | `smoke_pis0020` | 10 | 0.2 | 100 |
+  | `cifar100pis0050` | `smoke_pis0050` | 25 | 0.5 | 625 |
+  | `cifar100pis0080` | `smoke_pis0080` | 40 | 0.8 | 1,600 |
+  | `cifar100pis0100` | `smoke_pis0100` | 50 | 1.0 | 2,500 |
+  | `cifar100pis0200` | `smoke_pis0200` | 100 | 2.0 | 10,000 |
+  | `cifar100pis0500` | `smoke_pis0500` | 250 | 5.0 | 62,500 |
+  | `cifar100pis1000` | `smoke_pis1000` | 500 | 10.0 | 250,000 |
+
+  The slug's four digits are the nominal std in hundredths. The **gain** is the pinned
+  value: all ten are exactly representable in binary floating point, and the code
+  multiplies by them (D6). The std column is a label, because 0.02·g is not exactly
+  representable.
+- **Where the values come from (no constant is invented).**
+  - Upstream's own predictor-init-scale grid for the tabular phase diagram is
+    `MASTER_SCALES` in `tabular/experiment_2.py:47–63` (`reproduce.sh` labels the phase
+    grid "Figure 3 / Table 7"): {0.0001, 0.0005, 0.001, 0.005, 0.01, 0.02, 0.05, 0.1,
+    0.2, 0.5, 0.8, 1.0, 2.0, 5.0, 10.0}. These are init stds around the same default
+    0.02 (D6 "Mirrors"). The paper's Fig. 4 is the phase diagram over predictor scale
+    and context ratio, with the μ = 1 boundary drawn on it.
+  - We keep every value ≥ 0.02. The grid therefore contains the D6 std, as the ruling
+    requires, and spans 10 / 0.02 = 500×, which is I.8's "initialisations spanning a
+    500× range".
+  - The five values below 0.02 are dropped because they can never be selected. A smaller
+    init only raises t, g = 1 is already positive in every draw (proof above), and the
+    selection uses only the largest positive and the smallest zero setting.
+- **Data-free bracket: where the |U| = 0 boundary can fall.** Per draw i,
+  |U_i| = 0 iff r_max·t_max,i ≤ 1 (corollary), that is iff r_max ≤ g²·s_min,i/p_tgt, where
+  s_min,i is draw i's smallest valid singular value at D6. Over B1's 64 draws,
+  s_min⁻ = min_i s_min,i = 0.012348 and s_min⁺ = max_i s_min,i = 0.015627 (Appendix A.4).
+  A setting g is therefore:
+  - **zero** in every draw iff r_max ≤ R0(g) := g²·s_min⁻/p_tgt;
+  - **positive** in every draw iff r_max > R1(g) := g²·s_min⁺/p_tgt;
+  - **mixed** (zero in some draws, positive in others) iff R0(g) < r_max ≤ R1(g).
+
+  At the anchor's p_tgt = 0.4353 (Appendix B; P0 uses the realized value, whose
+  Monte-Carlo SD is 0.0023, D3), from Appendix A.4's printout:
+
+  | g | std | R0(g) | R1(g) | mean s_max |
+  |---|---|---|---|---|
+  | 1 | 0.02 | 0.028366 | 0.0359 | 0.1563 |
+  | 2.5 | 0.05 | 0.17729 | 0.22437 | 0.9769 |
+  | 5 | 0.1 | 0.70915 | 0.89749 | 3.908 |
+  | 10 | 0.2 | 2.8366 | 3.59 | 15.63 |
+  | 25 | 0.5 | 17.729 | 22.437 | 97.69 |
+  | 40 | 0.8 | 45.386 | 57.44 | 250.1 |
+  | 50 | 1.0 | 70.915 | 89.749 | 390.8 |
+  | 100 | 2.0 | 283.66 | 359 | 1,563 |
+  | 250 | 5.0 | 1,772.9 | 2,243.7 | 9,769 |
+  | 500 | 10.0 | 7,091.5 | 8,974.9 | 39,080 |
+
+  *Reading.*
+  - r_max ≥ 1 always (proof step 2) and R1(5) = 0.897 < 1, so g = 1, 2.5 and 5 are
+    positive in every draw on any data. The grid always has a positive side.
+  - A zero setting exists iff r_max ≤ R0(500) = 7,091.5. r_max is known only once the
+    data side is computed, so "no zero setting" is an escalation at P0, not an error.
+  - R1/R0 = s_min⁺/s_min⁻ = 1.2656 for every g, and consecutive g² on the grid differ by
+    at least (50/40)² = 1.5625 > 1.2656. The mixed bands of different settings therefore
+    never overlap: **at most one setting is mixed, for any r_max.**
+  - `-mulo` is always at g ≥ 10, where the mean s_max is at least 15.6, more than 15×
+    I.8's equilibrium s_max ≈ 1 (last column). That is the price of reaching |U| = 0 at
+    init, and it is why the I.8 caveat below matters.
+
+  **The pair as a function of r_max** (data-free, so P0's selection can be checked
+  against it by hand):
+
+  | r_max in | `-muhi`: g (std) | `-mulo`: g (std) | mixed setting |
+  |---|---|---|---|
+  | [1, 2.8366] | 5 (0.1) | 10 (0.2) | none |
+  | (2.8366, 3.59] | 5 (0.1) | 25 (0.5) | g = 10 |
+  | (3.59, 17.729] | 10 (0.2) | 25 (0.5) | none |
+  | (17.729, 22.437] | 10 (0.2) | 40 (0.8) | g = 25 |
+  | (22.437, 45.386] | 25 (0.5) | 40 (0.8) | none |
+  | (45.386, 57.44] | 25 (0.5) | 50 (1.0) | g = 40 |
+  | (57.44, 70.915] | 40 (0.8) | 50 (1.0) | none |
+  | (70.915, 89.749] | 40 (0.8) | 100 (2.0) | g = 50 |
+  | (89.749, 283.66] | 50 (1.0) | 100 (2.0) | none |
+  | (283.66, 359] | 50 (1.0) | 250 (5.0) | g = 100 |
+  | (359, 1,772.9] | 100 (2.0) | 250 (5.0) | none |
+  | (1,772.9, 2,243.7] | 100 (2.0) | 500 (10.0) | g = 250 |
+  | (2,243.7, 7,091.5] | 250 (5.0) | 500 (10.0) | none |
+  | above 7,091.5 | — | none: **escalate** | g = 500 if r_max ≤ 8,974.9 |
+
+  The table uses real arithmetic at p_tgt = 0.4353. P0 classifies from the filed
+  per-draw counts, which use D1's exact float semantics and the realized p_tgt, so the two
+  can disagree only if r_max lies within about 1% of a band edge. For the anchor~
+  surrogate of Appendix A (Bernoulli masks at the anchor's realized fractions), r_max is
+  5.01–5.88 at N = 3,072. That maps to `-muhi` g = 10 (std 0.2) and `-mulo` g = 25
+  (std 0.5). This is a surrogate, not a prediction; the real anchor's r_max is filed at P0.
+- **Classification (pinned).** Each init-gain setting is classified from its filed
+  per-draw counts (D8):
+  - **zero** iff `unstable_count_max` == 0, that is |U_i| = 0 in all 64 draws
+    (equivalently, `unstable_count` == 0.0);
+  - **positive** iff `unstable_count_min` ≥ 1, that is |U_i| ≥ 1 in all 64 draws;
+  - **mixed** otherwise. A mixed setting is filed and reported, and never selected.
+- **Selection (Case 1, pinned).**
+  - `-mulo` = the zero setting with the **smallest** g.
+  - `-muhi` = the positive setting with the **largest** g.
+  - *"Closest to the boundary"* means adjacent to the boundary in g order, one on each
+    side. That is the same as closest in μ. Since s(g) = g²·s(1), `mu_max` = fl(r_max·t_max)
+    falls as 1/g². The smallest-g zero setting is therefore the zero setting whose
+    `mu_max` is nearest 1 from below, and the largest-g positive setting is the positive
+    setting whose `mu_max` is nearest 1 from above.
+  - *Ties* cannot occur. The ten gains are distinct, so each extreme is unique, and no
+    tie-break rule is needed or used.
+  - *Order checks*, asserted by Task 13 before it writes the pair. By the derivation
+    above each holds for any data, so a failure means a bug:
+    1. g = 1 is positive;
+    2. every setting with g above `-mulo`'s is zero, and every setting with g below
+       `-muhi`'s is positive;
+    3. at most one setting lies strictly between the two, and it is mixed;
+    4. mean `mu_max` is strictly decreasing in g over the ten settings;
+    5. the ten rows have bit-identical `r_modes` and `p_tgt`.
+- **Escalation at P0, before any GPU time.** If no setting is zero, or any order check
+  fails, **no pair is selected**. `smoke_pair.json` records `"pair": null` and the reason
+  (`"no_zero_setting"` or `"order_check_failed:<n>"`), the gate ledger gets an entry, and
+  the user decides before any GPU run. The rule is not loosened after the fact, and the
+  grid is not extended after r_max has been seen.
+- **`smoke_pair.json`.** Canonical JSON (sorted keys, `%.12g`) in the μ output directory,
+  listed in `OUTPUTS.sha256`. Task 13 writes it.
+
+  | Field | Content |
+  |---|---|
+  | `grid` | the 10 init-gain settings in g order, each `{slug, key, gain, nominal_std, class, unstable_count, unstable_count_min, unstable_count_max, frac_unstable, mu_max}`, with `class` one of `"zero"`, `"positive"`, `"mixed"` |
+  | `r_max` | max_k r_k of the anchor's data side |
+  | `pair` | `{"mulo": slug, "muhi": slug, "mulo_gain": g, "muhi_gain": g}`, or `null` |
+  | `escalation` | `null`, or the reason string |
+  | `mask_grid_readout` | the report-only readout below |
+
+- **Every setting is filed at P0.** Each of the 10 init-gain settings and each of the 7
+  mask settings gets its full cell record (D15), whatever the selection does.
+
+**The mask-grid replicate and separation readout** (report-only; §8 item 8). Round 1 made
+this the selection rule for option A. Under option B it selects nothing. It is kept as a
+report-only readout because the user confirmed the replicate stream, and the red-team's
+fixes to it are pinned here so that the readout is well defined:
+
+- *Replicate.* A second full μ record of the 7 mask settings, with everything identical
+  except the mask stream: a fresh `np.random.default_rng(12346)` per setting (D3
+  seeding). Its mean `frac_unstable` is filed as `frac_unstable_replicate` on the 7
+  mask-grid cells only. It measures the mask Monte-Carlo noise, which the predictor-draw
+  SD cannot see. It does not apply to the init-gain grid, whose settings share one mask
+  stream and one data side by construction.
+- *Readout.* lo = argmin and hi = argmax of `frac_unstable` over the 7 settings. An exact
+  tie (equal unrounded float64 means) goes to the smaller nominal context ratio for lo
+  and to the larger for hi. Let d_i = frac_i(hi) − frac_i(lo) for i = 0…63 and
+  SE_d = std(d, ddof=1)/√64. Then `separated` = (mean(d) > 3·SE_d) **and**
+  (frac_rep(hi) > frac_rep(lo)), where frac_rep is the replicate's mean `frac_unstable`
+  for the **same** two settings.
+  - "The same ordering holds" therefore means exactly this: the replicate's value for the
+    main stream's hi setting is strictly greater than its value for the main stream's lo
+    setting. The replicate does not re-select lo and hi.
+  - *Why the paired SD.* Both settings are evaluated on the same 64 B1 predictor draws,
+    so their per-draw fractions are strongly correlated. Round 1's √(SE_lo² + SE_hi²)
+    treated them as independent, overstated the noise and biased the rule towards "not
+    separated". The SD of the per-draw differences is the right noise scale for a paired
+    comparison.
+  - Filed in `smoke_pair.json` as
+    `mask_grid_readout = {lo, hi, mean_diff, se_diff, frac_rep_lo, frac_rep_hi, separated}`.
+    It never selects a G2 pair and never enters θ\*.
+- *Cost.* 7 extra multiblock simulations and data sides, ≤ 40 min of CPU (D3), 0 GPU-h.
+
+**G2 reading (Case 1).**
+
+- As 05 states it: the `-muhi` run shows rank growth and the `-mulo` run shows
+  collapse-side behaviour in the mediator logs (04 §5), one 75-epoch run each (05 P1).
+- *Caveat 1 — I.8 (part of the ruling).* The predictor re-equilibrates during training:
+  I.8 reports λ_max(W_pᵀW_p) settling at 0.80–1.10 "from initialisations spanning a 500×
+  range", which is this grid's span. `-mulo`'s |U| = 0 at init need not survive
+  training, so **collapse is not guaranteed even at |U| = 0**. The paper also says that
+  the init-time quantity is null on images (K.2; D9 scope risk 1).
+- *Caveat 2 — LayerNorm (D6).* The forward pass sees roughly a factor g, while μ sees g².
+- *Caveat 3 — scale.* At std ≥ 0.2 the predictor's initial outputs are far larger than
+  the LayerNorm-ed targets, so the first steps' loss and gradients are large. Gradient
+  clipping at global norm 1.0 (02 §1.2) bounds the update. A non-finite loss is a G2
+  failure, handled as below; it is not a reason to change g.
+- *If G2 fails*, 05's path applies unchanged: debug the μ and training code, re-run from
+  the reserve, and escalate to the pipeline trigger if failure persists after about 10 h
+  of reserve spent on the smoke test. Because of caveats 1 and 2, a failure is
+  consistent both with 05's reading ("our code is wrong, not the theory") and with the
+  theory's own scope on images. The ledger record must say which reading the debugging
+  supports.
+
+**θ\* (ruled: `frac_unstable` units, §8 item 5; calibrated against this pair, §8 items 1
+and 7; 04 §7.3).**
+
+- *Units.* θ\* is a threshold on a cell's `frac_unstable`. H2's classifier predicts
+  benefit > 0 iff the cell's `frac_unstable` > θ\* (research-question H2, glossed). A
+  fraction is comparable across cells whose pair counts n_valid_data · L_valid differ by
+  orders of magnitude. A raw count is not, and a CIFAR-unit count would have decided H2 in
+  advance in the small-N domains.
+- *Stage 1, the rule, frozen at gate 1.* θ\* is the threshold that classifies both the
+  paper's tabular phase boundary (Fig. 4, μ = 1) and the D13 smoke pair. In fraction units
+  the theory's boundary is `frac_unstable` = 0 against > 0, "any unstable mode", and the
+  pair is selected on exactly that split (`-mulo` has `frac_unstable` = 0, `-muhi` has
+  `frac_unstable` > 0). Hence **θ\* = 0**: predict positive iff `frac_unstable` > 0.
+  Under Case 1 this is the rule's only output, and nothing is fitted.
+- *Stage 2, the value, recorded at gate 3.* θ\* = 0 is written into the gate-3 amendment
+  **only if G2 passes**, that is, only if the pair's predicted ordering shows up in
+  training. It is recorded before any grid run and never revised (04 §7.3's two-stage
+  freeze). If G2 does not pass, no θ\* is recorded, and H2 follows G2's failure path.
+- **Consequence noted at write-in (not ruled; for the user).** At the D6 init every primary
+  cell has |U| ≥ L_valid ≥ 96 in every draw (proof above; D9), so every primary cell has
+  `frac_unstable` > 0. H2's classifier then predicts "positive" in **all 24 cells**.
+  - A constant prediction has balanced accuracy ½(TPR + TNR) = ½(1 + 0) = 0.5 exactly, in
+    every domain where both signs occur. Domains with only one sign are excluded by
+    04 §7.3's edge rule.
+  - H2's prediction (≥ 0.75) cannot then be met, and its falsification clause ("CI
+    includes 0.5 in ≥ 2 domains") is met whenever two domains have both signs. H2 is
+    thus decided before any GPU run, unless fewer than 12 cells are sign-resolvable, in
+    which case it is declared underpowered.
+  - The same holds for every θ\* in [0, f_min), where f_min > 0 is the smallest
+    primary-cell `frac_unstable`. Only a θ\* inside the primary grid's own range could
+    discriminate. The pair can place θ\* only within [0, frac(−muhi)), and `-muhi` sits
+    at a gain of at least 5, where t is at least 25× smaller than at D6, so
+    frac(−muhi) is expected to lie far below every primary cell's fraction.
+  - 07 does not re-decide the ruling. The consequence is recorded in Flag 23, in 99 §6.4
+    and in the gate ledger's "noted at write-in" list.
+
+**Flags.** Flag 12 (Case 2 forced on the mask grid; now ruled moot for G2), Flag 13 (the
+predictor-scale lever, now adopted), Flag 17 (the mask grid, now report-only), Flag 22
+(the init-gain grid's construction), Flag 23 (θ\* = 0 and H2).
 
 ### D14 — Licensing and provenance: oracle, not transcription
 
@@ -1164,8 +1572,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     §2's "transcribed from the released code" conflicts with that, the research question
     is higher in the hierarchy.
 - **Deviation.** Supersedes 01 §6.3's "copied into `src/jepa_mu/mu/` … diff core-vs-upstream
-  mechanically" and 01 §6.1's "transcribed from the released code". The experiment-design
-  §2 sentence needs a marked gloss at the user checkpoint. Flag 14.
+  mechanically" and 01 §6.1's "transcribed from the released code". The user approved a
+  marked gloss on the experiment-design §2 sentence on 2026-11-09 ("specified from the
+  paper's equations; released code used as a test oracle"; §8 item 6). Flag 14.
 
 ### D15 — Output provenance
 
@@ -1174,10 +1583,11 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
 
   | Group | Fields |
   |---|---|
-  | factors | `r_modes` (r_k for non-excluded k, descending-a order); `t_modes_per_draw` (64 × d_fam, descending-s order, JSON **`null`** at excluded modes); `p_tgt` |
+  | factors | `r_modes` (r_k for non-excluded k, descending-a order); `t_modes_per_draw` (64 × d_fam, descending-s order, JSON **`null`** at excluded modes); `p_tgt`; `pred_init_gain` (g of D6: 1.0 in every cell except the init-gain rows) |
   | primary and audit | `unstable_count`, `unstable_count_sd`, `unstable_count_min`, `unstable_count_max`, `counts_per_draw`, `unstable_count_eps_lo`, `unstable_count_eps_hi` |
   | pre-listed secondaries | `frac_unstable`, `frac_unstable_sd`, `mu_max`, `mu_max_min`, `mu_max_max` |
-  | report-only | `r_tight_tilde`, `r_tight_tilde_min`, `r_tight_tilde_max`; `frac_unstable_rayleigh` (the same mean fraction with t^R in place of t, D5 R5); smoke cells only: `frac_unstable_replicate` (D13) |
+  | report-only | `r_tight_tilde`, `r_tight_tilde_min`, `r_tight_tilde_max`; `frac_unstable_rayleigh` (the same mean fraction with t^R in place of t, D5 R5); `unstable_count_eq`, `frac_unstable_eq`, `mu_max_eq` (the I.8 readout, D9; every cell); anchor-row cells only: `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` (D1); mask-grid cells only: `frac_unstable_replicate` (D13) |
+  | C2 input | `lam_centred` (all N eigenvalues of the centred covariance, descending, D2; one per dataset row, repeated in its cells) |
   | diagnostics | `n_valid_data`, `n_excluded_data`, `n_excluded_pred` (64 ints), `n_negative_c`, `decoupling_residual` |
   | H5 controls and H3b (D10, D11) | `data_side_only` (C4, an int), `pred_side_only` (C5, a float: the mean over draws), `pred_factor_scalar` (T_b of the cell's backbone), and the grid constants they used, `t_bar` and `r_bar` (the same in every cell, repeated so each file is self-contained) |
   | predictor non-normality (report-only, per backbone, repeated in its cells) | `spectral_radius_over_smax` (64 floats), `overlap_median` (median \|⟨u_ℓ, y_ℓ⟩\| over draws and valid modes) |
@@ -1189,7 +1599,15 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     1e-11 relative, the `%.12g` rounding of each factor. A count recomputed from the
     rounded fields can therefore differ from the filed one for pairs within about 1e-11
     of the threshold. The filed counts, computed in float64 before rounding, are
-    authoritative, and `_eps_lo` / `_eps_hi` show how many pairs sit within 1e-6.
+    authoritative, and `_eps_lo` / `_eps_hi` show how many pairs sit within 1e-6. (This
+    caveat is about float64 factors, which 12 digits do not round-trip. It is different
+    from §6.3's float32 size-map values, which 12 digits recover exactly.)
+  - **Run-level outputs** besides the cell files: `degeneracy_report.json` (D9) and
+    `smoke_pair.json` (D13), both canonical JSON and both covered by `OUTPUTS.sha256`.
+  - **Row-specific fields.** Two cells whose configurations are equal (03 §1b.2:
+    `cifar100ctx85` and `cifar100pis0002` against `cifar100`) must agree bit for bit on
+    every field they share. The fields only one role carries (`upstream_sorted_*`,
+    `frac_unstable_replicate`) are excluded from that comparison.
 - **Why.** 01 §6.4's "full sorted list of μᵢ" would be up to 3,072 × 256 = 786k values ×
   64 draws per cell (about 50 M floats), and it would *discard* the factor structure H3
   tests. The two factors are smaller and strictly more informative. Every aggregate is
@@ -1213,18 +1631,20 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
 | V7 | single model init | 64-draw ensemble mean (D8) | 01 §6.3 | n/a: one fixed W_p per fixture |
 | V8 | batch 128, 30 batches of the train loader | n = min(train_n, 20k), rng(0); anchor masks: 1,024 independent batches of 256, first sample of each (D3) | 01 §6.2; 02 §1.2; Monte-Carlo error (D3) | n/a: all 512 fixture rows |
 | V9 | float32 moments → float64 eigensolvers | float64 throughout (01 §6.6) | determinism | yes: the fixture is float32-exact |
-| V10 | reports `n_learning`, `frac_learning`, μ quantiles | `unstable_count` + secondaries (D1, D8) | binding statistic | `n_learning` ≡ |U| on F2 |
+| V10 | reports `n_learning`, `frac_learning`, μ quantiles | `unstable_count` + secondaries (D1, D8) | binding statistic | `n_learning` ≡ \|U\| on F2 |
 
 ### 5.2 Against the plan's recommended defaults (Task 2 brief)
 
 | Default | As written in 07 | Reason |
 |---|---|---|
-| D1: upstream sort becomes a secondary *if* Eq. 31 is the validated form | not a secondary; recorded as V1 | the validated form is Eq. 51 (paired), and upstream's sort is not Eq. 31 either |
+| D1: upstream sort becomes a secondary *if* Eq. 31 is the validated form | not a secondary; recorded as V1; filed report-only on the anchor row (`upstream_sorted_*`, user ruling 2026-11-09) | the validated form is Eq. 51 (paired), and upstream's sort is not Eq. 31 either |
 | D4: c_k = v_kᵀΣ_X1v_k | same, plus the absolute value and `n_negative_c` | Eq. 51 |
 | D5: anchor p_tgt from upstream's convention (0.15) | realized target-union fraction ≈ 0.435 | M̄₂ = E[M₂]; consistency with D3 |
 | D13: enc scale (0.85, 1.0) | (0.8, 0.9) | the paper's runs (`run.sh:35`); identical at 8×8 |
-| D13: smoke pair from \|U\| = 0 / \|U\| > 0 settings | Case 2 (ordinal) is forced; selection on `frac_unstable` with a separation rule; Case 1 kept only for §8 item 1 option B | \|U\| = 0 is provably unreachable via mask ratio at the D6 init (D13) |
-| D3: 1,024 mask draws (round 0 read this as 4 consecutive anchor batches) | 1,024 draws, each the first sample of an independent batch of 256 | batch-level Monte-Carlo error (D3); Flag 16, §8 item 8 |
+| D13: smoke pair from \|U\| = 0 / \|U\| > 0 settings | Case 1 on a pre-listed 10-setting **init-gain** grid (user ruling 2026-11-09, option B); the 7-setting mask grid is filed report-only with its separation readout | \|U\| = 0 is provably unreachable via mask ratio at the D6 init (D13); predictor scale reaches it (Eq. 9) |
+| D9: pipeline trigger as the memo words it | "saturated" = `frac_unstable` ≥ 0.99, "zero" = `unstable_count` == 0, fires iff all 24 cells are one or the other (user ruling 2026-11-09); I.8 readout filed report-only | the strict reading could never fire at D6 (D9) |
+| (01 §6.5) C2 on `DataSide.lam` | C2 on `lam_centred`, the centred covariance's spectrum (user ruling 2026-11-09) | the uncentred top mode is the mean (D2) |
+| D3: 1,024 mask draws (round 0 read this as 4 consecutive anchor batches) | 1,024 draws, each the first sample of an independent batch of 256; a fresh `rng(12345)` per pool row (confirmed by the user 2026-11-09) | batch-level Monte-Carlo error (D3); Flag 16, §8 item 8 |
 | D10: C4/C5 as written | same; pooling spelled out | none |
 | D1: (new) | `r_tight_tilde` filed report-only (round 0 made it a secondary) | experiment-design §2 pre-lists only max μ and fraction μ > 1 |
 
@@ -1287,8 +1707,9 @@ side is the fixture's Σ with the analytic Bernoulli(0.5) moments.
 ### 6.3 Mask oracle (Task 5 `test_multiblock_geometry`)
 
 The golden holds upstream `MaskCollator` runs for the 3 anchor configurations and the 7
-smoke settings at batch 256: 10,240 samples each (40 batches of 256), positions from torch
-seed 0 (Appendix B). Task 5 tests `masks.py` against it in two ways.
+mask-grid settings at batch 256: 10,240 samples each (40 batches of 256), positions from
+torch seed 0 (Appendix B). The init-gain grid (D13) uses the anchor's mask and needs no
+golden of its own. Task 5 tests `masks.py` against it in two ways.
 
 **Exact checks (no tolerance).** These catch structural errors that a mean cannot.
 
@@ -1297,9 +1718,13 @@ seed 0 (Appendix B). Task 5 tests `masks.py` against it in two ways.
   generator and upstream's resulting block sizes. `masks.py`'s size function, fed u_pred
   with the target scale and aspect range and u_enc with the enc scale and aspect 1, must
   reproduce every (h, w). This tests the two-draw order, the fixed enc aspect, the
-  `int`/`round` sizing and both guards (§2.3). The u values are float32 draws written with
-  12 significant digits; a size could flip only if 64·scale fell within about 1e-11 of an
-  integer.
+  `int`/`round` sizing and both guards (§2.3). The u values are float32 draws
+  (`torch.rand(1).item()` returns the float32 value as a Python float), written with 12
+  significant digits. Nine significant digits identify a float32 uniquely, so
+  `float(np.float32(u))` recovers the exact value upstream used. The test must convert
+  that way before replaying, and the replay is then **exact**, not approximate. All
+  3,584 stored u values (7 settings × 256 seeds × 2) round-trip this way (checked with
+  numpy while writing this section).
 - **Geometry.** Every sample has 4 target blocks of the batch's (h, w). At the anchor,
   targets are 3×3 or 4×3 and the enc block is always 7×7. No block ever covers row 7 or
   column 7 (the exclusive upper bound), so tokens {7, 15, 23, 31, 39, 47, 55, 56–63} are
@@ -1315,11 +1740,23 @@ seed 0 (Appendix B). Task 5 tests `masks.py` against it in two ways.
 **Distributional checks.** For each of the 7 settings, run `masks.py` with batch semantics
 for 40 batches of 256. Compare the mean context fraction, the mean context fraction before
 the crop, and the mean target coverage with the golden. The tolerance is
-4·√(SE_golden² + SE_ours²), where each SE is the SD of that run's 40 per-batch means
-divided by √40; the golden stores `mc_*.sd_batch_means`.
+tol = 4·√(SE_golden² + SE_ours²), where each SE is the SD of that run's 40 per-batch means
+divided by √40; the golden stores `mc_*.sd_batch_means`. A check passes iff
+|ours − golden| **<=** tol.
 
-- For the anchor this works out to about ±0.039 on the context fraction and ±0.029 on
-  the target coverage.
+- For the anchor this works out to ±0.0393 on the context fraction
+  (`sd_batch_means` = 0.04399, assuming ours has the same SE) and ±0.029 on the target
+  coverage.
+- **At 0.2, 0.3 and 0.4 the context tolerance is exactly 0.** Every cropped context in
+  every batch has exactly 5 tokens (above), so every per-batch mean is 5/64 in both runs,
+  both SEs are 0 (the golden's `sd_batch_means` is 0 at these three settings), and the
+  check is exact equality with 0.078125. That is why the comparison is `<=`: with `<`, a
+  correct sampler would fail. The pre-crop context and the target coverage still vary per
+  batch at these settings, so their tolerances are positive.
+- **The distributional check cannot separate 0.7 from 0.85.** Their realized contexts
+  differ by 0.1695 − 0.1500 = 0.0195, less than either setting's tolerance (±0.0393 at
+  0.85, about ±0.051 at 0.7). Only the exact checks above (the size map and the
+  geometry) tell those two settings apart.
 - Round 0's fixed ±0.02 was about 2 SD on the context fraction, so a correct sampler would
   fail it about one time in twenty. Under a fixed seed that failure would also be
   permanent, which invites seed-shopping. At 4 SD a false failure is about 1 in 10⁴, and
@@ -1327,7 +1764,7 @@ divided by √40; the golden stores `mc_*.sd_batch_means`.
 
 Upstream's own coverage helper, `estimate_target_mask_coverage` (`mu_utils.py:10–31`,
 unused upstream), agrees with our union-coverage measurement: 0.4328 against 0.4353 at the
-anchor, and 0.4324–0.4331 against 0.4353–0.4365 across the smoke grid.
+anchor, and 0.4324–0.4331 against 0.4353–0.4365 across the mask grid.
 
 ---
 
@@ -1336,96 +1773,176 @@ anchor, and 0.4324–0.4331 against 0.4353–0.4365 across the smoke grid.
 | Item | Pinned in |
 |---|---|
 | Linear algebra (frozen core): `scipy.linalg.eigh(S)` with S = (A + Aᵀ)/2 and every other argument at its scipy 1.17.1 default, for Σ₁₁ (vectors) and Σ (`eigvals_only=True`); results re-ordered descending. `scipy.linalg.svd(W_p, compute_uv=False, lapack_driver="gesdd")` for s. Report-only diagnostics: `scipy.linalg.svd(W_p, lapack_driver="gesdd")` for u, y and `scipy.linalg.eigvals(W_p)` for the spectral radius. The prototype (Appendix A) uses `numpy.linalg` and is not bound by this row | D2, D4, D5 |
-| `DataSide.lam` = eig(Σ) desc; `.a`, `.c` (signed), `.r = \|c\|/a` on non-excluded k; `.n_excluded`; `.decoupling_residual` | D2, D4, D7 |
+| `DataSide.lam` = eig(Σ) desc (report-only); `DataSide.lam_centred` = eig of the centred covariance C = X_cᵀX_c/n, symmetrized, `scipy.linalg.eigh(eigvals_only=True)`, desc (the only C2 input; `c2_spectral_slope(ds.lam_centred)`); `.a`, `.c` (signed), `.r = \|c\|/a` on non-excluded k; `.n_excluded`; `.decoupling_residual` | D2, D4, D7 |
 | `masked_moments(Σ, ρ, P) → (Σ ⊙ P, Σ·diag(ρ))`, where ρ and P are coordinate-level exact means over 1,024 draws | D3 |
 | `PredSide.s` (64 × d_fam, desc); `.t = p_tgt/s`, NaN where excluded; `.n_excluded` per draw | D5, D7 |
-| `pred_side_from_matrices(w_p: ndarray (n_draws, d_fam, d_fam), p_tgt: float) -> PredSide`, deterministic; `predictor_side(recipe, p_tgt, n_draws, rng)` builds W_p = W_out · W_in from `init_draws` and must call it; `test_upstream_oracle` calls it on the golden's W_p | D5, §6.2 |
-| `init_draws`: `default_rng(0)` per backbone; W_in (d_pred × d_fam) drawn before W_out (d_fam × d_pred), 0.02·N(0,1); assert \|w\| < 2 | D6 |
+| `pred_side_from_matrices(w_p: ndarray (n_draws, d_fam, d_fam), p_tgt: float) -> PredSide`, deterministic; `predictor_side(recipe, p_tgt, n_draws, rng, gain: float = 1.0) -> PredSide` builds W_p = (gain·W_out) · (gain·W_in) from `init_draws` (each factor scaled once in float64, then multiplied) and must call it; `test_upstream_oracle` calls it on the golden's W_p. This signature supersedes plan Task 11's | D5, D6, §6.2 |
+| `init_draws`: `default_rng(0)` per backbone; W_in (d_pred × d_fam) drawn before W_out (d_fam × d_pred), 0.02·N(0,1); assert \|w\| < 2 on the unscaled draws | D6 |
+| torch predictor for the two G2 runs: after `build_predictor` and before the optimizer, under `torch.no_grad()`, `in_proj.weight.mul_(g)` and `out_proj.weight.mul_(g)` with g = the run config's `pred_init_gain`; the runner asserts `pred_init_gain == 1.0` unless the run id ends in `-mulo` / `-muhi` | D6 |
 | `unstable_count(r, t, thresh=1.0)`: drop NaN t first; return exactly `int((r[:, None] * t[None, :] > thresh).sum())` without materializing it. Pinned method: sort t ascending, j = searchsorted(t, thresh / r, side="right"), then move each j left while `r[k] * t[j-1] > thresh` and right while `not r[k] * t[j] > thresh` (valid because rounded multiplication is monotone in t). π_k and π_ℓ and `mu_max` = fl(r_max · t_max) follow from the same monotonicity | D1 |
 | `test_unstable_count_exact` (Task 11): equality with the materialized brute force, integer for integer, at thresh ∈ {1, 1 − 1e-6, 1 + 1e-6}, on (i) random log-normal r and t and (ii) adversarial t containing thresh / r_k, `nextafter(thresh / r_k, 0)` and `nextafter(thresh / r_k, inf)` for every k | D1 |
-| `cell_summary`: the D8 aggregation table, field by field; JSON `null` for excluded t | D8, D15 |
-| `degeneracy_report`: per statistic `all_zero`, `all_saturated` (`null` for `mu_max`), `n_distinct`, plus the report-only count of cells with `frac_unstable` ≥ 0.99; fires under the strict reading only | D9 |
+| `cell_summary`: the D8 aggregation table, field by field, including the I.8 readout (`s_eq = s / s[:, :1]`, `t_eq = p_tgt / s_eq`, NaN where D7 excludes, then D1's counter); JSON `null` for excluded t | D8, D9, D15 |
+| `upstream_sorted_count` (anchor-row cells only): D1's six-step sorted recipe, float64 quotient, absolute 1e-12 floor; fields `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` | D1 |
+| `degeneracy_report(summaries, grid_cells) -> dict`: exactly D9's field table (`n_cells`, `saturation_statistic`, `saturation_threshold`, `cells`, `n_saturated`, `n_zero`, `saturated_cells`, `zero_cells`, `all_saturated`, `all_zero`, `trigger_fires`, and report-only `n_distinct`, `frac_unstable_range`, `frac_unstable_eq_range`); `saturated` = `frac_unstable >= 0.99` and `zero` = `unstable_count == 0.0`, on unrounded float64 means; `trigger_fires` = all 24 saturated or all 24 zero. This supersedes plan Task 11's "per statistic: all_zero, all_saturated, n_distinct" and Task 14 Step 7's reading | D9 |
+| `smoke_pair.json`: classification zero / positive / mixed from `unstable_count_max` / `unstable_count_min`; `-mulo` = smallest-g zero, `-muhi` = largest-g positive; the five order checks; `pair: null` plus a reason on escalation; `mask_grid_readout` with the paired SD | D13 |
 | `side_ablations`: t̄ and r̄ pooled geometric means over grid cells (anchor out); C4 over k, C5 over ℓ; output fields `data_side_only`, `pred_side_only`, `pred_factor_scalar`, `t_bar`, `r_bar` | D10, D11, D15 |
 | anchor and smoke masks: §2.3 semantics, constants of D13, batch 256; each of the 1,024 μ-mode draws is the first sample of an independently simulated batch | D3, D13 |
+| mask seeding: a fresh `np.random.default_rng(12345)` per pool row, consumed sequentially within the row; the mask-grid replicate uses a fresh `np.random.default_rng(12346)` per mask setting | D3 |
 | p_tgt = mean target fraction over the same 1,024 draws | D5 |
-| smoke-pair grid, `frac_unstable` selection, separation rule with the `rng(12346)` replicate, computed at P0 | D13 |
+| init-gain grid (10 rows, the G2 candidates) and mask-ratio grid (7 rows, report-only, plus the replicate), both computed at P0 | D13 |
+| predictions CSV (`prereg/predictions-v1.csv`), one line per (pool row × backbone) = 77 lines plus a header, sorted by `cell_id`, floats `%.12g`. Columns in order: `cell_id, dataset, backbone, domain, role, unstable_count, unstable_count_sd, unstable_count_min, unstable_count_max, unstable_count_eps_lo, unstable_count_eps_hi, mu_max, frac_unstable, data_side_only, pred_side_only, pred_factor_scalar, c1_log_size, c2_spectral_slope, c3_mst_id, n_modes, n_excluded, decoupling_residual, mu_subsample_sha256, mask_moments_sha256, frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain`. This is plan Task 13's list with the last four columns appended; it supersedes that list | D9, D13, D15 |
+| run outputs: `cells/{cell_id}.json`, `degeneracy_report.json`, `smoke_pair.json`, `OUTPUTS.sha256` (covering all of them), plus `../predictions-v1.csv` | D9, D13, D15 |
 
 ---
 
-## 8. Decisions pending the user checkpoint
+## 8. Gate-1 checkpoint rulings (user, 2026-11-09)
 
-These are the questions only the user can settle, because each touches a binding file or
-a pin the hierarchy puts above 07. **07 does not decide them.** For each one, 07 pins a
-provisional option so that Tasks 5–13 can proceed. The provisional option is marked
-**(pinned until ruled)**, and the reviewer's recommendation is quoted. They are walked
-through at plan Task 3 Step 6.
+Until the checkpoint, this section listed the questions only the user could settle: each
+one touches a binding file, or a pin the hierarchy puts above 07. It gave options,
+consequences, the reviewer's recommendation and a provisional pin. The user ruled on all
+of them at plan Task 3 Step 6, on 2026-11-09, and Task 3b wrote the rulings in. The
+rulings are also entry 1 of `results/gate-ledger.md`.
 
-1. **The smoke pair: mask-ratio grid or predictor scale?** (Flags 12, 13, 17; D13)
-   - *Option A — the mask-ratio grid* **(pinned until ruled)**. This is what
-     experiment-design §6 row 2 says ("mask-ratio knob"). Consequence: Case 2 is forced
-     (D13 proof), so G2 is ordinal at best. The grid has about three realized levels
-     (0.08 / 0.150 / 0.170), so the separation rule may well select no pair, which
-     escalates at P0.
-   - *Option B — a predictor-init-scale pair (Eq. 9) for the 2 G2 runs only*, keeping
-     D6 for the 24-cell grid. Consequence: |U| = 0 becomes reachable for B1, at an init
-     std of at least about 0.12·√r_max (D13 corollary), so Case 1 and the theory's own
-     boundary come back. It contradicts experiment-design row 2's "mask-ratio knob", which
-     then needs a gloss. Caveat: by I.8 the predictor re-equilibrates to an O(1) scale
-     during training, so collapse on images is not guaranteed even at |U| = 0.
-   - *Reviewer:* "Recommends (B) … Why: mask ratio provably cannot reach |U| = 0, and the
-     grid is near-degenerate at 8×8." If (A) is kept, the Important-4 fixes, now in D13,
-     apply.
-2. **D9 and the pipeline trigger** (Flags 8, 18; D9). Both sub-items touch
-   decision-memo §5, so they must be settled before Task 14 touches real data.
-   - *Reading of the trigger.* **Strict (pinned until ruled):** fires only when the count
-     is all-zero or all-saturated (every pair in every draw) across the 24 cells under
-     every pre-listed secondary; `mu_max` has no saturated state, so saturation never
-     fires it. *Looser:* define "saturated" for the trigger as `frac_unstable` ≥ 0.99 in
-     a cell, and fire when every cell is saturated in that sense. Consequence of strict:
-     a grid of dimension counts can be frozen. Consequence of looser: it amends the
-     memo's trigger before any data is seen.
-   - *Equilibrium-scale predictor factor (I.8).* Pre-list it as a report-only secondary,
-     or not **(not, pinned until ruled)**. Consequence: as report-only it costs nothing
-     and shows how much of the saturation is the init scale; it does not change the
-     primary.
-   - *Reviewer:* pre-list the I.8 factor as report-only, and define "saturated" (for
-     example `frac_unstable` ≥ 0.99).
-3. **D1 — the primary pairing** (Flag 1). **Paired Eq. 51 primary (pinned until
-   ruled).** Option: also file upstream's sorted count on the anchor, report-only, so the
-   record ties to upstream's own 1,507 / 147,072. *Reviewer:* accept the paired primary
-   and file the sorted count report-only.
-4. **D3/D5 — realized mask moments and realized p_tgt** (Flags 4, 7). **Realized (pinned
-   until ruled).** They follow Eq. 2's definitions under our mask distribution. The
-   alternative is the paper's own image convention, nominal 0.85 / 0.15 (Table 19).
-   Consequence of realized: the anchor's t is about 2.9× larger, nearer saturation.
-   *Reviewer:* accept the realized moments, noting that the paper's own image μ used
-   0.85 / 0.15.
-5. **θ\* transfer across N and L** (Flags 12, 19c; D13). **A raw count (pinned until
-   ruled)**, because H2 (research-question.md:176–178) thresholds "the unstable-mode
-   count". Option: express θ\* in `frac_unstable` units, which needs a marked gloss on
-   H2. Consequence of the raw count: n_valid_data·L_valid differs across cells by orders
-   of magnitude (N runs from tens of tabular features to 3,072 CIFAR coordinates, and
-   L_valid from 96 to 256), so a CIFAR-unit threshold effectively decides H2 in advance
-   in small-N domains. *Reviewer:* express θ\* in `frac_unstable` units.
-6. **experiment-design §2: oracle, not transcription** (Flag 14; D14). The sentence
-   "transcribed from the released code" needs a marked gloss. *Reviewer:* approve.
-7. **"Published boundary" wording in 04 §7.3 and 05 P1/G2** (Flags 12, 19b, 19d). There
-   is no published CIFAR boundary. Option: amend to "the tabular boundary (Fig. 4) plus
-   the 07 D13 pair". Until then both are read through D13. *Reviewer:* amend as stated.
-8. **Independent-batch anchor masks** (Flag 16; D3). A pre-freeze deviation from round
-   0's "1,024 draws = 4 consecutive batches", **adopted provisionally (pinned until
-   ruled)**. The 1,024-draw pin is unchanged; the number of simulated batches goes from
-   4 to 1,024. The numbers: the Monte-Carlo SD of the anchor's realized context fraction
-   drops from 0.028 to 0.0014, and of p_tgt from 0.019 to 0.0023; cost is under half an
-   hour of CPU at P0 and 0 GPU-h. *Option:* revert to 4 consecutive batches and accept
-   the 4-batch error, under which 0.7 and 0.85 cannot be told apart. *Reviewer:* found
-   the error ("1,024 draws = 4 batches give only 4 independent size/crop draws") and
-   asked for "more batches before P0"; this option is the executor's.
-9. **C2's spectrum: uncentred `lam` or a token-correlation spectrum?** (Flag 19f; D2.)
-   **Uncentred eig(Σ) (pinned until ruled).** experiment-design §5 (line 179) says
-   "token-correlation eigenspectrum". Consequence: with uncentred data the top mode is
-   the mean, which shifts C2's slope. This is a smaller item, raised by the reviewer as a
-   flag without a recommendation.
+Each item keeps its original number, so older cross-references still resolve. Items 10
+and 11 were raised outside 07 (by 03 and by the reviewer) and ruled at the same
+checkpoint. Where a ruling departs from a binding research file, that file carries a
+marked gloss, "Gloss (gate-1 checkpoint, 2026-11-09, user-approved)", and keeps its
+original text visible.
+
+| # | Question | Ruling | Written in |
+|---|---|---|---|
+| 1 | Smoke pair: mask-ratio grid (A) or predictor init scale (B)? | **B.** The two G2 runs vary the predictor init scale; the 24-cell grid keeps D6; the 7 mask rows stay in the pool, report-only | D6 (init gain), D13; 01 §6.1; 02 §1.8, §9; 03 §1b; 05 §2.3, §3, P1, G2; gloss on experiment-design §6 row 2 |
+| 2 | Pipeline trigger: strict or looser? I.8 readout? | **Looser** ("saturated" = `frac_unstable` ≥ 0.99, "zero" = `unstable_count` == 0, fires iff all 24 are one or the other), **plus** a report-only I.8 readout | D8, D9, D15, §7, A.3; 01 §6.4; 05 G1, §8.2; glosses on decision-memo §5 and experiment-design §6 |
+| 3 | D1: paired primary? File upstream's sorted count? | **Paired Eq. 51 primary**; upstream's sorted count filed **report-only on the anchor row** | D1, D8, D15, §7 |
+| 4 | D3/D5: realized mask moments and realized p_tgt? | **Confirmed** | D3, D5 |
+| 5 | θ\* units | **`frac_unstable` units** | D13 (θ\*); 04 §7.3; gloss on research-question H2 |
+| 6 | experiment-design §2: "transcribed" or oracle? | **Oracle** (gloss approved) | D14; gloss on experiment-design §2 |
+| 7 | "Published boundary" wording | **The tabular boundary (Fig. 4) plus the 07 D13 smoke pair** | D13; 02 §9; 04 §7.3; 05 P1, G2; glosses on experiment-design §6 and research-question H2 |
+| 8 | Independent-batch anchor masks and the `rng(12346)` replicate | **Confirmed**, with the replicate rule's minors fixed; the replicate now serves only the report-only mask grid | D3, D13, §7 |
+| 9 | C2's spectrum | **Centred, not standardized** covariance of the same subsample (`lam_centred`); μ stays uncentred | D2, D15, §7; 03 §5.2; 04 §6; gloss on experiment-design §5 |
+| 10 | TAB "≤ 0.5 A100-h" restriction | **Replaced by the pilot-timing rule** already in that row | glosses on experiment-design §1 and §6 row 10, research-question §1, decision-memo §4.1, §4.2 and §5; 05 G3 |
+| 11 | The candidate pool | **As listed** in 03 §1b | 03 §1b.6, Flag 24 |
+
+**1. The smoke pair** (Flags 12, 13, 17, 22). *Asked:* option A, the 7-setting
+mask-ratio grid with an ordinal Case 2 (pinned until ruled), or option B, a
+predictor-init-scale pair for the 2 G2 runs only. *Ruled:* **option B**.
+- The pre-listed init-gain grid is g ∈ {1, 2.5, 5, 10, 25, 40, 50, 100, 250, 500}, that
+  is std 0.02 to 10.0. It is upstream's `MASTER_SCALES` from 0.02 up, and it contains the
+  D6 value (D13).
+- Selection is Case 1: `-mulo` = the smallest-g setting with |U| = 0 in all 64 draws,
+  `-muhi` = the largest-g setting with |U| ≥ 1 in all 64 draws. Ties are impossible. If no
+  setting is zero, or an order check fails, the pair is `null` and the user is asked at
+  P0, before any GPU time (D13).
+- Every setting gets μ filed at P0. The 7 mask rows stay in the pool, report-only.
+- The I.8 caveat is written into G2's reading: the predictor re-equilibrates, so collapse
+  is not guaranteed even at |U| = 0 (D13).
+- The anchor's training init stays D6. The two smoke runs set the gain through
+  `pred_init_gain` (D6; 02 §1.8; 05 §3).
+
+**2. The pipeline trigger** (Flags 8, 18, 24). *Asked:* the strict reading (pinned until
+ruled) or a looser one, and whether to pre-list the I.8 factor. *Ruled:* **looser, plus
+the I.8 readout.**
+- A primary cell is saturated iff `frac_unstable` ≥ 0.99 (`>=` on the unrounded float64
+  64-draw mean) and zero iff `unstable_count` == 0. The trigger fires iff all 24 primary
+  cells are saturated or all 24 are zero. The `degeneracy_report.json` fields are in D9.
+- The I.8 readout scales each draw's W_p so that s_max = 1. Its fields are
+  `unstable_count_eq`, `frac_unstable_eq` and `mu_max_eq`, in every cell's JSON and in the
+  CSV (D8, D9, D15, §7). It is report-only: never the trigger, never a hypothesis test.
+- **Kept for the record: the strict reading could never have fired at the D6 init.**
+  Saturation could not hold "under every pre-listed secondary", because `mu_max` has no
+  saturated state. Zero was impossible because the worst-draw t_min is
+  **3.009 (B1), 3.583 (B2) and 1.855 (B3) > 1** at p_tgt = 0.5, and max_k r_k ≥ 1, so
+  |U| ≥ L_valid in every draw of every cell (D9, D13 proof, Appendix A.4). Under the ruled
+  reading the zero branch is still unreachable at D6, but the saturation branch can fire.
+
+**3. The primary pairing** (Flag 1, Flag 25). *Ruled:* **paired Eq. 51 is the primary.**
+Upstream's sorted count is filed report-only on `cifar100__b1/b2/b3` as
+`upstream_sorted_count`, `upstream_sorted_total` and `upstream_sorted_frac`, by D1's
+six-step recipe. It isolates V1 on the real anchor. It is not expected to reproduce
+upstream's 1,507 / 147,072, which also carries V2, V3, V5 and V7.
+
+**4. Realized mask moments and p_tgt** (Flags 4, 7). *Ruled:* **confirmed.** The anchor's
+p_tgt is the realized ≈ 0.435, not upstream's 0.15, and the masks' exact moments replace
+the scalar Bernoulli closed form. The paper's own image μ used the nominal 0.85 / 0.15
+(Table 19); that departure is recorded as V3 and V5.
+
+**5. θ\* units** (Flags 12, 19c, 23). *Ruled:* **θ\* is in `frac_unstable` units.**
+research-question H2 carries the gloss. Calibrated against the Case 1 pair and the
+tabular boundary, θ\* = 0: positive iff `frac_unstable` > 0. The rule freezes at gate 1,
+and the value is recorded at gate 3 only if G2 passes (D13; 04 §7.3). See "noted at
+write-in" below for what this does to H2.
+
+**6. Oracle, not transcription** (Flag 14). *Ruled:* **approved.** experiment-design §2
+carries the gloss "specified from the paper's equations; released code used as a test
+oracle" (D14).
+
+**7. "Published boundary"** (Flags 12, 19b, 19d). *Ruled:* **"published boundary (on
+CIFAR)" means the paper's tabular boundary (Fig. 4, the phase diagram over predictor scale
+and context ratio with μ = 1 drawn on it), plus the 07 D13 smoke pair.** Glossed in
+experiment-design §6 (row 2 and the P1 bullet) and in research-question H2. Applied in
+04 §7.3, 05 P1 and G2, and 02 §9. research-question.md:62 (Flag 19b) was not part of this
+ruling and stays open (below).
+
+**8. Independent-batch masks and the replicate** (Flags 4, 16, 17, 27). *Ruled:*
+**confirmed.** The deferred minors are fixed:
+- *Seeding.* Each pool row uses a fresh `rng(12345)` and each mask-grid replicate a fresh
+  `rng(12346)`, consumed sequentially within the row and never shared (D3).
+- *"Same ordering".* The replicate's mean `frac_unstable` for the main stream's hi setting
+  is strictly greater than its value for the main stream's lo setting (D13).
+- *Noise scale.* Separation uses the SD of the 64 paired per-draw differences, not the
+  pooled unpaired SE (D13).
+- *Cost.* The replicate adds ≤ 40 min of CPU and 0 GPU-h (D3).
+- *Scope.* Under option B the replicate and separation rule apply **only to the
+  report-only mask grid**, as a readout in `smoke_pair.json`. They select nothing and do
+  not apply to the init-gain grid.
+
+**9. C2's spectrum** (Flags 19f, 26). *Ruled:* **the centred, not standardized,
+covariance of the same flattened raw-token subsample.**
+- The field is `DataSide.lam_centred`, filed in every cell's JSON. `c2_spectral_slope`
+  reads only it (D2, D15, §7).
+- The μ data side stays uncentred, per Eq. 2.
+- This is a ruling against experiment-design §5's literal "token-correlation
+  eigenspectrum", recorded with a gloss there.
+
+**10. The TAB "≤ 0.5 A100-h" restriction** (03 Flag 17's observation; 99 §6.3 line 7).
+*Ruled:* **replaced by the pilot-timing rule** that experiment-design §1's TAB row already
+contains ("exact 3 IDs fixed at gate 3 from pilot timing").
+- Why: T-JEPA's Table 11 puts every candidate classification set above 0.5 A100-h:
+  Adult 0.84, Helena 1.03, Jannis 1.27.
+- Glossed in experiment-design §1 and §6 row 10, research-question §1, and decision-memo
+  §4.1, §4.2 change 1 and §5 trigger 2.
+- The P5 budget risk is stated in the §6 gloss and in the ledger.
+
+**11. The candidate pool.** *Ruled:* **as listed in 03 §1b.** MNIST stays out.
+SpokenArabicDigits (299 tokens), ALOI (128 tokens) and `sc11` stay in. Anchor μ is
+computed for all three backbones (03 Flag 24 / R9, the superset accepted). Jannis's exact
+counts (60,287 / 6,699 / 16,747) are confirmed.
+
+**Noted at write-in (not ruled; for the user, also in the gate ledger).**
+
+- **H2 is decided in advance at the D6 init** (Flag 23). With θ\* = 0 in fraction units,
+  every primary cell has `frac_unstable` > 0 (|U| ≥ L_valid), so H2's classifier predicts
+  "positive" in all 24 cells. Its balanced accuracy is then 0.5 in every domain that has
+  both signs, so H2 cannot reach 0.75 and meets its own falsification clause, unless it
+  is declared underpowered. The same holds for any θ\* below the smallest primary-cell
+  fraction. This follows from rulings 1, 3 and 7 together with the D13 proof. 07 records
+  it and does not re-decide.
+- **P0's CPU time** (Flag 21): ≈ 2.5 h single-threaded, pessimistic, against plan Task 14
+  Step 5's "under 1 h". The init-gain rows add ≤ 60 min and the replicate ≤ 40 min.
+  The cost is 0 GPU-h.
+- **The P5 budget risk** (item 10): scaling experiment-design row 10 by Table 11's mean
+  (1.05 A100-h against the row's 0.5) gives ≈ 90 GPU-h instead of 43, i.e. +47 h and a
+  planned total of ≈ 224 h. If row 11's compute-capped scratch runs scale the same way,
+  add +12 h, for ≈ 236 h. Both are above the 180 h re-budget target, within the 240 h
+  cap and the 300 GPU-h budget. G3's pilot-budget trigger decides.
+- **The init-gain smoke runs and the forward pass** (Flag 22). μ's linear path scales as
+  g², but a LayerNorm-ed residual stream before `out_proj` makes the realized output scale
+  roughly as g. Only `in_proj` and `out_proj` are scaled; upstream tabular scales every
+  ≥ 2-D predictor parameter.
+- **Still open, not ruled at this checkpoint:** Flag 19a (research-question.md:57, "EMA
+  rate … equivalent knobs on μ", against D12) and Flag 19b (research-question.md:62,
+  "plus CIFAR/STL/ImageNet I-JEPA", against K.2). Both still need a user ruling or a
+  marked gloss.
 
 ## Appendix A — Data-free sanity check (plan Task 2 Step 5)
 
@@ -1454,7 +1971,8 @@ t_min / t_max: mean (resp. median) over draws, [min, max] over draws.
 - B1's W_p (192 × 192, rank 96) loses exactly 96 modes per draw, as D7 expects.
 - At std 0.02, s_max ≈ 0.13–0.26 is below p_tgt = 0.5, so **t_min > 1 for all three
   backbones**: every predictor mode alone already favours escape for any data mode with
-  r_k > 1/t_min. With the trace lemma (D13), max_k r_k ≥ 1, so the count can never be 0.
+  r_k > 1/t_min. With the trace lemma (D13), max_k r_k ≥ 1, so the count can never be 0
+  at the D6 init. Only a larger init (D13's init-gain grid) can reach 0.
 - The reference row is upstream's own CIFAR ViT-S/4 predictor (384 → 384) at its
   p_tgt = 0.15. It has t_min < 1, which is why upstream's image count at init is about 1%
   rather than near-saturated (§2.1).
@@ -1555,8 +2073,10 @@ and a sorted count per cell):
 ### A.3 Verdict
 
 **Plan Step 5's stop condition does not fire: the count is not degenerate for every
-plausible spectrum. Work proceeds. But the safety net round 0 relied on for saturation
-does not exist as written (D9), so the concern goes to the user (§8 item 2).**
+plausible spectrum. Work proceeds.** Round 1 found that the safety net round 0 relied on
+for saturation did not exist as written, and sent the concern to the user. The user ruled
+on 2026-11-09 (§8 item 2) that a cell is saturated at `frac_unstable` ≥ 0.99 and that the
+trigger fires when all 24 primary cells are saturated (or all zero). The net now exists.
 
 - **It is never zero.** In every one of the 108 (spectrum, N, mask, backbone) cells, the
   count is above 0 in every draw; the minimum mean fraction is 0.059. That is forced, not
@@ -1576,13 +2096,95 @@ does not exist as written (D9), so the concern goes to the user (§8 item 2).**
 
 - Near saturation the count is essentially n_valid_data·L_valid, a dimension count
   (D9). Real raw-token spectra flatter than about i^-1 will put cells there.
-- Under the strict reading of the pipeline trigger pinned in D9, `mu_max` has no
-  saturated state, so **even an all-saturated grid would not fire the trigger**, and
-  "most cells near saturation" fires nothing. Round 0 said the gate-1
-  `degeneracy_report` would catch this. It would not. The report now prints the number
-  of cells with `frac_unstable` ≥ 0.99, report-only, so the user sees it before the
-  freeze, and whether to loosen the trigger is §8 item 2.
+- Under the round-1 strict reading, `mu_max` had no saturated state, so even an
+  all-saturated grid would not have fired the trigger. Under the ruled reading (D9) it
+  does: if all 24 primary cells reach `frac_unstable` ≥ 0.99, `trigger_fires` is true.
+  58 of the 108 synthetic cells above are at that level, so on flat real spectra this
+  branch is live. A grid where *most* cells are saturated still fires nothing;
+  `degeneracy_report.json` lists `n_saturated` and `saturated_cells`, so the user sees the
+  distribution before the freeze either way.
+- The zero branch cannot fire at D6 (t_min > 1 and max r ≥ 1; A.4).
+- The I.8 readout (D9) is the report-only view of how much of this saturation is the
+  init scale. At s_max = 1, t_min = p_tgt ≈ 0.5, so a data mode needs r_k > 2 before even
+  the top predictor mode makes it unstable.
 - Nothing in this appendix tunes a constant to avoid saturation.
+
+### A.4 Init-gain bracket and worst-draw t_min (D9, D13)
+
+The numbers D9 and D13 quote for the B1 init-gain grid and the strict-unreachability fact
+come from the 64 D6 draws alone, with no data. Task 3b produced them with the numpy
+snippet below; the frozen core uses scipy's `gesdd` (§7), which agrees to about 1e-15
+relative. The snippet is not a repository file. It is reproduced here so that a reader
+can re-derive every constant:
+
+```python
+import numpy as np
+
+BACKBONES = {"b1": (192, 96), "b2": (128, 128), "b3": (256, 256)}  # (d_fam, d_pred), D6
+GAINS = [1, 2.5, 5, 10, 25, 40, 50, 100, 250, 500]  # the init-gain grid, D13
+P_TGT = 0.4353  # the anchor's realized target fraction (Appendix B)
+
+
+def d6_spectra(d_fam, d_pred):
+    """Largest and smallest valid singular value of W_p for the 64 D6 draws."""
+    rng = np.random.default_rng(0)
+    s_max, s_min = [], []
+    for _ in range(64):
+        w_in = 0.02 * rng.standard_normal((d_pred, d_fam))
+        w_out = 0.02 * rng.standard_normal((d_fam, d_pred))
+        s = np.linalg.svd(w_out @ w_in, compute_uv=False)
+        s = s[s > 1e-12 * s[0]]  # D7
+        s_max.append(s[0])
+        s_min.append(s[-1])
+    return np.array(s_max), np.array(s_min)
+
+
+spectra = {b: d6_spectra(*dims) for b, dims in BACKBONES.items()}
+for b, (s_max, s_min) in spectra.items():
+    print(f"{b}: worst-draw t_min at p_tgt 0.5 = {0.5 / s_max.max():.4f}")
+s_max, s_min = spectra["b1"]
+print(f"b1 s_min over draws: [{s_min.min():.6f}, {s_min.max():.6f}]")
+print(f"b1 R1/R0 = {s_min.max() / s_min.min():.4f}")
+print(f"b1 min over draws of s_max/s_min = {(s_max / s_min).min():.3f}")
+for g in GAINS:
+    r0 = g * g * s_min.min() / P_TGT
+    r1 = g * g * s_min.max() / P_TGT
+    print(f"g={g:<5} sigma={0.02 * g:<5g} R0={r0:<10.5g} R1={r1:<10.5g}", end=" ")
+    print(f"mean s_max={g * g * s_max.mean():.4g}")
+```
+
+Its output (`OPENBLAS_NUM_THREADS=1`, numpy 2.3.5), copied verbatim:
+
+```text
+b1: worst-draw t_min at p_tgt 0.5 = 3.0087
+b2: worst-draw t_min at p_tgt 0.5 = 3.5835
+b3: worst-draw t_min at p_tgt 0.5 = 1.8550
+b1 s_min over draws: [0.012348, 0.015627]
+b1 R1/R0 = 1.2656
+b1 min over draws of s_max/s_min = 10.131
+g=1     sigma=0.02  R0=0.028366   R1=0.0359     mean s_max=0.1563
+g=2.5   sigma=0.05  R0=0.17729    R1=0.22437    mean s_max=0.9769
+g=5     sigma=0.1   R0=0.70915    R1=0.89749    mean s_max=3.908
+g=10    sigma=0.2   R0=2.8366     R1=3.59       mean s_max=15.63
+g=25    sigma=0.5   R0=17.729     R1=22.437     mean s_max=97.69
+g=40    sigma=0.8   R0=45.386     R1=57.44      mean s_max=250.1
+g=50    sigma=1     R0=70.915     R1=89.749     mean s_max=390.8
+g=100   sigma=2     R0=283.66     R1=359        mean s_max=1563
+g=250   sigma=5     R0=1772.9     R1=2243.7     mean s_max=9769
+g=500   sigma=10    R0=7091.5     R1=8974.9     mean s_max=3.908e+04
+```
+
+*Reading.*
+- The three worst-draw t_min values are the strict-unreachability fact of D9 and §8
+  item 2. All are above 1, so with max_k r_k ≥ 1 no draw of any primary cell can have
+  |U| = 0.
+- R0 and R1 give D13's bracket table. R1/R0 is the same for every g, which is why the
+  mixed bands never overlap on a grid whose consecutive g² ratios are ≥ 1.5625.
+- The smallest per-draw s_max/s_min (10.131) is why the I.8 readout can never be zero for
+  B1 (D9).
+- At p_tgt = 0.43 and 0.44 every R value moves by under 1.5%, so the realized anchor
+  p_tgt (Monte-Carlo SD 0.0023, D3) cannot move a band edge by more than a few tenths of
+  a percent.
 
 ---
 
@@ -1658,13 +2260,16 @@ pre-crop context sizes and the never-context sets. sha256
 ## Flags for red-team
 
 **Raised 2026-11-09 (Phase 1, Task 2); revised in fix round 1. The executor's proposed
-adjudications are in `99-redteam-report.md` §6, "Phase-1 implementation findings". Every
-item that needs the user is in §8, which this list cross-links.**
+adjudications are in `99-redteam-report.md` §6, "Phase-1 implementation findings". The
+user ruled on every §8 item on 2026-11-09. Flags 1–20 keep their original text, and a
+closing "Ruled" note says how each user-facing one was settled. Flags 21–28 are new in
+Task 3b; 99 §6.4 adjudicates them.**
 
 1. **D1 — paired, not sorted.** The primary count uses Eq. 51's eigenvector pairing on the
    data side. The upstream sort is not adopted, even as a secondary. §5 calls Table 2's
    metric the "singular-value form", but C.7 defines it by Eq. 51, and A.4 says Eq. 31
-   matches Eq. 51 only when the orderings coincide. §8 item 3.
+   matches Eq. 51 only when the orderings coincide. §8 item 3. *Ruled 2026-11-09:* paired
+   primary; the sorted count is filed report-only on the anchor row (Flag 25).
 2. **D1 — `r_tight_tilde` is report-only.** Round 0 added it as a pre-listed secondary;
    experiment-design §2 (lines 86–87) pre-lists only max μ and fraction μ > 1, so it is
    demoted and kept out of the pipeline trigger. It sits at min(N, L_valid) in all but 1
@@ -1672,7 +2277,7 @@ item that needs the user is in §8, which this list cross-links.**
 3. **D2 — raw tokens, not upstream's embedded and pooled tokens** (V2).
 4. **D3 — exact mask moments, not upstream's scalar p = 0.85** (V3). The anchor's realized
    context is 0.17. The paper's own image μ also used the nominal 0.85 (Table 19). §8
-   item 4.
+   item 4. *Ruled 2026-11-09:* confirmed.
 5. **D4 — Rayleigh-quotient c_k with the absolute value; `n_negative_c` reported** (V4).
 6. **D5/R5 — singular values, and why this is 07's most load-bearing choice.**
    - q_ℓ comes from singular values (p_tgt·s_ℓ). That agrees with Eq. 31, upstream
@@ -1689,11 +2294,13 @@ item that needs the user is in §8, which this list cross-links.**
    - t^R and the non-normality diagnostics are filed report-only (D15).
 7. **D5 — anchor p_tgt is the realized 0.435, not upstream's 0.15** (V5). This departs
    from the plan's default and from the paper's own image computation. p_tgt as a
-   target-token fraction is a convention (§1.1). §8 item 4.
+   target-token fraction is a convention (§1.1). §8 item 4. *Ruled 2026-11-09:* confirmed.
 8. **D9 — init-time μ only; the scope risk is recorded.** Escalating to the
    equilibrium-scale predictor factor is documented, not adopted, and would amend D9.
    Round 0 called it the escalation path "if `degeneracy_report` fires"; under the strict
-   trigger the report cannot fire on saturation (Flag 18). §8 item 2.
+   trigger the report cannot fire on saturation (Flag 18). §8 item 2. *Ruled 2026-11-09:*
+   the primary stays init-time; the equilibrium-scale factor is filed as the report-only
+   I.8 readout (Flag 24).
 9. **D10 — pooled-over-modes geometric means;** C4/C5 count modes, not pairs.
 10. **D12 — EMA is not a μ input.** This corrects 01 §5.2/§6.2, 02 §1.4 and 05 §4.2 item 6.
     Upstream's EMA matches our pin, which closes 99 §5 unresolved #1. It conflicts with
@@ -1705,31 +2312,38 @@ item that needs the user is in §8, which this list cross-links.**
 12. **D13 — smoke-pair Case 2 is forced.** The trace lemma proves |U| ≥ L_valid for every
     mask setting at the D6 init, on any data, so G2 can only be ordinal on the mask-ratio
     grid. This changes how 05's G2 "collapse-side" is read, and it makes θ\* a CIFAR-unit
-    count whose transfer across N and L is unresolved. §8 items 1, 5, 7.
+    count whose transfer across N and L is unresolved. §8 items 1, 5, 7. *Ruled
+   2026-11-09:* moot for G2. The G2 pair now comes from the init-gain grid (Case 1), and
+   θ\* is in fraction units.
 13. **D13 — the predictor-scale smoke pair (Eq. 9) is the only route to |U| = 0** at init.
     For B1 it needs s_min ≥ p_tgt·r_max, an init std of at least about 0.12·√r_max. It is
     not adopted, because it would contradict experiment-design's "mask-ratio knob" and
-    touch D6. §8 item 1.
+    touch D6. §8 item 1. *Ruled 2026-11-09:* adopted for the two G2 runs only (option B).
+    D6 is unchanged for every other cell, and experiment-design row 2 is glossed (Flag 22).
 14. **D14 — oracle, not transcription.** Supersedes 01 §6.1/§6.3. The sentence in
     experiment-design §2 ("transcribed from the released code") needs a marked gloss. §8
-    item 6.
+    item 6. *Ruled 2026-11-09:* approved, and the gloss is in place.
 15. **D15 — `r_modes` + `t_modes_per_draw` replace `mu_modes`;** every aggregate is named,
     and excluded t is JSON `null`.
 16. **D3 — independent-batch anchor masks (pre-freeze deviation).** Each of the 1,024
     μ-mode draws is the first sample of its own simulated batch of 256, instead of round
     0's 4 consecutive batches. The 1,024-draw pin is unchanged. The Monte-Carlo SD of the
     anchor's realized context falls from 0.028 to 0.0014 (p_tgt: 0.019 to 0.0023), for
-    under half an hour of CPU and 0 GPU-h. Adopted provisionally; §8 item 8.
+    under half an hour of CPU and 0 GPU-h. Adopted provisionally; §8 item 8. *Ruled
+    2026-11-09:* confirmed; a fresh `rng(12345)` per pool row (Flag 27).
 17. **D13 — the smoke grid is near-degenerate at 8×8, and the selection rule is new.**
     0.2–0.4 crop to exactly 5 context tokens in every batch, 0.5–0.6 to 5–8, and the
     realized context spans only 0.078–0.170. Selection uses `frac_unstable`, requires a
     3-SE separation plus agreement on a replicate mask stream `rng(12346)`, and escalates
     to the user at P0 if no pair separates. `rng(12346)` is a new pre-freeze constant,
-    used only by this rule.
+    used only by this rule. *Ruled 2026-11-09:* the mask grid is report-only. The
+    separation rule survives as a readout with a paired SD (Flag 27).
 18. **D9 — the pipeline trigger is read strictly.** It fires only on an all-zero or
     all-saturated grid under every pre-listed secondary. `mu_max` has no saturated state,
     so saturation never fires it. Round 0's A.3 and 99 §6.2 #18 misread this. "Saturated"
-    is now defined (every pair in every draw). A looser reading is §8 item 2.
+    is now defined (every pair in every draw). A looser reading is §8 item 2. *Ruled
+    2026-11-09:* the looser reading. A cell is saturated at `frac_unstable` ≥ 0.99, and
+    the trigger fires when all 24 cells are saturated or all are zero (Flag 24).
 19. **Binding-document conflicts, named and not edited** (`research/question/*` is
     binding; 07 is lower in the hierarchy, so each needs a user ruling or a marked gloss):
     - a. research-question.md:57 — "EMA rate, mask ratio, and predictor scale are
@@ -1748,7 +2362,61 @@ item that needs the user is in §8, which this list cross-links.**
       needed.
     - f. experiment-design.md:179 — C2 uses the "token-correlation eigenspectrum", but
       `DataSide.lam` is the uncentred second moment's spectrum (D2). §8 item 9.
+
+    *Status after the 2026-11-09 rulings:* c, d and f are ruled (§8 items 5, 7, 1 and 9),
+    and their binding sentences now carry marked glosses. **a and b remain open**: they
+    were not part of the checkpoint and still need a user ruling or a gloss.
 20. **§6.3 — Task 5's mask tests change.** The fixed ±0.02 tolerance becomes
     4·√(SE_golden² + SE_ours²) (about ±0.039 on the anchor's context fraction), and exact
     checks are added: the size map, the strict `> min_keep`, the crop, and the relaxation
-    order. Plan Task 5's "|context| ≥ 4" and "±0.02" are superseded by §6.3.
+    order. Plan Task 5's "|context| ≥ 4" and "±0.02" are superseded by §6.3. *Task 3b:*
+    the comparison is pinned as `<=` (exact equality at 0.2–0.4, where the tolerance is
+    0), and the size-map replay is exact via `np.float32(u)`.
+
+**Raised 2026-11-09 (Task 3b, writing in the gate-1 rulings).**
+
+21. **D3 — P0's CPU time is ≈ 2.5 h, pessimistic, not "under 1 h".** There are 25
+    multiblock data sides (the anchor, 7 mask rows, 10 init-gain rows and 7 replicates),
+    each ≤ 6 min, dominated by the ≤ 5 min mask-simulation bound. It costs 0 GPU-h. Plan
+    Task 14 Step 5's expectation is superseded. The init-gain rows are computed
+    independently, not cached, to keep "no special case in code" (03 §1b.2).
+22. **D6/D13 — how the init-gain grid is built.** These are executor choices made inside
+    the ruling (option B), stated so they can be challenged:
+    - the grid is upstream's `MASTER_SCALES` from 0.02 up (10 values, 500×). Values below
+      0.02 are dropped because they can never be selected;
+    - the gain multiplies the frozen D6 draws (both factors once, then the product), and
+      no fresh draw is made at std 0.02·g;
+    - torch scales only `in_proj` and `out_proj`. Upstream tabular scales every ≥ 2-D
+      predictor parameter;
+    - caveat: a LayerNorm-ed stream before `out_proj` makes the realized output scale
+      roughly as g while μ's W_p scales as g², and large gains give large early losses
+      (clipped at 1.0).
+23. **D13 — θ\* = 0 makes H2's classifier constant at the D6 init (noted, not ruled).**
+    Every primary cell has `frac_unstable` > 0 (D13 proof), so H2 predicts "positive"
+    for all 24 cells. Its balanced accuracy is then 0.5 in every domain with both signs,
+    and H2 is decided before any GPU run unless it is underpowered. Any θ\* below the
+    smallest primary-cell fraction does the same. This follows from rulings 1, 3 and 7;
+    07 records it for the user and does not re-decide.
+24. **D9 — the trigger is ruled, and the I.8 readout is report-only.** "Saturated" is
+    `frac_unstable >= 0.99` on the unrounded mean, and "zero" is `unstable_count == 0.0`.
+    The trigger fires iff all 24 cells are saturated or all 24 are zero. The zero branch
+    is unreachable at D6; the saturation branch is reachable. The `_eq` fields never enter
+    `trigger_fires` or any hypothesis.
+25. **D1 — the upstream sorted count is report-only, on the anchor row.** It changes only
+    the pairing, so it is not expected to equal upstream's 1,507 / 147,072. It uses the D5
+    SVD's s² where upstream uses `eigvalsh(W_pᵀW_p)`; the two agree to rounding above the
+    absolute 1e-12 floor.
+26. **D2 — C2 reads `lam_centred`, not `lam`.** This is ruled against
+    experiment-design §5's literal "token-correlation" (centred, not standardized). The
+    divisor is n. 03 §5.2's "literally the same spectrum μ saw" is corrected accordingly.
+27. **D3/D13 — replicate seeding and the paired separation readout.** Each mask setting's
+    replicate uses its own fresh `rng(12346)`. "Same ordering" is the replicate's value at
+    the main stream's hi above its value at the main stream's lo. The noise scale is the
+    SD of the paired per-draw differences. The readout applies only to the report-only
+    mask grid.
+28. **§7 supersedes parts of the Phase-1 plan.** These are Task 11's `predictor_side`
+    signature (adds `gain`), Task 11's `degeneracy_report` fields, Task 13's CSV column
+    list (four columns appended) and run outputs (`smoke_pair.json`), Task 14 Step 7's
+    trigger reading, and Task 14's "create `results/gate-ledger.md`" (the ledger now
+    exists; P0 appends to it). The plan file was not edited (outside this task's file
+    list); dispatches for Tasks 11, 13 and 14 must point at 07 §7, D9 and D13.

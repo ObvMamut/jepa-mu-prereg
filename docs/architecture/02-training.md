@@ -177,6 +177,44 @@ trajectories; accumulated GPU-seconds (§2.2); mediator snapshots (§6); plateau
 trace (best epoch, patience counter); final + primary checkpoints. All local CSV/JSON +
 TensorBoard (constraints.md: no hosted tracking).
 
+### 1.8 Predictor initialization, and the two smoke runs' init gain [PIN:G1]
+
+- **Every run except the two P1 smoke runs** initializes the predictor per
+  `07-mu-estimator.md` D6:
+  - `in_proj` and `out_proj` weights from `trunc_normal_(std=0.02, a=-2, b=2)`;
+  - their biases 0;
+  - everything else in the predictor with its own default init (01 §4).
+
+  That includes the anchor's P6 runs. The per-run config omits `pred_init_gain`, which
+  means 1.0, and the runner asserts that value.
+- **The two P1 smoke runs** (`p1-cifar100-b1-jepa-s0-mulo` / `-muhi`) set
+  `pred_init_gain` = g, the gain of the setting P0 selected (`smoke_pair.json`;
+  07 D13; 05 §3). After `build_predictor` and before the optimizer is built, the runner
+  executes once, under `torch.no_grad()`:
+
+  ```text
+  predictor.in_proj.weight.mul_(g)
+  predictor.out_proj.weight.mul_(g)
+  ```
+
+  Nothing else changes: not the biases, not the blocks, not the mask query, not the
+  positional table, not the EMA teacher (which holds no predictor). The multiply happens
+  before step 0, so every checkpoint holds weights that started from the scaled init. A
+  resumed run restores them from its checkpoint and **never re-applies** the gain
+  (§8.4): the multiply runs only on a fresh start.
+- **Why only these two runs, and only these two maps.**
+  - The user ruled (2026-11-09, 07 §8 item 1) that the G2 smoke pair varies the predictor
+    init scale, which is the only lever that can reach |U| = 0 at init (Eq. 9, 07 D13).
+    The 24-cell grid and the anchor keep D6, because μ's predictions for them were filed
+    at D6.
+  - `in_proj` and `out_proj` are the two maps μ reads (07 D5). Scaling exactly those makes
+    the trained network's init match the μ record of its setting. Upstream tabular scales
+    every ≥ 2-D predictor parameter instead; that deviation is 07 Flag 22.
+- **What to expect.** At std ≥ 0.2 the predictor's first outputs are far larger than the
+  LayerNorm-ed targets (§1.1), so early losses and gradient norms are large. Gradient
+  clipping at 1.0 (§1.2) applies unchanged. Neither gain nor clipping is adjusted after
+  the fact: a non-finite loss is a G2 failure handled by 05's G2 path.
+
 ---
 
 ## 2. Arm S — matched from-scratch supervised training
@@ -495,7 +533,7 @@ deliver.
 | P4 SpeechCommands v2 (35-class) | 80 (pilot-fixed) | 8 | compute-capped | largest dataset; ~3.7 h/run plan |
 | P5 Tabular × 3 | [PIN:G3 from pilot] | formula §1.6 | compute-capped | slots fixed at gate 3 |
 | P6 Anchor CIFAR-100 (B1, B3) | 200 | 20 | compute-capped | home-regime tie-in |
-| P1 smoke test (CIFAR-100, B1, 2 configs straddling the μ boundary) | 75 | — (fixed horizon) | — | *deliberately not plateau-stopped*: it reproduces the published boundary protocol, and is the calibration input for H2's sign threshold θ\* (rule frozen at gate 1, value instantiated at gate 3 — 04-evaluation §7.3) |
+| P1 smoke test (CIFAR-100, B1, 2 configs straddling the μ boundary) | 75 | — (fixed horizon) | — | *deliberately not plateau-stopped*: it reproduces the published boundary protocol, and is the calibration input for H2's sign threshold θ\* (rule frozen at gate 1, value instantiated at gate 3 — 04-evaluation §7.3). *As ruled 2026-11-09:* the two configs are 07 D13's init-gain pair, set through `pred_init_gain` (§1.8). "The published boundary" is the paper's tabular boundary (Fig. 4) plus that pair, and θ\* = 0 in `frac_unstable` units |
 
 All GPU-hour totals, seeds-per-arm, and the 177 h / 240 h budget verdict are
 experiment-design §6's and are unchanged by this spec, except for the two reserve-funded
@@ -552,3 +590,17 @@ particular: flag 5's τ-calibration was replaced by 04-evaluation's κ = 1 gate-
    body is more specific: for a real drive, β is a timescale and cannot change which
    modes escape (§5 Mechanism 3). The unstable-mode count depends only on which modes
    escape, so β drops out of it.
+
+**Added 2026-11-09 (Phase 1, Task 3b: the gate-1 checkpoint rulings written in;
+adjudication in `99-redteam-report.md` §6.4).**
+
+10. **New §1.8: predictor init, and the smoke runs' init gain.** The user ruled that the
+    two G2 smoke runs vary the predictor init scale (07 §8 item 1). §1.8 pins how:
+    - the per-run field `pred_init_gain` (05 §3);
+    - one in-place multiply of `in_proj.weight` and `out_proj.weight` before the
+      optimizer is built, never re-applied on resume;
+    - D6 everywhere else, including the anchor.
+
+    The §9 P1 row now names the init-gain pair and θ\* = 0. Executor choices inside the
+    ruling are stated in 07 Flag 22: only the two maps μ reads are scaled, and large
+    gains are not tamed after the fact.

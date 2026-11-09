@@ -54,6 +54,17 @@ named candidate fills a slot — never the count, domains, or thresholds).
 | TAB-1..3 | **3 cheap-end tabular sets from T-JEPA's benchmark list (arXiv:2410.05016), restricted to the ≤ 0.5 A100-h class** (candidates: Adult, Helena, Jannis, California-Housing-class sets via OpenML, pinned by OpenML dataset ID + 80/20 split seed 0) | each ≤ ~100k rows | The ≤ 0.5 A100-h restriction is **load-bearing** (review 1 §2: mid-range T-JEPA sets at 5× conversion = 10 h/cell = instant death); exact 3 IDs fixed at gate 3 from pilot timing |
 | Anchor | **CIFAR-100** (torchvision, 170 MB) — *outside the grid* | 50k/10k | Ties our μ implementation to the theory's validated home regime (2610.02344 ran ViT-S/4 on CIFAR); if link 1 fails *here*, our code is wrong, not the theory |
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** the TAB row's "restricted to
+> the ≤ 0.5 A100-h class" cannot be met as written. T-JEPA's own Table 11 (arXiv:2410.05016)
+> puts every candidate classification set above 0.5 A100-h: Adult 0.84, Helena 1.03,
+> Jannis 1.27. The restriction is therefore **replaced by the pilot-timing rule already in
+> this row**: the exact 3 IDs are fixed at gate 3 from pilot timing, choosing only among
+> tabular rows whose μ prediction was filed at gate 1 (`docs/architecture/03-data.md`
+> §1b). The rationale (review 1 §2: mid-range sets would be "instant death") still holds
+> and is now checked by measurement rather than by a class label. The budget risk this
+> creates for P5 is stated under §6 row 10. Record: `docs/architecture/07-mu-estimator.md`
+> §8 item 10.
+
 **Why these and not more:** every published train/test count above is re-verified at
 download time and recorded in the pre-registration (dataset conventions are one of the four
 documented fragility channels — review 1 §4.7). UCR/UEA defaults splits are used as-is; no
@@ -86,6 +97,13 @@ drive-vs-decay`, slice 04), adapted only for our tokenizers; per-cell data-side 
 predictor-side term; **primary aggregation = unstable-mode count**; pre-listed secondaries
 (max μ, fraction μ > 1) reported but never promoted. The whole pipeline is code-hashed and
 timestamped at gate 1 — before any GPU run.
+
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "transcribed from the
+> Drive-vs-Decay released code" reads as **"specified from the paper's equations
+> (arXiv:2610.02344); released code used as a test oracle"**. The released image estimator
+> differs from the paper's validated eigenvector-paired form (Eq. 51), and `image/` is
+> CC BY-NC 4.0, so it is executed as an oracle on an exact fixture and never copied
+> (`docs/architecture/07-mu-estimator.md` D14, §6; §8 item 6).
 
 ---
 
@@ -181,6 +199,15 @@ H5 is the epoch-1 rank slope — read from these same logs, zero extra GPU cost.
 | Side-ablated μ | data-side-only and predictor-side-only μ (which factor works?) | CPU |
 | One-epoch diagnostic | epoch-1 rank-trajectory slope from mediator logs | 0 extra |
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** the spectral-decay slope's
+> "token-correlation eigenspectrum" is computed from the eigenvalues of the **centred, not
+> standardized, covariance** of the same flattened raw-token subsample μ uses (field
+> `lam_centred`). The μ data side itself stays uncentred, per the paper's E[xxᵀ] (Eq. 2).
+> Centring removes the mean's rank-one term, which would otherwise dominate λ₁ for raw
+> pixels. Not standardizing keeps the coordinates weighted as μ's data side weights them.
+> This is a ruling against the literal word "correlation"
+> (`docs/architecture/07-mu-estimator.md` D2, §8 item 9).
+
 **Not rerun, quoted only (constraints.md rule):** published-scale I-JEPA/LeJEPA/V-JEPA
 numbers (2301.08243, 2511.08544, …) — comparisons to them appear only as framing, clearly
 labeled as 1000× our compute.
@@ -216,6 +243,38 @@ re-budgeted ≤ 180 h (change 1) before any grid run starts.**
 | 14 | Mediator-logging overhead | — | SVD snapshots inside all training runs (~3%) | — | — | — | 3.0 |
 | | **TOTAL (planned)** | **~208 runs** | | | | | **≈ 177 h** |
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved), row 2:** the two smoke configs
+> vary the **predictor init scale** (the paper's Eq. 9 / Mechanism 1), not the mask-ratio
+> knob.
+> - *Why.* At our D6 init (std 0.02), mask ratio provably cannot reach |U| = 0 on any data
+>   (`docs/architecture/07-mu-estimator.md` D13), so it cannot straddle the theory's
+>   boundary.
+> - *The pair.* `-mulo` and `-muhi` are selected at P0 from a pre-listed init-gain grid:
+>   gains 1 to 500, std 0.02 to 10.0, upstream's own tabular phase-grid scales. `-mulo` is
+>   the closest setting with |U| = 0 and `-muhi` the closest with |U| > 0 (07 D13).
+> - *What else changes.* Nothing. The 24-cell grid and the anchor keep std 0.02, and the
+>   2 runs × 75 epochs and 3.4 GPU-h are unchanged.
+> - *"The published μ boundary"* means the paper's tabular phase boundary (its Fig. 4,
+>   μ = 1) plus this pair. There is no published CIFAR boundary.
+> - *Caveat.* The predictor re-equilibrates during training (paper App. I.8:
+>   λ_max(W_pᵀW_p) → 0.80–1.10 from inits spanning 500×), so collapse is not guaranteed
+>   even at |U| = 0.
+> - The 7 mask-ratio settings stay in the μ pool as report-only rows. Record: 07 §8
+>   items 1 and 7.
+
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved), row 10:** "≤ 0.5 A100-h class ⇒
+> ≤ ~1.6 3050-h" does not hold for any candidate (see the §1 gloss: Table 11 gives 0.84 /
+> 1.03 / 1.27 A100-h). The slots are fixed at gate 3 from pilot timing instead.
+> - *P5 budget risk.* Scaling this row linearly by Table 11's mean (1.05 against 0.5
+>   A100-h) gives ≈ 90 GPU-h instead of 43, which is +47 h and a planned total of
+>   ≈ 224 h. If row 11's compute-capped scratch runs scale the same way, it adds +12 h,
+>   for ≈ 236 h.
+> - Both are above the 180 h re-budget target, but within the 240 h working cap and the
+>   300 GPU-h budget.
+> - This is an extrapolation, not a measurement. The gate-3 pilot replaces it, and the
+>   pilot-budget trigger (decision-memo §5 trigger 2) decides.
+> - Record: `docs/architecture/07-mu-estimator.md` §8 item 10.
+
 **Budget verdict:** 177 h planned ≤ 180 h (decision-memo re-budget) ≤ **240 h working cap**,
 leaving a **63 h reserve** for failed runs, re-runs, and the held-out confirmation option in
 §9 — honoring constraints.md's ≥ 20% margin. Longest single run ≈ 5 h (anchor) ≪ 96 h cap.
@@ -236,11 +295,31 @@ Both leave ≥ ~35 h of true reserve for failures and §9's held-out option. Ope
   filing *and* the pipeline trigger test (if the unstable-mode count is degenerate across
   the grid — all-zero/all-saturated under every pre-listed secondary — we switch to the
   fallback having spent ~nothing).
+
+  > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** the trigger reads as
+  > follows.
+  > - A primary cell is "saturated" iff its `frac_unstable` (the fraction of pairs with
+  >   μ > 1, a pre-listed secondary) is ≥ 0.99 on the 64-draw mean.
+  > - A cell is "zero" iff its unstable-mode count is 0.
+  > - The trigger fires iff all 24 primary cells are saturated, or all 24 are zero.
+  > - The strict reading (every pair unstable in every draw, under every secondary) could
+  >   never fire, because max μ has no saturated state.
+  > - A report-only I.8 readout, μ with each W_p rescaled to s_max = 1, is filed and never
+  >   enters the trigger.
+  >
+  > Record: `docs/architecture/07-mu-estimator.md` D9, §8 item 2.
 - **P1 before the grid** — the review found two silent hardware assumptions worth > 100 h of
   swing (SC tokenization; tabular slot class); 10 h of pilot retires both and re-derives
   every number on this GPU. The smoke test (#2) checks link 1 in the theory's home regime
   with our code: if our μ implementation can't reproduce the published boundary on CIFAR,
   every later reading would be uninterpretable — better to learn that for 3.4 h.
+
+  > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "the published boundary on
+  > CIFAR" reads as **the paper's tabular phase boundary (Fig. 4) plus the
+  > `docs/architecture/07-mu-estimator.md` D13 smoke pair**. The paper publishes its
+  > boundary on tabular data and calls the init-time quantity null on images (App. K). The
+  > smoke test checks that our code's |U| = 0 / |U| > 0 init-gain pair moves training in
+  > the theory's direction, with the I.8 caveat in the row-2 gloss (07 §8 item 7).
 - **P2 (TS) is the first decisive grid block** — ~14 h buys the first complete within-domain
   rank + sign test, in the domain that directly engages 2609.31680.
 - **P3 → P4 (audio)** completes a second domain cheaply (AudioMNIST first — 4× cheaper than

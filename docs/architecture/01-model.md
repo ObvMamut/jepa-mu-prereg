@@ -404,8 +404,14 @@ This document pins the interfaces and the determinism contract. Correctness has 
 1. the oracle test (07 §6);
 2. the anchor smoke test, P1 #2: the μ-boundary smoke pair of 07 D13 must behave as the
    theory's home regime mandates. If that fails, every later reading is uninterpretable.
+   Since the user's 2026-11-09 ruling (07 §8 item 1), the pair comes from a pre-listed
+   **predictor init-gain** grid on CIFAR-100 B1, not from the mask ratio. `-mulo` is a
+   setting with |U| = 0 and `-muhi` one with |U| > 0 (Case 1). The 24-cell grid keeps the
+   D6 init.
 
-The paper publishes its phase boundary on tabular data, not on CIFAR (Flag 12).
+The paper publishes its phase boundary on tabular data, not on CIFAR (Flag 12). As ruled,
+"the published boundary" in the binding files means that tabular boundary (Fig. 4) plus
+07 D13's pair.
 
 ### 6.2 Inputs
 
@@ -413,7 +419,7 @@ The paper publishes its phase boundary on tabular data, not on CIFAR (Flag 12).
 |---|---|---|
 | Token data matrix: N × T × D_raw | tokenizer (§2) on the **train split only** | N = min(train_n, 20,000) samples, drawn uniformly with `rng(0)`, index list hashed [PIN:G1] — canonical values per `03-data.md` §5.1; float64 |
 | Mask sampler | `masks.py` (§3) — the same module training imports | Monte-Carlo draws: **1,024 mask draws** with dedicated generator `rng(12345)` [PIN:G1] — per `03-data.md` §5.1; context-keep moments and p_tgt per `07` D3/D5 |
-| Recipe config | §4 predictor parametrization: the two linear maps' dims (d_fam, d_pred) and their init distribution (`07` D5–D6) | the predictor-side inputs. Predictor depth/heads and the EMA schedule (02-training §1.4) are frozen recipe pins but do **not** enter μ (`07` D5, D12) |
+| Recipe config | §4 predictor parametrization: the two linear maps' dims (d_fam, d_pred) and their init distribution (`07` D5–D6); for the 10 smoke init-gain rows only, the gain g on that init (`07` D6, D13) | the predictor-side inputs. Predictor depth/heads and the EMA schedule (02-training §1.4) are frozen recipe pins but do **not** enter μ (`07` D5, D12) |
 | Seeds | fixed integers in the frozen config | three dedicated, explicitly-passed PCG64 generators: data subsample `rng(0)`, mask draws `rng(12345)`, predictor-init ensemble `rng(0)` per backbone (`07` D6) — no global RNG state anywhere |
 
 ### 6.3 Estimators (binding definition: `07-mu-estimator.md`)
@@ -460,14 +466,21 @@ This is a summary only. 07 is canonical, and every symbol below is defined there
 | `unstable_count_eps_lo`, `unstable_count_eps_hi` | mean counts at thresholds 1 − 1e-6 and 1 + 1e-6 | numerical-insensitivity audit |
 | `mu_max`, `frac_unstable` | max μ_kℓ (mean of per-draw maxima, plus `_min`, `_max`); fraction of non-excluded pairs with μ > 1 (mean, plus `_sd`) | pre-listed secondaries (experiment-design §2), reported, never promoted (07 D1, D8) |
 | `r_tight_tilde`, `frac_unstable_rayleigh` | min(\|π_ℓU\|, \|π_kU\|, d, N) (paper Eq. 52); the fraction under the Rayleigh alternative t^R | report-only, not pre-listed secondaries (07 D1, D5, D15) |
+| `unstable_count_eq`, `frac_unstable_eq`, `mu_max_eq` | the I.8 readout: the same statistics with each draw's W_p rescaled to s_max = 1 (`s_eq = s / s[:, :1]`, `t_eq = p_tgt / s_eq`) | report-only; never the trigger, never a hypothesis test (07 D9) |
+| `upstream_sorted_count`, `_total`, `_frac` | upstream's independently sorted count on our factors (anchor row only) | report-only; isolates V1 (07 D1) |
+| `lam_centred` | eigenvalues of the centred covariance of the μ subsample | the C2 input (07 D2; §6.5) |
+| `pred_init_gain` | the init gain g (1.0 except the smoke init-gain rows) | provenance (07 D6) |
 | `n_excluded_data`, `n_excluded_pred`, `n_negative_c`, `decoupling_residual` | 07 D4, D7 diagnostics | report-only |
 | `data_side_only`, `pred_side_only`, `pred_factor_scalar` | C4 = #{k : r_k·t̄ > 1}; C5 = #{ℓ : r̄·t_ℓ > 1}; H3b scalar = geometric mean of t_ℓ per backbone | H5 controls (experiment-design §5) and H3b (07 D10, D11) |
-| `degeneracy_report` | distribution of `unstable_count` across all 24 cells; per statistic `all_zero`, `all_saturated` (`null` for `mu_max`, which has no saturated state), `n_distinct`; report-only count of cells with `frac_unstable` ≥ 0.99 | feeds the decision-memo §5 **pipeline trigger** at gate 1, read strictly until the user rules (07 D9, §8 item 2) |
+| `degeneracy_report` | run-level file `degeneracy_report.json` over the 24 primary cells: per cell `saturated` (`frac_unstable >= 0.99`) and `zero` (`unstable_count == 0.0`); `n_saturated`, `n_zero`, `all_saturated`, `all_zero`, `trigger_fires`; report-only `n_distinct` and ranges (full field list in 07 D9) | feeds the decision-memo §5 **pipeline trigger** at gate 1. As ruled 2026-11-09, it fires iff all 24 cells are saturated or all are zero (07 D9, §8 item 2) |
+| `smoke_pair` | run-level file `smoke_pair.json`: the init-gain grid's zero / positive / mixed classes, the selected `-mulo` / `-muhi` or `null` with a reason, and the report-only mask-grid readout | P1 #2's pair (07 D13) |
 
 ### 6.5 Side ablations and trivial baselines
 
 The μ pipeline also emits, per cell, the H5 competitor values that are spectrum-derived —
-spectral-decay slope (slope of the log token-correlation eigenspectrum) and intrinsic
+spectral-decay slope (slope of the log token-correlation eigenspectrum; as ruled
+2026-11-09, computed on `lam_centred`, the centred, not standardized, covariance of the
+same flattened subsample, while μ itself stays uncentred — 07 D2) and intrinsic
 dimension (MST estimator, 2606.03338; chosen as the most reliable label-free family per
 2608.23182) — so that every CPU-side predictor in H5 shares the same frozen inputs, hash,
 and timestamp. Dataset size n is read from the manifest. (The one-epoch diagnostic is
@@ -675,6 +688,9 @@ reflects the rulings.**
     - 07 D13 proves that |U| = 0 is unreachable via mask ratio at our init, on any data
       (max_k r_k ≥ 1 by a trace identity, and t_min > 1). The smoke pair is therefore
       ordinal (Case 2) unless the user chooses the predictor-scale lever (07 §8 item 1).
+    - *Ruled 2026-11-09:* the user chose the predictor-scale lever (option B). The pair
+      comes from 07 D13's init-gain grid (Case 1), and the binding "published boundary"
+      wording is glossed as the tabular boundary (Fig. 4) plus that pair.
 
 **Added 2026-11-09 (Phase 1, Task 3: the candidate pool) — proposed adjudications in
 `99-redteam-report.md` §6.3; rules and flags in `03-data.md` §1b and its Flags 11–24.**
@@ -692,3 +708,16 @@ reflects the rulings.**
     min(n_levels_train, 15) + 1 with code-order tie-breaks (03 R6). It is the same
     behavior as before for ≥ 15 levels; for fewer levels the earlier text did not say whether
     the pool slot exists, and it now does (empty in train).
+
+**Added 2026-11-09 (Phase 1, Task 3b: the gate-1 checkpoint rulings written in;
+adjudication in `99-redteam-report.md` §6.4).**
+
+16. **§6.1, §6.2, §6.4, §6.5 follow the rulings.**
+    - §6.1: the smoke pair is the init-gain pair (Case 1).
+    - §6.2: the recipe input gains the smoke rows' init gain.
+    - §6.4: the outputs gain the I.8 readout, the anchor-only upstream sorted count,
+      `lam_centred`, `pred_init_gain` and the run-level `smoke_pair.json`.
+      `degeneracy_report` now carries the ruled trigger fields.
+    - §6.5: C2 reads the centred spectrum.
+
+    07 is canonical for every field; this document only summarizes.

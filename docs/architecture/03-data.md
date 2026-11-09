@@ -133,7 +133,7 @@ flowchart LR
     accDescr: The primaries and pre-listed alternates of the experiment design pass through the rules of section 1b.1, written before any data is inspected, to become pool rows. The mu pipeline computes every row for every backbone on CPU. The predictions are filed at gate 1. At gate 3 the pilot can only choose among rows that already have a filed prediction, using timing alone.
 
     ed["experiment-design §1<br/>primaries + pre-listed alternates"] --> rules["§1b.1 rules<br/>(fixed before looking)"]
-    rules --> pool["§1b.2–1b.5 pool rows<br/>27 slugs"]
+    rules --> pool["§1b.2–1b.5 pool rows<br/>37 slugs"]
     pool --> pred["predict.py<br/>row × backbone, CPU, train only"]
     pred --> filed["predictions-v1.csv<br/>filed at gate 1"]
     filed --> g3["gate 3: choose among<br/>filed rows, timing only"]
@@ -250,15 +250,20 @@ view" is defined in §1b.5.
 
 **R9 — Roles and backbones.** `primary` = one of the 8 grid slots of §1; `alternate` =
 pre-listed substitute (§1); `anchor` = CIFAR-100 (outside the grid); `smoke` = a CIFAR-100
-mask setting of the smoke-pair grid (07 D13), computed with B1 only. μ is computed for
-every non-smoke row with B1, B2 and B3 (plan Task 13). `05` trains the anchor with B1 and B3
-only; computing B2's μ for it is CPU-cheap and keeps the rule uniform.
+setting of one of the two smoke grids of 07 D13, computed with B1 only. There are two
+kinds of smoke row: a **mask-ratio** setting (`cifar100ctxNN`, report-only since the
+2026-11-09 ruling) or a **predictor init-gain** setting (`cifar100pisNNNN`, the G2
+candidates). μ is computed for every non-smoke row with B1, B2 and B3 (plan Task 13). `05`
+trains the anchor with B1 and B3 only; computing B2's μ for it is CPU-cheap and keeps the
+rule uniform. The user accepted this superset on 2026-11-09 (Flag 24).
 
 ### 1b.2 The pool: index
 
-27 rows: **8 primary, 1 anchor, 11 alternate, 7 smoke.** This table is the authoritative
-list of slugs; §1b.3 and §1b.4 are keyed by it, and a slug that appears there but not here
-is an error. The loader and archive versions are pinned in §2.
+37 rows: **8 primary, 1 anchor, 11 alternate, 17 smoke** (7 mask-ratio settings,
+report-only, and 10 init-gain settings, the G2 candidates). `prereg/predictions-v1.csv`
+therefore has 20 × 3 + 17 × 1 = **77** lines plus its header. This table is the
+authoritative list of slugs; §1b.3 and §1b.4 are keyed by it, and a slug that appears
+there but not here is an error. The loader and archive versions are pinned in §2.
 
 | # | Slug | Role | Domain | Dataset, source, version | μ backbones |
 |---|---|---|---|---|---|
@@ -282,13 +287,21 @@ is an error. The loader and archive versions are pinned in §2.
 | 18 | `sc11` | alternate | audio | SpeechCommands v0.02, "12-class view" = 11 classes (§1b.5) | b1 b2 b3 |
 | 19 | `higgs` | alternate | tab | OpenML id 23512, `higgs` v2 | b1 b2 b3 |
 | 20 | `aloi` | alternate | tab | OpenML id 1592, `aloi` v1 (sparse ARFF) | b1 b2 b3 |
-| 21–27 | `cifar100ctx20` … `cifar100ctx85` | smoke | anchor | CIFAR-100, mask settings of §1b.5 | b1 |
+| 21–27 | `cifar100ctx20` … `cifar100ctx85` | smoke | anchor | CIFAR-100, mask-ratio settings of §1b.5 (report-only) | b1 |
+| 28–37 | `cifar100pis0002` … `cifar100pis1000` | smoke | anchor | CIFAR-100, predictor init-gain settings of §1b.5 (the G2 candidates) | b1 |
 
-Two rows are **expected to equal another row bit for bit**: `sc11` equals `sc35`
-(identical clips, tokenizer and masks; only the labels differ, and μ never reads labels),
-and `cifar100ctx85` equals `cifar100` (identical configuration). They are computed
-independently, with no special case in code. Task 13 may assert the equality, which is a
-free integrity check on the determinism contract (01 §6.6).
+Three rows are **expected to equal another row bit for bit**:
+- `sc11` equals `sc35`: identical clips, tokenizer and masks. Only the labels differ, and
+  μ never reads labels.
+- `cifar100ctx85__b1` equals `cifar100__b1`: identical configuration.
+- `cifar100pis0002__b1` equals `cifar100__b1`: gain 1 is the D6 init, bit for bit (07 D6).
+
+Each mask stream is a fresh `rng(12345)` per row (07 D3), so row order cannot break these
+equalities. They are computed independently, with no special case in code. Task 13 may
+assert the equality, which is a free integrity check on the determinism contract
+(01 §6.6). The comparison covers every field the two cells share. The role-specific
+fields are excluded: `upstream_sorted_*` exists on the anchor row only, and
+`frac_unstable_replicate` on the mask-ratio rows only (07 D15).
 
 ### 1b.3 Published counts, classes and splits
 
@@ -316,7 +329,7 @@ published train split by R7. Counts are verified from the sources named in §2.1
 | `jannis` | 83,733 rows | 54 features (54 num) | 4 | 60,287 / 6,699 / 16,747 | R7 |
 | `higgs` | 98,050 rows | 28 features (28 num) | 2 | 70,596 / 7,844 / 19,610 | R7 |
 | `aloi` | 108,000 rows | 128 features (128 num) | 1,000 | 77,760 / 8,640 / 21,600 | R7 |
-| `cifar100` and `cifar100ctx*` | 50,000 / 10,000 | 32×32 RGB | 100 | 45,000 / 5,000 / 10,000 | published test kept; val stratified, `rng(0)` |
+| `cifar100`, `cifar100ctx*` and `cifar100pis*` | 50,000 / 10,000 | 32×32 RGB | 100 | 45,000 / 5,000 / 10,000 | published test kept; val stratified, `rng(0)` |
 
 Every alternate has test n ≥ 1000 (smallest: `spokenarabicdigits` 2,199; `melbournepedestrian`
 2,439), as the research question requires. `aloi`'s 1,000 classes are the one figure
@@ -347,6 +360,7 @@ N is the flattened coordinate count the μ data side sees (token-major, valid co
 | `aloi` | tab, 128 num | 128 | 1 | 128 | tab_subset | 64 | 0.5 |
 | `cifar100` | img: patch 4 | 64 | 48 | 3,072 | multiblock (07 D13), batch 256 | realized | ≈ 0.435, computed at P0 |
 | `cifar100ctx20` … `ctx85` | as `cifar100` | 64 | 48 | 3,072 | multiblock, enc scale per §1b.5 | realized | ≈ 0.435 (0.4353–0.4365 in the oracle), computed at P0 |
+| `cifar100pis0002` … `pis1000` | as `cifar100` | 64 | 48 | 3,072 | multiblock, the anchor's own configuration | realized | identical to `cifar100`'s (same mask stream) |
 
 *Adult's N = 88* is the rule applied to the OpenML-declared categories: widths 10
 (`workclass`: 8 declared + `__missing__` = 9 levels), 16 (`education`: 16), 8
@@ -374,7 +388,7 @@ four tabular rows have no categorical feature.
 The first three rows are the primaries and reproduce the design (§2): FordA 16 → 31,
 ElectricDevices 8 → 12, PenDigits 1 → 8 per channel.
 
-### 1b.5 Audio view and smoke grid
+### 1b.5 Audio view and smoke grids
 
 **The SC-v2 "12-class view" (`sc11`).**
 
@@ -400,29 +414,67 @@ ElectricDevices 8 → 12, PenDigits 1 → 8 per channel.
   view does not subsample `unknown` the way Warden's balanced test set does. It is the
   literal merge, flagged because accuracy against a 63.6% majority class is a weak signal.
 
-**The smoke grid** (07 D13; values and roles as 07 pins them; 07 names the settings by
-their oracle keys `smoke_c020` … `smoke_c085`, and the third column below links each pool
-slug to its key). Seven settings of
-the CIFAR-100 B1 multiblock mask, varying only `enc_mask_scale`. Every other anchor
-constant is 07 D13's table. All seven get a full μ record at P0 with B1. The column "context
-ratio" is the upstream `context_ratio` knob that names the setting.
+**The smoke grids** (07 D13; values and roles as 07 pins them). The user ruled on
+2026-11-09 for 07 §8 item 1, **option B**: the two G2 smoke runs vary the predictor init
+scale, and the mask-ratio rows stay in the pool as report-only rows. Both grids use
+CIFAR-100 with B1, and each of their 17 settings gets a full μ record at P0.
+
+*Mask-ratio grid (report-only).* Seven settings of the CIFAR-100 B1 multiblock mask,
+varying only `enc_mask_scale`. Every other anchor constant is 07 D13's table. 07 names the
+settings by their oracle keys `smoke_c020` … `smoke_c085`, and the third column links
+each pool slug to its key. The column "context ratio" is the upstream `context_ratio`
+knob that names the setting. These rows select nothing. They feed 07 D13's report-only
+separation readout, which also uses a replicate mask stream `rng(12346)`.
 
 | Slug | Context ratio | 07 oracle key | `enc_mask_scale` | Role | Realized context (07 oracle, informational) |
 |---|---|---|---|---|---|
-| `cifar100ctx20` | 0.2 | `smoke_c020` | (0.15, 0.25) | smoke | 0.0781 |
-| `cifar100ctx30` | 0.3 | `smoke_c030` | (0.25, 0.35) | smoke | 0.0781 |
-| `cifar100ctx40` | 0.4 | `smoke_c040` | (0.35, 0.45) | smoke | 0.0781 |
-| `cifar100ctx50` | 0.5 | `smoke_c050` | (0.45, 0.55) | smoke | 0.0809 |
-| `cifar100ctx60` | 0.6 | `smoke_c060` | (0.55, 0.65) | smoke | 0.0824 |
-| `cifar100ctx70` | 0.7 | `smoke_c070` | (0.65, 0.75) | smoke | 0.1500 |
-| `cifar100ctx85` | 0.85 | `smoke_c085` | (0.8, 0.9), identical to the anchor `cifar100` | smoke | 0.1695 |
+| `cifar100ctx20` | 0.2 | `smoke_c020` | (0.15, 0.25) | smoke (report-only) | 0.0781 |
+| `cifar100ctx30` | 0.3 | `smoke_c030` | (0.25, 0.35) | smoke (report-only) | 0.0781 |
+| `cifar100ctx40` | 0.4 | `smoke_c040` | (0.35, 0.45) | smoke (report-only) | 0.0781 |
+| `cifar100ctx50` | 0.5 | `smoke_c050` | (0.45, 0.55) | smoke (report-only) | 0.0809 |
+| `cifar100ctx60` | 0.6 | `smoke_c060` | (0.55, 0.65) | smoke (report-only) | 0.0824 |
+| `cifar100ctx70` | 0.7 | `smoke_c070` | (0.65, 0.75) | smoke (report-only) | 0.1500 |
+| `cifar100ctx85` | 0.85 | `smoke_c085` | (0.8, 0.9), identical to the anchor `cifar100` | smoke (report-only) | 0.1695 |
 
-**Provisionally option A.** These rows are listed under 07 §8 item 1, option A (the
-ordinal, mask-ratio grid, "pinned until ruled"). Option B would add predictor-init-scale
-rows for the two G2 runs; **the user decides between A and B at the checkpoint**, and
-nothing here chooses.
+*Init-gain grid (the G2 candidates).* Ten settings of the predictor init gain g. Each
+multiplies both of the predictor's linear maps, so the nominal init std is 0.02·g. The
+data side is the anchor's, bit for bit: same mask, same `rng(12345)` stream, same
+subsample. Only the predictor side changes (07 D6). The slug's four digits are the
+nominal std in hundredths. The 07 key mirrors the mask grid's naming. P0 selects `-mulo`
+and `-muhi` from these rows by 07 D13's Case 1 rule, and writes them to
+`smoke_pair.json`.
 
-### 1b.6 What was not admitted, and what needs the user
+| Slug | 07 key | Gain g | Nominal init std | Role |
+|---|---|---|---|---|
+| `cifar100pis0002` | `smoke_pis0002` | 1 | 0.02 (the D6 init; equals `cifar100` bit for bit) | smoke (G2 candidate) |
+| `cifar100pis0005` | `smoke_pis0005` | 2.5 | 0.05 | smoke (G2 candidate) |
+| `cifar100pis0010` | `smoke_pis0010` | 5 | 0.1 | smoke (G2 candidate) |
+| `cifar100pis0020` | `smoke_pis0020` | 10 | 0.2 | smoke (G2 candidate) |
+| `cifar100pis0050` | `smoke_pis0050` | 25 | 0.5 | smoke (G2 candidate) |
+| `cifar100pis0080` | `smoke_pis0080` | 40 | 0.8 | smoke (G2 candidate) |
+| `cifar100pis0100` | `smoke_pis0100` | 50 | 1.0 | smoke (G2 candidate) |
+| `cifar100pis0200` | `smoke_pis0200` | 100 | 2.0 | smoke (G2 candidate) |
+| `cifar100pis0500` | `smoke_pis0500` | 250 | 5.0 | smoke (G2 candidate) |
+| `cifar100pis1000` | `smoke_pis1000` | 500 | 10.0 | smoke (G2 candidate) |
+
+The values are upstream's own tabular phase-grid scales from 0.02 up
+(`MASTER_SCALES`, `tabular/experiment_2.py:47–63`). Why that grid brackets the |U| = 0
+boundary for any r_max up to 7,091, and why at most one setting can be "mixed", is
+derived in 07 D13 and Appendix A.4. The `role` column of the CSV is `smoke` for both
+grids. Which grid a row belongs to follows from its slug (`ctx` or `pis`), and its
+`pred_init_gain` CSV column carries g.
+
+### 1b.6 What was not admitted, and what the user ruled
+
+**Ruled by the user 2026-11-09 (gate-1 checkpoint; 07 §8 item 11): the pool stands as
+listed.**
+- MNIST stays out.
+- `spokenarabicdigits` (299 tokens), `aloi` (128 tokens) and `sc11` stay in.
+- Anchor μ is computed with all three backbones (R9, Flag 24).
+- Jannis's exact counts (60,287 / 6,699 / 16,747) are confirmed.
+- The smoke rows are option B's (§1b.5).
+
+The items below are the record of what was put to the user.
 
 - **MNIST (T-JEPA Table 11).** *Not admitted.* T-JEPA lists it as a tabular set (VIME's
   convention) but gives no OpenML id, and its Table 11 row says 67,112 samples while the
@@ -738,6 +790,11 @@ is gate-1 frozen: part of the code hash, computed at P0 on CPU, before any GPU r
   the spectrum" is tested against *literally the same spectrum μ saw*: the spectral-decay
   slope and (indirectly) intrinsic dimension; exact control definitions live in
   `04-evaluation.md` §6.
+  *Ruled 2026-11-09 (07 §8 item 9):* "the same spectrum" now means the same **data**: the
+  same flattened raw-token subsample (same n rows, `rng(0)`). C2 reads `lam_centred`, the
+  eigenvalues of that subsample's **centred** covariance, not standardized (07 D2). μ
+  itself keeps the uncentred second moment of Eq. 2. The two matrices differ by exactly
+  the rank-one mean term: Σ = C + x̄x̄ᵀ.
 
 ### 5.3 The medprobe subset (mediator instrumentation)
 
@@ -950,6 +1007,18 @@ adjudications are in `99-redteam-report.md` §6.3. Every item that needs the use
 collected in §1b.6 and in the Task 3 report; the smoke pair (option A or B) is the user's
 alone.**
 
+**Ruled by the user 2026-11-09 (gate-1 checkpoint; 07 §8 items 1 and 11; 99 §6.4).**
+- Flag 14: `spokenarabicdigits` is kept with R4b's tokenizer.
+- Flag 17: MNIST stays out. The "≤ 0.5 A100-h" restriction is replaced by the
+  pilot-timing rule, with marked glosses on the binding files.
+- Flag 18: `aloi` is kept.
+- Flag 20: `sc11` is kept.
+- Flag 22: option B. The init-gain rows are added (Flag 25).
+- Flag 23: Jannis's exact counts are confirmed.
+- Flag 24: the R9 superset is accepted.
+
+The flags below keep their original text.
+
 11. **R3 — one patch rule for every time-series row (§1b.1).** p = the largest of
     {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L), trailing remainder dropped. It reproduces the
     three primaries (FordA 16 → 31, ElectricDevices 8 → 12, PenDigits 1 → 8 per channel),
@@ -1074,3 +1143,18 @@ alone.**
     hypothesis (the anchor is outside H1–H5), but it is more than 05 states. Red team:
     accept the superset, or restrict the anchor to b1 and b3 and make that a Task 13
     special case.
+
+**Added 2026-11-09 (Task 3b, writing in the gate-1 rulings).**
+
+25. **Ten init-gain smoke rows, `cifar100pis0002` … `cifar100pis1000` (§1b.5).** They
+    carry option B of 07 §8 item 1.
+    - Each has role `smoke`, B1 only, and the anchor's data side.
+    - The slugs follow R1 (`[a-z0-9]+`). The four digits are the nominal std in
+      hundredths, and the 07 keys `smoke_pis0002` … `smoke_pis1000` mirror the mask
+      grid's `smoke_c0NN`.
+    - The pool grows from 27 to 37 rows, and the predictions CSV from 67 to 77 lines.
+    - `cifar100pis0002__b1` must equal `cifar100__b1` bit for bit, apart from the
+      role-specific fields.
+    - The mask-ratio rows stay, now report-only.
+    - §5.2's C2 sentence is corrected for the centred spectrum (07 D2).
+    - Proposed adjudication: `99-redteam-report.md` §6.4.

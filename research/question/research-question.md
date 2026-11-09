@@ -29,6 +29,14 @@ scoop window is unchanged since review 1's sweep. No ID is cited from memory.
 > against a pre-registered variance decomposition of the benefit grid (backbone main +
 > dataset main + interaction)?**
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "cheap-end tabular (≤0.5
+> A100-h-class)" cannot be met as written. T-JEPA's Table 11 (arXiv:2410.05016) gives every
+> candidate classification set more than 0.5 A100-h: Adult 0.84, Helena 1.03, Jannis 1.27.
+> "Cheap-end" is therefore fixed by the pilot-timing rule. The three tabular IDs are
+> chosen at gate 3 from measured pilot timing, among rows whose μ prediction was filed at
+> gate 1. Record: `docs/architecture/07-mu-estimator.md` §8 item 10; experiment-design §1
+> and §6 row 10 (budget risk for P5).
+
 **Headline framing (decision-memo change 8, binding):** the paper leads as (a) the **first
 external-validity test of the field's only quantitative JEPA dynamics theory (2610.02344)
 outside its home regime**, and (b) the **first candidate mechanism for the backbone-dependence
@@ -177,6 +185,25 @@ secondary for multiplicity control.
   it, banked structure yields positive benefit. So a threshold on the unstable-mode count —
   calibrated once on the theory's published home-regime boundary plus our CIFAR anchor cell,
   then frozen — should classify benefit *sign*.
+
+  > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** the threshold θ\* on "the
+  > unstable-mode count" is expressed as the **fraction of unstable pairs**
+  > (`frac_unstable`, the pre-listed secondary "fraction μ > 1"). A cell is predicted
+  > positive iff its fraction exceeds θ\*.
+  > - *Why a fraction.* Raw pair counts differ across cells by orders of magnitude (N from
+  >   tens of tabular features to 3,072 CIFAR coordinates), so a CIFAR-unit count would
+  >   decide small-N domains in advance.
+  > - *What "the published home-regime boundary plus our CIFAR anchor cell" means.* The
+  >   paper's tabular phase boundary (Fig. 4, μ = 1) plus the P1 CIFAR smoke pair. That
+  >   pair is selected from a pre-listed predictor init-gain grid, the closest settings
+  >   with |U| = 0 and with |U| > 0.
+  > - *Two-stage calibration.* The rule is frozen at gate 1 and gives θ\* = 0 ("any
+  >   unstable mode"). The value is recorded at gate 3, before any grid run, only if the
+  >   smoke test passes.
+  > - The Quantitative prediction and Falsification below are unchanged.
+  >
+  > Record: `docs/architecture/07-mu-estimator.md` D13, §8 items 1, 5 and 7;
+  > `docs/architecture/04-evaluation.md` §7.3.
 - **Quantitative prediction.** Within-domain **balanced** sign accuracy ≥ 0.75 (chance 0.5),
   computed only over sign-resolvable cells (benefit CI excluding 0), in each domain with ≥ 6
   resolvable cells. Balanced-within-domain scoring is mandatory: tabular benefit is plausibly

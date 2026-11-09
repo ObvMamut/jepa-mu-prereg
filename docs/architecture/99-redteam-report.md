@@ -209,7 +209,9 @@ while implementing, followed by its ruling.
   addressed them; lines it revised are marked **(r1)**, and lines 19–27 are new in r1.
   Every user-decision item is collected, undecided, in 07 §8.
 - Lines marked *(user checkpoint)* are walked through with the user at Task 3 Step 6 and
-  are not final until then.
+  are not final until then. **The user ruled on all of them on 2026-11-09.** §6.4 gives
+  one line per ruling, and 07 §8 is now the ruling record. The lines in §6.2 and §6.3 are
+  left as written, as the record of what was proposed.
 - The binding hierarchy is unchanged: where a ruling departs from a binding research file,
   that file still needs a marked gloss, and the line says so.
 
@@ -465,6 +467,115 @@ walked through with the user at Task 3 Step 6. The numbers refer to the new flag
     oracle key `smoke_c0NN` in the §1b.5 table so Tasks 5 and 13 can join them.
 17. *(r1) AudioMNIST commit timing:* **ACCEPT.** μ is frozen at gate 1 from the downloaded
     files, so the commit is recorded in the manifest at the P0 download, not at gate 3.
+
+### 6.4 Task 3b — the gate-1 checkpoint rulings (user, 2026-11-09)
+
+The user signed off at plan Task 3 Step 6. Task 3b wrote the rulings into 07 (canonical,
+§8), 01–05, and, as marked glosses only, into `research/question/*`. The rulings also
+opened `results/gate-ledger.md` as entry 1. Lines 1–11 are the user's rulings. They are
+not proposals, and this report does not re-adjudicate them. Lines 12–19 adjudicate the
+new flags Task 3b raised while writing the rulings in.
+
+1. *07 §8 item 1 (§6.2 lines 13, 14, 20; §6.3 line 12) — the smoke pair:* **RULED by user
+   2026-11-09: option B.**
+   - The two G2 runs vary the predictor init gain g ∈ {1, 2.5, 5, 10, 25, 40, 50, 100,
+     250, 500}, std 0.02–10.0 (07 D13). `-mulo` is the smallest-g setting with |U| = 0 in
+     all 64 draws, and `-muhi` the largest-g setting with |U| ≥ 1 in all 64. Ties are
+     impossible. If no setting is zero, the user is asked at P0.
+   - The 24-cell grid keeps D6, and the 7 mask rows stay in the pool, report-only.
+   - Glossed in experiment-design §6 row 2.
+2. *07 §8 item 2 (§6.2 lines 9, 18, 21) — the pipeline trigger:* **RULED by user
+   2026-11-09: looser, plus a report-only I.8 readout.**
+   - A cell is saturated iff `frac_unstable >= 0.99` (unrounded 64-draw mean) and zero iff
+     `unstable_count == 0`. The trigger fires iff all 24 cells are saturated or all 24 are
+     zero (07 D9, `degeneracy_report.json`).
+   - The `_eq` fields use s_max = 1 per draw. They are never in the trigger or any test.
+   - Kept for the record: under the strict reading the trigger was unreachable at D6.
+     Worst-draw t_min is 3.009 / 3.583 / 1.855 > 1 and max r ≥ 1, so |U| ≥ L_valid
+     everywhere.
+   - Glossed in decision-memo §5 and experiment-design §6.
+3. *07 §8 item 3 (§6.2 line 2) — the primary pairing:* **RULED by user 2026-11-09:
+   paired Eq. 51 primary.** Upstream's sorted count is filed report-only on
+   `cifar100__b1/b2/b3` as `upstream_sorted_count`, `upstream_sorted_total` and
+   `upstream_sorted_frac` (07 D1 recipe).
+4. *07 §8 item 4 (§6.2 lines 5, 8) — realized mask moments and p_tgt:* **RULED by user
+   2026-11-09: confirmed.**
+5. *07 §8 item 5 (§6.2 line 13) — θ\* units:* **RULED by user 2026-11-09: `frac_unstable`
+   units.**
+   - Glossed in research-question H2. Calibrated on the tabular boundary plus the Case 1
+     pair, θ\* = 0.
+   - Two-stage: the rule at gate 1, the value at gate 3 only if G2 passes (07 D13;
+     04 §7.3).
+6. *07 §8 item 6 (§6.2 line 15) — oracle, not transcription:* **RULED by user 2026-11-09:
+   approved.** Glossed in experiment-design §2.
+7. *07 §8 item 7 (§6.2 line 17) — "published boundary":* **RULED by user 2026-11-09: the
+   paper's tabular boundary (Fig. 4) plus the 07 D13 pair.**
+   - Glossed in experiment-design §6 and research-question H2.
+   - Applied in 04 §7.3, 05 P1 and G2, and 02 §9.
+8. *07 §8 item 8 (§6.2 line 19) — independent-batch masks and the `rng(12346)` replicate:*
+   **RULED by user 2026-11-09: confirmed.** The deferred minors are fixed in 07 D3 and D13:
+   - a fresh `rng(12345)` per pool row and a fresh `rng(12346)` per replicate setting;
+   - "same ordering" is defined exactly;
+   - the paired SD of the per-draw differences is used;
+   - the replicate costs ≤ 40 min of CPU.
+
+   The replicate now serves only the report-only mask grid.
+9. *07 §8 item 9 (§6.2 line 22f) — C2's spectrum:* **RULED by user 2026-11-09: the
+   centred, not standardized, covariance of the same subsample.**
+   - Field `lam_centred`. μ stays uncentred.
+   - This is a ruling against experiment-design §5's "token-correlation", which carries
+     the gloss.
+10. *§6.3 line 7 (03 Flag 17's observation) — the TAB "≤ 0.5 A100-h" restriction:*
+    **RULED by user 2026-11-09: replaced by the pilot-timing rule.**
+    - Glossed in experiment-design §1 and §6 row 10, research-question §1, and
+      decision-memo §4.1, §4.2 change 1 and §5 trigger 2.
+    - P5 budget risk: ≈ +47 h (+59 h with scratch), for a planned total of ≈ 224–236 h
+      against the 180 h target.
+11. *§6.3 lines 4, 7, 10, 15 — the pool:* **RULED by user 2026-11-09: as listed.**
+    - MNIST stays out; `spokenarabicdigits`, `aloi` and `sc11` stay in.
+    - Anchor μ uses all three backbones (the R9 superset is accepted).
+    - Jannis's exact counts are confirmed.
+12. *07 Flag 21 — P0 CPU ≈ 2.5 h (pessimistic) instead of "under 1 h":* **ACCEPT.** 0
+    GPU-h. The init-gain rows are computed like any pool row, with no cache, which keeps
+    the bit-equality check meaningful. Plan Task 14 Step 5's estimate is superseded.
+13. *07 Flag 22 / 02 Flag 10 — how the init-gain grid is built:* **ACCEPT.**
+    - The grid is upstream's own `MASTER_SCALES` from 0.02 up, not invented.
+    - A gain on the frozen draws makes the classification a deterministic function of
+      r_max (07 D13's bracket table).
+    - Scaling only `in_proj` and `out_proj` keeps the trained init equal to the μ record.
+      It is a stated deviation from upstream tabular.
+    - The LayerNorm caveat and large early losses are recorded, not tuned around.
+14. *07 Flag 23 / 04 Flag 9 — θ\* = 0 makes H2's classifier constant at D6:*
+    **ESCALATE TO THE USER (noted, not ruled).**
+    - Every primary cell has `frac_unstable` > 0, so H2 predicts "positive" in all 24
+      cells. Balanced accuracy is then 0.5 in every two-sign domain, and H2 is decided
+      before any GPU run unless it is underpowered.
+    - The rulings were written in as given. A remedy would amend binding text and needs
+      the user before gate 1.
+15. *07 Flag 24 / 01 Flag 16 / 05 Flag 12 — the ruled trigger and readout written into the
+    contracts:* **ACCEPT.** `degeneracy_report.json`, `smoke_pair.json`, the CSV's four new
+    columns and `pred_init_gain` are named field by field (07 §7).
+16. *07 Flag 25 — the upstream sorted count:* **ACCEPT.** It changes only the pairing, so it
+    is not expected to reproduce 1,507 / 147,072. It uses the SVD's s² in place of
+    `eigvalsh(W_pᵀW_p)`, equal to rounding above the absolute floor.
+17. *07 Flag 26 / 03 Flag 25 — C2 on `lam_centred`; ten init-gain pool rows:* **ACCEPT.**
+    - The pool is 37 rows and the CSV 77 lines.
+    - `cifar100pis0002` must equal `cifar100` bit for bit, apart from role-specific
+      fields.
+18. *07 Flag 27 — replicate seeding and the paired readout:* **ACCEPT.** It is report-only
+    and selects nothing.
+19. *07 Flag 28 — plan interfaces superseded by 07 §7:* **ACCEPT; the controller must carry
+    it.** Task 11's `predictor_side(…, gain=1.0)` and `degeneracy_report` fields, Task 13's
+    CSV columns and `smoke_pair.json`, Task 14 Step 7's trigger, and Task 14's creation of
+    `results/gate-ledger.md` (it now exists; P0 appends) all follow 07, not the plan text.
+
+**Still open after the checkpoint** (not on its list):
+- 07 Flag 19a: research-question.md:57, "EMA rate, mask ratio, and predictor scale are
+  equivalent knobs on μ", against D12.
+- 07 Flag 19b: research-question.md:62, the boundary "confirmed … plus CIFAR/STL/ImageNet
+  I-JEPA", against K.2.
+
+Both still need a user ruling or a marked gloss before the paper quotes them.
 
 ---
 

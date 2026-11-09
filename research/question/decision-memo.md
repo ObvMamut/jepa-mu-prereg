@@ -230,6 +230,13 @@ is half-published.
 > and μ's factorized data-side × predictor-side structure tested against a pre-registered
 > variance decomposition of the benefit grid (backbone main + dataset main + interaction)?**
 
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "cheap-end tabular (≤0.5
+> A100-h-class)" is replaced by the pilot-timing rule. T-JEPA's Table 11 (arXiv:2410.05016)
+> gives every candidate classification set more than 0.5 A100-h: Adult 0.84, Helena 1.03,
+> Jannis 1.27. So the three tabular IDs are fixed at gate 3 from measured pilot timing,
+> among rows whose μ prediction was filed at gate 1
+> (`docs/architecture/07-mu-estimator.md` §8 item 10).
+
 Headline framing (change 8): the paper leads as the **first external-validity test of the
 field's only quantitative dynamics theory (2610.02344) outside its home regime, and the
 first candidate mechanism for 2609.31680's backbone-dependence puzzle**. The zero-GPU
@@ -246,6 +253,12 @@ true ρ = 0.8 read as ~0.66–0.72).
    one; fix SpeechCommands tokenization (32×32 spectrograms or subsample) and tabular slot
    selection (≤0.5 A100-h-class datasets only) in writing; re-budget and hold the plan
    **≤ ~180 h** (A100-hour citations are never 3050-hours; honest conversion ~3–8×).
+
+   > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "≤0.5 A100-h-class
+   > datasets only" is replaced by selection from measured pilot timing, because no
+   > candidate meets 0.5 A100-h on T-JEPA's Table 11 (0.84 / 1.03 / 1.27). The ≤ ~180 h
+   > re-budget is unchanged and is now at risk for P5: a linear extrapolation gives
+   > ≈ 224–236 h planned (experiment-design §6 row 10 gloss). The pilot decides.
 2. **Freeze and timestamp the full μ pipeline** (tokenizers, mask distributions,
    aggregation = unstable-mode count primary, listed secondaries) with a code hash before
    any GPU run. This is also the scoop insurance — a hard week-one milestone.
@@ -309,10 +322,32 @@ actually costed; scoop sweep re-run at commit time.
 2. **Pilot-budget trigger:** the week-one pilot cannot bring the grid under ~180 h while
    keeping ≥2 datasets per domain and all of §4.2's power requirements (e.g. no viable
    ≤0.5 A100-h-class tabular slots; SpeechCommands infeasible even at 32×32/subsampled).
+
+   > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "no viable ≤0.5
+   > A100-h-class tabular slots" reads as "no tabular slots viable at the measured pilot
+   > timing", because the A100-h class is replaced by the pilot-timing rule (§4.1 gloss).
 3. **Pipeline trigger:** the μ computation itself fails to produce a stable, pre-specifiable
    statistic on the pilot data (e.g. the unstable-mode count is degenerate — all-zero or
    all-saturated — across the grid under every pre-listed secondary), making the
    pre-registration vacuous before any GPU run.
+
+   > **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "degenerate — all-zero or
+   > all-saturated — across the grid under every pre-listed secondary" is read as follows.
+   > - A primary grid cell is **saturated** iff its `frac_unstable` (the pre-listed
+   >   secondary "fraction μ > 1") is ≥ 0.99. The comparison is `>=` on the mean over the
+   >   64 predictor-init draws.
+   > - A cell is **zero** iff its unstable-mode count is 0.
+   > - The trigger **fires iff all 24 primary cells are saturated, or all 24 are zero.**
+   > - *Why it was loosened.* Under the strict reading (every pair unstable in every draw,
+   >   under every secondary) the trigger was unreachable at our init. Max μ has no
+   >   saturated state. The worst-draw predictor factor t_min is 3.009 / 3.583 / 1.855 for
+   >   the three backbones, all above 1, and the data factor's maximum is ≥ 1, so the count
+   >   can never be 0.
+   > - A report-only readout, μ with each predictor draw rescaled to the paper's
+   >   equilibrium scale (App. I.8, s_max = 1), is filed beside it. It never enters the
+   >   trigger or any hypothesis test.
+   >
+   > Record: `docs/architecture/07-mu-estimator.md` D9, §8 item 2.
 
 The switch costs little if taken at week one: the anchor-cell infrastructure (CIFAR-scale
 ViT-Tiny JEPA training loop, collapse instrumentation via cached-embedding SVDs,

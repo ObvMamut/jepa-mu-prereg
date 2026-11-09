@@ -271,7 +271,7 @@ dataset — ties are handled by average ranks in Spearman):
 | # | Control | Exact definition (frozen) | Level |
 |---|---|---|---|
 | C1 | Dataset size | log₁₀(n_train) (train-split sample count, `03-data.md` §4) | dataset |
-| C2 | Spectral-decay slope | OLS slope of log λ_i vs log i over ranks i = 1…min(64, #nonzero), computed on **the identical data-side token-correlation eigenspectrum the μ pipeline produced** for that cell (`03-data.md` §5.2) — so "it's just the spectrum" is tested against literally the same spectrum | cell (tokenizer-dependent) |
+| C2 | Spectral-decay slope | OLS slope of log λ_i vs log i over ranks i = 1…min(64, #nonzero), computed on **`lam_centred`**: the eigenvalues of the **centred (not standardized) covariance** of the identical flattened raw-token subsample the μ pipeline used for that cell (`07-mu-estimator.md` D2; `03-data.md` §5.2). "It's just the spectrum" is thus tested on literally the same data μ saw. μ's own data side stays uncentred (Eq. 2); C2 is centred so that the mean's rank-one term does not dominate λ₁ (user ruling 2026-11-09, 07 §8 item 9, glossed in experiment-design §5) | cell (tokenizer-dependent) |
 | C3 | Intrinsic dimension | MST-based ID estimator (arXiv:2606.03338 — the most reliable label-free family per arXiv:2608.23182) on the raw tokenized representations of the 2,048-sample medprobe set (pre-encoder, flattened per sample), CPU | dataset×tokenizer |
 | C4 | Data-side-only μ | unstable-mode count with the predictor-side factor replaced by its grid-wide geometric mean (exact construction in `01-model.md`; which side does the work?) | cell |
 | C5 | Predictor-side-only μ | the mirror ablation: data-side factor replaced by its grid-wide geometric mean | cell |
@@ -355,7 +355,13 @@ flowchart TD
 
 ### 7.3 H2 — balanced sign prediction (confirmatory)
 
-- **Predictor:** sign(benefit) = positive iff unstable-mode count > θ\*.
+- **Predictor:** sign(benefit) = positive iff the cell's unstable-mode **fraction**
+  `frac_unstable` > θ\*. θ\* is expressed in `frac_unstable` units, the fraction of
+  non-excluded pairs with μ > 1 (user ruling 2026-11-09, 07 §8 item 5; glossed on
+  research-question H2). *Why a fraction:* the pair count n_valid_data · L_valid differs
+  across cells by orders of magnitude (N from tens of tabular features to 3,072 CIFAR
+  coordinates; L_valid from 96 to 256), so a raw-count threshold calibrated on CIFAR would
+  decide the small-N domains in advance.
 - **θ\* provenance (two-stage, both stages frozen):** the *calibration rule* is gate-1
   frozen — θ\* is set to classify the theory's published home-regime phase boundary
   (arXiv:2610.02344) and the P1 CIFAR smoke-test pair (the two configs pinned to straddle
@@ -363,6 +369,18 @@ flowchart TD
   and recorded at gate 3, **before any grid run**, and never revised. (The
   research-question's "frozen at gate 1" phrasing vs this two-stage instantiation is
   flagged below.)
+  - *As ruled 2026-11-09 (07 §8 items 1, 5, 7).* "The published home-regime boundary" is
+    the paper's **tabular** phase boundary (its Fig. 4, μ = 1). There is no published
+    CIFAR boundary. "The P1 CIFAR smoke-test pair" is 07 D13's `-mulo` / `-muhi`, chosen
+    from the pre-listed predictor init-gain grid: `-mulo` has `frac_unstable` = 0 and
+    `-muhi` has `frac_unstable` > 0. In fraction units both are classified by
+    "any unstable mode", so stage 1 gives **θ\* = 0** (positive iff `frac_unstable` > 0).
+  - *Stage 2.* θ\* = 0 is recorded in the gate-3 amendment only if G2 passes (05 P1). If
+    G2 does not pass, no θ\* is recorded and H2 follows G2's failure path.
+  - *Consequence, noted at write-in and not ruled (Flag 9).* At the D6 init every primary
+    cell has `frac_unstable` > 0 (07 D13 proof), so this classifier predicts "positive"
+    in all 24 cells. Its balanced accuracy is then exactly 0.5 in every domain with both
+    signs. H2 is decided in advance unless it is declared underpowered.
 - **Scoring:** per domain, over **sign-resolvable cells only** (§4), balanced accuracy
   = ½·(TPR + TNR), where the positive class is "benefit > 0." Balanced-within-domain
   scoring is mandatory: tabular is plausibly uniformly negative (arXiv:2609.25541), and a
@@ -506,3 +524,20 @@ report-only leverage diagnostic is added to the prereg (flag 8).**
    leverage on domain ρ possible at n = 6–9; the cluster bootstrap CIs carry this
    uncertainty, and no robust-correlation fallback is pre-registered. Confirm this is
    acceptable or pre-register a leverage diagnostic (report-only) before gate 1.
+
+**Added 2026-11-09 (Phase 1, Task 3b: the gate-1 checkpoint rulings written in;
+adjudication in `99-redteam-report.md` §6.4).**
+
+9. **H2 under the rulings: θ\* = 0 in fraction units, and what that implies.** §7.3 now
+   reads θ\* in `frac_unstable` units, calibrated on the tabular boundary (Fig. 4) plus
+   07 D13's init-gain smoke pair, which gives θ\* = 0. Because the primary grid is
+   computed at the D6 init, where every cell provably has `frac_unstable` > 0, the
+   classifier is constant ("positive" everywhere). A constant classifier scores balanced
+   accuracy 0.5 by construction. H2 therefore cannot reach 0.75, and it meets its own
+   falsification clause in any two domains that have both signs. The same holds for any
+   θ\* below the smallest primary-cell fraction.
+   - This is recorded for the user and not re-decided.
+   - The rulings that combine to produce it are 07 §8 items 1, 5 and 7.
+   - Any remedy, such as a different calibration target or a different H2 statistic,
+     would amend binding text and needs the user before gate 1.
+   - C2 now uses the centred spectrum `lam_centred` (§6, 07 D2).
