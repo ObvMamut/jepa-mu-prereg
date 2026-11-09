@@ -1,0 +1,667 @@
+"""Dataset registry, trust-on-first-use (TOFU) raw integrity, manifests, and the 03 §8.2 checks.
+
+What this module guarantees (03 §0, §7, §8):
+
+* ``raw/`` is written once, hashed into the manifest, and made read-only. Later calls re-hash
+  and raise ``IntegrityError`` on any difference (changed, missing or unexpected file).
+* ``processed/<slug>/<prep_version>/`` is a deterministic function of ``raw/`` plus code.
+  ``prep_version`` is the sha256-12 of the prep function's source and its config, so a
+  preprocessing fix creates a new directory instead of overwriting the old generation.
+* ``manifests/<slug>.json`` (canonical JSON, committed) records every hash; ``verify`` runs
+  checks 1-4 of 03 §8.2; ``rebuild_check`` is check 5 (delete + regenerate + byte-compare).
+
+Contract for a dataset's ``prep(raw_dir, out_dir)`` (``out_dir`` is a fresh, empty directory;
+write files with ``write_npz`` / ``write_index_file`` / ``canonical_json`` so bytes are stable):
+
+    train.npz val.npz test.npz   arrays ``x`` (float16/float32) and ``y`` (int64, dense in [0, C));
+                                 extra arrays are allowed, floats must be finite
+    splits/{train,val,test}.json index files (``write_index_file``): sorted indices into the
+                                 full dataset, which must be pairwise disjoint and cover
+                                 ``range(n_total)``
+    medprobe.json                min(2048, n_train) indices into the *train split* (03 §5.3)
+    mu_subsample.json            min(20000, n_train) indices into the train split (03 §5.1)
+    norm_stats.json              train-split normalisation statistics
+    observed_counts.json         the counts the prep measured in ``raw`` before splitting; must
+                                 equal ``DatasetEntry.published_counts`` (check 2)
+    manifest_extra.json          optional dict merged into the manifest top level (``label_map``,
+                                 tabular level maps, ...); may not override registry-owned keys
+
+Other files are allowed and are hashed into ``processed_sha256``.
+
+``fetch(raw_dir)`` downloads into the directory it is given. The registry hands it a fresh
+partial directory and only moves it to ``raw/<raw_subdir>`` once its hashes are recorded or
+verified, so an interrupted or mismatching download is never installed.
+
+Tasks 7-9 add datasets by calling ``register(DatasetEntry(...))`` at import time of their own
+modules and listing those modules in ``ENTRY_MODULES`` (the CLI imports them). No network or
+torch import happens here.
+"""
+
+import argparse
+import hashlib
+import importlib
+import inspect
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+import numpy as np
+
+from jepa_mu.data.splits import read_index_file
+from jepa_mu.utils.hashing import canonical_json, sha256_file
+
+MEDPROBE_K = 2048
+MU_SUBSAMPLE_K = 20_000
+SPLITS = ("train", "val", "test")
+OBSERVED_COUNTS = "observed_counts.json"
+MANIFEST_EXTRA = "manifest_extra.json"
+DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[3] / "data"
+# Modules whose import registers dataset entries (Tasks 7-9 append here).
+ENTRY_MODULES: tuple[str, ...] = ()
+
+_SLUG_RE = re.compile(r"[a-z0-9]+")
+_SUBSETS = {"medprobe": MEDPROBE_K, "mu_subsample": MU_SUBSAMPLE_K}
+_REQUIRED = (
+    *(f"{s}.npz" for s in SPLITS),
+    *(f"splits/{s}.json" for s in SPLITS),
+    "medprobe.json",
+    "mu_subsample.json",
+    "norm_stats.json",
+    OBSERVED_COUNTS,
+)
+# Manifest keys the registry owns; manifest_extra.json may not override them.
+_OWNED = frozenset(
+    {
+        "name",
+        "slot",
+        "source_url",
+        "loader",
+        "retrieval_date",
+        "license_note",
+        "raw_sha256",
+        "published_counts",
+        "split_counts",
+        "split_sha256",
+        "prep_version",
+        "processed_sha256",
+        "norm_stats_sha256",
+        "class_histogram",
+    }
+)
+_FLOAT_DTYPES = (np.dtype("float16"), np.dtype("float32"))
+
+
+class IntegrityError(Exception):
+    """A hash, count or invariant of 03 §8.2 failed. Always a hard abort, never a re-pin."""
+
+
+@dataclass(frozen=True)
+class DatasetEntry:
+    """One dataset. ``fetch(raw_dir)`` downloads; ``prep(raw_dir, out_dir)`` builds processed/.
+
+    ``published_counts`` is the pre-registered table (03 §1b.3); ``prep_config`` joins the
+    prep source in ``prep_version``; ``meta`` supplies manifest provenance (``name``, ``slot``,
+    ``source_url``, ``loader``, ``license_note``, optionally ``retrieval_date``);
+    ``raw_subdir`` (default: the slug) is the directory under ``data/raw/`` that holds exactly
+    this dataset's raw files, e.g. ``"ucr_uea/forda"``.
+    """
+
+    slug: str
+    domain: str
+    role: str
+    fetch: Callable[[Path], None]
+    prep: Callable[[Path, Path], None]
+    published_counts: dict
+    prep_config: dict = field(default_factory=dict)
+    meta: dict = field(default_factory=dict)
+    raw_subdir: str | None = None
+
+
+REGISTRY: dict[str, DatasetEntry] = {}
+
+
+def register(entry: DatasetEntry) -> DatasetEntry:
+    """Add ``entry`` to ``REGISTRY``; reject duplicate slugs and slugs outside ``[a-z0-9]+``."""
+    if not _SLUG_RE.fullmatch(entry.slug):
+        raise ValueError(f"slug {entry.slug!r} must match [a-z0-9]+ (03 §1b)")
+    if entry.slug in REGISTRY:
+        raise ValueError(f"slug {entry.slug!r} is already registered")
+    sub = entry.raw_subdir
+    if sub is not None and (Path(sub).is_absolute() or ".." in Path(sub).parts or not sub):
+        raise ValueError(f"raw_subdir {sub!r} must be a relative path without '..'")
+    REGISTRY[entry.slug] = entry
+    return entry
+
+
+def get_entry(slug: str) -> DatasetEntry:
+    try:
+        return REGISTRY[slug]
+    except KeyError:
+        raise KeyError(f"unknown dataset {slug!r}; registered: {sorted(REGISTRY)}") from None
+
+
+# ------------------------------------------------------------------ paths and manifest I/O
+
+
+def raw_dir(entry: DatasetEntry, data_root: Path) -> Path:
+    return Path(data_root) / "raw" / (entry.raw_subdir or entry.slug)
+
+
+def manifest_path(slug: str, data_root: Path) -> Path:
+    return Path(data_root) / "manifests" / f"{slug}.json"
+
+
+def processed_dir(slug: str, prep_ver: str, data_root: Path) -> Path:
+    return Path(data_root) / "processed" / slug / prep_ver
+
+
+def read_manifest(slug: str, data_root: Path) -> dict | None:
+    p = manifest_path(slug, data_root)
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def _write_manifest(slug: str, data_root: Path, manifest: dict) -> None:
+    p = manifest_path(slug, data_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(canonical_json(manifest), encoding="utf-8")
+    os.replace(tmp, p)  # atomic: a crash never leaves a half-written manifest
+
+
+def prep_version(entry: DatasetEntry) -> str:
+    """sha256-12 of the prep function's source plus its config (03 §7 rule ii).
+
+    Limit: only the function's own source is hashed, not helpers it calls. Keep prep logic
+    that must be covered inside the function, or put the helper's identity in ``prep_config``.
+    """
+    try:
+        source = inspect.getsource(entry.prep)
+    except (OSError, TypeError) as e:
+        raise ValueError(f"cannot read source of prep for {entry.slug!r}: {e}") from e
+    blob = source + "\n" + canonical_json(entry.prep_config)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
+
+# ------------------------------------------------------------------ file helpers
+
+
+def write_npz(path: Path, **arrays: np.ndarray) -> None:
+    """Byte-deterministic ``.npz`` (``np.savez`` stamps the current time into the zip header,
+    which would break the "delete + regenerate must be byte-identical" rule of 03 §7)."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:
+        for name in sorted(arrays):
+            info = zipfile.ZipInfo(f"{name}.npy", date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.external_attr = 0o644 << 16
+            with zf.open(info, "w", force_zip64=True) as f:
+                np.lib.format.write_array(f, np.asanyarray(arrays[name]), allow_pickle=False)
+
+
+def _hash_tree(root: Path) -> dict[str, str]:
+    """sha256 of every file under ``root``, keyed by sorted relative posix path."""
+    return {
+        p.relative_to(root).as_posix(): sha256_file(p)
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _make_readonly(root: Path) -> None:
+    for p in [*root.rglob("*"), root]:
+        p.chmod(stat.S_IMODE(p.stat().st_mode) & ~0o222)
+
+
+def _rmtree(path: Path) -> None:
+    """``shutil.rmtree`` that also removes read-only trees (a read-only dir blocks unlinking)."""
+    for p in [path, *path.rglob("*")]:
+        if not p.is_symlink():
+            p.chmod(stat.S_IMODE(p.stat().st_mode) | 0o700)
+    shutil.rmtree(path)
+
+
+def _diff(recorded: dict[str, str], actual: dict[str, str]) -> str:
+    changed = sorted(k for k in recorded.keys() & actual.keys() if recorded[k] != actual[k])
+    missing = sorted(recorded.keys() - actual.keys())
+    extra = sorted(actual.keys() - recorded.keys())
+    parts = [f"{label}: {', '.join(names)}" for label, names in
+             (("changed", changed), ("missing", missing), ("unexpected", extra)) if names]  # fmt: skip
+    return "; ".join(parts)
+
+
+def _fail(slug: str, check: str, msg: str) -> IntegrityError:
+    return IntegrityError(f"[{slug}] {check}: {msg}")
+
+
+# ------------------------------------------------------------------ raw: TOFU
+
+
+def ensure_raw(slug: str, data_root: Path) -> Path:
+    """Download once, record sha256 per raw file (TOFU), make it read-only; verify thereafter.
+
+    First call: ``fetch`` into a partial directory, hash it into the manifest, move it to
+    ``raw/``. If the manifest already holds hashes but ``raw/`` is gone (a fresh checkout), the
+    re-download must reproduce them exactly or it is discarded and ``IntegrityError`` raised.
+    """
+    entry = get_entry(slug)
+    raw = raw_dir(entry, data_root)
+    manifest = read_manifest(slug, data_root) or {}
+    recorded = manifest.get("raw_sha256")
+
+    if raw.exists():
+        if recorded is None:
+            raise _fail(slug, "check 1 (raw)", f"{raw} exists but the manifest has no hashes")
+        _check_raw(slug, recorded, _hash_tree(raw))
+        _make_readonly(raw)  # idempotent: repairs a crash between the move and the chmod
+        return raw
+
+    partial = raw.parent / f".{raw.name}.partial"
+    if partial.exists():
+        _rmtree(partial)
+    partial.mkdir(parents=True)
+    try:
+        entry.fetch(partial)
+        actual = _hash_tree(partial)
+        if not actual:
+            raise _fail(slug, "check 1 (raw)", "fetch produced no files")
+        if recorded is not None:
+            _check_raw(slug, recorded, actual)
+        else:
+            manifest.setdefault("name", entry.meta.get("name", slug))
+            for key in ("slot", "source_url", "loader", "license_note"):
+                manifest.setdefault(key, entry.meta.get(key))
+            manifest.setdefault(
+                "retrieval_date",
+                entry.meta.get("retrieval_date", datetime.now(UTC).date().isoformat()),
+            )
+            manifest["raw_sha256"] = actual
+            manifest["published_counts"] = entry.published_counts
+            _write_manifest(slug, data_root, manifest)  # before the move: see module docstring
+        os.replace(partial, raw)
+    except BaseException:
+        if partial.exists():
+            _rmtree(partial)
+        raise
+    _make_readonly(raw)
+    return raw
+
+
+def _check_raw(slug: str, recorded: dict[str, str], actual: dict[str, str]) -> None:
+    if recorded != actual:
+        raise _fail(
+            slug,
+            "check 1 (raw hashes)",
+            f"{_diff(recorded, actual)}. A changed upstream file means the pinned version no "
+            "longer exists: an alternate-slot event, never a silent re-pin.",
+        )
+
+
+# ------------------------------------------------------------------ processed
+
+
+def _run_prep(entry: DatasetEntry, raw: Path, out: Path) -> None:
+    if out.exists():
+        _rmtree(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.mkdir()
+    entry.prep(raw, out)
+
+
+def _load_arrays(out: Path) -> dict[str, dict[str, np.ndarray]]:
+    arrays = {}
+    for s in SPLITS:
+        with np.load(out / f"{s}.npz", allow_pickle=False) as z:
+            arrays[s] = {k: z[k] for k in z.files}
+    return arrays
+
+
+def _class_histogram(arrays: dict[str, dict[str, np.ndarray]]) -> dict[str, dict[str, int]]:
+    hist = {}
+    for s, a in arrays.items():
+        labels, counts = np.unique(a["y"], return_counts=True)
+        hist[s] = {str(int(label)): int(c) for label, c in zip(labels, counts, strict=True)}
+    return hist
+
+
+def _dedicated_keys() -> set[str]:
+    return {f"splits/{s}.json" for s in SPLITS} | {"medprobe.json", "mu_subsample.json",
+                                                    "norm_stats.json"}  # fmt: skip
+
+
+def _processed_fields(slug: str, out: Path) -> dict[str, Any]:
+    """Manifest fields derived from a freshly built processed directory."""
+    files = _hash_tree(out)
+    missing = [r for r in _REQUIRED if r not in files]
+    if missing:
+        raise _fail(slug, "build", f"prep did not produce: {', '.join(missing)}")
+    fields: dict[str, Any] = {
+        "split_sha256": {
+            **{s: files[f"splits/{s}.json"] for s in SPLITS},
+            **{k: files[f"{k}.json"] for k in _SUBSETS},
+        },
+        "norm_stats_sha256": files["norm_stats.json"],
+        "processed_sha256": {k: v for k, v in files.items() if k not in _dedicated_keys()},
+        "split_counts": {
+            s: int(read_index_file(out / "splits" / f"{s}.json").size) for s in SPLITS
+        },
+        "class_histogram": _class_histogram(_load_arrays(out)),
+    }
+    extra_path = out / MANIFEST_EXTRA
+    if extra_path.exists():
+        extra = json.loads(extra_path.read_text(encoding="utf-8"))
+        clash = sorted(set(extra) & _OWNED)
+        if clash:
+            raise _fail(slug, "build", f"{MANIFEST_EXTRA} may not set registry-owned keys {clash}")
+        fields.update(extra)
+    return fields
+
+
+def _recorded_processed_hashes(manifest: dict) -> dict[str, str]:
+    files = dict(manifest["processed_sha256"])
+    for s in SPLITS:
+        files[f"splits/{s}.json"] = manifest["split_sha256"][s]
+    for k in _SUBSETS:
+        files[f"{k}.json"] = manifest["split_sha256"][k]
+    files["norm_stats.json"] = manifest["norm_stats_sha256"]
+    return files
+
+
+def build_processed(slug: str, data_root: Path) -> Path:
+    """Build ``processed/<slug>/<prep_version>/`` from ``raw/`` and record its hashes.
+
+    Idempotent. A different ``prep_version`` yields a different directory; old generations are
+    kept. Builds into a scratch directory and moves it into place, then runs ``verify``'s checks
+    before the manifest is updated.
+    """
+    entry = get_entry(slug)
+    raw = ensure_raw(slug, data_root)
+    pv = prep_version(entry)
+    out = processed_dir(slug, pv, data_root)
+    manifest = read_manifest(slug, data_root) or {}
+
+    if out.exists() and manifest.get("prep_version") == pv and "processed_sha256" in manifest:
+        verify(slug, data_root)
+        return out
+
+    scratch = out.parent / f".build-{pv}"
+    _run_prep(entry, raw, scratch)
+    try:
+        if out.exists():  # same prep_version already on disk (e.g. after switching back)
+            if _hash_tree(scratch) != _hash_tree(out):
+                raise _fail(slug, "build", f"{out} differs from a fresh build: prep is not "
+                            "deterministic for this prep_version")  # fmt: skip
+            _rmtree(scratch)
+        else:
+            os.replace(scratch, out)
+    except BaseException:
+        if scratch.exists():
+            _rmtree(scratch)
+        raise
+
+    candidate = {**manifest, "prep_version": pv, **_processed_fields(slug, out)}
+    _verify_manifest(entry, candidate, data_root)
+    _write_manifest(slug, data_root, candidate)
+    return out
+
+
+def rebuild_check(slug: str, data_root: Path) -> None:
+    """03 §8.2 check 5: regenerate processed/ from raw/ elsewhere and byte-compare all hashes."""
+    entry = get_entry(slug)
+    manifest = read_manifest(slug, data_root)
+    if not manifest or "processed_sha256" not in manifest:
+        raise _fail(slug, "check 5 (determinism)", "not built; run fetch first")
+    _check_prep_version(entry, manifest)
+    raw = ensure_raw(slug, data_root)
+    scratch = processed_dir(slug, manifest["prep_version"], data_root).parent / ".rebuild-check"
+    try:
+        _run_prep(entry, raw, scratch)
+        actual = _hash_tree(scratch)
+    finally:
+        if scratch.exists():
+            _rmtree(scratch)
+    recorded = _recorded_processed_hashes(manifest)
+    if actual != recorded:
+        raise _fail(slug, "check 5 (determinism)", f"rebuild differs from the manifest: "
+                    f"{_diff(recorded, actual)}")  # fmt: skip
+
+
+# ------------------------------------------------------------------ verify (03 §8.2, checks 1-4)
+
+
+def _check_prep_version(entry: DatasetEntry, manifest: dict) -> None:
+    pv = prep_version(entry)
+    if manifest.get("prep_version") != pv:
+        raise _fail(
+            entry.slug,
+            "prep_version",
+            f"manifest has {manifest.get('prep_version')!r} but the registered prep hashes to "
+            f"{pv!r}; rebuild (build_processed) or restore the code",
+        )
+
+
+def verify(slug: str, data_root: Path) -> None:
+    """Run 03 §8.2 checks 1-4 against the manifest; raise ``IntegrityError`` on any failure."""
+    entry = get_entry(slug)
+    manifest = read_manifest(slug, data_root)
+    if not manifest or "processed_sha256" not in manifest:
+        raise _fail(slug, "verify", "not built; run fetch first")
+    _verify_manifest(entry, manifest, data_root)
+
+
+def _verify_manifest(entry: DatasetEntry, manifest: dict, data_root: Path) -> None:
+    slug = entry.slug
+    _check_prep_version(entry, manifest)
+
+    # Check 1: raw hashes.
+    raw = raw_dir(entry, data_root)
+    if not raw.is_dir():
+        raise _fail(slug, "check 1 (raw hashes)", f"{raw} is missing")
+    _check_raw(slug, manifest["raw_sha256"], _hash_tree(raw))
+
+    # Check 3a: every processed file (incl. all index files) hash-matches the manifest.
+    out = processed_dir(slug, manifest["prep_version"], data_root)
+    if not out.is_dir():
+        raise _fail(slug, "check 3 (files)", f"{out} is missing")
+    recorded = _recorded_processed_hashes(manifest)
+    actual = _hash_tree(out)
+    if actual != recorded:
+        raise _fail(slug, "check 3 (file hashes)", _diff(recorded, actual))
+    arrays = _load_arrays(out)
+    labels = {s: arrays[s]["y"] for s in SPLITS}
+
+    # Check 2: published counts.
+    _check_published(entry, manifest, out, labels)
+
+    # Check 3b: split sanity.
+    sizes = _check_splits(slug, manifest, out, labels)
+
+    # Check 4: tensor sanity.
+    _check_tensors(slug, arrays, sizes)
+
+    hist = _class_histogram(arrays)
+    if canonical_json(hist) != canonical_json(manifest["class_histogram"]):
+        raise _fail(slug, "check 4 (histogram)", "class_histogram differs from the manifest")
+    extra_path = out / MANIFEST_EXTRA
+    if extra_path.exists():
+        for k, v in json.loads(extra_path.read_text(encoding="utf-8")).items():
+            if canonical_json(manifest.get(k)) != canonical_json(v):
+                raise _fail(
+                    slug, "check 3 (extra)", f"manifest[{k!r}] differs from {MANIFEST_EXTRA}"
+                )
+
+
+def _check_published(entry: DatasetEntry, manifest: dict, out: Path, labels: dict) -> None:
+    slug, want = entry.slug, canonical_json(entry.published_counts)
+    if canonical_json(manifest.get("published_counts")) != want:
+        raise _fail(slug, "check 2 (published counts)", f"manifest has "
+                    f"{manifest.get('published_counts')}, registry pre-registers "
+                    f"{entry.published_counts}")  # fmt: skip
+    observed = json.loads((out / OBSERVED_COUNTS).read_text(encoding="utf-8"))
+    if canonical_json(observed) != want:
+        raise _fail(slug, "check 2 (published counts)", f"prep observed {observed} in raw, "
+                    f"pre-registered {entry.published_counts}")  # fmt: skip
+    if "classes" in entry.published_counts:
+        measured = int(np.unique(np.concatenate(list(labels.values()))).size)
+        if measured != entry.published_counts["classes"]:
+            raise _fail(slug, "check 2 (published counts)", f"classes: labels hold {measured}, "
+                        f"pre-registered {entry.published_counts['classes']}")  # fmt: skip
+
+
+def _check_splits(slug: str, manifest: dict, out: Path, labels: dict) -> dict[str, int]:
+    check = "check 3 (splits)"
+    idx = {s: read_index_file(out / "splits" / f"{s}.json") for s in SPLITS}
+    for s, a in idx.items():
+        if a.size and (a[0] < 0 or (np.diff(a) <= 0).any()):
+            raise _fail(slug, check, f"splits/{s}.json is not sorted, unique and non-negative")
+    for i, a in enumerate(SPLITS):
+        for b in SPLITS[i + 1 :]:
+            shared = np.intersect1d(idx[a], idx[b]).size
+            if shared:
+                raise _fail(slug, check, f"{a} and {b} are not disjoint ({shared} shared indices)")
+    total = sum(a.size for a in idx.values())
+    if not np.array_equal(np.sort(np.concatenate(list(idx.values()))), np.arange(total)):
+        raise _fail(slug, check, f"the union of the splits does not cover range({total})")
+    sizes = {s: int(a.size) for s, a in idx.items()}
+    if sizes != manifest["split_counts"]:
+        raise _fail(slug, check, f"split_counts {manifest['split_counts']} != index files {sizes}")
+    for s in SPLITS:
+        if labels[s].shape[0] != sizes[s]:
+            raise _fail(
+                slug, check, f"{s}.npz has {labels[s].shape[0]} rows, index file {sizes[s]}"
+            )
+    classes = np.unique(np.concatenate(list(labels.values())))
+    for s in SPLITS:
+        absent = np.setdiff1d(classes, labels[s])
+        if absent.size:
+            raise _fail(slug, check, f"class(es) {absent.tolist()} absent from {s}")
+    for name, k in _SUBSETS.items():
+        sub = read_index_file(out / f"{name}.json")
+        n = sizes["train"]
+        ok = sub.size == min(k, n) and (sub.size == 0 or (sub[0] >= 0 and sub[-1] < n))
+        if not ok or (sub.size > 1 and (np.diff(sub) <= 0).any()):
+            raise _fail(slug, check, f"{name}.json must be min({k}, {n}) = {min(k, n)} sorted "
+                        f"unique indices into the train split")  # fmt: skip
+    return sizes
+
+
+def _check_tensors(slug: str, arrays: dict, sizes: dict[str, int]) -> None:
+    check = "check 4 (tensors)"
+    tails = set()
+    for s in SPLITS:
+        a = arrays[s]
+        if "x" not in a or "y" not in a:
+            raise _fail(slug, check, f"{s}.npz needs arrays 'x' and 'y', has {sorted(a)}")
+        for name, arr in a.items():
+            if arr.dtype.kind == "f":
+                if arr.dtype not in _FLOAT_DTYPES:
+                    raise _fail(slug, check, f"{s}.npz[{name}] dtype {arr.dtype}, want float16/32")
+                if not np.isfinite(arr).all():
+                    raise _fail(
+                        slug, check, f"{s}.npz[{name}] has non-finite values: all must be finite"
+                    )
+        if a["x"].dtype.kind != "f":
+            raise _fail(slug, check, f"{s}.npz[x] dtype {a['x'].dtype}, want float16/32")
+        if a["y"].dtype != np.int64 or a["y"].ndim != 1:
+            raise _fail(
+                slug, check, f"{s}.npz[y] dtype/shape {a['y'].dtype}{a['y'].shape}, want 1-D int64"
+            )
+        if a["x"].shape[0] != a["y"].shape[0]:
+            raise _fail(slug, check, f"{s}.npz x and y have different lengths")
+        tails.add(a["x"].shape[1:])
+    if len(tails) != 1:
+        raise _fail(slug, check, f"x shapes differ across splits: {sorted(map(str, tails))}")
+    classes = np.unique(np.concatenate([arrays[s]["y"] for s in SPLITS]))
+    if not np.array_equal(classes, np.arange(classes.size)):
+        raise _fail(slug, check, "labels are not dense in [0, C)")
+
+
+def load_split(
+    slug: str, split: Literal["train", "val", "test"], data_root: Path
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(x, y)`` of one split, after re-hashing its file against the manifest."""
+    if split not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+    manifest = read_manifest(slug, data_root)
+    if not manifest or "processed_sha256" not in manifest:
+        raise _fail(slug, "load_split", "not built; run fetch first")
+    path = processed_dir(slug, manifest["prep_version"], data_root) / f"{split}.npz"
+    if not path.is_file() or sha256_file(path) != manifest["processed_sha256"][f"{split}.npz"]:
+        raise _fail(slug, "load_split", f"{split}.npz is missing or does not match the manifest")
+    with np.load(path, allow_pickle=False) as z:
+        x, y = z["x"], z["y"]
+    if x.shape[0] != manifest["split_counts"][split]:
+        raise _fail(slug, "load_split", f"{split}.npz has {x.shape[0]} rows, manifest "
+                    f"{manifest['split_counts'][split]}")  # fmt: skip
+    return x, y
+
+
+# ------------------------------------------------------------------ CLI
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="python -m jepa_mu.data.registry", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    help_ = {
+        "fetch": "download raw once (TOFU), build processed/, run the integrity checks",
+        "verify": "run 03 §8.2 checks 1-4 against the manifest",
+        "rebuild": "regenerate processed/ in scratch space and byte-compare (check 5)",
+    }
+    for name, text in help_.items():
+        p = sub.add_parser(name, help=text)
+        p.add_argument("slug", nargs="?")
+        p.add_argument("--all", action="store_true", help="every registered slug, sorted")
+        p.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
+        if name == "rebuild":
+            p.add_argument("--check", action="store_true", required=True,
+                           help="compare only; never replaces existing artifacts")  # fmt: skip
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = _build_parser()
+    args = ap.parse_args(argv)
+    if bool(args.slug) == bool(args.all):
+        ap.error("give exactly one of SLUG or --all")
+    for module in ENTRY_MODULES:
+        importlib.import_module(module)
+    if args.all:
+        slugs = sorted(REGISTRY)
+        if not slugs:
+            print("no datasets registered")
+    else:
+        if args.slug not in REGISTRY:
+            print(f"unknown dataset {args.slug!r}; registered: {sorted(REGISTRY)}", file=sys.stderr)
+            return 2
+        slugs = [args.slug]
+    status = 0
+    for slug in slugs:
+        print(f"{args.cmd} {slug}")
+        try:
+            if args.cmd == "fetch":
+                build_processed(slug, args.data_root)
+            elif args.cmd == "verify":
+                verify(slug, args.data_root)
+            else:
+                rebuild_check(slug, args.data_root)
+        except IntegrityError as e:
+            print(f"  FAILED {e}", file=sys.stderr)
+            status = 1
+        else:
+            print("  ok")
+    return status
+
+
+if __name__ == "__main__":
+    # Re-enter through the canonical module so entry modules that ``import
+    # jepa_mu.data.registry`` and the CLI share one REGISTRY (``-m`` runs this file as __main__).
+    from jepa_mu.data.registry import main as _main
+
+    raise SystemExit(_main())
