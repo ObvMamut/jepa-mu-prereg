@@ -90,7 +90,9 @@ for batch in (128, 256, 512):
     try:
         ips, peak = bench_vit(batch)
         print(f"batch {batch}: {ips:,.0f} img/s, peak VRAM {peak:.2f} GiB")
-        print(f"  -> CIFAR-sized epoch (50k): {50_000 / ips:.1f}s; 1000 epochs: {50_000 / ips * 1000 / 3600:.1f}h")
+        print(
+            f"  -> CIFAR-sized epoch (50k): {50_000 / ips:.1f}s; 1000 epochs: {50_000 / ips * 1000 / 3600:.1f}h"
+        )
     except torch.cuda.OutOfMemoryError:
         print(f"batch {batch}: OOM")
 

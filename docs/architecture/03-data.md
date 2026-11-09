@@ -139,7 +139,14 @@ hard failure, not a silent refresh).
 
 - **SpeechCommands v2** — loader: `torchaudio.datasets.SPEECHCOMMANDS(root="data/raw/", download=True)`
   (fetches `speech_commands_v0.02.tar.gz`, ~2.4 GB; torchaudio verifies its built-in
-  checksum — we additionally record our own sha256). **License: CC-BY-4.0** (stated in the
+  checksum — we additionally record our own sha256). **`AUDIO_BACKEND = "torchaudio"`
+  (decided 2026-11-09, 06 §1.2): the class is used for the download/extract and for
+  enumerating files, but never for decoding.** Since torchaudio 2.9, `torchaudio.load`
+  (called by `SPEECHCOMMANDS.__getitem__`) requires TorchCodec, which we deliberately do
+  not install; clips are read with `scipy.io.wavfile.read` and scaled by 1/32768, which
+  gives the same float samples as `torchaudio.load(normalize=True)` for int16 PCM. Why
+  not add the dependency: it needs system FFmpeg libraries to do what scipy does in two
+  lines. **License: CC-BY-4.0** (stated in the
   archive's README; re-verified and recorded at download). **The 35-class variant is
   pinned in writing** here, as review 1 required: all 35 keyword folders are classes; the
   official `validation_list.txt` (9,981 clips) and `testing_list.txt` (11,005 clips) inside
@@ -180,7 +187,11 @@ hard failure, not a silent refresh).
 ### 2.4 Anchor — CIFAR-100
 
 - **Loader:** `torchvision.datasets.CIFAR100(root="data/raw/", download=True)` (built-in
-  md5 check; our sha256 recorded on top). Split: published 50k/10k preserved; val = 5,000
+  md5 check; our sha256 recorded on top). **`VISION_BACKEND = "torchvision"`** (decided
+  2026-11-09, 06 §1.2): `torchvision 0.29.2+cu132` installs beside the benchmarked
+  `torch 2.15.0+cu132` without moving it, and `CIFAR100` imports. Had it failed, the
+  fallback was `urllib` + `tarfile` + `pickle` on the official archive with the sha256
+  recorded on first download. Split: published 50k/10k preserved; val = 5,000
   images stratified out of train (`rng(0)`), train = 45,000.
 - **Why it exists:** the anchor ties our μ implementation to the theory's validated home
   regime — Drive-vs-Decay ran ViT-S/4 on CIFAR (arXiv:2610.02344). If mediator link L1
@@ -222,7 +233,7 @@ the plan. The pilot procedure that fixes (and freezes) the final choice is §6; 
 
 | Step | Pinned choice |
 |---|---|
-| Resample | 16 kHz mono (SC is natively 16 kHz; AudioMNIST 48 kHz → `torchaudio.transforms.Resample(48000, 16000)`) |
+| Resample | 16 kHz mono (SC is natively 16 kHz; AudioMNIST 48 kHz → `torchaudio.transforms.Resample(48000, 16000)`; verified to run on the pinned `torchaudio 2.11.1+cu132`, 06 §1.2) |
 | Duration | Exactly 1.0 s = 16,000 samples; shorter clips zero-padded at the right, longer clips center-cropped |
 | Spectrogram | `torchaudio.transforms.MelSpectrogram`: n_fft 1024, win_length 1024 (Hann), hop_length 512, center=True → **32 frames**; n_mels **32**, f_min 0 Hz, f_max 8000 Hz, power 2.0 |
 | Log + normalize | `log(mel + 1e-6)`; then per-mel-bin standardization using train-split mean/std (stored in manifest) |
@@ -231,6 +242,12 @@ the plan. The pilot procedure that fixes (and freezes) the final choice is §6; 
 | Mask distribution | Time×frequency block masking, ratio 0.5, 4×4-token blocks: **two non-overlapping 4×4 blocks** per draw (top-left corners uniform on the 5×5 valid grid, rejection-sampled for overlap) → exactly 2 × 16 = 32 of 64 tokens masked, every draw (`01-model.md` §3.2, canonical — an exact masked count removes per-batch loss variance and makes the μ-side Monte Carlo cheaper to converge; an earlier draft here sampled blocks until ≥ 0.5 coverage, superseded) |
 
 Arithmetic check for the frame count: with center=True, `n_frames = 1 + floor(16000/512) = 32`. ✓
+Empirical check (2026-11-09, pinned torchaudio): the exact `MelSpectrogram` above applied to
+`zeros(16000)` returns shape `(32, 32)`. Why this matters: the spectrogram is the
+tokenizer's input, so its shape and semantics are gate-1 frozen; using torchaudio's own
+transform (rather than a re-implementation) removes a whole class of "our mel differs
+from the reference mel" errors. The WAV decoding that feeds it is the `scipy.io.wavfile`
+path from §2.2.
 
 ### 3.3 Tabular
 
@@ -500,3 +517,10 @@ matches 01-model's exact-two-blocks rule).**
    (TS/anchor) and official/speaker/stratified (audio/tabular) rules in §4 are new pinned
    content; cross-check that `02-training.md`'s plateau rules consume exactly these splits
    and that Arm S's compute cap accounting does not assume the full published train split.
+9. **Audio/vision backend decision (Phase 1 Task 1, 2026-11-09).** `AUDIO_BACKEND =
+   "torchaudio"` and `VISION_BACKEND = "torchvision"` (06 §1.2), edited into §2.2, §2.4
+   and §3.2. The pre-decided rule's pass criteria only checked that
+   `SPEECHCOMMANDS` *exists*; `SPEECHCOMMANDS.__getitem__` actually fails without
+   TorchCodec, so §2.2 now decodes WAVs with `scipy.io.wavfile`. Red team: confirm that
+   this hybrid (torchaudio transforms + download, scipy decode) is acceptable, rather
+   than forcing the all-stdlib `AUDIO_BACKEND="stdlib"` branch.

@@ -1,0 +1,63 @@
+[project]
+name = "jepa-mu"
+version = "0.1.0"
+description = "JEPA mu-pipeline and experiment substrate (pre-registered measurement study)"
+requires-python = "==3.12.*"
+# Exact == pins: the numerical stack is part of the measurement (06-engineering.md 1.2).
+# torch is the GPU-benchmarked build. numpy/scipy/pandas sit BELOW their latest releases
+# (2.5.4 / 1.18.1 / 3.1.1) because aeon 1.6.0 caps them (numpy<2.5 via its numba<0.64
+# dependency, in practice numpy<2.4; scipy<1.18; pandas<3.1). Resolved 2026-11-09.
+dependencies = [
+    "torch==2.15.0",
+    "torchaudio==2.11.1",
+    "torchvision==0.29.2",
+    "numpy==2.3.5",
+    "scipy==1.17.1",
+    "pandas==3.0.6",
+    "scikit-learn==1.9.1",
+    "aeon==1.6.0",
+    "pyyaml==6.0.3",
+    "threadpoolctl==3.8.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jepa_mu"]
+
+# torch/torchaudio/torchvision come from the CUDA 13.2 index, and ONLY these three do:
+# `explicit = true` stops uv from looking at this index for any other package.
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu132" }
+torchaudio = { index = "pytorch-cu132" }
+torchvision = { index = "pytorch-cu132" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not network'"
+markers = [
+    "network: test needs the internet (deselected by default so `make check` stays offline)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["third_party"]
+
+# tools/bench_gpu.py is the user's GPU benchmark, kept verbatim: ignore a style-only rule
+# (PLR0402, `import torch.nn as nn`) there instead of editing benchmark code.
+[tool.ruff.lint.per-file-ignores]
+"tools/bench_gpu.py" = ["PLR0402"]

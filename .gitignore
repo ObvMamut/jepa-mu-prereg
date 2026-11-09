@@ -1,6 +1,10 @@
 .venv/
 runs/
-data/
+data/*
+!data/manifests/
 __pycache__/
 *.pt
 *.ckpt
+third_party/
+.pytest_cache/
+.ruff_cache/

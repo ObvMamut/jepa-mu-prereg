@@ -33,43 +33,103 @@ choice below:
 
 ## 1. Environment: uv, pins, and the fingerprint
 
-### 1.1 Current state (verified 2026-11-09) and first task
+### 1.1 Current state and the materialize-from-venv procedure (executed 2026-11-09, Phase 1 Task 1)
 
-`.venv/` exists with **torch 2.15.0+cu132** on CPython 3.12 (uv-managed), but the project
-root has **no `pyproject.toml` and no `uv.lock`**. That means the environment that
-produced the benchmark numbers in constraints.md is currently *unreproducible by
-construction*. First engineering task, before any other code:
+`.venv/` held **torch 2.15.0+cu132** on CPython 3.12 (uv-managed) before the project had
+a `pyproject.toml` or `uv.lock`. That meant the environment that produced the benchmark
+numbers in constraints.md was *unreproducible by construction*. The fix was done in this
+order, and the order matters:
 
-1. Snapshot the working env as evidence:
-   `.venv/bin/python -m pip freeze > env/freeze-2026-11-09.txt` (committed).
-2. Create `pyproject.toml` + `.python-version` (3.12) and lock with `uv lock`, pinning to
-   **exactly what the venv already has** — the pyproject is written to match the venv, not
-   the other way round, so the benchmarked environment is the canonical one.
-3. From then on, `uv sync --frozen` is the only sanctioned way to materialize the env.
+1. **Snapshot the working env as evidence**: `uv pip freeze --python .venv/bin/python >
+   env/freeze-2026-11-09.txt` (committed). The venv was created by uv and has **no pip**,
+   so the earlier draft's `python -m pip freeze` cannot run; `uv pip freeze` reads the same
+   installed-distribution metadata. This file is the "what did the benchmark actually
+   run on" record, independent of whatever the lock later says.
+2. **Test the optional libraries in a throwaway venv, never in `.venv`** (§1.2 records
+   the outcome). Installing `torchaudio`/`torchvision` can drag `torch` to a different
+   build, and the benchmarked build is the one thing we may not move; an experiment that
+   can break the canonical env must not run inside it.
+3. **Write `pyproject.toml` + `.python-version` (3.12) and lock with `uv lock`**, pinning
+   `torch` to exactly what the venv has. The pyproject is written to match the venv, not
+   the other way round, so the benchmarked environment stays canonical.
+4. From then on, **`uv sync --frozen` is the only sanctioned way to materialize the env**.
+   `--frozen` means "install exactly `uv.lock`, never re-resolve"; plain `uv sync`/`uv run`
+   may silently re-lock. For the same reason the Makefile's `check` target uses
+   `uv run --frozen`.
+
+**What "the same torch" means, verified rather than assumed.** The venv's torch wheel was
+installed from PyPI (its wheel metadata says `2.15.0`; its `torch/version.py` says
+`2.15.0+cu132`), while the lock takes torch from the `cu132` index, where the wheel is
+labelled `2.15.0+cu132`. Those are two *labels*; the question that matters is whether the
+bytes differ. A sha256 over every file under `torch/` (excluding `*.pyc`), computed over
+the old `.venv` and over a fresh install from the cu132 index, was identical, so
+`torch.__version__ == "2.15.0+cu132"` and `torch.version.cuda == "13.2"` hold byte for
+byte after the sync. The sync reinstalls the torch *package* (label change) but not
+different *contents*.
+
+**Dependency solver outcome that the pin list must record.** `aeon 1.6.0` caps
+`numpy<2.5`, `scipy<1.18`, `pandas<3.1` and (through `numba<0.64`) in practice
+`numpy<2.4`. The lock therefore resolves **numpy 2.3.5, scipy 1.17.1, pandas 3.0.6**,
+below the venv's numpy 2.5.4. We accepted this because it happens *before* gate 1, so
+every number the μ pipeline ever commits is produced on the locked stack; the only cost is
+that the freeze file's numpy no longer matches the lock, which is exactly what the freeze
+file is for (see Flags).
 
 ### 1.2 Pin policy
 
 | Layer | Policy | Why |
 |---|---|---|
 | Python | `==3.12.*` via `.python-version` | interpreter drift changes hash seeds, pickle formats, stdlib behavior |
-| torch stack | exact pins: `torch==2.15.0` (+cu132 build), matching-build `torchvision`/`torchaudio` from the same CUDA index, declared via `[tool.uv.sources]`/index config | the numerical stack is part of the measurement; identical configs differ by up to 4 probe points across GPU types (arXiv:2609.32481) — we do not add *software*-version variance on top. **Never upgraded during the study window**, including security releases; the window is ~4 weeks |
+| torch stack | exact pins: `torch==2.15.0` (+cu132 build), `torchaudio==2.11.1`, `torchvision==0.29.2` from the same CUDA index, declared via `[[tool.uv.index]] … explicit = true` + `[tool.uv.sources]` (explicit means only these three packages may be fetched from that index) | the numerical stack is part of the measurement; identical configs differ by up to 4 probe points across GPU types (arXiv:2609.32481) — we do not add *software*-version variance on top. **Never upgraded during the study window**, including security releases; the window is ~4 weeks |
 | NVIDIA driver / CUDA userspace | recorded, not managed: driver version logged in every run's `meta.json`; OS driver upgrades deferred until after the run window (user action) | a driver swap mid-grid would silently fork the env fingerprint |
 | Scientific libs | exact pins in `pyproject.toml`, resolved into `uv.lock` (committed) | lockfile is the reproduction contract |
 | Dev tools (pytest, ruff) | pinned in a `[dependency-groups] dev` group | test behavior should not drift either |
 
-Planned dependency set (each must pass the "would a 100-line stdlib solution do?" test
-before entering `pyproject.toml`): `torch`, `torchvision` (CIFAR-100), `torchaudio`
-(SpeechCommands download/decode), `numpy`, `scipy` (μ pipeline eigensolvers —
-`01-model.md` §6.6 mandates `scipy.linalg.eigh`), `pandas` (results handling),
-`aeon` (UCR/UEA download + published-split loading — `03-data.md` §2.1 pins
-`aeon.datasets.load_classification`; red-team harmonization 2026-11-09: an earlier draft
-here hand-rolled the `.ts` parser and excluded aeon, but 03's pinned loader returns the
-archive's default split exactly as published, which is the fragility channel that
-matters — the dependency is pinned in `uv.lock` like everything else), `scikit-learn`
-(`fetch_openml` by dataset ID + stratified splits, per `03-data.md` §2.3 — replacing the
-earlier `openml`-package plan so the data layer has one source of split logic),
-`pyyaml`, `tensorboard`, `pytest`. Notably absent by design: Hydra/OmegaConf (§3), any
-experiment-tracking service client (constraints.md: local only), `tsai`.
+Dependency set as pinned (each had to pass the "would a 100-line stdlib solution do?"
+test before entering `pyproject.toml`; versions are the 2026-11-09 resolution):
+
+| Package | Pin | Why it is here |
+|---|---|---|
+| `torch` | `2.15.0` (+cu132 from the cu132 index) | models, training |
+| `torchaudio` | `2.11.1` (+cu132) | `MelSpectrogram` and `Resample` for the audio tokenizer (03 §3.2) |
+| `torchvision` | `0.29.2` (+cu132) | `CIFAR100` download/parse (03 §2.4) |
+| `numpy` / `scipy` / `pandas` | `2.3.5` / `1.17.1` / `3.0.6` | μ core is numpy/scipy only (`scipy.linalg.eigh`, 01 §6.6); pandas for results handling. Held below latest by aeon's caps (§1.1) |
+| `scikit-learn` | `1.9.1` | `fetch_openml` by dataset ID + stratified splits (03 §2.3) |
+| `aeon` | `1.6.0` | UCR/UEA download + published-split loading (`aeon.datasets.load_classification`, 03 §2.1); the earlier hand-rolled `.ts` parser was dropped because aeon returns the archive's default split exactly as published |
+| `pyyaml`, `threadpoolctl` | `6.0.3`, `3.8.0` | configs (§3); `threadpoolctl` lets the μ entrypoint read back and assert the BLAS thread count |
+| dev: `pytest`, `ruff` | `9.2.0`, `0.17.4` | `[dependency-groups] dev` |
+
+`tensorboard` from the earlier plan is **not** pinned yet: nothing imports it, and an
+unused dependency is pure liability over a 4-week unattended window; it is added in the
+task that first logs scalars. Notably absent by design: Hydra/OmegaConf (§3), any
+experiment-tracking service client (constraints.md: local only), `tsai`, and `torchcodec`
+(see below).
+
+**Audio/vision backend decision (the "pre-decided rule", applied 2026-11-09).** The data
+layer was specced around `torchaudio` and `torchvision` loaders. Rather than assume they
+work with the benchmarked torch, they were tested in a throwaway venv with the pass
+criteria written down in advance (CPU only, no GPU work). A library that passes is pinned
+and its loader used; a library that fails is replaced by a stdlib/scipy implementation.
+
+| Criterion (throwaway venv, `torch 2.15.0+cu132`) | Result |
+|---|---|
+| `torch.__version__ == "2.15.0+cu132"` after installing both libraries | pass |
+| `MelSpectrogram(16000, n_fft=1024, win_length=1024, hop_length=512, n_mels=32, f_min=0, f_max=8000, power=2.0)(zeros(16000)).shape == (32, 32)` | pass |
+| `Resample(48000, 16000)` runs | pass |
+| `torchaudio.datasets.SPEECHCOMMANDS` exists | pass |
+| `torchvision.datasets.CIFAR100` importable | pass |
+
+**`AUDIO_BACKEND = "torchaudio"`, `VISION_BACKEND = "torchvision"`.** One practical
+finding is carved out of the audio decision, because the written criteria only tested that
+the dataset class *exists*: since torchaudio 2.9, `torchaudio.load` is a thin wrapper over
+**TorchCodec**, which is not installed, and `SPEECHCOMMANDS.__getitem__` calls it (checked:
+it raises `ImportError: TorchCodec is required`). The constructor and its download path
+work; item decoding does not. We do **not** add `torchcodec` (a new dependency that also
+needs system FFmpeg libraries, to read 16 kHz mono PCM WAVs that
+`scipy.io.wavfile.read` already reads in two lines). So the audio rule is: *transforms and
+the SC download come from torchaudio; WAV decoding is `scipy.io.wavfile.read`, scaled by
+1/32768 for int16 (identical to `torchaudio.load(normalize=True)`)*, and the dataset's
+`__getitem__` is never called. The data task (Task 8) implements it that way.
 
 ### 1.3 The environment fingerprint
 
@@ -508,12 +568,20 @@ checkpointing confirmed with a G3 epoch-length check added in 05; `warn_only=Tru
 confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition; `openml` replaced
 by `scikit-learn`'s `fetch_openml` per 03).**
 
-1. **No `pyproject.toml`/`uv.lock` exists today** despite the working `.venv` (torch
-   2.15.0+cu132 verified importable 2026-11-09). §1.1's materialize-from-venv procedure
-   is my design; risk: a lock resolved today may not reproduce the venv bit-for-bit
-   (wheels for +cu132 builds must come from the correct index). The `pip freeze`
-   snapshot is the safety net. Confirm the procedure before gate 1, since the env
-   fingerprint enters the prereg trail.
+**Amended 2026-11-09 (Phase 1 Task 1): flag 1 was rewritten after the procedure was
+executed, and flag 8 is new; both await adjudication.**
+
+1. **Materialize-from-venv executed (2026-11-09) — three deviations from the original
+   §1.1/§1.2 text, all to be adjudicated.** (a) `pip freeze` → `uv pip freeze`: the venv
+   has no pip. (b) The lock moved **numpy 2.5.4 → 2.3.5, scipy → 1.17.1, pandas → 3.0.6**
+   because `aeon 1.6.0` (pinned by 03 §2.1) caps them; the freeze file therefore records
+   a numpy that the lock does not reproduce. Pre-gate-1, so no committed μ output is
+   affected, but 01 §6.6's bitwise-determinism claim now applies to the *locked* numpy
+   (scipy-openblas bundled with numpy 2.3.5), not the benchmarked one. (c) The torch
+   package label changes from `2.15.0` (PyPI wheel in the old venv) to `2.15.0+cu132`
+   (cu132 index) on `uv sync`; the contents were verified byte-identical by a sha256 over
+   `torch/`. Reviewer question: is (c) acceptable under "never upgraded", or should the
+   lock pin torch from PyPI to keep the label too?
 2. **Docs 01–04 were not yet written** when this document was authored; §2.2's
    module-ownership mapping assumes the README's model/training/data/eval split. If the
    sibling docs carve differently (e.g., μ pipeline gets its own doc), update the
@@ -544,3 +612,10 @@ by `scikit-learn`'s `fetch_openml` per 03).**
    for analysis (thermal columns are context, not endpoints), but red-team should confirm
    no analysis leans on per-run thermal stats for short runs; the global log plus long
    runs carry the thermal story.
+
+8. **Audio/vision backends (Phase 1 Task 1).** `AUDIO_BACKEND="torchaudio"`,
+   `VISION_BACKEND="torchvision"`, but `SPEECHCOMMANDS.__getitem__` needs `torchcodec`
+   (absent), so WAV decoding uses `scipy.io.wavfile` (§1.2). The pre-decided rule's pass
+   criteria did not test item decoding; red team should confirm the carve-out is within
+   the rule's spirit (no new dependency, same sample values) rather than requiring the
+   full `stdlib` backend.
