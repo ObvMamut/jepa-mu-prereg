@@ -12,6 +12,7 @@ import pytest
 from fake_dataset import SLUG, fetch, fetch_calls, make_entry, noise, prep
 
 from jepa_mu.data import registry
+from jepa_mu.data.io import write_npz
 from jepa_mu.data.registry import (
     IntegrityError,
     _rmtree,
@@ -26,7 +27,6 @@ from jepa_mu.data.registry import (
     rebuild_check,
     register,
     verify,
-    write_npz,
 )
 from jepa_mu.utils.hashing import canonical_json, sha256_file, write_sha256_manifest
 
@@ -491,3 +491,81 @@ def test_cli_module_entrypoint_empty_registry(tmp_path):
         [*cmd, "--data-root", str(tmp_path / "data")], capture_output=True, text=True, check=False
     )
     assert r.returncode == 0, r.stderr
+
+
+# ---------------------------------------------------------------- fix round 1
+
+
+def test_fresh_checkout_rebuild_must_match_committed_hashes(fake_entry, data_root):
+    """processed/ is gitignored, manifests/ is committed: a rebuild on a fresh checkout is
+    compared with the recorded hashes and never silently re-pins them."""
+    build_processed(SLUG, data_root)
+    before = manifest_path(SLUG, data_root).read_bytes()
+    pv = read_manifest(SLUG, data_root)["prep_version"]
+    shutil.rmtree(data_root / "processed")
+    noise["on"] = True  # byte-different output, identical source and prep_version
+    with pytest.raises(IntegrityError, match="noise.txt"):
+        build_processed(SLUG, data_root)
+    assert manifest_path(SLUG, data_root).read_bytes() == before  # nothing re-pinned
+    assert not processed_dir(SLUG, pv, data_root).exists()  # a failing build is not installed
+    assert not any((data_root / "processed" / SLUG).glob(".build-*"))  # scratch cleaned
+    noise["on"] = False
+    build_processed(SLUG, data_root)  # the honest rebuild still succeeds
+    assert manifest_path(SLUG, data_root).read_bytes() == before
+
+
+def test_repin_is_allowed_for_a_new_prep_version(fake_entry, data_root):
+    old_out = build_processed(SLUG, data_root)
+    old = read_manifest(SLUG, data_root)
+    registry.REGISTRY[SLUG] = dataclasses.replace(fake_entry, prep_config={"gen": 2})
+    new_out = build_processed(SLUG, data_root)
+    assert new_out != old_out and old_out.is_dir()  # old generation kept (03 §7 rule ii)
+    new = read_manifest(SLUG, data_root)
+    assert new["prep_version"] != old["prep_version"]
+    verify(SLUG, data_root)
+
+
+def test_helper_modules_are_fixed_and_sorted():
+    assert registry.HELPER_MODULES == tuple(sorted(registry.HELPER_MODULES))
+    assert {"jepa_mu.data.splits", "jepa_mu.utils.hashing", "jepa_mu.utils.numeric"} <= set(
+        registry.HELPER_MODULES
+    )
+    assert "jepa_mu.data.io" in registry.HELPER_MODULES  # defines write_npz
+
+
+@pytest.mark.parametrize("module", [*registry.HELPER_MODULES, "fake_dataset"])
+def test_prep_version_tracks_helper_and_prep_module_source(fake_entry, monkeypatch, module):
+    """Editing any shared helper (or the module defining prep) must re-version the dataset."""
+    pv = prep_version(fake_entry)
+    original = registry._module_source
+    monkeypatch.setattr(
+        registry,
+        "_module_source",
+        lambda name: original(name) + ("\n# edited\n" if name == module else ""),
+    )
+    assert prep_version(fake_entry) != pv
+    monkeypatch.setattr(registry, "_module_source", original)
+    assert prep_version(fake_entry) == pv
+
+
+def test_hand_edited_manifest_raises_integrity_error(fake_entry, data_root):
+    build_processed(SLUG, data_root)
+    p = manifest_path(SLUG, data_root)
+    m = json.loads(p.read_text())
+    del m["split_counts"]
+    m["split_sha256"].pop("medprobe")
+    p.write_text(canonical_json(m))
+    with pytest.raises(IntegrityError, match="missing keys"):
+        verify(SLUG, data_root)
+    with pytest.raises(IntegrityError, match="missing keys"):
+        load_split(SLUG, "train", data_root)
+
+
+def test_readonly_skips_symlinks(tmp_path):
+    target = tmp_path / "target.txt"
+    target.write_text("x")
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / "link").symlink_to(target)
+    registry._make_readonly(d)
+    assert os.access(target, os.W_OK)  # the link target was not touched

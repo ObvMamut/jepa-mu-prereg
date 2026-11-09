@@ -203,6 +203,14 @@ src/jepa_mu/
 `bench_gpu.py`) that parse argv and call into the package — logic lives in `src/`, where
 it is importable and testable.
 
+**Adding a dataset (Phase 1 Task 6).** A dataset is one `register(DatasetEntry(...))` call
+in its own module, listed in `ENTRY_MODULES` in `data/registry.py`. Its `prep` writes the
+03 §7 files with `data/io.write_npz` (never `np.savez`, whose zip header carries a
+timestamp) and `splits.write_index_file`, plus `observed_counts.json` and, optionally,
+`manifest_extra.json` (`label_map`, level maps). `prep_version` hashes the prep, its module
+and the shared helper modules; a rebuild under an unchanged `prep_version` must reproduce the
+committed manifest's hashes. The full contract is the `registry.py` module docstring.
+
 ### 2.2 Mapping to the other architecture docs
 
 Reconciled against the final sibling docs (red-team pass 2026-11-09): the set is
@@ -619,3 +627,8 @@ executed, and flag 8 is new; both await adjudication.**
    criteria did not test item decoding; red team should confirm the carve-out is within
    the rule's spirit (no new dependency, same sample values) rather than requiring the
    full `stdlib` backend.
+
+9. **Data-layer contract note (Phase 1 Task 6 fix round).** §2.1 gained an "Adding a
+   dataset" paragraph pointing at the `registry.py` docstring. It documents behaviour, not
+   a new rule. Awaits adjudication; no `99-redteam-report.md` line was added because that
+   file is being edited in a parallel worktree.

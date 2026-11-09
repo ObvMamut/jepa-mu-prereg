@@ -13,12 +13,12 @@ from pathlib import Path
 
 import numpy as np
 
+from jepa_mu.data.io import write_npz
 from jepa_mu.data.registry import (
     MEDPROBE_K,
     MU_SUBSAMPLE_K,
     OBSERVED_COUNTS,
     DatasetEntry,
-    write_npz,
 )
 from jepa_mu.data.splits import holdout, subset, write_index_file
 from jepa_mu.utils.hashing import canonical_json

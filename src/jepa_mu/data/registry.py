@@ -5,13 +5,18 @@ What this module guarantees (03 §0, §7, §8):
 * ``raw/`` is written once, hashed into the manifest, and made read-only. Later calls re-hash
   and raise ``IntegrityError`` on any difference (changed, missing or unexpected file).
 * ``processed/<slug>/<prep_version>/`` is a deterministic function of ``raw/`` plus code.
-  ``prep_version`` is the sha256-12 of the prep function's source and its config, so a
-  preprocessing fix creates a new directory instead of overwriting the old generation.
+  ``prep_version`` is the sha256-12 of the prep function, its module, the shared data-layer
+  helper modules and its config, so a preprocessing fix creates a new directory instead of
+  overwriting the old generation. Within one ``prep_version`` a rebuild must reproduce the
+  hashes already recorded in the manifest (a fresh checkout has the committed manifest but no
+  ``processed/``); a difference is an ``IntegrityError``, never a re-pin. That also catches
+  third-party library changes, which ``prep_version`` cannot see.
 * ``manifests/<slug>.json`` (canonical JSON, committed) records every hash; ``verify`` runs
   checks 1-4 of 03 §8.2; ``rebuild_check`` is check 5 (delete + regenerate + byte-compare).
 
 Contract for a dataset's ``prep(raw_dir, out_dir)`` (``out_dir`` is a fresh, empty directory;
-write files with ``write_npz`` / ``write_index_file`` / ``canonical_json`` so bytes are stable):
+write files with ``jepa_mu.data.io.write_npz``, ``jepa_mu.data.splits.write_index_file`` and
+``canonical_json`` so bytes are stable; never ``np.savez``):
 
     train.npz val.npz test.npz   arrays ``x`` (float16/float32) and ``y`` (int64, dense in [0, C));
                                  extra arrays are allowed, floats must be finite
@@ -47,7 +52,6 @@ import re
 import shutil
 import stat
 import sys
-import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -65,6 +69,13 @@ SPLITS = ("train", "val", "test")
 OBSERVED_COUNTS = "observed_counts.json"
 MANIFEST_EXTRA = "manifest_extra.json"
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[3] / "data"
+# Shared data-layer code whose source is part of every prep_version (sorted, defined once).
+HELPER_MODULES = (
+    "jepa_mu.data.io",
+    "jepa_mu.data.splits",
+    "jepa_mu.utils.hashing",
+    "jepa_mu.utils.numeric",
+)
 # Modules whose import registers dataset entries (Tasks 7-9 append here).
 ENTRY_MODULES: tuple[str, ...] = ()
 
@@ -177,33 +188,45 @@ def _write_manifest(slug: str, data_root: Path, manifest: dict) -> None:
     os.replace(tmp, p)  # atomic: a crash never leaves a half-written manifest
 
 
-def prep_version(entry: DatasetEntry) -> str:
-    """sha256-12 of the prep function's source plus its config (03 §7 rule ii).
+def _module_source(name: str) -> str:
+    """Full source text of an importable module (the seam tests patch to simulate an edit)."""
+    return inspect.getsource(importlib.import_module(name))
 
-    Limit: only the function's own source is hashed, not helpers it calls. Keep prep logic
-    that must be covered inside the function, or put the helper's identity in ``prep_config``.
+
+def prep_version(entry: DatasetEntry) -> str:
+    """sha256-12 of everything that decides the processed bytes (03 §7 rule ii).
+
+    Hashed: the prep function's source, the full source of the module that defines it, the
+    full source of every module in ``HELPER_MODULES`` (splits, index/npz writers, canonical
+    JSON, rounding), and ``prep_config``. A change to any of them gives a new directory
+    instead of silently re-generating the old one.
+
+    Limit: third-party code (numpy, sklearn, aeon, ...) cannot be hashed this way. That is
+    what ``build_processed`` backstops: with an unchanged ``prep_version``, a rebuild must
+    reproduce the hashes recorded in the committed manifest, so a library change that alters
+    the bytes is an ``IntegrityError``, not a silent re-pin.
     """
+    module = inspect.getmodule(entry.prep)
     try:
-        source = inspect.getsource(entry.prep)
+        fn_source = inspect.getsource(entry.prep)
+        if module is None:
+            raise TypeError("defining module not found")
+        prep_module = _module_source(module.__name__)
+        helpers = {name: _module_source(name) for name in HELPER_MODULES}
     except (OSError, TypeError) as e:
-        raise ValueError(f"cannot read source of prep for {entry.slug!r}: {e}") from e
-    blob = source + "\n" + canonical_json(entry.prep_config)
+        raise ValueError(f"cannot read source for prep of {entry.slug!r}: {e}") from e
+    blob = canonical_json(
+        {
+            "prep": fn_source,
+            "prep_module": prep_module,
+            "helpers": helpers,
+            "config": entry.prep_config,
+        }
+    )
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
 # ------------------------------------------------------------------ file helpers
-
-
-def write_npz(path: Path, **arrays: np.ndarray) -> None:
-    """Byte-deterministic ``.npz`` (``np.savez`` stamps the current time into the zip header,
-    which would break the "delete + regenerate must be byte-identical" rule of 03 §7)."""
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:
-        for name in sorted(arrays):
-            info = zipfile.ZipInfo(f"{name}.npy", date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_STORED
-            info.external_attr = 0o644 << 16
-            with zf.open(info, "w", force_zip64=True) as f:
-                np.lib.format.write_array(f, np.asanyarray(arrays[name]), allow_pickle=False)
 
 
 def _hash_tree(root: Path) -> dict[str, str]:
@@ -217,7 +240,8 @@ def _hash_tree(root: Path) -> dict[str, str]:
 
 def _make_readonly(root: Path) -> None:
     for p in [*root.rglob("*"), root]:
-        p.chmod(stat.S_IMODE(p.stat().st_mode) & ~0o222)
+        if not p.is_symlink():
+            p.chmod(stat.S_IMODE(p.stat().st_mode) & ~0o222)
 
 
 def _rmtree(path: Path) -> None:
@@ -364,7 +388,24 @@ def _processed_fields(slug: str, out: Path) -> dict[str, Any]:
     return fields
 
 
-def _recorded_processed_hashes(manifest: dict) -> dict[str, str]:
+_MANIFEST_KEYS = (
+    "raw_sha256", "published_counts", "split_counts", "split_sha256", "prep_version",
+    "processed_sha256", "norm_stats_sha256", "class_histogram",
+)  # fmt: skip
+
+
+def _require_keys(slug: str, manifest: dict) -> None:
+    """A hand-edited or truncated manifest is an IntegrityError, not a KeyError."""
+    missing = [k for k in _MANIFEST_KEYS if k not in manifest]
+    sha = manifest.get("split_sha256")
+    if isinstance(sha, dict):
+        missing += [f"split_sha256.{k}" for k in (*SPLITS, *_SUBSETS) if k not in sha]
+    if missing:
+        raise _fail(slug, "manifest", f"missing keys {missing}")
+
+
+def _recorded_processed_hashes(slug: str, manifest: dict) -> dict[str, str]:
+    _require_keys(slug, manifest)
     files = dict(manifest["processed_sha256"])
     for s in SPLITS:
         files[f"splits/{s}.json"] = manifest["split_sha256"][s]
@@ -377,27 +418,44 @@ def _recorded_processed_hashes(manifest: dict) -> dict[str, str]:
 def build_processed(slug: str, data_root: Path) -> Path:
     """Build ``processed/<slug>/<prep_version>/`` from ``raw/`` and record its hashes.
 
-    Idempotent. A different ``prep_version`` yields a different directory; old generations are
-    kept. Builds into a scratch directory and moves it into place, then runs ``verify``'s checks
-    before the manifest is updated.
+    Idempotent. A different ``prep_version`` is a new generation: it gets its own directory,
+    old ones are kept, and the manifest is re-pinned to it. With the *same* ``prep_version`` the
+    manifest's recorded hashes are authoritative: a rebuild (fresh checkout, deleted
+    ``processed/``) must reproduce them byte for byte or ``IntegrityError`` is raised and
+    nothing is written. The build happens in a scratch directory and is checked there; only a
+    passing build is moved into place.
     """
     entry = get_entry(slug)
     raw = ensure_raw(slug, data_root)
     pv = prep_version(entry)
     out = processed_dir(slug, pv, data_root)
     manifest = read_manifest(slug, data_root) or {}
+    pinned = manifest.get("prep_version") == pv and "processed_sha256" in manifest
 
-    if out.exists() and manifest.get("prep_version") == pv and "processed_sha256" in manifest:
+    if pinned and out.exists():
         verify(slug, data_root)
         return out
 
     scratch = out.parent / f".build-{pv}"
     _run_prep(entry, raw, scratch)
     try:
-        if out.exists():  # same prep_version already on disk (e.g. after switching back)
-            if _hash_tree(scratch) != _hash_tree(out):
-                raise _fail(slug, "build", f"{out} differs from a fresh build: prep is not "
-                            "deterministic for this prep_version")  # fmt: skip
+        actual = _hash_tree(scratch)
+        if pinned:
+            recorded = _recorded_processed_hashes(slug, manifest)
+            if actual != recorded:
+                raise _fail(
+                    slug,
+                    "build",
+                    f"rebuild under unchanged prep_version {pv} differs from the manifest "
+                    f"({_diff(recorded, actual)}). Library or environment drift? A re-pin "
+                    "needs a new prep_version (03 §7 rule ii).",
+                )
+        if out.exists() and actual != _hash_tree(out):
+            raise _fail(slug, "build", f"{out} differs from a fresh build: prep is not "
+                        "deterministic for this prep_version")  # fmt: skip
+        candidate = {**manifest, "prep_version": pv, **_processed_fields(slug, scratch)}
+        _verify_manifest(entry, candidate, data_root, processed=scratch)
+        if out.exists():
             _rmtree(scratch)
         else:
             os.replace(scratch, out)
@@ -405,9 +463,6 @@ def build_processed(slug: str, data_root: Path) -> Path:
         if scratch.exists():
             _rmtree(scratch)
         raise
-
-    candidate = {**manifest, "prep_version": pv, **_processed_fields(slug, out)}
-    _verify_manifest(entry, candidate, data_root)
     _write_manifest(slug, data_root, candidate)
     return out
 
@@ -427,7 +482,7 @@ def rebuild_check(slug: str, data_root: Path) -> None:
     finally:
         if scratch.exists():
             _rmtree(scratch)
-    recorded = _recorded_processed_hashes(manifest)
+    recorded = _recorded_processed_hashes(slug, manifest)
     if actual != recorded:
         raise _fail(slug, "check 5 (determinism)", f"rebuild differs from the manifest: "
                     f"{_diff(recorded, actual)}")  # fmt: skip
@@ -456,8 +511,12 @@ def verify(slug: str, data_root: Path) -> None:
     _verify_manifest(entry, manifest, data_root)
 
 
-def _verify_manifest(entry: DatasetEntry, manifest: dict, data_root: Path) -> None:
+def _verify_manifest(
+    entry: DatasetEntry, manifest: dict, data_root: Path, processed: Path | None = None
+) -> None:
+    """Checks 1-4. ``processed`` overrides the directory (used to vet a scratch build)."""
     slug = entry.slug
+    _require_keys(slug, manifest)
     _check_prep_version(entry, manifest)
 
     # Check 1: raw hashes.
@@ -467,10 +526,10 @@ def _verify_manifest(entry: DatasetEntry, manifest: dict, data_root: Path) -> No
     _check_raw(slug, manifest["raw_sha256"], _hash_tree(raw))
 
     # Check 3a: every processed file (incl. all index files) hash-matches the manifest.
-    out = processed_dir(slug, manifest["prep_version"], data_root)
+    out = processed or processed_dir(slug, manifest["prep_version"], data_root)
     if not out.is_dir():
         raise _fail(slug, "check 3 (files)", f"{out} is missing")
-    recorded = _recorded_processed_hashes(manifest)
+    recorded = _recorded_processed_hashes(slug, manifest)
     actual = _hash_tree(out)
     if actual != recorded:
         raise _fail(slug, "check 3 (file hashes)", _diff(recorded, actual))
@@ -592,6 +651,7 @@ def load_split(
     manifest = read_manifest(slug, data_root)
     if not manifest or "processed_sha256" not in manifest:
         raise _fail(slug, "load_split", "not built; run fetch first")
+    _require_keys(slug, manifest)
     path = processed_dir(slug, manifest["prep_version"], data_root) / f"{split}.npz"
     if not path.is_file() or sha256_file(path) != manifest["processed_sha256"][f"{split}.npz"]:
         raise _fail(slug, "load_split", f"{split}.npz is missing or does not match the manifest")
