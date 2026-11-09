@@ -677,8 +677,10 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
     not a μ input, and the predictor init distribution joins the frozen set
     (`07-mu-estimator.md` D6, D12). Related open items for the user checkpoint:
     - the smoke-pair rule of 07 D13 (`-mulo`/`-muhi` from a pre-listed 7-setting
-      mask-ratio grid);
-    - its expected ordinal "Case 2", which changes how G2's "collapse-side behavior" is
-      read. That wording is left unchanged here until the user rules.
+      mask-ratio grid, selected on `frac_unstable` with a separation rule, or the
+      predictor-scale alternative of 07 §8 item 1);
+    - its ordinal "Case 2", which 07 D13 now proves is forced on the mask-ratio grid, and
+      which changes how G2's "collapse-side behavior" is read. That wording is left
+      unchanged here until the user rules (07 §8 items 1 and 7).
 
     Proposed adjudication: `99-redteam-report.md` §6.

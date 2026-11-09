@@ -172,13 +172,15 @@ at 8×8 scale.** The mask has these parts:
 
 - 4 target blocks, each a rectangle covering 0.15–0.2 of the grid. Upstream's integer
   sizing makes them 3×3 or 4×3, i.e. 9 or 12 tokens on 64.
-- Aspect ratio in [0.75, 1.5].
-- A context block at scale **0.8–0.9**, minus the union of the targets.
+- Target aspect ratio in [0.75, 1.5].
+- A context block at scale **0.8–0.9**, minus the union of the targets. Its aspect is
+  fixed at 1 by upstream, so at 8×8 it is always 7×7.
 
 The exact algorithm and constants are pinned in `07-mu-estimator.md` D13. They are the
 `MaskCollator` semantics of `jose-melo/drive-vs-decay` @ `3176215b2d16`
 (`image/src/masks/multiblock.py`), the collator the paper's CIFAR runs trained with,
-including its batch-level size draws and its batch-minimum context crop. Task 5
+including its batch-level size draws (two separate draws, target first) and its
+batch-minimum context crop. Task 5
 re-implements them without copying code (07 D14). This replaces the earlier plan to
 transcribe EB-JEPA (2602.03604) constants (Flag 8).
 
@@ -449,13 +451,14 @@ This is a summary only. 07 is canonical, and every symbol below is defined there
 
 | Field | Definition | Role |
 |---|---|---|
-| `r_modes`, `t_modes_per_draw`, `p_tgt` | data factor r_k (non-excluded, desc-a order); 64 × L predictor factors t_ℓ (NaN = excluded) | provenance; μ = r ⊗ t, so every aggregate is recomputable exactly (07 D15 — replaces the earlier `mu_modes`, Flag 11) |
-| `unstable_count` | #{(k, ℓ) : μ_kℓ > 1}, strict inequality, mean over the 64 draws; plus `_sd`, `_min`, `_max`, `counts_per_draw` | **primary statistic** (binding; 07 D1, D8) |
-| `unstable_count_eps` | counts at thresholds 1 ± 1e-6 | numerical-insensitivity audit |
-| `mu_max`, `frac_unstable`, `r_tight_tilde` | max μ_kℓ; fraction of non-excluded pairs with μ > 1; min(\|π_ℓU\|, \|π_kU\|, d, N) (paper Eq. 52) | pre-listed secondaries, reported, never promoted (07 D1) |
+| `r_modes`, `t_modes_per_draw`, `p_tgt` | data factor r_k (non-excluded, desc-a order); 64 × L predictor factors t_ℓ (JSON `null` = excluded) | provenance; μ = r ⊗ t, so every aggregate is recomputable to about 1e-11 (07 D15 — replaces the earlier `mu_modes`, Flag 11) |
+| `unstable_count` | #{(k, ℓ) : fl(r_k·t_ℓ) > 1}, strict, exact float64 product (07 D1, §7), mean over the 64 draws; plus `_sd`, `_min`, `_max`, `counts_per_draw` | **primary statistic** (binding; 07 D1, D8) |
+| `unstable_count_eps_lo`, `unstable_count_eps_hi` | mean counts at thresholds 1 − 1e-6 and 1 + 1e-6 | numerical-insensitivity audit |
+| `mu_max`, `frac_unstable` | max μ_kℓ (mean of per-draw maxima, plus `_min`, `_max`); fraction of non-excluded pairs with μ > 1 (mean, plus `_sd`) | pre-listed secondaries (experiment-design §2), reported, never promoted (07 D1, D8) |
+| `r_tight_tilde`, `frac_unstable_rayleigh` | min(\|π_ℓU\|, \|π_kU\|, d, N) (paper Eq. 52); the fraction under the Rayleigh alternative t^R | report-only, not pre-listed secondaries (07 D1, D5, D15) |
 | `n_excluded_data`, `n_excluded_pred`, `n_negative_c`, `decoupling_residual` | 07 D4, D7 diagnostics | report-only |
 | `data_side_only`, `pred_side_only`, `pred_factor_scalar` | C4 = #{k : r_k·t̄ > 1}; C5 = #{ℓ : r̄·t_ℓ > 1}; H3b scalar = geometric mean of t_ℓ per backbone | H5 controls (experiment-design §5) and H3b (07 D10, D11) |
-| `degeneracy_report` | distribution of `unstable_count` across all 24 cells, flags all-zero / all-saturated under every pre-listed aggregation | feeds the decision-memo §5 **pipeline trigger** at gate 1 |
+| `degeneracy_report` | distribution of `unstable_count` across all 24 cells; per statistic `all_zero`, `all_saturated` (`null` for `mu_max`, which has no saturated state), `n_distinct`; report-only count of cells with `frac_unstable` ≥ 0.99 | feeds the decision-memo §5 **pipeline trigger** at gate 1, read strictly until the user rules (07 D9, §8 item 2) |
 
 ### 6.5 Side ablations and trivial baselines
 
@@ -658,11 +661,13 @@ reflects the rulings.**
     recipe pin. Upstream's `ema: [0.996, 1.0]`, linear, matches ours (07 D12).
 11. **`mu_modes` → `r_modes` + `t_modes_per_draw` (§6.4).** This avoids up to about 50 M
     floats per cell and keeps the factor structure H3 tests. `r_tight_tilde` (Eq. 52) is
-    added as a pre-listed secondary (07 D1, D15).
+    filed report-only: experiment-design §2 pre-lists only max μ and fraction μ > 1
+    (07 D1, D15; revised in 07 fix round 1).
 12. **"Published CIFAR phase boundary" (§6.1).** 2610.02344 confirms its phase boundary on
     Tabular-JEPA (abstract: "across more than 800 Tabular-JEPA configurations"). For
     images it states that the initialisation-time quantity "is null" (App. K).
     - The smoke test is re-anchored to 07 D13's pre-listed mask-ratio grid and
       selection rule.
-    - 07 Appendix A shows that |U| = 0 is unreachable via mask ratio at our init. The
-      smoke pair is therefore expected to be ordinal (07 D13, Case 2).
+    - 07 D13 proves that |U| = 0 is unreachable via mask ratio at our init, on any data
+      (max_k r_k ≥ 1 by a trace identity, and t_min > 1). The smoke pair is therefore
+      ordinal (Case 2) unless the user chooses the predictor-scale lever (07 §8 item 1).

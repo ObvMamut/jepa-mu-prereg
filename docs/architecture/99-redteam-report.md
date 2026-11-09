@@ -203,8 +203,11 @@ Added 2026-11-09 during Phase 1, following the plan
 `docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`. Each line is a flag raised
 while implementing, followed by its ruling.
 
-- These rulings are the **executor's proposals**. No independent red-team pass ran on
-  Task 2: Step 6 was skipped by the controller's ruling.
+- These rulings are the **executor's proposals**. Plan Step 6 (an in-task red-team
+  subagent) was skipped by the controller's ruling. The controller's own red-team review
+  of Task 2 (round 0) then returned "Needs fixes" with 8 Important findings. Fix round 1
+  addressed them; lines it revised are marked **(r1)**, and lines 19–27 are new in r1.
+  Every user-decision item is collected, undecided, in 07 §8.
 - Lines marked *(user checkpoint)* are walked through with the user at Task 3 Step 6 and
   are not final until then.
 - The binding hierarchy is unchanged: where a ruling departs from a binding research file,
@@ -233,9 +236,12 @@ while implementing, followed by its ruling.
    - Upstream's product-level sort is neither Eq. 31 nor Eq. 51. Its size is measured on
      the oracle: F1 gives 0 (sorted) against 18 (paired).
    - §5's "singular-value form" label loses to C.7's definition.
-3. *07 F2 — `r_tight_tilde` (Eq. 52) added as a pre-listed secondary:* **ACCEPT.** It is
-   the paper's headline statistic. At init it is expected to sit at min(N, L_valid) (07
-   App. A), and it is reported as such, never promoted.
+3. **(r1)** *07 F2 — `r_tight_tilde` (Eq. 52):* **REVISED: report-only, not a pre-listed
+   secondary.** experiment-design §2 (lines 86–87) pre-lists only max μ and fraction
+   μ > 1, and round 0's addition would have silently extended that binding list. It is
+   still filed because it is the paper's headline statistic; at init it sits at
+   min(N, L_valid) in all but 1 of 6,912 synthetic draws (07 App. A). It does not enter
+   the pipeline trigger.
 4. *07 F3 — data side on raw flattened tokens, not upstream's embedded and pooled
    tokens:* **ACCEPT.** This is Eq. 1–2's x ∈ ℝᴺ, and it keeps the data side
    family-independent, which H3 requires (01 flag 5 ruling).
@@ -245,23 +251,29 @@ while implementing, followed by its ruling.
    misstates the anchor's realized context of 0.17.
 6. *07 F5 — Rayleigh-quotient c_k with an absolute value; `n_negative_c` reported:*
    **ACCEPT.** This keeps the pairing (A.4) and follows Eq. 51's |·|.
-7. *07 F6 / R5 — q_ℓ = p_tgt·s_ℓ from singular values:* **ACCEPT.**
+7. **(r1)** *07 F6 / R5 — q_ℓ = p_tgt·s_ℓ from singular values:* **ACCEPT, with round 0's
+   justification corrected and the choice flagged as 07's most load-bearing.**
    - Literal Eq. 7 eigenvalues of W_pᵀM̄₂ are complex for a non-normal W_p (A.4's
      rotation example).
-   - Eq. 31, Eq. 51 and upstream line 192 all give p_tgt·s_ℓ, and on the predictor side
-     pairing and sorting coincide.
-   - Predictor-side Assumption 3.2 fails generically at init; the form chosen does not
-     need it.
+   - Singular values agree with Eq. 31, upstream line 192 and the paper's K.1 probe.
+     Round 0 also claimed Eq. 51; that was wrong, because Eq. 51's |q_ℓ| equals p_tgt·s_ℓ
+     only for a normal W_p, and ours has spectral radius 0.37–0.42 of s_max.
+   - Proposition C.4's upper bound and Lemma 3.4's exact count both need C.6's (A2), so
+     07 no longer claims either. Theorem A.2(v)'s caveat is quoted.
+   - D4's Rayleigh rule applied to the predictor (t^R) is 21–30× smaller and moves the
+     synthetic picture from mostly saturated to 0.002–0.49. It is filed report-only so
+     the sensitivity is visible. D12 depends on R5.
 8. *07 F7 — anchor p_tgt is the realized target-union fraction (≈ 0.43), not upstream's
    1 − 0.85:* **ACCEPT.** This departs from the plan's D5 default. M̄₂ = E[M₂], and under
    multiblock the context and target are not complements. Upstream's own tabular code
    also uses the realized `target_mask.mean()`.
-9. *07 F8 — μ at init only; the image-domain scope risk is recorded:* **ACCEPT** *(user
-   checkpoint, D9).*
+9. **(r1)** *07 F8 — μ at init only; the image-domain scope risk is recorded:* **ACCEPT**
+   *(user checkpoint, D9; 07 §8 item 2).*
    - The paper calls the init-time quantity "null on images" (K.2).
    - Escalating to the equilibrium-scale predictor factor (I.8) is documented, not
-     adopted. Adopting it would be a pre-freeze amendment to D9, and only if gate 1's
-     `degeneracy_report` fires.
+     adopted. Round 0 tied it to gate 1's `degeneracy_report` firing; under the strict
+     trigger reading (line 21) the report cannot fire on saturation, so whether to
+     pre-list the factor as report-only is a user decision.
 10. *07 F9 — C4/C5 count modes, not pairs; pooled geometric means:* **ACCEPT.** A pair
     count would multiply the data-only control by L_valid and make it backbone-dependent.
 11. *07 F10 / 01 flag 10 / 02 flag 9 / 05 flag 10 — EMA is a frozen recipe pin, not a μ
@@ -272,10 +284,15 @@ while implementing, followed by its ruling.
     (0.8, 0.9):* **ACCEPT** *(user checkpoint, D13).* The paper's CIFAR runs passed
     `0.8 0.9` (`run.sh:35`). At 8×8 the shipped (0.85, 1.0) gives an identical
     distribution. The quirks are part of the home-regime distribution.
-13. *07 F12 — smoke-pair rule with pre-registered Case 2 (ordinal):* **ACCEPT AS
-    PRE-REGISTERED FALLBACK** *(user checkpoint, D13).*
-    - |U| = 0 is unreachable via the mask-ratio knob at the D6 init (07 App. A; analytic
-      argument in D13).
+13. **(r1)** *07 F12 — smoke-pair Case 2 (ordinal):* **ACCEPT; Case 2 is forced, not a
+    fallback** *(user checkpoint, D13; 07 §8 items 1, 5, 7).*
+    - Round 0's argument assumed Bernoulli masks with a unit diagonal. It is replaced by a
+      trace identity (P_ii = ρ_i, so tr Σ₁₁ = tr Σ_X1 and max_k r_k ≥ 1) that holds for
+      any mask drawn independently of x. With t_min > 1 at D6, |U| ≥ L_valid on every
+      setting and every dataset.
+    - Selection is on `frac_unstable` with a separation rule and P0 escalation (line 20).
+      Under Case 2 a G2 failure follows 05's debug-and-reserve path, with the D9 scope
+      caveat recorded.
     - 05's G2 wording ("collapse-side") and the cross-domain transfer of θ\* as a raw
       count both need a user ruling. 05 is left unchanged until then.
 14. *07 F13 — a predictor-scale smoke pair (Eq. 9) is the only route to |U| = 0:*
@@ -294,12 +311,80 @@ while implementing, followed by its ruling.
     "null" (App. K). The P1 #2 wording in 01 §6.1 is re-anchored to 07 D13. 04 §7.3 and
     05 P1 still say "published boundary"; they are read through 07 D13 until the user
     checkpoint.
-18. *Pipeline-trigger pre-check (plan Task 2 Step 5):* **PASS WITH CONCERN.**
-    - The unstable count is never 0 in any of 108 synthetic cells.
-    - It is saturated for λᵢ ∝ i^-0.5 and near-saturated (≥ 0.76) for i^-1. It has
-      dynamic range (0.06–0.99) at i^-2.
-    - Real spectra flatter than about i^-1 risk the gate-1 `degeneracy_report` firing
-      (07 App. A.3). No constant was tuned to avoid this.
+18. **(r1)** *Pipeline-trigger pre-check (plan Task 2 Step 5):* **PASS on the Step 5
+    criterion; the saturation concern is a user item, not a trigger.**
+    - The unstable count is never 0 in any of 108 synthetic cells (and cannot be: D13's
+      trace lemma).
+    - It is saturated or within 0.0015 of saturation for λᵢ ∝ i^-0.5, near-saturated
+      (≥ 0.765) for i^-1, and has dynamic range (0.06–0.99) at i^-2. 58 of 108 cells have
+      `frac_unstable` ≥ 0.99, where the count is essentially a dimension count.
+    - Round 0 said real spectra flatter than about i^-1 "risk the gate-1
+      `degeneracy_report` firing". That misread the trigger: it fires only on an
+      all-zero or all-saturated grid under every pre-listed secondary, and `mu_max` has no
+      saturated state, so saturation cannot fire it (line 21). The concern is carried to
+      the user (07 §8 item 2). No constant was tuned to avoid saturation.
+19. *07 F16 — independent-batch anchor masks:* **ACCEPT PROVISIONALLY AS A PRE-FREEZE
+    DEVIATION** *(user checkpoint, 07 §8 item 8).*
+    - Each of the 1,024 μ-mode anchor and smoke draws is the first sample of an
+      independently simulated batch of 256, instead of round 0's 4 consecutive batches.
+      The global "1,024 mask draws" pin is unchanged; the number of simulated batches goes
+      from 4 to 1,024.
+    - Numbers (oracle, batch 256): the Monte-Carlo SD of the anchor's realized context
+      fraction falls from 0.028 (measured; 0.022 predicted) to 0.0014, and of p_tgt from
+      0.019 to 0.0023. Cost: under half an hour of CPU at P0; 0 GPU-h.
+    - Reason: block sizes and the crop are per batch, so 4 batches carry only 4
+      independent size-and-crop draws, enough to reorder the smoke grid.
+20. *07 F17 — the smoke grid is near-degenerate at 8×8; selection rule:* **ACCEPT** *(user
+    checkpoint, 07 §8 item 1).*
+    - Oracle (7 settings, batch 256): 0.2–0.4 crop to exactly 5 context tokens in every
+      batch, 0.5–0.6 to 5–8, and the realized context spans 0.078–0.170 for a nominal
+      0.2–0.85. p_tgt is 0.435–0.437 everywhere.
+    - Selection on `frac_unstable` (the raw count near saturation tracks exclusions);
+      ties by nominal context ratio; separation > 3 pooled SE plus agreement on a
+      replicate stream `rng(12346)` (a new pre-freeze constant); no separation means no
+      pair and an escalation at P0. The grid itself is not edited.
+21. *07 F18 — pipeline trigger read strictly:* **PIN THE STRICT READING; DEFER THE LOOSER
+    ONE TO THE USER** *(07 §8 item 2).* decision-memo §5 (lines 312–315) fires only when
+    the count is all-zero or all-saturated under every pre-listed secondary.
+    "Saturated" is defined as every pair unstable in every draw; `mu_max` has no
+    saturated state, so `degeneracy_report` sets its `all_saturated` to `null`. A looser
+    definition (for example `frac_unstable` ≥ 0.99) would amend the memo, so it is the
+    user's.
+22. *07 F19 — binding-document conflicts:* **NAMED, NOT EDITED** (`research/question/*`
+    unchanged). Each needs a marked gloss or a user ruling:
+    - a. research-question.md:57 ("EMA … equivalent knobs on μ") against 07 D12;
+    - b. research-question.md:62 (boundary confirmed "plus CIFAR/STL/ImageNet I-JEPA")
+      against K.2 and line 17;
+    - c. research-question.md:178 (θ\* calibrated on "the published home-regime boundary
+      plus our CIFAR anchor") against 07 D13 Case 2, which drops the published half;
+    - d. experiment-design.md:204 and :242 ("straddle / reproduce the published
+      boundary on CIFAR") against 07 D13;
+    - e. experiment-design.md:86–87 (pre-listed secondaries) against round 0's
+      `r_tight_tilde`: **resolved** by line 3's demotion;
+    - f. experiment-design.md:179 (C2 on the "token-correlation eigenspectrum") against
+      07 D2's uncentred `lam` (07 §8 item 9).
+23. *07 F20 — Task 5 mask tests:* **ACCEPT.** The fixed ±0.02 tolerance (about 2 SD on
+    the anchor's context fraction, a 1-in-20 false failure made permanent by a fixed
+    seed) becomes 4·√(SE_golden² + SE_ours²). Exact checks are added: the 256-seed size
+    map, strict `> min_keep`, the batch crop, and last-sampled-first relaxation.
+24. *07 F11 (r1 correction) — the anchor sampler description:* **ACCEPT.** Round 0
+    described one shared `_rand` for both block sizes and an unqualified aspect range.
+    Upstream draws the target size first and the context size second, each with its own
+    `_rand`, and fixes the context aspect at 1 (`multiblock.py:117–124`). The `w ≥ W`
+    guard and last-sampled-first relaxation (lines 68–69, 76–79) are added.
+25. *07 §7 — exact count semantics (M7):* **ACCEPT.** `unstable_count` must equal the
+    materialized float64 product comparison exactly; the sort + searchsorted method gets
+    a boundary fix-up. The prototype's self-check finds 32 adversarial rows where testing
+    t > 1/r instead would disagree.
+26. *07 §7 — linear-algebra routines (M6) and `pred_side_from_matrices` (M10):*
+    **ACCEPT.** `scipy.linalg.eigh` on (A + Aᵀ)/2 and `scipy.linalg.svd(…,
+    lapack_driver="gesdd")` are pinned for the frozen core. The oracle test builds its
+    predictor side through the same entry point that `predictor_side` must call.
+27. *07 D8/D15 — aggregation and output fields (Important 8):* **ACCEPT.** Every
+    statistic is computed per draw and then aggregated by a pinned rule; excluded t is
+    JSON `null`; 01 §6.4's `unstable_count_eps` becomes `_eps_lo` / `_eps_hi`; the
+    D10/D11 fields are named (`data_side_only`, `pred_side_only`, `pred_factor_scalar`,
+    `t_bar`, `r_bar`).
 
 ---
 

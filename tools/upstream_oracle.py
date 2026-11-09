@@ -8,6 +8,10 @@ writes the upstream outputs to ``tests/golden/upstream_oracle.json``. Task 11's
 ``test_upstream_oracle`` then checks that our numpy estimator reproduces exactly the upstream
 quantities that 07 section 6 says must coincide on these fixtures, and nothing else.
 
+It also runs upstream's ``MaskCollator`` on the anchor configurations and on the seven 07 D13
+smoke-grid settings at batch 256, recording the realized mask statistics, their Monte-Carlo
+error for a 1,024-draw estimate, and the exact block-size map (07 section 6.3, Appendix B).
+
 Provenance and licensing (07 D14)
 ---------------------------------
 * ``image/src/mu_utils.py::compute_mu_at_init`` and ``image/src/masks/multiblock.py::MaskCollator``
@@ -66,6 +70,20 @@ MASK_CONFIGS = [
     ("paper_runs_b256", (0.8, 0.9), 256),  # our training batch (02 section 1.2)
     ("yaml_b128", (0.85, 1.0), 128),  # cifar100_vits4_ep100.yaml as shipped
 ]
+# The 07 D13 smoke grid at our batch (256): upstream context_ratio c -> enc_mask_scale
+# (c - 0.05, c + 0.05), written as literals so no float subtraction enters; c = 0.85 is
+# the anchor (0.8, 0.9). Same seeds as MASK_CONFIGS, so smoke_c085 must equal paper_runs_b256.
+SMOKE_BATCH = 256
+SMOKE_CONFIGS = [
+    ("smoke_c020", (0.15, 0.25)),
+    ("smoke_c030", (0.25, 0.35)),
+    ("smoke_c040", (0.35, 0.45)),
+    ("smoke_c050", (0.45, 0.55)),
+    ("smoke_c060", (0.55, 0.65)),
+    ("smoke_c070", (0.65, 0.75)),
+    ("smoke_c085", (0.8, 0.9)),
+]
+MU_MASK_DRAWS = 1024  # the global "1,024 mask draws" pin (07 D3, D13)
 
 
 # --------------------------------------------------------------------------- loading
@@ -310,6 +328,41 @@ def _size_histogram(collator, scale, aspect, n: int = 4096) -> dict[str, int]:
     return dict(sorted(hist.items()))
 
 
+def _monte_carlo_error(ctx: np.ndarray, tgt: np.ndarray, batch_size: int) -> dict:
+    """Monte-Carlo error of a MU_MASK_DRAWS-draw mask estimate (07 section 6.3).
+
+    Block sizes and the context crop are drawn once per batch (multiblock.py:114-124, 156),
+    so per-sample masks inside one batch are not independent. For the mean context fraction
+    and the mean target coverage of MU_MASK_DRAWS draws this reports:
+
+    * ``sd_mean_1024_consecutive``: draws = MU_MASK_DRAWS // batch_size whole consecutive
+      batches (the round-0 rule), measured as the SD over the disjoint groups in this run;
+    * ``sd_mean_1024_consecutive_from_batch_sd``: the same error predicted from the SD of the
+      per-batch means divided by sqrt(batches per group) (batches are independent);
+    * ``sd_mean_1024_iid``: draws = one sample from each of MU_MASK_DRAWS independently
+      simulated batches, so the draws are i.i.d. and the error is per-sample SD / sqrt(draws).
+    """
+    k = MU_MASK_DRAWS // batch_size
+    out = {}
+    for name, x in (("context_fraction", ctx), ("target_coverage", tgt)):
+        batch_means = x.reshape(-1, batch_size).mean(axis=1)
+        n_groups = batch_means.size // k
+        group_means = batch_means[: n_groups * k].reshape(n_groups, k).mean(axis=1)
+        sd_batch = float(batch_means.std(ddof=1))
+        out[f"mc_{name}"] = {
+            "batch_means": batch_means.tolist(),
+            "min_batch_mean": float(batch_means.min()),
+            "max_batch_mean": float(batch_means.max()),
+            "sd_batch_means": sd_batch,
+            "batches_per_1024_draws": k,
+            "n_groups_of_1024_draws": n_groups,
+            "sd_mean_1024_consecutive": float(group_means.std(ddof=1)),
+            "sd_mean_1024_consecutive_from_batch_sd": sd_batch / math.sqrt(k),
+            "sd_mean_1024_iid": float(x.std(ddof=1)) / math.sqrt(MU_MASK_DRAWS),
+        }
+    return out
+
+
 def run_upstream_masks(mu_utils, multiblock, enc_scale, batch_size: int) -> dict:
     grid = 8
     collator = _collator(multiblock, enc_scale)
@@ -322,9 +375,31 @@ def run_upstream_masks(mu_utils, multiblock, enc_scale, batch_size: int) -> dict
     ctx_keep = np.zeros(grid * grid)
     tgt_frac, ctx_frac, overlap = [], [], 0
     pred_shapes: dict[str, int] = {}
-    for _ in range(n_batches):
+    batch_blocks, batch_ctx_tokens, pre_crop = [], [], []
+    probe = _collator(multiblock, enc_scale)
+    # Record each accepted context block's size before the batch crop. The wrapper only
+    # observes upstream's return value; it draws no randomness and changes nothing.
+    sample_block_mask = collator._sample_block_mask
+
+    def _observed(b_size, acceptable_regions=None):
+        mask, mask_c = sample_block_mask(b_size, acceptable_regions=acceptable_regions)
+        if acceptable_regions is not None:  # the enc call (allow_overlap is false)
+            pre_crop.append(len(mask))
+        return mask, mask_c
+
+    collator._sample_block_mask = _observed
+    for step in range(n_batches):
+        # Re-derive this batch's two block sizes exactly as __call__ does (multiblock.py:114-124):
+        # generator seeded by the step counter, pred size drawn first, then enc size at aspect 1.
+        g = torch.Generator().manual_seed(step)
+        p_hw = probe._sample_block_size(
+            generator=g, scale=(0.15, 0.2), aspect_ratio_scale=(0.75, 1.5)
+        )
+        e_hw = probe._sample_block_size(generator=g, scale=enc_scale, aspect_ratio_scale=(1.0, 1.0))
+        batch_blocks.append(f"pred{p_hw[0]}x{p_hw[1]}_enc{e_hw[0]}x{e_hw[1]}")
         _, masks_enc, masks_pred = collator(dummy)
         enc = masks_enc[0].numpy()
+        batch_ctx_tokens.append(int(enc.shape[1]))  # the batch-minimum crop (multiblock.py:156)
         preds = [m.numpy() for m in masks_pred]
         for b in range(batch_size):
             tgt = np.zeros(grid * grid, dtype=bool)
@@ -348,14 +423,22 @@ def run_upstream_masks(mu_utils, multiblock, enc_scale, batch_size: int) -> dict
     up_cov, _ = mu_utils.estimate_target_mask_coverage(
         _collator(multiblock, enc_scale), grid * grid, num_steps=80, batch_size=batch_size
     )
-    probe = _collator(multiblock, enc_scale)
     enc_shapes = _size_histogram(probe, enc_scale, (1.0, 1.0))
     pred_size_dist = _size_histogram(probe, (0.15, 0.2), (0.75, 1.5))
 
     n = n_batches * batch_size
     tgt_frac_a, ctx_frac_a = np.array(tgt_frac), np.array(ctx_frac)
     never = [int(i) for i in np.flatnonzero((tgt_cov == 0) & (ctx_keep == 0))]
+    pre = np.array(pre_crop)
+    assert pre.size == n
     return {
+        "mean_context_fraction_before_crop": float(pre.mean() / (grid * grid)),
+        "min_context_tokens_before_crop": int(pre.min()),
+        "max_context_tokens_before_crop": int(pre.max()),
+        "tokens_never_context": [int(i) for i in np.flatnonzero(ctx_keep == 0)],
+        **_monte_carlo_error(ctx_frac_a, tgt_frac_a, batch_size),
+        "per_batch_block_sizes": batch_blocks,
+        "per_batch_context_tokens": batch_ctx_tokens,
         "batch_size": batch_size,
         "enc_mask_scale": list(enc_scale),
         "n_samples": n,
@@ -375,6 +458,31 @@ def run_upstream_masks(mu_utils, multiblock, enc_scale, batch_size: int) -> dict
         "relaxation_warnings": handler.count,
         "tokens_never_context_nor_target": never,
     }
+
+
+def block_size_map(multiblock, enc_scale, n_seeds: int = 256) -> list[list[float]]:
+    """[u_pred, h, w, u_enc, h, w] per step seed, as MaskCollator.__call__ draws them.
+
+    u_pred and u_enc are the two consecutive torch.rand(1) values of the step-seeded generator
+    (multiblock.py:55, 114-124); (h, w) are upstream's own _sample_block_size outputs on the same
+    stream. Task 5 feeds the recorded u values to its own size function and must reproduce every
+    (h, w) exactly (07 section 6.3). Values are float32 draws written with 12 significant digits.
+    """
+    probe = _collator(multiblock, enc_scale)
+    rows = []
+    for seed in range(n_seeds):
+        g = torch.Generator().manual_seed(seed)
+        u_p = torch.rand(1, generator=g).item()
+        u_e = torch.rand(1, generator=g).item()
+        g = torch.Generator().manual_seed(seed)
+        hp, wp = probe._sample_block_size(
+            generator=g, scale=(0.15, 0.2), aspect_ratio_scale=(0.75, 1.5)
+        )
+        he, we = probe._sample_block_size(
+            generator=g, scale=enc_scale, aspect_ratio_scale=(1.0, 1.0)
+        )
+        rows.append([u_p, hp, wp, u_e, he, we])
+    return rows
 
 
 # --------------------------------------------------------------------------- output
@@ -461,7 +569,19 @@ def main(argv: list[str] | None = None) -> int:
             name: run_upstream_masks(mu_utils, multiblock, scale, bs)
             for name, scale, bs in MASK_CONFIGS
         },
+        "smoke_grid_upstream": {
+            name: run_upstream_masks(mu_utils, multiblock, scale, SMOKE_BATCH)
+            for name, scale in SMOKE_CONFIGS
+        },
+        "smoke_grid_block_size_map": {
+            name: block_size_map(multiblock, scale) for name, scale in SMOKE_CONFIGS
+        },
     }
+    # Same seeds, same constants: the grid's anchor point must reproduce the anchor record.
+    if out["smoke_grid_upstream"]["smoke_c085"] != out["masks_upstream"]["paper_runs_b256"]:
+        raise AssertionError(
+            "smoke_c085 differs from paper_runs_b256: the mask oracle is not deterministic"
+        )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(_canon(out) + "\n", encoding="utf-8")
     print(f"wrote {args.out}", file=sys.stderr)
