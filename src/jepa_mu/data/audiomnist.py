@@ -7,6 +7,14 @@
                          clips). Label = the digit in the filename.
       -> log-mel         ``spectro`` with the 48 kHz -> 16 kHz ``Resample`` step
 
+Resumability. None exists for this repo: GitHub's archive endpoints (``codeload.github.com``
+tar.gz and zip, via ``/archive/<sha>``) answer a ``Range`` request with a plain ``200`` and no
+``Content-Length`` (measured 2026-11-09), and ``git fetch`` cannot resume a pack. So the git
+fetch stays, is retried up to ``FETCH_ATTEMPTS`` times, and every attempt restarts from zero
+(~970 MB). ``raw.githubusercontent.com`` does honour ``Range`` per file, which would allow a
+file-by-file fetch of the 30,000 clips at the pinned sha; that is the fallback if the git fetch
+proves impractical on the link.
+
 Provenance. 03 §2.2 pins "the commit downloaded at P0, recorded in the manifest". ``fetch`` takes
 the commit from an existing manifest if there is one (a re-download on a fresh checkout must get
 the same bytes), else from the upstream default-branch HEAD, fetches exactly that commit
@@ -22,6 +30,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
@@ -38,7 +47,10 @@ SRC_RATE = 48_000
 PUBLISHED_COUNTS = {
     "clips": 30_000, "speakers": 60, "clips_per_speaker": 500, "sample_rate": SRC_RATE,
     "length": 16_000, "classes": 10,
+    "split_clips": {"train": 20_000, "val": 4_000, "test": 6_000},  # 03 §2.2: 40 / 8 / 12 speakers
 }  # fmt: skip
+FETCH_ATTEMPTS = 3
+FETCH_BACKOFF = 5.0  # seconds, times the attempt number
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
 _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": os.devnull}
 
@@ -73,7 +85,14 @@ def fetch_audiomnist(raw_dir: Path, repo_url: str = REPO_URL, commit: str | None
         raise IntegrityError(f"{commit!r} is not a full 40-hex commit sha")
     _git("init", "-q", cwd=raw_dir)
     _git("remote", "add", "origin", repo_url, cwd=raw_dir)
-    _git("fetch", "-q", "--depth", "1", "origin", commit, cwd=raw_dir)
+    for attempt in range(1, FETCH_ATTEMPTS + 1):  # git cannot resume: a retry restarts the pack
+        try:
+            _git("fetch", "-q", "--depth", "1", "origin", commit, cwd=raw_dir)
+            break
+        except IntegrityError:
+            if attempt == FETCH_ATTEMPTS:
+                raise
+            time.sleep(FETCH_BACKOFF * attempt)
     _git("checkout", "-q", "--detach", "FETCH_HEAD", cwd=raw_dir)
     head = _git("rev-parse", "HEAD", cwd=raw_dir)
     if head != commit:
@@ -136,6 +155,9 @@ def prepare_audiomnist(
     per_speaker = {n for n in (speakers.count(s) for s in set(speakers))}
     if len(per_speaker) > 1:
         raise IntegrityError(f"clips per speaker are not uniform: {sorted(per_speaker)}")
+    split = speaker_split(speakers)
+    spk_arr = np.array(speakers)
+    indices = {name: np.flatnonzero(np.isin(spk_arr, ids)) for name, ids in split.items()}
     observed = {
         "clips": len(clips),
         "speakers": len(set(speakers)),
@@ -143,6 +165,7 @@ def prepare_audiomnist(
         "sample_rate": SRC_RATE,  # every decoded clip is asserted to be 48 kHz
         "length": spectro.N_SAMPLES,
         "classes": int(np.unique(digits).size),
+        "split_clips": {name: int(idx.size) for name, idx in indices.items()},  # 20k / 4k / 6k
     }
     for key, value in want.items():
         if observed[key] != value:
@@ -155,9 +178,6 @@ def prepare_audiomnist(
         raise IntegrityError(f"{SOURCE_COMMIT_FILE} does not hold a 40-hex commit: {commit!r}")
     licence = _license_file(raw_dir)
 
-    split = speaker_split(speakers)
-    spk_arr = np.array(speakers)
-    indices = {name: np.flatnonzero(np.isin(spk_arr, ids)) for name, ids in split.items()}
     x, lengths = spectro.compute_logmels([raw_dir / c for c in clips], SRC_RATE, workers)
     extra = {
         "label_map": {str(d): d for d in range(10)},

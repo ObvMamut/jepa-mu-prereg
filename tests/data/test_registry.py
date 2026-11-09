@@ -30,6 +30,14 @@ from jepa_mu.data.registry import (
 )
 from jepa_mu.utils.hashing import canonical_json, sha256_file, write_sha256_manifest
 
+
+@pytest.fixture(autouse=True)
+def no_real_entry_modules(monkeypatch):
+    """The CLI imports ``ENTRY_MODULES``; run alone, this file would register (and then
+    ``--all`` would really download) the production datasets into the emptied registry."""
+    monkeypatch.setattr(registry, "ENTRY_MODULES", ())
+
+
 # ---------------------------------------------------------------- hashing
 
 
@@ -183,6 +191,106 @@ def test_refetch_after_raw_loss_checks_against_manifest(fake_entry, data_root):
     with pytest.raises(IntegrityError, match="fake_test.csv"):
         ensure_raw(SLUG, data_root)
     assert not raw.exists()  # a mismatching download is never installed
+
+
+def test_rmtree_does_not_chmod_hard_linked_files(tmp_path):
+    """Cleaning a stale ``.partial`` must not make an installed sibling's files writable."""
+    sibling = tmp_path / "sc35"
+    sibling.mkdir()
+    shared = sibling / "a.wav"
+    shared.write_bytes(b"x")
+    shared.chmod(0o444)
+    sibling.chmod(0o555)
+    partial = tmp_path / ".sc35b.partial"
+    partial.mkdir()
+    os.link(shared, partial / "a.wav")
+    partial.chmod(0o555)  # a read-only directory, as an installed raw dir would be
+    _rmtree(partial)
+    assert not partial.exists()
+    assert shared.read_bytes() == b"x"
+    assert shared.stat().st_mode & 0o777 == 0o444  # unchanged: still read-only
+    sibling.chmod(0o755)  # let pytest clean up
+
+
+# ---------------------------------------------------------------- raw tree digest (> 1,000 files)
+
+
+def _tree_digest(files: dict[str, str]) -> str:
+    import hashlib
+
+    lines = "".join(f"{k}\t{files[k]}\n" for k in sorted(files))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def test_small_raw_tree_keeps_the_per_file_list(fake_entry, data_root):
+    ensure_raw(SLUG, data_root)
+    m = read_manifest(SLUG, data_root)
+    assert registry.RAW_LIST_MAX == 1000
+    assert set(m["raw_sha256"]) == {"fake_test.csv", "fake_train.csv"}
+    assert "raw_tree_sha256" not in m and "raw_file_count" not in m
+
+
+def test_large_raw_tree_stores_a_digest_and_a_count(fake_entry, data_root, monkeypatch):
+    monkeypatch.setattr(registry, "RAW_LIST_MAX", 1)  # two raw files are now "a large tree"
+    raw = ensure_raw(SLUG, data_root)
+    m = read_manifest(SLUG, data_root)
+    files = {n: sha256_file(raw / n) for n in ("fake_test.csv", "fake_train.csv")}
+    assert "raw_sha256" not in m
+    assert m["raw_file_count"] == 2
+    assert m["raw_tree_sha256"] == _tree_digest(files)
+    # the whole pipeline works against the digest
+    build_processed(SLUG, data_root)
+    verify(SLUG, data_root)
+    rebuild_check(SLUG, data_root)
+    ensure_raw(SLUG, data_root)
+    assert len(fetch_calls) == 1
+
+
+def test_large_raw_tree_detects_change_missing_and_extra(fake_entry, data_root, monkeypatch):
+    monkeypatch.setattr(registry, "RAW_LIST_MAX", 1)
+    raw = ensure_raw(SLUG, data_root)
+    raw.chmod(0o755)
+    (raw / "stray.txt").write_text("x")
+    with pytest.raises(IntegrityError, match="check 1.*3 files.*2"):
+        ensure_raw(SLUG, data_root)
+    (raw / "stray.txt").unlink()
+    _flip_first_byte(raw / "fake_train.csv")  # same count, different content
+    with pytest.raises(IntegrityError, match="check 1.*digest"):
+        ensure_raw(SLUG, data_root)
+
+
+def test_large_raw_tree_refetch_must_reproduce_the_digest(fake_entry, data_root, monkeypatch):
+    monkeypatch.setattr(registry, "RAW_LIST_MAX", 1)
+    raw = ensure_raw(SLUG, data_root)
+    _rmtree(raw)
+
+    def changed_upstream(raw_dir: Path) -> None:
+        fetch(raw_dir)
+        _flip_first_byte(raw_dir / "fake_test.csv")
+
+    registry.REGISTRY[SLUG] = dataclasses.replace(fake_entry, fetch=changed_upstream)
+    with pytest.raises(IntegrityError, match="digest"):
+        ensure_raw(SLUG, data_root)
+    assert not raw.exists()
+
+
+def test_verify_detects_raw_tamper_in_digest_mode(fake_entry, data_root, monkeypatch):
+    monkeypatch.setattr(registry, "RAW_LIST_MAX", 1)
+    build_processed(SLUG, data_root)
+    raw = registry.raw_dir(fake_entry, data_root)
+    _flip_first_byte(raw / "fake_train.csv")
+    with pytest.raises(IntegrityError, match="check 1"):
+        verify(SLUG, data_root)
+
+
+def test_manifest_with_neither_raw_record_is_an_integrity_error(fake_entry, data_root):
+    build_processed(SLUG, data_root)
+    p = manifest_path(SLUG, data_root)
+    m = json.loads(p.read_text())
+    del m["raw_sha256"]
+    p.write_text(canonical_json(m))
+    with pytest.raises(IntegrityError, match="raw"):
+        verify(SLUG, data_root)
 
 
 def test_unknown_slug_raises_keyerror(data_root):

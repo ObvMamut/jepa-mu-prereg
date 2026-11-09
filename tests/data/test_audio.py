@@ -118,6 +118,57 @@ def test_logmel_matches_torchaudio():
     assert np.allclose(logmel(wave), expected, rtol=1e-4, atol=1e-4)
 
 
+def _numpy_logmel(w: np.ndarray) -> np.ndarray:
+    """Independent float64 reference: periodic Hann, centre reflect pad, HTK mel, norm=None."""
+    n_fft, hop, n_mels, sr = 1024, 512, 32, 16000
+    x = np.pad(w.astype(np.float64), n_fft // 2, mode="reflect")
+    window = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n_fft) / n_fft)  # periodic (not symmetric)
+    n_frames = 1 + (len(x) - n_fft) // hop
+    frames = np.stack([x[i * hop : i * hop + n_fft] * window for i in range(n_frames)])
+    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2  # (frames, 513)
+    freqs = np.linspace(0.0, sr / 2, n_fft // 2 + 1)
+    mel_pts = np.linspace(_hz_to_mel(0.0), _hz_to_mel(8000.0), n_mels + 2)
+    hz_pts = 700.0 * (10.0 ** (mel_pts / 2595.0) - 1.0)  # inverse of the HTK formula
+    fb = np.zeros((len(freqs), n_mels))
+    for i in range(n_mels):
+        lo, mid, hi = hz_pts[i : i + 3]
+        fb[:, i] = np.clip(
+            np.minimum((freqs - lo) / (mid - lo), (hi - freqs) / (hi - mid)), 0, None
+        )
+    return np.log(power @ fb + 1e-6).T  # (mel, frames)
+
+
+def test_logmel_matches_an_independent_numpy_reference():
+    rng = np.random.default_rng(6)
+    t = np.arange(16000) / 16000.0
+    wave = (0.3 * np.sin(2 * np.pi * 440 * t) + 0.05 * rng.normal(size=16000)).astype(np.float32)
+    got = logmel(wave[None])[0]
+    ref = _numpy_logmel(wave)
+    assert got.shape == ref.shape == (32, 32)
+    assert np.abs(got - ref).max() < 1e-4  # float32 transform vs float64 reference (~3e-6)
+
+
+def test_every_mel_argument_is_explicit_and_config_reports_it():
+    """Frozen inputs must not ride on library defaults (spectro.MEL_KWARGS is the one source)."""
+    import torch
+
+    mel = spectro._mel_transform()
+    kw = spectro.MEL_KWARGS
+    assert set(kw) == {
+        "sample_rate", "n_fft", "win_length", "hop_length", "f_min", "f_max", "pad", "n_mels",
+        "power", "normalized", "wkwargs", "center", "pad_mode", "norm", "mel_scale",
+    }  # fmt: skip
+    spec = mel.spectrogram
+    assert (spec.n_fft, spec.win_length, spec.hop_length) == (1024, 1024, 512)
+    assert (spec.pad, spec.power, spec.normalized, spec.center) == (0, 2.0, False, True)
+    assert spec.pad_mode == "reflect"
+    assert torch.equal(spec.window, torch.hann_window(1024, periodic=True))
+    assert mel.mel_scale.norm is None and mel.mel_scale.n_mels == 32
+    assert (mel.mel_scale.f_min, mel.mel_scale.f_max) == (0.0, 8000.0)
+    cfg = spectro.config()["mel"]
+    assert cfg == {**kw, "window_fn": "torch.hann_window(periodic=True)"}
+
+
 def test_logmel_rejects_wrong_shape():
     with pytest.raises(ValueError, match="16000"):
         logmel(np.zeros((2, 15999), dtype=np.float32))
@@ -278,6 +329,7 @@ CLIPS_PER_WORD = 12
 FAKE_SC_COUNTS = {
     "clips": 156, "train": 104, "val": 26, "test": 26,
     "words": 13, "classes": 13, "sample_rate": 16000, "length": 16000,
+    "split_clips": {"train": 104, "val": 26, "test": 26},
 }  # fmt: skip
 
 
@@ -390,7 +442,7 @@ def test_sc35b_and_sc35c_subsample_only_train(sc_raw, tmp_path):
     for frac, want_train in ((0.5, 52), (0.25, 26)):
         out = tmp_path / f"b{frac}"
         out.mkdir()
-        counts = {**FAKE_SC_COUNTS}
+        counts = {**FAKE_SC_COUNTS, "split_clips": {"train": want_train, "val": 26, "test": 26}}
         prepare_sc(sc_raw, out, spec_for("sc35", frac, counts), workers=1)
         sizes = {s: len(registry.read_index_file(out / "splits" / f"{s}.json")) for s in
                  registry.SPLITS}  # fmt: skip
@@ -408,7 +460,8 @@ def test_sc35b_and_sc35c_subsample_only_train(sc_raw, tmp_path):
 def test_sc35b_index_space_is_its_own_rows(sc_raw, tmp_path):
     out = tmp_path / "b"
     out.mkdir()
-    prepare_sc(sc_raw, out, spec_for("sc35", 0.5), workers=1)
+    counts = {**FAKE_SC_COUNTS, "split_clips": {"train": 52, "val": 26, "test": 26}}
+    prepare_sc(sc_raw, out, spec_for("sc35", 0.5, counts), workers=1)
     idx = {s: registry.read_index_file(out / "splits" / f"{s}.json") for s in registry.SPLITS}
     total = sum(len(v) for v in idx.values())
     assert total == 52 + 26 + 26
@@ -454,6 +507,36 @@ def test_prepare_sc_counts_are_asserted(sc_raw, tmp_path):
         with pytest.raises(IntegrityError, match=key):
             prepare_sc(sc_raw, out, spec, workers=1)
     assert list(out.iterdir()) == []  # nothing written before the assertion
+
+
+def test_post_subsample_counts_are_asserted_before_anything_is_decoded(
+    sc_raw, tmp_path, monkeypatch
+):
+    """03 §1b.3: sc35b train must be exactly rhu(0.5 * n); a different size aborts pre-write."""
+    monkeypatch.setattr(
+        spectro, "compute_logmels", lambda *a, **k: pytest.fail("decoded before the count check")
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    bad = {**FAKE_SC_COUNTS, "split_clips": {"train": 53, "val": 26, "test": 26}}
+    with pytest.raises(IntegrityError, match="split_clips"):
+        prepare_sc(sc_raw, out, spec_for("sc35", 0.5, bad), workers=1)
+    assert list(out.iterdir()) == []
+    # the unsubsampled view must keep every train clip
+    short = {**FAKE_SC_COUNTS, "split_clips": {"train": 52, "val": 26, "test": 26}}
+    with pytest.raises(IntegrityError, match="split_clips"):
+        prepare_sc(sc_raw, out, spec_for("sc35", 1.0, short), workers=1)
+    assert list(out.iterdir()) == []
+
+
+def test_observed_counts_record_the_post_subsample_sizes(sc_raw, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    counts = {**FAKE_SC_COUNTS, "split_clips": {"train": 26, "val": 26, "test": 26}}
+    prepare_sc(sc_raw, out, spec_for("sc35", 0.25, counts), workers=1)
+    obs = json.loads((out / "observed_counts.json").read_text())
+    assert obs["split_clips"] == {"train": 26, "val": 26, "test": 26}
+    assert obs == counts  # what verify compares with published_counts
 
 
 def test_prepare_sc_aborts_when_a_test_word_is_absent_from_train(sc_raw, tmp_path):
@@ -544,7 +627,7 @@ def test_safe_extract_rejects_oversized_archives(tmp_path):
         speech.safe_extract(tar, dest, max_bytes=50)
 
 
-def test_fetch_sc_downloads_verifies_extracts_and_cleans_up(tmp_path):
+def test_fetch_sc_downloads_into_the_cache_verifies_and_extracts(tmp_path):
     tar = tmp_path / "src" / "sc.tar.gz"
     tar.parent.mkdir()
     make_tar(tar, [("./yes/a.wav", b"123"), ("./testing_list.txt", b"")])
@@ -553,7 +636,27 @@ def test_fetch_sc_downloads_verifies_extracts_and_cleans_up(tmp_path):
     partial.mkdir(parents=True)
     speech.fetch_sc(partial, url=tar.as_uri(), sha256=sha(tar))
     assert (partial / "yes" / "a.wav").read_bytes() == b"123"
-    assert [p.name for p in raw_parent.iterdir()] == [".fake.partial"]  # no leftover download
+    # the verified tarball stays in <data_root>/downloads, outside every raw dir
+    cached = tmp_path / "data" / "downloads" / "sc.tar.gz"
+    assert cached.read_bytes() == tar.read_bytes()
+    assert not (tmp_path / "data" / "downloads" / "sc.tar.gz.part").exists()
+    assert [p.name for p in raw_parent.iterdir()] == [".fake.partial"]
+    assert not any(p.name == "sc.tar.gz" for p in partial.rglob("*"))
+
+
+def test_fetch_sc_second_slug_reuses_the_cached_tarball_without_the_network(tmp_path):
+    tar = tmp_path / "src" / "sc.tar.gz"
+    tar.parent.mkdir()
+    make_tar(tar, [("yes/a.wav", b"123"), ("validation_list.txt", b""), ("testing_list.txt", b"")])
+    p1 = tmp_path / "data" / "raw" / "speechcommands" / ".a.partial"
+    p1.mkdir(parents=True)
+    digest = sha(tar)
+    speech.fetch_sc(p1, url=tar.as_uri(), sha256=digest)
+    tar.unlink()  # the source is gone; only the cache remains
+    p2 = tmp_path / "data" / "raw" / "speechcommands" / ".b.partial"
+    p2.mkdir()
+    speech.fetch_sc(p2, url=tar.as_uri(), sha256=digest)
+    assert (p2 / "yes" / "a.wav").read_bytes() == b"123"
 
 
 def test_fetch_sc_rejects_a_tarball_with_the_wrong_sha256(tmp_path):
@@ -566,6 +669,7 @@ def test_fetch_sc_rejects_a_tarball_with_the_wrong_sha256(tmp_path):
         speech.fetch_sc(partial, url=tar.as_uri(), sha256="0" * 64)
     assert list(partial.iterdir()) == []
     assert [p.name for p in partial.parent.iterdir()] == [".fake.partial"]
+    assert list((tmp_path / "data" / "downloads").iterdir()) == []  # no corrupt cache left
 
 
 def test_fetch_sc_reuses_a_sibling_raw_dir_instead_of_downloading(tmp_path):
@@ -587,7 +691,7 @@ def test_fetch_sc_reuses_a_sibling_raw_dir_instead_of_downloading(tmp_path):
 
 AM_COUNTS = {
     "clips": 1200, "speakers": 60, "clips_per_speaker": 20, "sample_rate": 48000,
-    "length": 16000, "classes": 10,
+    "length": 16000, "classes": 10, "split_clips": {"train": 800, "val": 160, "test": 240},
 }  # fmt: skip
 
 
@@ -657,6 +761,18 @@ def test_prepare_audiomnist_asserts_counts_and_speaker_folder_matches_filename(a
     shutil.move(bad / "data" / "01" / "0_01_0.wav", bad / "data" / "02" / "0_01_0.wav")
     with pytest.raises(IntegrityError, match="speaker"):
         audiomnist.prepare_audiomnist(bad, out, AM_COUNTS, workers=1)
+
+
+def test_audiomnist_split_clip_counts_are_asserted_before_decoding(am_raw, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        spectro, "compute_logmels", lambda *a, **k: pytest.fail("decoded before the count check")
+    )
+    out = tmp_path / "o"
+    out.mkdir()
+    bad = {**AM_COUNTS, "split_clips": {"train": 801, "val": 160, "test": 239}}
+    with pytest.raises(IntegrityError, match="split_clips"):
+        audiomnist.prepare_audiomnist(am_raw, out, bad, workers=1)
+    assert list(out.iterdir()) == []
 
 
 def test_prepare_audiomnist_requires_a_license_file(am_raw, tmp_path):
@@ -822,11 +938,14 @@ def test_pool_rows_are_registered_with_the_published_counts():
     entries = {e.slug: e for e in (*speech.ENTRIES, *audiomnist.ENTRIES)}
     assert set(entries) == {*POOL, "audiomnist"}
     for slug, (frac, view, classes) in POOL.items():
+        kept = {"sc35": 84843, "sc35b": 42422, "sc35c": 21211, "sc11": 84843}[slug]
         e = entries[slug]
         assert e.domain == "audio" and e.raw_subdir == f"speechcommands/{slug}"
         assert e.published_counts == {
             "clips": 105829, "train": 84843, "val": 9981, "test": 11005,
             "words": 35, "classes": classes, "sample_rate": 16000, "length": 16000,
+            # 03 §1b.3 "Our train / val / test": sc35b rhu(42,421.5), sc35c rhu(21,210.75)
+            "split_clips": {"train": kept, "val": 9981, "test": 11005},
         }  # fmt: skip
         assert e.role == ("primary" if slug == "sc35" else "alternate")
         spec = speech.POOL[slug]
@@ -836,6 +955,7 @@ def test_pool_rows_are_registered_with_the_published_counts():
     assert am.published_counts == {
         "clips": 30000, "speakers": 60, "clips_per_speaker": 500, "sample_rate": 48000,
         "length": 16000, "classes": 10,
+        "split_clips": {"train": 20000, "val": 4000, "test": 6000},  # 03 §2.2: 40 / 8 / 12 spk
     }  # fmt: skip
 
 

@@ -225,6 +225,17 @@ The price is that an edit to a helper re-versions every dataset, and the same go
 comment edit in a dataset's own module (it re-versions every dataset that module defines). That
 is accepted: a spurious new generation is cheap, a silent one is not.
 
+**Raw-tree record and downloads (Phase 1 Task 8 fix round).** Two registry details matter to
+every fetcher. (1) A raw tree of 1,000 files or fewer is recorded in the manifest as the per-file
+`raw_sha256` map; a larger one (SpeechCommands: ~105,800 clips) is recorded as `raw_tree_sha256`
+(sha256 of the sorted `"<relpath>\t<sha256>\n"` lines) plus `raw_file_count`. Check 1 is the
+same either way (any changed, missing or extra file changes the digest); only the diagnostic is
+coarser, and it keeps the committed manifests small. (2) Big downloads go through
+`data/download.fetch_url`: resumable (HTTP `Range`), retried with backoff, sha256-verified, and
+cached in `<data_root>/downloads/`, which is outside every raw dir and therefore never hashed.
+`download.py` is fetch-only (no `prep` calls it), so it is deliberately not in `HELPER_MODULES`;
+a fetcher's own module is a prep module and re-versions its rows when edited.
+
 ### 2.2 Mapping to the other architecture docs
 
 Reconciled against the final sibling docs (red-team pass 2026-11-09): the set is

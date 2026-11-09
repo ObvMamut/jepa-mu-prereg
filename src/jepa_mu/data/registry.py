@@ -4,6 +4,11 @@ What this module guarantees (03 §0, §7, §8):
 
 * ``raw/`` is written once, hashed into the manifest, and made read-only. Later calls re-hash
   and raise ``IntegrityError`` on any difference (changed, missing or unexpected file).
+  A raw tree of ``RAW_LIST_MAX`` (1,000) files or fewer is recorded as the per-file
+  ``raw_sha256`` map. A larger tree (SpeechCommands has ~105,800 clips) is recorded as
+  ``raw_tree_sha256`` (sha256 of the sorted ``"<relpath>\\t<sha256>\\n"`` lines) plus
+  ``raw_file_count``, which keeps the committed manifest small; the check is the same
+  (a changed, missing or extra file changes the digest), only the diagnosis is coarser.
 * ``processed/<slug>/<prep_version>/`` is a deterministic function of ``raw/`` plus code.
   ``prep_version`` is the sha256-12 of the prep function, its module, the shared data-layer
   helper modules and its config, so a preprocessing fix creates a new directory instead of
@@ -35,7 +40,9 @@ Other files are allowed and are hashed into ``processed_sha256``.
 
 ``fetch(raw_dir)`` downloads into the directory it is given. The registry hands it a fresh
 partial directory and only moves it to ``raw/<raw_subdir>`` once its hashes are recorded or
-verified, so an interrupted or mismatching download is never installed.
+verified, so an interrupted or mismatching download is never installed. Resumable transfers
+(``jepa_mu.data.download.fetch_url``) keep their ``.part`` files in ``<data_root>/downloads/``,
+outside every raw dir, so the cache is never hashed.
 
 Tasks 7-9 add datasets by calling ``register(DatasetEntry(...))`` at import time of their own
 modules and listing those modules in ``ENTRY_MODULES`` (the CLI imports them). No network or
@@ -65,6 +72,7 @@ from jepa_mu.utils.hashing import canonical_json, sha256_file
 
 MEDPROBE_K = 2048
 MU_SUBSAMPLE_K = 20_000
+RAW_LIST_MAX = 1000  # raw trees with more files than this are recorded as a digest + count
 SPLITS = ("train", "val", "test")
 OBSERVED_COUNTS = "observed_counts.json"
 MANIFEST_EXTRA = "manifest_extra.json"
@@ -106,6 +114,8 @@ _OWNED = frozenset(
         "retrieval_date",
         "license_note",
         "raw_sha256",
+        "raw_tree_sha256",
+        "raw_file_count",
         "published_counts",
         "split_counts",
         "split_sha256",
@@ -252,9 +262,14 @@ def _make_readonly(root: Path) -> None:
 
 
 def _rmtree(path: Path) -> None:
-    """``shutil.rmtree`` that also removes read-only trees (a read-only dir blocks unlinking)."""
+    """``shutil.rmtree`` that also removes read-only trees (a read-only dir blocks unlinking).
+
+    Only directories are chmodded; file modes are left alone (see below)."""
     for p in [path, *path.rglob("*")]:
-        if not p.is_symlink():
+        # Directories only: unlinking needs write permission on the directory, not the file.
+        # A file may be hard-linked into an installed sibling raw dir (SC), and chmod acts on
+        # the shared inode.
+        if p.is_dir() and not p.is_symlink():
             p.chmod(stat.S_IMODE(p.stat().st_mode) | 0o700)
     shutil.rmtree(path)
 
@@ -285,7 +300,7 @@ def ensure_raw(slug: str, data_root: Path) -> Path:
     entry = get_entry(slug)
     raw = raw_dir(entry, data_root)
     manifest = read_manifest(slug, data_root) or {}
-    recorded = manifest.get("raw_sha256")
+    recorded = _recorded_raw(manifest)
 
     if raw.exists():
         if recorded is None:
@@ -313,7 +328,9 @@ def ensure_raw(slug: str, data_root: Path) -> Path:
                 "retrieval_date",
                 entry.meta.get("retrieval_date", datetime.now(UTC).date().isoformat()),
             )
-            manifest["raw_sha256"] = actual
+            for key in ("raw_sha256", "raw_tree_sha256", "raw_file_count"):
+                manifest.pop(key, None)
+            manifest.update(_raw_record(actual))
             manifest["published_counts"] = entry.published_counts
             _write_manifest(slug, data_root, manifest)  # before the move: see module docstring
         os.replace(partial, raw)
@@ -325,14 +342,51 @@ def ensure_raw(slug: str, data_root: Path) -> Path:
     return raw
 
 
-def _check_raw(slug: str, recorded: dict[str, str], actual: dict[str, str]) -> None:
-    if recorded != actual:
-        raise _fail(
-            slug,
-            "check 1 (raw hashes)",
-            f"{_diff(recorded, actual)}. A changed upstream file means the pinned version no "
-            "longer exists: an alternate-slot event, never a silent re-pin.",
+def _raw_record(files: dict[str, str]) -> dict[str, Any]:
+    """The manifest fragment for a raw tree: the per-file map, or digest + count if it is large."""
+    if len(files) <= RAW_LIST_MAX:
+        return {"raw_sha256": files}
+    bad = [k for k in files if "\t" in k or "\n" in k]
+    if bad:
+        raise IntegrityError(f"raw file names may not contain tab or newline: {bad[:3]}")
+    lines = "".join(f"{k}\t{files[k]}\n" for k in sorted(files))
+    return {
+        "raw_tree_sha256": hashlib.sha256(lines.encode("utf-8")).hexdigest(),
+        "raw_file_count": len(files),
+    }
+
+
+def _recorded_raw(manifest: dict) -> dict[str, Any] | None:
+    """The raw-tree record of a manifest (either form), or None if it has none."""
+    if "raw_sha256" in manifest:
+        return {"raw_sha256": manifest["raw_sha256"]}
+    if "raw_tree_sha256" in manifest and "raw_file_count" in manifest:
+        return {k: manifest[k] for k in ("raw_tree_sha256", "raw_file_count")}
+    return None
+
+
+def _check_raw(slug: str, recorded: dict[str, Any], actual: dict[str, str]) -> None:
+    """Check 1: the hashed tree ``actual`` must equal the manifest's record, in either form."""
+    now = _raw_record(actual)
+    if recorded == now:
+        return
+    if "raw_sha256" in recorded and "raw_sha256" in now:
+        detail = _diff(recorded["raw_sha256"], actual)
+    elif "raw_tree_sha256" in recorded and "raw_tree_sha256" in now:
+        detail = (
+            f"tree digest {now['raw_tree_sha256'][:12]}... != recorded "
+            f"{recorded['raw_tree_sha256'][:12]}... ({now['raw_file_count']} files now, "
+            f"{recorded['raw_file_count']} recorded)"
         )
+    else:  # the file count crossed RAW_LIST_MAX, so the two forms cannot be compared directly
+        recorded_count = recorded.get("raw_file_count", len(recorded.get("raw_sha256", {})))
+        detail = f"{len(actual)} files now, {recorded_count} recorded"
+    raise _fail(
+        slug,
+        "check 1 (raw hashes)",
+        f"{detail}. A changed upstream file means the pinned version no "
+        "longer exists: an alternate-slot event, never a silent re-pin.",
+    )
 
 
 # ------------------------------------------------------------------ processed
@@ -396,7 +450,7 @@ def _processed_fields(slug: str, out: Path) -> dict[str, Any]:
 
 
 _MANIFEST_KEYS = (
-    "raw_sha256", "published_counts", "split_counts", "split_sha256", "prep_version",
+    "published_counts", "split_counts", "split_sha256", "prep_version",
     "processed_sha256", "norm_stats_sha256", "class_histogram",
 )  # fmt: skip
 
@@ -404,6 +458,8 @@ _MANIFEST_KEYS = (
 def _require_keys(slug: str, manifest: dict) -> None:
     """A hand-edited or truncated manifest is an IntegrityError, not a KeyError."""
     missing = [k for k in _MANIFEST_KEYS if k not in manifest]
+    if _recorded_raw(manifest) is None:
+        missing.append("raw_sha256 (or raw_tree_sha256 + raw_file_count)")
     sha = manifest.get("split_sha256")
     if isinstance(sha, dict):
         missing += [f"split_sha256.{k}" for k in (*SPLITS, *_SUBSETS) if k not in sha]
@@ -530,7 +586,7 @@ def _verify_manifest(
     raw = raw_dir(entry, data_root)
     if not raw.is_dir():
         raise _fail(slug, "check 1 (raw hashes)", f"{raw} is missing")
-    _check_raw(slug, manifest["raw_sha256"], _hash_tree(raw))
+    _check_raw(slug, _recorded_raw(manifest), _hash_tree(raw))
 
     # Check 3a: every processed file (incl. all index files) hash-matches the manifest.
     out = processed or processed_dir(slug, manifest["prep_version"], data_root)

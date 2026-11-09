@@ -23,11 +23,9 @@ the subsample (their train rows plus all val and test rows), because the registr
 three index files to partition ``range(n_total)``.
 """
 
-import hashlib
 import os
-import sys
 import tarfile
-import urllib.request
+import urllib.parse
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
@@ -36,6 +34,7 @@ import numpy as np
 from sklearn.model_selection import train_test_split
 
 from jepa_mu.data import spectro
+from jepa_mu.data.download import downloads_dir, fetch_url
 from jepa_mu.data.registry import DatasetEntry, IntegrityError, register
 from jepa_mu.utils.numeric import round_half_up
 
@@ -106,9 +105,11 @@ def fetch_sc(raw_dir: Path, url: str = SC_URL, sha256: str = SC_SHA256) -> None:
     """Fill ``raw_dir`` with the extracted v0.02 archive.
 
     If another installed SC raw dir sits next to it (``data/raw/speechcommands/<other>/``), mirror
-    that instead of downloading again. Otherwise stream the tarball (urllib, hashing as it goes)
-    to a hidden temp file beside ``raw_dir``, refuse it unless its sha256 is the pinned one, extract
-    it with ``safe_extract`` and delete the temp file.
+    that instead (hard links: no second copy). Otherwise download the tarball with
+    ``download.fetch_url`` into the persistent cache ``<data_root>/downloads/`` (resumable via
+    HTTP Range, retried, sha256 pinned; the cache is outside every raw dir, so it is never
+    hashed) and extract it from there with ``safe_extract``. The completed tarball stays in the
+    cache, so a failed extraction or a later slug does not download again.
     """
     raw_dir = Path(raw_dir)
     for sibling in sorted(raw_dir.parent.iterdir()):
@@ -116,25 +117,9 @@ def fetch_sc(raw_dir: Path, url: str = SC_URL, sha256: str = SC_SHA256) -> None:
         if sibling != raw_dir and not sibling.name.startswith(".") and installed:
             _link_tree(sibling, raw_dir)
             return
-    tmp = raw_dir.parent / f".{raw_dir.name}.download"
-    try:
-        digest = hashlib.sha256()
-        done, next_report = 0, 256 << 20
-        with urllib.request.urlopen(url, timeout=120) as resp, open(tmp, "wb") as f:
-            while chunk := resp.read(1 << 20):
-                f.write(chunk)
-                digest.update(chunk)
-                done += len(chunk)
-                if done >= next_report:
-                    print(f"  downloaded {done >> 20} MiB", file=sys.stderr, flush=True)
-                    next_report += 256 << 20
-        if digest.hexdigest() != sha256:
-            raise IntegrityError(
-                f"download of {url} has sha256 {digest.hexdigest()}, pinned {sha256}"
-            )
-        safe_extract(tmp, raw_dir)
-    finally:
-        tmp.unlink(missing_ok=True)
+    name = PurePosixPath(urllib.parse.urlparse(url).path).name
+    tarball = fetch_url(url, downloads_dir(raw_dir) / name, sha256=sha256)
+    safe_extract(tarball, raw_dir)
 
 
 # ------------------------------------------------------------------ pure split rules
@@ -260,6 +245,10 @@ def prepare_sc(raw_dir: Path, out_dir: Path, spec: SpeechSpec, workers: int | No
     words = np.array([c.split("/")[0] for c in clips])
     lmap35 = sc35_label_map(words[split["train"]], words[split["val"]], words[split["test"]])
     lmap = lmap35 if spec.view == "sc35" else sc11_label_map(words[split["train"]])
+    y_full = np.array([lmap[w] for w in words], dtype=np.int64)
+    train = split["train"]
+    if spec.train_frac < 1:
+        train = train[subsample_train(y_full[train], spec.train_frac, seed=0)]
     observed = {
         "clips": len(clips),
         "train": int(split["train"].size),
@@ -269,13 +258,12 @@ def prepare_sc(raw_dir: Path, out_dir: Path, spec: SpeechSpec, workers: int | No
         "classes": len(set(lmap.values())),
         "sample_rate": spectro.SAMPLE_RATE,  # every decoded clip is asserted to be 16 kHz
         "length": spectro.N_SAMPLES,
-    }
+        # rows each split really gets after the R8 subsample (03 §1b.3: 42,422 / 21,211 ...)
+        "split_clips": {
+            "train": int(train.size), "val": int(split["val"].size), "test": int(split["test"].size),
+        },
+    }  # fmt: skip
     _assert_counts(observed, spec)  # before anything is decoded or written
-
-    y_full = np.array([lmap[w] for w in words], dtype=np.int64)
-    train = split["train"]
-    if spec.train_frac < 1:
-        train = train[subsample_train(y_full[train], spec.train_frac, seed=0)]
     rows = np.sort(np.concatenate([train, split["val"], split["test"]]))
     x, lengths = spectro.compute_logmels([raw_dir / clips[i] for i in rows], 16_000, workers)
     indices = {
@@ -293,19 +281,21 @@ def prepare_sc(raw_dir: Path, out_dir: Path, spec: SpeechSpec, workers: int | No
     )
 
 
-def _counts(classes: int) -> dict:
+def _counts(classes: int, train_kept: int) -> dict:
+    """Pre-registered counts (03 §1b.3). ``split_clips`` is what each split holds after R8."""
     return {
         "clips": 105_829, "train": 84_843, "val": 9_981, "test": 11_005, "words": 35,
         "classes": classes, "sample_rate": 16_000, "length": 16_000,
+        "split_clips": {"train": train_kept, "val": 9_981, "test": 11_005},
     }  # fmt: skip
 
 
 # slug -> (spec, role, slot, display name)
 POOL = {
-    "sc35": SpeechSpec("sc35", "sc35", 1.0, _counts(35)),
-    "sc35b": SpeechSpec("sc35b", "sc35", 0.5, _counts(35)),
-    "sc35c": SpeechSpec("sc35c", "sc35", 0.25, _counts(35)),
-    "sc11": SpeechSpec("sc11", "sc11", 1.0, _counts(11)),
+    "sc35": SpeechSpec("sc35", "sc35", 1.0, _counts(35, 84_843)),
+    "sc35b": SpeechSpec("sc35b", "sc35", 0.5, _counts(35, 42_422)),  # rhu(42,421.5)
+    "sc35c": SpeechSpec("sc35c", "sc35", 0.25, _counts(35, 21_211)),  # rhu(21,210.75)
+    "sc11": SpeechSpec("sc11", "sc11", 1.0, _counts(11, 84_843)),
 }
 _META = {
     "sc35": ("primary", "AU-1", "SpeechCommands v0.02, 35 classes (SC-A)"),

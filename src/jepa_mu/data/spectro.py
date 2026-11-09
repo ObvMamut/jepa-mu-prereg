@@ -59,6 +59,29 @@ N_MELS = 32
 F_MIN = 0.0
 F_MAX = 8000.0
 POWER = 2.0
+# Every MelSpectrogram argument, explicit: the frozen inputs must not ride on library defaults
+# (06 §1.2 pins torchaudio, but a default can still change meaning between versions). This dict
+# is both what the transform is built from and what ``config()`` reports. The window is
+# ``torch.hann_window`` (periodic), passed as ``window_fn`` at construction. ``onesided`` is
+# omitted on purpose: torchaudio 2.11 deprecates it ("no influence on the behavior").
+MEL_KWARGS = {
+    "sample_rate": SAMPLE_RATE,
+    "n_fft": N_FFT,
+    "win_length": WIN_LENGTH,
+    "hop_length": HOP_LENGTH,
+    "f_min": F_MIN,
+    "f_max": F_MAX,
+    "pad": 0,
+    "n_mels": N_MELS,
+    "power": POWER,
+    "normalized": False,
+    "wkwargs": None,
+    "center": True,
+    "pad_mode": "reflect",
+    "norm": None,
+    "mel_scale": "htk",
+}
+WINDOW_FN_NAME = "torch.hann_window(periodic=True)"
 LOG_EPS = 1e-6  # log(mel + LOG_EPS)
 NORM_EPS = 1e-8  # (x - mean) / (std + NORM_EPS), 03 §3.1 convention
 SEED = 0
@@ -77,20 +100,7 @@ def config() -> dict:
     return {
         "sample_rate": SAMPLE_RATE,
         "n_samples": N_SAMPLES,
-        "mel": {
-            "n_fft": N_FFT,
-            "win_length": WIN_LENGTH,
-            "hop_length": HOP_LENGTH,
-            "n_mels": N_MELS,
-            "f_min": F_MIN,
-            "f_max": F_MAX,
-            "power": POWER,
-            "window": "hann",
-            "center": True,
-            "pad_mode": "reflect",
-            "norm": None,
-            "mel_scale": "htk",
-        },
+        "mel": {**MEL_KWARGS, "window_fn": WINDOW_FN_NAME},
         "log_eps": LOG_EPS,
         "zscore": {"ddof": 0, "epsilon": NORM_EPS, "epsilon_placement": "std+epsilon"},
         "storage": "float16",
@@ -129,12 +139,12 @@ def _pin_threads() -> None:
 
 def _mel_transform():
     if "mel" not in _STATE:
+        import torch
         import torchaudio
 
         _STATE["mel"] = torchaudio.transforms.MelSpectrogram(
-            sample_rate=SAMPLE_RATE, n_fft=N_FFT, win_length=WIN_LENGTH, hop_length=HOP_LENGTH,
-            n_mels=N_MELS, f_min=F_MIN, f_max=F_MAX, power=POWER,
-        )  # fmt: skip
+            **MEL_KWARGS, window_fn=torch.hann_window
+        )
     return _STATE["mel"]
 
 
