@@ -221,11 +221,15 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
    size, spectral-decay slope, intrinsic dimension via MST estimator — arXiv:2606.03338)
    — these are CPU quantities and freeze with the predictions so no control can be
    "re-tuned" after outcomes are visible.
-6. **Recipe parametrization** (red-team addition 2026-11-09): the three backbone
-   families' predictor dims/depths and the EMA schedule (m₀ = 0.996 → 1.0 linear over
-   the epoch cap) — these are μ's predictor-side inputs (`01-model.md` §4,
-   `02-training.md` §1.4) and must be in the frozen set, or the predictions' provenance
-   is incomplete.
+6. **Recipe parametrization** (red-team addition 2026-11-09; amended Phase 1 Task 2):
+   - the three backbone families' predictor dims and depths;
+   - the predictor init distribution (`07-mu-estimator.md` D6);
+   - the EMA schedule (m₀ = 0.996 → 1.0, linear over the epoch cap).
+
+   The predictor dims and the init distribution are μ's predictor-side inputs
+   (`01-model.md` §4; 07 D5–D6). The depths and the EMA schedule are frozen recipe pins
+   that do not enter μ (07 D5, D12; Flag 10). All of them must be in the frozen set, or
+   the predictions' provenance is incomplete.
 7. **Measurement protocol** (red-team addition 2026-11-09): the frozen endpoint and
    mediator definitions of `04-evaluation.md` copied into the prereg — probe
    architecture + fixed layer + the 3-point LR grid, kNN config, retrieval-audit
@@ -669,3 +673,12 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
    subsample is *random*, μ's data-side spectrum is estimate-stable, but the subsample
    seed must be pinned (seed 0) in the prereg — included in §4.2 item 3; red-team should
    confirm no other gate-3 degree of freedom can alter a filed prediction.
+10. **§4.2 item 6 amended (Phase 1 Task 2, 2026-11-09).** The EMA is a frozen recipe pin,
+    not a μ input, and the predictor init distribution joins the frozen set
+    (`07-mu-estimator.md` D6, D12). Related open items for the user checkpoint:
+    - the smoke-pair rule of 07 D13 (`-mulo`/`-muhi` from a pre-listed 7-setting
+      mask-ratio grid);
+    - its expected ordinal "Case 2", which changes how G2's "collapse-side behavior" is
+      read. That wording is left unchanged here until the user rules.
+
+    Proposed adjudication: `99-redteam-report.md` §6.

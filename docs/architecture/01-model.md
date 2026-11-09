@@ -167,15 +167,24 @@ variance for free and makes the μ-side Monte Carlo cheaper to converge.
 **Tabular — random feature subset, ratio 0.5.**
 Uniformly choose exactly round(0.5·F) feature tokens (T-JEPA semantics, 2410.05016).
 
-**Anchor (CIFAR-100) — I-JEPA multi-block (2301.08243 defaults at 8×8 scale).**
-4 target blocks, each a rectangle covering 0.15–0.2 of the grid (10–13 tokens on 64),
-aspect ratio in [0.75, 1.5]; context block at scale 0.85–1.0 minus the union of targets.
-The exact constants are transcribed from the EB-JEPA reference implementation
-(2602.03604) at implementation time and frozen at gate 1; this doc pins the structure,
-not from-memory constants. Why the anchor keeps the home-regime mask while the grid uses
-simpler ones: the anchor cell's entire job is to tie our μ implementation to the regime
-where 2610.02344 validated it — it must look like the theory's home turf, not like our
-transplants.
+**Anchor (CIFAR-100) — I-JEPA multi-block, as Drive-vs-Decay's own collator implements it
+at 8×8 scale.** The mask has these parts:
+
+- 4 target blocks, each a rectangle covering 0.15–0.2 of the grid. Upstream's integer
+  sizing makes them 3×3 or 4×3, i.e. 9 or 12 tokens on 64.
+- Aspect ratio in [0.75, 1.5].
+- A context block at scale **0.8–0.9**, minus the union of the targets.
+
+The exact algorithm and constants are pinned in `07-mu-estimator.md` D13. They are the
+`MaskCollator` semantics of `jose-melo/drive-vs-decay` @ `3176215b2d16`
+(`image/src/masks/multiblock.py`), the collator the paper's CIFAR runs trained with,
+including its batch-level size draws and its batch-minimum context crop. Task 5
+re-implements them without copying code (07 D14). This replaces the earlier plan to
+transcribe EB-JEPA (2602.03604) constants (Flag 8).
+
+Why the anchor keeps the home-regime mask while the grid uses simpler ones: the anchor
+cell's entire job is to tie our μ implementation to the regime where 2610.02344 validated
+it. It must look like the theory's home turf, not like our transplants.
 
 ---
 
@@ -299,7 +308,7 @@ flowchart LR
     end
 
     subgraph CPU["μ pipeline (CPU, §6)"]
-        mu["γ̂, σ̂ estimators (transcribed)<br/>→ μ_i, unstable-mode count"]
+        mu["r ⊗ t estimator (07-mu-estimator)<br/>→ μ_kℓ, unstable-mode count"]
     end
 
     tok --> ctx
@@ -319,8 +328,10 @@ flowchart LR
 context-interface rule of §4.3.
 
 **Target encoder f_θ̄ (EMA, frozen per step).** Same architecture; weights are an
-exponential moving average of the online weights (schedule in 02-training §1.4 — the EMA
-rate is a μ knob per 2610.02344 and is therefore itself [PIN:G1]). Always sees the
+exponential moving average of the online weights (schedule in 02-training §1.4). The
+schedule is a frozen recipe pin [PIN:G1] but **not** a μ input: for a real drive, the EMA
+rate sets how fast a mode escapes or collapses, not whether it does (2610.02344
+Mechanism 3; `07-mu-estimator.md` D12; Flag 10). Always sees the
 **full, unmasked** token sequence; runs under `no_grad` in fp32 master weights (§7 for
 memory). Targets are its final-block token latents at masked positions.
 
@@ -366,60 +377,84 @@ that normalizes per-family), the factorization test stops being a test.
 
 A pure, deterministic CPU program that maps
 `(dataset manifest, tokenizer config, mask config, recipe config, seed)` to
-`(per-mode μ list, unstable-mode count, secondaries, side-ablated variants)` for each of
+`(per-mode factors r and t, unstable-mode count, secondaries, side-ablated variants)` for each of
 the 24 grid cells plus the anchor. It is the falsifiable-prediction generator: its
-outputs, its code hash, and a timestamp are filed at gate 1 **before any GPU run**. It is
-*not* a reimplementation from memory of 2610.02344's math: the γ and σ estimators are
-**transcribed from the released Drive-vs-Decay code** (`jose-melo/drive-vs-decay`,
-literature slice 04), per experiment-design §2, with our adaptation strictly limited to
-input adapters for our tokenizers. This document pins the interfaces, the transcription
-discipline, and the determinism contract — the numerical core arrives by transcription,
-and its correctness gate is the anchor smoke test (P1 #2: reproduce the published CIFAR
-phase boundary with our code; if that fails, every later reading is uninterpretable).
+outputs, its code hash, and a timestamp are filed at gate 1 **before any GPU run**.
+
+It is *not* a reimplementation from memory of 2610.02344's math. The estimator is
+specified equation by equation in **`07-mu-estimator.md`**, which reconciles three things:
+
+- the form the paper validated against rank (its Eq. 51);
+- the released Drive-vs-Decay code (`jose-melo/drive-vs-decay` @ `3176215b2d16`,
+  literature slice 04);
+- our pins.
+
+The released code is **not transcribed**. Its image estimator differs from the validated
+form, and its licence is non-commercial. It serves instead as an executable test oracle
+(07 D14, §6; Flag 9).
+
+This document pins the interfaces and the determinism contract. Correctness has two gates:
+
+1. the oracle test (07 §6);
+2. the anchor smoke test, P1 #2: the μ-boundary smoke pair of 07 D13 must behave as the
+   theory's home regime mandates. If that fails, every later reading is uninterpretable.
+
+The paper publishes its phase boundary on tabular data, not on CIFAR (Flag 12).
 
 ### 6.2 Inputs
 
 | Input | Source | Notes |
 |---|---|---|
 | Token data matrix: N × T × D_raw | tokenizer (§2) on the **train split only** | N = min(train_n, 20,000) samples, drawn uniformly with `rng(0)`, index list hashed [PIN:G1] — canonical values per `03-data.md` §5.1; float64 |
-| Mask sampler | `masks.py` (§3) — the same module training imports | Monte-Carlo draws: **1,024 mask draws** with dedicated generator `rng(12345)` [PIN:G1] — per `03-data.md` §5.1 |
-| Recipe config | §4 predictor parametrization (dims, depth, heads, projections) + EMA schedule parameters (02-training §1.4) | the predictor-side inputs |
-| Seeds | fixed integers in the frozen config | three dedicated, explicitly-passed PCG64 generators: data subsample `rng(0)`, mask draws `rng(12345)`, predictor-init ensemble `rng(0)`-seeded sequence — no global RNG state anywhere |
+| Mask sampler | `masks.py` (§3) — the same module training imports | Monte-Carlo draws: **1,024 mask draws** with dedicated generator `rng(12345)` [PIN:G1] — per `03-data.md` §5.1; context-keep moments and p_tgt per `07` D3/D5 |
+| Recipe config | §4 predictor parametrization: the two linear maps' dims (d_fam, d_pred) and their init distribution (`07` D5–D6) | the predictor-side inputs. Predictor depth/heads and the EMA schedule (02-training §1.4) are frozen recipe pins but do **not** enter μ (`07` D5, D12) |
+| Seeds | fixed integers in the frozen config | three dedicated, explicitly-passed PCG64 generators: data subsample `rng(0)`, mask draws `rng(12345)`, predictor-init ensemble `rng(0)` per backbone (`07` D6) — no global RNG state anywhere |
 
-### 6.3 Estimators (as the experiment design fixes them)
+### 6.3 Estimators (binding definition: `07-mu-estimator.md`)
 
-- **Data-side term.** From the token correlation spectrum under the chosen tokenizer and
-  mask distribution: the transcribed estimator consumes (i) the token covariance/
-  correlation statistics of the raw token matrix and (ii) visible↔masked cross-statistics
-  averaged over the 1,024 Monte-Carlo mask draws, and returns per-mode drive-side (γ̂ᵢ) and
-  decay-side (σ̂ᵢ) data components. This is CPU linear algebra on at-most
-  (T·D_raw)-dimensional spectra — seconds per cell.
-- **Predictor-side term.** Computed from the pinned predictor parametrization **at
-  initialization** — no training, no gradients. Where the released code evaluates
-  init-dependent quantities by sampling initializations, we pin an ensemble of **64 init
-  draws** [PIN:G1], seeded, and use the ensemble mean; where it uses closed-form init
-  statistics, we transcribe the closed form.
-- **Composition.** μᵢ = γ̂ᵢ / σ̂ᵢ per mode, with the factorized data-side × predictor-side
-  structure of 2610.02344 preserved exactly as released — the factorization is a *claim
-  under test* (H3), so our code must not re-derive or "fix" it.
+This is a summary only. 07 is canonical, and every symbol below is defined there.
 
-**Transcription discipline [PIN:G1]:** the numerical core is copied into
-`src/jepa_mu/mu/` (the transcribed core: `spectrum.py`, `predictor_side.py` — layout per
-`06-engineering.md` §2.1), each file with a header recording the upstream repo, commit
-hash, and file paths;
-every deviation lives in named adapter functions (`adapt_timeseries`, `adapt_tabular`,
-…) so a reviewer can diff core-vs-upstream mechanically. No constant in the core may be
-edited.
+- **Data-side term (07 D2–D4).**
+  - Σ = XᵀX/n on flattened raw tokens, uncentred, float64.
+  - The 1,024 mask draws give exact context-keep moments ρ = E[m₁] and P = E[m₁m₁ᵀ], so
+    that Σ₁₁ = Σ ⊙ P and Σ_X1 = Σ·diag(ρ).
+  - a_k, v_k = eigh(Σ₁₁); c_k = v_kᵀΣ_X1v_k; data factor r_k = |c_k|/a_k.
+  - This is CPU linear algebra on at most (T·D_raw)-dimensional matrices: seconds per cell.
+- **Predictor-side term (07 D5–D6).**
+  - Computed from the pinned predictor parametrization **at initialization**: no
+    training, no gradients.
+  - W_p = W_out·W_in for each of the **64 init draws** [PIN:G1], with entries N(0, 0.02²).
+  - s_ℓ = singular values of W_p; predictor factor t_ℓ = p_tgt/s_ℓ.
+- **Composition (07 D1, D7, D8).**
+  - μ_kℓ = r_k·t_ℓ: the eigenvector-paired, absolute-value form that the paper validated
+    against rank (its Eq. 51).
+  - Modes with a_k or s_ℓ ≤ 1e-12 × max are excluded and never counted.
+  - The count is |{(k, ℓ) : μ_kℓ > 1}| per draw, averaged over the 64 draws.
+  - The factorized data-side × predictor-side structure is a *claim under test* (H3).
+    The code computes the two factors separately and never re-couples them.
+
+**Provenance discipline [PIN:G1]** (replaces the earlier "transcription discipline";
+07 D14; Flag 9):
+
+- The core in `src/jepa_mu/mu/` (`spectrum.py`, `predictor_side.py`, `aggregate.py`;
+  layout per `06-engineering.md` §2.1) is written from the paper's equations.
+- Each file header records the equations it implements and the upstream file, function
+  and commit it mirrors.
+- Fidelity to upstream is checked by executing upstream as an oracle on a fixture that is
+  exact in float32 (07 §6), not by reading a diff.
+- Every intended difference from upstream is listed, with its reason, in 07 §5.
+- No constant in the core may be edited after gate 1.
 
 ### 6.4 Outputs (per cell, canonical JSON)
 
 | Field | Definition | Role |
 |---|---|---|
-| `mu_modes` | full sorted list of μᵢ | provenance; allows recomputation of all aggregates |
-| `unstable_count` | #{i : μᵢ > 1}, strict inequality | **primary statistic** (binding) |
+| `r_modes`, `t_modes_per_draw`, `p_tgt` | data factor r_k (non-excluded, desc-a order); 64 × L predictor factors t_ℓ (NaN = excluded) | provenance; μ = r ⊗ t, so every aggregate is recomputable exactly (07 D15 — replaces the earlier `mu_modes`, Flag 11) |
+| `unstable_count` | #{(k, ℓ) : μ_kℓ > 1}, strict inequality, mean over the 64 draws; plus `_sd`, `_min`, `_max`, `counts_per_draw` | **primary statistic** (binding; 07 D1, D8) |
 | `unstable_count_eps` | counts at thresholds 1 ± 1e-6 | numerical-insensitivity audit |
-| `mu_max`, `frac_unstable` | max μᵢ; fraction μᵢ > 1 | pre-listed secondaries, reported, never promoted |
-| `data_side_only`, `pred_side_only` | side-ablated unstable counts: one factor replaced by its grid-wide geometric mean | H5 controls (experiment-design §5) |
+| `mu_max`, `frac_unstable`, `r_tight_tilde` | max μ_kℓ; fraction of non-excluded pairs with μ > 1; min(\|π_ℓU\|, \|π_kU\|, d, N) (paper Eq. 52) | pre-listed secondaries, reported, never promoted (07 D1) |
+| `n_excluded_data`, `n_excluded_pred`, `n_negative_c`, `decoupling_residual` | 07 D4, D7 diagnostics | report-only |
+| `data_side_only`, `pred_side_only`, `pred_factor_scalar` | C4 = #{k : r_k·t̄ > 1}; C5 = #{ℓ : r̄·t_ℓ > 1}; H3b scalar = geometric mean of t_ℓ per backbone | H5 controls (experiment-design §5) and H3b (07 D10, D11) |
 | `degeneracy_report` | distribution of `unstable_count` across all 24 cells, flags all-zero / all-saturated under every pre-listed aggregation | feeds the decision-memo §5 **pipeline trigger** at gate 1 |
 
 ### 6.5 Side ablations and trivial baselines
@@ -601,3 +636,33 @@ reflects the rulings.**
 7. **Mixer token-mix hidden (128) and B2 GroupNorm are pinned here without upstream
    guidance** — low-stakes, but they are μ-adjacent (recipe definition) and should be
    acknowledged as executor-pinned, not design-derived.
+
+**Added 2026-11-09 (Phase 1, Task 2) — the executor's proposed adjudications are in
+`99-redteam-report.md` §6 "Phase-1 implementation findings"; details in
+`07-mu-estimator.md` §Flags.**
+
+8. **Anchor mask source (§3.2).** The source changes from EB-JEPA constants to
+   Drive-vs-Decay's own `multiblock.py` semantics (07 D13), quirks included: batch-level
+   sizes, an exclusive upper bound on positions, and the batch-minimum context crop.
+   - The enc scale is **(0.8, 0.9)**, as the paper's CIFAR runs used it (`run.sh:35`),
+     not the shipped yaml's (0.85, 1.0). At 8×8 both give an always-7×7 context block.
+   - "10–13 tokens" is corrected to 9 or 12.
+9. **Oracle instead of transcription (§6.1, §6.3).** The released image estimator sorts
+   the drive and decay lists independently, which the paper itself says can miscount. The
+   validated estimator is not in the release, and `image/` is CC BY-NC.
+   - 07 therefore specifies the estimator from the paper's equations and runs upstream as
+     a test oracle (07 D14, §6).
+   - experiment-design §2's "transcribed from the released code" needs a marked gloss.
+10. **EMA is not a μ input (§5.2, §6.2).** Mechanism 3 of 2610.02344 says this, and
+    upstream's `compute_mu_at_init` takes no EMA argument. The schedule stays a frozen
+    recipe pin. Upstream's `ema: [0.996, 1.0]`, linear, matches ours (07 D12).
+11. **`mu_modes` → `r_modes` + `t_modes_per_draw` (§6.4).** This avoids up to about 50 M
+    floats per cell and keeps the factor structure H3 tests. `r_tight_tilde` (Eq. 52) is
+    added as a pre-listed secondary (07 D1, D15).
+12. **"Published CIFAR phase boundary" (§6.1).** 2610.02344 confirms its phase boundary on
+    Tabular-JEPA (abstract: "across more than 800 Tabular-JEPA configurations"). For
+    images it states that the initialisation-time quantity "is null" (App. K).
+    - The smoke test is re-anchored to 07 D13's pre-listed mask-ratio grid and
+      selection rule.
+    - 07 Appendix A shows that |U| = 0 is unreachable via mask ratio at our init. The
+      smoke pair is therefore expected to be ordinal (07 D13, Case 2).

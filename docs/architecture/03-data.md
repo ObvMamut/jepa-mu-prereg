@@ -293,9 +293,11 @@ integrity suite (§8) at every training-run start.
 
 ## 5. What the μ pipeline (and the H5 controls) consume
 
-This section defines the **data-side interface** of the μ pipeline; the mathematics of
-μ = γ/σ itself (transcribed from the Drive-vs-Decay released code, `jose-melo/drive-vs-decay`,
-arXiv:2610.02344, adapted only for our tokenizers) lives in `01-model.md`. Everything here
+This section defines the **data-side interface** of the μ pipeline. The mathematics of
+μ = γ/σ itself (arXiv:2610.02344) is specified in `07-mu-estimator.md` (summarized in
+`01-model.md` §6.3). It is written from the paper's equations, with the released
+Drive-vs-Decay code (`jose-melo/drive-vs-decay`) run as a test oracle rather than
+transcribed (Flag 10). Everything here
 is gate-1 frozen: part of the code hash, computed at P0 on CPU, before any GPU run.
 
 ### 5.1 Inputs per cell (dataset × backbone recipe)
@@ -524,3 +526,6 @@ matches 01-model's exact-two-blocks rule).**
    TorchCodec, so §2.2 now decodes WAVs with `scipy.io.wavfile`. Red team: confirm that
    this hybrid (torchaudio transforms + download, scipy decode) is acceptable, rather
    than forcing the all-stdlib `AUDIO_BACKEND="stdlib"` branch.
+10. **μ mathematics now lives in `07-mu-estimator.md` (Phase 1 Task 2, 2026-11-09).**
+    The §5 pointer was updated: oracle, not transcription (07 D14). The data-side inputs
+    this section pins are unchanged. Proposed adjudication: `99-redteam-report.md` §6.

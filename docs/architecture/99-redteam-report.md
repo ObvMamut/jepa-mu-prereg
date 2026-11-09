@@ -23,8 +23,11 @@ without guessing (§4.5).
 
 §2 lists every issue with where it lived, the ruling, and the fix. §3 is the
 verified-clean list (checks that ran and passed — recorded so nobody re-does them
-blind). §4 walks the five mandated hunts. §5 is unresolved items. §6 adjudicates every
-writer flag by document. Conventions: "A → B" means A's text was changed to match B
+blind). §4 walks the five mandated hunts. §5 is unresolved items. §6 (added in Phase 1)
+records implementation findings and their adjudications. §7 adjudicates every writer flag
+of the documentation pass by document; §8 lists residual risks. (§6 was inserted in
+Phase 1, so the former §6 and §7 are now §7 and §8. No other document cited them by
+number.) Conventions: "A → B" means A's text was changed to match B
 (B canonical); rulings name the deciding argument, not just the winner.
 
 ---
@@ -170,9 +173,9 @@ other, the pre-registration would silently have been about a different predictor
 
 ---
 
-## 5. Unresolved (2)
+## 5. Unresolved (2 → 1 open; #1 closed 2026-11-09, see §6.2)
 
-1. **EMA schedule value vs upstream home regime.** The pin m₀ = 0.996 → 1.0 linear is an
+1. **[CLOSED 2026-11-09 — §6.2 line 1.]** **EMA schedule value vs upstream home regime.** The pin m₀ = 0.996 → 1.0 linear is an
    executor choice and a μ knob; 02 §1.4 mandates checking it against the transcribed
    `jose-melo/drive-vs-decay` home-regime settings **before the gate-1 freeze**. The
    upstream code is not in this repo, so the check cannot run in a documentation pass —
@@ -194,7 +197,113 @@ accounting, §2.3 #20).
 
 ---
 
-## 6. Flag resolutions, by document
+## 6. Phase-1 implementation findings
+
+Added 2026-11-09 during Phase 1, following the plan
+`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`. Each line is a flag raised
+while implementing, followed by its ruling.
+
+- These rulings are the **executor's proposals**. No independent red-team pass ran on
+  Task 2: Step 6 was skipped by the controller's ruling.
+- Lines marked *(user checkpoint)* are walked through with the user at Task 3 Step 6 and
+  are not final until then.
+- The binding hierarchy is unchanged: where a ruling departs from a binding research file,
+  that file still needs a marked gloss, and the line says so.
+
+### 6.1 Task 1 — environment (06, 03)
+
+1. 06 §1.1: `pip freeze` -> `uv pip freeze` (venv has no pip). ACCEPT.
+2. 06 §1.1/§1.2: lock resolves numpy 2.3.5 / scipy 1.17.1 / pandas 3.0.6 because aeon 1.6.0 caps them; pre-gate-1 so accepted; μ determinism scoped to the locked numpy. ACCEPT (or reject -> drop aeon).
+3. 06 §1.1: torch wheel label `2.15.0` (PyPI) -> `2.15.0+cu132` (cu132 index), contents byte-identical (sha256 over `torch/`). ACCEPT.
+4. 06 §1.2: `tensorboard` removed from the planned list until first use. ACCEPT.
+5. 03 §2.2/§3.2, 06 §1.2: AUDIO_BACKEND="torchaudio" with scipy.io.wavfile decode (TorchCodec absent; `SPEECHCOMMANDS.__getitem__` unusable); VISION_BACKEND="torchvision". ACCEPT hybrid.
+
+### 6.2 Task 2 — μ estimator spec (`07-mu-estimator.md`; edits to 01, 02, 03, 05)
+
+1. *Unresolved §5 #1 — EMA versus the upstream home regime:* **CLOSED.**
+   - Upstream has `ema: [0.996, 1.0]` (`image/configs/cifar100_vits4_ep100.yaml:48–50`
+     @ `3176215b2d16`), stepped linearly over `ipe*num_epochs*ipe_scale`
+     (`image/src/train.py:287–288`). That is identical to our 02 §1.4 pin, so nothing
+     changes.
+   - The EMA is also reclassified as not a μ input (line 11 below).
+2. *07 F1 — the primary count uses Eq. 51's eigenvector-paired |c|/a · |q|/p, not
+   upstream's independent sort:* **ACCEPT** *(user checkpoint, D1).*
+   - Eq. 51 is the form C.7/Table 7 validates against rank. A.4 says sorting "can
+     miscount the unstable directions".
+   - Upstream's product-level sort is neither Eq. 31 nor Eq. 51. Its size is measured on
+     the oracle: F1 gives 0 (sorted) against 18 (paired).
+   - §5's "singular-value form" label loses to C.7's definition.
+3. *07 F2 — `r_tight_tilde` (Eq. 52) added as a pre-listed secondary:* **ACCEPT.** It is
+   the paper's headline statistic. At init it is expected to sit at min(N, L_valid) (07
+   App. A), and it is reported as such, never promoted.
+4. *07 F3 — data side on raw flattened tokens, not upstream's embedded and pooled
+   tokens:* **ACCEPT.** This is Eq. 1–2's x ∈ ℝᴺ, and it keeps the data side
+   family-independent, which H3 requires (01 flag 5 ruling).
+5. *07 F4 — exact structured-mask moments instead of upstream's scalar
+   p = mean(enc_mask_scale):* **ACCEPT** *(user checkpoint, D3).* These are Eq. 2's own
+   definitions, and they reduce to Eq. 10 under Bernoulli masks. Upstream's p = 0.85
+   misstates the anchor's realized context of 0.17.
+6. *07 F5 — Rayleigh-quotient c_k with an absolute value; `n_negative_c` reported:*
+   **ACCEPT.** This keeps the pairing (A.4) and follows Eq. 51's |·|.
+7. *07 F6 / R5 — q_ℓ = p_tgt·s_ℓ from singular values:* **ACCEPT.**
+   - Literal Eq. 7 eigenvalues of W_pᵀM̄₂ are complex for a non-normal W_p (A.4's
+     rotation example).
+   - Eq. 31, Eq. 51 and upstream line 192 all give p_tgt·s_ℓ, and on the predictor side
+     pairing and sorting coincide.
+   - Predictor-side Assumption 3.2 fails generically at init; the form chosen does not
+     need it.
+8. *07 F7 — anchor p_tgt is the realized target-union fraction (≈ 0.43), not upstream's
+   1 − 0.85:* **ACCEPT.** This departs from the plan's D5 default. M̄₂ = E[M₂], and under
+   multiblock the context and target are not complements. Upstream's own tabular code
+   also uses the realized `target_mask.mean()`.
+9. *07 F8 — μ at init only; the image-domain scope risk is recorded:* **ACCEPT** *(user
+   checkpoint, D9).*
+   - The paper calls the init-time quantity "null on images" (K.2).
+   - Escalating to the equilibrium-scale predictor factor (I.8) is documented, not
+     adopted. Adopting it would be a pre-freeze amendment to D9, and only if gate 1's
+     `degeneracy_report` fires.
+10. *07 F9 — C4/C5 count modes, not pairs; pooled geometric means:* **ACCEPT.** A pair
+    count would multiply the data-only control by L_valid and make it backbone-dependent.
+11. *07 F10 / 01 flag 10 / 02 flag 9 / 05 flag 10 — EMA is a frozen recipe pin, not a μ
+    input:* **ACCEPT.** This follows Mechanism 3 of 2610.02344 for a real drive, and
+    upstream's estimator has no EMA argument. The earlier "μ knob" wording in 01, 02 and
+    05 is corrected in the body text.
+12. *07 F11 / 01 flag 8 — anchor mask = DvD `multiblock.py` semantics with enc scale
+    (0.8, 0.9):* **ACCEPT** *(user checkpoint, D13).* The paper's CIFAR runs passed
+    `0.8 0.9` (`run.sh:35`). At 8×8 the shipped (0.85, 1.0) gives an identical
+    distribution. The quirks are part of the home-regime distribution.
+13. *07 F12 — smoke-pair rule with pre-registered Case 2 (ordinal):* **ACCEPT AS
+    PRE-REGISTERED FALLBACK** *(user checkpoint, D13).*
+    - |U| = 0 is unreachable via the mask-ratio knob at the D6 init (07 App. A; analytic
+      argument in D13).
+    - 05's G2 wording ("collapse-side") and the cross-domain transfer of θ\* as a raw
+      count both need a user ruling. 05 is left unchanged until then.
+14. *07 F13 — a predictor-scale smoke pair (Eq. 9) is the only route to |U| = 0:*
+    **DEFER TO USER.** Adopting it would contradict experiment-design's "mask-ratio knob"
+    and touch D6, so it is not adopted by the executor.
+15. *07 F14 / 01 flag 9 / 03 flag 10 — oracle instead of transcription:* **ACCEPT; binding
+    gloss needed.** The released estimator differs from the validated one (V1–V6), and
+    `image/` is CC BY-NC. The research question ("μ of 2610.02344", its unstable-mode
+    count) outranks experiment-design §2's "transcribed from the released code". That
+    sentence needs a marked gloss at the user checkpoint.
+16. *07 F15 / 01 flag 11 — `r_modes` + `t_modes_per_draw` replace `mu_modes`:*
+    **ACCEPT.** μ = r ⊗ t stays exactly recomputable, about 50 M floats per cell are
+    avoided, and the factor structure is kept.
+17. *01 flag 12 — "published CIFAR phase boundary" does not exist:* **ACCEPT.** The paper
+    confirms its boundary on Tabular-JEPA (abstract), and its image-side init quantity is
+    "null" (App. K). The P1 #2 wording in 01 §6.1 is re-anchored to 07 D13. 04 §7.3 and
+    05 P1 still say "published boundary"; they are read through 07 D13 until the user
+    checkpoint.
+18. *Pipeline-trigger pre-check (plan Task 2 Step 5):* **PASS WITH CONCERN.**
+    - The unstable count is never 0 in any of 108 synthetic cells.
+    - It is saturated for λᵢ ∝ i^-0.5 and near-saturated (≥ 0.76) for i^-1. It has
+      dynamic range (0.06–0.99) at i^-2.
+    - Real spectra flatter than about i^-1 risk the gate-1 `degeneracy_report` firing
+      (07 App. A.3). No constant was tuned to avoid this.
+
+---
+
+## 7. Flag resolutions, by document
 
 ### 00-PROJECT.md
 1. *72-cell vs 24:* confirmed; decision-memo glossed in place (§2.4 #33). Paper says 24.
@@ -348,7 +457,7 @@ accounting, §2.3 #20).
 
 ---
 
-## 7. Residual risks the docs correctly carry (no action, listed for the record)
+## 8. Residual risks the docs correctly carry (no action, listed for the record)
 
 - Tabular may be sign-unresolvable (decision-memo residual risk 1) — tolerated by
   design; the domain still feeds sign/mediator analyses.

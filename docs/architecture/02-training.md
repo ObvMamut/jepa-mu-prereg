@@ -105,7 +105,7 @@ mid-epoch resume, §7.3), `drop_last=True` so step counts per epoch are constant
 schedule positions then depend only on the step counter), 4 workers, pinned memory.
 Masks are drawn per sample per step from the run RNG — fresh every epoch.
 
-### 1.4 EMA specification [PIN:G1 — the EMA rate is one of the theory's three equivalent knobs on μ (2610.02344), so it is part of the μ pipeline's recipe input]
+### 1.4 EMA specification [PIN:G1 — a frozen recipe pin; **not** a μ input (`07-mu-estimator.md` D12)]
 
 - Initialization: θ̄ ← θ exactly, at step 0.
 - Update: after **every** optimizer step, θ̄ ← m·θ̄ + (1 − m)·θ, in fp32.
@@ -116,9 +116,19 @@ Masks are drawn per sample per step from the run RNG — fresh every epoch.
   stored fp32 for exact momentum accumulation (bf16 EMA updates lose the (1−m) ≈ 1e-3
   increments to rounding — a real bug class, not a style choice).
 
-The pair (m₀ = 0.996, linear-to-1.0) is an executor pin in the I-JEPA-class convention,
-not a value from any upstream doc — it enters the gate-1 freeze and the μ pipeline's
-predictor-side inputs as-is. Flag 7.
+The pair (m₀ = 0.996, linear-to-1.0) is pinned in the I-JEPA-class convention, and it
+enters the gate-1 freeze as a recipe pin. It was checked against the Drive-vs-Decay
+home regime (`jose-melo/drive-vs-decay` @ `3176215b2d16`): `ema: [0.996, 1.0]`
+(`image/configs/cifar100_vits4_ep100.yaml:48–50`), stepped linearly over
+`ipe*num_epochs*ipe_scale` steps (`image/src/train.py:287–288`). That is identical to
+ours, so no change is needed.
+
+The EMA is **not** an input to the μ computation. In the theory, β "multiplies the
+constant term without changing its sign, so for a real drive spectrum it cannot decide
+whether a mode escapes; it acts as a timescale separator" (2610.02344, §5 Mechanism 3).
+Our μ uses the real, absolute-value drive (07 D1), so β cannot change any unstable-mode
+count. It only changes how fast modes grow or die. Upstream's `compute_mu_at_init`
+likewise takes no EMA argument. Flags 7, 9.
 
 ### 1.5 Validation split for plateau detection [PIN:G1]
 
@@ -530,3 +540,15 @@ particular: flag 5's τ-calibration was replaced by 04-evaluation's κ = 1 gate-
    residual risk: JEPA val loss can keep improving while representations degrade
    (slice-07 pathologies), which plateau-on-loss would not catch. The retrieval audit
    (§6.3) is the designed backstop; confirm it suffices.
+
+**Added 2026-11-09 (Phase 1, Task 2) — the executor's proposed adjudication is in
+`99-redteam-report.md` §6 "Phase-1 implementation findings".**
+
+9. **The EMA was reclassified from "μ knob" to "frozen recipe pin, not a μ input"**
+   (§1.4; `07-mu-estimator.md` D12). The upstream check that flag 7 asked for has been
+   done: upstream's EMA matches ours exactly. That closes 99 §5's unresolved item 1. The
+   earlier header's "three equivalent knobs on μ" follows the paper's abstract ("predictor
+   scaling, masking ratio, and EMA as distinct mechanisms for shifting μ"). The paper's
+   body is more specific: for a real drive, β is a timescale and cannot change which
+   modes escape (§5 Mechanism 3). The unstable-mode count depends only on which modes
+   escape, so β drops out of it.
