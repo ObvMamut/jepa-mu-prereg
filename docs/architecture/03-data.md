@@ -157,7 +157,8 @@ says `sc35b`. Flag 21.)
 **R2 — Admission.** A row is admitted if (a) experiment-design §1 or `05` §4.2 item 3
 names it, or it is a classification set on T-JEPA's benchmark list (arXiv:2410.05016,
 Table 11) with test n ≥ 1000 at §2.3's split; (b) every count in §1b.3 is checkable
-against a keyless primary source; and (c) its tokenizer and mask follow from R3–R8
+against a keyless primary source *that matches the count the pre-listing source states*;
+and (c) its tokenizer and mask follow from R3–R8
 without a free choice. Token count and cost are **not** admission criteria. A row that is
 expensive or over the 64-token envelope stays in, because gate 3's timing rule is the
 place that ejects it. A pre-listed alternate that fails (b) or (c) is recorded in §1b.6
@@ -196,7 +197,11 @@ number is R4b.
   1. **Fixed length** L := max over the **train split only** of the series length,
      computed at prep time. The archive's published `Length` (93) is recorded as an
      assertion, not as the definition: if the computed L differs from 93, prep aborts
-     (alternate-slot procedure) rather than re-pinning.
+     rather than re-pinning, because a different L is a different tokenizer. The abort
+     can only happen at the first download (P0, plan Task 14 Step 2), i.e. before any
+     prediction is filed. The row is then removed from the pool through a logged
+     pre-freeze deviation and the user is told. After the freeze the raw files are
+     immutable and hash-checked (§8.2), so L cannot change.
   2. Each series is z-normalized per channel over its own valid samples (§3.1), **then**
      right zero-padded to L. After normalization, 0 is the series' own mean, so padding is
      "neutral", not an artificial extreme. Series longer than L (only possible in val or
@@ -261,7 +266,7 @@ is an error. The loader and archive versions are pinned in §2.
 | 2 | `elecdev` | primary | ts | ElectricDevices, UCR Archive 2018 | b1 b2 b3 |
 | 3 | `pendigits` | primary | ts | PenDigits, UEA Multivariate 2018 | b1 b2 b3 |
 | 4 | `sc35` | primary | audio | SpeechCommands v0.02, 35 classes (SC-A, full train) | b1 b2 b3 |
-| 5 | `audiomnist` | primary | audio | AudioMNIST, GitHub repo at a commit pinned at gate 3 | b1 b2 b3 |
+| 5 | `audiomnist` | primary | audio | AudioMNIST, GitHub repo at the commit downloaded at P0 (recorded in its manifest) | b1 b2 b3 |
 | 6 | `adult` | primary | tab | OpenML id 1590, `adult` v2 | b1 b2 b3 |
 | 7 | `helena` | primary | tab | OpenML id 41169, `helena` v1 | b1 b2 b3 |
 | 8 | `jannis` | primary | tab | OpenML id 41168, `jannis` v1 | b1 b2 b3 |
@@ -395,20 +400,22 @@ ElectricDevices 8 → 12, PenDigits 1 → 8 per channel.
   view does not subsample `unknown` the way Warden's balanced test set does. It is the
   literal merge, flagged because accuracy against a 63.6% majority class is a weak signal.
 
-**The smoke grid** (07 D13; names, values and roles as 07 pins them). Seven settings of
+**The smoke grid** (07 D13; values and roles as 07 pins them; 07 names the settings by
+their oracle keys `smoke_c020` … `smoke_c085`, and the third column below links each pool
+slug to its key). Seven settings of
 the CIFAR-100 B1 multiblock mask, varying only `enc_mask_scale`. Every other anchor
 constant is 07 D13's table. All seven get a full μ record at P0 with B1. The column "context
 ratio" is the upstream `context_ratio` knob that names the setting.
 
-| Slug | Context ratio | `enc_mask_scale` | Role | Realized context (07 oracle, informational) |
-|---|---|---|---|---|
-| `cifar100ctx20` | 0.2 | (0.15, 0.25) | smoke | 0.0781 |
-| `cifar100ctx30` | 0.3 | (0.25, 0.35) | smoke | 0.0781 |
-| `cifar100ctx40` | 0.4 | (0.35, 0.45) | smoke | 0.0781 |
-| `cifar100ctx50` | 0.5 | (0.45, 0.55) | smoke | 0.0809 |
-| `cifar100ctx60` | 0.6 | (0.55, 0.65) | smoke | 0.0824 |
-| `cifar100ctx70` | 0.7 | (0.65, 0.75) | smoke | 0.1500 |
-| `cifar100ctx85` | 0.85 | (0.8, 0.9), identical to the anchor `cifar100` | smoke | 0.1695 |
+| Slug | Context ratio | 07 oracle key | `enc_mask_scale` | Role | Realized context (07 oracle, informational) |
+|---|---|---|---|---|---|
+| `cifar100ctx20` | 0.2 | `smoke_c020` | (0.15, 0.25) | smoke | 0.0781 |
+| `cifar100ctx30` | 0.3 | `smoke_c030` | (0.25, 0.35) | smoke | 0.0781 |
+| `cifar100ctx40` | 0.4 | `smoke_c040` | (0.35, 0.45) | smoke | 0.0781 |
+| `cifar100ctx50` | 0.5 | `smoke_c050` | (0.45, 0.55) | smoke | 0.0809 |
+| `cifar100ctx60` | 0.6 | `smoke_c060` | (0.55, 0.65) | smoke | 0.0824 |
+| `cifar100ctx70` | 0.7 | `smoke_c070` | (0.65, 0.75) | smoke | 0.1500 |
+| `cifar100ctx85` | 0.85 | `smoke_c085` | (0.8, 0.9), identical to the anchor `cifar100` | smoke | 0.1695 |
 
 **Provisionally option A.** These rows are listed under 07 §8 item 1, option A (the
 ordinal, mask-ratio grid, "pinned until ruled"). Option B would add predictor-init-scale
@@ -419,10 +426,11 @@ nothing here chooses.
 
 - **MNIST (T-JEPA Table 11).** *Not admitted.* T-JEPA lists it as a tabular set (VIME's
   convention) but gives no OpenML id, and its Table 11 row says 67,112 samples while the
-  OpenML `mnist_784` (id 554) has 70,000, so no source pins the count (fails R2(b)). It also
-  has 784 feature tokens, 12× the 64-token envelope that 01 §7 sized VRAM against. If the
-  user wants it in the pool, the id, the row count and the token budget must be settled
-  before P0 (Flag 17).
+  only keyless MNIST on OpenML, `mnist_784` (id 554), has 70,000. No source matches
+  T-JEPA's own count, so the row cannot be pinned (fails R2(b)); that is the **sole**
+  reason. Its 784 tokens are not a reason (R2: token count is not an admission
+  criterion), though they would make it a certain gate-3 ejection. If the user wants it in
+  the pool, the dataset version and row count must be settled before P0 (Flag 17).
 - **Substitutions.** None. Every alternate named in experiment-design §1 is in the pool
   (StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian, SpokenArabicDigits,
   SC-B/C and the 12-class view); the "next-cheapest T-JEPA tabular sets" resolve to
@@ -503,8 +511,10 @@ hard failure, not a silent refresh).
   are themselves hashed into the manifest — they *are* the split.
 - **AudioMNIST** — 30,000 WAV clips, 60 speakers × 10 digits × 50 repetitions. Loader:
   shallow clone of the canonical GitHub repository (expected `soerenab/AudioMNIST`; final
-  URL verified at download) at a **pinned commit hash recorded in the manifest at gate 3**
-  (experiment-design §1: "pinned release/commit"). License: the repository ships a license
+  URL verified at download) at a **pinned commit hash recorded in the manifest when P0 first downloads it**
+  (plan Task 14; experiment-design §1: "pinned release/commit"). Why P0 and not gate 3:
+  μ is computed from these files and frozen at gate 1, so the commit must be fixed before
+  that; gate 3 only re-confirms it. License: the repository ships a license
   file; its identity is re-verified and recorded at download rather than asserted here from
   memory (see Flags). **Split (pinned):** speaker-disjoint — shuffle the 60 speaker IDs
   with `numpy.random.default_rng(0)`, assign the first 12 speakers to test (6,000 clips =
@@ -522,9 +532,10 @@ hard failure, not a silent refresh).
 - **Loader (pinned):** `sklearn.datasets.fetch_openml(data_id=<id>, as_frame=True, data_home="data/raw/openml")`
   — keyless HTTPS, cached under `data/raw/`. **Exception: `aloi` (id 1592) is a sparse
   ARFF, for which `fetch_openml` raises with `as_frame=True`** (sklearn 1.9.1,
-  `_openml.py:1108`); it is loaded with `as_frame=False, parser="liac-arff"`, the sparse
-  matrix is densified to float32 (108,000 × 128, about 55 MB), and its numeric target is
-  cast to class labels (Flag 18). The three primary slots are the cheap end of
+  `_openml.py:1108`); it is loaded with the explicit call
+  `X, y = fetch_openml(data_id=1592, as_frame=False, parser="liac-arff",
+  data_home="data/raw/openml", return_X_y=True)`, the sparse `X` is densified to float32
+  (108,000 × 128, about 55 MB), and `y` is converted by the **label rule below** (Flag 18). The three primary slots are the cheap end of
   T-JEPA's benchmark list (arXiv:2410.05016), restricted to **classification** sets (the
   primary endpoint is probe *accuracy*; regression sets like California Housing are a
   compute-class reference in the design memo, not slot candidates — see Flags) and to the
@@ -555,8 +566,16 @@ hard failure, not a silent refresh).
   match, not copied from the paper. (b) ALOI's id 1592 is the one the Phase-1 plan took
   from the upstream README; OpenML confirms the name `aloi` and 108,000 rows. (c) ALOI's
   target is typed *numeric* in OpenML (`NumberOfClasses` 0), so OpenML's metadata cannot
-  confirm 1,000 classes. 1,000 is T-JEPA's Table 11 figure only; Task 9 asserts 1,000
-  distinct labels at download, and a different count aborts and is flagged. (d) One Higgs row has 9 missing numeric cells; §3.3's train-median
+  confirm 1,000 classes. 1,000 is T-JEPA's Table 11 figure only.
+  **ALOI label rule (pinned; the class order decides the stratified partition, so it is
+  part of the frozen input):** `y_f = np.asarray(y).astype(np.float64)`; assert
+  `np.isfinite(y_f).all()` and `(y_f == np.floor(y_f)).all()` (every target value is an
+  integer); `y = y_f.astype(np.int64)`; assert `np.unique(y).size == 1000`. The class
+  index is the rank in `np.unique(y)`, i.e. **ascending numeric order**, and the
+  `train_test_split` calls receive this int64 `y`. Why dtype matters: sklearn orders
+  classes by `np.unique(y)`, so float, int and string labels (where "10" sorts before
+  "2") would give different stratified partitions and therefore a different frozen μ. Any
+  assertion failure aborts the download and is flagged; nothing is re-pinned. (d) One Higgs row has 9 missing numeric cells; §3.3's train-median
   rule covers it and the imputation count goes to the manifest.
 - **License note:** all five are redistributed by OpenML as public datasets; the OpenML
   record's license field is copied into the manifest at download time.
@@ -967,6 +986,9 @@ alone.**
       0.5217, not 0.5 (07 D5: M/T exactly).
     - Masks are unaware of padding, so a mask can land wholly on padded tokens for a short
       series. The data side sees those as zero-mean tokens.
+    - If the computed train maximum is not 93, prep aborts at the P0 download, before any
+      prediction is filed; the row leaves the pool by a logged pre-freeze deviation, and
+      L is never re-pinned (R4b).
     - The val carve is clip-level, and the archive gives no speaker id, so speakers recur
       across train and val. Val is used only for plateau stopping, but this is the leak
       that §2.2 argues against for AudioMNIST. It cannot be fixed without speaker ids.
@@ -986,8 +1008,9 @@ alone.**
     excludes and reports). Adult's expected N is 88; the realized widths come from train.
 17. **MNIST not admitted; the "≤ 0.5 A100-h" restriction does not reproduce.**
     - T-JEPA's Table 11 gives MNIST 67,112 samples and no id. OpenML `mnist_784` (id 554)
-      has 70,000 rows, so no source pins the count, which fails R2(b). Separately, 784
-      feature tokens is 12× the 64-token envelope. Leaving out a pre-listed *category*
+      has 70,000 rows, but T-JEPA's own count is 67,112; no source matches it, which fails
+      R2(b) and is the sole reason for the exclusion (784 tokens, 12× the envelope, is
+      not one: R2). Leaving out a pre-listed *category*
       member is recorded here for the user, not decided: adding it after P0 would break
       the "no rows added after P0" rule, so the decision belongs before P0.
     - Separately: experiment-design §1 restricts the tabular slots to the "≤ 0.5 A100-h
@@ -995,14 +1018,21 @@ alone.**
       (Helena) and 1.27 (Jannis), with Higgs 1.80, ALOI 3.64 and MNIST 4.80. None of the
       primaries meets 0.5 on that table. The restriction is binding research text and is
       not edited here; the pilot (gate 2) replaces every such planning number by a
-      measurement on this GPU, so the practical effect is nil, but the stated rationale
-      should not be quoted in the paper.
+      measurement on this GPU. That does not make the issue vanish: by Table 11 the
+      pool's tabular alternates, Higgs (1.80) and ALOI (3.64), cost *more* than the
+      primaries, so gate-3 swaps cannot lower tabular cost. The alternates are a
+      robustness fallback, and the stated rationale should not be quoted in the paper.
 18. **ALOI (`aloi`, id 1592).**
     - Sparse ARFF: the pinned `fetch_openml(as_frame=True, parser="pandas")` raises for it
       (sklearn 1.9.1 `_openml.py:1108`), so the loader needs the exception in §2.3. Plan
       Task 9's pinned call must follow.
     - OpenML types the target as numeric (`NumberOfClasses` 0). The 1,000-class figure is
-      T-JEPA's, not OpenML's; Task 9 asserts it at download.
+      T-JEPA's, not OpenML's. Task 9 follows the label rule of §2.3: assert every value is
+      integral and that there are exactly 1,000 distinct values, then `astype(np.int64)`,
+      classes in ascending numeric order. The class order matters because sklearn's
+      stratified splitter orders classes by `np.unique(y)`; float, int and string labels
+      would partition differently and change ALOI's frozen μ. The loader call is spelled
+      out in §2.3 (`parser="liac-arff"`, `as_frame=False`).
     - 128 feature tokens is twice the 64-token envelope. Admitted under R2.
     - ALOI is the 108k-row set the earlier text flagged as "borderline vs the ~100k-row
       guideline"; the pool keeps it with that warning.
@@ -1021,15 +1051,26 @@ alone.**
 21. **Slugs contain no separators.** R1 forbids `-` and `_` because run ids and cell ids use
     them as delimiters. The Phase-1 plan's Task 8 text says `sc35-b`/`sc35-c`; the pool
     says `sc35b`/`sc35c`. Tasks 4–9 and 13 follow the pool.
-22. **Smoke rows are provisionally option A (07 §8 item 1).** Setting names and values are
-    07 D13's, verbatim. `cifar100ctx85` is the anchor's own configuration and must
+22. **Smoke rows are provisionally option A (07 §8 item 1).** Setting values are 07 D13's,
+    verbatim; the slugs map one-to-one to 07's oracle keys (`cifar100ctx20` ↔ `smoke_c020`
+    … `cifar100ctx85` ↔ `smoke_c085`, table in §1b.5), so Tasks 5 and 13 can join the two. `cifar100ctx85` is the anchor's own configuration and must
     reproduce `cifar100` bit for bit (Task 13 may assert it). Their p_tgt is computed at
     P0 from the 1,024 draws (07 D5), not asserted here. If the user chooses option B,
     init-scale rows are added to this table before the freeze; nothing here pre-empts that.
 23. **Split sizes use round_half_up, not sklearn's ceil.** 03 §2.3 previously said
     `train_test_split(stratify=y, random_state=0)` with fractional sizes. sklearn rounds a
-    fractional test size *up*, which would give Adult 9,769 test rows instead of the pinned
-    9,768, and Helena 13,040 instead of 13,039 (Jannis is 16,747 either way). §2.3 now
+    fractional test size *up* at both stages, which would give Adult 35,165 / 3,908 / 9,769
+    instead of the pinned 35,167 / 3,907 / 9,768, and Helena 46,940 / 5,216 / 13,040
+    instead of 46,941 / 5,216 / 13,039 (Jannis, Higgs and ALOI agree either way). §2.3 now
     states R7. The earlier §1 table's approximate Jannis row, "~60,288 / ~6,699 /
     ~16,746", is replaced by the exact 60,287 / 6,699 / 16,747.
-
+24. **R2 and R9 are new rules, and R9 goes beyond 05.** R2 (admission) defines what may
+    enter the pool: named by the design or a T-JEPA classification set with test n ≥ 1000,
+    every count matching a keyless source, no free tokenizer choice, and explicitly *no*
+    token-count or cost test (gate 3 does that). R9 computes μ with B1, B2 and B3 for
+    every non-smoke row, including the anchor, whereas `05-experiments.md` trains the
+    anchor with B1 and B3 only (so `cifar100__b2` has a μ prediction and no training run).
+    That is CPU-cheap and keeps Task 13's rule uniform, and the extra row feeds no
+    hypothesis (the anchor is outside H1–H5), but it is more than 05 states. Red team:
+    accept the superset, or restrict the anchor to b1 and b3 and make that a Task 13
+    special case.

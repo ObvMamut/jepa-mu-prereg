@@ -677,7 +677,7 @@ reflects the rulings.**
       ordinal (Case 2) unless the user chooses the predictor-scale lever (07 §8 item 1).
 
 **Added 2026-11-09 (Phase 1, Task 3: the candidate pool) — proposed adjudications in
-`99-redteam-report.md` §6.3; rules and flags in `03-data.md` §1b and its Flags 11–23.**
+`99-redteam-report.md` §6.3; rules and flags in `03-data.md` §1b and its Flags 11–24.**
 
 13. **FordA crop side (§2.2, flag 3 above).** The table and flag 3 said "center-crop to
     496"; `03-data.md` §3.1, the plan's Task 4 test and the new generic patch rule all drop

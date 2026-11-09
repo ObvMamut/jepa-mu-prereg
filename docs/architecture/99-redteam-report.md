@@ -390,7 +390,7 @@ while implementing, followed by its ruling.
 
 These are the executor's proposals, like §6.2's. Lines marked *(user checkpoint)* are
 walked through with the user at Task 3 Step 6. The numbers refer to the new flags of
-`03-data.md` (11–23), `01-model.md` (13–15) and `05-experiments.md` (11).
+`03-data.md` (11–24), `01-model.md` (13–15) and `05-experiments.md` (11).
 
 1. *03 Flag 11 — one generic patch rule (R3) and multichannel masks (R5):* **ACCEPT.** It
    reproduces the three primaries exactly, applies blind to each alternate's published
@@ -409,7 +409,9 @@ walked through with the user at Task 3 Step 6. The numbers refer to the new flag
    is after normalization, patches are per channel. The result is 299 tokens, far above
    the 64-token envelope, so the row will probably be ejected by gate-3 timing. A
    joint-channel tokenizer would fit but changes the tokenizer, so it is the user's call.
-   Speaker leakage between train and val cannot be fixed (no speaker ids).
+   If prep's train maximum is not 93, the abort happens at the P0 download and the row leaves
+   the pool by a logged pre-freeze deviation; L is never re-pinned. Speaker leakage between
+   train and val cannot be fixed (no speaker ids).
 5. *03 Flag 15 — small-train alternates (900 / 1,075 train samples):* **ACCEPT.**
    `medprobe` and the μ subsample become the whole train split; the "all train splits
    exceed 2,048" claim is now primaries-only. StarLightCurves has N = 1,024 > 900, so Σ is
@@ -419,15 +421,20 @@ walked through with the user at Task 3 Step 6. The numbers refer to the new flag
    codes taken from the ARFF-declared order and `__missing__` last; the empty pool slot is
    a zero-variance coordinate that 07 D7 excludes.
 7. *03 Flag 17 — MNIST not admitted:* **NEEDS THE USER** *(user checkpoint)*. No source
-   pins its count (T-JEPA 67,112 against OpenML 70,000) and it has 784 tokens. The
+   matches T-JEPA's own count (67,112 against OpenML's 70,000), which is the sole reason;
+   its 784 tokens are not (R2: token count is not an admission test). The
    decision must be taken before P0, because a row added later is a deviation. A related
    observation, not acted on: T-JEPA's Table 11 gives the three primaries 0.84, 1.03 and
    1.27 A100-h, so experiment-design §1's "≤ 0.5 A100-h class" does not reproduce from
    it. `research/question/*` is binding and unedited; the pilot replaces the number.
-8. *03 Flag 18 — ALOI:* **ACCEPT with a loader exception.** The sparse ARFF makes the
-   pinned `fetch_openml(as_frame=True)` raise; the numeric target means 1,000 classes
-   cannot be confirmed from OpenML metadata; 128 tokens exceeds the envelope. Plan Task 9
-   must carry the exception.
+8. *03 Flag 18 — ALOI:* **ACCEPT with a loader exception and a label rule (r1).** The sparse
+   ARFF makes the pinned `fetch_openml(as_frame=True)` raise, so the call is spelled out
+   (`as_frame=False, parser="liac-arff"`). The numeric target means 1,000 classes cannot be
+   confirmed from OpenML metadata, so Task 9 asserts integral values and exactly 1,000
+   distinct ones and casts with `astype(np.int64)`, classes in ascending numeric order
+   (sklearn's stratified splitter orders classes by `np.unique(y)`, so dtype changes the
+   partition and the frozen μ). 128 tokens exceeds the envelope. Plan Task 9 must carry
+   all of this.
 9. *03 Flag 19 — Higgs id 23512:* **ACCEPT.** Pinned by matching T-JEPA's name, row count
    and feature count, since the paper gives no id. One row has 9 NaN cells, covered by the
    train-median rule.
@@ -442,11 +449,22 @@ walked through with the user at Task 3 Step 6. The numbers refer to the new flag
     the anchor bit for bit. Option B (07 §8 item 1) would add init-scale rows; nothing in
     the pool pre-empts it.
 13. *03 Flag 23 — split sizes by round_half_up:* **ACCEPT, correcting 03 §2.3.** sklearn's
-    fractional `test_size` rounds up (Adult 9,769, Helena 13,040), contradicting the
-    pinned 9,768 and 13,039. Jannis is now exact (60,287 / 6,699 / 16,747).
+    fractional sizes round up at both stages (Adult 35,165 / 3,908 / 9,769, Helena
+    46,940 / 5,216 / 13,040), contradicting the pinned 35,167 / 3,907 / 9,768 and
+    46,941 / 5,216 / 13,039. Jannis is now exact (60,287 / 6,699 / 16,747).
 14. *01 Flags 14–15 — generic TS tokenizer and tabular width in §2.2; 05 Flag 11 —
     §4.2 item 3 points at §1b:* **ACCEPT.** Single source for the pool; 01 and 05 only
     cite it.
+15. *03 Flag 24 — R2 (admission) and R9 (μ backbones per row) are new rules:* **ACCEPT R2;
+    R9 NEEDS A RULING** *(user checkpoint)*. R2 is stated before any alternate was
+    inspected and contains no cost test. R9 computes μ for the anchor with b2 as well,
+    whereas 05 trains the anchor with b1 and b3 only. The extra row is CPU-cheap, outside
+    H1–H5, and keeps Task 13 uniform, but it exceeds 05; the alternative is a Task 13
+    special case for the anchor.
+16. *(r1) Smoke-slug mapping:* **ACCEPT.** Each `cifar100ctxNN` slug is linked to 07's
+    oracle key `smoke_c0NN` in the §1b.5 table so Tasks 5 and 13 can join them.
+17. *(r1) AudioMNIST commit timing:* **ACCEPT.** μ is frozen at gate 1 from the downloaded
+    files, so the commit is recorded in the manifest at the P0 download, not at gate 3.
 
 ---
 
