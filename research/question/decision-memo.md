@@ -60,8 +60,10 @@ its stated differentiator. I do not rebut it; under the decision rule the candid
   benefit) and all three links pre-registered, *every* outcome localizes: the theory fails
   off-domain at link 1 (a scoping result for the field's only dynamics theory), or holds
   at link 1 and breaks at link 2 (the mechanism-level null three repo-cited papers name as
-  open). The 72-cell matched pretrain-vs-scratch benefit grid is citable by both camps
-  regardless of outcome. This is the strongest honest-worst-case on the slate — but only
+  open). The 24-cell (× 3 pretrain seeds = 72-run) matched pretrain-vs-scratch benefit
+  grid is citable by both camps regardless of outcome. *(Red-team gloss 2026-11-09: the
+  grid is 24 cells — 3 backbones × 8 datasets, per research-question §5 and
+  experiment-design §6; "72" counts pretraining runs, and must not appear in the paper.)* This is the strongest honest-worst-case on the slate — but only
   after review 1's change 3; as originally written the mid-range null was a shrug.
 - **Feasibility margin.** Review-corrected plan 155–200 h, re-budgeted to ≤ ~180 h, vs
   the 240 h working cap → a real 60–85 h reserve. Compare: candidate 2 busts the cap

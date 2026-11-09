@@ -100,9 +100,15 @@ term is well-defined.
 
 | Family | Encoder | Params | Predictor (narrow ViT-style) | Params | Why in the grid |
 |---|---|---|---|---|---|
-| B1 Transformer | ViT-Tiny-class: dim 192, depth 12, heads 3 | ~5.4 M | depth 6, dim 96 | ~1.3 M | **The measured reference config** (constraints.md: 1,390 img/s, 1.12 GiB @ b256) — every wall-clock estimate anchors here |
-| B2 Conv/TCN | 4-stage conv (2D for spectrograms/images, 1D TCN for TS, 1D conv-over-feature-tokens for tabular), width 128 | ~4 M | depth 3, dim 128 | ~0.9 M | The family 2609.31680-style studies report *opposite-sign* benefit for; convolutional inductive bias |
-| B3 Mixer/MLP | all-MLP token mixer, dim 256, depth 8 | ~5 M | depth 2, dim 256 | ~1.1 M | Attention-free extreme; widest predictor-side μ spread across families |
+| B1 Transformer | ViT-Tiny-class: dim 192, depth 12, heads 3 | ~5.4 M | depth 6, dim 96 | ~0.71 M | **The measured reference config** (constraints.md: 1,390 img/s, 1.12 GiB @ b256) — every wall-clock estimate anchors here |
+| B2 Conv/TCN | 4-stage conv (2D for spectrograms/images, 1D TCN for TS, 1D conv-over-feature-tokens for tabular), width 128 | ~4 M | depth 3, dim 128 | ~0.64 M | The family 2609.31680-style studies report *opposite-sign* benefit for; convolutional inductive bias |
+| B3 Mixer/MLP | all-MLP token mixer, dim 256, depth 8 | ~5 M | depth 2, dim 256 | ~1.73 M | Attention-free extreme; widest predictor-side μ spread across families |
+
+*Red-team correction (2026-11-09): predictor parameter counts recomputed exactly from the
+pinned depth/dim (MLP ratio 4, biases, input/output projections, mask query, positional
+table); the original ~1.3 / ~0.9 / ~1.1 M figures did not match their own depth/dim
+arithmetic. **Depth/dim are binding; counts follow.** Derivation:
+`docs/architecture/01-model.md` §4 + §8; adjudication: `docs/architecture/99-redteam-report.md`.*
 
 **Training objective (fixed across the grid):** EMA-teacher masked-latent JEPA
 (I-JEPA-class), EB-JEPA reference stack (2602.03604). Why EMA and not SIGReg: μ is derived
@@ -115,7 +121,9 @@ assume crashes).
 JEPA adds the EMA copy (+~11–22 MB weights, *no* grads/optimizer) and the predictor
 (+~1 M params trained) → projected peak **≤ ~2.3 GiB at b256** for the largest (B1, 64-token)
 cells; the review's independent check agrees ("VRAM: no issue… 2.18 GiB measured peak;
-all transplant backbones smaller"). TS/tabular cells use ≤ 32 tokens → far below. Fallback
+all transplant backbones smaller"). TS/tabular cells use ≤ 54 tokens (Jannis; every other
+TS/tabular slot ≤ 32 — red-team correction 2026-11-09, the original "≤ 32" overlooked
+Jannis' 54 features) → still below the 64-token reference envelope. Fallback
 at any OOM: b128 (halves activations; throughput cost ~10–20%). No gradient checkpointing
 needed at these sizes.
 
@@ -213,6 +221,15 @@ leaving a **63 h reserve** for failed runs, re-runs, and the held-out confirmati
 §9 — honoring constraints.md's ≥ 20% margin. Longest single run ≈ 5 h (anchor) ≪ 96 h cap.
 Seeds: 3 on every pretrained arm, 5 on every scratch arm, 3 probe seeds on every fit —
 nothing reported below 3 seeds.
+
+*Red-team addition (2026-11-09) — reserve-funded items, named:* two costs mandated by §4
+but absent from the matrix rows are charged to the 63 h reserve, not the 177 h plan:
+(a) the equal-tuning **LR sweeps** (3 points × seed 0 × both arms × all cells, truncated
+at 25% of the arm's budget) ≈ **15–20 GPU-h**, re-estimated at gate 3 — full-length sweeps
+were never the intent (they would add ~50–70 h and buy nothing: LR failures express early);
+(b) the seed-0 **fixed-horizon sensitivity continuations** past the plateau ≈ **5–8 GPU-h**.
+Both leave ≥ ~35 h of true reserve for failures and §9's held-out option. Operational specs:
+`docs/architecture/02-training.md` §1.6/§4.2, `05-experiments.md` §5.3.
 
 **Why this phase order (cheapest decisive first):**
 - **P0 before everything** — zero GPU, decisive twice over: it is the falsifiable-prediction

@@ -1,0 +1,532 @@
+# 02 — Training Spec: Arms P/S/R, Matching Protocol, Checkpoint/Resume
+
+**Role:** training spec (implementation stage) · **Date:** 2026-11-09
+**Binding inputs:** `research/question/experiment-design.md` (source of truth for arms,
+budgets, endpoints, matching rules), `research/question/research-question.md` (H1–H5),
+`research/question/decision-memo.md` §4, `research/constraints.md` (hardware truth).
+**Companion:** `docs/architecture/01-model.md` (tokenizers §2, masks §3, families §4,
+wrapper §5, μ pipeline §6, VRAM §7). Pins marked [PIN:G1]/[PIN:G3] follow the same
+gate-1 / gate-3 freeze convention defined there.
+**Citation discipline:** arXiv IDs only from `research/` files; nothing from memory.
+
+This document specifies *how every run in the matrix is trained, stopped, matched,
+evaluated, logged, and resumed after a crash*. The run counts, epoch caps, and GPU-hour
+budget are experiment-design §6's and are not re-derived here.
+
+---
+
+## 0. The three arms and why the comparison is engineered this way
+
+A benefit number Δ = acc(P) − acc(S) is only meaningful if nothing besides "was the
+encoder JEPA-pretrained?" differs between the arms. Three failure modes from the
+literature dictate three matching rules (experiment-design §4, binding):
+
+1. **Stopping rule.** A fixed training horizon *masked* the tabular negative result until
+   2609.25541 replaced it with plateau stopping — the stopping rule is part of the
+   measurement. Both arms plateau-stop (§1.6, §2.3); a fixed-horizon re-read is a
+   sensitivity analysis only.
+2. **Compute budget.** If Arm P gets pretrain + probe compute and Arm S only its own
+   training, "benefit" partly measures extra compute. Arm S is therefore **capped at Arm
+   P's total** (§2.2).
+3. **Tuning budget.** Undertuned baselines manufacture orderings (2003.08505). Each arm
+   gets the identical, pre-registered tuning budget (§4) — and nothing else is tunable.
+
+```mermaid
+flowchart TD
+    accTitle: Arms, compute matching, and the uniform endpoint
+    accDescr: Arm P pretrains with JEPA, its measured compute defines Arm S's cap. All three arms, including the random-init floor Arm R, are evaluated through the identical frozen linear probe protocol, producing the per-cell benefit used by the hypotheses.
+
+    sweepP["Arm P LR sweep<br/>3 points × 25% horizon, seed 0"] --> P["Arm P: JEPA pretrain<br/>3 seeds, plateau-stopped"]
+    P -- "mean GPU-seconds<br/>(pretrain + probe fit)" --> cap["compute cap for this cell"]
+    cap --> sweepS["Arm S LR sweep<br/>3 points × 25% of cap, seed 0"]
+    sweepS --> S["Arm S: supervised from scratch<br/>5 seeds, plateau- or cap-stopped"]
+    R["Arm R: random init<br/>(no training)"]
+    P --> probe["identical frozen probe protocol<br/>LP(+BN) at final block, mean-pool, 3 probe seeds<br/>+ kNN secondary"]
+    S --> probe
+    R --> probe
+    probe --> d["per-cell Δ and effect size d<br/>(consumed by H1–H5 per experiment-design §8)"]
+```
+
+**Arm P** — JEPA-pretrain the encoder unsupervised on the slot's train split, freeze,
+linear probe. 3 seeds.
+**Arm S** — the identical encoder trained supervised from scratch, compute-capped to Arm
+P's total. 5 seeds (the noisier denominator of every benefit estimate, and cheap —
+decision-memo change 4).
+**Arm R** — random-init encoder + the same frozen probe: the "any features at all" floor
+(cf. 2610.32067's random-init controls). ~Free.
+
+**Uniform endpoint rule [PIN:G1 — endpoint definitions are part of the pre-registration,
+04-evaluation §0].** *Every* arm is evaluated through the identical
+frozen-probe protocol of §5: Arm S's supervised head is discarded at eval and a probe is
+refit on its frozen trunk. Why: the primary endpoint is defined on the fixed probe layer
+(final block, mean-pooled), and letting Arm S keep its own trained head while Arm P gets
+a refit probe would mix "readout protocol" into Δ. For Arm S the distortion is small (its
+head *is* a linear map on the same feature), and its raw supervised test accuracy is
+logged as a secondary sanity number. Experiment-design does not state this explicitly —
+Flag 1.
+
+---
+
+## 1. Arm P — JEPA pretraining
+
+### 1.1 Objective and loss
+
+One step: draw a mask per sample from the frozen domain distribution (01-model §3);
+context encoder processes the context view (B1: visible tokens only; B2/B3: mask-filled
+full sequence — 01-model §4.3); EMA teacher processes the full unmasked sequence under
+`no_grad`; predictor receives visible-position features plus mask queries and outputs
+predictions at masked positions;
+
+> **L = mean over masked tokens, then over batch, of ‖ĝ − LayerNorm(teacher latent)‖²**
+
+No auxiliary losses, no regularization terms beyond weight decay. Why MSE on normalized
+targets and nothing else: the study tests μ for *this* objective class (EMA-teacher
+masked-latent JEPA, the regime 2610.02344's derivation lives in); every extra term would
+be a μ-invisible confound. Exact normalization form transcribed from the EB-JEPA stack
+(2602.03604) at implementation time, frozen at gate 1.
+
+### 1.2 Optimizer and schedule [PIN:G1 — these numbers are visible to μ via nothing, but they are part of the frozen recipe; freezing them removes forking paths]
+
+| Item | Pin | Why |
+|---|---|---|
+| Optimizer | AdamW, β = (0.9, 0.999), eps 1e-8 | torch defaults; nothing exotic to tune |
+| Weight decay | 0.05 on trunk + predictor weights; **0** on biases, norms, embeddings, mask tokens/queries, positional tables | ViT convention; decaying embeddings/norms is a known small-model failure mode |
+| Base LR | the single tuned hyperparameter — 3-point sweep per §4 | 2003.08505 parity discipline |
+| Schedule | linear warmup 5% of the epoch cap (min 3 epochs) → cosine to eta_min = base/100, **length = the epoch cap, not the realized stop** | tying the schedule to the cap means plateau stopping truncates a *fixed* curve; otherwise the schedule itself would depend on the stopping time and runs would not be comparable across seeds |
+| Batch | 256 (binding, experiment-design §3); OOM fallback b128 with LR × 0.5, logged | linear-scaling rule avoids re-tuning after a fallback |
+| Gradient clipping | global-norm 1.0 over online encoder + predictor | cheap insurance against early-phase spikes; same value in Arm S so arms stay matched |
+| Epoch caps | per experiment-design §6: TS 300, AudioMNIST 100, SpeechCommands 80, tabular [PIN:G3 from pilot], anchor 200 | binding |
+
+### 1.3 Epoch and dataloading definitions
+
+An epoch is one seeded pass over the train split minus the validation holdout (§1.5).
+Dataloader: seeded permutation per epoch (sampler seed = f(run_seed, epoch) — needed for
+mid-epoch resume, §7.3), `drop_last=True` so step counts per epoch are constant (EMA and
+schedule positions then depend only on the step counter), 4 workers, pinned memory.
+Masks are drawn per sample per step from the run RNG — fresh every epoch.
+
+### 1.4 EMA specification [PIN:G1 — the EMA rate is one of the theory's three equivalent knobs on μ (2610.02344), so it is part of the μ pipeline's recipe input]
+
+- Initialization: θ̄ ← θ exactly, at step 0.
+- Update: after **every** optimizer step, θ̄ ← m·θ̄ + (1 − m)·θ, in fp32.
+- Momentum schedule: m(t) linear from **0.996 → 1.0** over the epoch cap's total step
+  count (again the cap, not the realized stop; truncation keeps the trajectory
+  deterministic given the step counter).
+- The EMA copy carries no gradients and no optimizer state (constraints.md); it is
+  stored fp32 for exact momentum accumulation (bf16 EMA updates lose the (1−m) ≈ 1e-3
+  increments to rounding — a real bug class, not a style choice).
+
+The pair (m₀ = 0.996, linear-to-1.0) is an executor pin in the I-JEPA-class convention,
+not a value from any upstream doc — it enters the gate-1 freeze and the μ pipeline's
+predictor-side inputs as-is. Flag 7.
+
+### 1.5 Validation split for plateau detection [PIN:G1]
+
+The validation splits are constructed per `03-data.md` §4 (canonical): stratified 10% of
+the published train split with `rng(0)` for the TS slots and the CIFAR anchor; the
+**official list files** for SpeechCommands; the speaker-disjoint 8-speaker block for
+AudioMNIST; the stratified 90/10 split of the 80% train pool for tabular. In every case
+the *same indices* are held out for Arm P and Arm S, so both arms train on identical
+data, and pretraining never sees these samples. The probe (§5) trains on the **train
+split** (excluding val), uses **val only to select its pinned 3-point LR grid winner**
+(04-evaluation §2 — the leak rules of `03-data.md` §0), and touches test exactly once,
+at the end.
+
+### 1.6 Plateau stopping — Arm P [PIN:G1 for the rule; cap values per phase table]
+
+- Metric: validation JEPA loss, computed with **8 fixed mask draws per validation
+  sample** (drawn once per run from a dedicated seeded RNG, reused every evaluation).
+  Why fixed draws: mask resampling noise on a 10% split would otherwise dominate the
+  plateau signal; averaging over frozen draws makes the metric a deterministic function
+  of the weights.
+- Cadence: every epoch (the validation set is ≤ ~8.5k samples everywhere; seconds).
+- Rule: stop when the best val loss has not improved by a relative ≥ 1e-3 for
+  **patience = max(8, ceil(0.1 × epoch cap)) epochs** (TS: 30, AudioMNIST: 10,
+  SpeechCommands: 8, anchor: 20).
+- The checkpoint at the best val loss is the run's **primary checkpoint** (what gets
+  probed and what the EMA teacher state is read from); training stops patience epochs
+  after it.
+
+Why a relative-scale rule: JEPA loss scales differ across domains (target LayerNorm
+bounds them but not identically); an absolute min-delta would mean a different effective
+rule per domain, which is exactly the inconsistency the plateau rule exists to prevent
+(2609.25541's lesson).
+
+**Fixed-horizon sensitivity re-read [PIN:G3].** For **seed 0 only**, each cell continues
+training past the plateau to a pinned horizon H_fix (= the epoch cap unless the pilot
+re-pins it), and the H_fix checkpoint is probed as a sensitivity row. Cost ≈ 5–8 GPU-h
+across the grid, charged to the 63 h reserve; excluded from the compute-cap computation
+(§2.2), which uses plateau-stopped compute only. This is the cheapest faithful
+implementation of experiment-design §4's "fixed-horizon re-read" — the extra epochs are
+not in its §6 matrix. Flag 2.
+
+### 1.7 What Arm P writes down
+
+Per run: config + seeds + code hashes; per-epoch train/val losses; LR/EMA-momentum
+trajectories; accumulated GPU-seconds (§2.2); mediator snapshots (§6); plateau decision
+trace (best epoch, patience counter); final + primary checkpoints. All local CSV/JSON +
+TensorBoard (constraints.md: no hosted tracking).
+
+---
+
+## 2. Arm S — matched from-scratch supervised training
+
+### 2.1 Model and loss
+
+Identical embedding + trunk (01-model §4.7) + linear head on the mean-pooled final-block
+feature; plain cross-entropy, no label smoothing. No masking, no EMA, no predictor.
+Optimizer, weight decay, clipping, batch, warmup/cosine-to-cap schedule: identical to
+§1.2. The *only* intended differences from Arm P are the objective and the data each
+step consumes — which is the quantity under study. One definitional addendum: Arm S's
+cosine schedule length = the cell's **Arm-P epoch cap** (so both arms truncate the same
+fixed curve); in the never-expected event that the compute cap lets S run past that cap
+(the 3× hard ceiling is a runaway guard only), LR holds at eta_min.
+
+**Augmentation policy [PIN:G1]: none, in either arm.** No mixup, no cropping/jitter, no
+SpecAugment, no noise. Why: (a) any augmentation applied to S only would unmatch the
+arms; applied to both, it changes the JEPA objective's semantics mid-study; (b) the
+transplant literature under test is largely augmentation-free by construction — tabular
+famously lacks augmentations (2410.05016), and the TS/no-aug precedent is explicit
+(2607.00958); (c) "benefit" is then cleanly "what did the JEPA objective bank," not "how
+does masking interact with somebody's augmentation stack." The cost: Arm S is weaker
+than a community-recipe supervised baseline on audio/images, and a skeptic may say so.
+Experiment-design is silent on augmentation — this pin needs sign-off. Flag 3.
+
+### 2.2 The compute cap (operationalized)
+
+Experiment-design §4: "Arm S's compute is capped at Arm P's total (pretrain + probe)."
+Operational definition [PIN:G1 — the *rule* freezes with the prereg; per-cell cap values
+are instantiated during the grid as Arm P finishes]:
+
+- **Accounting unit: accumulated CUDA-event GPU-seconds**, measured as the sum of
+  elapsed-time events bracketing each training step (plus probe-fit steps), persisted in
+  every checkpoint. Why not wall clock: this laptop sleeps; wall clock across a suspend
+  is meaningless. Why not step counts: steps are not comparable across the two arms'
+  different per-step costs.
+- **cap_S(cell) = mean over Arm P's 3 seeds of (pretrain GPU-s at plateau stop + probe-fit
+  GPU-s of the primary checkpoint's 3 probe seeds).** Mean, not median: 3 values, and
+  the cap should reflect the arm's expected cost, not its middle seed.
+- Arm S stops at **min(plateau stop, compute cap, hard ceiling)**; the hard ceiling is
+  3 × (Arm P's epoch cap) epochs — a pure runaway guard that should never bind.
+- Stop reason is logged per run; a cell where every S seed hits the cap before
+  plateauing is flagged in the analysis export (it means "benefit" at that cell is
+  partially budget-censored — the matched-compute semantics, working as designed, but
+  the reader must see it).
+- Arm S's own probe fit (§5) happens *after* the cap check and is not charged against
+  the cap: the cap matches *training* investment; the endpoint instrument is identical
+  and ~free for both arms.
+
+### 2.3 Plateau stopping — Arm S
+
+Same rule shape as §1.6 with metric = validation top-1 accuracy (the §1.5 holdout),
+min relative improvement 1e-3, same patience formula. Primary checkpoint = best val
+accuracy.
+
+---
+
+## 3. Arm R — random-init floor
+
+Per cell: the family encoder at init (seed-matched to Arm P's seeds, 3 inits), frozen,
+through the §5 probe protocol. Zero training GPU-seconds; probe fits only
+(experiment-design §5: ~0 cost). Why it earns its place: a positive Δ for Arm P means
+little if random features already probe near Arm S's level on an easy dataset — Arm R
+calibrates every cell's floor, and 2610.32067's random-init controls are the precedent.
+
+---
+
+## 4. The equal-tuning-budget protocol (binding)
+
+### 4.1 What is tunable at all
+
+**One hyperparameter: the base LR.** Everything else in §1–§2 is frozen before any grid
+run. Why so austere: every free knob is a forking path (review 1 §4.4), and the tuning
+budget is itself a matching rule — 2003.08505 shows unequal tuning manufactures method
+orderings, which here would be μ "predicting" an artifact of our own sweep asymmetry.
+
+### 4.2 The sweep [PIN:G1 — the protocol freezes with the prereg; only its measured cost
+is re-estimated at gate 3]
+
+| Element | Pin |
+|---|---|
+| Grid | base LR ∈ {3e-4, 1e-3, 3e-3} at batch 256 |
+| Who | each arm × each cell, independently, on **seed 0 only** |
+| Horizon | truncated runs at **25% of the arm's budget** — Arm P: 25% of the epoch cap; Arm S: 25% of cap_S GPU-seconds |
+| Selection metric | the arm's own plateau metric at truncation (P: val JEPA loss with the frozen mask draws; S: val top-1) |
+| Reuse | the winning LR is reused for **all** seeds of that arm × cell; never re-tuned per seed |
+| Order | P sweep → P finals (3 seeds) → cap_S derived → S sweep → S finals (5 seeds) |
+| Accounting | sweep compute is excluded from cap_S (parity holds by construction: both arms get exactly 3 × 25%-horizon runs), but **is** counted against the project budget and logged |
+
+Sweep cost across the grid ≈ 15–20 GPU-h (harmonized with 05-experiments §5.3 and the
+red-team addition to experiment-design §6; re-estimated at gate 3); this line is not in
+experiment-design §6's matrix rows and is charged to the 63 h reserve — Flag 4.
+
+Why 25% horizons are enough for LR selection: LR failures at these scales (divergence,
+obvious under-training) express themselves early; the sweep's job is to avoid a
+manufactured ordering, not to find the global optimum — both arms get the same
+imperfect procedure, which is the actual requirement.
+
+---
+
+## 5. Endpoints
+
+### 5.1 Primary: frozen linear probe (+BN), fixed layer [PIN:G1]
+
+`04-evaluation.md` §2 is the canonical spec of this protocol; the table below restates
+it and must not drift from it.
+
+| Element | Pin | Why |
+|---|---|---|
+| Feature | final encoder block output, mean-pooled over tokens (the pre-registered fixed layer) | validation-selected layers reverse readings (2610.32067); frozen in the pre-registration |
+| Head | BatchNorm1d(d_fam, affine=False) → Linear(d_fam → classes) | BN-in-probe changes rankings and is the documented convention fix (2304.03456, 2407.12210); affine is redundant before a linear layer |
+| Training | AdamW, wd 0, batch 1024, cosine to 0, **100 epochs, no early stopping**, no augmentation; LR selected from the pinned symmetric grid **{3e-4, 1e-3, 3e-3}** by validation accuracy, identically for every arm (04-evaluation §2) | a fixed, symmetric protocol with no per-cell adaptation beyond the pinned grid; probe hyperparameter sensitivity is a known fragility channel (slice 07), and a single global LR would bias arms asymmetrically (2501.18452) |
+| Data | train split (excl. the §1.5 val holdout) for fitting; val for the LR-grid pick; test split touched once, for the final number | `03-data.md` §0 leak rules |
+| Seeds | 3 probe seeds (head init + data order) per encoder checkpoint | experiment-design §4 |
+| Cost | sub-minute per fit at our scale (2501.18452) | why we can afford 3 × ~250 fits |
+
+Features are extracted once per checkpoint (fp32, full unmasked sequence) and cached to
+disk; probes and kNN run off the cache, so eval never re-runs encoders.
+
+### 5.2 Secondary endpoints
+
+- **kNN**: k ∈ {10, 20, 200}, cosine similarity on L2-normalized cached features — no
+  tunable training, ranking-use only (2407.12210).
+- **Attentive-probe delta** (linear probes understate patch-local models — 2506.10178):
+  one attentive probe — **4 learned queries, 4 heads**, width d_fam, then linear — trained
+  with the §5.1 recipe (3 probe seeds) on the **seed-0 primary checkpoint of every cell**,
+  reported as the domain-mean of (attentive − linear), never entering H1–H5. Canonical
+  spec: `04-evaluation.md` §3.2 (this doc's earlier one-pinned-cell-per-domain draft is
+  superseded; "once per domain" in experiment-design §4 means one *reported number* per
+  domain).
+
+### 5.3 Benefit export
+
+Per cell: all per-seed probe accuracies for P, S, R (3 × 3, 5 × 3, 3 × 3
+encoder × probe seeds), kNN tables, stop reasons, GPU-seconds. Δ, the effect size d, and
+everything statistical is computed downstream per experiment-design §8 — this spec's
+job ends at honest per-seed numbers with no seed ever dropped (2109.08203), reported at
+the compute actually spent (1909.03004 discipline).
+
+---
+
+## 6. Mediator logging (every pretraining run — decision-memo change 3, non-negotiable)
+
+### 6.1 Why this is inside the training spec
+
+The three-link chain (μ → realized early rank/collapse trajectory → benefit) is what
+converts any null into a which-link-broke statement. The trajectory must therefore be
+logged for **every** Arm P run, uniformly, from step 0 — it cannot be bolted on later,
+and its cost (~3%, budgeted as experiment-design §6 row 14) must stay invisible.
+
+### 6.2 The snapshot [PIN:G1 for the probe set and cadence — mediator instrument
+definitions freeze with the prereg, 04-evaluation §0/§5]
+
+- **Probe set:** 2,048 fixed samples from the train split (seeded draw, indices hashed
+  into the run manifest; every dataset's train split exceeds 2,048).
+- **Cadence:** every ¼ epoch for epochs 1–5, then every 5 epochs, plus step 0 and the
+  final step (experiment-design §4). Snapshots trigger on step boundaries computed from
+  the fixed steps-per-epoch count, so cadence is deterministic and resume-safe.
+- **What is computed:** encoder features at the probe layer (full unmasked sequence,
+  mean-pooled, cast fp32) → centered and uncentered singular values via float64 CPU
+  `svdvals` (a 2048 × d_fam matrix — milliseconds). **The full singular-value vectors
+  are logged**, not just summary statistics, so any aggregate can be recomputed without
+  retraining.
+
+### 6.3 Derived mediator quantities
+
+| Quantity | Definition | Status |
+|---|---|---|
+| RankMe + centred RankMe | per 2210.02885, on uncentered and centered spectra | two-sided monitoring: rank can *rise* under degradation (2610.09647); mediator only, never an endpoint |
+| Realized unstable-mode count | #{i : s_i(t) > κ·s_i(0)} on the centered spectrum, **κ = 1, t = end of epoch 5, both frozen at gate 1** (pre-listed secondaries κ = 2 and t = epoch 2, reported, never promoted) — canonical per 04-evaluation §5; an earlier draft here calibrated a threshold τ on the smoke test, which the red-team pass rejected as residual post-hoc freedom | the empirical counterpart of μ's unstable-mode count; pre-listed **secondary** trajectory summary for H4 (the primary is the early-rank slope) |
+| Early-rank slope (the L1/L2 trajectory summary) | OLS slope of **centred** RankMe over all snapshots in epochs 0–5 (21 points: step 0 + 20 quarter-epoch snapshots) — 04-evaluation §5, canonical | H4's primary trajectory summary |
+| One-epoch diagnostic | OLS slope of centred RankMe over the epoch-0→1 snapshots (5 points: 0, ¼, ½, ¾, 1) | the H5 **one-epoch diagnostic** (control C6) — read from these same logs, zero extra GPU cost; deliberately a *distinct, cheaper* quantity than the L1 slope |
+| Retrieval-bits-vs-chance | final primary checkpoint only: query = probe-set embeddings under one fresh frozen mask draw, gallery = embeddings under another; cosine retrieval; bits vs log2(2048) chance, per the 2608.20516 audit | the cheap gate that catches probe+rank both reading healthy on an empty representation; degenerate cells are flagged, never silently kept |
+
+---
+
+## 7. Precision, determinism, and seeds
+
+### 7.1 AMP/bf16 policy [PIN:G1]
+
+- `torch.autocast("cuda", dtype=torch.bfloat16)` around forward + loss for all training
+  and feature extraction; **no GradScaler** (bf16 has fp32's exponent range; loss
+  scaling is an fp16 artifact — using it here would be cargo cult).
+- fp32 islands: parameter master copies, gradients, optimizer states, EMA update (§1.4),
+  LayerNorm/softmax internals (autocast defaults), probe BN statistics, cached eval
+  features, loss accumulation.
+- float64 CPU: μ pipeline (01-model §6.6) and mediator SVDs (§6.2).
+- Hardware basis: bf16 tensor cores measured at 11.35 TFLOPS on this GA107
+  (constraints.md); plan-rate discounts are experiment-design §6's concern.
+
+### 7.2 Determinism policy
+
+- `cudnn.benchmark = False` and `torch.use_deterministic_algorithms(True,
+  warn_only=True)` with `CUBLAS_WORKSPACE_CONFIG=:4096:8` — canonical per
+  `06-engineering.md` §6.2 (benchmark-mode kernel autotuning is timing-dependent and
+  would break the bitwise resume-equivalence test; an earlier draft here said
+  `benchmark = True` for speed, superseded). Cross-GPU bitwise determinism is **not**
+  claimed — all numbers are one-GPU-type numbers (scope limit 7, citing 2609.32481's
+  4-point cross-GPU spread).
+- What *is* guaranteed: batch order, mask draws, splits, probe sets, and schedules are
+  exact deterministic functions of (config, seed table, step counter) — so a resumed run
+  consumes the identical data stream in the identical order (§8.4), and any run can be
+  re-executed to statistical (not bitwise) equivalence.
+- The gate-1 hash check runs at every process start: `tokenizer.py`, `masking.py`, and
+  the μ-visible config block are re-hashed and compared to the frozen manifest; mismatch
+  = refuse to start (01-model §3.1).
+
+### 7.3 Seed discipline [PIN:G3]
+
+A seed table is generated once at gate 3 and committed: for every (cell, arm,
+seed_index) it enumerates run_seed, and derived streams are fixed functions of it —
+model init, dataloader permutation seed f(run_seed, epoch), per-step mask stream,
+validation mask draws (§1.6), probe seeds, probe-set draw. Encoder seed indices:
+P ∈ {0,1,2}, S ∈ {0,…,4}, R reuses P's inits. No seed is ever re-rolled; a crashed run
+resumes, it is never restarted under a new seed (2109.08203: a cherry-picked seed is
+worth ~1 SD).
+
+---
+
+## 8. Crash-safe checkpoint/resume (a laptop that sleeps is the deployment target)
+
+### 8.1 Threat model
+
+constraints.md: runs last hours to days on a machine that may sleep, crash, or lose its
+CUDA context mid-step; training must checkpoint/resume cleanly. Checkpoints are written
+**at epoch boundaries only, at the first boundary ≥ 10 minutes after the previous
+checkpoint** — `06-engineering.md` §6.3's deliberate relaxation of experiment-design §3's
+"every 10 min", licensed by every epoch in the study being ≤ ~3 min (gate 3 re-verifies
+this on measured timings; any cell with epochs > ~10 min gets mid-epoch checkpointing
+after all). The design goal: **a power cut at any instant loses at most ~one checkpoint
+interval of compute and zero integrity** — no corrupt checkpoints, no double-counted
+compute, no diverged schedules, no duplicated mediator rows. Epoch-boundary-only writes
+also make resume a clean RNG cut: no dataloader fast-forward or mid-epoch sampler state,
+whose bugs are exactly the silent-nondeterminism kind.
+
+### 8.2 Checkpoint contents (one file, versioned schema)
+
+| Group | Contents |
+|---|---|
+| Identity | config hash, gate-1 manifest hash, seed-table row, schema version, git commit |
+| Weights | online encoder, predictor (Arm P), head (Arm S), **EMA encoder (fp32)** |
+| Optimizer | AdamW state, LR-schedule position (derived from step counter, stored for validation) |
+| Counters | global step, epoch (checkpoints land on epoch boundaries, so no batch index is needed) |
+| RNG | torch CPU + CUDA states, numpy generator state, python `random` state, the per-run mask-stream generator state |
+| Stopping | best val metric, best-epoch pointer, patience counter |
+| Accounting | accumulated CUDA-event GPU-seconds (§2.2) |
+| Logging | mediator snapshot cursor (last completed snapshot step) |
+
+### 8.3 Atomicity [PIN:G3]
+
+Write to `ckpt/.tmp.pt` in the run directory → `fsync` the file → atomic `rename` to
+`ckpt/last.pt` (the previous `last.pt` becomes `prev.pt`) → `fsync` the directory
+(naming per `06-engineering.md` §4/§6.3). Retention while running: `last.pt` + `prev.pt`
++ `best.pt` (the primary, best-val) ; after completion, `prev.pt` is pruned. On startup,
+a validator tries `last.pt` then `prev.pt`, loads the first checkpoint that passes
+(torch load + schema + config-hash check), and deletes nothing. Why rename-based
+atomicity and not "just save": a sleep/kill mid-`torch.save` truncates the file; rename
+is the only POSIX primitive that makes "checkpoint exists" equivalent to "checkpoint is
+complete".
+
+```mermaid
+stateDiagram-v2
+    accTitle: Checkpoint and resume lifecycle
+    accDescr: Training writes temp checkpoints and atomically renames them every ten minutes. On any crash or sleep, a supervisor restarts the process, which validates the newest checkpoint, falls back to the previous one if corrupt, restores all state, and replays the dataloader to the exact batch.
+
+    [*] --> Running
+    Running --> Writing: epoch boundary ≥10 min after last ckpt OR stop
+    Writing --> Running: tmp + fsync + rename + fsync dir
+    Running --> Crashed: sleep / OOM-kill / CUDA loss / power
+    Crashed --> Validating: supervisor restarts process
+    Validating --> Restoring: newest valid checkpoint
+    Validating --> Validating: corrupt -> try previous
+    Restoring --> Running: RNG + counters restored at epoch boundary
+    Running --> [*]: plateau / cap / epoch cap
+```
+
+### 8.4 Resume invariants (the contract a resumed run must honor)
+
+1. **Config identity.** Refuse to resume if the config hash or gate-1 manifest hash
+   differs — a resumed run is the same experiment or it is no experiment.
+2. **Exact data-stream replay.** Resume always lands on an epoch boundary (§8.1): the
+   next epoch's sampler permutation is regenerated from f(run_seed, epoch) and the
+   mask-stream generator state is restored from the checkpoint. The resumed run consumes
+   exactly the batches and masks the crashed run would have — with no mid-epoch
+   fast-forward machinery to get wrong.
+3. **Schedules are functions of the step counter only.** LR, EMA momentum, warmup,
+   snapshot cadence, and checkpoint timing never read the wall clock (except the
+   10-minute checkpoint timer itself, which is best-effort by definition).
+4. **Compute accounting is monotone and bounded-loss.** GPU-seconds accumulated since
+   the last checkpoint die with the crash (≤ one checkpoint interval — ~10 min plus one
+   epoch); the persisted counter never double-counts. This bounded loss is an accepted
+   bias noted in the cap computation.
+5. **Mediator idempotency.** Snapshots are keyed by step; a replayed snapshot overwrites
+   its own key, so logs stay duplicate-free without coordination.
+6. **Stopping state travels.** Best-metric/patience restore exactly; a crash can never
+   reset patience and silently extend training.
+
+### 8.5 Process-level recovery
+
+A supervisor loop (the run harness, not the training script) restarts the process on
+nonzero exit with exponential backoff (30 s → 10 min), because resume-from-sleep
+sometimes kills the CUDA context in ways only a fresh process heals. The supervisor is
+also the 24/7 queue runner for the phase schedule; its full spec belongs to
+`06-engineering.md` — the invariant that belongs *here* is that the training script is
+**safe to kill at any instant and safe to restart unconditionally**, which §8.3–§8.4
+deliver.
+
+---
+
+## 9. Per-phase training parameter summary (consolidated)
+
+| Phase (experiment-design §6) | Arm P epochs (cap) | Patience | Arm S | Notes |
+|---|---|---|---|---|
+| P2 TS (FordA, ElectricDevices, PenDigits) | 300 | 30 | compute-capped | T = 31/12/16; cheapest cells |
+| P3 AudioMNIST | 100 | 10 | compute-capped | 64 tokens |
+| P4 SpeechCommands v2 (35-class) | 80 (pilot-fixed) | 8 | compute-capped | largest dataset; ~3.7 h/run plan |
+| P5 Tabular × 3 | [PIN:G3 from pilot] | formula §1.6 | compute-capped | slots fixed at gate 3 |
+| P6 Anchor CIFAR-100 (B1, B3) | 200 | 20 | compute-capped | home-regime tie-in |
+| P1 smoke test (CIFAR-100, B1, 2 configs straddling the μ boundary) | 75 | — (fixed horizon) | — | *deliberately not plateau-stopped*: it reproduces the published boundary protocol, and is the calibration input for H2's sign threshold θ\* (rule frozen at gate 1, value instantiated at gate 3 — 04-evaluation §7.3) |
+
+All GPU-hour totals, seeds-per-arm, and the 177 h / 240 h budget verdict are
+experiment-design §6's and are unchanged by this spec, except for the two reserve-funded
+additions flagged below (LR sweeps, fixed-horizon re-reads).
+
+---
+
+## Flags for red-team
+
+**Resolved 2026-11-09 — adjudications in `docs/architecture/99-redteam-report.md`
+(§Flag resolutions); the body text above already reflects the rulings (note in
+particular: flag 5's τ-calibration was replaced by 04-evaluation's κ = 1 gate-1 pin).**
+
+1. **Arm S's primary readout is pinned to the same frozen-probe protocol as Arm P**
+   (supervised head discarded, probe refit; §0). Experiment-design never states which
+   readout S uses; if its intent was S's own supervised-head accuracy, Δ would mix
+   readout effects into the benefit. Confirm the uniform-probe reading.
+2. **Fixed-horizon sensitivity re-reads cost extra compute** (seed-0 continuation past
+   plateau, ~5–8 GPU-h) and are absent from experiment-design §6's matrix; assigned to
+   the 63 h reserve here. The budget table should name them.
+3. **Augmentation policy pinned to none-in-either-arm** (§2.1); experiment-design is
+   silent. A skeptic may argue scratch arms are handicapped relative to
+   community-recipe supervised baselines on audio/vision-like cells. Needs explicit
+   sign-off before gate 1.
+4. **Equal-tuning LR sweeps (~10–15 GPU-h) are not a line in the run matrix** (§4.2);
+   funded from reserve. Same budget-table remark.
+5. **"Realized unstable-mode count" had no operational definition upstream**; pinned
+   here as a singular-value growth count with threshold τ calibrated once on the anchor
+   smoke test and frozen at gate 3 (§6.3). Verify this sequencing leaves no post-hoc
+   freedom (the smoke test precedes all grid runs, but τ is still data-informed).
+6. **cap_S uses the mean over Arm P's 3 seeds** (§2.2); experiment-design says only
+   "Arm P's total". Mean/median/max change the cap by a few percent at worst; confirm
+   mean.
+7. **EMA schedule (0.996 → 1.0 linear over the cap) is an executor pin**, not an
+   upstream value, and the EMA rate is explicitly one of the theory's μ knobs — it
+   therefore shifts every cell's predictor-side μ. It must be in the gate-1 freeze
+   (it is), and red-team should sanity-check the value against the transcribed
+   Drive-vs-Decay code's home-regime settings before freezing.
+8. **Plateau metric for Arm P is validation JEPA loss** (8 frozen mask draws, §1.6).
+   An alternative plateau signal (e.g., online rank trajectory) was rejected because it
+   would entangle the stopping rule with the mediator chain under test — but note the
+   residual risk: JEPA val loss can keep improving while representations degrade
+   (slice-07 pathologies), which plateau-on-loss would not catch. The retrieval audit
+   (§6.3) is the designed backstop; confirm it suffices.

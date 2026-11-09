@@ -1,0 +1,364 @@
+# 99 — Red-Team Report: Cross-Doc Audit of the Documentation Pass
+
+**Role:** red-team reviewer with write access · **Date:** 2026-11-09
+**Scope:** `docs/00-PROJECT.md`, `docs/architecture/01…06`, `docs/paper/outline.md`,
+audited against the binding inputs (`research/constraints.md`,
+`research/question/research-question.md`, `experiment-design.md`, `decision-memo.md`).
+**Mandate:** hunt cross-doc contradictions, arithmetic errors, rubric violations,
+pre-registration incoherence, and implementability gaps; fix directly; adjudicate every
+writer flag. Where a **binding research file** itself contained a verifiable error, the
+correction was made *in place, explicitly marked* ("red-team correction/addition/gloss
+2026-11-09") — per `00-PROJECT.md` §6, the red-team pass is the designated adjudicator,
+and leaving known errors in the source of truth would make every future session re-flag
+them.
+
+**Headline:** 39 issues found, 39 fixed in the docs; 2 items remain genuinely open (both
+require either the upstream code or a human decision — see §5). The doc set is now
+internally consistent and, in my judgment, implementable from `06` + `01` (+ `02`–`04`)
+without guessing (§4.5).
+
+---
+
+## 1. How to read this report
+
+§2 lists every issue with where it lived, the ruling, and the fix. §3 is the
+verified-clean list (checks that ran and passed — recorded so nobody re-does them
+blind). §4 walks the five mandated hunts. §5 is unresolved items. §6 adjudicates every
+writer flag by document. Conventions: "A → B" means A's text was changed to match B
+(B canonical); rulings name the deciding argument, not just the winner.
+
+---
+
+## 2. Issues found and fixed (39)
+
+### 2.1 Gate-1-critical contradictions (μ-pipeline inputs — would have poisoned the freeze)
+
+These are the serious ones: each is a parameter the μ pipeline consumes, pinned
+*differently* in two documents. Had gate 1 frozen either version while training used the
+other, the pre-registration would silently have been about a different predictor.
+
+| # | Issue | Ruling and fix |
+|---|---|---|
+| 1 | **Audio spectrogram spec**: 01 §2.2 pinned n_fft 1024 / win 400 / hop 500 / f_min 50 Hz; 03 §3.2 pinned win 1024 / hop 512 / center=True / f_min 0 / power 2.0. Decisive: under torchaudio's `center=True` convention, hop 500 yields **33** frames (1 + ⌊16000/500⌋), breaking the 32×32 claim; hop 512 yields exactly 32. | 01 → 03 (canonical); 01 keeps a superseded-draft note |
+| 2 | **μ sample cap**: 01 §6.2 said N = min(train_n, 8192); 03 §5.1 said min(n_train, 20,000), `rng(0)`, index list hashed. Both trivially fit RAM; 03 is the data-interface owner and its artifact layout (`mu_subsample.json`) already assumed 20k. | 01 → 03 |
+| 3 | **μ Monte-Carlo mask draws**: 512 (01) vs 1,024 with `rng(12345)` (03). CPU cost immaterial either way; more draws = tighter cross-statistics. | 01 → 03 |
+| 4 | **μ RNG scheme**: 01 §6.6 mandated "one PCG64 generator for everything"; 03 names dedicated generators per role. Dedicated fixed-seed generators are *more* deterministic (no cross-contamination of draw order). | 01 §6.2/§6.6 → named dedicated generators (subsample `rng(0)`, masks `rng(12345)`, init ensemble) |
+| 5 | **PenDigits masking**: 01 §3.2 drew spans *within* a channel; 03 §3.1 masks timesteps *in both channels simultaneously*. Decisive: with co-located x/y pen channels, per-channel masking lets the model copy the visible sibling channel — a shortcut that would corrupt what γ measures. | 01 → 03 (time-aligned cross-channel) |
+| 6 | **Audio mask algorithm**: 01 §3.2 pinned exactly two non-overlapping 4×4 blocks (exact ratio 0.5 every draw); 03 §3.2 sampled blocks "until ≥ 0.5 covered, final block clipped". Decisive: the exact-count version removes per-batch loss variance and makes the μ-side Monte Carlo cheaper to converge — 01's own stated rationale. | 03 → 01 (exact two blocks) |
+| 7 | **TS standardization**: 01 §2.2 said per-channel z-score with *train-split stats*; 03 §3.1 pinned *per-series* z-normalization (the UCR convention, idempotent on UCR-2018 data). | 01 → 03 |
+| 8 | **Tabular categorical raw tokens**: 01 pinned one-hot capped at 16 with rare-pooling; 03 pinned integer codes + embedding lookup, `UNK` for unseen. For μ the raw token must be un-learned and non-ordinal ⇒ one-hot is mandatory; integer codes are the *storage* format. | Merged: codes stored (03), tokenizer expands to one-hot cap-16, rare + unseen share the pooled slot (both docs now state the full rule) |
+| 9 | **μ predictor-side init**: 03 §5.1 said "at init (seed 0)" (one draw); 01 §6.3 pins a 64-init seeded ensemble, mean-aggregated. | 03 → 01 |
+
+### 2.2 Measurement-protocol contradictions (what H1–H5 are scored on)
+
+| # | Issue | Ruling and fix |
+|---|---|---|
+| 10 | **Linear-probe protocol**: 02 §5.1 (BN *affine*, batch 256, **fixed LR 1e-3**, "no selection anywhere", trains on full train *incl. the val holdout*) vs 04 §2 (BN affine=False, batch 1024, pinned symmetric 3-point LR grid selected on val) vs 03 §0's leak rules (probe trains on train, selects LR on val, touches test once). 02 contradicted both siblings *and* itself-as-leak-rule. Ruling: 04 is the measurement-system owner; its grid is symmetric, deterministic, identical across arms — and a single global LR is provably arm-asymmetric (2501.18452). BN affine is redundant before a linear layer, so affine=False loses nothing. | 02 → 04/03 in full |
+| 11 | **Arm-S readout**: 05 §5 P2 step 4 said "supervised arms report their own test accuracy" — directly contradicting the uniform-probe rule (02 §0, 04 §2/§4) that Δ must not mix readout effects. Experiment-design row 13's "~250 fits" itself only adds up if S and R are probed (72 P + 120 S + 72 R = 264). | 05 → uniform probe; head accuracy demoted to logged sanity number |
+| 12 | **Realized unstable-mode count**: 02 §6.3 defined it with a threshold **τ calibrated on the anchor smoke test, frozen gate 3**; 04 §5 pinned **κ = 1, t = end of epoch 5, frozen gate 1** with pre-listed secondaries. Ruling: 04 — a-priori κ = 1 leaves literally zero data-informed freedom, killing the residual forking path 02's own flag worried about. | 02 → 04; smoke test's calibration role now correctly scoped to H2's θ\* only |
+| 13 | **L1 summary vs one-epoch diagnostic conflated**: 02 §6.3 called the epoch-1 slope both "early-rank slope" and "the H5 one-epoch diagnostic"; 04 split them (L1 = slope over epochs 0–5; C6 = epoch-1 quantity) but §5 defined C6 as an endpoint *delta* while §6 called it a *slope*; experiment-design §4 says "epoch-1 rank slope". | Both docs now: **L1/L2 summary = OLS slope of centred RankMe, epochs 0–5 (21 points)**; **C6 = OLS slope over the epoch-0→1 snapshots (5 points)** — distinct quantities, both centred |
+| 14 | **Attentive probe**: 02 §5.2 (single query, 3 pinned cells, 3 encoder seeds) vs 04 §3.2 (4 queries, 4 heads, every cell, seed-0). Ruling: 04 (owner); "once per domain" in experiment-design means one *reported number* per domain. 3 probe seeds made explicit. | 02 → 04 |
+| 15 | **Disattenuation split**: 05 §7 pinned one arbitrary seed split ({0} vs {1,2} / {0,1} vs {2,3,4}); 04 §7.6 averages **all 30** disjoint splits with Spearman–Brown correction. All-30 is less noisy and leaves no choice to defend. | 05 → 04 |
+| 16 | **Retrieval-audit scope wording**: 04 §3.4 "every final checkpoint" (ambiguous — supervised arms have no mask distribution to audit) vs 02 §6.3 "final primary checkpoint" of pretraining runs. | 04 now: primary checkpoint of every *pretraining* run (grid Arm P + anchor) |
+| 17 | **Checkpoint terminology**: "final checkpoint" vs "primary (plateau-stopped) checkpoint" used interchangeably in 04 (features §1, attentive §3.2). With the H_fix sensitivity checkpoint also retained, "final" was genuinely ambiguous. | 04 → "primary checkpoint" everywhere; feature extraction explicitly covers primary + seed-0 H_fix |
+
+### 2.3 Training/engineering contradictions
+
+| # | Issue | Ruling and fix |
+|---|---|---|
+| 18 | **cudnn.benchmark**: True in 02 §7.2 ("speed") vs False in 06 §6.2. Decisive: benchmark-mode kernel autotuning is timing-dependent (and timing varies under thermal load); it would break 06 §7.1's **bitwise resume-equivalence test**, which is the backstop the whole `warn_only` determinism stance leans on. | 02 → 06 (False + `use_deterministic_algorithms(True, warn_only=True)` + `CUBLAS_WORKSPACE_CONFIG`) |
+| 19 | **Checkpointing model**: 02 §8 specified 10-min-timer checkpoints with **mid-epoch batch-index replay**, `ckpt-{step}.pt` names, last-2 retention; 06 §6.3 specified **epoch-boundary-only** (first boundary ≥ 10 min), `last/prev/best.pt`, explicitly rejecting mid-epoch machinery as a silent-nondeterminism source. Ruling: 06 — every epoch is ≤ ~3 min at planning rates, an epoch boundary is a clean RNG cut, and the resume-equivalence test only holds under it. The license is now *checked*: G3 verifies no measured cell has epochs > ~10 min (added to 05's G3 gate). | 02 §8.1–§8.4 + state diagram → 06; G3 check added |
+| 20 | **GPU-seconds definition** (the compute-matching unit): 02 §2.2 = accumulated **CUDA-event time bracketing each step**; 05 §5.4/06 §5.3 = wall-clock while the process holds the CUDA context. Ruling: 02 — event-bracketed time is identical machinery for both arms, survives suspends by construction, and excludes dataloader/logging stalls that *differ between arms* (JEPA's mask sampling vs supervised loading); the wall-clock version silently inflates under IO stalls. This is the deliberate sign-off 06's flag 5 requested. | 05 + 06 → 02 |
+| 21 | **LR-sweep grid**: 02 §4.2 pinned the absolute grid {3e-4, 1e-3, 3e-3}; 05 §5.3 pinned a relative {÷4, ×1, ×4} grid around a **pilot-set** base. Ruling: 02 — identical for both arms, owes nothing to pilot data (no information path from GPU to the tuning protocol), strictly cleaner parity story. 2-point fallback becomes {3e-4, 1e-3}. | 05 → 02 |
+| 22 | **Sweep horizon for Arm S**: 25% of cap_S GPU-seconds (02) vs 25% of the epoch cap (05). S's budget *is* a compute cap; 02 is the coherent reading. | 05 → 02 |
+| 23 | **Sweep cost estimate**: 10–15 h (02) vs 15–20 h (05). | Harmonized to 15–20 h (conservative), re-estimated at G3 |
+| 24 | **Dependency set**: 06 §1.2 excluded `aeon` by design and planned `openml`, omitted `scipy`; but 03 §2.1/§2.3 *pin* `aeon.datasets.load_classification` and `sklearn.fetch_openml` as loaders, and 01 §6.6 mandates `scipy.linalg.eigh`. Ruling: 03 wins on loaders (published-split fidelity is the fragility channel that matters; the loader is pinned in `uv.lock` like everything else); scipy is non-negotiable for the μ core. | 06 → add `aeon`, `scikit-learn`, `scipy`; drop `openml` |
+| 25 | **Mediator storage**: 02 §6.2 requires the **full singular-value vectors**; 06 §4 stored top-64 only. RankMe is an entropy of the whole normalized spectrum — truncation silently changes the logged statistic for d_fam ∈ {128, 192, 256}. Cost of full vectors: ≤ ~2 KB/snapshot. | 06 → full vector (both the bullet and the `runs/` tree comment) |
+| 26 | **Module paths**: 01/02 referenced `tokenizer.py`/`masking.py`, `src/mu/core.py`, `python -I -m mu.verify`, `src/models/param_report.py`; 06's canonical layout is `src/jepa_mu/data/tokenizers.py`, `masks.py`, `src/jepa_mu/mu/{spectrum,predictor_side,…}.py`. `verify.py` and `param_report.py` were referenced by 01 but missing from 06's layout. | 01/02 paths → 06's layout; `mu/verify.py` + `models/param_report.py` added to 06 §2.1; 06 §2.2's "reconcile when siblings land" caveat replaced by the verified mapping |
+| 27 | **Validation-split construction**: 02 §1.5 over-generalized "10% of train, stratified, seed 0" to every dataset; 03 §4 (canonical) uses official list files for SC, speaker-disjoint blocks for AudioMNIST, 90/10 of the 80% pool for tabular. 02 also claimed the probe "needs no validation data" — contradicting its sibling's LR-grid selection. | 02 → 03/04 |
+| 28 | **Arm-S schedule length under cap-stopping was undefined** (cosine length = "the epoch cap", but S has no own epoch cap). | 02 §2.1: S's cosine length = the cell's Arm-P epoch cap; LR holds at eta_min in the never-expected hard-ceiling regime |
+
+### 2.4 Arithmetic and binding-doc errors
+
+| # | Issue | Ruling and fix |
+|---|---|---|
+| 29 | **00-PROJECT M5 total**: stated ~152 GPU-h, but its own phase list (14 + 15.5 + 45 + 54 + 30) sums to **158.5**. With M3 10.4 + M6 5 + 3 h mediator overhead, 158.5 is also what makes the 176.9 ≈ 177 h total close. | Fixed in the table and the roadmap mermaid (~158.5, mediator overhead noted) |
+| 30 | **experiment-design §3 predictor param counts** (~1.3 / ~0.9 / ~1.1 M) do not match their own pinned depth/dim. Independently re-derived this pass (MLP ratio 4, biases, projections, mask query, positional table): B1 6×111,840 + extras ≈ **0.71 M**; B2 3×198,272 + extras ≈ **0.64 M**; B3 2×789,760 + extras ≈ **1.73 M** — confirming 01's figures to the parameter. Ruling: **depth/dim are binding** (they are the pinned recipe; the counts were estimates), exactly as 01 assumed. This must be settled before gate 1 because predictor parametrization is a μ input — it now is. | Binding table corrected in place, marked, with derivation pointer |
+| 31 | **experiment-design §3 "TS/tabular cells use ≤ 32 tokens"** contradicts its own TAB candidate Jannis (54 features ⇒ 54 tokens). VRAM conclusion unaffected (54 < 64-token envelope; 01 §7.2 already says "T ≤ 54"). | Corrected in place, marked |
+| 32 | **experiment-design §6 omits two mandated costs** (its §4 requires LR sweeps and fixed-horizon re-reads; no matrix row carries either). Ruling on intended reading: 25%-horizon sweeps (~15–20 h) and seed-0 continuations (~5–8 h), both from the 63 h reserve; full-length sweeps were never the intent (+50–70 h for no information — LR failures express early). | Named reserve-funded addendum added under the budget verdict, marked |
+| 33 | **decision-memo §2 "72-cell … benefit grid"** vs the binding 24 cells everywhere else. | In-place gloss: "24-cell (× 3 pretrain seeds = 72-run)…"; paper must say 24 throughout (outline already complies) |
+
+### 2.5 Pre-registration coherence gaps
+
+| # | Issue | Ruling and fix |
+|---|---|---|
+| 34 | **Freeze-set gaps in 05 §4.2 Stage A**: the frozen artifact list omitted (a) the **recipe parametrization + EMA schedule** — μ's predictor-side inputs, without which the predictions' provenance is incomplete — and (b) the **measurement protocol and mediator definitions** H1–H5 are scored on (probe + LR grid, fixed layer, kNN config, audit seeds, κ/t, slope windows). | Items 6–7 added to Stage A |
+| 35 | **Freeze-stage tag mismatches**: 02 marked the uniform-endpoint rule, probe protocol, sweep protocol, cap rule, and snapshot cadence [PIN:G3], while 04 §0 freezes the whole measurement protocol at gate 1 (and research-question §4 requires thresholds + endpoint definitions frozen before any GPU run). None of these depends on pilot data. | All five re-tagged [PIN:G1]; genuinely pilot-dependent pins (H_fix, tabular epoch caps, slot membership, seed table, θ\* value) stay G3 |
+| 36 | **`results.csv` schema gaps**: no `checkpoint` column — the mandated H_fix sensitivity probes would collide with primary-checkpoint rows on the dedupe key — and the metric enum lacked `mrr` though the audit records MRR. | Column 13b `checkpoint` (`primary\|hfix`) added to schema + both dedupe-key statements; `mrr` added to the metric enum |
+| 37 | **H5 leverage exposure** (04 flag 8): degenerate cells are rightly never excluded, but at n = 6–9 cells/domain one collapsed cell can carry a domain ρ, and no diagnostic was pre-registered. | Report-only **leave-one-dataset-out range** per ρ_dom added to 04 §7.2, frozen, never entering pass/fail |
+| 38 | **SC candidate-pool wording**: 05 §4.2 filed predictions for "both" SC variants; 03 §6 pre-lists **three** (SC-A/B/C). A gate-3 pick of SC-C would have been outside the filed pool. | 05 → all three, subsample seed 0 named |
+| 39 | **AudioMNIST license swap rule** existed only in 03's flag text. | Now prereg text (05 Stage A item 8): license recorded at download; restrictive ⇒ pre-listed-alternate swap under the logged-deviation procedure |
+
+---
+
+## 3. Verified clean (checks run, no action)
+
+- **Citation rule:** all **32** distinct arXiv IDs cited across `docs/` appear in
+  `research/` files (scripted check, 2026-11-09). Spot-checks of newly-leaned-on IDs
+  (2607.00958 TS no-aug precedent; 2609.28086 intermediate-layer claim; 2501.18452 probe
+  cost/LR sensitivity; `jose-melo/drive-vs-decay` repo in slice 04) support their use.
+- **GPU-hour matrix:** re-added experiment-design §6 row by row: 6.0 + 3.4 + 1.0 + 9.5 +
+  4.5 + 11.0 + 4.5 + 33.0 + 12.0 + 43.0 + 11.0 + 30.0 + 5.0 + 3.0 = **176.9 ≈ 177 h** ✓;
+  runs 8+2+27+45+9+15+9+15+27+45+6 = **208** ✓. With reserve-funded items (≤ 28 h) worst
+  case ≈ 205 h ≤ 240 h working cap ≤ 300 h hard budget; ≥ 20% margin intact. Longest run
+  ~5 h ≪ 96 h.
+- **VRAM arithmetic (01 §7):** re-derived every line. A₀ = 2.18 − 1.12 = 1.06 GiB/256
+  samples ✓; B1-P 1.02 × 1.3 = 1.33 ✓; B3-P 1.40 × 1.3 = 1.82 ✓; B2-P 0.53 × 1.3 = 0.69 ✓;
+  Arm-S worst 1.31 ✓. All ≤ 3.3 GiB usable with ≥ 1.5 GiB headroom; consistent with the
+  measured 1.12/2.18 GiB points in constraints.md and ≤ the design's own ≤ 2.3 GiB.
+- **Param arithmetic (01 §4/§8):** block-level recomputation confirms 444,864 (B1),
+  198,272 (B2 predictor block), 543,168 (B3 mixer block), 789,760 (B3 predictor block),
+  and the trunk totals 5,338,752 / ~3.55 M / ~4.35 M. All families ≪ 30 M.
+- **Split arithmetic (03 §1/§4):** every train/val/test triple re-added against the
+  published counts (FordA 3,241/360/1,320 … Jannis 60,288/6,699/16,746; AudioMNIST
+  40/8/12 speakers = 20,000/4,000/6,000) — all exact. Audio frame count
+  1 + ⌊16000/512⌋ = 32 ✓. Patience formula reproduces 30/10/8/20 ✓.
+- **SE formula:** √(σ²_P/3 + σ²_S/5) at σ = 1.5 → ≈ 1.1 pts, inside the stated 0.9–1.5 ✓.
+  Disattenuation split count 3 × 10 = 30 ✓.
+- **Falsification criteria:** H1–H5 thresholds and falsifiers in 04 §7.6 match
+  research-question §4 clause for clause (including H2's underpowered rule and the
+  demoted global gate); the outline's §4 branch claims and B7 match both. No drift.
+- **Rubric:** no paid/metered APIs, no credentials, no cloud, no hosted tracking
+  anywhere in the doc set; all data sources keyless HTTPS; OpenTimestamps/remote-push
+  named only as *optional user choices*; disk ≈ 8–9 GB ≪ 30/60 GB caps; checkpoint/resume
+  mandated throughout; no Claude attribution anywhere.
+- **Pilot covers Jannis** (03 flag 3): P1 runs one B1 timing run per primary slot,
+  TAB-3 = Jannis included ✓.
+- **kNN temperature 0.07 / attentive 4-query config**: no sibling doc pins differently
+  (grep-verified); they are 04-owned secondary-endpoint pins, now mirrored in 02.
+
+---
+
+## 4. The five mandated hunts — verdicts
+
+1. **Cross-doc contradictions:** 28 found (§2.1–§2.3), all resolved with an explicit
+   canonical owner per parameter. The recurring root cause: 01/02 and 03/04/05/06 were
+   written in parallel pairs and each pinned under-specified upstream values
+   independently. Every resolution names the superseded draft in place, so no future
+   session can mistake the losing text for a second source.
+2. **Arithmetic:** one real error in docs (00-PROJECT's ~152), two in the binding design
+   (param counts, ≤ 32 tokens), all fixed; VRAM and GPU-hour re-derivations otherwise
+   confirm the writers' numbers (§3).
+3. **Rubric violations:** none found. The two external-service mentions (tag push,
+   OpenTimestamps) are correctly framed as optional and unassumed.
+4. **Pre-registration coherence:** the freeze now provably covers everything H1–H5
+   consume: μ code + tokenizers + masks (Stage A item 1), recipe/EMA predictor-side
+   inputs (new item 6), thresholds with the explicit two-stage θ\* freeze (item 4),
+   controls (item 5), the full measurement/mediator protocol (new item 7), predictions
+   for the *entire* candidate pool incl. all three SC variants (item 3). Remaining
+   gate-3 degrees of freedom were enumerated and each is either prediction-covered
+   (slot swaps, SC variant), μ-irrelevant (epoch caps, H_fix, seed table, config
+   generation — hash-checked against frozen recipes), or rule-frozen (θ\* value). **No
+   gate-3 choice can alter a filed prediction.**
+5. **Implementability from 06 + 01:** after the fixes, a fresh engineer has: exact
+   module layout with owners (06 §2), exact tokenizer/mask/recipe/μ specs (01, 03),
+   exact training/stopping/matching rules incl. S's schedule length and the cap unit
+   (02), exact endpoint and statistics definitions (04), and exact run naming, schema,
+   and freeze mechanics (05). The two things still requiring outside input are listed
+   in §5 — both are flagged in the docs at the exact point an implementer would hit
+   them, with a specified procedure, so neither forces a guess.
+
+---
+
+## 5. Unresolved (2)
+
+1. **EMA schedule value vs upstream home regime.** The pin m₀ = 0.996 → 1.0 linear is an
+   executor choice and a μ knob; 02 §1.4 mandates checking it against the transcribed
+   `jose-melo/drive-vs-decay` home-regime settings **before the gate-1 freeze**. The
+   upstream code is not in this repo, so the check cannot run in a documentation pass —
+   it is scheduled M1 work. If the transcription reveals materially different
+   home-regime EMA settings, prefer upstream's value (the anchor must look like the
+   theory's home turf) and record the change pre-freeze.
+2. **Timestamp strengthening (human decision).** Local git tags are forgeable in
+   principle (05 §4.3 discloses this). Recommendation: push the `prereg-v1` tag to any
+   existing free remote the user already has — zero new credentials if a remote exists,
+   and an independent receipt time. OpenTimestamps is the stronger but
+   external-service option. Constraints forbid *assuming* either; the user must pick
+   (or explicitly decline, which the paper then states).
+
+Everything else raised by the writers is adjudicated below — **approved, corrected, or
+operationalized** — including the two items that were requests for sign-off
+(augmentation policy: **signed off** — no stochastic augmentation in either arm, with
+the mandatory limitations sentence; GPU-seconds unit: **signed off** as CUDA-event
+accounting, §2.3 #20).
+
+---
+
+## 6. Flag resolutions, by document
+
+### 00-PROJECT.md
+1. *72-cell vs 24:* confirmed; decision-memo glossed in place (§2.4 #33). Paper says 24.
+2. *Gate order:* confirmed — gate 1 (μ freeze, the predictions) precedes the pilot;
+   gate 3 (grid composition) follows it. The workflow task text's summary was wrong;
+   00-PROJECT's reading stands.
+3. *Inferred filenames:* verified against the directory; repo map updated to the actual
+   set.
+
+### 01-model.md
+1. *Predictor param counts:* ruled **depth/dim binding**; counts corrected in the
+   binding table itself (§2.4 #30). 01's arithmetic independently confirmed.
+2. *PenDigits patch length 1 → 16 tokens:* **approved**; matches 03; enters gate 1.
+3. *FordA center-crop to 496:* **approved** — but note 03 pins dropping the **trailing**
+   4 samples while 01 says "center-crop"; for 500 → 496 the difference is 2 samples of
+   offset and immaterial to spectra; the *implementation* follows 03's trailing-drop
+   (simpler, already stated as "first 496 samples"). 01's table cell is read as "crop to
+   496" with 03 §3.1 canonical on which 4 samples go.
+4. *Context-interface asymmetry:* **framing confirmed**; now stated in the paper's
+   threats item 6 (outline §7).
+5. *B2 = conv over the embedded token grid:* **confirmed** — the family-independence of
+   μ's data-side term is decisive; a raw-spectrogram B2 would break H3's factorization
+   test by construction.
+6. *B2 tabular feature order:* **confirmed** as the design's choice; limitations
+   sentence added to outline §7 item 6.
+7. *Mixer token-mix hidden 128 / B2 GroupNorm as executor pins:* **approved** —
+   low-stakes, recipe-level, correctly G1-frozen; GroupNorm is additionally load-bearing
+   for the b128 OOM fallback (batch-size-independent stats).
+
+### 02-training.md
+1. *Uniform-probe readout for Arm S:* **confirmed** (§2.2 #11); 05 brought into line.
+2. *Fixed-horizon re-reads from reserve:* **confirmed**; now named in experiment-design's
+   budget verdict (§2.4 #32).
+3. *No-augmentation policy:* **signed off.** Either-arm augmentation would unmatch arms
+   or change the JEPA objective's semantics; the transplant literature under test is
+   largely augmentation-free; the "weak supervised baseline" critique is handled by a
+   limitations statement (outline §7 keeps benefit probe-scoped and recipe-scoped). Goes
+   into the gate-1 freeze as pinned.
+4. *LR sweeps from reserve:* **confirmed**, harmonized at 15–20 h, named upstream.
+5. *Realized-count τ:* **rejected** in favor of 04's κ = 1 / t = epoch 5 gate-1 pin
+   (§2.2 #12) — strictly less post-hoc freedom; sequencing concern thereby dissolved.
+6. *cap_S = mean over Arm P's 3 seeds:* **confirmed mean** — the cap models expected
+   practitioner cost; median couples to the middle seed, max to seed luck.
+7. *EMA pin:* in the freeze (correct); upstream value check = unresolved item 1 (§5).
+8. *Plateau-on-val-JEPA-loss residual risk:* **backstop confirmed sufficient** — the
+   retrieval-bits audit runs on every pretraining primary checkpoint and flags exactly
+   the probe+rank-blind degeneracy class (2608.20516); flagged cells stay in (low-μ
+   collapse is a *prediction target*), and the new leverage diagnostic (§2.5 #37) makes
+   any resulting single-cell dominance visible.
+
+### 03-data.md
+1. *PenDigits:* consistent with 01 after #5; cross-check note updated in place.
+2. *FordA truncation:* no sibling pads (grep-verified); trailing-drop canonical.
+3. *Jannis 54 tokens:* binding doc corrected (§2.4 #31); pilot times Jannis explicitly ✓.
+4. *California-Housing-class = compute-class descriptor:* **confirmed** — regression is
+   incompatible with the probe-accuracy endpoint; slots are classification-only. The
+   design row's phrase is read as a cost reference, as 03 does.
+5. *Disk ≈ 8–9 GB:* **confirmed**; prereg quotes the larger number (the design's ≈ 7 GB
+   excluded retained archives; both ≪ caps).
+6. *AudioMNIST license:* record-at-download **approved**; swap rule now verbatim prereg
+   text (§2.5 #39).
+7. *Audio gate-ordering (SC-A/B/C all μ-scored at P0, timing-only selection):*
+   **confirmed** as matching decision-memo changes 1–2 — the pilot picks among
+   pre-filed predictions by wall-clock only; no information path from μ or accuracy to
+   the choice.
+8. *Validation splits as new pinned content:* **confirmed needed** (upstream mandates
+   plateau stopping but builds no val sets); 02 now consumes exactly these (§2.3 #27).
+   Cap accounting is unaffected: cap_S is *measured* from Arm P runs that themselves
+   train on train-minus-val, so no full-split assumption exists anywhere.
+
+### 04-evaluation.md
+1. *3-point probe-LR grid = "frozen LR protocol":* **confirmed** under the
+   forking-paths standard — the grid is pinned, symmetric, selected by a deterministic
+   rule applied identically to P/S/R; the dangerous freedom (layer/architecture
+   selection) stays closed. A single global LR is the *more* biased alternative
+   (2501.18452). 02 brought into line (§2.2 #10).
+2. *θ\* two-stage freeze:* **confirmed** — research-question H2's own mechanism text
+   names the CIFAR anchor as a calibration input, so the two-stage structure is
+   implicit upstream; 05's Stage A item 4 now requires the prereg to state it
+   explicitly. Value lands at gate 3, before any grid run, never revised.
+3. *d's noisy denominator:* keep the design's d as primary (binding), Hedges column as
+   sensitivity — **and** the rank-based primaries do *not* make it moot (denominator
+   noise can reorder cells); that is exactly why the Hedges column and the cluster
+   bootstrap stay. No further action.
+4. *Arm P plateau metric unnamed upstream:* confirmed pinned by 02 §1.6 (val JEPA loss,
+   8 frozen draws) / §2.3 (val top-1 for S); both checkpoints retained (04 §1/§2).
+5. *L1 summary choice:* **early-rank slope stays primary**; the realized count (the
+   theory's own statistic) stays the pre-listed secondary. Reason: the count depends on
+   a threshold convention even at κ = 1, while the slope uses the whole early window
+   and is the lower-variance instrument at 3 seeds; the secondary is reported anyway,
+   so the theory-native reading is never lost. Frozen now, before gate 1, as required.
+6. *kNN temp / attentive config:* no sibling conflict (grep-verified); 02 mirrors 04.
+7. *C1/C3 tied ranks:* **confirmed**; the paper's H5 text now explicitly separates
+   dataset-level controls from the backbone-aware C4/C5 (outline §3.1 row 5.6).
+8. *Degenerate-cell leverage:* **accepted, with the new pre-registered report-only
+   leave-one-dataset-out diagnostic** (§2.5 #37).
+
+### 05-experiments.md
+1. *LR-sweep reading:* ruled 25%-horizon-from-reserve (§2.4 #32); grid/horizon
+   harmonized to 02 (§2.3 #21–22).
+2. *P7 distributed eval:* **confirmed** — interleaved probe fits are *required* by the
+   cap definition (cap_S includes Arm P's probe cost) and by the read-only interims;
+   P7 as terminal catch-up/audit with the same 5 h total is faithful to the matrix.
+3. *results.csv grain:* **confirmed** it supports every pre-registered analysis — the
+   cluster bootstrap needs per-(training-seed, probe-seed) rows (present), the variance
+   decomposition needs seed replicates (present), disattenuation needs per-seed grids
+   (present); derived-quantities-never-stored approved. One schema gap found and fixed
+   (`checkpoint` column + `mrr`, §2.5 #36).
+4. *Anchor no-scratch:* **confirmed** — the 6-run matrix row and the anchor's L1-only
+   purpose agree; no sibling assumed an anchor benefit cell (grep-verified; anchor cells
+   are `in_grid = false` and excluded from H1–H5).
+5. *72-cell memo wording:* fixed at source (§2.4 #33).
+6. *Timestamp strengtheners:* unresolved item 2 (§5) — human decision.
+7. *Siblings absent at authoring:* reconciled; slugs/enums/paths now agree
+   doc-set-wide (§2.3 #26).
+8. *SE/totals re-check:* independently confirmed (§3).
+9. *SC subsample prereg safety:* pool extended to all three variants (§2.5 #38); the
+   gate-3 DOF audit (§4.4) found no other freedom that can touch a filed prediction.
+
+### 06-engineering.md
+1. *pyproject/uv.lock materialize-from-venv:* **approved** — pyproject written to match
+   the benchmarked venv, `pip freeze` snapshot as safety net, `uv sync --frozen`
+   thereafter; the +cu132 index must be declared via `[tool.uv.sources]` so the lock
+   resolves from the correct wheel index. Must complete before gate 1 (env fingerprint
+   is prereg-trail input) — it is M1's first task, as written.
+2. *Module mapping:* reconciled against the final 01–04 (§2.3 #26); mapping table
+   lead-in updated.
+3. *Epoch-boundary checkpointing:* **approved**; the licensing arithmetic is now a
+   mandatory G3 check (no measured cell with epochs > ~10 min), added to 05's G3 gate.
+4. *`warn_only=True`:* **approved.** A hard-fail would trade a bounded, logged,
+   per-run-recorded nondeterminism residue for 3 a.m. crashes mid-grid; the bitwise
+   resume-equivalence test is the operative guarantee, and any op that mattered would
+   fail it. Event-log capture of each warning keeps the residue auditable.
+5. *GPU-seconds:* **signed off as CUDA-event accounting** (§2.3 #20), superseding this
+   doc's wall-clock phrasing.
+6. *`openml` vs manual export:* resolved differently — `sklearn.fetch_openml` per 03's
+   pin (§2.3 #24), keeping one split-logic source; the manual-CSV fallback remains
+   available if the fetch path breaks.
+7. *Thermal stats on short runs:* **confirmed harmless** — no analysis consumes per-run
+   thermal columns as anything but context; the global sidecar log plus long runs carry
+   the thermal story. No action.
+
+### docs/paper/outline.md
+1. *24-cell wording:* confirmed; source glossed.
+2. *Figure count:* **keep 8** — one per hypothesis plus grid/schematic/anchor is the
+   auditable mapping; the plateau-vs-fixed-horizon panel remains the designated
+   promotion candidate if a later pass (or a referee) disagrees.
+3. *Venues:* **confirmed arXiv cs.LG (+ optional stat.ML cross-list) only** — naming
+   2027 venues would be speculation the repo's verification discipline cannot back; a
+   conference plan, if wanted, is a separate dated decision.
+
+---
+
+## 7. Residual risks the docs correctly carry (no action, listed for the record)
+
+- Tabular may be sign-unresolvable (decision-memo residual risk 1) — tolerated by
+  design; the domain still feeds sign/mediator analyses.
+- Planning throughput for the TS block (~0.35 h/run) looks optimistic for
+  ElectricDevices (8k samples × 300 epochs); immaterial because **every** planning
+  number is replaced by a G2 measurement before the grid freezes, and even a 2× miss on
+  P2 (~+10 h) fits the reserve.
+- The attentive-probe delta is a seed-0-encoder quantity (3 probe seeds, domain-mean
+  over cells); it is context, never a headline number, so the ≥ 3-seed MUST does not
+  bind — the docs say so explicitly.
+- experiment-design §1's "github soundata mirror" vs 03's canonical
+  `soerenab/AudioMNIST`: 03's verify-URL-at-download + pinned-commit procedure covers
+  either origin; whichever resolves is hashed and frozen.

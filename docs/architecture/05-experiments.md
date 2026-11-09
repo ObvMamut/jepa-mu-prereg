@@ -1,0 +1,671 @@
+# 05 — Experiments: the Run Matrix, Operationalized
+
+**Role:** architecture spec (experiments) · **Date:** 2026-11-09
+**Binding inputs:** `research/question/experiment-design.md` (source of truth for datasets,
+arms, budgets, endpoints — this document *operationalizes* it and never redefines it),
+`research/question/research-question.md` (H1–H5 and all pre-registered thresholds),
+`research/question/decision-memo.md` §4–§5 (gates, switch triggers, fallback),
+`research/constraints.md` (hardware numbers).
+**Companion:** `06-engineering.md` (the substrate this plan runs on: env, src layout,
+config system internals, logging, monitoring, tests, laptop playbook).
+**Citation discipline:** every arXiv ID below already appears in `research/` files; none is
+cited from memory.
+
+---
+
+## 0. What this document is (and is not)
+
+`experiment-design.md` answers *what experiments and why*. This document answers *how they
+actually get executed on this laptop, in what order, under what names, with what paper
+trail*. The distinction matters for a pre-registered study: the scientific design is frozen
+before compute is spent, so the execution layer must be able to prove, months later, that
+what ran is what was registered. Everything here is therefore built around three ideas:
+
+1. **Every run has one name, one config file, one directory, and one row-set in
+   `results.csv`** — a bijection you can audit with `grep`.
+2. **The freeze is mechanical, not ceremonial** — git tags, commit hashes, and content
+   hashes, recorded in a document that cannot silently drift (§4).
+3. **Gates are cheap and early** — the plan already orders phases
+   cheapest-decisive-first; this document adds the explicit go/no-go check at each
+   boundary, so a doomed plan dies after hours, not weeks.
+
+If anything here appears to contradict `experiment-design.md`, that file wins and the
+discrepancy belongs in §9 (Flags for red-team), not in a silent local fix.
+
+---
+
+## 1. Execution overview
+
+### 1.1 Why this order (the teaching version)
+
+The phase order is inherited verbatim from experiment-design §6 and exists for one reason:
+**information per GPU-hour is front-loaded**. P0 costs zero GPU and can kill the whole
+question (pipeline trigger). P1 costs ~10 h and retires the two assumptions worth >100 h of
+swing (SpeechCommands tokenization cost; tabular slot class) while also checking, via the
+CIFAR μ-boundary smoke test, that our μ implementation reproduces the theory's home-regime
+behavior — if it cannot, every later number would be uninterpretable. P2 (time series) is
+the cheapest complete domain (~14 h) and directly engages the backbone-dependence puzzle of
+arXiv:2609.31680, so after ~25 h total we either have a live first domain or an early,
+cheap reality check. The expensive blocks (SpeechCommands, tabular) run only after a
+two-domain interim picture exists. The anchor (CIFAR-100) runs last because its go/no-go
+weight was already carried by the week-one smoke test; the 200-epoch version is reporting
+and tie-in, not a gate.
+
+### 1.2 Phases and gates at a glance
+
+```mermaid
+flowchart TD
+    accTitle: Execution phases and gates
+    accDescr: Phases P0 through P7 run in order. Week-one gates G1 to G4 sit between P0, P1 and the grid phases. Each grid phase ends in a quality-control and budget gate. Three standing triggers - scoop, pilot-budget, pipeline - can divert to the fallback question at any gate.
+
+    P0["P0 μ-freeze + pre-registration<br/>(CPU only, 0 GPU-h)"] --> G1{"G1: pipeline frozen,<br/>predictions filed,<br/>μ non-degenerate?"}
+    G1 -- "degenerate" --> FB["SWITCH: fallback question<br/>(pipeline trigger)"]
+    G1 -- ok --> P1["P1 pilot: 8 slot timings +<br/>2 μ-boundary smoke runs +<br/>thermal re-bench (~10.4 GPU-h)"]
+    P1 --> G2{"G2: pilot measured;<br/>smoke test reproduces<br/>home-regime boundary?"}
+    G2 -- "code bug" --> FIX["debug μ/train code,<br/>re-run smoke (reserve)"] --> G2
+    G2 -- ok --> G3{"G3: grid re-budgeted ≤ 180 h<br/>with ≥2 datasets/domain?"}
+    G3 -- no --> FB
+    G3 -- ok --> G4{"G4: commit-time scoop<br/>re-sweep clean?"}
+    G4 -- scooped --> FB
+    G4 -- ok --> P2["P2 time series: 27 P + 45 S (~14 h)"]
+    P2 --> QC2{"QC/budget gate"} --> P3["P3 AudioMNIST: 9 P + 15 S (~15.5 h)"]
+    P3 --> QC3{"QC/budget gate +<br/>two-domain interim (read-only)"} --> P4["P4 SpeechCommands: 9 P + 15 S (~45 h)"]
+    P4 --> QC4{"QC/budget gate"} --> P5["P5 tabular: 27 P + 45 S (~54 h)"]
+    P5 --> QC5{"QC/budget gate"} --> P6["P6 anchor CIFAR-100: 6 P (~30 h)"]
+    P6 --> P7["P7 final eval sweep + audits (~5 h)"]
+    P7 --> AN["Scorecard: H1–H5 + mediator chain<br/>+ variance decomposition (§8)"]
+
+    classDef gate fill:#dbeafe,stroke:#2563eb,color:#1e3a5f
+    classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    class G1,G2,G3,G4,QC2,QC3,QC4,QC5 gate
+    class FB,FIX warn
+```
+
+The three standing triggers (scoop / pilot-budget / pipeline, decision-memo §5) are
+evaluated at every gate and weekly during long phases (§8.3). GPU-hour figures are the
+planning numbers from experiment-design §6; **every one of them is replaced by a measured
+number at G2/G3 before grid training starts.**
+
+---
+
+## 2. Identity: cells, runs, names
+
+### 2.1 Why naming is a scientific instrument here
+
+With ~208 training runs, ~250 probe fits, and a pre-registration that must survive
+adversarial reading, "which run is this?" cannot depend on anyone's memory. The naming
+scheme below makes every artifact self-describing and collision-free: the run id *is* the
+config filename *is* the run directory *is* the join key in `results.csv`. A reviewer (or
+a future Claude session) can reconstruct the entire study from filenames alone.
+
+### 2.2 Vocabulary (canonical slugs)
+
+| Entity | Slugs | Notes |
+|---|---|---|
+| Domain | `ts`, `audio`, `tab`, `anchor` | anchor is outside the 24-cell grid |
+| Dataset | `forda`, `elecdev`, `pendigits`, `sc35`, `audiomnist`, `cifar100`; tabular slots are `TAB-1..3` until gate 3, then become their OpenML-name slugs (e.g. `adult`, `helena`, `jannis`) recorded in the gate-3 amendment | pinned versions per experiment-design §1 |
+| Backbone | `b1` (ViT-Tiny-class), `b2` (Conv/TCN), `b3` (Mixer/MLP) | recipes per experiment-design §3 |
+| Arm | `jepa` (Arm P), `sup` (Arm S), `rand` (Arm R) | `rand` is probe-only, near-free |
+| Cell | `{dataset}__{backbone}` e.g. `forda__b1` | 24 grid cells = 8 datasets × 3 backbones; anchor cells `cifar100__b1`, `cifar100__b3` |
+| Phase | `p0`…`p7` | per experiment-design §6 |
+
+### 2.3 Run naming scheme
+
+```
+run_id := {phase}-{dataset}-{backbone}-{arm}-s{seed}[-{suffix}]
+```
+
+Examples:
+
+| run_id | Meaning |
+|---|---|
+| `p1-forda-b1-jepa-s0` | pilot timing run, FordA, ViT family, JEPA arm, seed 0 |
+| `p1-cifar100-b1-jepa-s0-mulo` / `-muhi` | the two μ-boundary smoke runs (below/above the published boundary via the mask-ratio knob) |
+| `p2-elecdev-b3-jepa-s2` | grid pretraining run |
+| `p2-elecdev-b3-sup-s4` | matched scratch run (5 scratch seeds: s0–s4) |
+| `p2-elecdev-b3-jepa-s0-lrA` | LR-sweep tuning run, point A of 3 (§5.3) — **tuning runs never produce `results.csv` endpoint rows** |
+| `p6-cifar100-b3-jepa-s1` | anchor run |
+
+Rules:
+
+- Lowercase, hyphen-separated, no free text except the controlled suffixes
+  `-lrA/-lrB/-lrC` (tuning) and `-mulo/-muhi` (smoke test).
+- `run_id` is immutable. A failed run that must be re-executed keeps its `run_id`
+  (same seed — seeds are never rotated, §7); the old attempt's directory is renamed
+  `runs/{run_id}.failed.{n}` and kept (it is evidence, and its GPU-hours still count
+  against the budget ledger).
+- Evaluation jobs are not runs: a probe fit is identified by
+  `(run_id, endpoint, probe_seed, layer, checkpoint)` and lives only as rows in `results.csv`
+  plus a log line in the owning run's directory.
+
+### 2.4 The cell ledger
+
+`results/cells.csv` is generated at gate 3 and lists all 24 grid cells + 2 anchor cells
+with: `cell_id, domain, dataset, backbone, in_grid (bool), n_test, epoch_cap,
+planned_gpu_h_P, planned_gpu_h_S, mu_unstable_count, mu_secondaries..., controls...`
+(μ columns are copied verbatim from the frozen P0 predictions — the join of predictions
+to outcomes happens in analysis code, never by hand).
+
+---
+
+## 3. Config file convention
+
+The rationale for the config *system* (plain YAML + typed dataclasses, no Hydra) lives in
+`06-engineering.md` §3. Here is the convention the experiment layer sees:
+
+```
+configs/
+  base.yaml              # trainer defaults: optimizer, AMP, checkpoint cadence, logging
+  datasets/{slug}.yaml   # data manifest ref, tokenizer, mask spec, classes, epoch cap, n_test
+  backbones/{b1,b2,b3}.yaml
+  arms/{jepa,sup,rand}.yaml
+  runs/                  # GENERATED: one fully-resolved YAML per run_id (flat, no includes)
+```
+
+- A run's config is produced by `tools/gen_configs.py` as
+  `deep-merge(base ← datasets/X ← backbones/Y ← arms/Z ← per-run fields)` and written to
+  `configs/runs/{run_id}.yaml`. **The resolved file is flat and self-contained** — you can
+  read one file and know everything about the run, with no include-chasing.
+- Per-run fields are exactly: `run_id`, `seed`, `lr` (the sweep winner, §5.3), `phase`,
+  and (scratch arms only) `compute_cap_gpu_s` (§5.4).
+- The generated set for the grid is a **gate-3 artifact**: committed in one commit, listed
+  file-by-file with SHA-256 in the gate-3 pre-registration amendment (§4.4). After that
+  commit, editing a run config requires a new amendment — there is no such thing as a
+  quiet config tweak.
+- At launch, the runner copies the resolved config into `runs/{run_id}/config.yaml` and
+  records its hash in `runs/{run_id}/meta.json`; the copy is what the run actually reads.
+  **Why the copy:** if a bug is ever found in `gen_configs.py`, we can prove which runs
+  executed under which exact bytes.
+
+**Why no CLI overrides anywhere:** a shell-history override is invisible to the
+pre-registration audit trail. Every knob either lives in a committed YAML file or does not
+exist. (This is the operational half of the forking-paths defense — review 1 §4.4.)
+
+---
+
+## 4. Pre-registration freeze mechanics
+
+### 4.1 Why the mechanics are this heavy
+
+The study's core claim is "predictions were filed *before* any GPU run." That claim is only
+as strong as its paper trail. Everything below is local and free (constraints.md: no
+services, no credentials) and takes under an hour of work; it buys the ability to hand a
+skeptic a commit hash and a set of content hashes and say: *check them yourself*.
+
+### 4.2 What gets frozen, in two stages
+
+**Stage A — gate 1 (the μ-freeze, before any GPU run).** Frozen artifact set:
+
+1. **μ pipeline code**: everything under `src/jepa_mu/mu/` plus the tokenizer and mask
+   implementations it calls (`src/jepa_mu/data/tokenizers*`, `.../masks*`) — the pipeline
+   includes its inputs' definitions, or the freeze is a fiction.
+2. **Pipeline spec**: tokenizer and mask tables (experiment-design §2), aggregation
+   statistic (= unstable-mode count, primary), the pre-listed secondaries (max μ,
+   fraction μ > 1) and side-ablated variants (data-only, predictor-only).
+3. **Predictions**: `prereg/predictions-v1.csv` — one row per (dataset-candidate ×
+   backbone), produced by running the frozen pipeline on CPU. **Candidate-pool rule:**
+   this table covers the 8 primary slots *and every pre-listed alternate* from
+   experiment-design §1 (StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian,
+   SpokenArabicDigits, SC-v2 12-class, the next-cheapest T-JEPA tabular sets), plus the
+   anchor, plus — for SpeechCommands — **all three pre-listed variants** (SC-A full,
+   SC-B 50% subsample, SC-C 25% subsample, subsample seed 0 — `03-data.md` §6).
+   *Why:* gate 3 may swap a slot based on pilot timing; because every swap target's
+   prediction is already filed, no swap can ever require a post-hoc μ computation. This is
+   what keeps the pre-registration intact under slot changes.
+4. **Thresholds**: the H1–H5 quantitative predictions and falsification criteria, copied
+   verbatim from `research-question.md` §4 into `prereg/preregistration.md`, together with
+   the H2 sign-threshold calibration rule (home-regime boundary + CIFAR anchor cell,
+   frozen before grid runs) **stated explicitly as a two-stage freeze** — rule at gate 1,
+   numeric θ\* instantiated at gate 3, never revised (04-evaluation §7.3).
+5. **Controls**: computed values of the H5 trivial baselines per candidate cell (dataset
+   size, spectral-decay slope, intrinsic dimension via MST estimator — arXiv:2606.03338)
+   — these are CPU quantities and freeze with the predictions so no control can be
+   "re-tuned" after outcomes are visible.
+6. **Recipe parametrization** (red-team addition 2026-11-09): the three backbone
+   families' predictor dims/depths and the EMA schedule (m₀ = 0.996 → 1.0 linear over
+   the epoch cap) — these are μ's predictor-side inputs (`01-model.md` §4,
+   `02-training.md` §1.4) and must be in the frozen set, or the predictions' provenance
+   is incomplete.
+7. **Measurement protocol** (red-team addition 2026-11-09): the frozen endpoint and
+   mediator definitions of `04-evaluation.md` copied into the prereg — probe
+   architecture + fixed layer + the 3-point LR grid, kNN config, retrieval-audit
+   procedure (mask seeds 1001/1002), snapshot cadence + medprobe subset seeds, the
+   realized-count definition (κ = 1, t = epoch 5), the L1 early-rank-slope window
+   (epochs 0–5), the one-epoch-diagnostic window (epoch 1), and the report-only leverage
+   diagnostic (04-evaluation §7.2). H1–H5 are scored on these instruments; they freeze
+   with the thresholds.
+8. **AudioMNIST license-contingent swap rule** (red-team addition 2026-11-09): the
+   license recorded at download; if it proves research-restrictive, AU-2 swaps to a
+   pre-listed alternate under the standard logged-deviation procedure (`03-data.md`
+   §2.2 + Flags) — the rule itself is prereg text so the swap can never look ad hoc.
+
+**Stage B — gate 3 (the grid-freeze, after the pilot, still before any grid run).**
+Frozen: final slot membership (which named candidates fill TAB-1..3, the SC variant),
+`configs/runs/*.yaml` for the whole grid, `results/cells.csv`, the queue order
+(`queue.csv`), the per-cell epoch caps, and the degradation ladder (§5.6). Stage B is an
+**amendment** — it never modifies a Stage-A file.
+
+### 4.3 How the freeze is recorded (exact procedure)
+
+The subtlety: a document cannot contain the hash of a commit that contains the document.
+The ordering below resolves it — *hashes certify files, the commit certifies the document,
+the tag certifies the commit*:
+
+1. Compute SHA-256 of every file in the frozen set:
+   `sha256sum <files> > prereg/MANIFEST-v1.sha256` (sorted, relative paths).
+2. Write `prereg/preregistration.md`: the thresholds (§4.2 item 4), the pipeline spec, the
+   predictions table (inlined or referenced by hash), and the full contents of
+   `MANIFEST-v1.sha256`.
+3. `git add` the frozen set + manifest + prereg doc; **one commit**, message
+   `prereg: freeze mu pipeline + predictions (gate 1)`.
+4. `git tag -a prereg-v1 -m "<commit hash>; <date -u>; sha256(MANIFEST-v1)=<hash of the manifest file itself>"`
+   — the annotated tag stores the commit hash and the manifest hash in its message.
+5. Append the tag name, commit hash, and UTC timestamp to `results/gate-ledger.md`
+   (§5.5) — the one place where all gate events accumulate.
+
+Verification later is mechanical: `git verify-tag` is not needed (no signing
+infrastructure); `git show prereg-v1`, then `sha256sum -c prereg/MANIFEST-v1.sha256` at
+that commit must pass bit-for-bit.
+
+**Honesty note (also in §9):** a local git timestamp is good evidence, not proof — a
+determined forger can backdate commits. Two free strengtheners, left to the user's choice:
+push the tag to any existing free remote (an independent server records receipt time), or
+run OpenTimestamps on the manifest (free, but an external service — not assumed here). The
+paper will describe exactly what was done and claim no more.
+
+### 4.4 Amendments
+
+Amendments are **append-only**: `prereg/amendment-{n}-{reason}.md` + an updated manifest
+`MANIFEST-v1.{n}.sha256` + tag `prereg-v1.{n}` (same procedure as §4.3). The gate-3
+grid-freeze is amendment 1. Any later deviation (a dataset swap under the pre-listed
+alternates rule, a degradation-ladder activation) is its own numbered amendment stating
+*what changed, why, which pre-listed rule authorized it, and what was already observed at
+the time*. The last clause is the anti-fooling device: an amendment filed after seeing
+partial results must say so, and the analysis treats anything it touched as exploratory.
+
+---
+
+## 5. Phase-by-phase execution plan
+
+Planning hours below are experiment-design §6's numbers (the source of truth); G3 replaces
+them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
+
+### P0 — μ-freeze + pre-registration (0 GPU-h, ~2–3 days of CPU/paperwork)
+
+- **Runs:** none on GPU. CPU jobs: download + manifest-hash all candidate datasets
+  (`data/` with per-file SHA-256 manifests; published train/test counts re-verified at
+  download time and recorded — experiment-design §1); compute μ + secondaries +
+  side-ablations + H5 controls for the full candidate pool; write predictions CSV.
+- **Gate G1 (go/no-go):**
+  - Freeze procedure §4.3 completed (tag `prereg-v1` exists).
+  - **Pipeline trigger check:** the unstable-mode count is non-degenerate across the
+    candidate grid — not all-zero and not all-saturated, *and* the same holds for every
+    pre-listed secondary (decision-memo §5 trigger 3). If degenerate under every
+    statistic: **switch to fallback** having spent 0 GPU-h.
+  - μ determinism test passes (bitwise-identical outputs on two runs — 06 §7).
+- **Output:** `prereg/` tree, `predictions-v1.csv`, dataset manifests.
+
+### P1 — pilot: timings, smoke test, thermal re-bench (~10.4 GPU-h)
+
+- **Runs:** (a) 8 timing runs, one per primary slot, `b1`, `jepa`, seed 0, ≤30 epochs —
+  these measure img/s, epoch wall-clock, peak VRAM, and dataloading overhead per slot on
+  *this* GPU; (b) 2 μ-boundary smoke runs on CIFAR-100 (`-mulo`/`-muhi`, mask-ratio knob
+  pinned to straddle the published boundary of arXiv:2610.02344), 75 epochs, with full
+  mediator logging; (c) 1 h sustained thermal re-bench (`tools/bench_gpu.py` variant,
+  06 §5) to set the measured throttle discount.
+- **Gate G2 (go/no-go):**
+  - All 8 slots measured; any slot that fails to download/parse → pre-listed alternate
+    substituted (logged; its prediction is already filed per §4.2).
+  - **Smoke test:** the `-muhi` run shows rank growth and the `-mulo` run shows
+    collapse-side behavior in the mediator logs, in the direction the theory's home
+    regime mandates. Failure here means *our code is wrong, not the theory*
+    (experiment-design §1, anchor rationale) → debug and re-run from the 63 h reserve;
+    this gate cannot be waived. Persistent failure after debugging (reserve spend
+    > ~10 h on the smoke test alone) escalates to the pipeline trigger.
+- **Gate G3 (grid-freeze):** re-budget every phase from measured rates (including the
+  measured thermal discount); fix TAB-1..3 (≤ 0.5 A100-h class only — the load-bearing
+  restriction) and the SC variant; verify from the measured timings that **no cell's
+  epoch exceeds ~10 min** (else that cell gets mid-epoch checkpointing — 06 §6.3's
+  epoch-boundary relaxation is licensed by this check); regenerate `configs/runs/`,
+  `cells.csv`, `queue.csv`; freeze the degradation ladder (§5.6); file amendment 1.
+  **Go only if** planned total
+  ≤ 180 h with ≥ 2 datasets per domain and all power requirements intact (decision-memo
+  §4.2 change 4); otherwise **pilot-budget trigger → fallback**.
+- **Gate G4 (scoop re-sweep):** re-run review 1's q1–q8 against the arXiv API; check
+  2610.02344 for revisions/follow-ups. Any μ-bridge / transplant-benefit-prediction hit →
+  **scoop trigger → fallback**. Clean → record in gate ledger; grid training starts.
+
+### P2 — time series grid (~14 h: 27 `jepa` + 45 `sup` runs + probes)
+
+- **Order within the phase (and every grid phase):**
+  1. LR sweeps (§5.3) for all cells, both arms;
+  2. all `jepa` runs (3 seeds × 9 cells), each followed immediately by its feature-cache +
+     probe/kNN fits (so `results.csv` rows exist before scratch runs start);
+  3. per-cell compute caps derived (§5.4);
+  4. all `sup` runs (5 seeds × 9 cells), each followed by its own feature-cache +
+     probe/kNN fits — the **uniform endpoint rule** (02-training §0, 04-evaluation §2):
+     Arm S's supervised head is discarded at eval and the identical frozen probe is refit
+     on its frozen trunk, so Δ never mixes readout effects; the head's own test accuracy
+     is logged as a secondary sanity number only — endpoint rows written;
+  5. `rand` floors (probe-only, minutes).
+- **QC gate (standard checklist §5.5)** + first **read-only interim**: within-domain
+  Spearman and sign table computed and written to the gate ledger. *Read-only* means: the
+  numbers are recorded, nothing downstream (thresholds, slots, caps) may change in
+  response — interim peeks are honest only if they are powerless (the thresholds were
+  frozen at gate 1 precisely so a peek cannot bend them).
+
+### P3 — AudioMNIST (~15.5 h: 9 + 15 runs) → two-domain interim
+
+Same internal order as P2. The QC gate adds the **two-domain interim** (TS + AU-2),
+recorded read-only in the gate ledger before the two most expensive blocks are committed.
+
+### P4 — SpeechCommands (~45 h: 9 + 15 runs)
+
+The single most expensive transplant block. Runs at the gate-3-pinned variant
+(32×32 log-mel, or the pre-listed subsample option if that is what G3 fixed). QC gate.
+
+### P5 — tabular (~54 h: 27 + 45 runs)
+
+The noise-limited-risk domain runs last among transplant domains by design: if its cells
+prove sign-unresolvable (expected risk — arXiv:2609.25541's ~1 pt spreads), the two-domain
+core is already banked. QC gate.
+
+### P6 — anchor (~30 h: 6 `jepa` runs, CIFAR-100 × {b1, b3} × 3 seeds)
+
+**No scratch arm**: the anchor exists to tie link L1 to the theory's validated home regime
+(if L1 fails *here*, our code is wrong, not the theory), not to add a benefit cell. Its
+rows carry mediator trajectories + probe endpoints for the L1 analysis only, and its cells
+are marked `in_grid = false`.
+
+### P7 — final eval sweep + audits (~5 h total, partially interleaved)
+
+Probe/kNN fits actually execute *inside* each phase (step 2 above) so interims exist; P7
+is the terminal pass that (a) re-runs any missing/failed fits, (b) runs the
+retrieval-bits-vs-chance audit (arXiv:2608.20516) on every final checkpoint, flagging — 
+never silently dropping — degenerate cells, (c) computes attentive-probe deltas once per
+domain (arXiv:2506.10178), and (d) runs `rand` floors anywhere still missing. The 5 h
+budget line in experiment-design §6 covers the *sum* of interleaved and terminal eval
+work (interpretation flagged in §9).
+
+### 5.3 Tuning protocol (operationalizing "equal tuning budget")
+
+Experiment-design §4 mandates a 3-point LR sweep on seed 0 per cell per arm, winner reused
+for all seeds (arXiv:2003.08505 discipline). The matrix does not carry an explicit cost row
+for this (flagged in §9), so the sweep is specified here to be cheap and is charged to the
+reserve:
+
+- Sweep points: the pinned absolute grid **{3e-4, 1e-3, 3e-3}** at batch 256 — canonical
+  per `02-training.md` §4.2 (an earlier draft here used a relative {÷4, ×1, ×4} grid
+  around a pilot-set base; superseded: the absolute grid is identical for both arms and
+  owes nothing to pilot data, the cleaner parity story).
+- Sweep runs truncate at **25% of the arm's budget** — Arm P: 25% of the epoch cap;
+  Arm S: 25% of cap_S GPU-seconds (`02-training.md` §4.2) — pick by the arm's own
+  plateau metric at that horizon; suffix `-lrA/B/C`.
+- Winner's LR is written into the three (or five) real run configs at generation time.
+- Cost estimate at planning rates: ~15–20 GPU-h total across the grid (2 extra short runs
+  × 48 cells-arms, dominated by SC and tabular) — **from the 63 h reserve**, re-estimated
+  at G3 with measured rates. If the measured estimate exceeds 25 h, the pre-registered
+  fallback is a 2-point sweep ({3e-4, 1e-3}) — this choice belongs to G3, not to mid-grid
+  discretion.
+- Tuning runs produce no endpoint rows; their GPU-h land in the budget ledger under
+  `tuning`. Parity holds by construction: both arms get exactly one sweep of identical
+  shape.
+
+### 5.4 Compute caps (operationalizing "total-compute-matched")
+
+After a cell's three `jepa` seeds finish: `cap_gpu_s(cell) = mean over seeds of
+(pretrain GPU-seconds + probe GPU-seconds)`. The cell's `sup` configs are then generated
+with `compute_cap_gpu_s` set; the supervised trainer stops at plateau *or* cap, whichever
+first (`stopped_by` records which). GPU-seconds = **accumulated CUDA-event time
+bracketing each training step (plus probe-fit steps)**, persisted in every checkpoint —
+canonical per `02-training.md` §2.2 (red-team ruling: event-bracketed accounting is
+identical machinery for both arms, survives suspends by construction, and excludes
+dataloader/logging stalls that differ between arms; 06 §5's earlier
+wall-clock-while-context-held phrasing is superseded). Cooldown pauses between runs do
+not count by construction.
+Caps are recorded in `results/cell_budgets.csv`. *Why mean rather than min/max:* the cap
+models "the compute a practitioner would have spent pretraining," and the mean over seeds
+is the unbiased version of that; min/max would couple the cap to seed luck.
+
+### 5.5 The standard QC/budget gate (end of every grid phase)
+
+Checklist, recorded as a block in `results/gate-ledger.md` (one markdown file, append-only,
+committed after each gate — the human-readable spine of the whole study):
+
+1. **Completeness:** every planned run of the phase has `status=done` and all its
+   endpoint rows exist (dedupe-key count check against the queue).
+2. **Audit flags:** retrieval-bits audit run on the phase's final checkpoints; degenerate
+   cells flagged with `status=flagged_degenerate` in `results.csv` (kept, flagged — never
+   deleted).
+3. **Variance sanity:** per-cell seed SDs within the planning envelope (~1–2 pts,
+   experiment-design §8). SDs wildly larger → power assumptions broken → pause and review
+   before the next phase (this is a *review* trigger, not a threshold change — thresholds
+   are frozen).
+4. **Budget:** cumulative measured GPU-h vs plan; projected total =
+   spent + Σ(remaining planned × measured-rate/planned-rate). Projected > 240 h →
+   activate degradation ladder (§5.6). Projected > 240 h even after the full ladder →
+   pilot-budget trigger → fallback.
+5. **Thermal/throughput:** weekly thermal summary from the monitor (06 §5); sustained
+   throughput < 75% of pilot rate → investigate before continuing.
+6. **Scoop watch:** weekly during P2–P6 (and at every gate): re-run the q1–q8 sweep;
+   log "clean" or escalate the scoop trigger.
+7. **Read-only interim** (P2, P3 only): within-domain tables appended to the ledger.
+
+### 5.6 The degradation ladder (frozen at G3)
+
+When the budget gate demands cuts, they come from this pre-registered list, in order,
+never from improvisation — cutting *after seeing results* is otherwise a selection bias
+machine:
+
+1. Drop the P6 anchor `b3` cell (keep `b1`): −~15 h. L1-home-regime tie-in survives on b1.
+2. Drop attentive-probe deltas (secondary endpoint): −~1 h.
+3. Drop fixed-horizon sensitivity re-reads (analysis-only; costs re-eval time).
+4. SC: switch to the pre-listed subsample variant (if not already chosen at G3): size
+   measured at G3.
+5. Skip the optional held-out confirmation (it was always reserve-conditional).
+
+**Never cuttable:** seeds (3/5/3 floors), arms, any of the 3 domains, ≥2 datasets per
+domain, mediator logging, the retrieval audit. If the ladder cannot save the plan, the
+honest move is the fallback switch, not a weakened grid (decision-memo §5 trigger 2).
+
+---
+
+## 6. How results accumulate: `results.csv`
+
+### 6.1 Design decisions, explained
+
+One **append-only** file, `results/results.csv`, long ("tidy") format: **one row per
+evaluation measurement**. Training-run-level facts (epochs, GPU-h, mediator summaries) are
+*denormalized* onto each of the run's rows. Why tolerate the duplication: at ~1,500 rows
+the cost is zero, and the benefit is that every analysis is a single `pandas.read_csv` +
+`groupby` with no joins to get wrong at 2 a.m. Derived quantities — benefit Δ, effect size
+d, Spearman ρ, anything H1–H5 — are **never stored in results.csv**; they are recomputed
+by analysis code from raw rows every time (a stored derived number is a number nobody
+recomputes, and a hand-edit waiting to happen). μ and the controls live in `cells.csv`
+(frozen at G3) and are joined by `cell_id` in analysis code only.
+
+Write discipline: only the eval code path appends rows, via an atomic
+append-with-file-lock (06 §4); humans never edit the file; the dedupe key is
+`(run_id, endpoint, probe_seed, layer, checkpoint)` and a second write of an existing key is an error,
+not an overwrite.
+
+### 6.2 Schema (columns, in order)
+
+| # | Column | Type | Allowed values / format | Meaning |
+|---|---|---|---|---|
+| 1 | `row_id` | str | sha1-12 of dedupe key | stable row identity |
+| 2 | `timestamp_utc` | str | ISO-8601 Z | when the row was written |
+| 3 | `phase` | str | `p1`…`p7` | phase of the *training* run |
+| 4 | `run_id` | str | §2.3 grammar | owning training run (`rand` floors get synthetic ids `p7-{ds}-{bb}-rand-s{k}`) |
+| 5 | `cell_id` | str | `{dataset}__{backbone}` | join key to `cells.csv` |
+| 6 | `domain` | str | `ts\|audio\|tab\|anchor` | |
+| 7 | `dataset` | str | §2.2 slugs | |
+| 8 | `backbone` | str | `b1\|b2\|b3` | |
+| 9 | `arm` | str | `jepa\|sup\|rand` | |
+| 10 | `train_seed` | int | 0–4 | |
+| 11 | `endpoint` | str | `linear\|knn10\|knn20\|knn200\|attentive\|retrieval_bits` | `linear` is the primary endpoint |
+| 12 | `probe_seed` | int | 0–2; `-1` if endpoint has none (kNN, retrieval) | |
+| 13 | `layer` | str | `enc_final_meanpool` (fixed, pre-registered) | frozen probe layer |
+| 13b | `checkpoint` | str | `primary\|hfix` | which retained checkpoint was evaluated: the plateau-stopped primary, or the seed-0 fixed-horizon sensitivity checkpoint (02-training §1.6); part of the dedupe key |
+| 14 | `metric` | str | `top1_acc\|balanced_acc\|bits_vs_chance\|mrr` | `mrr` rows come from the retrieval audit (04-evaluation §3.4) |
+| 15 | `value` | float | | the measurement |
+| 16 | `n_test` | int | | test-set size backing the value |
+| 17 | `epochs_trained` | int | | actual, not cap |
+| 18 | `stopped_by` | str | `plateau\|epoch_cap\|compute_cap\|manual` | the stopping rule is part of the measurement (arXiv:2609.25541) |
+| 19 | `train_gpu_h` | float | | measured, this run |
+| 20 | `peak_vram_gib` | float | | torch allocator peak |
+| 21 | `throttle_pct` | float | 0–100 | share of monitor samples with thermal throttle active (06 §5) |
+| 22 | `median_sm_clock_mhz` | int | | thermal context for the run |
+| 23 | `rank_slope_e1` | float | NaN for `sup`/`rand` | epoch-1 **centred**-RankMe OLS slope (5 snapshots) — the H5 one-epoch diagnostic (04-evaluation §5) |
+| 24 | `rankme_final` | float | NaN for `sup`/`rand` | uncentred (arXiv:2210.02885) |
+| 25 | `rankme_c_final` | float | NaN for `sup`/`rand` | centred variant (two-sided monitoring, arXiv:2610.09647) |
+| 26 | `realized_unstable_count` | int | NaN for `sup`/`rand` | realized counterpart of μ's prediction (L1) |
+| 27 | `config_hash` | str | sha256-12 | of `runs/{run_id}/config.yaml` |
+| 28 | `code_commit` | str | git short hash | HEAD at launch; dirty tree forbidden by preflight (06 §7) |
+| 29 | `env_fingerprint` | str | sha256-12 | torch+cuda+driver+lock hash (06 §1) |
+| 30 | `status` | str | `ok\|flagged_degenerate\|excluded_prereg` | exclusions only by pre-registered rule; reason in `note` |
+| 31 | `note` | str | usually empty | controlled vocabulary preferred |
+
+Full mediator *trajectories* (the per-snapshot SVD series) stay in each run's
+`mediators.jsonl` (06 §4) — time series do not belong in a flat results table; analysis
+code reads them directly for the L1/L2 link tests.
+
+---
+
+## 7. Seed policy
+
+- **Literal seed sets, fixed forever:** `jepa` arms: {0, 1, 2}. `sup` arms:
+  {0, 1, 2, 3, 4}. Probe fits: {0, 1, 2}. Pilot and tuning: seed 0 only. kNN and
+  retrieval audits: deterministic, no seed.
+- **One seed, one run, forever.** A crashed run is re-executed with the *same* seed
+  (§2.3). No seed is ever added, dropped, or swapped; nothing is reported below 3 seeds
+  (constraints.md). *Why so rigid:* a cherry-picked seed is worth ~1 SD of fake
+  improvement (arXiv:2109.08203), and the only robust defense is to make seed choice a
+  constant of the study, decided before outcomes existed.
+- **What a seed controls:** everything stochastic in the run derives deterministically
+  from the base seed via fixed offsets (mechanics in 06 §6): model init, mask sampling,
+  data order, augmentation, probe init. **Data order and augmentation intentionally vary
+  across seeds** — per-seed variance is supposed to *include* those sources
+  (arXiv:2103.03098: run-to-run variance accounting requires randomizing them, or the
+  reported SD understates reality).
+- **Seed-split reliability:** the disattenuation companion estimate (experiment-design §8)
+  consumes split-seed benefit estimates; the procedure is **all 30 disjoint splits**
+  (3 ways to split the `jepa` seeds 1-vs-2 × 10 ways to split the `sup` seeds 2-vs-3),
+  averaged and Spearman–Brown-corrected — canonical per `04-evaluation.md` §7.6 (an
+  earlier draft here pinned one arbitrary split; superseded: averaging all splits is
+  less noisy and leaves no choice to make at all).
+
+---
+
+## 8. Decision-tree branches, operationalized
+
+### 8.1 Scientific branches (experiment-design §9's tree, with execution semantics)
+
+The tree is evaluated **once, after P7**, by `src/jepa_mu/analysis/scorecard.py`, which
+reads only `results.csv`, `cells.csv`, `mediators.jsonl` and the frozen thresholds in
+`prereg/preregistration.md`, and emits `results/scorecard.md` — the pass/fail per
+hypothesis, every CI, and the resolved tree path. Interim computations (P2/P3) use the
+same code in `--interim` mode, which stamps every output `READ-ONLY INTERIM — thresholds
+frozen at prereg-v1` to make misuse embarrassing. Branch → action:
+
+| Tree outcome | Paper framing (bound by research-question §5) | Execution consequence |
+|---|---|---|
+| L1 fails in ≥ 1 domain (anchor OK) | theory-scoping null | no new runs; optional reserve spend only on *verifying* the failure (re-run flagged cells' probes), never on rescuing it |
+| L1 holds, L2 fails | mechanism-level null | same |
+| H1+H2 pass, H5 passes | full positive | *optional*: pre-registered 2-dataset held-out confirmation from the ≤ 10 h reserve (new amendment: datasets named from the pre-listed alternates with filed predictions, before their first GPU run) |
+| H1+H2 pass, H5 fails (1-epoch diagnostic ties μ) | honest demotion: mediator chain is the headline | no new runs |
+| Mixed / tabular unresolvable | scoped-validity map | no new runs |
+| H3 interaction-dominated | theory-native structural negative | no new runs |
+
+The H2 *underpowered* declaration (< 12 of 24 cells sign-resolvable) is computed by the
+same script and reported as such — never spun (research-question H2).
+
+### 8.2 Non-scientific triggers → switching to the runner-up question
+
+The three standing triggers (decision-memo §5, verbatim conditions):
+
+1. **Scoop trigger** — any sweep (G4, weekly, or commit-time) finds a μ-bridge /
+   transplant-benefit-prediction paper, or 2610.02344 gains a revision/follow-up with
+   transplant-benefit experiments.
+2. **Pilot-budget trigger** — G3 cannot hold ≤ ~180 h with ≥ 2 datasets/domain and the
+   power requirements; or a later budget gate exhausts the degradation ladder (§5.5
+   item 4).
+3. **Pipeline trigger** — μ degenerate at G1 under every pre-listed statistic; or the
+   smoke-test escalation path in G2.
+
+**Switch procedure (so the decision is auditable, not a mood):**
+
+1. Append a trigger record to the gate ledger: which trigger, the evidence (arXiv IDs /
+   budget table / degeneracy table), date.
+2. Tag `switch-to-fallback-{date}`; archive `runs/`, `results/`, `prereg/` read-only
+   (they are evidence and may still be publishable as a note).
+3. The fallback is **`jepa-scaling-down-phase-diagram` in review 3's repaired form**
+   (decision-memo §5): 0.4M–13M band, dose-response-first headline, tuning parity across
+   sizes, 5 seeds in boundary-straddling cells, screening at 75–100 epochs, ≤ 225 h
+   bench-rate inside the 240 h cap. It gets its own question/experiment-design/05/06
+   documents; **not** a patch of these.
+4. What carries over at ~no loss (decision-memo §5): the CIFAR-scale ViT JEPA training
+   loop, the SVD/mediator instrumentation, probe/kNN eval, the whole 06-engineering
+   substrate (env, logging, monitor, runner, tests). The μ pipeline is archived with the
+   tag.
+5. `predictor-carries-the-value` is explicitly *not* the fallback (decision-memo §5);
+   if both the winner and the fallback die, `sigreg-failure-map` requires its own
+   adversarial review + live scoop sweep before any compute.
+
+### 8.3 Standing cadence during the run window (3–4 weeks)
+
+- **Daily (automated):** queue advances; monitor logs; heartbeats (06 §8).
+- **Weekly (manual, ~30 min):** scoop sweep q1–q8; thermal + budget summary into the gate
+  ledger; disk check.
+- **At every gate:** the §5.5 checklist.
+
+---
+
+## 9. Flags for red-team
+
+**Resolved 2026-11-09 — adjudications in `docs/architecture/99-redteam-report.md`
+(§Flag resolutions); body text above reflects the rulings (sweeps at 25% horizon from
+reserve, now named in experiment-design §6's budget verdict; P7-distributed eval
+confirmed; results.csv grain confirmed with a `checkpoint` column added; anchor
+no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition).**
+
+1. **LR-sweep cost is not an explicit row in experiment-design §6's matrix.** The matching
+   rules (§4 there) mandate a 3-point sweep on seed 0 per cell per arm, but no budget line
+   carries it. This document operationalizes it at 25% horizon and charges ~15–20 h to the
+   63 h reserve (§5.3). If the design intended sweeps to be inside the per-run estimates,
+   the reserve charge is double-counting caution (harmless); if it intended full-length
+   sweeps, the matrix underbudgets by ~50–70 h and G3 must resolve it. Red-team should
+   rule on the intended reading.
+2. **P7 interpretation.** Experiment-design row 13 budgets ~5 h for "P7 eval" as one
+   phase; this document executes probe fits *interleaved* within each phase (so interims
+   exist and scratch compute-caps can include probe cost) and treats P7 as the terminal
+   catch-up/audit pass, with the 5 h covering the sum (§5.5, P7). Same total, different
+   placement — confirm this is acceptable.
+3. **`results.csv` grain is my design decision** (one row per evaluation, run-level facts
+   denormalized, derived quantities never stored). Nothing in the research docs mandates
+   this; check it supports every pre-registered analysis (notably: the cluster bootstrap
+   needs per-seed rows — it has them; the variance decomposition needs seed replicates —
+   it has them).
+4. **Anchor cells have no scratch arm** (6 `jepa` runs only, per the §6 matrix row and the
+   anchor's L1-only purpose). If any sibling doc assumed an anchor benefit cell, that is a
+   conflict to resolve — the matrix's 6-run count supports the no-scratch reading.
+5. **Decision-memo §2 says "72-cell matched pretrain-vs-scratch benefit grid"**; the
+   binding question and experiment-design both say 24 cells (8 datasets × 3 backbones).
+   72 is presumably 24 cells × 3 pretrain seeds. Harmless, but the memo's wording should
+   not leak into the paper.
+6. **Local git timestamps are forgeable** in principle; §4.3 says so and names two free
+   strengtheners (push tag to an existing remote; OpenTimestamps). Decide whether either
+   is wanted — neither is assumed, to honor the all-local/free constraint.
+7. **Docs 01–04 did not exist when this document was written** (directory empty at
+   authoring time). Cross-references to model/training/data/eval specs use
+   experiment-design.md sections instead. If sibling docs change module or endpoint
+   names, §2's slugs and §6's schema enums must be reconciled — the *values* here follow
+   experiment-design.md and should win on content.
+8. **SE formula sanity (verified, no action):** experiment-design §8's
+   SE(Δ) ≈ √(σ²ₚ/3 + σ²ₛ/5) ≈ 0.9–1.5 pts at σ = 1–2 pts checks out
+   (σ=1.5 → √(0.75+0.45) ≈ 1.1). Matrix totals also re-verified: 208 runs, 176.9 ≈ 177 h.
+9. **SpeechCommands μ under the subsample option**: §4.2's candidate-pool rule computes μ
+   for both SC variants at P0 so a G3 subsample choice cannot break the prereg. If the
+   subsample is *random*, μ's data-side spectrum is estimate-stable, but the subsample
+   seed must be pinned (seed 0) in the prereg — included in §4.2 item 3; red-team should
+   confirm no other gate-3 degree of freedom can alter a filed prediction.
