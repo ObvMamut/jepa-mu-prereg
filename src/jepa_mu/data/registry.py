@@ -73,11 +73,12 @@ DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[3] / "data"
 HELPER_MODULES = (
     "jepa_mu.data.io",
     "jepa_mu.data.splits",
+    "jepa_mu.data.ts_common",
     "jepa_mu.utils.hashing",
     "jepa_mu.utils.numeric",
 )
 # Modules whose import registers dataset entries (Tasks 7-9 append here).
-ENTRY_MODULES: tuple[str, ...] = ()
+ENTRY_MODULES: tuple[str, ...] = ("jepa_mu.data.ucr", "jepa_mu.data.uea")
 
 _SLUG_RE = re.compile(r"[a-z0-9]+")
 _SUBSETS = {"medprobe": MEDPROBE_K, "mu_subsample": MU_SUBSAMPLE_K}

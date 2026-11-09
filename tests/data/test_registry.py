@@ -485,12 +485,20 @@ def test_cli_all_iterates_sorted(data_root, capsys):
     assert [ln.split()[1] for ln in lines if ln.startswith("fetch ")] == ["aa", "bb", "cc"]
 
 
-def test_cli_module_entrypoint_empty_registry(tmp_path):
+def test_cli_module_entrypoint_shares_one_registry_with_the_entry_modules(tmp_path):
+    """``python -m jepa_mu.data.registry`` must see the entries its ENTRY_MODULES register.
+
+    Nothing is built in an empty data root, so ``verify --all`` fails once per registered slug
+    (exit 1, "not built"); with a split registry (``__main__`` vs the canonical module) it
+    would instead exit 0 with "no datasets registered".
+    """
     cmd = [sys.executable, "-I", "-m", "jepa_mu.data.registry", "verify", "--all"]
     r = subprocess.run(
         [*cmd, "--data-root", str(tmp_path / "data")], capture_output=True, text=True, check=False
     )
-    assert r.returncode == 0, r.stderr
+    assert r.returncode == 1, r.stderr
+    assert "no datasets registered" not in r.stdout
+    assert len(r.stdout.splitlines()) == r.stderr.count("not built; run fetch first") >= 9
 
 
 # ---------------------------------------------------------------- fix round 1

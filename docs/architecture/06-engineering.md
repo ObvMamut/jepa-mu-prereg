@@ -155,6 +155,7 @@ src/jepa_mu/
   data/        # datasets, tokenizers, masks, manifests
     registry.py        # slug -> loader; download + SHA-256 manifest verification
     ucr.py uea.py speech.py audiomnist.py tabular.py cifar.py
+    ts_common.py       # shared UCR/UEA fetch + preprocessing (z-norm, R4a/R4b), in HELPER_MODULES
     tokenizers.py      # per-domain tokenizers (experiment-design §2) — FROZEN at gate 1
     masks.py           # mask distributions per domain — FROZEN at gate 1
     spectro.py         # one-off log-mel precompute to disk (float16 cache)
@@ -210,6 +211,15 @@ timestamp) and `splits.write_index_file`, plus `observed_counts.json` and, optio
 `manifest_extra.json` (`label_map`, level maps). `prep_version` hashes the prep, its module
 and the shared helper modules; a rebuild under an unchanged `prep_version` must reproduce the
 committed manifest's hashes. The full contract is the `registry.py` module docstring.
+
+`prep_version` hashes only the prep's own module plus the fixed `HELPER_MODULES` list in
+`registry.py`. A prep that calls any other shared module must therefore append that module to
+`HELPER_MODULES` (kept sorted), or an edit to it would change the processed bytes without
+changing the `prep_version`. The time-series loaders did exactly this: `ucr.py` and `uea.py`
+declare the pool rows and `jepa_mu.data.ts_common` does the work, so `ts_common` is on the list.
+The price is that an edit to a helper re-versions every dataset, and the same goes for a
+comment edit in a dataset's own module (it re-versions every dataset that module defines). That
+is accepted: a spurious new generation is cheap, a silent one is not.
 
 ### 2.2 Mapping to the other architecture docs
 
