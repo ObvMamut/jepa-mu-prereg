@@ -217,6 +217,10 @@ committed manifest's hashes. The full contract is the `registry.py` module docst
 `HELPER_MODULES` (kept sorted), or an edit to it would change the processed bytes without
 changing the `prep_version`. The time-series loaders did exactly this: `ucr.py` and `uea.py`
 declare the pool rows and `jepa_mu.data.ts_common` does the work, so `ts_common` is on the list.
+The audio loaders (`speech.py`, `audiomnist.py`) work the same way: `jepa_mu.data.spectro` (WAV
+decode, resample, `fix_length`, log-mel, per-mel z-score, the npz/index writers) is on the list too.
+`spectro` imports torch and torchaudio lazily, inside functions, so that listing it does not pull
+torch into the mu core or into the time-series loaders when `prep_version` reads its source.
 The price is that an edit to a helper re-versions every dataset, and the same goes for a
 comment edit in a dataset's own module (it re-versions every dataset that module defines). That
 is accepted: a spurious new generation is cheap, a silent one is not.
