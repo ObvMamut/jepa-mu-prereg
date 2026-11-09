@@ -10,7 +10,9 @@ tokenizers, masks — the source of truth for *what* is in the grid),
 **Siblings:** `01-model.md` (backbone recipes, μ-pipeline mathematics), `02-training.md`
 (arms, stopping, budgets), `04-evaluation.md` (endpoints, medprobe consumers),
 `05-experiments.md` (run matrix), `06-engineering.md` (env, uv lock, checkpointing).
-**Citation rule honored:** every arXiv ID below already appears in `research/` files.
+**Citation rule honored:** every arXiv ID below already appears in `research/` files, with one
+exception: arXiv:1804.03209 (Warden, *Speech Commands*, 2018), cited in §1b.4 for the
+12-class definition and verified 2026-11-09 via `http://export.arxiv.org/api/query?id_list=1804.03209`.
 
 ---
 
@@ -78,9 +80,9 @@ pre-listed alternate (never the count, the domains, or any threshold).
 | TS-3 | PenDigits — UEA 2018 | 6,745 / 749 / 3,498 | 2 ch × 8 | 10 | ✓ (3,498) | ~3 MB |
 | AU-1 | SpeechCommands v2 (35-class) | 84,843 / 9,981 / 11,005 | 1 s @ 16 kHz → 32×32 log-mel | 35 | ✓ (11,005) | ~2.4 GB archive + ~3.8 GB extracted + ~220 MB spectrograms |
 | AU-2 | AudioMNIST (speaker-disjoint) | 20,000 / 4,000 / 6,000 | 1 s @ 16 kHz → 32×32 log-mel | 10 | ✓ (6,000) | ~1 GB + ~65 MB spectrograms |
-| TAB-1 | Adult (OpenML, expected id 1590) | ~35,167 / ~3,907 / ~9,768 | 14 feature tokens | 2 | ✓ | ~10 MB |
-| TAB-2 | Helena (OpenML, expected id 41169) | ~46,941 / ~5,216 / ~13,039 | 27 feature tokens | 100 | ✓ | ~30 MB |
-| TAB-3 | Jannis (OpenML, expected id 41168) | ~60,288 / ~6,699 / ~16,746 | 54 feature tokens | 4 | ✓ | ~60 MB |
+| TAB-1 | Adult (OpenML, expected id 1590) | 35,167 / 3,907 / 9,768 | 14 feature tokens | 2 | ✓ | ~10 MB |
+| TAB-2 | Helena (OpenML, expected id 41169) | 46,941 / 5,216 / 13,039 | 27 feature tokens | 100 | ✓ | ~30 MB |
+| TAB-3 | Jannis (OpenML, expected id 41168) | 60,287 / 6,699 / 16,747 | 54 feature tokens | 4 | ✓ | ~60 MB |
 | Anchor | CIFAR-100 (torchvision) — outside the grid | 45,000 / 5,000 / 10,000 | 32×32 RGB | 100 | ✓ | ~170 MB |
 
 Total on disk including retained raw archives and all processed tensors: **≈ 8–9 GB**
@@ -97,12 +99,338 @@ as downloaded — no re-rolling (experiment-design §1: "UCR/UEA default splits 
 as-is").
 
 **Pre-listed alternates** (used only if a download breaks or a gate-3 timing rule ejects a
-slot; any swap is logged in the pre-registration as a deviation):
-StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian (UCR);
-SpokenArabicDigits (UEA); SC-v2 12-class view (audio — weaker, flagged as same-source);
-the remaining *classification* datasets on T-JEPA's benchmark list (arXiv:2410.05016),
-cheapest first by pilot timing (named candidate: ALOI, ~108k rows — borderline vs the
-~100k-row guideline, see Flags).
+slot; any swap is logged in the pre-registration as a deviation) are no longer described
+in prose here. They are pinned, row by row, in **§1b**, which is the authoritative
+candidate pool: StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian (UCR);
+SpokenArabicDigits (UEA); SC-B, SC-C and the SC-v2 "12-class" view (audio); Higgs and ALOI
+(the T-JEPA, arXiv:2410.05016, classification sets with test n ≥ 1000 that fit the pool
+rules). MNIST, also on that list, is **not** admitted; §1b.6 says why.
+
+---
+
+## 1b. The candidate pool: every dataset μ is computed for, pinned before the freeze
+
+**What this section is.** `predict.py` (`07-mu-estimator.md` §7, plan Task 13) iterates over
+exactly the rows below, and `prereg/predictions-v1.csv` has one line per (pool row ×
+backbone). **This is the authoritative list of datasets**; §1's grid table names only the
+eight primaries and the anchor.
+
+**Why a pool at all.** Gate 3 may swap a slot for a pre-listed alternate (§1), and the
+only evidence it may use is pilot *timing*. If a swap target had no μ prediction on file,
+someone would have to compute one after seeing timing, and that reopens the forking
+paths the gate-1 freeze exists to close. So everything that *could* run is predicted now
+(`05-experiments.md` §4.2 item 3). The cost is asymmetric on purpose: an unused row costs
+a few CPU minutes, while a wrong row, or one added after P0, damages the study's
+credibility. That is why this section states the **rules first and the rows second**, and
+why the rules were written before any alternate's data was inspected. What was inspected
+while pinning: archive and OpenML *metadata* only (counts, lengths, channel numbers,
+feature types). No series, feature or label was downloaded; Tasks 7–9 do that, and each
+loader asserts the numbers below at download time (§8.2 check 2).
+
+```mermaid
+flowchart LR
+    accTitle: How the candidate pool is built and used
+    accDescr: The primaries and pre-listed alternates of the experiment design pass through the rules of section 1b.1, written before any data is inspected, to become pool rows. The mu pipeline computes every row for every backbone on CPU. The predictions are filed at gate 1. At gate 3 the pilot can only choose among rows that already have a filed prediction, using timing alone.
+
+    ed["experiment-design §1<br/>primaries + pre-listed alternates"] --> rules["§1b.1 rules<br/>(fixed before looking)"]
+    rules --> pool["§1b.2–1b.5 pool rows<br/>27 slugs"]
+    pool --> pred["predict.py<br/>row × backbone, CPU, train only"]
+    pred --> filed["predictions-v1.csv<br/>filed at gate 1"]
+    filed --> g3["gate 3: choose among<br/>filed rows, timing only"]
+
+    classDef doc fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef cpu fill:#dbeafe,stroke:#2563eb,color:#1e3a5f
+    class ed,rules,pool doc
+    class pred,filed,g3 cpu
+```
+
+### 1b.1 Rules (fixed before any alternate was looked at)
+
+**R1 — Slugs.** One slug per row, `[a-z0-9]+` only: lowercase, no spaces, no `-`, no `_`.
+Why no separators: `05-experiments.md` §2.3 builds run ids as `{phase}-{dataset}-…` and cell
+ids as `{dataset}__{backbone}`, so a hyphen or double underscore inside a slug would make
+those ids ambiguous to split. The slug is the dataset's archive or OpenML name lowercased,
+or a name from `05` §2.2; derived variants append letters or digits (`sc35b`). Slugs never
+change after this section is frozen. (The Phase-1 plan's Task 8 wrote `sc35-b`; the pool
+says `sc35b`. Flag 21.)
+
+**R2 — Admission.** A row is admitted if (a) experiment-design §1 or `05` §4.2 item 3
+names it, or it is a classification set on T-JEPA's benchmark list (arXiv:2410.05016,
+Table 11) with test n ≥ 1000 at §2.3's split; (b) every count in §1b.3 is checkable
+against a keyless primary source; and (c) its tokenizer and mask follow from R3–R8
+without a free choice. Token count and cost are **not** admission criteria. A row that is
+expensive or over the 64-token envelope stays in, because gate 3's timing rule is the
+place that ejects it. A pre-listed alternate that fails (b) or (c) is recorded in §1b.6
+and flagged for the user. It is never silently swapped.
+
+**R3 — Time-series patch rule.** For a series of (fixed) length L:
+
+- p = the largest value in {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L);
+- tokens per channel T = ⌊L/p⌋, non-overlapping, token width p;
+- the L − p·T trailing samples are dropped (the first p·T samples are kept).
+
+*Why this form.* It reproduces all three primaries exactly (FordA 16 → 31, ElectricDevices
+8 → 12, PenDigits 1 → 8 per channel; arithmetic in §1b.4), so it adds no new freedom to
+the pinned grid. The floor of 12 tokens keeps enough sequence for mean-span-4 masking (§3.1
+explains the same concern for PenDigits); the largest admissible p is the cheapest. "Drop
+the trailing remainder" is the FordA ruling of §3.1, applied uniformly. Applied blind to
+each alternate's *published* length; the one place a length is not published as a
+number is R4b.
+
+**R4 — One rule per irregularity, applied blind to μ.**
+
+- **R4a — Missing values (MelbournePedestrian).** Per series, per channel:
+  1. linear interpolation over the valid samples (`numpy.interp` on the index axis);
+  2. leading and trailing NaNs are filled with the nearest valid value (this is what
+     `numpy.interp` does outside the valid range);
+  3. interpolation happens **before** z-normalization (§3.1), so the statistics are those
+     of the filled series;
+  4. a series that is **entirely NaN** becomes the all-zero series after normalization
+     (it is treated as constant, and a constant series normalizes to 0). It is **never
+     dropped**, because dropping would change the published counts and the split
+     arithmetic. Its count is recorded in the manifest as `n_all_nan_series`.
+  After the fill, the §3.1 no-NaN guard applies and must pass. Why a rule is needed:
+  aeon lists MelbournePedestrian among the 4 UCR datasets with missing values, and the
+  §3.1 guard (rightly) rejects NaN for the other slots.
+- **R4b — Variable length and many channels (SpokenArabicDigits).**
+  1. **Fixed length** L := max over the **train split only** of the series length,
+     computed at prep time. The archive's published `Length` (93) is recorded as an
+     assertion, not as the definition: if the computed L differs from 93, prep aborts
+     (alternate-slot procedure) rather than re-pinning.
+  2. Each series is z-normalized per channel over its own valid samples (§3.1), **then**
+     right zero-padded to L. After normalization, 0 is the series' own mean, so padding is
+     "neutral", not an artificial extreme. Series longer than L (only possible in val or
+     test, since L is the train maximum) are right-cropped to L.
+  3. Patches go **per channel**: the patch rule R3 is applied with L as above (93 → p = 4,
+     23 tokens per channel), and token index = T·c + t, exactly as PenDigits' 8·c + t. A
+     learned channel embedding is added on the family side (`01-model.md` §2.3).
+  4. Masks are time-aligned across channels (R5) and are unaware of padding.
+  Why per-channel patches here: it is the PenDigits convention (§3.1) and keeps the
+  tokenizer a pure function of (L, C). Cost: 13 × 23 = 299 tokens, far above the 64-token
+  envelope (Flag 14).
+
+**R5 — Multichannel masks.** Spans are drawn over the T *timesteps-of-patches* and applied
+to all C channels at once (time-aligned, as PenDigits in §3.1). With M_t = round_half_up
+(0.5·T) masked timesteps, the masked-token count is C·M_t and p_tgt = C·M_t / (C·T) =
+M_t / T. For single-channel series C = 1 and this is the usual round_half_up(0.5·T).
+
+**R6 — Tabular tokens.** One token per feature. Numeric feature: a width-1 token. Categorical
+feature with n_levels_train levels: one-hot of width **min(n_levels_train, 15) + 1**.
+
+- n_levels_train counts the levels that occur at least once in the train split, including
+  the `__missing__` level of §3.3.
+- The 15 most frequent train levels get their own slots 0…14, ordered by (count
+  descending, code ascending). **Ties are broken by code order**, the code being the
+  index in the ARFF-declared category order as returned by `fetch_openml` with
+  `__missing__` appended last.
+- The last slot (index width − 1) pools every rarer level and every level unseen in
+  train. With ≤ 15 levels that slot exists but is empty in train (a zero-variance
+  coordinate, which 07 D7 excludes and reports).
+- The number of feature tokens is F = n_numeric + n_categorical (target excluded). The
+  masked count per row is **round_half_up(0.5·F)**, uniformly over the F tokens, and
+  p_tgt = round_half_up(0.5·F)/F (07 D5).
+- Level maps and the realized widths are computed from train and written to the manifest;
+  that is the pinned artifact. The doc pins the rule and (for Adult) the expected result.
+
+**R7 — Split counts.** Every holdout size is `round_half_up(frac · n)` (plan Task 6
+`holdout`), not sklearn's `ceil`, so that the counts in this document are reproducible by
+hand. Tabular: n_test = rhu(0.2·n); n_val = rhu(0.1·(n − n_test)); train = the rest.
+Time series: n_val = rhu(0.1·n_train_published), published test kept. All splits are
+stratified and `random_state=0`.
+
+**R8 — Audio views and variants.** SC-A is `sc35`. SC-B and SC-C are stratified
+subsamples of the *train* split (val and test unchanged, §6):
+`train_test_split(train_size=round_half_up(f·n), stratify=y, random_state=0)`. The "12-class
+view" is defined in §1b.5.
+
+**R9 — Roles and backbones.** `primary` = one of the 8 grid slots of §1; `alternate` =
+pre-listed substitute (§1); `anchor` = CIFAR-100 (outside the grid); `smoke` = a CIFAR-100
+mask setting of the smoke-pair grid (07 D13), computed with B1 only. μ is computed for
+every non-smoke row with B1, B2 and B3 (plan Task 13). `05` trains the anchor with B1 and B3
+only; computing B2's μ for it is CPU-cheap and keeps the rule uniform.
+
+### 1b.2 The pool: index
+
+27 rows: **8 primary, 1 anchor, 11 alternate, 7 smoke.** This table is the authoritative
+list of slugs; §1b.3 and §1b.4 are keyed by it, and a slug that appears there but not here
+is an error. The loader and archive versions are pinned in §2.
+
+| # | Slug | Role | Domain | Dataset, source, version | μ backbones |
+|---|---|---|---|---|---|
+| 1 | `forda` | primary | ts | FordA, UCR Archive 2018 | b1 b2 b3 |
+| 2 | `elecdev` | primary | ts | ElectricDevices, UCR Archive 2018 | b1 b2 b3 |
+| 3 | `pendigits` | primary | ts | PenDigits, UEA Multivariate 2018 | b1 b2 b3 |
+| 4 | `sc35` | primary | audio | SpeechCommands v0.02, 35 classes (SC-A, full train) | b1 b2 b3 |
+| 5 | `audiomnist` | primary | audio | AudioMNIST, GitHub repo at a commit pinned at gate 3 | b1 b2 b3 |
+| 6 | `adult` | primary | tab | OpenML id 1590, `adult` v2 | b1 b2 b3 |
+| 7 | `helena` | primary | tab | OpenML id 41169, `helena` v1 | b1 b2 b3 |
+| 8 | `jannis` | primary | tab | OpenML id 41168, `jannis` v1 | b1 b2 b3 |
+| 9 | `cifar100` | anchor | anchor | CIFAR-100, torchvision (published 50k/10k) | b1 b2 b3 |
+| 10 | `starlightcurves` | alternate | ts | StarLightCurves, UCR Archive 2018 | b1 b2 b3 |
+| 11 | `wafer` | alternate | ts | Wafer, UCR Archive 2018 | b1 b2 b3 |
+| 12 | `twopatterns` | alternate | ts | TwoPatterns, UCR Archive 2018 | b1 b2 b3 |
+| 13 | `crop` | alternate | ts | Crop, UCR Archive 2018 | b1 b2 b3 |
+| 14 | `melbournepedestrian` | alternate | ts | MelbournePedestrian, UCR Archive 2018 (has NaN, R4a) | b1 b2 b3 |
+| 15 | `spokenarabicdigits` | alternate | ts | SpokenArabicDigits, UEA Multivariate 2018 (variable length, R4b) | b1 b2 b3 |
+| 16 | `sc35b` | alternate | audio | SC-B: `sc35` with a stratified 50% train subsample (R8) | b1 b2 b3 |
+| 17 | `sc35c` | alternate | audio | SC-C: `sc35` with a stratified 25% train subsample (R8) | b1 b2 b3 |
+| 18 | `sc11` | alternate | audio | SpeechCommands v0.02, "12-class view" = 11 classes (§1b.5) | b1 b2 b3 |
+| 19 | `higgs` | alternate | tab | OpenML id 23512, `higgs` v2 | b1 b2 b3 |
+| 20 | `aloi` | alternate | tab | OpenML id 1592, `aloi` v1 (sparse ARFF) | b1 b2 b3 |
+| 21–27 | `cifar100ctx20` … `cifar100ctx85` | smoke | anchor | CIFAR-100, mask settings of §1b.5 | b1 |
+
+Two rows are **expected to equal another row bit for bit**: `sc11` equals `sc35`
+(identical clips, tokenizer and masks; only the labels differ, and μ never reads labels),
+and `cifar100ctx85` equals `cifar100` (identical configuration). They are computed
+independently, with no special case in code. Task 13 may assert the equality, which is a
+free integrity check on the determinism contract (01 §6.6).
+
+### 1b.3 Published counts, classes and splits
+
+"Published" is what the source states; val is never published and is carved from the
+published train split by R7. Counts are verified from the sources named in §2.1–§2.3.
+
+| Slug | Published train / test | Series or rows | Classes | Our train / val / test | Split rule |
+|---|---|---|---|---|---|
+| `forda` | 3,601 / 1,320 | 1 ch × 500 | 2 | 3,241 / 360 / 1,320 | published test kept; val = rhu(0.1·3,601) |
+| `elecdev` | 8,926 / 7,711 | 1 ch × 96 | 7 | 8,033 / 893 / 7,711 | same |
+| `pendigits` | 7,494 / 3,498 | 2 ch × 8 | 10 | 6,745 / 749 / 3,498 | same |
+| `starlightcurves` | 1,000 / 8,236 | 1 ch × 1,024 | 3 | 900 / 100 / 8,236 | same |
+| `wafer` | 1,000 / 6,164 | 1 ch × 152 | 2 | 900 / 100 / 6,164 | same |
+| `twopatterns` | 1,000 / 4,000 | 1 ch × 128 | 4 | 900 / 100 / 4,000 | same |
+| `crop` | 7,200 / 16,800 | 1 ch × 46 | 24 | 6,480 / 720 / 16,800 | same |
+| `melbournepedestrian` | 1,194 / 2,439 | 1 ch × 24 | 10 | 1,075 / 119 / 2,439 | same |
+| `spokenarabicdigits` | 6,599 / 2,199 | 13 ch × ≤ 93 (variable) | 10 | 5,939 / 660 / 2,199 | same |
+| `sc35` | 84,843 / 11,005 (official lists; val list 9,981) | 1 s @ 16 kHz | 35 | 84,843 / 9,981 / 11,005 | official list files |
+| `sc35b` | as `sc35` | as `sc35` | 35 | 42,422 / 9,981 / 11,005 | R8, f = 0.5: rhu(42,421.5) |
+| `sc35c` | as `sc35` | as `sc35` | 35 | 21,211 / 9,981 / 11,005 | R8, f = 0.25: rhu(21,210.75) |
+| `sc11` | as `sc35` | as `sc35` | 11 | 84,843 / 9,981 / 11,005 | same clips and lists as `sc35` |
+| `audiomnist` | 30,000 clips, no split | 1 s, 48 kHz | 10 | 20,000 / 4,000 / 6,000 | speaker-disjoint (§2.2) |
+| `adult` | 48,842 rows | 14 features (6 num + 8 cat) | 2 | 35,167 / 3,907 / 9,768 | R7 |
+| `helena` | 65,196 rows | 27 features (27 num) | 100 | 46,941 / 5,216 / 13,039 | R7 |
+| `jannis` | 83,733 rows | 54 features (54 num) | 4 | 60,287 / 6,699 / 16,747 | R7 |
+| `higgs` | 98,050 rows | 28 features (28 num) | 2 | 70,596 / 7,844 / 19,610 | R7 |
+| `aloi` | 108,000 rows | 128 features (128 num) | 1,000 | 77,760 / 8,640 / 21,600 | R7 |
+| `cifar100` and `cifar100ctx*` | 50,000 / 10,000 | 32×32 RGB | 100 | 45,000 / 5,000 / 10,000 | published test kept; val stratified, `rng(0)` |
+
+Every alternate has test n ≥ 1000 (smallest: `spokenarabicdigits` 2,199; `melbournepedestrian`
+2,439), as the research question requires. `aloi`'s 1,000 classes are the one figure
+OpenML's metadata cannot confirm (§2.3, Flag 18).
+
+### 1b.4 Tokenizers, masks and p_tgt
+
+p_tgt follows 07 D5: the mean target fraction over the 1,024 mask draws, which is exact for
+the closed-form masks (R5, R6, §3.2) and is computed at P0 for the multiblock masks.
+N is the flattened coordinate count the μ data side sees (token-major, valid coordinates).
+
+| Slug | Tokenizer | T | Width / token | N | Mask kind | Masked tokens | p_tgt |
+|---|---|---|---|---|---|---|---|
+| `forda` | ts, p 16, tail 4 dropped | 31 | 16 | 496 | ts_span | 16 | 16/31 = 0.5161 |
+| `elecdev` | ts, p 8 | 12 | 8 | 96 | ts_span | 6 | 0.5 |
+| `pendigits` | ts, p 1, 2 ch, token 8c + t | 16 | 1 | 16 | ts_span, time-aligned | 8 (4 steps × 2) | 0.5 |
+| `starlightcurves` | ts, p 16 | 64 | 16 | 1,024 | ts_span | 32 | 0.5 |
+| `wafer` | ts, p 8 | 19 | 8 | 152 | ts_span | 10 | 10/19 = 0.5263 |
+| `twopatterns` | ts, p 8 | 16 | 8 | 128 | ts_span | 8 | 0.5 |
+| `crop` | ts, p 2 | 23 | 2 | 46 | ts_span | 12 | 12/23 = 0.5217 |
+| `melbournepedestrian` | ts, p 2, NaN rule R4a | 12 | 2 | 24 | ts_span | 6 | 0.5 |
+| `spokenarabicdigits` | ts, p 4, 13 ch, L = max train length (R4b), token 23c + t | 299 | 4 | 1,196 | ts_span, time-aligned | 156 (12 steps × 13) | 156/299 = 0.5217 |
+| `sc35`, `sc35b`, `sc35c`, `sc11`, `audiomnist` | spec: 32×32 log-mel (§3.2), patch 4 | 64 | 16 | 1,024 | spec_block, two 4×4 blocks | 32 | 0.5 |
+| `adult` | tab, 6 num + 8 cat one-hot | 14 | 1 (num) / ≤ 16 (cat) | 88 expected | tab_subset | 7 | 0.5 |
+| `helena` | tab, 27 num | 27 | 1 | 27 | tab_subset | 14 | 14/27 = 0.5185 |
+| `jannis` | tab, 54 num | 54 | 1 | 54 | tab_subset | 27 | 0.5 |
+| `higgs` | tab, 28 num | 28 | 1 | 28 | tab_subset | 14 | 0.5 |
+| `aloi` | tab, 128 num | 128 | 1 | 128 | tab_subset | 64 | 0.5 |
+| `cifar100` | img: patch 4 | 64 | 48 | 3,072 | multiblock (07 D13), batch 256 | realized | ≈ 0.435, computed at P0 |
+| `cifar100ctx20` … `ctx85` | as `cifar100` | 64 | 48 | 3,072 | multiblock, enc scale per §1b.5 | realized | ≈ 0.435 (0.4353–0.4365 in the oracle), computed at P0 |
+
+*Adult's N = 88* is the rule applied to the OpenML-declared categories: widths 10
+(`workclass`: 8 declared + `__missing__` = 9 levels), 16 (`education`: 16), 8
+(`marital-status`: 7), 16 (`occupation`: 14 + missing = 15), 7 (`relationship`: 6), 6
+(`race`: 5), 3 (`sex`: 2) and 16 (`native-country`: 41 + missing, capped), summing to 82,
+plus 6 numeric tokens. This assumes every declared level occurs in train. The realized
+widths come from train at prep and replace this expectation in the manifest; the other
+four tabular rows have no categorical feature.
+
+**The patch rule, worked.** ✓ means ⌊L/p⌋ ≥ min(12, L). Read the p columns from left
+(16) to right (1); the first ✓ is the largest p that passes, and it is the chosen p.
+
+| Slug | L | need = min(12, L) | ⌊L/16⌋ | ⌊L/8⌋ | ⌊L/4⌋ | ⌊L/2⌋ | ⌊L/1⌋ | p | Tokens per channel | Dropped tail |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `forda` | 500 | 12 | 31 ✓ | 62 ✓ | 125 ✓ | 250 ✓ | 500 ✓ | **16** | 31 | 4 |
+| `elecdev` | 96 | 12 | 6 ✗ | 12 ✓ | 24 ✓ | 48 ✓ | 96 ✓ | **8** | 12 | 0 |
+| `pendigits` | 8 | 8 | 0 ✗ | 1 ✗ | 2 ✗ | 4 ✗ | 8 ✓ | **1** | 8 | 0 |
+| `starlightcurves` | 1,024 | 12 | 64 ✓ | 128 ✓ | 256 ✓ | 512 ✓ | 1,024 ✓ | **16** | 64 | 0 |
+| `wafer` | 152 | 12 | 9 ✗ | 19 ✓ | 38 ✓ | 76 ✓ | 152 ✓ | **8** | 19 | 0 |
+| `twopatterns` | 128 | 12 | 8 ✗ | 16 ✓ | 32 ✓ | 64 ✓ | 128 ✓ | **8** | 16 | 0 |
+| `crop` | 46 | 12 | 2 ✗ | 5 ✗ | 11 ✗ | 23 ✓ | 46 ✓ | **2** | 23 | 0 |
+| `melbournepedestrian` | 24 | 12 | 1 ✗ | 3 ✗ | 6 ✗ | 12 ✓ | 24 ✓ | **2** | 12 | 0 |
+| `spokenarabicdigits` | 93 (max train, R4b) | 12 | 5 ✗ | 11 ✗ | 23 ✓ | 46 ✓ | 93 ✓ | **4** | 23 | 1 |
+
+The first three rows are the primaries and reproduce the design (§2): FordA 16 → 31,
+ElectricDevices 8 → 12, PenDigits 1 → 8 per channel.
+
+### 1b.5 Audio view and smoke grid
+
+**The SC-v2 "12-class view" (`sc11`).**
+
+- *Definition.* The 10 core keywords of the TensorFlow example and of the dataset's
+  standard evaluation (Warden, arXiv:1804.03209, §7.1: "Yes", "No", "Up", "Down", "Left",
+  "Right", "On", "Off", "Stop", "Go") keep their own labels. All **25 other** words of the
+  35 (backward, bed, bird, cat, dog, eight, five, follow, forward, four, happy, house,
+  learn, marvin, nine, one, seven, sheila, six, three, tree, two, visual, wow, zero) form
+  one `unknown` class. There are **no synthetic `_silence_` clips**.
+- *Name mismatch.* Warden's standard task has **12** classes: the 10 keywords plus
+  `unknown` plus `silence`. Without silence this view has **11** classes, so the design's
+  name "12-class" is wrong for what we pin. The slug is `sc11`; the design's name maps
+  to it. Flag 20.
+- *Label map.* The ten keywords in alphabetical order get indices 0…9 (down, go, left, no,
+  off, on, right, stop, up, yes) and `unknown` gets 10.
+- *What it shares with `sc35`.* The same clips and the same official list files, so the
+  same 84,843 / 9,981 / 11,005 split, tokenizer and masks. Only the labels are merged,
+  and μ and all H5 controls never read labels, so `sc11`'s μ equals `sc35`'s (§1b.2).
+  The view exists because the *benefit* endpoint (probe accuracy, Arm S) changes with the
+  label set. It is the "weaker, same-source" alternate of experiment-design §1.
+- *Class balance.* From Warden's Table 1 (all 105,829 clips), the 10 keywords hold
+  38,546 clips (3,723–4,044 each) and `unknown` holds 67,283, or 63.6% of the data. This
+  view does not subsample `unknown` the way Warden's balanced test set does. It is the
+  literal merge, flagged because accuracy against a 63.6% majority class is a weak signal.
+
+**The smoke grid** (07 D13; names, values and roles as 07 pins them). Seven settings of
+the CIFAR-100 B1 multiblock mask, varying only `enc_mask_scale`. Every other anchor
+constant is 07 D13's table. All seven get a full μ record at P0 with B1. The column "context
+ratio" is the upstream `context_ratio` knob that names the setting.
+
+| Slug | Context ratio | `enc_mask_scale` | Role | Realized context (07 oracle, informational) |
+|---|---|---|---|---|
+| `cifar100ctx20` | 0.2 | (0.15, 0.25) | smoke | 0.0781 |
+| `cifar100ctx30` | 0.3 | (0.25, 0.35) | smoke | 0.0781 |
+| `cifar100ctx40` | 0.4 | (0.35, 0.45) | smoke | 0.0781 |
+| `cifar100ctx50` | 0.5 | (0.45, 0.55) | smoke | 0.0809 |
+| `cifar100ctx60` | 0.6 | (0.55, 0.65) | smoke | 0.0824 |
+| `cifar100ctx70` | 0.7 | (0.65, 0.75) | smoke | 0.1500 |
+| `cifar100ctx85` | 0.85 | (0.8, 0.9), identical to the anchor `cifar100` | smoke | 0.1695 |
+
+**Provisionally option A.** These rows are listed under 07 §8 item 1, option A (the
+ordinal, mask-ratio grid, "pinned until ruled"). Option B would add predictor-init-scale
+rows for the two G2 runs; **the user decides between A and B at the checkpoint**, and
+nothing here chooses.
+
+### 1b.6 What was not admitted, and what needs the user
+
+- **MNIST (T-JEPA Table 11).** *Not admitted.* T-JEPA lists it as a tabular set (VIME's
+  convention) but gives no OpenML id, and its Table 11 row says 67,112 samples while the
+  OpenML `mnist_784` (id 554) has 70,000, so no source pins the count (fails R2(b)). It also
+  has 784 feature tokens, 12× the 64-token envelope that 01 §7 sized VRAM against. If the
+  user wants it in the pool, the id, the row count and the token budget must be settled
+  before P0 (Flag 17).
+- **Substitutions.** None. Every alternate named in experiment-design §1 is in the pool
+  (StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian, SpokenArabicDigits,
+  SC-B/C and the 12-class view); the "next-cheapest T-JEPA tabular sets" resolve to
+  `higgs` and `aloi`.
+- **Rows that carry a feasibility warning** (admitted anyway, per R2): `spokenarabicdigits`
+  has 299 tokens and `aloi` has 128, against the 64-token envelope of 01 §7 (Flags 14, 18);
+  `starlightcurves`, `wafer` and `twopatterns` have only 900 train samples, and for
+  `starlightcurves` N = 1,024 exceeds that (Flag 15).
 
 ---
 
@@ -123,8 +451,10 @@ hard failure, not a silent refresh).
   **default train/test split exactly as published** — which we must preserve. The
   monolithic zip (password published on the archive's own page) is the pre-listed fallback
   if the per-dataset endpoint breaks.
-- **Version pin:** the "2018" archive versions of FordA, ElectricDevices, PenDigits (the
-  only published versions on that host). The raw `.ts` files are kept immutable in
+- **Version pin:** the "2018" archive versions of FordA, ElectricDevices, PenDigits and the
+  six time-series alternates of §1b (StarLightCurves, Wafer, TwoPatterns, Crop,
+  MelbournePedestrian from the UCR 2018 archive; SpokenArabicDigits from the UEA
+  Multivariate 2018 archive), the only published versions on that host. The raw `.ts` files are kept immutable in
   `data/raw/`; their sha256 goes in the manifest.
 - **License note:** the archive is free for research use; it carries no OSI license text.
   We record the archive's citation request in the manifest and cite the archive in the
@@ -134,6 +464,25 @@ hard failure, not a silent refresh).
   download and recorded in the pre-registration): FordA 3,601/1,320, len 500, 2 classes;
   ElectricDevices 8,926/7,711, len 96, 7 classes; PenDigits 7,494/3,498, 2 ch × len 8,
   10 classes. A mismatch aborts the pipeline and triggers the alternate-slot procedure.
+- **Alternates' counts, verified 2026-11-09 (Phase 1 Task 3, metadata only).** From
+  `https://timeseriesclassification.com/aeon-toolkit/metadata.csv` (the file behind
+  `aeon.datasets.get_dataset_meta_data`) and each dataset's page
+  `description.php?Dataset=<name>` on the same host; both agree for every row:
+
+  | Dataset | Train / test | Length | Channels | Classes | Irregularity |
+  |---|---|---|---|---|---|
+  | StarLightCurves | 1,000 / 8,236 | 1,024 | 1 | 3 | none |
+  | Wafer | 1,000 / 6,164 | 152 | 1 | 2 | none |
+  | TwoPatterns | 1,000 / 4,000 | 128 | 1 | 4 | none |
+  | Crop | 7,200 / 16,800 | 46 | 1 | 24 | none |
+  | MelbournePedestrian | 1,194 / 2,439 | 24 | 1 | 10 | missing values (aeon: `univariate_missing_values`) |
+  | SpokenArabicDigits | 6,599 / 2,199 | 93 (maximum; series are unequal) | 13 | 10 | unequal length (aeon: `multivariate_unequal_length`) |
+
+  The same file confirms the primaries (FordA 3,601/1,320/500/2, ElectricDevices
+  8,926/7,711/96/7, PenDigits 7,494/3,498/8/10 with 2 channels). SpokenArabicDigits'
+  page says 8,800 clips in the UCI original, but the archive's split holds 6,599 + 2,199 =
+  8,798, so the archive dropped two; the archive's numbers are the pinned ones. Its
+  metadata `Length` of 93 is the maximum, not a constant (R4b).
 
 ### 2.2 Audio
 
@@ -162,11 +511,20 @@ hard failure, not a silent refresh).
   the 80/20 split the design pins), the next 8 to val (4,000), the remaining 40 to train
   (20,000). Why speaker-disjoint: speaker identity is a shortcut feature; a random
   clip-level split would let the probe read speakers, not digits, and inflate every arm.
+- **SpeechCommands variants in the pool (§1b).** `sc35b` and `sc35c` are the SC-B and SC-C
+  subsamples of §6 (R8); `sc11` is the 11-class label view of §1b.5. None of them adds a
+  download: all three reuse the `sc35` archive, lists and spectrogram cache, and differ
+  only in which train indices (`sc35b`, `sc35c`) or which label map (`sc11`) is applied.
+  Their definition cites arXiv:1804.03209 (§7.1), verified via the arXiv Atom API.
 
 ### 2.3 Tabular — OpenML, pinned by dataset id
 
 - **Loader (pinned):** `sklearn.datasets.fetch_openml(data_id=<id>, as_frame=True, data_home="data/raw/openml")`
-  — keyless HTTPS, cached under `data/raw/`. The three primary slots are the cheap end of
+  — keyless HTTPS, cached under `data/raw/`. **Exception: `aloi` (id 1592) is a sparse
+  ARFF, for which `fetch_openml` raises with `as_frame=True`** (sklearn 1.9.1,
+  `_openml.py:1108`); it is loaded with `as_frame=False, parser="liac-arff"`, the sparse
+  matrix is densified to float32 (108,000 × 128, about 55 MB), and its numeric target is
+  cast to class labels (Flag 18). The three primary slots are the cheap end of
   T-JEPA's benchmark list (arXiv:2410.05016), restricted to **classification** sets (the
   primary endpoint is probe *accuracy*; regression sets like California Housing are a
   compute-class reference in the design memo, not slot candidates — see Flags) and to the
@@ -177,12 +535,37 @@ hard failure, not a silent refresh).
   numerical + 8 categorical, 2 classes); Helena = 41169 (65,196 rows, 27 numerical
   features, 100 classes); Jannis = 41168 (83,733 rows, 54 numerical features, 4 classes).
   If any id resolves to different shapes, stop and resolve manually — never auto-accept.
-- **License note:** all three are redistributed by OpenML as public datasets; the OpenML
+- **The alternates' ids and the full verification table (Phase 1 Task 3, 2026-11-09).**
+  Every id below was checked keyless against `https://www.openml.org/api/v1/json/data/<id>`
+  (name, version, target, license, status) plus the same API's `data/qualities/<id>` and
+  `data/features/<id>` records (instances, feature types, classes, missing values). "Features"
+  excludes the target; OpenML's own `NumberOfFeatures` includes it.
+
+  | Slug | OpenML id | Name | Version | Instances | Features (num + cat) | Target | Classes | Missing values |
+  |---|---|---|---|---|---|---|---|---|
+  | `adult` | 1590 | adult | 2 | 48,842 | 14 (6 + 8) | `class` | 2 | 6,465 cells (`workclass` 2,799, `occupation` 2,809, `native-country` 857), returned as NaN |
+  | `helena` | 41169 | helena | 1 | 65,196 | 27 (27 + 0) | `class` | 100 | 0 |
+  | `jannis` | 41168 | jannis | 1 | 83,733 | 54 (54 + 0) | `class` | 4 | 0 |
+  | `higgs` | 23512 | higgs | 2 | 98,050 | 28 (28 + 0) | `class` | 2 | 9 cells, all in 1 row |
+  | `aloi` | 1592 | aloi | 1 | 108,000 | 128 (128 + 0) | `class` | 1,000 (see below) | 0 |
+
+  All five are status `active`, license "Public". Notes: (a) T-JEPA's Table 11 gives the
+  name, row count and feature count of Higgs (98,050; 28) but no id; 23512 is the OpenML
+  `higgs` whose name, count and feature types match, so the id is pinned by that
+  match, not copied from the paper. (b) ALOI's id 1592 is the one the Phase-1 plan took
+  from the upstream README; OpenML confirms the name `aloi` and 108,000 rows. (c) ALOI's
+  target is typed *numeric* in OpenML (`NumberOfClasses` 0), so OpenML's metadata cannot
+  confirm 1,000 classes. 1,000 is T-JEPA's Table 11 figure only; Task 9 asserts 1,000
+  distinct labels at download, and a different count aborts and is flagged. (d) One Higgs row has 9 missing numeric cells; §3.3's train-median
+  rule covers it and the imputation count goes to the manifest.
+- **License note:** all five are redistributed by OpenML as public datasets; the OpenML
   record's license field is copied into the manifest at download time.
-- **Split (pinned):** stratified 80/20 train-pool/test with
-  `sklearn.model_selection.train_test_split(stratify=y, random_state=0)`, then a stratified
-  90/10 train/val split of the train pool (`random_state=0` again). Exact resulting counts
-  are recorded in the manifest at gate 3 (the table in §1 shows the arithmetic).
+- **Split (pinned):** stratified 80/20 train-pool/test, then a stratified 90/10 train/val
+  split of the train pool, both `random_state=0`. The **sizes** are fixed by R7 of §1b.1:
+  n_test = round_half_up(0.2·n), n_val = round_half_up(0.1·(n − n_test)). This is
+  `sklearn.model_selection.train_test_split(stratify=y, random_state=0,
+  test_size=<that integer>)`, **not** a fractional `test_size`, which rounds up and would
+  give Adult a test set of 9,769 instead of 9,768 (Flag 23). The resulting counts are in §1b.3.
 
 ### 2.4 Anchor — CIFAR-100
 
@@ -218,11 +601,12 @@ Computing them on all splits would be a (mild, classic) leak.
 | Step | Pinned choice | Why |
 |---|---|---|
 | Normalization | Per-series, per-channel z-normalization (mean 0, std 1 over the series' own samples; ε = 1e-8) | The UCR convention; idempotent on the (mostly pre-normalized) UCR 2018 data, and makes the three TS slots commensurable for μ's correlation spectra |
-| NaN / length guard | Assert: no NaN/Inf, all series equal-length per dataset | FordA/ElectricDevices/PenDigits are equal-length and complete; the assert catches archive surprises, not expected data |
+| NaN / length guard | Assert: no NaN/Inf, all series equal-length per dataset — **except** the two pool rows with a pinned rule: `melbournepedestrian` (NaN, rule R4a of §1b.1, interpolate then guard) and `spokenarabicdigits` (unequal length, rule R4b, normalize then pad to L = max train length then guard) | FordA/ElectricDevices/PenDigits are equal-length and complete; the assert catches archive surprises, not expected data. The two exceptions are *expected* data irregularities, so each has one rule stated in advance rather than a guard that would stop the run |
+| Patch size, any series | R3 of §1b.1: p = largest of {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L), trailing remainder dropped | One rule that reproduces the three primaries below and fixes the six alternates (worked in §1b.4) without a per-dataset judgment call |
 | FordA tokenization | First 496 samples (31 patches × 16), **the trailing 4 samples are dropped**; non-overlapping patch length 16 → **31 tokens** | 500 is not divisible by 16; the design table says "31 tok", which implies truncation — we pin truncation at the end, where FordA's spectral content is least informative (see Flags) |
 | ElectricDevices | Patch length 8 → **12 tokens** | As designed (96/8 = 12, exact) |
 | PenDigits | Patch length 1 per channel → 8 tokens/channel × 2 channels = **16 tokens**, each token = one (timestep, channel) sample; a learned channel embedding is added to each token (see `01-model.md`) | The design pins "per-channel patches + channel embedding" but not the patch length. With only 8 timesteps, patch 2 would leave 8 total tokens, which degenerates under span masking (one mean-span-4 mask ≈ half the sequence in one block). 16 tokens keeps the pinned mask distribution meaningful and gives μ a richer correlation spectrum. **Red-team cross-check 2026-11-09: `01-model.md` §2.2 pins the same patch length 1 → 16 tokens, and its §3.2 now carries this doc's time-aligned cross-channel masking — consistent.** |
-| Mask distribution | Contiguous-span masking in **time**, ratio 0.5, mean span 4 tokens (geometric span lengths, clipped to the sequence); for PenDigits, masked timesteps are masked **in both channels simultaneously** | Ratio/span as designed. Time-aligned masking across channels prevents the trivial shortcut of copying the co-located visible channel instead of learning temporal structure |
+| Mask distribution | Contiguous-span masking in **time**, ratio 0.5, mean span 4 tokens (geometric span lengths, clipped to the sequence); for PenDigits, masked timesteps are masked **in both channels simultaneously**; for any multichannel series, in all C channels simultaneously with C·round_half_up(0.5·T) masked tokens (R5 of §1b.1) | Ratio/span as designed. Time-aligned masking across channels prevents the trivial shortcut of copying the co-located visible channel instead of learning temporal structure |
 
 ### 3.2 Audio (both AU slots share one pipeline)
 
@@ -254,9 +638,9 @@ path from §2.2.
 | Step | Pinned choice | Why |
 |---|---|---|
 | Numerical features | z-score with train-split mean/std; missing values → train-split median, imputation count recorded in manifest | Boring and standard; quantile tricks would add an unforced degree of freedom to the μ input |
-| Categorical features | Stored as integer codes; the literal value `"?"` (Adult) is **its own category**, not missing. The tokenizer expands each code to a **one-hot raw token** with cardinality capped at 16: the 15 most frequent train-split levels keep their own slots, all rarer levels share the 16th (pooled) slot, and categories unseen in train map to that same pooled slot (`01-model.md` §2.2, canonical — μ's data-side spectrum needs an un-learned vector representation, and a bare integer index would impose a fake ordinal structure) | Adult's "?" is informative non-response; dropping or imputing it discards signal and changes published row counts |
-| Tokenization | **One token per feature**, FT-Transformer-style: numerical → learned per-feature affine embedding; categorical → embedding lookup (see `01-model.md`) → Adult 14, Helena 27, Jannis 54 tokens | As designed (T-JEPA semantics, arXiv:2410.05016). Note Jannis' 54 tokens exceeds the design's "TS/tabular cells use ≤ 32 tokens" throughput aside — see Flags |
-| Mask distribution | Random feature-subset masking, ratio 0.5 (uniform over features, resampled per step) | T-JEPA semantics (arXiv:2410.05016), as designed |
+| Categorical features | Stored as integer codes; the literal value `"?"` (Adult) is **its own category**, not missing (OpenML returns it as NaN, so a NaN in a categorical column becomes the level `__missing__`, never imputed). The tokenizer expands each code to a **one-hot raw token** of width **min(n_levels_train, 15) + 1** (R6 of §1b.1 is the exact rule: ties by code order, `__missing__` counted as a level, the last slot pooling every rarer or unseen level): the 15 most frequent train-split levels keep their own slots, all rarer levels share the last (pooled) slot, and categories unseen in train map to that same pooled slot (`01-model.md` §2.2, canonical — μ's data-side spectrum needs an un-learned vector representation, and a bare integer index would impose a fake ordinal structure) | Adult's "?" is informative non-response; dropping or imputing it discards signal and changes published row counts |
+| Tokenization | **One token per feature**, FT-Transformer-style: numerical → learned per-feature affine embedding; categorical → embedding lookup (see `01-model.md`) → Adult 14, Helena 27, Jannis 54 tokens (pool alternates: Higgs 28, ALOI 128) | As designed (T-JEPA semantics, arXiv:2410.05016). Note Jannis' 54 tokens exceeds the design's "TS/tabular cells use ≤ 32 tokens" throughput aside — see Flags |
+| Mask distribution | Random feature-subset masking, ratio 0.5 (uniform over features, resampled per step); exactly round_half_up(0.5·F) of the F feature tokens (Adult 7, Helena 14, Jannis 27, Higgs 14, ALOI 64) | T-JEPA semantics (arXiv:2410.05016), as designed |
 
 ### 3.4 Anchor (CIFAR-100)
 
@@ -280,10 +664,17 @@ at run time. This is what makes "pinned split, seed 0" an artifact instead of a 
 | FordA | 3,241 | 360 | 1,320 | published test kept; val = stratified 10% of published train, `rng(0)` |
 | ElectricDevices | 8,033 | 893 | 7,711 | same rule |
 | PenDigits | 6,745 | 749 | 3,498 | same rule |
+| StarLightCurves / Wafer / TwoPatterns | 900 each | 100 each | 8,236 / 6,164 / 4,000 | same rule (val = rhu(0.1·1,000)) |
+| Crop | 6,480 | 720 | 16,800 | same rule |
+| MelbournePedestrian | 1,075 | 119 | 2,439 | same rule; NaN rule R4a applies before normalization |
+| SpokenArabicDigits | 5,939 | 660 | 2,199 | same rule; the val carve is clip-level, so speakers can recur across train and val (Flag 14) |
 | SpeechCommands v2 | 84,843 | 9,981 | 11,005 | official list files, hashed; 35 classes |
+| SC-B / SC-C (`sc35b`, `sc35c`) | 42,422 / 21,211 | 9,981 | 11,005 | train: stratified subsample, `train_size=rhu(f·84,843)`, `random_state=0`; val and test = `sc35`'s |
+| SC 11-class view (`sc11`) | 84,843 | 9,981 | 11,005 | identical to `sc35`; labels merged (§1b.5) |
 | AudioMNIST | 20,000 (40 spk) | 4,000 (8 spk) | 6,000 (12 spk) | speaker-disjoint, `rng(0)` over speaker ids |
-| Adult / Helena / Jannis | 72% | 8% | 20% | stratified 80/20 then 90/10 of the 80, both `random_state=0` |
-| CIFAR-100 | 45,000 | 5,000 | 10,000 | published test kept; val stratified from train, `rng(0)` |
+| Adult / Helena / Jannis | 35,167 / 46,941 / 60,287 | 3,907 / 5,216 / 6,699 | 9,768 / 13,039 / 16,747 | stratified 80/20 then 90/10 of the 80, both `random_state=0`, sizes by round_half_up (R7) |
+| Higgs / ALOI | 70,596 / 77,760 | 7,844 / 8,640 | 19,610 / 21,600 | same rule |
+| CIFAR-100 (anchor and smoke settings) | 45,000 | 5,000 | 10,000 | published test kept; val stratified from train, `rng(0)` |
 
 Disjointness, class coverage (every class present in every split — for Helena's 100
 classes the stratified splitter guarantees it), and exact counts are asserted by the
@@ -337,8 +728,13 @@ schedule and SVDs the result (see `04-evaluation.md` §5). Why fixed and shared 
 runs of a cell: rank trajectories are only comparable across arms/seeds if they are
 measured on identical samples. 2,048 is large enough for stable spectra of ≤ 256-dim
 embeddings and small enough that a snapshot costs seconds (within the budgeted ~3%
-mediator overhead, experiment-design §6 row 14). All train splits exceed 2,048 samples
-(smallest: FordA at 3,241). ✓
+mediator overhead, experiment-design §6 row 14). All **primary** train splits exceed 2,048 samples
+(smallest: FordA at 3,241). ✓ Four pool alternates do not: StarLightCurves, Wafer and
+TwoPatterns have 900 train samples and MelbournePedestrian 1,075. For them `medprobe` is
+the **whole train split** (`subset(n, k)` takes `min(k, n)`, plan Task 6), and the same
+holds for the μ subsample cap. The mediator spectra on those rows are then estimated from
+fewer samples; that is a property of the dataset, recorded in the manifest, not a rule
+change (Flag 15).
 
 ---
 
@@ -529,3 +925,111 @@ matches 01-model's exact-two-blocks rule).**
 10. **μ mathematics now lives in `07-mu-estimator.md` (Phase 1 Task 2, 2026-11-09).**
     The §5 pointer was updated: oracle, not transcription (07 D14). The data-side inputs
     this section pins are unchanged. Proposed adjudication: `99-redteam-report.md` §6.
+
+**Added 2026-11-09 (Phase 1, Task 3: the candidate pool) — the executor's proposed
+adjudications are in `99-redteam-report.md` §6.3. Every item that needs the user is
+collected in §1b.6 and in the Task 3 report; the smoke pair (option A or B) is the user's
+alone.**
+
+11. **R3 — one patch rule for every time-series row (§1b.1).** p = the largest of
+    {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L), trailing remainder dropped. It reproduces the
+    three primaries (FordA 16 → 31, ElectricDevices 8 → 12, PenDigits 1 → 8 per channel),
+    so it adds no freedom to the pinned grid, but it *is* new text for the six alternates.
+    The floor of 12 tokens is the rule's one free constant; it was chosen to match what
+    the primaries already do, and it was fixed before any alternate's length was applied.
+    R5 generalizes 01 §3.2's time-aligned masking to C channels (C·round_half_up(0.5·T)
+    masked tokens). 01 §3.2 and §2.2 carry the same text.
+12. **FordA: "center-crop to 496" (01 §2.2, 01 flag 3) against "drop the trailing 4"
+    (03 §3.1, the Task 4 test).** The earlier red-team ruling ("no sibling pads; trailing-drop
+    canonical") checked for padding but not for *which side* is cropped, and 01's table
+    still said center-crop. Fixed in 01 to trailing drop, which is what 03 §3.1, the
+    plan's Task 4 test (`16t:16t+16`) and R3 all say. Red team: confirm no code path or
+    other doc keeps the center-crop.
+13. **R4a — MelbournePedestrian NaN rule.** Per-series linear interpolation, edges filled
+    with the nearest valid value, before z-normalization. An all-NaN series becomes the
+    all-zero series after normalization and is counted (`n_all_nan_series`), never
+    dropped. Dropping would change the published counts and the split arithmetic; raising
+    would stop the run on expected data. Both were considered and rejected. The share of
+    NaN series is unknown until Task 7 downloads; if it is large, the interpolated
+    series are a different object from "pedestrian counts" and the row becomes a weak
+    alternate. That is a property to report, not a reason to change the rule after the
+    fact.
+14. **R4b — SpokenArabicDigits.** L := max train length (expected 93, asserted, never
+    re-pinned); z-normalize on valid samples, then right zero-pad; right-crop anything
+    longer (val and test only); per-channel patches; time-aligned masks. Four things to
+    check:
+    - It yields **299 tokens** (13 × 23), 4.7× the 64-token envelope that 01 §7 sized
+      VRAM against, and attention cost grows with the square. Admitted under R2
+      (feasibility is gate 3's call) but unlikely to survive the timing rule. A joint-channel
+      alternative (23 tokens of width 52) would fit, but it is a different tokenizer and a
+      user decision, not an executor's.
+    - Time-aligned masks (12 of 23 timesteps, 156 of 299 tokens) make p_tgt 156/299 =
+      0.5217, not 0.5 (07 D5: M/T exactly).
+    - Masks are unaware of padding, so a mask can land wholly on padded tokens for a short
+      series. The data side sees those as zero-mean tokens.
+    - The val carve is clip-level, and the archive gives no speaker id, so speakers recur
+      across train and val. Val is used only for plateau stopping, but this is the leak
+      that §2.2 argues against for AudioMNIST. It cannot be fixed without speaker ids.
+15. **Small-train alternates.** StarLightCurves, Wafer and TwoPatterns have 900 train
+    samples after the val carve, and MelbournePedestrian 1,075. Consequences: `medprobe` and
+    the μ subsample are the whole train split (the "all train splits exceed 2,048" claim of
+    §5.3 is now primaries-only); and for StarLightCurves N = 1,024 > 900, so the data
+    covariance Σ has rank ≤ 900 and at least 124 modes have no support. 07 D7's
+    exclusion rule covers zero eigenvalues, and Task 11 must report their count. Red team:
+    confirm D7 handles n < N for the unmasked Σ and the masked Σ₁₁ alike.
+16. **R6 — exact tabular width rule.** width = min(n_levels_train, 15) + 1; the 15 most
+    frequent train levels get slots 0…14 by (count desc, code asc); the last slot pools
+    rare and unseen levels. Details this section adds: "code" is the index in the
+    ARFF-declared category order with `__missing__` last; `__missing__` counts as a
+    level; levels declared but absent from train do not count; with ≤ 15 levels the
+    pool slot is allocated but empty in train (a zero-variance coordinate, which 07 D7
+    excludes and reports). Adult's expected N is 88; the realized widths come from train.
+17. **MNIST not admitted; the "≤ 0.5 A100-h" restriction does not reproduce.**
+    - T-JEPA's Table 11 gives MNIST 67,112 samples and no id. OpenML `mnist_784` (id 554)
+      has 70,000 rows, so no source pins the count, which fails R2(b). Separately, 784
+      feature tokens is 12× the 64-token envelope. Leaving out a pre-listed *category*
+      member is recorded here for the user, not decided: adding it after P0 would break
+      the "no rows added after P0" rule, so the decision belongs before P0.
+    - Separately: experiment-design §1 restricts the tabular slots to the "≤ 0.5 A100-h
+      class". T-JEPA's own Table 11 lists pretraining GPU-hours of 0.84 (Adult), 1.03
+      (Helena) and 1.27 (Jannis), with Higgs 1.80, ALOI 3.64 and MNIST 4.80. None of the
+      primaries meets 0.5 on that table. The restriction is binding research text and is
+      not edited here; the pilot (gate 2) replaces every such planning number by a
+      measurement on this GPU, so the practical effect is nil, but the stated rationale
+      should not be quoted in the paper.
+18. **ALOI (`aloi`, id 1592).**
+    - Sparse ARFF: the pinned `fetch_openml(as_frame=True, parser="pandas")` raises for it
+      (sklearn 1.9.1 `_openml.py:1108`), so the loader needs the exception in §2.3. Plan
+      Task 9's pinned call must follow.
+    - OpenML types the target as numeric (`NumberOfClasses` 0). The 1,000-class figure is
+      T-JEPA's, not OpenML's; Task 9 asserts it at download.
+    - 128 feature tokens is twice the 64-token envelope. Admitted under R2.
+    - ALOI is the 108k-row set the earlier text flagged as "borderline vs the ~100k-row
+      guideline"; the pool keeps it with that warning.
+19. **Higgs (`higgs`, id 23512 v2).** T-JEPA's Table 11 gives name, 98,050 rows and 28
+    numeric features but no id. 23512 is pinned because OpenML's `higgs` v2 matches all
+    three, and for no other reason. One row has 9 missing numeric cells, covered by
+    §3.3's train-median rule.
+20. **"SC-v2 12-class view" is an 11-class view.** Warden's 12 classes include a
+    `silence` class made of clips cut from the background-noise recordings; this view omits
+    it, giving 11 classes. The slug is `sc11`. Also: `unknown` is 63.6% of all clips
+    (67,283 of 105,829, derived from Warden's Table 1), so the view is dominated by one
+    class and the standard balanced evaluation is not reproduced. Its μ equals `sc35`'s
+    by construction (labels are never read), so the row adds no μ information, only a
+    different benefit endpoint. Needs the user: whether a row whose μ is a duplicate belongs
+    in the pool at all; it is kept because experiment-design §1 names it.
+21. **Slugs contain no separators.** R1 forbids `-` and `_` because run ids and cell ids use
+    them as delimiters. The Phase-1 plan's Task 8 text says `sc35-b`/`sc35-c`; the pool
+    says `sc35b`/`sc35c`. Tasks 4–9 and 13 follow the pool.
+22. **Smoke rows are provisionally option A (07 §8 item 1).** Setting names and values are
+    07 D13's, verbatim. `cifar100ctx85` is the anchor's own configuration and must
+    reproduce `cifar100` bit for bit (Task 13 may assert it). Their p_tgt is computed at
+    P0 from the 1,024 draws (07 D5), not asserted here. If the user chooses option B,
+    init-scale rows are added to this table before the freeze; nothing here pre-empts that.
+23. **Split sizes use round_half_up, not sklearn's ceil.** 03 §2.3 previously said
+    `train_test_split(stratify=y, random_state=0)` with fractional sizes. sklearn rounds a
+    fractional test size *up*, which would give Adult 9,769 test rows instead of the pinned
+    9,768, and Helena 13,040 instead of 13,039 (Jannis is 16,747 either way). §2.3 now
+    states R7. The earlier §1 table's approximate Jannis row, "~60,288 / ~6,699 /
+    ~16,746", is replaced by the exact 60,287 / 6,699 / 16,747.
+

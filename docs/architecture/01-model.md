@@ -96,11 +96,12 @@ them are under-specified upstream — see Flags 2 and 3).
 
 | Domain | Input | Tokenization | Tokens T | Raw dim D_raw | Standardization |
 |---|---|---|---|---|---|
-| TS: FordA | univariate, len 500 | **center-crop to 496** [PIN:G1], non-overlapping patch 16 | 31 | 16 | per-series, per-channel z-norm (UCR convention — `03-data.md` §3.1, canonical) |
+| TS: FordA | univariate, len 500 | **keep the first 496 samples, drop the trailing 4** [PIN:G1], non-overlapping patch 16 | 31 | 16 | per-series, per-channel z-norm (UCR convention — `03-data.md` §3.1, canonical) |
 | TS: ElectricDevices | univariate, len 96 | patch 8 | 12 | 8 | same |
 | TS: PenDigits | 2 channels × len 8 | **per-channel patch length 1** [PIN:G1]; token index = 8·c + t; learned channel embedding added at the (family-side) embedding layer | 16 | 1 | per-series, per-channel z-norm |
+| TS: pool alternates (`03-data.md` §1b) | univariate or multichannel, length L (fixed per dataset by R4) | **Generic rule R3:** p = the largest of {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L); T = ⌊L/p⌋ tokens per channel; trailing remainder dropped; multichannel token index = T·c + t. StarLightCurves p 16 (64 tok), Wafer 8 (19), TwoPatterns 8 (16), Crop 2 (23), MelbournePedestrian 2 (12; NaN rule R4a first), SpokenArabicDigits 4 (23 per channel × 13 channels = 299; L = max train length, right zero-pad after z-norm, R4b) [PIN:G1] | T·C | p | same (z-norm over valid samples, then pad) |
 | Audio: SpeechCommands v2 (35-class), AudioMNIST | waveform | resample 16 kHz mono, pad/crop to 1.0 s; log-mel per `03-data.md` §3.2 (canonical): n_fft 1024, win 1024 (Hann), hop 512, center=True, 32 mel bins (f_min 0 Hz, f_max 8 kHz), power 2.0, log(mel + 1e-6); → 32 mels × 32 frames; patch 4×4 on the spectrogram | 64 (8×8 grid) | 16 | per-mel-bin z-score, train-split stats, frozen |
-| Tabular (3 slots, OpenML IDs fixed at gate 3) | F features | one token per feature (FT-Transformer-style slot structure, per T-JEPA semantics 2410.05016); numerical → standardized scalar; categorical → stored as integer codes (`03-data.md` §3.3), expanded by the tokenizer to **one-hot raw tokens**, cardinality capped at 16 with rare levels (and eval-time unseen categories) pooled into one bucket [PIN:G1] | F (≤ ~64) | 1 (num) / ≤16 (cat) | per-feature z-score (numerical), train stats |
+| Tabular (3 slots, OpenML IDs fixed at gate 3) | F features | one token per feature (FT-Transformer-style slot structure, per T-JEPA semantics 2410.05016); numerical → standardized scalar; categorical → stored as integer codes (`03-data.md` §3.3), expanded by the tokenizer to **one-hot raw tokens**, width **min(n_levels_train, 15) + 1**: the 15 most frequent train levels keep their own slots (ties by code order), the last slot pools rare and eval-time unseen levels (`03-data.md` §1b.1 R6) [PIN:G1] | F (primaries ≤ 54; pool alternates Higgs 28, ALOI 128) | 1 (num) / ≤16 (cat) | per-feature z-score (numerical), train stats |
 | Anchor: CIFAR-100 | 32×32 RGB | patch 4×4×3 | 64 (8×8 grid) | 48 | per-channel mean/std, train stats |
 
 Why these specific low-level audio numbers: hop 512 with center=True gives exactly
@@ -145,13 +146,15 @@ All ratios 0.5 and shape parameters are binding from experiment-design §2; the 
 sampling algorithms are pinned here.
 
 **Time series — contiguous spans, ratio 0.5, mean span 4.**
-With T tokens, target masked count M = round(0.5·T) (FordA 16, ElectricDevices 6,
+With T tokens, target masked count M = round_half_up(0.5·T) (FordA 16, ElectricDevices 6,
 PenDigits 8). Repeat: draw span length ℓ ~ Geometric(p = 1/4) truncated to [1, 8]
 (mean ≈ 4), draw a start position uniformly in the valid range, reject on overlap with
 already-placed spans; stop when the masked count reaches M, trimming the final span to
 hit exactly M. For PenDigits, spans are drawn over the 8 **timesteps** and applied to
-**both channels simultaneously** (M = 8 tokens = 4 masked timesteps × 2 channels) —
-time-aligned cross-channel masking, canonical per `03-data.md` §3.1: masking one
+**both channels simultaneously** (M = 8 tokens = 4 masked timesteps × 2 channels). In general, for C channels and T
+tokens per channel, M_t = round_half_up(0.5·T) timesteps are masked in all C channels at
+once, so the masked count is C·M_t and p_tgt = M_t/T (`03-data.md` §1b.1 R5; SpokenArabicDigits:
+12 of 23 steps, 156 of 299 tokens). This is time-aligned cross-channel masking, canonical per `03-data.md` §3.1: masking one
 channel's timestep while the co-located other channel stays visible would let the model
 copy the visible channel instead of learning temporal structure. Why spans and not
 i.i.d. tokens: with patch tokens, i.i.d. masking leaves
@@ -165,7 +168,8 @@ every draw. Why exact: a deterministic masked count removes one source of per-ba
 variance for free and makes the μ-side Monte Carlo cheaper to converge.
 
 **Tabular — random feature subset, ratio 0.5.**
-Uniformly choose exactly round(0.5·F) feature tokens (T-JEPA semantics, 2410.05016).
+Uniformly choose exactly round_half_up(0.5·F) feature tokens (T-JEPA semantics, 2410.05016):
+Adult 7, Helena 14, Jannis 27, and the pool alternates Higgs 14 and ALOI 64.
 
 **Anchor (CIFAR-100) — I-JEPA multi-block, as Drive-vs-Decay's own collator implements it
 at 8×8 scale.** The mask has these parts:
@@ -671,3 +675,20 @@ reflects the rulings.**
     - 07 D13 proves that |U| = 0 is unreachable via mask ratio at our init, on any data
       (max_k r_k ≥ 1 by a trace identity, and t_min > 1). The smoke pair is therefore
       ordinal (Case 2) unless the user chooses the predictor-scale lever (07 §8 item 1).
+
+**Added 2026-11-09 (Phase 1, Task 3: the candidate pool) — proposed adjudications in
+`99-redteam-report.md` §6.3; rules and flags in `03-data.md` §1b and its Flags 11–23.**
+
+13. **FordA crop side (§2.2, flag 3 above).** The table and flag 3 said "center-crop to
+    496"; `03-data.md` §3.1, the plan's Task 4 test and the new generic patch rule all drop
+    the *trailing* 4 samples. §2.2 now says trailing drop (03 Flag 12). Flag 3's own text
+    is left as the historical record.
+14. **Generic time-series tokenizer (§2.2) and multichannel masks (§3.2).** The six pool
+    alternates are tokenized by one rule (`03-data.md` §1b.1 R3, R4, R5). Two of them leave
+    the 64-token envelope this doc's VRAM arithmetic (§7) assumes: SpokenArabicDigits at 299
+    tokens and, in the tabular row, ALOI at 128. They are pool members for μ only; gate 3's
+    timing rule decides whether either is ever trained.
+15. **Tabular one-hot width (§2.2).** "Capped at 16" is restated as the exact rule
+    min(n_levels_train, 15) + 1 with code-order tie-breaks (03 R6). It is the same
+    behavior as before for ≥ 15 levels; for fewer levels the earlier text did not say whether
+    the pool slot exists, and it now does (empty in train).

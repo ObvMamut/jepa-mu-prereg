@@ -103,7 +103,7 @@ a future Claude session) can reconstruct the entire study from filenames alone.
 | Entity | Slugs | Notes |
 |---|---|---|
 | Domain | `ts`, `audio`, `tab`, `anchor` | anchor is outside the 24-cell grid |
-| Dataset | `forda`, `elecdev`, `pendigits`, `sc35`, `audiomnist`, `cifar100`; tabular slots are `TAB-1..3` until gate 3, then become their OpenML-name slugs (e.g. `adult`, `helena`, `jannis`) recorded in the gate-3 amendment | pinned versions per experiment-design §1 |
+| Dataset | `forda`, `elecdev`, `pendigits`, `sc35`, `audiomnist`, `cifar100`; tabular slots are `TAB-1..3` until gate 3, then become their OpenML-name slugs (e.g. `adult`, `helena`, `jannis`) recorded in the gate-3 amendment. Pool-only slugs (alternates, smoke settings) are defined in `03-data.md` §1b.2; slugs are `[a-z0-9]+`, so `sc35-b` is `sc35b` | pinned versions per experiment-design §1 |
 | Backbone | `b1` (ViT-Tiny-class), `b2` (Conv/TCN), `b3` (Mixer/MLP) | recipes per experiment-design §3 |
 | Arm | `jepa` (Arm P), `sup` (Arm S), `rand` (Arm R) | `rand` is probe-only, near-free |
 | Cell | `{dataset}__{backbone}` e.g. `forda__b1` | 24 grid cells = 8 datasets × 3 backbones; anchor cells `cifar100__b1`, `cifar100__b3` |
@@ -204,11 +204,16 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
    fraction μ > 1) and side-ablated variants (data-only, predictor-only).
 3. **Predictions**: `prereg/predictions-v1.csv` — one row per (dataset-candidate ×
    backbone), produced by running the frozen pipeline on CPU. **Candidate-pool rule:**
-   this table covers the 8 primary slots *and every pre-listed alternate* from
-   experiment-design §1 (StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian,
-   SpokenArabicDigits, SC-v2 12-class, the next-cheapest T-JEPA tabular sets), plus the
-   anchor, plus — for SpeechCommands — **all three pre-listed variants** (SC-A full,
-   SC-B 50% subsample, SC-C 25% subsample, subsample seed 0 — `03-data.md` §6).
+   the rows are exactly those of **`03-data.md` §1b, the authoritative pool** (27 slugs:
+   8 primary, 1 anchor, 11 alternate, 7 smoke), not a list kept here. It contains the 8
+   primary slots *and every pre-listed alternate* from experiment-design §1
+   (StarLightCurves, Wafer, TwoPatterns, Crop, MelbournePedestrian, SpokenArabicDigits,
+   the SC-v2 12-class view — which is 11 classes, slug `sc11` — and the next-cheapest
+   T-JEPA tabular sets, which resolve to Higgs and ALOI), plus the anchor, plus — for
+   SpeechCommands — **all three pre-listed variants** (SC-A full, SC-B 50% subsample,
+   SC-C 25% subsample, subsample seed 0 — `03-data.md` §6), plus the smoke-grid settings
+   (B1 only). The tokenizer, mask, p_tgt and split of every row are pinned in §1b before
+   the freeze; a row added after P0 is a deviation.
    *Why:* gate 3 may swap a slot based on pilot timing; because every swap target's
    prediction is already filed, no swap can ever require a post-hoc μ computation. This is
    what keeps the pre-registration intact under slot changes.
@@ -684,3 +689,8 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
       unchanged here until the user rules (07 §8 items 1 and 7).
 
     Proposed adjudication: `99-redteam-report.md` §6.
+11. **§4.2 item 3 now points at `03-data.md` §1b (Phase 1 Task 3, 2026-11-09).** The pool
+    list lives in one place. The named "SC-v2 12-class" alternate is an 11-class view
+    (03 Flag 20), the "next-cheapest T-JEPA tabular sets" are Higgs and ALOI, and MNIST,
+    also on that list, is not admitted (03 Flag 17). Proposed adjudication:
+    `99-redteam-report.md` §6.3.

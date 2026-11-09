@@ -386,6 +386,68 @@ while implementing, followed by its ruling.
     D10/D11 fields are named (`data_side_only`, `pred_side_only`, `pred_factor_scalar`,
     `t_bar`, `r_bar`).
 
+### 6.3 Task 3 — candidate pool (`03-data.md` §1b; edits to 01, 05)
+
+These are the executor's proposals, like §6.2's. Lines marked *(user checkpoint)* are
+walked through with the user at Task 3 Step 6. The numbers refer to the new flags of
+`03-data.md` (11–23), `01-model.md` (13–15) and `05-experiments.md` (11).
+
+1. *03 Flag 11 — one generic patch rule (R3) and multichannel masks (R5):* **ACCEPT.** It
+   reproduces the three primaries exactly, applies blind to each alternate's published
+   length, and leaves no per-dataset judgment. The 12-token floor is the only free
+   constant and was chosen to match the primaries.
+2. *03 Flag 12 / 01 Flag 13 — FordA crop side:* **ACCEPT, and the earlier ruling in §7
+   (03 #2, "no sibling pads; trailing-drop canonical") is corrected.** That check looked
+   for padding but not for *which* side was cropped; 01 §2.2 still said "center-crop to
+   496". 01 now drops the trailing 4, as 03 §3.1 and the Task 4 test do.
+3. *03 Flag 13 — MelbournePedestrian NaN rule (R4a):* **ACCEPT.** Interpolate, fill edges
+   with the nearest value, normalize afterwards; an all-NaN series becomes all zeros and
+   is counted, never dropped (dropping would alter published counts; raising would stop
+   the run on expected data).
+4. *03 Flag 14 — SpokenArabicDigits (R4b):* **ACCEPT the rule; FEASIBILITY NEEDS THE USER**
+   *(user checkpoint)*. L is the train maximum (asserted against the published 93), padding
+   is after normalization, patches are per channel. The result is 299 tokens, far above
+   the 64-token envelope, so the row will probably be ejected by gate-3 timing. A
+   joint-channel tokenizer would fit but changes the tokenizer, so it is the user's call.
+   Speaker leakage between train and val cannot be fixed (no speaker ids).
+5. *03 Flag 15 — small-train alternates (900 / 1,075 train samples):* **ACCEPT.**
+   `medprobe` and the μ subsample become the whole train split; the "all train splits
+   exceed 2,048" claim is now primaries-only. StarLightCurves has N = 1,024 > 900, so Σ is
+   rank-deficient; 07 D7 is expected to exclude those modes, which Task 11 must confirm
+   and report.
+6. *03 Flag 16 — exact one-hot width rule (R6):* **ACCEPT.** Ties by code order, with
+   codes taken from the ARFF-declared order and `__missing__` last; the empty pool slot is
+   a zero-variance coordinate that 07 D7 excludes.
+7. *03 Flag 17 — MNIST not admitted:* **NEEDS THE USER** *(user checkpoint)*. No source
+   pins its count (T-JEPA 67,112 against OpenML 70,000) and it has 784 tokens. The
+   decision must be taken before P0, because a row added later is a deviation. A related
+   observation, not acted on: T-JEPA's Table 11 gives the three primaries 0.84, 1.03 and
+   1.27 A100-h, so experiment-design §1's "≤ 0.5 A100-h class" does not reproduce from
+   it. `research/question/*` is binding and unedited; the pilot replaces the number.
+8. *03 Flag 18 — ALOI:* **ACCEPT with a loader exception.** The sparse ARFF makes the
+   pinned `fetch_openml(as_frame=True)` raise; the numeric target means 1,000 classes
+   cannot be confirmed from OpenML metadata; 128 tokens exceeds the envelope. Plan Task 9
+   must carry the exception.
+9. *03 Flag 19 — Higgs id 23512:* **ACCEPT.** Pinned by matching T-JEPA's name, row count
+   and feature count, since the paper gives no id. One row has 9 NaN cells, covered by the
+   train-median rule.
+10. *03 Flag 20 — "12-class" is 11 classes (`sc11`):* **ACCEPT the name change; KEEPING THE
+    ROW IS THE USER'S CALL** *(user checkpoint)*. Its μ equals `sc35`'s by construction
+    and `unknown` is 63.6% of the clips. It is in the pool because experiment-design §1
+    names it.
+11. *03 Flag 21 — slugs without `-` or `_`:* **ACCEPT.** Run ids and cell ids are
+    delimited by those characters; Task 8's `sc35-b` becomes `sc35b`.
+12. *03 Flag 22 — smoke rows, provisionally option A:* **NEEDS THE USER** *(user
+    checkpoint)*. The seven settings are 07 D13's verbatim; `cifar100ctx85` must equal
+    the anchor bit for bit. Option B (07 §8 item 1) would add init-scale rows; nothing in
+    the pool pre-empts it.
+13. *03 Flag 23 — split sizes by round_half_up:* **ACCEPT, correcting 03 §2.3.** sklearn's
+    fractional `test_size` rounds up (Adult 9,769, Helena 13,040), contradicting the
+    pinned 9,768 and 13,039. Jannis is now exact (60,287 / 6,699 / 16,747).
+14. *01 Flags 14–15 — generic TS tokenizer and tabular width in §2.2; 05 Flag 11 —
+    §4.2 item 3 points at §1b:* **ACCEPT.** Single source for the pool; 01 and 05 only
+    cite it.
+
 ---
 
 ## 7. Flag resolutions, by document
@@ -441,7 +503,7 @@ while implementing, followed by its ruling.
 
 ### 03-data.md
 1. *PenDigits:* consistent with 01 after #5; cross-check note updated in place.
-2. *FordA truncation:* no sibling pads (grep-verified); trailing-drop canonical.
+2. *FordA truncation:* no sibling pads (grep-verified); trailing-drop canonical. (Corrected in §6.3 #2: 01 still said center-crop; fixed.)
 3. *Jannis 54 tokens:* binding doc corrected (§2.4 #31); pilot times Jannis explicitly ✓.
 4. *California-Housing-class = compute-class descriptor:* **confirmed** — regression is
    incompatible with the probe-accuracy endpoint; slots are classification-only. The
