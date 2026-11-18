@@ -213,6 +213,12 @@ file in `mu/` or a new import from the frozen set changes the set, and
 `jepa_mu.mu.verify --hash-only` then exits 1 (`UNLISTED <path>`, or `MISMATCH` for an edit)
 against `prereg/MANIFEST-v1.sha256`. Every Phase-2 run's preflight runs that check.
 
+Phase-2 code never imports `jepa_mu.mu.predict`, because importing it pins the BLAS and
+OpenMP thread counts to 1 for the whole process (`predict.py:110–112`, frozen). It uses its
+own YAML loader. A test asserts that the runner's import graph excludes it. Future `verify`
+runs use `env -i` plus the pinned variables, because `OPENBLAS_CORETYPE` and
+`NPY_DISABLE_CPU_FEATURES` are not pinned by the frozen code.
+
 `tools/` keeps thin entrypoints (`gen_configs.py`, `runqueue.py`, `smoke.py`, `gc.py`,
 `bench_gpu.py`) that parse argv and call into the package — logic lives in `src/`, where
 it is importable and testable.
@@ -544,6 +550,13 @@ halt threshold (§8); on AC power; the gate-1 hash check (`jepa_mu.mu.verify`) p
 fingerprint matches the one recorded at gate 3. Each check failure is one clear line and
 a nonzero exit — the queue skips nothing silently.
 
+**Phase-2 preflight, check 1: the installed packages match `uv.lock`.** The freeze
+manifest certifies the lock file's bytes, not what is installed in `.venv`. The preflight
+compares `importlib.metadata.version()` for numpy, scipy, threadpoolctl, pyyaml, torch and
+scikit-learn against `uv.lock`, refuses to start on any mismatch, and records the versions
+in each run's fingerprint. P0 was safe because it ran under `uv run --frozen`. Every μ or
+`verify` invocation goes through `uv run --frozen`.
+
 What is deliberately *not* tested: model quality (that is what the experiments measure),
 and anything requiring a second GPU or cloud CI (none exists; `make check` = ruff +
 pytest locally).
@@ -763,3 +776,11 @@ line 32).**
       (A05), the "63 h reserve" wording is replaced, and the library-globals seed no longer
       comes from stream 1's own state (stream 4 is "library globals"; the sweep stream was
       never needed).
+    - *Final whole-branch review (2026-11-18; adjudication in `99-redteam-report.md` §6.5
+      line 36).* Two Phase-2 requirements, and no rule changes. (I2) The Phase-2 preflight's
+      check 1 compares the installed versions of numpy, scipy, threadpoolctl, pyyaml, torch
+      and scikit-learn with `uv.lock`, because the manifest certifies the lock's bytes and
+      not `.venv`; μ and `verify` always run under `uv run --frozen`. (M4) Phase-2 code never
+      imports `jepa_mu.mu.predict`, which pins BLAS and OpenMP threads for the whole
+      process, and a test checks the runner's import graph. Future `verify` runs use
+      `env -i` plus the pinned variables.

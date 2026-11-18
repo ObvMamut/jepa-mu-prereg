@@ -812,7 +812,8 @@ batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07).
 28–31 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
 review, the user's minimum of 2 scored domains, the clean-room mask review). Lines 32–35
 were added by batch 5 (the pre-freeze closure, then the user's answers to its eight
-questions and the P0 saturation decision, then the first and second reviews' fixes).
+questions and the P0 saturation decision, then the first and second reviews' fixes). Line
+36 is the final whole-branch review.
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -1213,6 +1214,13 @@ questions and the P0 saturation decision, then the first and second reviews' fix
       "switch to the fallback".
     - *Other owners.* The analysis_id table and the R-a label in 04 Flag 16 are 04's.
     - No threshold or hypothesis changes.
+36. *06 Flag 15 — final whole-branch review, 2026-11-18:* **ACCEPT** (controller ruling).
+    No Critical finding, and the P0 numbers are unaffected (P0 ran under `uv run --frozen`).
+    I2, M3 and M4 become Phase-2 requirements in 06: a preflight check of the installed
+    package versions against `uv.lock` (numpy, scipy, threadpoolctl, pyyaml, torch,
+    scikit-learn), `uv run --frozen` for every μ or `verify` call, no import of
+    `jepa_mu.mu.predict` by Phase-2 code (with a test), and `env -i` plus the pinned
+    variables for future `verify` runs. No rule changes.
 
 ---
 
