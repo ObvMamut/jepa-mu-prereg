@@ -810,8 +810,9 @@ Lines 15–24 were added by the pre-G1 docs batch 2 (the Task 10 and Task 11 rul
 frozen-set ruling, C3's CSV fields and the data-helper review). Lines 25–27 were added by
 batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07). Lines
 28–31 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
-review, the user's minimum of 2 scored domains, the clean-room mask review). Line 32 was
-added by batch 5 (the pre-freeze closure).
+review, the user's minimum of 2 scored domains, the clean-room mask review). Lines 32–33
+were added by batch 5 (the pre-freeze closure, then the user's answers to its eight
+questions and the P0 saturation decision).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -1142,6 +1143,41 @@ added by batch 5 (the pre-freeze closure).
       class B item was found among the orders applied. The report lists one near miss
       (A15's warmup clause).
     - No rule changes and no μ byte changes.
+33. *02 Flag 14 and the glosses of 2026-11-18 — user answers to closure Q1–Q8 (all option
+    1), 2026-11-18; P0 saturation finding → freeze as filed + disclose, with
+    `frac_unstable_eq` as an exploratory secondary:* **DECIDED by the user, 2026-11-18**
+    (AskUserQuestion; the options are those of closure-register §1).
+    - *The eight answers, each the register's recommended option.* Q1 H2's "scored" domain
+      is non-excluded with ≥ 6 resolvable cells, and the verdicts run underpowered →
+      falsified → pass → not supported. Q2 "CI includes v" is read as "lower bound ≤ v", for
+      H1 and H2. Q3 the hybrid resolvability interval (bootstrap SE, Welch t quantile). Q4
+      Arm P's sweep picks by validation linear-probe accuracy, and every endpoint reads the
+      online encoder. Q5 the H3 and H4 package (L2's failure test, the EMS estimator, the
+      H3b ordering). Q6 H5 scores Δρ = ρ_μ − |ρ_control|. Q7 the tabular time-cap, the
+      full-protocol P1 pass, Arm P projected at its epoch cap, and validation as written.
+      Q8 the G2 statistic, the 10 GPU-h escalation, the late trigger (finish the grid if the
+      projection is ≤ 300 h and disclose the 240 h breach), and that every fallback switch is
+      the user's ruling.
+    - *Where they are written.* 02 §1.2, §1.6, §4.2 and Flag 14 (A16, A22, A27, Q4, Q7).
+      Marked glosses, appended at the end of the file: `research-question.md` (Q1, Q2, Q3
+      with the A59 correction of "≲ 1 pt by design", Q5, Q6, and one scope note),
+      `experiment-design.md` (Q7: row 10 and reserve item (b); Q4 at the tuning-parity
+      sentence), `decision-memo.md` (Q8, the switch is the user's ruling) and
+      `research/constraints.md` (Q8, the late trigger spends the 20% margin only when the
+      projection is ≤ 300 h). 04, 05, 07 and the prereg carry their halves in their own
+      rounds.
+    - *What did not change.* No threshold paragraph of the research question changes. The
+      glosses are readings of text that did not say what to compute, and each names the
+      sentence it reads.
+    - *The P0 saturation finding (user decision, 2026-11-18, 16:05 UTC).* The real-data μ run
+      found μ near saturation at the filed init (primary `frac_unstable` 0.7065–1.0), so H1's
+      count tracks the mode count and H5 is likely to fail in time series. The formal
+      pipeline trigger did not fire. The user chose **freeze as filed and disclose**: every
+      hypothesis and statistic stays exactly as pre-registered, the observation is recorded
+      verbatim in the prereg's "observed at freeze time" section, and the already-computed
+      equilibrium readout `frac_unstable_eq` (0.38–0.76) is labelled an **exploratory
+      secondary** with no confirmatory status. The GPU plan is unchanged. Source: the
+      progress record and the P0 logs (`docs/audits/p0/`). The prereg text is another round's.
 
 ---
 

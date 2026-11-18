@@ -59,3 +59,11 @@ JEPA-style training (online encoder + EMA target + predictor, masked targets) co
 - Environment: `uv`-managed venv, PyTorch with CUDA. Experiment tracking stays local
   (CSV/JSON logs + TensorBoard); no hosted tracking services.
 - Git commits under the user's identity only.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q8):** on the "≤ 300 GPU-hours …
+> leave ≥ 20% margin" line (line 30). A late phase-gate projection above the 240 h working
+> cap, made after the full degradation ladder has been applied, **finishes the grid if it
+> is ≤ 300 h**, and the breach of the 240 h cap is disclosed. That spends the 20% margin
+> only in that case. Above 300 h the grid stops and the user rules. Up to about 60 GPU-h
+> beyond 240 can be spent this way (estimate). This is a user decision, not an executor
+> reading. The 300 h budget itself is unchanged.

@@ -515,3 +515,90 @@ realized diagnostics carry it.
 > tabular boundary plus the 07 D13 smoke pair (07 §8 item 7). No hypothesis changes.
 > Record: closure register A58 (07 Flag 19b, K2). Both glosses restate 07's own adjudicated
 > background wording, which is why they are class A and not B.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q1 to Q3, Q5, Q6; scope note):**
+> the user answered the pre-freeze closure questions Q1 to Q8 with their recommended
+> option 1 (`docs/superpowers/phase2-prep/closure-register.md` §1). The glosses below record
+> the five that read this document's hypotheses. **No threshold paragraph above changes.**
+> These are readings of text that was unclear about what to compute, and each says which
+> sentence it reads. The decisions on training (Q4) and budget and gates (Q7, Q8) are in
+> the experiment-design and decision-memo glosses and in `research/constraints.md`.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q1):** **H2: what a "scored" domain is, and which verdict wins.** Reads "in each domain
+> with ≥ 6 resolvable cells" and "in ≥ 2 domains with enough resolvable cells; or < 12 of 24
+> cells are sign-resolvable".
+> - A **scored** domain is one that is **not excluded and has ≥ 6 resolvable cells**.
+>   "Enough resolvable cells" means the same, ≥ 6. The edge rule and the outcome-blind
+>   one-sided exclusion (gloss above) are applied first.
+> - The verdicts are checked in this order, and the first that applies is reported:
+>   (1) **underpowered** if fewer than 12 (of 24, or 21) cells are resolvable, or fewer than
+>   2 domains are scored; (2) **falsified** if the BA CI includes 0.5 (read under Q2) in at
+>   least 2 scored domains; (3) **pass** if every scored domain has BA ≥ 0.75; (4)
+>   otherwise **not supported**, which is reported as no support.
+> - A cell without a complete seed set at analysis time is *not resolvable* and stays in
+>   the 24 (or 21) denominator.
+> - Why: read literally, a domain with 2 resolvable cells is "scored", and a null study
+>   could pass 5–25% of the time. Under this reading the chance of a false pass is ≤ 2%
+>   (the closure register's simulation). The price is that H2 will often be reported as
+>   underpowered.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q2):** **H1 and H2: a wrong-signed result is falsification.** Reads "pooled estimate's CI
+> includes 0" (H1) and "balanced accuracy's 95% CI includes 0.5" (H2).
+> - "CI includes v" is read as "**CI lower bound ≤ v**": the interval does not lie entirely
+>   above the null. H1 is falsified iff the pooled CI's lower bound is ≤ 0, or ρ ≤ 0 in ≥ 2
+>   of 3 domains. H2 counts a scored domain toward falsification iff its BA CI's lower
+>   bound is ≤ 0.5.
+> - H1 gets the same third verdict as H2: **not supported**, when neither the pass nor the
+>   falsification clause is met.
+> - Why: a significantly backwards μ (a CI wholly below the null) does not literally
+>   "include" it, so it would escape falsification. The pass rule is untouched, so the
+>   pass clause's error rate is unchanged.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q3):** **H2: the interval that makes a cell's sign "resolvable".** Reads "sign-resolvable
+> (benefit CI excluding 0)" and the ED statement of a 95% cluster bootstrap CI.
+> - The two-stage cluster bootstrap stays exactly as specified, but it supplies only the
+>   **standard error**. Per arm, the variance of the bootstrap arm means is rescaled by
+>   n/(n − 1). The interval is Δ̂ ± t₀.₉₇₅,df · SE, with df from Welch–Satterthwaite on the
+>   per-run means. "Excludes 0" is strict.
+> - Why: with 3 P runs and 5 S runs the plain percentile interval is too narrow. A cell
+>   whose true benefit is 0 was called resolvable about 14–16% of the time (register
+>   simulation), against the intended 5%. The hybrid gives about 4%.
+> - **Correction to the sentence at RQ:446 ("cells with true |benefit| ≲ 1 pt are
+>   sign-unresolvable by design"):** under this interval the unresolvable band is wider than
+>   1 pt. At a per-run SD of 1.5 pts, only about half of the cells with a true 3-pt benefit
+>   resolve. H2's underpowered verdict is the honest outcome when benefits are small.
+>   (`04-evaluation.md` §4 carries the same correction as body text.)
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q5):** **H3 and H4: when a link fails, and how H3 is estimated.** Reads H4's "L1 fails in
+> a domain (ρ < 0.4 or CI includes 0)", its mediation inequality, and H3's decomposition.
+> - **L2 fails** iff ρ(trajectory, d) < 0.4 or its CI's lower bound ≤ 0 (the mirror of L1).
+>   **L1** is checked for failure first, and holds iff ρ ≥ 0.7 and it has not failed;
+>   otherwise it is "indeterminate".
+> - The **mediation inequality** is reported as *uninformative* in a domain where
+>   |ρ(μ, d)| < 0.1, because it then holds automatically. "μ consistently beats the
+>   trajectory" means it does so in every informative domain, with at least 2 informative
+>   domains. Sign agreement is reported alongside.
+> - **"Anchor OK"** means both anchor cells' early-rank-slope CIs lie above 0. If the
+>   ladder drops `b3`, the one remaining cell decides.
+> - **H3** uses the expected-mean-squares random-effects estimator: σ²_B = (MS_B −
+>   MS_BC)/n_D, σ²_D = (MS_D − MS_BC)/n_B, σ²_BC = MS_BC − v̄, with v̄ the mean within-cell
+>   seed variance of d. A negative component is set to 0 and reported. Shares are over
+>   σ²_B + σ²_D + σ²_BC. If all three are ≤ 0, H3 is "not estimable". Inference is
+>   conditional on the grid's 8 (or 7) datasets.
+> - **H3b** is a match iff the descending order of T_b equals the descending order of α̂_b.
+>   Exact float ties count as a mismatch. "While H1 holds" means H1's pass verdict.
+> - Why: without these, several H3 and H4 verdicts cannot be computed from the frozen
+>   outputs, and L2's "mechanism-level null" could not be reached.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q6):** **H5: how "μ beats every trivial control" is scored.** Reads "μ's pooled
+> within-domain rank correlation exceeds that of *each* control … by ≥ 0.10" and "any control
+> ties or beats μ".
+> - **Δρ = ρ_μ − |ρ_control|**, because a practitioner can flip a control's sign for free.
+> - **Falsified** iff, for at least one control, the one-sided 90% CI's lower bound of Δρ
+>   is ≤ 0 (μ is not shown to beat it). **Pass** iff, for every control, Δρ̂ ≥ 0.10 and the
+>   lower bound is > 0. Otherwise **not supported**.
+> - An **undefined Spearman** inside a bootstrap replicate drops that domain for both μ and
+>   that control in that replicate (a paired drop), with the domain weights renormalized.
+>   If it is undefined on the full data, the domain is dropped for that control only, with
+>   disclosure. The same rule applies to H1 and H4.
+> - Why: a strongly inverse control (ρ = −0.6) is a threat, not a weak predictor.

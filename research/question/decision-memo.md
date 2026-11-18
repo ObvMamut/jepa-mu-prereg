@@ -467,3 +467,11 @@ borders the one 2610.35766 just published in) before any compute is committed.
 > (`research-question.md` §1 gloss, lines 55–69). After G3, the reserve is 240 h minus the
 > all-in projection. At the closure register's central estimate that is ≈ 38 h, and ≈ 98 h
 > to the 300 h budget. Both figures are estimates. Record: closure register A63.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q8):** on §4.3 "Switch to the fallback if any of these fires" (line 363). Every
+> fallback switch is the **user's ruling**, recorded in the gate ledger. The triggers fire
+> automatically, but the switch does not. This resolves the disagreement with
+> `05-experiments.md`, which already called it the user's call. The late-trigger reading is
+> in the `research/constraints.md` gloss (a phase-gate projection over 240 h is finished if
+> it is ≤ 300 h; above 300 h the grid stops and the user rules). Record: closure register
+> A64.

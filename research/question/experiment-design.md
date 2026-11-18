@@ -639,3 +639,28 @@ instrumentation, probe/kNN eval) carries over at ~no loss.
 > effective batch of 256 (gradient accumulation; `docs/architecture/02-training.md` §1.2),
 > with LR and schedule unchanged. A literal batch of 128 would change the binding batch and
 > the anchor's filed 256-sample mask draw. Record: closure register A21.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q7):** three readings of budget text.
+> 1. *Row 10 (line 329), "pilot-fixed … ~1.6 h".* The tabular epoch cap is a rule:
+>    floor(1.6 GPU-h ÷ the mean, over the three backbone families, of the dataset's measured
+>    full-protocol epoch time, validation included). All families of a dataset get the same
+>    epoch count. A cap below 50 epochs makes the slot infeasible, and the TAB ID rule then
+>    swaps it. This is the row's own "~1.6 h" per run, turned into a rule, and the row's
+>    43.0 h holds in every case. (`02-training.md` §1.2.)
+> 2. *Reserve item (b) (line 379), the fixed-horizon continuations.* Rows are projected at
+>    the epoch cap, so seed 0's run to H_fix = cap is already in the row, and the
+>    continuations add 0 GPU-h. (The 5–8 GPU-h in the paragraph above is superseded.)
+> 3. *The projection.* The gate-3 projection counts Arm P at its epoch cap, test (ii) counts
+>    every GPU-h spent including reserve spent before G3, and validation runs as written
+>    (every epoch, full validation split, no subset). The closure register's estimate
+>    puts the plan at about 175 h matrix and 202 h all-in with SpeechCommands at 50%. That
+>    is an estimate, and G3 decides from measured rates.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q4):** **tuning parity, lines 234–236 ("a 3-point LR sweep on seed 0, winner reused
+> for all seeds").** The sweep's selection metric is the same *kind* of number for both
+> arms. Arm P picks the LR by validation linear-probe top-1 at the truncation checkpoint
+> (probe seed 0, ties to the lower LR), and Arm S by its validation top-1. A collapsed
+> encoder can reach a low JEPA loss, so selecting by JEPA loss could pick a collapsed run
+> in exactly the cells where μ predicts collapse. Every endpoint reads the online encoder,
+> and the EMA teacher is stored alongside. The plateau-stop metric is unchanged.
+> (`02-training.md` §4.2.)

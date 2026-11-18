@@ -110,7 +110,7 @@ be a μ-invisible confound. Exact normalization form transcribed from the EB-JEP
 | Schedule | linear warmup 5% of the epoch cap (min 3 epochs) → cosine to eta_min = base/100, **length = the epoch cap, not the realized stop**. *Formula (A23):* per optimizer step k (0-indexed), with S = steps_per_epoch (spe) × epoch cap and W = max(3 · spe, round_half_up(0.05 · S)): lr_k = base · (k + 1)/W for k < W; otherwise lr_k = η_min + (base − η_min) · ½(1 + cos(π (k − W)/(S − W))), with η_min = base/100. The cosine length excludes warmup. Past S (Arm S only), lr = η_min | tying the schedule to the cap means plateau stopping truncates a *fixed* curve; otherwise the schedule itself would depend on the stopping time and runs would not be comparable across seeds |
 | Batch | 256 (binding, experiment-design §3). *OOM fallback (A21): gradient accumulation.* The 256-sample batch and its one mask draw (§1.3) are split into micro-batches of 128 (or 64), and each micro-batch loss is weighted by its share of the batch. LR and schedule are unchanged. The micro-batch is a per-(cell, arm) value fixed at G3 from the P1 timing pass, applies to the cell's sweep and all its seeds, is logged, and never changes mid-run. It is exact for every family: B1 and B3 use LayerNorm and B2 uses GroupNorm (01-model §4.5), so no statistic depends on the micro-batch | b128 with LR × 0.5 would change the binding batch of 256 and the anchor's filed mask draw. Accumulation keeps both |
 | Gradient clipping | global-norm 1.0 over online encoder + predictor | cheap insurance against early-phase spikes; same value in Arm S so arms stay matched |
-| Epoch caps | per experiment-design §6: TS 300, AudioMNIST 100, SpeechCommands 80, tabular [PIN:G3 from pilot], anchor 200 | binding |
+| Epoch caps | per experiment-design §6: TS 300, AudioMNIST 100, SpeechCommands 80, tabular = the time-cap rule below (user decision, Q7, 2026-11-18), anchor 200 | binding, except tabular. *Tabular time-cap:* each tabular dataset's epoch cap = floor(1.6 GPU-h ÷ the mean, over the three backbone families, of its measured full-protocol epoch time, validation included). This is experiment-design row 10's own "~1.6 h" per run, turned into a rule. All families of a dataset get the same epoch count, so the backbones stay comparable. A cap below 50 epochs makes the slot infeasible, and the TAB ID rule then swaps it |
 
 ### 1.3 Epoch and dataloading definitions
 
@@ -169,8 +169,16 @@ at the end.
 ### 1.6 Plateau stopping — Arm P [PIN:G1 for the rule; cap values per phase table]
 
 - Metric: validation JEPA loss, computed with **8 fixed mask draws per validation
-  sample** (drawn once per run from a dedicated seeded RNG, reused every evaluation).
-  Why fixed draws: mask resampling noise on a 10% split would otherwise dominate the
+  sample**, on the full validation split, every epoch (no subset; user decision, Q7,
+  2026-11-18). The 8 draws are **per dataset, not per run** (A22):
+  `np.random.default_rng(2000 + d)`, where d is the dataset's index in
+  `src/jepa_mu/data/registry.py` order, recorded in the header of the file the draws are
+  saved to once, `val_masks/{dataset}.npz`. Every seed and family of a dataset therefore
+  sees identical validation masks. The model is in `eval()` mode, the teacher is the
+  current EMA teacher, and validation runs under `no_grad` with the training bf16
+  autocast. Teacher targets are computed once per sample per evaluation and reused across
+  the 8 draws, since the teacher sees the full sequence. The validation loss is the mean
+  over draws of the training loss formula (§1.1). Why fixed draws: mask resampling noise on a 10% split would otherwise dominate the
   plateau signal; averaging over frozen draws makes the metric a deterministic function
   of the weights.
 - Cadence: every epoch (validation sets are ≤ ~10k samples: SC 9,981, ALOI 8,640. With 8
@@ -186,9 +194,11 @@ at the end.
   W_ep = warmup epochs. The primary checkpoint is the one at e\*. Arm S uses the mirror
   rule on val top-1: improvement iff a_e > best · (1 + 1e-3). Every clause changes the
   stop epoch, and so changes cap_S and Δ.
-- The checkpoint at the best val loss is the run's **primary checkpoint** (what gets
-  probed and what the EMA teacher state is read from); training stops patience epochs
-  after it.
+- The checkpoint at the best val loss is the run's **primary checkpoint**; training stops
+  patience epochs after it. *Which encoder (user decision, Q4, 2026-11-18):* the **online
+  encoder** is evaluated everywhere, that is every endpoint, probe, snapshot and
+  mediator. The EMA teacher is used for the targets and the validation loss only, and its
+  state is stored alongside the checkpoint (§8.2).
 
 Why a relative-scale rule: JEPA loss scales differ across domains (target LayerNorm
 bounds them but not identically); an absolute min-delta would mean a different effective
@@ -196,10 +206,16 @@ rule per domain, which is exactly the inconsistency the plateau rule exists to p
 (2609.25541's lesson).
 
 **Fixed-horizon sensitivity re-read [PIN:G3].** For **seed 0 only**, each cell continues
-training past the plateau to a pinned horizon H_fix (= the epoch cap unless the pilot
-re-pins it), and the H_fix checkpoint is probed as a sensitivity row. Cost ≈ 5–8 GPU-h
-across the grid, charged to the 63 h reserve; excluded from the compute-cap computation
-(§2.2), which uses plateau-stopped compute only. This is the cheapest faithful
+training past the plateau to **H_fix = the epoch cap** (not re-pinned), and the H_fix
+checkpoint is probed as a sensitivity row (A27, with the user's Q7 answer). The primary
+checkpoint is fixed at the plateau epoch e\* (§1.6) and never overwritten. cap_S uses the
+GPU-s accumulated at the plateau stop decision. **Arm S has no continuation.** The
+sensitivity comparator is Δ_fix = (P seed 0 at H_fix) − (the mean of the 5 S primaries).
+With n_P = 1, Δ_fix has no seed CI and is reported as a point estimate. *Cost:* when rows
+are projected at the epoch cap (G3, user decision Q7), the continuation is already inside
+the matrix rows, so the reserve line is 0 GPU-h (it was ≈ 5–8 GPU-h when it was a
+separate addition). The continuation is excluded from the compute-cap computation (§2.2),
+which uses plateau-stopped compute only. This is the cheapest faithful
 implementation of experiment-design §4's "fixed-horizon re-read" — the extra epochs are
 not in its §6 matrix. Flag 2.
 
@@ -370,14 +386,24 @@ is re-estimated at gate 3]
 | Grid | base LR ∈ {3e-4, 1e-3, 3e-3} at batch 256 |
 | Who | each arm × each cell, independently, on **seed 0 only** |
 | Horizon | truncated runs at **25% of the arm's budget** — Arm P: 25% of the epoch cap; Arm S: 25% of cap_S GPU-seconds |
-| Selection metric | the arm's own plateau metric at truncation (P: val JEPA loss with the frozen mask draws; S: val top-1) |
+| Selection metric | **P: validation linear-probe top-1 at truncation** (user decision, Q4, 2026-11-18). At each sweep point's truncation checkpoint, extract features from the online encoder and fit the endpoint probe (04 §2: BN + Linear, its own 3-LR grid) with probe seed 0 only. The winner is the sweep LR with the highest val top-1, and ties go to the lower LR. **S: val top-1 of its own head.** Why: a partly collapsed encoder can reach a *low* JEPA loss, because predicting targets that carry fewer directions is easier, so a JEPA-loss pick could choose the collapsed run in exactly the cells where μ predicts collapse. Both arms are now tuned on the same kind of number. The plateau-stop metric of §1.6 is unchanged. Cost ≈ +0.3 GPU-h of extraction for 72 sweep checkpoints, with the probes on CPU (estimate) |
+| Streams | seed 0's init, data-order and mask streams (§7.3), the same as the seed-0 final run's |
+| Schedule | the full-cap schedule, truncated: P at ceil(cap/4) epochs, S at the first epoch boundary ≥ 25% of cap_S GPU-s |
+| Plateau stop | none inside a sweep run. Probe extraction (P) or validation (S) runs only at truncation |
+| Truncation value | the value **at truncation** counts, not the best so far |
+| Divergence | a point with a non-finite loss before truncation is ineligible. If all points diverge, the lowest LR is used and the event is logged |
+| No reuse | a sweep run is never reused as a final run's prefix |
 | Reuse | the winning LR is reused for **all** seeds of that arm × cell; never re-tuned per seed |
 | Order | P sweep → P finals (3 seeds) → cap_S derived → S sweep → S finals (5 seeds) |
 | Accounting | sweep compute is excluded from cap_S (parity holds by construction: both arms get exactly 3 × 25%-horizon runs), but **is** counted against the project budget and logged |
 
-Sweep cost across the grid ≈ 15–20 GPU-h (harmonized with 05-experiments §5.3 and the
-red-team addition to experiment-design §6; re-estimated at gate 3); this line is not in
-experiment-design §6's matrix rows and is charged to the 63 h reserve — Flag 4.
+Sweep cost across the grid, by this section's own formula (points × 0.25 × Σ over cells of
+one Arm-P run × (1 + f), with f ≤ 1 Arm S's share of cap_S actually used): **≈ 48 GPU-h
+(3-point) or ≈ 32 GPU-h (2-point) at the 05 G3 case-(a) planning rates and f = 1, and
+43 or 29 GPU-h at f = 0.8**. These are estimates (closure register §4.2 row 6), and G3
+re-estimates them from measured rates. The earlier figure of 15–20 GPU-h was a
+harmonized guess (99 §2.3 row 23). This line is not in experiment-design §6's matrix rows
+and is charged to the 63 h reserve — Flag 4.
 
 **The 2-point sweep (pre-registered; fixed at gate 3 only).** The sweep runs on the
 2-point grid **{3e-4, 1e-3}** instead, dropping 3e-3, if either of two gate-3 rules
@@ -392,7 +418,8 @@ demands it:
 The choice is made once at G3 and applies identically to every cell and both arms, so
 parity still holds by construction: both arms get exactly 2 × 25%-horizon runs. The
 selection metric, horizon and reuse rules are unchanged. A 2-point sweep costs 2/3 of the
-3-point one, ≈ 10–13 GPU-h at planning rates. It is never adopted mid-grid. Flag 11.
+3-point one, ≈ 29–32 GPU-h at planning rates (estimate). By the 25 h rule above, the
+2-point grid is therefore the one that applies at planning rates. It is never adopted mid-grid. Flag 11.
 
 Why 25% horizons are enough for LR selection: LR failures at these scales (divergence,
 obvious under-training) express themselves early; the sweep's job is to avoid a
@@ -639,7 +666,7 @@ deliver.
 | P2 TS (FordA, ElectricDevices, PenDigits) | 300 | 30 | compute-capped | T = 31/12/16; cheapest cells |
 | P3 AudioMNIST | 100 | 10 | compute-capped | 64 tokens |
 | P4 SpeechCommands v2 (35-class) | 80 (pilot-fixed) | 8 | compute-capped | largest dataset; ~3.7 h/run plan |
-| P5 Tabular × 3 | [PIN:G3 from pilot] | formula §1.6 | compute-capped | slots fixed at gate 3 |
+| P5 Tabular × 3 | tabular time-cap (§1.2) | formula §1.6 | compute-capped | slots fixed at gate 3 |
 | P6 Anchor CIFAR-100 (B1, B3) | 200 | 20 | — (no scratch arm: ED row 12; 05 §9 item 4) | home-regime tie-in |
 | P1 smoke test (CIFAR-100, B1, 2 configs straddling the μ boundary) | 75 | — (fixed horizon) | — | *deliberately not plateau-stopped*: it reproduces the published boundary protocol, and is the calibration input for H2's sign threshold θ\* (rule frozen at gate 1, value instantiated at gate 3 — 04-evaluation §7.3). *As ruled 2026-11-09:* the two configs are 07 D13's init-gain pair, set through `pred_init_gain` (§1.8). "The published boundary" is the paper's tabular boundary (Fig. 4) plus that pair, and θ\* = 0 in `frac_unstable` units. *Superseded at the second checkpoint (2026-11-09, 07 §8 item 12):* the pair **no longer sets θ\***. θ\* is the per-domain median `frac_unstable` of the primary cells, computed from μ alone and frozen at gate 1; the pair stays the μ-collapse sanity check, and each run logs its own step-0 \|U\| (§1.8) |
 
@@ -790,10 +817,38 @@ line 32).**
       paths, Flag 7's status, the P6 Arm S cell (no scratch arm) and Flag 4's sweep cost.
     - *LR for the unswept runs (§9, A25).* The P1 timing runs, the G2 smoke runs and the
       anchor use base LR 1e-3.
-    - *Not applied here.* A16, A22 and A27 each wait on a user answer (Q4, Q7). A33's text
+    - *Not applied here (since applied: Flag 14).* A16, A22 and A27 each wait on a user
+      answer (Q4, Q7). A33's text
       lives in the prereg and 05, so its owners carry it. A32's `diverged` enum value is in
-      05. The sweep-cost figures in §4.2 (15–20 and 10–13 GPU-h) still stand until the Q7
-      answer fixes them (the register's A03).
+      05. The sweep-cost figures in §4.2 (15–20 and 10–13 GPU-h) stood until the Q7
+      answer fixed them (Flag 14).
     - *One drift.* A21's text said "if B2 uses BatchNorm, its statistics are per
       micro-batch". 01 §4.5 builds B2 with GroupNorm, so the sentence says accumulation is
       exact for every family.
+
+**Added 2026-11-18 (pre-freeze closure, part 2: the user's answers to Q1–Q8; adjudication
+in `99-redteam-report.md` §6.5 line 33).**
+
+14. **Pre-freeze closure, part 2, 2026-11-18 (A16, A22, A27; user decisions Q4 and Q7, both
+    option 1).** The three orders that waited for an answer are written in.
+    - *The sweep's selection metric (§4.2, Q4).* Arm P picks the sweep LR by validation
+      linear-probe top-1 at truncation, not by validation JEPA loss, because a collapsed
+      run can reach a low JEPA loss. Arm S keeps its val top-1. The plateau-stop metric
+      (§1.6) is unchanged, so Flag 8's reasoning for it stands. The sweep mechanics (A16)
+      are table rows. The other bundle reading, B12, is that the online encoder is
+      evaluated everywhere and the EMA teacher serves targets and val loss only (§1.6).
+    - *Validation (§1.6, A22).* As written: every epoch on the full val split, no subset.
+      The 8 draws are now per dataset (`default_rng(2000 + d)`), not per run. This
+      replaces "drawn once per run". The register says d is "pinned in the file header";
+      I read that as the header of `val_masks/{dataset}.npz`.
+    - *The continuation (§1.6, A27).* H_fix is the epoch cap, Arm S has no continuation,
+      and Δ_fix is P seed 0 at H_fix minus the mean of the 5 S primaries (a point
+      estimate). Flag 2's "≈ 5–8 GPU-h charged to the reserve" is superseded: the cost is
+      0 when rows are projected at the epoch cap. 04's comparator sentence (register A27
+      "Also") is 04's.
+    - *The tabular time-cap (§1.2, Q7).* The rule replaces "[PIN:G3 from pilot]". It is a
+      user decision, and the register's estimates say the plan fits both caps only with
+      it.
+    - *Sweep cost (§4.2).* The stale 15–20 and 10–13 GPU-h now read ≈ 48 / 32 and
+      ≈ 29–32 GPU-h (estimates). Flag 4 was already corrected.
+    - No hypothesis, threshold or μ byte changes.
