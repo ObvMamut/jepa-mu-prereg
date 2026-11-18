@@ -92,7 +92,7 @@ number at G2/G3 before grid training starts.**
 
 ### 2.1 Why naming is a scientific instrument here
 
-With ~208 training runs, ~250 probe fits, and a pre-registration that must survive
+With ~208 training runs, 2,664 linear plus 216 attentive probe fits, and a pre-registration that must survive
 adversarial reading, "which run is this?" cannot depend on anyone's memory. The naming
 scheme below makes every artifact self-describing and collision-free: the run id *is* the
 config filename *is* the run directory *is* the join key in `results.csv`. A reviewer (or
@@ -416,6 +416,27 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     validation (every epoch, on the full val split), snapshots and checkpoint writes
     inside the timed loop, and timing runs never plateau-stop. The pass covers all 3
     backbone families × both arms, and adds one Arm S plateau run per slot.
+    - **The shape pass** (controller pin, 2026-11-18, from closure register §4 budget
+      assumptions). Besides the 8 B1/`jepa` timing runs above, every other
+      (backbone × slot × arm) combination gets one short timed run: 40 runs, each
+      200 optimizer steps (one epoch, if the slot's epoch is shorter) followed by one
+      validation, one snapshot and one checkpoint write, ≈ 2 min each. Together with
+      the 8 timing runs this gives every (family × arm × slot) one timed full-protocol
+      measurement, which is what G3 needs for the per-epoch times, the tabular
+      time-cap and the per-(cell, arm) micro-batch (02 §1.2). Budget: ≈ 1.8 GPU-h
+      with the validation additions (estimate).
+    - **The Arm S plateau runs** (controller pin, 2026-11-18, from closure register §4
+      budget assumptions). One per slot, `b1`, `sup`, seed 0, under Arm S's own
+      plateau rule with the slot's planned epoch cap as the ceiling (for tabular
+      slots, the time-cap above). Each records its plateau epoch and the share of that
+      ceiling it used, which G3 uses to project Arm S. Budget: ≈ 2.2 GPU-h for the 8
+      runs (estimate).
+    - *Provenance.* The register's budget scripts take the pass's total (+5.2 GPU-h
+      = 1.2 validation in the timing runs + 1.8 shape pass + 2.2 plateau runs) as one
+      input and state no datasets or epochs. These two rules are therefore written
+      from the §4 row-3 split and the 05/06 audit's T3 pass (200 steps, 1 validation,
+      1 snapshot per combination, ≈ 2 min), not from a script. If measured costs
+      differ, G3 re-projects from the measured values.
     *Why:* the budget re-derivation (closure register §4) finds that the plan fits the
     caps only if these rates are measured, not assumed equal to B1's. Arm S's real use
     of its cap_S is the largest unmeasured risk: if Arm S trains to its full cap, no
@@ -765,7 +786,7 @@ are marked `in_grid = false`.
 
 Probe/kNN fits actually execute *inside* each phase (step 2 above) so interims exist; P7
 is the terminal pass that (a) re-runs any missing/failed fits, (b) runs the
-retrieval-bits-vs-chance audit (arXiv:2608.20516) on every final checkpoint, flagging — 
+retrieval-bits-vs-chance audit (arXiv:2608.20516) on every primary checkpoint, flagging —
 never silently dropping — degenerate cells, (c) computes attentive-probe deltas once per
 domain (arXiv:2506.10178), and (d) runs `rand` floors anywhere still missing. The 5 h
 budget line in experiment-design §6 covers the *sum* of interleaved and terminal eval
@@ -843,7 +864,7 @@ append entries in that format.
      2026-11-18, closure Q1): a cell without a complete seed set at analysis time is
      *not resolvable* and stays in the 24 (or 21) denominator. The thresholds are
      unchanged.
-2. **Audit flags:** retrieval-bits audit run on the phase's final checkpoints; degenerate
+2. **Audit flags:** retrieval-bits audit run on the phase's primary checkpoints; degenerate
    cells flagged with `status=flagged_degenerate` in `results.csv` (kept, flagged — never
    deleted).
 3. **Variance sanity:** per-cell seed SDs within the planning envelope (~1–2 pts,
