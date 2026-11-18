@@ -435,8 +435,8 @@ N is the flattened coordinate count the μ data side sees (token-major, valid co
 | `jannis` | tab, 54 num | 54 | 1 | 54 | tab_subset | 27 | 0.5 |
 | `higgs` | tab, 28 num | 28 | 1 | 28 | tab_subset | 14 | 0.5 |
 | `aloi` | tab, 128 num | 128 | 1 | 128 | tab_subset | 64 | 0.5 |
-| `cifar100` | img: patch 4 | 64 | 48 | 3,072 | multiblock (07 D13), batch 256 | realized | ≈ 0.435, computed at P0 |
-| `cifar100ctx20` … `ctx85` | as `cifar100` | 64 | 48 | 3,072 | multiblock, enc scale per §1b.5 | realized | ≈ 0.435 (0.4353–0.4365 in the oracle), computed at P0 |
+| `cifar100` | img: patch 4 | 64 | 48 | 3,072 | multiblock (07 D13), batch 256 | realized | ≈ 0.428 (exact expectation 0.428373; the pinned 1,024-draw stream gives 0.42589), computed at P0 |
+| `cifar100ctx20` … `ctx85` | as `cifar100` | 64 | 48 | 3,072 | multiblock, enc scale per §1b.5 | realized | ≈ 0.428 (the oracle's 0.4353–0.4365 is one 40-batch size mix seen seven times; 07 Flag 33), computed at P0 |
 | `cifar100pis0002` … `pis1000` | as `cifar100` | 64 | 48 | 3,072 | multiblock, the anchor's own configuration | realized | identical to `cifar100`'s (same mask stream) |
 
 *Adult's N = 88* is the rule applied to the OpenML-declared categories: widths 10
@@ -1439,7 +1439,7 @@ The flags below keep their original text.
 **Added 2026-11-18 (pre-G1 docs sync: the data-layer findings of Phase 1 Tasks 7–9 and
 the round-2 re-review's Minors). Every item below was already ruled by the user or the
 controller; this round writes it in. Adjudications: `99-redteam-report.md` §6.4
-lines 43–44 (flag 27) and §6.5 (flags 28–35).**
+lines 43–44 (flag 27) and §6.5 (flags 28–36).**
 
 27. **§1b.2 — two corrections to the replacement rule.**
     - *TAB ID trigger.* The trigger now fires when fewer than two feasible tabular rows
@@ -1518,3 +1518,14 @@ lines 43–44 (flag 27) and §6.5 (flags 28–35).**
     repository, © 2018 soerenab). Flag 6's licence swap rule does not trigger, which
     closes Flag 6's open question. The licence goes into the pre-registration (plan
     Task 15).
+36. **§1b.4 — the anchor's p_tgt is ≈ 0.428, not ≈ 0.435** (added with item F of the same
+    sync, after the Task 5 review's derivation).
+    - *The exact value.* The exact expectation is 0.428373. The target-block size is 4×3
+      with probability 17/33 and 3×3 with probability 16/33, and the union coverages
+      are 0.393285 and 0.461398.
+    - *What P0 files.* The pinned `rng(12345)` stream gives 0.42589, which is what P0
+      files.
+    - *Where ≈ 0.435 came from.* It was the oracle's 40-batch estimate, high by +1.4 SD.
+      The mask-grid range "0.4353–0.4365" is that same size mix seen seven times.
+    - *What changes.* Only the quoted numbers change. p_tgt stays "realized, computed at
+      P0", and no rule moves. 07 Flag 33 has the derivation and its knock-ons.

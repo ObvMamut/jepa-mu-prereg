@@ -863,6 +863,20 @@ is the one item that also needs the user (§6.4 line 47).
       confirmation at G1".
     - 03 §3.1's "clipped to the sequence" refers to the sequence boundary and does not
       conflict.
+12. *07 Flag 33 / 03 Flag 36 — the anchor's p_tgt is 0.428373 exactly, not ≈ 0.435:*
+    **ACCEPT** (the Task 5 review's analytic derivation).
+    - *The derivation.* The 4×3 target block has probability 17/33 and the 3×3 block
+      16/33; this was enumerated over all 2²⁴ float32 u. The union coverages are
+      0.393285 and 0.461398.
+    - *The oracle's 0.4353.* It is one 40-batch size mix (25 of 40 batches drew 4×3,
+      +1.4 SD), and the seven grid settings share it.
+    - *What P0 files.* The pinned stream gives 0.42589.
+    - *Knock-ons.* No conclusion changes: t_min ≥ 2.57 and t_eq,max ≥ 4.3 are both > 1.
+      The band edges move by 1.6–2.2%, so the tolerance becomes "within about 2.5%". The
+      bracket is unchanged.
+    - *The record.* Oracle numbers are kept and labelled. Appendix A.4's `P_TGT` (0.4353)
+      is annotated. §6.2 line 20's "p_tgt is 0.435–0.437 everywhere" is the oracle's
+      figure and is left as the record of what was proposed.
 
 ---
 

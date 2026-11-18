@@ -776,7 +776,10 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     - TS: M/T exactly (0.5 when T is even).
     - Audio: 0.5 exactly.
     - Tabular: round(0.5·F)/F, which is 14/27 for a 27-feature dataset.
-    - Anchor: the realized target-union fraction, ≈ 0.435 (Appendix B).
+    - Anchor: the realized target-union fraction (D3). Its exact expectation is
+      **0.428373**. The pinned `rng(12345)` stream of 1,024 draws gives 0.42589, which is
+      the value P0 files. (Appendix B's ≈ 0.435 is the oracle's, and it is one 40-batch
+      size mix; Flag 33.)
   - **Entry point.** `pred_side_from_matrices(w_p, p_tgt) -> PredSide` takes a float64
     array of shape (n_draws, d_fam, d_fam) and is deterministic: SVD, D7 exclusion,
     t = p_tgt/s. `predictor_side(recipe, p_tgt, n_draws, rng, gain=1.0)` builds
@@ -841,8 +844,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   real, non-negative magnitude. With literal Eq. 7's complex eigenvalues, Eq. 30 would
   make β matter.
 - **Deviation V5.** For the anchor, upstream sets target_ratio = 1 − 0.85 = 0.15, while
-  we use the realized ≈ 0.435. This departs from the plan's D5 default ("for the anchor,
-  take it from the upstream config's convention"). It also departs from the paper's own
+  we use the realized ≈ 0.428 (exact expectation 0.428373; Flag 33). This departs from
+  the plan's D5 default ("for the anchor, take it from the upstream config's
+  convention"). It also departs from the paper's own
   image computation, which reports μ₅₀⁽⁰⁾ at the nominal p_m1 = 0.85 (App. I.4, Table 19).
   Reason: under multiblock, context and target are not complements, so 1 − context_ratio
   is not E[M₂]. Mixing upstream's 0.15 with our realized context moments (D3) would also
@@ -1107,7 +1111,8 @@ the grid and selection are in D13).
     equilibration. It is a readout of how much of the count is the init scale.
   - *What it can and cannot show.* It cannot be zero: t_eq,max = p_tgt·s_max/s_min, and
     for B1 the smallest per-draw s_max/s_min is 10.13 (Appendix A.4), so
-    t_eq,max ≥ 0.435·10.13 ≈ 4.4 > 1 even at the pool's smallest p_tgt (the anchor's),
+    t_eq,max ≥ 0.426·10.13 ≈ 4.3 > 1 even at the pool's smallest p_tgt (the anchor's,
+    0.42589 on the pinned stream; Flag 33),
     and max r ≥ 1 does the rest. B2 and B3 have far larger ratios (their t_max/t_min is
     above 10³ in every draw, Appendix A.1). It saturates only if every valid data mode has
     r_k > 1/p_tgt ≈ 2, which the trace identity makes unusual: when every c_k ≥ 0, the
@@ -1283,7 +1288,7 @@ flowchart TB
 - **What the grid actually does at 8×8** (oracle, batch 256, 10,240 samples per setting;
   Appendix B):
 
-  | context_ratio | enc block (share of draws) | context before crop | realized context | tokens after crop, per batch | relaxations | samples with context ∩ target ≠ ∅ | p_tgt |
+  | context_ratio | enc block (share of draws) | context before crop | realized context | tokens after crop, per batch | relaxations | samples with context ∩ target ≠ ∅ | p_tgt (oracle) |
   |---|---|---|---|---|---|---|---|
   | 0.2 | 3×3 54%, 4×4 46% | 0.105 | **0.0781** | 5 in every batch | 432 | 315 (3.1%) | 0.4365 |
   | 0.3 | 4×4 79%, 5×5 21% | 0.117 | **0.0781** | 5 in every batch | 193 | 166 (1.6%) | 0.4360 |
@@ -1293,14 +1298,22 @@ flowchart TB
   | 0.7 | 6×6 22%, 7×7 78% | 0.298 | 0.1500 | 5–16 | 0 | 0 | 0.4360 |
   | 0.85 | 7×7 100% | 0.330 | 0.1695 | 6–16 | 0 | 0 | 0.4353 |
 
+  *The p_tgt column is the oracle's estimate, not the exact value (Flag 33).* All seven
+  settings share the same step seeds, so they share one sequence of 40 batch-level
+  target-size draws. In that sequence, 25 of the 40 batches drew 4×3 blocks (+1.4 SD).
+  "0.4353–0.4365" is therefore one size mix seen seven times, not seven independent
+  estimates. The exact anchor value is 0.428373, and the pinned 1,024-draw stream gives
+  0.42589.
+
   *Reading.*
   - A nominal range of 0.2–0.85 becomes a realized range of 0.078–0.170. The batch crop
     to the smallest context in the batch dominates everything below 0.7.
   - **Three settings are the same at the level of the context fraction.** At 0.2, 0.3 and
     0.4 every context in every batch has exactly 5 tokens, the `min_keep` floor. The
-    target distribution does not depend on the enc scale at all (p_tgt 0.435–0.437 for
-    all seven). These three settings differ only in *where* the 5 context tokens sit (the
-    first 5 raster tokens of a 3×3, 4×4 or 5×5 block, minus targets). 0.5 and 0.6 are
+    target distribution does not depend on the enc scale at all (oracle p_tgt
+    0.4353–0.4365 for all seven, one size mix seen seven times; Flag 33). These three
+    settings differ only in *where* the 5 context tokens sit (the first 5 raster tokens
+    of a 3×3, 4×4 or 5×5 block, minus targets). 0.5 and 0.6 are
     within 0.004 of them.
   - 0.2–0.6 also relax, so up to 3% of their contexts overlap a target. The anchor never
     does this.
@@ -1326,9 +1339,10 @@ flowchart TB
      N·1e-6·√(λ_max(Σ)/a_max). Step 5 needs only max_k r_k > 1/t_min ≈ 0.38, so this could
      matter only if λ_max(Σ)/a_max exceeded about 4·10⁴ at N = 3,072. The filed `r_modes`
      shows max_k r_k directly in every cell.
-  4. *Predictor side.* t_min = p_tgt/s_max. Every setting has p_tgt ≈ 0.436, and B1's
-     s_max at D6 lies in [0.150, 0.166] over the 64 draws, so t_min ≥ 2.6 > 1 in every
-     draw.
+  4. *Predictor side.* t_min = p_tgt/s_max. Every setting has p_tgt ≈ 0.43: the exact
+     anchor value is 0.428373, the pinned stream gives 0.42589, and the oracle's ≈ 0.436
+     is one size mix (Flag 33). B1's s_max at D6 lies in [0.150, 0.166] over the 64
+     draws, so t_min ≥ 0.426/0.166 = 2.57 > 1 in every draw.
   5. *Conclusion.* Take k* = argmax r. Then r_k*·t_ℓ ≥ t_min > 1 for every valid ℓ, so
      |U| ≥ L_valid = 96 in every draw of every setting. **On the mask-ratio grid Case 1
      cannot occur at the D6 init, so only an ordinal Case 2 was possible there.** The
@@ -1393,8 +1407,14 @@ flowchart TB
   - **positive** in every draw iff r_max > R1(g) := g²·s_min⁺/p_tgt;
   - **mixed** (zero in some draws, positive in others) iff R0(g) < r_max ≤ R1(g).
 
-  At the anchor's p_tgt = 0.4353 (Appendix B; P0 uses the realized value, whose
-  Monte-Carlo SD is 0.0023, D3), from Appendix A.4's printout:
+  At the oracle's p_tgt = 0.4353 (Appendix B), from Appendix A.4's printout. *Corrected
+  (Flag 33):*
+  - The exact anchor value is 0.428373. P0 files the pinned stream's 0.42589, whose
+    Monte-Carlo SD is 0.0023 (D3).
+  - R0 and R1 are proportional to 1/p_tgt. Every band edge below is therefore 1.6% (at
+    the exact value) to 2.2% (at the pinned stream) higher than printed.
+  - The bracket logic is unaffected. Consecutive g² on the grid differ by 1.56–6.25×, far
+    more than a 2.2% shift.
 
   | g | std | R0(g) | R1(g) | mean s_max |
   |---|---|---|---|---|
@@ -1441,9 +1461,10 @@ flowchart TB
   | (2,243.7, 7,091.5] | 250 (5.0) | 500 (10.0) | none |
   | above 7,091.5 | — | none: **escalate** | g = 500 if r_max ≤ 8,974.9 |
 
-  The table uses real arithmetic at p_tgt = 0.4353. P0 classifies from the filed
-  per-draw counts, which use D1's exact float semantics and the realized p_tgt, so the two
-  can disagree only if r_max lies within about 1% of a band edge. For the anchor~
+  The table uses real arithmetic at the oracle's p_tgt = 0.4353. P0 classifies from the
+  filed per-draw counts, which use D1's exact float semantics and the realized p_tgt
+  (1.6–2.2% lower; Flag 33). The two can therefore disagree only if r_max lies within
+  about 2.5% of a band edge. For the anchor~
   surrogate of Appendix A (Bernoulli masks at the anchor's realized fractions), r_max is
   5.01–5.88 at N = 3,072. That maps to `-muhi` g = 10 (std 0.2) and `-mulo` g = 25
   (std 0.5). This is a surrogate, not a prediction; the real anchor's r_max is filed at P0.
@@ -1766,7 +1787,7 @@ Flag 29 (θ\* = the per-domain median, `>=`), Flag 32 (each smoke run's step-0 |
 |---|---|---|
 | D1: upstream sort becomes a secondary *if* Eq. 31 is the validated form | not a secondary; recorded as V1; filed report-only on the anchor row (`upstream_sorted_*`, user ruling 2026-11-09) | the validated form is Eq. 51 (paired), and upstream's sort is not Eq. 31 either |
 | D4: c_k = v_kᵀΣ_X1v_k | same, plus the absolute value and `n_negative_c` | Eq. 51 |
-| D5: anchor p_tgt from upstream's convention (0.15) | realized target-union fraction ≈ 0.435 | M̄₂ = E[M₂]; consistency with D3 |
+| D5: anchor p_tgt from upstream's convention (0.15) | realized target-union fraction ≈ 0.428 (exact 0.428373; Flag 33) | M̄₂ = E[M₂]; consistency with D3 |
 | D13: enc scale (0.85, 1.0) | (0.8, 0.9) | the paper's runs (`run.sh:35`); identical at 8×8 |
 | D13: smoke pair from \|U\| = 0 / \|U\| > 0 settings | Case 1 on a pre-listed 10-setting **init-gain** grid (user ruling 2026-11-09, option B); the 7-setting mask grid is filed report-only with its separation readout | \|U\| = 0 is provably unreachable via mask ratio at the D6 init (D13); predictor scale reaches it (Eq. 9) |
 | D9: pipeline trigger as the memo words it | "saturated" = `frac_unstable` ≥ 0.99, "zero" = `unstable_count` == 0, fires iff all 24 cells are one or the other (user ruling 2026-11-09); I.8 readout filed report-only | the strict reading could never fire at D6 (D9) |
@@ -1893,7 +1914,8 @@ divided by √40; the golden stores `mc_*.sd_batch_means`. A check passes iff
 
 Upstream's own coverage helper, `estimate_target_mask_coverage` (`mu_utils.py:10–31`,
 unused upstream), agrees with our union-coverage measurement: 0.4328 against 0.4353 at the
-anchor, and 0.4324–0.4331 against 0.4353–0.4365 across the mask grid.
+anchor, and 0.4324–0.4331 against 0.4353–0.4365 across the mask grid. Both are Monte-Carlo
+estimates. The exact anchor value is 0.428373 (Flag 33).
 
 ---
 
@@ -2165,7 +2187,9 @@ upstream's 1,507 / 147,072, which also carries V2, V3, V5 and V7.
 
 **4. Realized mask moments and p_tgt** (Flags 4, 7). *Ruled:* **confirmed.** The anchor's
 p_tgt is the realized ≈ 0.435, not upstream's 0.15, and the masks' exact moments replace
-the scalar Bernoulli closed form. The paper's own image μ used the nominal 0.85 / 0.15
+the scalar Bernoulli closed form. [Number corrected in Flag 33: the exact value is 0.428373,
+and ≈ 0.435 was the oracle's 40-batch estimate. The ruling, realized rather than 0.15, is
+unchanged.] The paper's own image μ used the nominal 0.85 / 0.15
 (Table 19); that departure is recorded as V3 and V5.
 
 **5. θ\* units** (Flags 12, 19c, 23). *Ruled:* **θ\* is in `frac_unstable` units.**
@@ -2401,6 +2425,8 @@ Setup:
   "unit-diag" and implied an i^-α spectrum.
 - Bernoulli masks. Grid: p_ctx = p_tgt = 0.5. **anchor~** is a Bernoulli surrogate at the
   anchor's realized batch-256 fractions, p_ctx = 0.1695 and p_tgt = 0.4353 (Appendix B).
+  That p_tgt is the oracle's estimate; the exact value is 0.428373 (Flag 33). This
+  prototype record keeps the value it ran with.
   It is only a surrogate: the real anchor's P is block-structured.
 
 Entries are the mean `frac_unstable` over the 64 draws. **S** means saturated (count =
@@ -2518,7 +2544,7 @@ import numpy as np
 
 BACKBONES = {"b1": (192, 96), "b2": (128, 128), "b3": (256, 256)}  # (d_fam, d_pred), D6
 GAINS = [1, 2.5, 5, 10, 25, 40, 50, 100, 250, 500]  # the init-gain grid, D13
-P_TGT = 0.4353  # the anchor's realized target fraction (Appendix B)
+P_TGT = 0.4353  # the oracle's 40-batch estimate (Appendix B); exact value 0.428373 (Flag 33)
 
 
 def d6_spectra(d_fam, d_pred):
@@ -2570,6 +2596,12 @@ g=250   sigma=5     R0=1772.9     R1=2243.7     mean s_max=9769
 g=500   sigma=10    R0=7091.5     R1=8974.9     mean s_max=3.908e+04
 ```
 
+*`P_TGT`.* The snippet ran with `P_TGT = 0.4353`, the oracle's 40-batch estimate of the
+anchor's target fraction. The exact value is 0.428373 (Flag 33). Appendix A is a
+non-frozen prototype record, so the snippet and its printout stay as they were computed.
+`P_TGT` enters only R0 and R1, which at the exact value are 1.6% higher (D13's bracket
+table says how much that matters).
+
 *Reading.*
 - The three worst-draw t_min values are the strict-unreachability fact of D9 and §8
   item 2. All are above 1, so with max_k r_k ≥ 1 no draw of any primary cell can have
@@ -2605,7 +2637,9 @@ g=500   sigma=10    R0=7091.5     R1=8974.9     mean s_max=3.908e+04
 | F1 | 5.561, 4.024, 2.822, 1.606, 1.018, 0.554, 0.179, 0.153 (+ 8 zeros) | **0** / 128 (μ₅₀ = 0.342) | **18** / 128 | 0.0166 |
 | F2 | 0.25 × 8 (+ 8 zeros) | **56** / 128 (μ₅₀ = 0.884) | **56** / 128 | 0.0525 |
 
-**Masks, anchor configurations** (10,240 samples per configuration):
+**Masks, anchor configurations** (10,240 samples per configuration). The "mean target
+union" column is the oracle's Monte-Carlo estimate from 40 batch-level size draws. The
+exact anchor value is 0.428373 (Flag 33).
 
 | Config | enc scale | batch | mean target union | mean context (range) | context before crop | enc block | target blocks | overlaps / relaxations |
 |---|---|---|---|---|---|---|---|---|
@@ -2689,7 +2723,8 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
      data-side mismatch; total predictor-side mismatch at init), but it is a choice.
    - D12's "β changes no count" depends on R5.
    - t^R and the non-normality diagnostics are filed report-only (D15).
-7. **D5 — anchor p_tgt is the realized 0.435, not upstream's 0.15** (V5). This departs
+7. **D5 — anchor p_tgt is the realized 0.435, not upstream's 0.15** (V5). (The number is
+   corrected in Flag 33 to an exact 0.428373.) This departs
    from the plan's default and from the paper's own image computation. p_tgt as a
    target-token fraction is a convention (§1.1). §8 item 4. *Ruled 2026-11-09:* confirmed.
 8. **D9 — init-time μ only; the scope risk is recorded.** Escalating to the
@@ -2913,3 +2948,29 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     torch draw, so it logs its own step-0 |U| (`step0_mu.json`, read at G2). It is never
     re-seeded on that value, because choosing a seed after seeing its |U| would select
     on μ.
+33. **The anchor's p_tgt is 0.428373, not ≈ 0.435 (pre-G1 docs sync; the Task 5
+    review's derivation).** The ≈ 0.435 quoted throughout this document was the oracle's
+    Monte-Carlo estimate, and it is high by about 1.4 SD.
+    - *The exact value.* The multiblock collator draws one target-block size per batch:
+      4×3 with probability 17/33 and 3×3 with probability 16/33. These probabilities
+      were confirmed by enumerating all 2²⁴ float32 values of the uniform draw. Given
+      the size, the exact expected union coverage of the target blocks is 0.393285 (3×3)
+      and 0.461398 (4×3). So p_tgt = (16·0.393285 + 17·0.461398)/33 = **0.428373**.
+    - *Why the oracle read 0.4353.* Its 10,240 samples are 40 batches, hence 40 size
+      draws, and 25 of them were 4×3. The expectation is 20.6 and the SD 3.2, so that is
+      +1.4 SD. All seven mask-grid settings use the same step seeds, so "0.4353–0.4365"
+      is that one mix seen seven times.
+    - *What P0 files.* D3's pinned `rng(12345)` stream draws 1,024 independent batches
+      and gives 0.42589, about 1 SD from its own size mix. That realized value is what
+      enters μ. Nothing in the pipeline uses 0.4353.
+    - *What changes.* Only quoted numbers change, and every conclusion holds:
+      - t_min ≥ 0.426/0.166 = 2.57 > 1 (D13 item 4);
+      - t_eq,max ≥ 0.426·10.13 ≈ 4.3 > 1 (D9);
+      - the init-gain band edges R0 and R1 scale by 1.6–2.2%, so "within about 1% of a
+        band edge" becomes "within about 2.5%";
+      - the bracket is unaffected, because consecutive g² differ by ≥ 1.5625×.
+
+      The oracle's own numbers (Appendix B, the mask-grid table) are kept and labelled
+      as the oracle's. Appendix A.4's `P_TGT` constant is annotated with what it was and
+      what the exact value is. 03 §1b.4's table is corrected the same way.
+      Adjudication: `99-redteam-report.md` §6.5 line 12.
