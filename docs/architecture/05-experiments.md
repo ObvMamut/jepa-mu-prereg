@@ -150,8 +150,8 @@ Rows are sorted by `cell_id` in byte (C-locale) order, the same order as
 `prereg/predictions-v1.csv`. A cell's integer position is its 0-based row index in that
 order, which is fixed at G3. A gate-3 drop removes rows without renumbering the
 survivors: positions are assigned over the full 26-row list before any drop
-(controller pin, 2026-11-18). *Why:* the training seed streams (06 §6) and the analysis
-seeds (04 §4) both key on this integer, so it must not shift when a slot is dropped.
+(controller pin, 2026-11-18). *Why:* the training seed streams (06 §6.2) and the analysis
+seeds (04 §7) both key on this integer, so it must not shift when a slot is dropped.
 
 ---
 
