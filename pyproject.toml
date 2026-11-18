@@ -47,15 +47,17 @@ torchvision = { index = "pytorch-cu132" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not network'"
+addopts = "-m 'not network and not gpu'"
 markers = [
     "network: test needs the internet (deselected by default so `make check` stays offline)",
+    "gpu: needs CUDA; run only by tools/smoke.py after the user checkpoint (deselected by default)",
+    "slow: takes more than 10 s; still part of make check",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["third_party", "docs/audits/scripts"]  # verbatim audit evidence (docs/audits/scripts/README.md)
+extend-exclude = ["third_party", "docs/audits/scripts", "docs/superpowers/phase2-prep/digests"]  # verbatim audit evidence (docs/audits/scripts/README.md) and the Phase-2 spec digests
 
 # tools/bench_gpu.py is the user's GPU benchmark, kept verbatim: ignore a style-only rule
 # (PLR0402, `import torch.nn as nn`) there instead of editing benchmark code.
