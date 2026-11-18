@@ -60,7 +60,7 @@ flowchart TD
 
     P0["P0 μ-freeze + pre-registration<br/>(CPU only, 0 GPU-h)"] --> G1{"G1: pipeline frozen,<br/>predictions filed,<br/>μ non-degenerate?"}
     G1 -- "degenerate" --> FB["SWITCH: fallback question<br/>(pipeline trigger)"]
-    G1 -- ok --> P1["P1 pilot: 8 slot timings +<br/>2 μ-boundary smoke runs +<br/>thermal re-bench (~10.4 GPU-h)"]
+    G1 -- ok --> P1["P1 pilot: 8 slot timings +<br/>2 μ-boundary smoke runs +<br/>thermal re-bench<br/>(~10.4 GPU-h + ≈ 5.2 timing pass, est.)"]
     P1 --> G2{"G2: pilot measured;<br/>smoke test reproduces<br/>home-regime boundary?"}
     G2 -- "code bug" --> FIX["debug μ/train code,<br/>re-run smoke (reserve)"] --> G2
     G2 -- ok --> G3{"G3: matrix ≤ 180 h and all-in ≤ 240 h<br/>after the degradation rule,<br/>with ≥2 datasets/domain?"}
@@ -168,7 +168,9 @@ configs/
   read one file and know everything about the run, with no include-chasing.
 - Per-run fields are exactly: `run_id`, `seed`, `lr` (the sweep winner, §5.3), `phase`,
   (scratch arms only) `compute_cap_gpu_s` (§5.4), and (the two P1 smoke runs only)
-  `pred_init_gain`.
+  `pred_init_gain`. Of these, `lr` and `compute_cap_gpu_s` only exist mid-grid, so they
+  are not in `configs/runs/`: the runner writes them to `configs/derived/` (see "Two
+  layers" below).
   - `pred_init_gain` is the gain g of the selected setting, copied from
     `prereg/mu-v1/smoke_pair.json`: `mulo_gain` for `-mulo` and `muhi_gain` for `-muhi`.
   - The runner multiplies `in_proj.weight` and `out_proj.weight` by g once, after
@@ -387,11 +389,13 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     `prereg/preregistration.md` (07 D13; 04 §7.3).
   - **Smoke pair selected:** `smoke_pair.json` names `-mulo` and `-muhi` (07 D13). If its
     `pair` is `null`, there is no G2 smoke test to run as pre-registered. The escalation
-    goes into the gate ledger and to the user before any GPU time.
+    goes into the gate ledger and to the user before any GPU time, and the user picks at
+    G1 between {run G2 without the smoke test, recorded as a gap in the ledger and the
+    paper; fallback} (user decision, 2026-11-18, closure Q8).
   - μ determinism test passes (bitwise-identical outputs on two runs — 06 §7).
 - **Output:** `prereg/` tree, `predictions-v1.csv`, dataset manifests.
 
-### P1 — pilot: timings, smoke test, thermal re-bench (~10.4 GPU-h)
+### P1 — pilot: timings, smoke test, thermal re-bench (~10.4 GPU-h, + ≈ 5.2 timing pass)
 
 - **Runs:** (a) 8 timing runs, one per primary slot, `b1`, `jepa`, seed 0, ≤30 epochs —
   these measure img/s, epoch wall-clock, peak VRAM, and dataloading overhead per slot on
@@ -407,6 +411,16 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     75 epochs (≈ 1.7 h, 3.4 GPU-h for both, unchanged).
   - The B1 training-memory envelope does not depend on the init values, so peak VRAM is
     unchanged: 1.12 GiB at batch 256.
+  - **The full-protocol timing pass** (user decision, 2026-11-18, closure Q7; cost
+    ≈ +5.2 GPU-h, an estimate). Every timing run measures the full protocol, with
+    validation (every epoch, on the full val split), snapshots and checkpoint writes
+    inside the timed loop, and timing runs never plateau-stop. The pass covers all 3
+    backbone families × both arms, and adds one Arm S plateau run per slot.
+    *Why:* the budget re-derivation (closure register §4) finds that the plan fits the
+    caps only if these rates are measured, not assumed equal to B1's. Arm S's real use
+    of its cap_S is the largest unmeasured risk: if Arm S trains to its full cap, no
+    degradation combination passes. B2 and B3 at 1.25–1.5× B1 would also move G3's
+    choice.
 - **Gate G2 (go/no-go):**
   - All 8 slots measured; any slot that fails to download/parse → pre-listed alternate
     substituted (logged; its prediction is already filed per §4.2).
@@ -414,8 +428,15 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     collapse-side behavior in the mediator logs, in the direction the theory's home
     regime mandates. Failure here means *our code is wrong, not the theory*
     (experiment-design §1, anchor rationale) → debug and re-run from the 63 h reserve;
-    this gate cannot be waived. Persistent failure after debugging (reserve spend
-    > ~10 h on the smoke test alone) escalates to the pipeline trigger.
+    the executor cannot waive this gate.
+    - **The pass statistic** (user decision, 2026-11-18, closure Q8). G2 passes iff
+      both smoke runs finish 75 epochs with finite losses, **and** `-muhi`'s
+      early-rank slope (epochs 0–5) is greater than `-mulo`'s, **and** `-muhi`'s
+      realized unstable count at epoch 5 is greater than `-mulo`'s.
+    - **The escalation** (user decision, 2026-11-18, closure Q8). After 10 GPU-h of
+      reserve spent on the smoke test, the user chooses between {fallback, as the
+      pipeline trigger; proceed, with G2 recorded as failed under the source paper's
+      K.2 caveat}.
     - *Reading under the ruling (07 D13, "G2 reading").* The pair is Case 1: `-mulo` has
       |U| = 0 in all 64 draws and `-muhi` has |U| ≥ 1 in all 64.
     - Caveat (I.8): the predictor re-equilibrates to λ_max(W_pᵀW_p) ≈ 0.8–1.1 during
@@ -458,7 +479,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     ≈ 224 + 20–28 = **244–252 h**, or 236 + 20–28 = **256–264 h**. Both are **over** the
     240 h cap, which is what holds constraints.md's ≥ 20% margin, though under the 300 h
     budget. At those rates "go only if ≤ 180 h" fails as planned, and without the rule
-    below the pilot-budget trigger would fire.
+    below the pilot-budget trigger would fire. *(Pre-closure arithmetic: under the
+    tabular time-cap above, row 10 no longer scales with Table 11.)*
   - **The TAB ID rule: which 3 tabular rows enter G3** (fix round 2; **executor pin,
     confirmed by the user at the G1 checklist, 2026-11-18**). experiment-design §1 says
     only that "the exact 3 IDs [are] fixed at gate 3 from pilot timing". Without a pinned rule
@@ -484,6 +506,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
          re-run, makes the slot infeasible, and the TAB ID rule or the alternates swap
          applies. A non-finite loss does not, because the s/epoch measured before it
          stands.
+       - A primary is also infeasible if its time-capped epoch count is below 50 (the
+         tabular time-cap above; user decision, 2026-11-18, closure Q7).
        - The primaries are checked in §1b order, each against the slot costs measured
          at P1.
     3. **If no feasible alternate remains**, the infeasible primary is dropped. That
@@ -499,15 +523,39 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
        unusable, and then mechanically. Every alternate's μ is already filed (§4.2
        item 3), so a swap needs no new prediction. It reads timing and VRAM only. As
        03 §1 requires, any swap is logged in the pre-registration as a deviation.
+  - **How G3 projects, and the tabular time-cap** (user decision, 2026-11-18, closure
+    Q7; the figures are estimates).
+    - Arm P is projected at its epoch cap, not at a plateau. That is also the horizon
+      of the seed-0 fixed-horizon run, so the continuation adds no separate cost.
+      Arm S, B2 and B3 are projected from P1's full-protocol pass (P1 above), and
+      Arm S from its measured plateau epoch.
+    - **Tabular time-cap.** Each tabular dataset's epoch cap = floor(1.6 GPU-h ÷ the
+      mean, over the three backbone families, of its measured full-protocol epoch
+      time, validation included). 1.6 h is experiment-design §6 row 10's own "~1.6 h"
+      per run, turned into a rule. All families of a dataset get the same epoch count,
+      so the backbones stay comparable.
+    - A cap below 50 epochs makes the slot infeasible, and the TAB ID rule swaps it.
+    - Under the cap, row 10 stays ≈ 43.0 h in every case, so the Table 11 risk
+      (≈ +47 h above) no longer applies to the plan.
+    - Validation stays as written: every epoch, on the full val split. Its cost (about
+      16–26% of an Arm P epoch, 29–46% on AudioMNIST; an estimate) is inside the
+      projected rows.
   - **The budget test (user decision, 2026-11-18; supersedes the 2026-11-09 all-in
     reading).** G3 passes iff **both** hold:
     - **(i) the training matrix** (experiment-design §6 rows 1–14) is ≤ 180 h. Rows 1–3
       are counted at their spent values, and rows 4–14 are projected from measured
-      pilot rates with the measured thermal discount;
+      pilot rates with the measured thermal discount D = (median throughput over
+      minutes 40–60 of row 3's 1 h re-bench) ÷ (median over minutes 0–5), capped at 1.
+      Projected time = measured per-epoch time ÷ D. A family whose full-protocol timing
+      pass runs ≥ 40 min uses its own late-window throughput instead (user decision,
+      2026-11-18, closure Q7);
     - **(ii) the all-in projection** is ≤ 240 h: the matrix **plus** the two named
       reserve items projected from the same rates, the LR sweeps (02 §4.2: points ×
       seed 0 × both arms × every grid cell, each at 25% of the arm's budget) and the
-      seed-0 fixed-horizon continuations (02 §1.6). 240 h is the working cap that keeps
+      seed-0 fixed-horizon continuations (02 §1.6; 0 h when rows are projected at the
+      epoch cap). Test (ii) counts **every GPU-h spent**, the reserve spent before G3
+      included (smoke-test debugging, alternate timing runs, the P1 additions) (user
+      decision, 2026-11-18, closure Q7). 240 h is the working cap that keeps
       constraints.md's ≥ 20% margin on the 300 h budget.
 
     *Where this came from.* The user's words at the 2026-11-09 checkpoint were: "If the
@@ -551,7 +599,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
        has a different sweep cost, and without this the comparison could be made per
        combination and give different answers.
     4. **If no combination passes both tests**, the pilot-budget trigger fires →
-       fallback (decision-memo §5 trigger 2; §8.2).
+       fallback (decision-memo §5 trigger 2; §8.2). The switch itself is the user's
+       ruling (§8.2).
     5. **Outcome-blind.** Every input is pilot timing (and VRAM, for the TAB ID rule).
        No μ value, accuracy or loss enters. Every candidate's μ was filed at G1, and θ\*
        is not recomputed (07 D13), so no choice the rule makes can bend a prediction.
@@ -566,7 +615,9 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
        the fewer-than-6-resolvable state depend on grid outcomes, which do not exist yet.
        The thresholds are unchanged (research-question §1 glosses).
   - **The budget re-stated with the rule applied** (planning arithmetic only; the pilot
-    replaces it).
+    replaces it). *This is the plan as specified, before the closure register. The
+    corrected estimate below supersedes its figures, and the 15–20 h sweep and 5–8 h
+    continuation values in it are pre-closure planning guesses.*
     - *Inputs.* The matrix rows are experiment-design §6's. SC-B and SC-C scale rows 8–9
       by the sample fraction (03 §6). A dropped slot removes its share of rows 10–11, by
       Table 11's A100-h (Adult 0.84, Helena 1.03, Jannis 1.27) or by one third at
@@ -622,9 +673,45 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
         47.3 h.
       - The round-1 all-in-≤-180 reading would instead have forced SC-B or SC-C even at
         planning rates. That reading is superseded.
+  - **The corrected estimate** (user decision on the pins, 2026-11-18, closure Q7;
+    every figure is a planning estimate from closure register §4, produced by its
+    `budget.py`, scenario H, not a measurement). The table above omits costs that the
+    training spec already requires (validation, the P1 passes), and the Q7 pins change
+    row 10 and the sweep grid. At case (a):
+    - Arm P validation, every epoch on the full val split: ≈ +28 h (range +23 to +36).
+    - Arm S validation: ≈ +1.3 h. The P1 additions: ≈ +5.2 h.
+    - Row 13 (eval): 5.0 → ≈ 3.6 h, with the linear and kNN fits on CPU.
+    - The tabular time-cap fixes row 10 at ≈ 43.0 h, so cases (a), (b) and (c)
+      coincide.
+    - LR sweeps: ≈ 32 h at the 2-point grid, which the 25 h rule selects because the
+      3-point estimate is ≈ 48 h (§5.3). The seed-0 continuations: 0 h.
+
+    | Combination | matrix (i) | all-in (ii) |
+    |---|---|---|
+    | L0-A | ≈ 201.3 ✗ | ≈ 233.5 ✓ |
+    | L0-B | ≈ 175.1 ✓ | ≈ 201.8 ✓ |
+    | L0-C | ≈ 162.0 ✓ | ≈ 185.9 ✓ |
+    | L1-A | ≈ 183.2 ✗ | ≈ 210.6 ✓ |
+    | L1-B | ≈ 157.0 ✓ | ≈ 178.9 ✓ |
+    | L1-C | ≈ 143.9 ✓ | ≈ 163.0 ✓ |
+    | L2-A, L2-B, L2-C | = L1-A, L1-B, L1-C | = L1-A, L1-B, L1-C |
+    | **Rule's choice** | **L0-B**: SC at 50%, 3 tabular slots, 2-point sweep | |
+
+    - *Reading it.* At these estimates the rule picks L0-B, with ≈ 4.9 h of headroom to
+      180, ≈ 38 h to 240 and ≈ 98 h to 300. Test (i) is the one that binds.
+    - *What P1 can change.* If B2 and B3 cost ≈ 1.25× B1, the choice moves to SC-C
+      (L0-C, ≈ 172.7 / 200.6 h). If they cost ≈ 1.5× B1, or Arm S uses about half its
+      cap_S, it moves to L1-C (drop `jannis`, SC-C; ≈ 165.2 / 190.7 h and
+      ≈ 173.5 / 192.7 h). If Arm S trains to its full cap_S, no combination passes
+      (the closest, L2-C, is ≈ 223.3 / 242.4 h) and the pilot-budget trigger fires.
+      That is the reason for P1's full-protocol pass.
+    - Without the time-cap pin, cases (b) and (c) would have no passing combination at
+      central estimates.
 - **Gate G4 (scoop re-sweep):** re-run review 1's q1–q8 against the arXiv API; check
-  2610.02344 for revisions/follow-ups. Any μ-bridge / transplant-benefit-prediction hit →
-  **scoop trigger → fallback**. Clean → record in gate ledger; grid training starts.
+  2610.02344 for revisions/follow-ups. For every μ-bridge / transplant-benefit-prediction
+  hit the executor writes one relevance paragraph into the ledger, and the **user** rules
+  scoop or not (user decision, 2026-11-18, closure Q8). A ruled scoop → **scoop trigger →
+  fallback**. Clean → record in gate ledger; grid training starts.
 
 ### P2 — time series grid (~14 h: 27 `jepa` + 45 `sup` runs + probes)
 
@@ -698,12 +785,19 @@ reserve:
 - Sweep runs truncate at **25% of the arm's budget** — Arm P: 25% of the epoch cap;
   Arm S: 25% of cap_S GPU-seconds (`02-training.md` §4.2) — pick by the arm's own
   plateau metric at that horizon; suffix `-lrA/B/C`.
-- Winner's LR is written into the three (or five) real run configs at generation time.
-- Cost estimate at planning rates: ~15–20 GPU-h total across the grid (2 extra short runs
-  × 48 cells-arms, dominated by SC and tabular) — **from the 63 h reserve**, re-estimated
-  at G3 with measured rates. If the measured estimate exceeds 25 h, the pre-registered
-  fallback is a 2-point sweep ({3e-4, 1e-3}) — this choice belongs to G3, not to mid-grid
-  discretion.
+- The winner's LR is written by the runner to `configs/derived/{run_id}.json` for the
+  cell's three (or five) real runs when the sweep finishes (§3, "Two layers"). The
+  frozen `configs/runs/` layer does not carry it.
+- Cost estimate at planning rates: 3 short runs per cell-arm (2 under the 2-point grid),
+  24 cells × 2 arms — **from the 63 h reserve**, re-estimated at G3 with measured rates.
+  By 02 §4.2's own formula, points × 0.25 × Σ_cells(one Arm-P run) × (1 + f), where
+  f ≤ 1 is Arm S's share of cap_S actually used, the estimate at the G3 case-(a) rates
+  and f = 1 is ≈ 48 GPU-h (3-point) or ≈ 32 GPU-h (2-point), and ≈ 43 h or ≈ 29 h at
+  f = 0.8 (estimates, closure register §4). The earlier "~15–20 GPU-h" was a harmonized
+  guess (99 §2.3 row 23) and is superseded. The 25 h rule below therefore selects the
+  2-point grid at planning rates. If the measured estimate exceeds 25 h, the
+  pre-registered fallback is a 2-point sweep ({3e-4, 1e-3}) — this choice belongs to G3
+  (computed once, for L0-A: G3 degradation rule, step 3), not to mid-grid discretion.
 - The same 2-point sweep is level L2 of G3's degradation rule (user ruling 2026-11-09;
   the grid and its place in the order were confirmed by the user on 2026-11-18; P1 → G3
   above). Either rule can select it, only at G3, and it then applies to every cell and
@@ -745,7 +839,10 @@ append entries in that format.
      keeping `.failed.{n}`.
    - If the cause is code, the mid-grid fix rule of §4.4 applies.
    - A run that still cannot complete is reported as missing, and completeness counts
-     it as resolved for gating.
+     it as resolved for gating. Its cell is scored under the Q1 reading (user decision,
+     2026-11-18, closure Q1): a cell without a complete seed set at analysis time is
+     *not resolvable* and stays in the 24 (or 21) denominator. The thresholds are
+     unchanged.
 2. **Audit flags:** retrieval-bits audit run on the phase's final checkpoints; degenerate
    cells flagged with `status=flagged_degenerate` in `results.csv` (kept, flagged — never
    deleted).
@@ -758,7 +855,11 @@ append entries in that format.
 4. **Budget:** cumulative measured GPU-h vs plan; projected total =
    spent + Σ(remaining planned × measured-rate/planned-rate). Projected > 240 h →
    activate degradation ladder (§5.6). Projected > 240 h even after the full ladder →
-   pilot-budget trigger → fallback.
+   the grid **finishes if the projection is ≤ 300 h**, and the breach of the 240 h
+   working cap is disclosed in the ledger and the paper. Above 300 h the grid stops and
+   the fallback switch goes to the user (§8.2). *(User decision, 2026-11-18, closure Q8.
+   The late case can spend up to 60 GPU-h beyond 240 h, which uses constraints.md's
+   ≥ 20% margin, kept for failed runs and debugging.)*
    *Fix rounds 1–2:* "remaining planned" includes the named reserve items still to run
    (LR sweeps, fixed-horizon continuations). This is therefore the same all-in quantity
    as G3's test (ii), and it is tested against the same 240 h cap (P1 → G3). G3's test
@@ -910,8 +1011,14 @@ frozen at prereg-v1` to make misuse embarrassing. Branch → action:
 | Mixed / tabular unresolvable | scoped-validity map | no new runs |
 | H3 interaction-dominated | theory-native structural negative | no new runs |
 
-The H2 *underpowered* declaration (< 12 of 24 cells sign-resolvable) is computed by the
-same script and reported as such — never spun (research-question H2).
+"Anchor OK" means both anchor cells' early-rank-slope CIs lie above 0 (CI read as in the
+closure's Q2 reading). If the ladder drops `b3`, the one remaining cell decides (user
+decision, 2026-11-18, closure Q5).
+
+The H2 *underpowered* declaration (< 12 of 24 cells sign-resolvable, or fewer than 2
+scored domains; the verdict order is in 04 §7.3) is computed by the same script and
+reported as such — never spun (research-question H2). *(User decision, 2026-11-18,
+closure Q1.)*
 
 ### 8.2 Non-scientific triggers → switching to the runner-up question
 
@@ -919,16 +1026,25 @@ The three standing triggers (decision-memo §5, verbatim conditions):
 
 1. **Scoop trigger** — any sweep (G4, weekly, or commit-time) finds a μ-bridge /
    transplant-benefit-prediction paper, or 2610.02344 gains a revision/follow-up with
-   transplant-benefit experiments.
+   transplant-benefit experiments. A hit is a candidate: the executor writes one
+   relevance paragraph per hit, and the trigger fires only when the user rules it a
+   scoop in the ledger (user decision, 2026-11-18, closure Q8).
 2. **Pilot-budget trigger** — G3 cannot hold ≤ ~180 h with ≥ 2 datasets/domain and the
-   power requirements; or a later budget gate exhausts the degradation ladder (§5.5
-   item 4). *As ruled 2026-11-09 and decided by the user on 2026-11-18:* at G3 this means
+   power requirements; or a later budget gate projects over the 300 GPU-h budget
+   even after the full ladder (§5.5 item 4; a projection between 240 h and 300 h
+   finishes the grid with the breach disclosed, user decision 2026-11-18, closure Q8).
+   *As ruled 2026-11-09 and decided by the user on 2026-11-18:* at G3 this means
    that no combination of the degradation rule (L0–L2 × SC-A/B/C, after the TAB ID rule)
    passes both tests, (i) matrix ≤ 180 h and (ii) all-in ≤ 240 h (P1 → G3).
 3. **Pipeline trigger** — μ degenerate at G1 under every pre-listed statistic; or the
-   smoke-test escalation path in G2. *As ruled 2026-11-09:* "degenerate" means all 24
-   primary cells saturated (`frac_unstable` ≥ 0.99) or all 24 zero (`unstable_count` ==
-   0), read from `degeneracy_report.json`'s `trigger_fires` (07 D9).
+   smoke-test escalation path in G2, where the user chooses fallback at the 10 GPU-h
+   escalation. *As ruled 2026-11-09:* "degenerate" means all 24 primary cells saturated
+   (`frac_unstable` ≥ 0.99) or all 24 zero (`unstable_count` == 0), read from `degeneracy_report.json`'s `trigger_fires` (07 D9).
+
+**Every switch is the user's ruling** (user decision, 2026-11-18, closure Q8). The
+triggers fire on their own conditions, but the switch itself is never automatic: the
+decision-memo's "switch to the fallback if any of these fires" is read this way, and so
+is G1's trigger check.
 
 **Switch procedure (so the decision is auditable, not a mood):**
 
@@ -969,10 +1085,12 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
 1. **LR-sweep cost is not an explicit row in experiment-design §6's matrix.** The matching
    rules (§4 there) mandate a 3-point sweep on seed 0 per cell per arm, but no budget line
    carries it. This document operationalizes it at 25% horizon and charges ~15–20 h to the
-   63 h reserve (§5.3). If the design intended sweeps to be inside the per-run estimates,
-   the reserve charge is double-counting caution (harmless); if it intended full-length
-   sweeps, the matrix underbudgets by ~50–70 h and G3 must resolve it. Red-team should
-   rule on the intended reading.
+   63 h reserve (§5.3). *Pre-freeze closure, 2026-11-18:* 02 §4.2's formula gives
+   ≈ 29–48 h (estimate), so the 2-point grid applies at planning rates (§5.3). If the
+   design intended sweeps to be inside the per-run estimates, the reserve charge is
+   double-counting caution (harmless); if it intended full-length sweeps, the matrix
+   underbudgets by ~50–70 h and G3 must resolve it. Red-team should rule on the intended
+   reading.
 2. **P7 interpretation.** Experiment-design row 13 budgets ~5 h for "P7 eval" as one
    phase; this document executes probe fits *interleaved* within each phase (so interims
    exist and scratch compute-caps can include probe cost) and treats P7 as the terminal
@@ -990,9 +1108,10 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
    binding question and experiment-design both say 24 cells (8 datasets × 3 backbones).
    72 is presumably 24 cells × 3 pretrain seeds. Harmless, but the memo's wording should
    not leak into the paper.
-6. **Local git timestamps are forgeable** in principle; §4.3 says so and names two free
-   strengtheners (push tag to an existing remote; OpenTimestamps). Decide whether either
-   is wanted — neither is assumed, to honor the all-local/free constraint.
+6. **Local git timestamps are forgeable** in principle; §4.3 says so. *Resolved in the
+   pre-freeze closure (2026-11-18):* pushing the tag to a private free remote is a freeze
+   step (prereg §2, step 5), and the user names the remote at freeze time. OpenTimestamps
+   stays optional and is not assumed, to honor the all-local/free constraint.
 7. **Docs 01–04 did not exist when this document was written** (directory empty at
    authoring time). Cross-references to model/training/data/eval specs use
    experiment-design.md sections instead. If sibling docs change module or endpoint
@@ -1116,15 +1235,30 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
     - A06: ladder items 2 and 3 re-costed and item 4 deleted (03 §6 and prereg §11 already
       forbid re-subsampling SC after G3); the stale "item 4 is spent" sentence follows it.
     - A07, A08: amendment approval and the mid-grid code-fix rule (§4.4).
-    - A09: failed runs (§5.5 item 1). The clause that scores the cell is held back until
-      Q1 is answered.
+    - A09: failed runs (§5.5 item 1). The clause that scores the cell was held back until
+      Q1 was answered (see part 2).
     - A10: the variance and throughput reviews (§5.5 items 3 and 5).
     - A11: the tag push is a freeze step (§4.3).
     - A12: the VRAM envelope and timing-run failures (G3, TAB ID rule).
     - A13: no mid-epoch checkpointing (G3).
 
-    Not applied, because they wait on Q7: A03 (sweep run count and cost, which also covers
-    the 15–20 h figures in §5.3, the G3 table and this Flag 1) and A14 (thermal discount D).
-    Those figures therefore still read as they did, and they are planning numbers that the
-    register's §4 estimates supersede once Q7 is answered. The ≈ 1.5–3.5 and ≈ 5–8 GPU-h
-    figures in ladder items 2 and 3 are estimates, not measurements.
+    Part 2 (2026-11-18, after the user answered closure Q1–Q8 with option 1):
+    - A03 and A14, held back above, are applied: the §5.3 sweep estimate (≈ 29–48 h,
+      an estimate) and the thermal discount D in G3 test (i). The G3 table keeps the
+      plan as specified and gains a corrected estimate (closure register §4).
+    - A09's held-back clause is applied (Q1: an incomplete cell is not resolvable and
+      stays in the denominator).
+    - Q5 lands as the "anchor OK" reading in §8.1. Q1 lands as the H2 underpowered
+      wording in §8.1.
+    - Q7 lands in P1 (the full-protocol timing pass) and G3 (projection at the epoch
+      cap, the tabular time-cap with its 50-epoch floor in the TAB ID rule, test (ii)
+      counting every GPU-h spent).
+    - Q8 lands in G1 (`pair: null`), G2 (pass statistic, 10 GPU-h escalation), G4
+      (scoop judgment), §5.5 item 4 (late trigger) and §8.2 (every switch is the user's
+      ruling).
+    - Two stale spots are fixed: `lr` and `compute_cap_gpu_s` live in
+      `configs/derived/` (§3, §5.3), and Flag 6 now records the tag push as a freeze
+      step.
+    Each of these is marked in the text as a user decision (2026-11-18) with its
+    closure question. The figures from closure register §4 are estimates, not
+    measurements.
