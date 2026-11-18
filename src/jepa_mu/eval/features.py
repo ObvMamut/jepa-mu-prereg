@@ -1,0 +1,80 @@
+"""Pooled features at the pre-registered layer, and the encoder's content hash (prereg §10.1;
+digest 04 §1.1).
+
+**The layer.** Every endpoint and every mediator reads the encoder's terminal feature map, mean-
+pooled over the token/position axis (``eval.protocol.LAYER``). ``Encoder.forward`` already ends
+at that map: B1/B3 after their final LayerNorm, B2 after its last stage (no final norm, 01 §4.5),
+reshaped to ``(B, T, d)``, so ``mean(dim=1)`` *is* B2's global average pool. Pooling here, not in
+the encoder, keeps the attentive probe's un-pooled token set the same forward.
+
+**Precision.** Extraction runs in fp32 with autocast disabled (prereg §10.7 "Precision": "feature
+extraction, snapshots and the retrieval audit in fp32 without autocast"). ``torch.autocast(...,
+enabled=False)`` switches off any autocast the caller is inside, such as the training loop's
+bf16 region, so a snapshot taken mid-epoch reads the same bytes as one taken outside it. TF32
+off is a process flag set at start-up; ``mediators.snapshots.take_snapshot`` asserts it, and an
+extraction caller is responsible for it here.
+
+**Mode.** The encoder runs in eval mode and every submodule's own ``training`` flag is restored
+afterwards, so a snapshot inside a training epoch leaves the training state as it found it. (No
+family has a BatchNorm or dropout today, so eval mode changes no number yet; it stays pinned.)
+"""
+
+import hashlib
+
+import numpy as np
+import torch
+from torch import nn
+
+
+@torch.no_grad()
+def encode_pooled(
+    encoder: nn.Module,
+    values: torch.Tensor,
+    *,
+    device: torch.device,
+    batch_size: int = 512,
+    visible_idx: torch.Tensor | None = None,
+) -> np.ndarray:
+    """``(n, d_fam)`` float32, C-order: ``encoder(values, visible_idx).float().mean(dim=1)``.
+
+    ``values`` is ``(n, T, D_max)`` raw tokens (any device or float dtype; cast to fp32 on
+    ``device``); ``visible_idx`` (optional) is ``(n, T_vis)``, row-aligned with ``values``.
+    The encoder must already be on ``device``. Rows are processed in ``batch_size`` chunks and
+    returned in row order. Batch size 512 is pinned for extraction (digest 04 §1.1, audit F-A9).
+    """
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+    n = values.shape[0]
+    if n == 0:
+        raise ValueError("encode_pooled: no rows")
+    if visible_idx is not None and visible_idx.shape[0] != n:
+        raise ValueError(f"visible_idx has {visible_idx.shape[0]} rows, values has {n}")
+    modes = [(m, m.training) for m in encoder.modules()]
+    encoder.eval()
+    try:
+        out = []
+        with torch.autocast(device.type, enabled=False):
+            for i in range(0, n, batch_size):
+                v = values[i : i + batch_size].to(device=device, dtype=torch.float32)
+                idx = None if visible_idx is None else visible_idx[i : i + batch_size].to(device)
+                out.append(encoder(v, idx).float().mean(dim=1).cpu())
+    finally:
+        for m, training in modes:
+            m.training = training
+    return np.ascontiguousarray(torch.cat(out).numpy(), dtype=np.float32)
+
+
+def encoder_sha256(encoder: nn.Module) -> str:
+    """Hex sha256 of the encoder's state: a content identity for weights, not for code.
+
+    Format (pinned by a test): over ``sorted(state_dict())`` keys, each entry contributes
+    ``key.encode() + b"\\0" + repr(shape).encode() + b"\\0" + <fp32 C-order bytes>``. The shape
+    frames the bytes, so two states with the same values under different shapes differ; fp32
+    is the master-weight dtype (prereg §10.7), so the bytes are the weights themselves.
+    """
+    h = hashlib.sha256()
+    state = encoder.state_dict()
+    for key in sorted(state):
+        a = state[key].detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        h.update(key.encode() + b"\0" + repr(a.shape).encode() + b"\0" + a.tobytes())
+    return h.hexdigest()
