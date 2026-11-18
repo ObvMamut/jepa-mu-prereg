@@ -482,9 +482,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     `r[k] * t[l]`, rounded to nearest, compared strictly with `thresh`. That is
     bit-for-bit what `(r[:, None] * t[None, :] > thresh).sum()` computes. The count is
     computed without materializing r ⊗ t, by any algorithm that reproduces that number
-    exactly (§7). It is **not** the same as testing t_ℓ > thresh / r_k, which rounds
-    differently near the boundary (Appendix A's self-check finds 32 adversarial rows where
-    the two disagree).
+    exactly (§7; built as `aggregate.unstable_count`). It is **not** the same as testing
+    t_ℓ > thresh / r_k, which rounds differently near the boundary (Appendix A's
+    self-check finds 32 adversarial rows where the two disagree).
   - **Pre-listed secondaries** (experiment-design §2: "max μ, fraction μ > 1"), reported
     and never promoted: `mu_max` = max μ_kℓ, and `frac_unstable` = |U| / (number of
     non-excluded pairs).
@@ -503,8 +503,19 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     r̃_loose and reports ρ = +0.77 / +0.90 / +0.57 against effective rank.
   - log μ_kℓ = log r_k + log t_ℓ is additive. H3's factorization test and the C4/C5
     ablations (D10) need that additivity.
-  - The exact semantics are pinned because the count is hashed at gate 1: two correct
-    implementations must not differ by one pair at a rounding boundary.
+  - The exact semantics are pinned because the count is hashed at gate 1. They fix how a
+    computed product is *compared*, not how r_k and t_ℓ are *computed*. Two implementations
+    agree bit for bit only if they also evaluate every expression in the order §7's
+    "Evaluation order" row gives, on the pinned numpy / scipy / OpenBLAS, single-threaded.
+    - An implementation that reorders any of those expressions still agrees to about 1e-14
+      relative in r and t. The clean-room oracle measured this: computing M as
+      V_vᵀ(Σ_X1V_v) instead of (V_vᵀΣ_X1)V_v moves r by up to 6.9e-15 (Flag 38).
+    - Its counts can then differ only on pairs within that distance of the threshold.
+      The threshold audit bounds how many such pairs a cell has: they all lie between
+      the `_eps_lo` and `_eps_hi` thresholds, so `unstable_count_eps_lo` −
+      `unstable_count_eps_hi` is an upper bound.
+    - The bit-for-bit guarantee is therefore the determinism contract's (01 §6.6): same
+      code, same machine. Across implementations it holds only under the §7 order.
 - **Mirrors.** Eq. 7 (structure), Eq. 51 (absolute values on the data side), Eq. 52
   (report-only), and Lemma 3.4 (why |U| is the count, under its assumptions).
 - **Deviation.** Upstream sorts the product lists independently (`mu_utils.py:199–200`).
@@ -578,16 +589,33 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     concatenated in token order into x ∈ ℝᴺ, with N = Σ over tokens of the token width
     (= T·D_raw when every token has width D_raw). The CIFAR anchor has
     N = 64·48 = 3,072.
-  - Samples: n = min(train_n, 20,000) from the **train split**, drawn with `rng(0)`, as
-    01 §6.2 and 03 §5.1 specify. 01 §6.2 calls this sample count "N". 07 follows the
-    paper instead: N is the dimension of x and n is the number of samples.
+  - Samples: the n = min(n_train, 20,000) **train-split** rows listed in the dataset's
+    `mu_subsample.json` (01 §6.2, 03 §5.1), in file order. 01 §6.2 calls this sample count
+    "N". 07 follows the paper instead: N is the dimension of x and n is the number of
+    samples. How the rows are drawn, and how μ reads them (Flag 38, F3):
+    - **Prep draws the list once.** `jepa_mu.data.splits.subset(n_train, 20000, seed=0)` is
+      `np.sort(np.random.default_rng(0).choice(n_train, size=min(20000, n_train),
+      replace=False))`: distinct indices, sorted ascending. `splits.write_index_file`
+      writes them with their seed, and the manifest records the file's sha256
+      (`split_sha256.mu_subsample`).
+    - **The μ pipeline never redraws them.** It reads them through the frozen, train-only
+      reader `jepa_mu.mu.reader`, not through `jepa_mu.data.registry` (commit 71d63f4).
+      `reader.load_train` checks `train.npz`'s sha256 against the manifest's
+      `processed_sha256` and its row count against `split_counts.train`.
+      `reader.load_index` checks `mu_subsample.json`'s sha256 against
+      `split_sha256.mu_subsample`. `predict._subset` then asserts `seed == 0` and
+      `len == min(20000, n_train)`.
+    - **Why read rather than redraw.** A redraw is one more piece of code that must match
+      prep's bit for bit. Reading the hashed list means the rows μ sees are the rows the
+      manifest certifies. The reader also cannot name `val.npz`, `test.npz` or `splits/`, so
+      μ cannot touch held-out data (03 §0).
   - Σ = XᵀX / n, **uncentred**, float64, then symmetrized as (Σ + Σᵀ)/2.
   - `DataSide.lam` holds the eigenvalues of Σ in descending order, from
     `scipy.linalg.eigh(S, eigvals_only=True)` with S the symmetrized Σ (§7). It is
     report-only. C2 does not read it.
   - **C2's input is `DataSide.lam_centred`** (ruled by the user 2026-11-09, §8 item 9).
     It is the eigenvalues of the **centred, not standardized** covariance of the same
-    flattened raw-token subsample (the same n rows, drawn with `rng(0)`):
+    flattened raw-token subsample (the same n rows, in the same order):
     1. X_c = X − 1·x̄ᵀ, where x̄ is the mean of X's n rows, in float64;
     2. C = X_cᵀX_c / n (divisor n, not n − 1), then symmetrized as (C + Cᵀ)/2;
     3. `lam_centred` = `scipy.linalg.eigh(C, eigvals_only=True)` with every other argument
@@ -772,7 +800,15 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     `scipy.linalg.svd(W_p, compute_uv=False, lapack_driver="gesdd")` (§7); the first
     d_pred can be non-zero. From them, p_ℓ = s_ℓ², |q_ℓ| := p_tgt·s_ℓ, and
     t_ℓ = p_tgt/s_ℓ.
-  - **p_tgt** = the mean, over the same 1,024 D3 mask draws, of |target set| / T:
+  - **p_tgt** = the target fraction over the same 1,024 D3 mask draws, **pooled**:
+    p_tgt = `float(draws.target.mean())` = Σ_j |target_j| / (1,024·T), rounded once
+    (`predict.mask_moments`; the `masks.mu_draws` docstring pins the same reading).
+    - It is **not** the mean of the per-draw fractions |target_j| / T. That value rounds
+      every term first and then sums, so it can differ in the last bit when T is not a
+      power of two. For crop (T = 23) the pooled value is fl(12/23) = 0.5217391304347826
+      and the per-draw mean is 0.5217391304347825, one ulp lower (Flag 38, F4). Every t_ℓ
+      moves with it.
+    - The values below are exact under the pooled form.
     - TS: M/T exactly (0.5 when T is even).
     - Audio: 0.5 exactly.
     - Tabular: round(0.5·F)/F, which is 14/27 for a 27-feature dataset.
@@ -862,6 +898,10 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     this order:
     1. `W_in = 0.02 * rng.standard_normal((d_pred, d_fam))`;
     2. `W_out = 0.02 * rng.standard_normal((d_fam, d_pred))`.
+
+    A `--fixture` override `n_init_draws = n` takes the **first n draws of the same
+    stream** (`predictor_side.init_draws` consumes one generator sequentially), so a
+    fixture's draws are a prefix of the 64 a real run uses (Flag 38, F12).
   - Assert max |w| < 2. This is upstream's absolute truncation bound; it never binds.
   - Biases are 0 but do not enter μ.
   - `models/predictors.py` (torch) must initialize its two linear maps from the same
@@ -1002,6 +1042,11 @@ the grid and selection are in D13).
     N · d_fam − `n_modes`. They sum to N · d_fam. They are not `n_excluded_data` (excluded
     data modes, an int) or `n_excluded_pred` (excluded predictor modes per draw), which
     count modes of one factor (Flag 34).
+    - As built (`aggregate.cell_summary`), `n_excluded` is filed as the mean over draws of
+      (N · d_fam − n_valid_data · L_valid,i), not as N · d_fam minus the filed `n_modes`.
+    - The two are equal bit for bit whenever n_draws is a power of two (64 at P0, 8 on
+      the fixture). Each per-draw value is an integer far below 2⁵³, so the sum is exact,
+      and dividing an exact sum by a power of two is exact (Flag 38, F14).
 - **Why.** The count is a property of the init *distribution*, not of one seed (01 §6.3).
   The mean of counts is pinned explicitly because it is not the same as the count at the
   mean t, and the same holds for every other statistic, which is why all of them are
@@ -1179,6 +1224,17 @@ the grid and selection are in D13).
   same grid T_b, including the init-gain rows, whose own s is the shared draws times g²
   (D6). Only the ordering of T_b over b enters H3b, and that ordering
   is invariant to any common p_tgt.
+  - **Evaluation order** (as built; pinned for the same reason as D10's t̄ and r̄, so that
+    two implementations agree bit for bit). T_b = `float(np.exp(np.mean(np.log(0.5 /
+    s[valid]))))`, where `s[valid]` is the boolean-mask selection of the (n_draws, d_fam)
+    array, so its values come in (draw, mode) row-major order
+    (`aggregate.pred_factor_scalar`, `aggregate._geo_mean`).
+  - The s used is that of the backbone's **first grid cell in sorted `cell_id` order**;
+    `aggregate.side_ablations` asserts that every other grid cell of the backbone has a
+    bit-identical s.
+  - Why it matters: exp(log 0.5 − mean(log s)) or an `fsum` mean differ in the last
+    bits. For B2 on the fixture, the pinned order gives 26.790130535221742 and both
+    alternatives give 26.79013053522173 (Flag 38, F7).
 - **Why.** H3b compares μ's predictor-side backbone ordering with the fitted backbone
   main-effect ordering. The geometric mean is the natural centre of a multiplicative
   factor.
@@ -1528,6 +1584,13 @@ flowchart TB
   (`"no_zero_setting"` or `"order_check_failed:<n>"`), the gate ledger gets an entry, and
   the user decides before any GPU run. The rule is not loosened after the fact, and the
   grid is not extended after r_max has been seen.
+  - *Which reason is filed* (as built, `predict.select_pair`; Flag 38, F13). Checks 1, 4
+    and 5 are always evaluated. Checks 2 and 3 are evaluated only when both a zero and a
+    positive setting exist, because they compare the two. If any evaluated check fails,
+    the reason is `order_check_failed:<n>` with the smallest failing n. Only when every
+    evaluated check passes and no setting is zero is the reason `no_zero_setting`.
+  - *Why a failed check wins.* A failed check means a bug, and a bug must not hide
+    behind the ordinary "no zero setting" outcome.
 - **`smoke_pair.json`.** Canonical JSON (sorted keys, `%.12g`) in the μ output directory,
   listed in `OUTPUTS.sha256`. Task 13 writes it.
 
@@ -1549,14 +1612,19 @@ fixes to it are pinned here so that the readout is well defined:
 
 - *Replicate.* A second full μ record of the 7 mask settings, with everything identical
   except the mask stream: a fresh `np.random.default_rng(12346)` per setting (D3
-  seeding). Its mean `frac_unstable` is filed as `frac_unstable_replicate` on the 7
+  seeding), and hence its own ρ, P and realized p_tgt. The same 64 predictor draws are
+  evaluated at that p_tgt (`predict.compute_row`; Flag 38, F6). Its mean `frac_unstable`
+  is filed as `frac_unstable_replicate` on the 7
   mask-grid cells only. It measures the mask Monte-Carlo noise, which the predictor-draw
   SD cannot see. It does not apply to the init-gain grid, whose settings share one mask
   stream and one data side by construction.
 - *Readout.* lo = argmin and hi = argmax of `frac_unstable` over the 7 settings. An exact
   tie (equal unrounded float64 means) goes to the smaller nominal context ratio for lo
-  and to the larger for hi. Let d_i = frac_i(hi) − frac_i(lo) for i = 0…63 and
-  SE_d = std(d, ddof=1)/√64. Then `separated` = (mean(d) > 3·SE_d) **and**
+  and to the larger for hi. Let d_i = frac_i(hi) − frac_i(lo) for i = 0…n_draws − 1 and
+  SE_d = std(d, ddof=1)/√n_draws: √64 at P0, and the fixture's own n_draws under a
+  `--fixture` override (`predict.mask_grid_readout`; Flag 38, F5). Here frac_i is the
+  per-draw count_i / (n_valid_data · L_valid,i) (`predict.per_draw_fractions`). Then
+  `separated` = (mean(d) > 3·SE_d) **and**
   (frac_rep(hi) > frac_rep(lo)), where frac_rep is the replicate's mean `frac_unstable`
   for the **same** two settings.
   - "The same ordering holds" therefore means exactly this: the replicate's value for the
@@ -1569,7 +1637,8 @@ fixes to it are pinned here so that the readout is well defined:
     comparison.
   - Filed in `smoke_pair.json` as
     `mask_grid_readout = {lo, hi, mean_diff, se_diff, frac_rep_lo, frac_rep_hi, separated}`.
-    It never selects a G2 pair and never enters θ\*.
+    `lo` and `hi` are pool slugs, such as `cifar100ctx30`, not the key (`smoke_c030`) or
+    the context ratio (Flag 38, F10). It never selects a G2 pair and never enters θ\*.
 - *Cost.* 7 extra multiblock simulations and data sides, ≤ 40 min of CPU (D3), 0 GPU-h.
 
 **G2 reading (Case 1).**
@@ -1687,7 +1756,8 @@ sanity check, and it no longer sets θ\*.
 - *Fields.*
   - Each cell JSON (D15) gets `theta_star_domain` (float, its domain's θ\*) and
     `h2_predicted_positive` (bool). Both are JSON `null` on `anchor`-domain cells.
-  - `prereg/predictions-v1.csv` gets the same two columns, appended at the end of the 30-column layout, followed by `c3_mst_slope` (§7).
+  - `prereg/predictions-v1.csv` gets the same two columns as columns 29 and 30 of the
+    31-column layout, with `c3_mst_slope` as column 31 (§7).
   - Computed by `aggregate.h2_theta_star` (§7) after every cell summary exists. Task 13
     therefore writes the cell files and the CSV only after all summaries are computed.
   - `prereg/preregistration.md` quotes the three values.
@@ -1764,12 +1834,24 @@ Flag 29 (θ\* = the per-domain median, `>=`), Flag 32 (each smoke run's step-0 |
   | report-only | `r_tight_tilde`, `r_tight_tilde_min`, `r_tight_tilde_max`; `frac_unstable_rayleigh` (the same mean fraction with t^R in place of t, D5 R5); `unstable_count_eq`, `frac_unstable_eq`, `mu_max_eq` (the I.8 readout, D9; every cell); anchor-row cells only: `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` (D1); mask-grid cells only: `frac_unstable_replicate` (D13) |
   | C2 input | `lam_centred` (all N eigenvalues of the centred covariance, descending, D2; one per dataset row, repeated in its cells) |
   | H2 prediction (D13 θ\*; ts, audio and tab cells; JSON `null` on anchor-domain cells) | `theta_star_domain` (float: the cell's domain median, the same in every cell of that domain), `h2_predicted_positive` (bool: `frac_unstable >= theta_star_domain` on unrounded values) |
-  | diagnostics | `n_valid_data`, `n_excluded_data`, `n_excluded_pred` (64 ints), `n_negative_c`, `decoupling_residual`; `n_modes` and `n_excluded` (floats: the means over draws, in (k, ℓ) pairs: `n_modes` = n_valid_data · L_valid,i, `frac_unstable`'s denominator, and `n_excluded` = N · d_fam − `n_modes`; Flag 34) |
+  | diagnostics | `n_valid_data`, `n_excluded_data`, `n_excluded_pred` (64 ints), `n_negative_c`, `decoupling_residual`; `n_modes` and `n_excluded` (floats: the means over draws, in (k, ℓ) pairs: `n_modes` = n_valid_data · L_valid,i, `frac_unstable`'s denominator, and `n_excluded` = N · d_fam − `n_modes`, filed as the mean over draws of N · d_fam − n_valid_data · L_valid,i, which is the same value bit for bit when n_draws is a power of two (D8; Flag 34; Flag 38, F14)) |
   | C3 (04 §6.1; Task 12) | `c3_mst_slope` (float, the slope m, always filed), `c3_mst_id` (float d = 1/(1 − m) when m < 1, else JSON `null`), `c3_n_distinct` (int, the number of rows left after C3's duplicate-row rule, P1; Flag 37). H5 ranks C3 by `c3_mst_slope` (04 §7.5) |
-  | identity and the other controls (the CSV's remaining columns; the identity fields are per cell, and `c1_log_size`, `c2_spectral_slope` and the two hashes are per pool row, repeated in its backbone cells) | `cell_id`, `dataset`, `backbone`, `domain`, `role`, `c1_log_size`, `c2_spectral_slope`, `mu_subsample_sha256`, `mask_moments_sha256`. They are in the cell file so that the CSV is a pure projection of the cell JSONs (controller ruling, 2026-11-18) |
+  | identity and the other controls (the CSV's remaining columns; the identity fields are per cell, and `c1_log_size`, `c2_spectral_slope` and the two hashes are per pool row, repeated in its backbone cells) | `cell_id`, `dataset`, `backbone`, `domain`, `role`, `c1_log_size`, `c2_spectral_slope`, `mu_subsample_sha256`, `mask_moments_sha256`. They are in the cell file so that the CSV is a pure projection of the cell JSONs (controller ruling, 2026-11-18). `dataset` is the pool row's slug, so `cell_id` = `{dataset}__{backbone}`; it is not the slug whose data the row reads (a smoke row such as `cifar100ctx30` reads `cifar100`; `predict.py` docstring lines 66–67; Flag 38, F10). The two hashes are pinned byte for byte in the next two bullets (Flag 38, F2) |
   | H5 controls and H3b (D10, D11) | `data_side_only` (C4, an int), `pred_side_only` (C5, a float: the mean over draws), `pred_factor_scalar` (T_b of the cell's backbone), and the grid constants they used, `t_bar` and `r_bar` (the same in every cell, repeated so each file is self-contained) |
-  | predictor non-normality (report-only, per backbone, repeated in its cells) | `spectral_radius_over_smax` (64 floats), `overlap_median` (median \|⟨u_ℓ, y_ℓ⟩\| over draws and valid modes) |
+  | predictor non-normality (report-only; from each cell's own `PredSide`, so an init-gain row reports its g-scaled W_p, which equals the g = 1 value up to rounding because both readouts are scale-invariant; Flag 38, F8) | `spectral_radius_over_smax` (64 floats), `overlap_median` (median \|⟨u_ℓ, y_ℓ⟩\| over draws and valid modes) |
 
+  - **`mu_subsample_sha256`** = `hashlib.sha256(x.tobytes()).hexdigest()`, where x is the
+    (n, N) C-contiguous float64 array passed to `data_side_from_x`: the tokenized,
+    flattened subsample, rows in `mu_subsample.json` order (`predict.compute_row`;
+    `predict.py` docstring lines 68–70). It pins the index file, the data and the
+    tokenizer at once. It is not the manifest's `split_sha256.mu_subsample`, which hashes
+    the index file alone.
+  - **`mask_moments_sha256`** = `hashlib.sha256(ρ.tobytes() + P.tobytes()).hexdigest()`,
+    where ρ (T,) and P (T, T) are the **token-level** float64 moments `keep_moments`
+    returns on the main stream (`default_rng(12345)`), C-contiguous, before
+    `expand_moments` (`predict.mask_moments`; `predict.py` docstring lines 71–72). The
+    coordinate expansion is an exact gather, so hashing the smaller token-level arrays
+    loses nothing. The replicate stream is not hashed, and p_tgt is in neither hash.
   - In memory, `PredSide.t` holds NaN at excluded modes. The canonical writer rejects
     non-finite floats (`upstream_oracle.py` uses the same writer), so the serializer maps
     NaN to `null` and nothing else. A reader maps `null` back to "excluded".
@@ -1957,6 +2039,7 @@ estimates. The exact anchor value is 0.428373 (Flag 33).
 | Item | Pinned in |
 |---|---|
 | Linear algebra (frozen core): `scipy.linalg.eigh(S)` with S = (A + Aᵀ)/2 and every other argument at its scipy 1.17.1 default, for Σ₁₁ (vectors) and Σ (`eigvals_only=True`); results re-ordered descending. `scipy.linalg.svd(W_p, compute_uv=False, lapack_driver="gesdd")` for s. Report-only diagnostics: `scipy.linalg.svd(W_p, lapack_driver="gesdd")` for u, y and `scipy.linalg.eigvals(W_p)` for the spectral radius. The prototype (Appendix A) uses `numpy.linalg` and is not bound by this row | D2, D4, D5 |
+| **Evaluation order (bit-exactness; as built, Flag 38, F1).** D1's exact comparison makes a count bit-exact only if r and t are bit-exact too, and these are the expression orders that make them so. Each expression is evaluated as numpy evaluates it as written, `@` and `*` left to right. (i) Σ = `(x.T @ x) / n`, then `(Σ + Σ.T) / 2` (`spectrum.second_moment`). (ii) x̄ = `x.mean(axis=0)`; X_c = `x − x̄`; C = `(X_c.T @ X_c) / n`, then `(C + C.T) / 2` (`spectrum.centred_covariance`). (iii) Σ₁₁ = `Σ * P` and Σ_X1 = `Σ * ρ[None, :]`, with coordinate-level ρ and P (`spectrum.masked_moments`); `eigh` receives `(Σ₁₁ + Σ₁₁.T) / 2`. (iv) M = `v_v.T @ Σ_X1 @ v_v`, that is `(v_v.T @ Σ_X1) @ v_v`, with `v_v = np.ascontiguousarray(V[:, :n_valid])`; c = `np.diagonal(M).copy()`; r = `np.abs(c) / a`; δ_dec = `np.linalg.norm(M − np.diag(c)) / np.linalg.norm(M)` (`spectrum.data_side_from_x`). (v) W_p = `(g * W_out) @ (g * W_in)` per draw (`predictor_side.predictor_side`). (vi) t = `p_tgt / s[valid]` per draw; overlap = `np.abs(np.einsum("il,li->l", U, Vh))` (`predictor_side.pred_side_from_matrices`). (vii) t_eq = `p_tgt / (s / s[:, :1])[valid]`; t^R = `t * overlap` (`aggregate.cell_summary`). (viii) Every D8 mean is `float(np.mean(np.asarray(v, dtype=np.float64)))` and every SD is `np.std(v, ddof=0)`, over the per-draw values in draw order (`aggregate._mean`, `aggregate._sd`). (ix) The per-draw fraction is `count / (n_valid_data * L_valid_i)`, with the integer product formed first (`aggregate.cell_summary`). (x) Every geometric mean is `float(np.exp(np.mean(np.log(v))))` over v in the order D10 and D11 give (`aggregate._geo_mean`). (xi) Counts come from `aggregate.unstable_count` (the D1 counter row below). All of this runs single-threaded on the locked stack (numpy 2.3.5 with its bundled scipy-openblas 0.3.30, scipy 1.17.1): `predict.py` hard-sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 before numpy is imported, and `predict.assert_single_threaded` checks every thread pool. **Why:** a different association or thread count reorders floating-point sums. Computing M as `v_v.T @ (Σ_X1 @ v_v)` moves r by up to 6.9e-15 relative on the fixture, so it is not bit-identical. An implementation that departs from this row agrees to about 1e-14, and its counts can differ only on pairs that close to the threshold (D1) | D1, D2, D3, D5, D8, D10, D11 |
 | `DataSide.lam` = eig(Σ) desc (report-only); `DataSide.lam_centred` = eig of the centred covariance C = X_cᵀX_c/n, symmetrized, `scipy.linalg.eigh(eigvals_only=True)`, desc (the only C2 input; `c2_spectral_slope(ds.lam_centred)`); `.a`, `.c` (signed), `.r = \|c\|/a` on non-excluded k; `.a_all` and `.gamma_data` (all N values, for the sorted count); `.n_excluded`; `.decoupling_residual`. Entry point `data_side_from_x(x, m_mean, m_outer)`, which receives the subsample X itself. Exact fields, shapes, dtypes, order and steps: §7.1 | D1, D2, D4, D7, §7.1 |
 | `masked_moments(Σ, ρ, P) → (Σ ⊙ P, Σ·diag(ρ))`, where ρ and P are coordinate-level exact means over 1,024 draws | D3 |
 | `PredSide.s` (64 × d_fam, desc); `.t = p_tgt/s`, NaN where excluded; `.n_excluded` per draw; `.p_tgt`; report-only `.overlap` and `.spectral_radius_over_smax` (§7.1) | D5, D7, §7.1 |
@@ -1973,9 +2056,9 @@ estimates. The exact anchor value is 0.428373 (Flag 33).
 | `side_ablations(cells, grid_cells) -> dict[cell_id, dict]`: the grid is passed explicitly, so the anchor and every other non-grid row stay out of t̄ and r̄ (the plan's one-argument form could not tell them apart). t̄ and r̄ are pooled geometric means, exp(mean(log v)), over the grid cells concatenated in sorted `cell_id` order and (draw, mode) row-major order within a cell; r̄ concatenates per grid cell, so each data side enters once per backbone. A non-grid row takes its backbone's grid T_b, whose s is asserted bit-identical across the grid cells. C4 over k, C5 over ℓ; output fields `data_side_only`, `pred_side_only`, `pred_factor_scalar`, `t_bar`, `r_bar`. A geometric-mean input ≤ 0 or non-finite raises | D10, D11, D15 |
 | anchor and smoke masks: §2.3 semantics, constants of D13, batch 256; each of the 1,024 μ-mode draws is the first sample of an independently simulated batch | D3, D13 |
 | mask seeding: a fresh `np.random.default_rng(12345)` per pool row, consumed sequentially within the row; the mask-grid replicate uses a fresh `np.random.default_rng(12346)` per mask setting | D3 |
-| p_tgt = mean target fraction over the same 1,024 draws | D5 |
+| p_tgt = the pooled target fraction over the same 1,024 draws, `float(draws.target.mean())`, rounded once; not the mean of the per-draw fractions (`predict.mask_moments`) | D5 |
 | init-gain grid (10 rows, the G2 candidates) and mask-ratio grid (7 rows, report-only, plus the replicate), both computed at P0 | D13 |
-| predictions CSV (`prereg/predictions-v1.csv`), one line per (pool row × backbone) = 77 lines plus a header, sorted by `cell_id`, floats `%.12g`. Columns in order: `cell_id, dataset, backbone, domain, role, unstable_count, unstable_count_sd, unstable_count_min, unstable_count_max, unstable_count_eps_lo, unstable_count_eps_hi, mu_max, frac_unstable, data_side_only, pred_side_only, pred_factor_scalar, c1_log_size, c2_spectral_slope, c3_mst_id, n_modes, n_excluded, decoupling_residual, mu_subsample_sha256, mask_moments_sha256, frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain, theta_star_domain, h2_predicted_positive, c3_mst_slope` (31 columns). This is plan Task 13's 24-column list with the last seven columns appended; it supersedes that list. Two serialization pins for the new columns: JSON `null` is an empty CSV field, and a bool is written `true` / `false` (lowercase, as in JSON). `theta_star_domain` is `%.12g` like every float. Three pins on existing and late columns (Flags 34, 37). (1) `n_modes` and `n_excluded` count (k, ℓ) pairs: `n_modes` = the mean over draws of n_valid_data · L_valid,i, `frac_unstable`'s denominator, and `n_excluded` = N · d_fam − `n_modes`. (2) `c3_mst_slope` is C3's slope m, appended after `h2_predicted_positive`. `c3_mst_id` keeps its place and holds d = 1/(1 − m) when m < 1, and is an empty field (JSON `null`) when m ≥ 1. H5 ranks C3 by m (04 §7.5). (3) The CSV is a **pure projection of the cell JSONs**: every column is a field of the cell file (D15), with the same value, and nothing is computed while writing the CSV | D9, D13, D15 |
+| predictions CSV (`prereg/predictions-v1.csv`), one line per (pool row × backbone) = 77 lines plus a header, sorted by `cell_id`, floats `%.12g`. Columns in order: `cell_id, dataset, backbone, domain, role, unstable_count, unstable_count_sd, unstable_count_min, unstable_count_max, unstable_count_eps_lo, unstable_count_eps_hi, mu_max, frac_unstable, data_side_only, pred_side_only, pred_factor_scalar, c1_log_size, c2_spectral_slope, c3_mst_id, n_modes, n_excluded, decoupling_residual, mu_subsample_sha256, mask_moments_sha256, frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain, theta_star_domain, h2_predicted_positive, c3_mst_slope` (31 columns). This is plan Task 13's 24-column list with the last seven columns appended; it supersedes that list. Two serialization pins for the new columns: JSON `null` is an empty CSV field, and a bool is written `true` / `false` (lowercase, as in JSON). `theta_star_domain` is `%.12g` like every float. Three pins on existing and late columns (Flags 34, 37). (1) `n_modes` and `n_excluded` count (k, ℓ) pairs: `n_modes` = the mean over draws of n_valid_data · L_valid,i, `frac_unstable`'s denominator, and `n_excluded` = N · d_fam − `n_modes`. (2) `c3_mst_slope` is C3's slope m, appended after `h2_predicted_positive`. `c3_mst_id` keeps its place and holds d = 1/(1 − m) when m < 1, and is an empty field (JSON `null`) when m ≥ 1. H5 ranks C3 by m (04 §7.5). (3) The CSV is a **pure projection of the cell JSONs**: every column is a field of the cell file (D15), with the same value, and nothing is computed while writing the CSV. Two more pins (Flag 38, F2 and F10). (4) `mu_subsample_sha256` and `mask_moments_sha256` are the sha256 of the exact bytes D15 names: the (n, N) float64 subsample x passed to `data_side_from_x`, and the token-level ρ ‖ P of the main mask stream (`predict.compute_row`, `predict.mask_moments`; `predict.py` docstring lines 68–72). (5) `dataset` is the pool row's slug, not the slug whose data the row reads | D9, D13, D15 |
 | run outputs: `cells/{cell_id}.json`, `degeneracy_report.json`, `smoke_pair.json`, `OUTPUTS.sha256` (covering all of them), plus `../predictions-v1.csv` | D9, D13, D15 |
 
 ### 7.1 Pinned signatures (fix round 1, 2026-11-09)
@@ -2059,6 +2142,24 @@ def c2_spectral_slope(lam: np.ndarray) -> float:
     """Called as c2_spectral_slope(ds.lam_centred), never on ds.lam."""
 ```
 
+**C1 and C2, as built** (Flag 38, F11). 04 §6 defines both controls. These are the input
+and arithmetic choices 04 leaves open, written here because 07 owns the μ pipeline that
+calls them; 04 §6 should mirror this paragraph.
+
+- **C1's n_train** is the row count of the processed `train.npz` array `x`
+  (`n_train = int(arrays["x"].shape[0])` in `predict.load_train`). `reader.load_train`
+  has already checked that it equals the manifest's `split_counts.train`, so the two
+  sources cannot disagree. C1 = `math.log10(n_train)` (`controls.c1_log_size`).
+- **C2's logs are natural:** `np.log(np.arange(1, k + 1, dtype=np.float64))` for the
+  ranks and `np.log(lam[:k])` for the eigenvalues (`controls.c2_spectral_slope`).
+- **C2's OLS** is P10's closed form (`controls._ols_slope`): ū = fsum(u)/k,
+  v̄ = fsum(v)/k, slope = fsum((u_i − ū)(v_i − v̄)) / fsum((u_i − ū)²), every sum by
+  `math.fsum`.
+- **Why pin the base and the function.** The slope does not depend on the log base in
+  exact arithmetic, but it does in float64. `math.log` and `np.log` can also differ in
+  the last bit. The clean-room oracle used `math.log` and happened to match `np.log` on
+  all 30 fixture cells, which is luck, not a guarantee.
+
 **`data_side_from_x`, step by step.** The steps are numbered so that a test can name the
 one it checks. Steps 1–6 are the frozen μ core. Steps 7–9 feed report-only fields and C2.
 
@@ -2091,8 +2192,10 @@ sign and would make the count meaningless. `n_valid_data` = `len(ds.a)`.
    (frozen core); excluded where s_ℓ ≤ 1e-12 · s₁ (D7); `t` = p_tgt / s, NaN where
    excluded.
 3. Per draw, report-only: (U, _, Vh) = `scipy.linalg.svd(W_p, lapack_driver="gesdd")`;
-   `overlap`[ℓ] = |U[:, ℓ] · Vh[ℓ, :]| (y_ℓ = Vh[ℓ, :] is an eigenvector of W_pᵀW_p,
-   D5 R5), NaN where step 2 excludes; `spectral_radius_over_smax` =
+   `overlap`[ℓ] = |U[:, ℓ] · Vh[ℓ, :]|, computed for all ℓ at once as
+   `np.abs(np.einsum("il,li->l", U, Vh))` (y_ℓ = Vh[ℓ, :] is an eigenvector of W_pᵀW_p,
+   D5 R5; the summation order is §7's evaluation-order row, Flag 38, F1), NaN where step
+   2 excludes; `spectral_radius_over_smax` =
    max|`scipy.linalg.eigvals`(W_p)| / s₁.
 
 Step 3's singular values are never used: s always comes from step 2. The Rayleigh
@@ -2106,6 +2209,11 @@ modes.
   values. `domain_cells` maps each of `ts`, `audio`, `tab` to its primary `cell_id`s (D13
   table). `predict.py` builds `domain_cells` from the pool's `role == "primary"` rows and
   asserts the lengths 9 / 6 / 9, except under `--fixture`.
+  - `domain_cells` holds only the domains that have at least one primary cell
+    (`predict.compute`), so a fixture pool may omit a domain without raising. The
+    real-pool length assertion catches a missing domain there (Flag 38, F9).
+  - A row whose domain is neither `anchor` nor a key of θ\* raises
+    (`aggregate.h2_row_fields`).
 - It returns `{domain: float(np.median(np.asarray([summaries[c]["frac_unstable"] for c in
   cells], dtype=np.float64)))}`. It raises if a domain's list is empty or names a cell not
   in `summaries`.
@@ -2348,8 +2456,8 @@ LR-sweep breadth."
     - At Table 11's rates it chooses L1-B: Jannis dropped, SC-B, and the 3-point sweep.
       The matrix is 161.3 h with row 10 scaled, or 167.7 h with rows 10 and 11 scaled.
   - *New in the same round:* the TAB ID rule (05 G3, 03 §1b.2) pins how the three
-    tabular IDs are fixed from pilot timing. It is an executor pin, for user
-    confirmation at the G1 checklist.
+    tabular IDs are fixed from pilot timing. It was an executor pin and is now
+    **user-confirmed at G1 (2026-11-18; gate-ledger Entry 5).**
 
 **14. Confirmations** (second checkpoint; Flag 25). *Ruled:* the glosses Task 3b added
 beyond the minimum (research-question §1; decision-memo §4.1, §4.2 change 1, §5 trigger 2)
@@ -2910,8 +3018,9 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     - Task 12: "Consumes: `DataSide.lam`" becomes `DataSide.lam_centred`;
       `c2_spectral_slope` keeps its signature and is called on `ds.lam_centred`.
     - Task 13: the CSV gains `theta_star_domain` and `h2_predicted_positive` (30 columns,
-      six appended in all; 31 and seven after Flag 37 adds `c3_mst_slope`); null is an empty field, a bool is `true` / `false`; the writer
-      computes θ\* after every summary and before writing any file.
+      six appended in all; 31 and seven after Flag 37 adds `c3_mst_slope`). JSON `null`
+      is an empty field, and a bool is `true` / `false`. The writer computes θ\* after
+      every summary and before writing any file.
     - Task 14: `prereg/preregistration.md` quotes the three θ\* values.
     - Phase 2 (02 §1.8): each G2 smoke run writes `runs/{run_id}/step0_mu.json` (Flag 32).
 29. **D13 — θ\* = the per-domain median, `>=`, frozen at G1 (§8 item 12).** The user
@@ -2957,8 +3066,8 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     - *SC nesting:* **user-approved.**
     - *Slot cost and byte-order tie-break:* **executor pin, accepted by the controller.**
     - *L2 grid {3e-4, 1e-3}:* reuses 05 §5.3, **user-approved.**
-    - *New:* the TAB ID rule (05 G3; 03 §1b.2), an **executor pin, for user
-      confirmation at the G1 checklist.**
+    - *New:* the TAB ID rule (05 G3; 03 §1b.2), an executor pin, now **user-confirmed at
+      G1 (2026-11-18; gate-ledger Entry 5).**
     - Under the two tests, the planning-rate plan passes at L0-A. Table 11's rates give
       L1-B, and L2 is not reached in any of the three scenarios.
 
@@ -3063,3 +3172,92 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     - *Nothing in μ changes.* C3 is a control computed on the medprobe rows, not an input
       of the unstable-mode count.
     Adjudication: `99-redteam-report.md` §6.5 lines 13, 14 and 23.
+38. **D1, D2, D5, D6, D8, D11, D13, D15, §7, §7.1 — clean-room clarifications F1–F14
+    (2026-11-18).**
+    - *What was done.* An independent implementation of μ was written from 07 alone,
+      without reading the μ code, its tests or its goldens. It was run on
+      `tests/fixtures/mu_fixture` and compared field by field with
+      `jepa_mu.mu.predict --fixture`. Every choice 07 left open was recorded as an
+      ambiguity before any production code was read.
+    - *What it found.*
+      - **Production matched the independent implementation on all 49,469 cell values** of
+        the 30 fixture cells at `%.12g`, with 0 mismatches. `degeneracy_report.json` (64
+        values), `smoke_pair.json` (113) and the 30 × 31 CSV also match.
+      - Compared in process, before rounding, 34,640 of the 34,670 cell floats are bit
+        identical. The other 30 are the report-only `overlap_median`, at most 9.2e-16 apart
+        (A12 below).
+      - `aggregate.unstable_count` agreed with the materialized brute force on 900
+        adversarial cases at the rounding boundary. A naive `t > thresh / r` test fails 819
+        of them, so the probe really reaches the boundary.
+      - No defect in production. But 07 left **18 choices open (A1–A18)**. The independent
+        implementation happened to choose as production did on every one the fixture could
+        see, and a reader of 07 could not have known which choice was right.
+    - *What changed.* F1–F14 write production's behaviour into 07, citing the function
+      that implements each one, so the paper has a single source. **No code changes, and no
+      value filed at G1 changes.** These fixes close the 18 ambiguities.
+      - **F1** (D1, §7 "Evaluation order" row, §7.1 step 3). D1 pinned only the
+        comparison, so its "bit for bit across implementations" did not follow. Computing
+        M with the other association already moves r by 6.9e-15.
+      - **F2** (D15, §7 CSV pin 4). The two gate-1 hash columns named no bytes, and every
+        plausible alternative gives a different digest.
+      - **F3** (D2). The subsample's draw algorithm and μ's read path were unstated. They
+        are now `splits.subset` (checked: it reproduces the fixture's three index files)
+        and `jepa_mu.mu.reader`.
+      - **F4** (D5, §7). "The mean of |target set| / T", read literally, is one ulp below
+        the pooled value production files on crop.
+      - **F5** (D13). A literal √64 is wrong under a fixture's 8 draws: `se_diff` would be
+        off by 0.65 relative.
+      - **F6** (D13). The replicate's p_tgt was unstated. It is the replicate stream's own.
+      - **F7** (D11). T_b had no evaluation-order pin, unlike t̄ and r̄ (D10), and its
+        alternatives differ in the last bits.
+      - **F8** (D15). "Per backbone, repeated in its cells" did not describe the build,
+        which reads each cell's own g-scaled `PredSide`.
+      - **F9** (§7.1). Whether a fixture may omit a domain from θ\* was unstated.
+      - **F10** (D15, D13, §7). `dataset`, `lo` and `hi` could each be read as the pool
+        slug, the data slug, the key or the context ratio.
+      - **F11** (§7.1). C1's n_train source and C2's log function and sums were unstated in
+        07 and 04. 04 §6 should mirror the new §7.1 paragraph.
+      - **F12** (D6). A fixture's `n_init_draws` override was not tied to the 64-draw
+        stream. It is a prefix of it.
+      - **F13** (D13). When both escalation reasons apply, which one is filed was unstated.
+      - **F14** (D8, D15). How `n_excluded` is computed. It is the same value bit for bit as
+        the definition whenever n_draws is a power of two.
+
+      | Ambiguity | Closed by |
+      |---|---|
+      | A1 evaluation orders (Σ, M, x̄, W_p, threads) | F1 |
+      | A2 the bytes behind the two hash columns | F2 |
+      | A3 the subsample's draw algorithm and read path | F3 |
+      | A4 p_tgt pooled or per-draw | F4 |
+      | A5 √64 or √n_draws in SE_d | F5 |
+      | A6 the replicate's p_tgt | F6 |
+      | A7 T_b's evaluation order | F7 |
+      | A8 non-normality on the init-gain rows | F8 |
+      | A9 a domain with no primary cell | F9 |
+      | A10 what `dataset` holds | F10 |
+      | A11 what `lo` / `hi` hold | F10 |
+      | A12 the overlap dot product's order | F1 |
+      | A13 the mean algorithm (x̄, D8 means) | F1 |
+      | A14 the per-draw fraction's order | F1 |
+      | A15 C2's log base and function | F11 |
+      | A16 C1's n_train source | F11 |
+      | A17 a draw-count override as a prefix | F12 |
+      | A18 which escalation reason wins | F13 |
+      | (an observation, not an ambiguity) `n_excluded` as filed | F14 |
+
+    - *Left open.* None of A1–A18. A3 closes in full because prep's draw was read and
+      checked, not inferred. One limit remains, and it is not an ambiguity. F1 makes two
+      implementations agree bit for bit on the locked stack. A different numpy, scipy or
+      OpenBLAS build can still change last bits, and that is the determinism contract's
+      scope (01 §6.6), not something 07 can pin.
+    - *Also in this pass* (not from the clean-room review).
+      - The reader path. A grep of 07 for `registry`, `load_arrays` and `load_split` found
+        no text naming the registry as μ's read path. D2 now states the frozen, train-only
+        `jepa_mu.mu.reader` (commit `71d63f4`).
+      - Two wording fixes: D13's H2 fields name columns 29–31, and Flag 28's Task 13 bullet
+        is reflowed.
+      - The TAB ID rule (§8 item 13, Flag 30) is now user-confirmed at G1 (2026-11-18;
+        gate-ledger Entry 5).
+    Adjudication: `99-redteam-report.md` §6.5 line 27. The clean-room report, with the
+    readings, the measurements and the exact wording of each fix, is the untracked
+    working file `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/cleanroom-oracle-report.md`.
