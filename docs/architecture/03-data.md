@@ -1035,8 +1035,9 @@ a subsample is selected).
 **The frozen selection rule (gate-1 text, applied verbatim at gate 3):** choose the first
 candidate in the order A → B → C whose projected P4 block (9 pretrain runs + 15 scratch
 runs) keeps the **re-budgeted whole-grid total ≤ 180 GPU-h** (decision-memo change 1). If
-none does, the **pilot-budget trigger** fires and the project switches to the fallback per
-decision-memo §5 — that outcome is also pre-registered, not a judgment call.
+none does, the **pilot-budget trigger** fires. The trigger is pre-registered and automatic,
+but **the switch to the fallback (decision-memo §5) is the user's ruling**, recorded in the
+gate ledger (closure Q8, 2026-11-18), not an automatic consequence.
 
 *Amended before the freeze by the user's degradation rule (2026-11-09, second checkpoint;
 the test and the order decided by the user on 2026-11-18; `05-experiments.md` G3;
@@ -1643,3 +1644,13 @@ lines 25–26).**
       different stream.
     - *Authority.* 01 §3.2 stays the canonical statement of the algorithms. This table
       carries the same wording and no more.
+
+**Added 2026-11-18 (docs batch 5 fix round 2; adjudication in `99-redteam-report.md` §6.5
+line 35).**
+
+41. **§3.4's fallback sentence — the trigger fires, the switch is the user's ruling.** The
+    frozen selection rule said that if no candidate fits, "the project switches to the
+    fallback per decision-memo §5 — that outcome is also pre-registered, not a judgment
+    call". The user's answer to closure Q8 (2026-11-18) is that every fallback switch is the
+    user's ruling. The trigger still fires on its own, and the selection rule is unchanged.
+    Only the sentence about who switches changed. No rule or μ byte changes.

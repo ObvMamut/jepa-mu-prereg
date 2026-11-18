@@ -612,3 +612,12 @@ realized diagnostics carry it.
 > control C4 is constant (1024) in every audio cell. Why a reading and not a user decision:
 > the user chose the paired drop (B21) but not these two consequences. Record: controller
 > ruling R-a, `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/docs-batch5-fix-brief.md`.
+
+> **Gloss (pre-freeze closure, 2026-11-18, correction to two glosses above):** two label fixes. Existing glosses are left as written.
+> 1. *R-a.* The gloss above headed "executor reading of the Q6 bundle (B21)" records a
+>    **controller ruling (reading of the user's Q6 bundle B21) — for user confirmation at
+>    G1**. The content is unchanged.
+> 2. *"post-G3 scored cells".* The batch-4 gloss that says the trigger is over "the post-G3
+>    scored cells" means the **post-G3 grid cells**. "Scored" is the term of the Q1 gloss
+>    (a domain that is not excluded and has ≥ 6 resolvable cells), which is a different
+>    set. `04-evaluation.md` has used "post-G3 grid cells" since review r1.

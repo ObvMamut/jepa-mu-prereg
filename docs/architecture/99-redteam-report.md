@@ -810,9 +810,9 @@ Lines 15–24 were added by the pre-G1 docs batch 2 (the Task 10 and Task 11 rul
 frozen-set ruling, C3's CSV fields and the data-helper review). Lines 25–27 were added by
 batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07). Lines
 28–31 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
-review, the user's minimum of 2 scored domains, the clean-room mask review). Lines 32–34
+review, the user's minimum of 2 scored domains, the clean-room mask review). Lines 32–35
 were added by batch 5 (the pre-freeze closure, then the user's answers to its eight
-questions and the P0 saturation decision, then the first review's fixes).
+questions and the P0 saturation decision, then the first and second reviews' fixes).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -1197,6 +1197,21 @@ questions and the P0 saturation decision, then the first review's fixes).
     - *G1 confirmations added (executor readings, not user decisions):* R-b, R-c, R-e, R-f,
       R-g, and R-a's two consequences. They are marked "for user confirmation at G1" where
       they are written.
+    - No threshold or hypothesis changes.
+35. *03 Flag 41 / 02 and 06 flags — docs batch 5 fix round 2 (2026-11-18):* **ACCEPT**
+    (controller rulings; `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/docs-batch5-fix2-brief.md`).
+    - *03 §3.4.* The pilot-budget trigger fires automatically, but the switch to the
+      fallback is the user's ruling (Q8), not "pre-registered, not a judgment call".
+    - *Labels and units.* R-a is a **controller ruling (reading of the user's Q6 bundle
+      B21) — for user confirmation at G1**, and an RQ gloss corrects the earlier label.
+      R-b's unit is "≈ 1.6 h per run (× the slot's runs)" (02 §1.2, an ED gloss). R-f counts
+      P1 spend once, inside test (i), and test (ii) adds only the sweeps and continuations
+      (05 carries it). The RQ's "post-G3 scored cells" means "post-G3 grid cells" (a gloss).
+    - *Stale wording.* The 02 old A22 bullet is marked superseded by the review r1 bullet,
+      06 Flag 3 is marked superseded by A13, and the retrieval-audit name follows A43 in 02,
+      06 and `docs/paper/outline.md` (two places). ED glosses cover "63 h reserve" and
+      "switch to the fallback".
+    - *Other owners.* The analysis_id table and the R-a label in 04 Flag 16 are 04's.
     - No threshold or hypothesis changes.
 
 ---

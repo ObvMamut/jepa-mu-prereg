@@ -111,7 +111,7 @@ be a μ-invisible confound. Exact normalization form transcribed from the EB-JEP
 | Batch | 256 (binding, experiment-design §3). *OOM fallback (A21): gradient accumulation.* The 256-sample batch and its one mask draw (§1.3) are split into micro-batches of 128 (or 64), and each micro-batch loss is weighted by its share of the batch. LR and schedule are unchanged. The micro-batch is a per-(cell, arm) value fixed at G3 from the P1 timing pass, applies to the cell's sweep and all its seeds, is logged, and never changes mid-run. It is exact for every family: B1 and B3 use LayerNorm and B2 uses GroupNorm (01-model §4.5), so no statistic depends on the micro-batch | b128 with LR × 0.5 would change the binding batch of 256 and the anchor's filed mask draw. Accumulation keeps both |
 | Gradient clipping | global-norm 1.0 over online encoder + predictor | cheap insurance against early-phase spikes; same value in Arm S so arms stay matched |
 | Epoch caps | per experiment-design §6: TS 300, AudioMNIST 100, SpeechCommands 80, tabular = the time-cap rule below (user decision, Q7, 2026-11-18), anchor 200 | binding, except tabular. *Tabular time-cap:* each tabular dataset's epoch cap = floor(1.6 GPU-h ÷ the mean, over the three backbone families, of its measured full-protocol epoch time, validation included). This is experiment-design row 10's own "~1.6 h" per run, turned into a rule. The epoch time is the **projected** one G3 uses (measured ÷ the thermal discount D), so
-row 10 projects to ≈ 1.6 h × slots at any D (executor reading — for user confirmation at
+row 10 projects to ≈ 1.6 h per run (× the slot's runs) at any D (executor reading — for user confirmation at
 G1). All families of a dataset get the same epoch count, so the backbones stay comparable. A cap below 50 epochs makes the slot infeasible, and the TAB ID rule then swaps it |
 
 ### 1.3 Epoch and dataloading definitions
@@ -511,7 +511,7 @@ definitions freeze with the prereg, 04-evaluation §0/§5]
 | Realized unstable-mode count | #{i : s_i(t) > κ·s_i(0)} on the centered spectrum, **κ = 1, t = end of epoch 5, both frozen at gate 1** (pre-listed secondaries κ = 2 and t = epoch 2, reported, never promoted) — canonical per 04-evaluation §5; an earlier draft here calibrated a threshold τ on the smoke test, which the red-team pass rejected as residual post-hoc freedom | the empirical counterpart of μ's unstable-mode count; pre-listed **secondary** trajectory summary for H4 (the primary is the early-rank slope) |
 | Early-rank slope (the L1/L2 trajectory summary) | OLS slope of **centred** RankMe over all snapshots in epochs 0–5 (21 points: step 0 + 20 quarter-epoch snapshots) — 04-evaluation §5, canonical | H4's primary trajectory summary |
 | One-epoch diagnostic | OLS slope of centred RankMe over the epoch-0→1 snapshots (5 points: 0, ¼, ½, ¾, 1) | the H5 **one-epoch diagnostic** (control C6) — read from these same logs, zero extra GPU cost; deliberately a *distinct, cheaper* quantity than the L1 slope |
-| Retrieval-bits-vs-chance | final primary checkpoint only: query = probe-set embeddings under one fresh frozen mask draw, gallery = embeddings under another; cosine retrieval; MRR against a permutation null (04 §3.4), per the 2608.20516 audit | the cheap gate that catches probe+rank both reading healthy on an empty representation; degenerate cells are flagged, never silently kept |
+| Retrieval audit (MRR vs permutation null) | final primary checkpoint only: query = probe-set embeddings under one fresh frozen mask draw, gallery = embeddings under another; cosine retrieval; MRR against a permutation null (04 §3.4), per the 2608.20516 audit | the cheap gate that catches probe+rank both reading healthy on an empty representation; degenerate cells are flagged, never silently kept |
 
 ---
 
@@ -848,8 +848,10 @@ in `99-redteam-report.md` §6.5 line 33).**
       evaluated everywhere and the EMA teacher serves targets and val loss only (§1.6).
     - *Validation (§1.6, A22).* As written: every epoch on the full val split, no subset.
       The 8 draws are now per dataset (`default_rng(2000 + d)`), not per run. This
-      replaces "drawn once per run". The register says d is "pinned in the file header";
-      I read that as the header of `val_masks/{dataset}.npz`.
+      replaces "drawn once per run". *The rest of this bullet, on what d is and the file
+      header, is superseded by the review r1 bullet below (R-d): d is the draw index
+      0 to 7.* The register said d is "pinned in the file header"; I had read that as the
+      header of `val_masks/{dataset}.npz`.
     - *The continuation (§1.6, A27).* H_fix is the epoch cap, Arm S has no continuation,
       and Δ_fix is P seed 0 at H_fix minus the mean of the 5 S primaries (a point
       estimate). Flag 2's "≈ 5–8 GPU-h charged to the reserve" is superseded: the cost is

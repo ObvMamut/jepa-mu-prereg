@@ -188,7 +188,7 @@ src/jepa_mu/
     linear_probe.py    # +BN head (arXiv:2304.03456, 2407.12210), 3 probe seeds
     knn.py             # k in {10,20,200}, cosine (arXiv:2407.12210)
     attentive.py       # once-per-domain attentive-probe delta (arXiv:2506.10178)
-    retrieval_audit.py # bits-vs-chance audit (arXiv:2608.20516)
+    retrieval_audit.py # retrieval audit: MRR vs permutation null (arXiv:2608.20516)
   analysis/
     results_io.py      # schema-validated, locked, append-only results.csv writer (05 §6)
     scorecard.py       # H1–H5 + mediator links + variance decomposition; --interim mode
@@ -674,7 +674,9 @@ executed, and flag 8 is new; both await adjudication.**
    "checkpoint/resume every 10 min" to "every ≥10 min at an epoch boundary," justified
    by all epochs being ≤ ~3 min. If any gate-3 cell ends up with epochs > ~10 min (e.g.,
    an unexpectedly slow tabular slot), that cell needs mid-epoch checkpointing after
-   all — the pilot timing data must check this explicitly at G3.
+   all — the pilot timing data must check this explicitly at G3. *Superseded 2026-11-18
+   (closure A13): G3 records the longest measured epoch, a long epoch only lengthens the
+   window a crash can lose, and epoch-boundary-only checkpointing stands.*
 4. **`warn_only=True` determinism** (§6.2) means some ops may run nondeterministically
    with only an event-log record. The alternative (hard failure) risks a 3 a.m. crash
    mid-grid on an obscure kernel. Red-team should confirm this trade is acceptable given

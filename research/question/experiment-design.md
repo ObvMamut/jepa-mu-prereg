@@ -672,3 +672,12 @@ instrumentation, probe/kNN eval) carries over at ~no loss.
 > 2. *Lines 273 and 527 (the retrieval audit).* "Final-checkpoint" and "run on every final
 >    checkpoint" are read as the **primary (plateau) checkpoint**, and "bits vs chance" as
 >    MRR against a permutation null (`04-evaluation.md` §3.4). Record: closure register A43.
+
+> **Gloss (pre-freeze closure, 2026-11-18, correction and three readings, for user confirmation at G1):**
+> 1. *The row-10 note's unit.* The note above says row 10 projects to "≈ 1.6 h × slots".
+>    The unit is "≈ 1.6 h **per run** (× the slot's runs)". Its words "controller ruling
+>    R-b" mean the **executor reading** R-b, as the header of that gloss says.
+> 2. *"63 h reserve" (lines 369, 375, 604).* Read as: the reserve is 240 h − the all-in
+>    projection (≈ 38 h at the central estimate, closure register §4; an estimate).
+> 3. *"Switch to the fallback" (line 594).* The triggers fire automatically, but the switch
+>    is the user's ruling (decision-memo §5 gloss; closure Q8).

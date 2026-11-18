@@ -263,7 +263,7 @@ Style: colorblind-safe, one visual system across all figures, readable grayscale
 | F6 | **H3:** stacked variance shares of the d grid (backbone main / dataset main / interaction / seed error) with bootstrap CIs, one bar per domain + pooled; side panel: predictor-side μ factor ordering vs fitted backbone main-effect ordering (3 ranks, match/mismatch) | Stacked bars + rank-match panel | F2 grid with seed replicates; P0 side-ablated μ | §5.5 |
 | F7 | **H5:** forest plot of paired-bootstrap Δρ (μ minus each control: dataset size, spectral-decay slope, intrinsic dimension, data-side-only μ, predictor-side-only μ, one-epoch rank slope), one-sided 90% CIs, the ≥ 0.10 pre-registered margin as a reference line | Forest plot | P0 controls (CPU) + epoch-1 slopes from mediator logs + F2 | §5.6 |
 | F8 | **Anchor + smoke test:** CIFAR-100 μ smoke test — rank trajectories for the predictor init-gain pair `-mulo`/`-muhi` that straddles the \|U\| = 0 boundary (`07-mu-estimator.md` D13), labelled as a sanity check and not a reproduction of the paper's tabular boundary (Fig. 4), with D13's limits in the caption (collapse side at g ≥ 10, re-equilibration); plus anchor-cell grid results (B1, B3) | Trajectory plot + mini-grid | P1 run #2 (2 configs), P6 (6 runs) | §4 / App. C |
-| A-figs | Robustness: plateau vs fixed-horizon sensitivity re-read; linear-probe vs kNN rank agreement; disattenuated global Spearman vs raw (the demoted gate); retrieval-bits-vs-chance audit outcomes per cell; realized vs planned wall-clock per phase | Small multiples | P2–P7 logs; `experiment-design.md` §6 plan column | App. B–D |
+| A-figs | Robustness: plateau vs fixed-horizon sensitivity re-read; linear-probe vs kNN rank agreement; disattenuated global Spearman vs raw (the demoted gate); retrieval audit (MRR vs a permutation null) outcomes per cell; realized vs planned wall-clock per phase | Small multiples | P2–P7 logs; `experiment-design.md` §6 plan column | App. B–D |
 
 **Why 8:** F2 is the artifact, F3–F7 are one-per-hypothesis (a reader can audit the
 scorecard visually), F1 carries the credibility load a small-compute paper needs most, "the
@@ -359,7 +359,7 @@ results exist is deliberate (it cannot be softened later to protect a finding). 
 10. **Monitoring metrics are themselves contested.** Effective-rank metrics can misread
     degradation (2610.09647) and probe+rank can jointly read healthy on empty
     representations (2608.20516) — so rank is used two-sided and only as a *mediator*,
-    never an endpoint, and every final checkpoint passes a retrieval-bits-vs-chance audit.
+    never an endpoint, and every primary (plateau) checkpoint passes a retrieval audit (MRR against a permutation null).
 
 ---
 
