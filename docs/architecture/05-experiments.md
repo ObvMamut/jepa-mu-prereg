@@ -59,14 +59,14 @@ flowchart TD
     accDescr: Phases P0 through P7 run in order. Week-one gates G1 to G4 sit between P0, P1 and the grid phases. Each grid phase ends in a quality-control and budget gate. Three standing triggers - scoop, pilot-budget, pipeline - can divert to the fallback question at any gate.
 
     P0["P0 μ-freeze + pre-registration<br/>(CPU only, 0 GPU-h)"] --> G1{"G1: pipeline frozen,<br/>predictions filed,<br/>μ non-degenerate?"}
-    G1 -- "degenerate" --> FB["SWITCH: fallback question<br/>(pipeline trigger)"]
+    G1 -- "degenerate: user rules" --> FB["USER-RULED SWITCH: fallback question<br/>(trigger fired)"]
     G1 -- ok --> P1["P1 pilot: 8 slot timings +<br/>2 μ-boundary smoke runs +<br/>thermal re-bench<br/>(~10.4 GPU-h + ≈ 5.2 timing pass, est.)"]
     P1 --> G2{"G2: pilot measured;<br/>smoke test reproduces<br/>home-regime boundary?"}
     G2 -- "code bug" --> FIX["debug μ/train code,<br/>re-run smoke (reserve)"] --> G2
     G2 -- ok --> G3{"G3: matrix ≤ 180 h and all-in ≤ 240 h<br/>after the degradation rule,<br/>with ≥2 datasets/domain?"}
-    G3 -- no --> FB
+    G3 -- "no: user rules" --> FB
     G3 -- ok --> G4{"G4: commit-time scoop<br/>re-sweep clean?"}
-    G4 -- scooped --> FB
+    G4 -- "scoop ruled by user" --> FB
     G4 -- ok --> P2["P2 time series: 27 P + 45 S (~14 h)"]
     P2 --> QC2{"QC/budget gate"} --> P3["P3 AudioMNIST: 9 P + 15 S (~15.5 h)"]
     P3 --> QC3{"QC/budget gate +<br/>two-domain interim (read-only)"} --> P4["P4 SpeechCommands: 9 P + 15 S (~45 h)"]
@@ -145,6 +145,13 @@ with: `cell_id, domain, dataset, backbone, in_grid (bool), n_test, epoch_cap,
 planned_gpu_h_P, planned_gpu_h_S, mu_unstable_count, mu_secondaries..., controls...`
 (μ columns are copied verbatim from the frozen P0 predictions — the join of predictions
 to outcomes happens in analysis code, never by hand).
+
+Rows are sorted by `cell_id` in byte (C-locale) order, the same order as
+`prereg/predictions-v1.csv`. A cell's integer position is its 0-based row index in that
+order, which is fixed at G3. A gate-3 drop removes rows without renumbering the
+survivors: positions are assigned over the full 26-row list before any drop
+(controller pin, 2026-11-18). *Why:* the training seed streams (06 §6) and the analysis
+seeds (04 §4) both key on this integer, so it must not shift when a slot is dropped.
 
 ---
 
@@ -348,7 +355,9 @@ partial results must say so, and the analysis treats anything it touched as expl
 
 Every amendment is drafted by the executor and takes effect only after the user approves
 it in writing. The approval is its own ledger line (date, approver, amendment number).
-This covers amendment 1 (G3) and every ladder activation.
+This covers amendment 1 (G3) and every ladder activation. If the user refuses
+amendment 1 at G3, G3 applies the next degradation level instead and nothing else
+changes (executor reading — for user confirmation at G1).
 
 A training-code bug found mid-grid is fixed on a new commit and filed as an amendment.
 The amendment lists the affected runs (those whose code path the fix touches) and what
@@ -430,7 +439,9 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
       plateau rule with the slot's planned epoch cap as the ceiling (for tabular
       slots, the time-cap above). Each records its plateau epoch and the share of that
       ceiling it used, which G3 uses to project Arm S. Budget: ≈ 2.2 GPU-h for the 8
-      runs (estimate).
+      runs (estimate). A pilot that reaches its ceiling without a plateau stop is
+      projected at **100% of cap_S** for that slot, and tabular pilots use the
+      time-cap computed first (executor reading — for user confirmation at G1).
     - *Provenance.* The register's budget scripts take the pass's total (+5.2 GPU-h
       = 1.2 validation in the timing runs + 1.8 shape pass + 2.2 plateau runs) as one
       input and state no datasets or epochs. These two rules are therefore written
@@ -448,7 +459,7 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   - **Smoke test:** the `-muhi` run shows rank growth and the `-mulo` run shows
     collapse-side behavior in the mediator logs, in the direction the theory's home
     regime mandates. Failure here means *our code is wrong, not the theory*
-    (experiment-design §1, anchor rationale) → debug and re-run from the 63 h reserve;
+    (experiment-design §1, anchor rationale) → debug and re-run from the reserve (240 h − the all-in projection, ≈ 38 h at the central estimate);
     the executor cannot waive this gate.
     - **The pass statistic** (user decision, 2026-11-18, closure Q8). G2 passes iff
       both smoke runs finish 75 epochs with finite losses, **and** `-muhi`'s
@@ -516,12 +527,13 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
        (`higgs`, then `aloi`) that is not itself infeasible.
        - An alternate has no P1 timing run. It gets one, of the same shape (b1, `jepa`,
          seed 0, ≤ 30 epochs, ≈ 0.75 GPU-h at row 1's planning rate), charged to the
-         reserve.
+         reserve. A tabular alternate swapped in also gets the 3-family timing pass
+         before its time-cap is computed, because the cap needs all three families
+         (executor reading).
        - The VRAM envelope is the **measured peak allocated memory ≤ 3.3 GiB at the
          micro-batch fixed at G3** (constraints.md; 02 §1.2's gradient-accumulation
          fallback), not a token count. An alternate whose timing run exceeds it is
-         infeasible. ALOI's 128 tokens are outside the 64-token envelope that 01 §7
-         assumes (01 Flag 14).
+         infeasible (ALOI, at 128 tokens, is the likely case; 01 Flag 14).
        - A P1 timing run that fails for a reason other than download or parse is
          handled by cause. OOM even at micro-batch 64, or a crash that recurs on one
          re-run, makes the slot infeasible, and the TAB ID rule or the alternates swap
@@ -554,7 +566,9 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
       mean, over the three backbone families, of its measured full-protocol epoch
       time, validation included). 1.6 h is experiment-design §6 row 10's own "~1.6 h"
       per run, turned into a rule. All families of a dataset get the same epoch count,
-      so the backbones stay comparable.
+      so the backbones stay comparable. The epoch time is the **same projected epoch
+      time G3 uses (measured ÷ D)**, so row 10 projects to ≈ 1.6 h × slots at any D
+      (executor reading — for user confirmation at G1).
     - A cap below 50 epochs makes the slot infeasible, and the TAB ID rule swaps it.
     - Under the cap, row 10 stays ≈ 43.0 h in every case, so the Table 11 risk
       (≈ +47 h above) no longer applies to the plan.
@@ -564,12 +578,13 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   - **The budget test (user decision, 2026-11-18; supersedes the 2026-11-09 all-in
     reading).** G3 passes iff **both** hold:
     - **(i) the training matrix** (experiment-design §6 rows 1–14) is ≤ 180 h. Rows 1–3
-      are counted at their spent values, and rows 4–14 are projected from measured
+      are counted at their spent values, so the P1 additions count toward (i) (executor
+      reading — for user confirmation at G1), and rows 4–14 are projected from measured
       pilot rates with the measured thermal discount D = (median throughput over
       minutes 40–60 of row 3's 1 h re-bench) ÷ (median over minutes 0–5), capped at 1.
       Projected time = measured per-epoch time ÷ D. A family whose full-protocol timing
-      pass runs ≥ 40 min uses its own late-window throughput instead (user decision,
-      2026-11-18, closure Q7);
+      pass runs ≥ 40 min uses its own late-window throughput instead (controller pin,
+      closure register order A14);
     - **(ii) the all-in projection** is ≤ 240 h: the matrix **plus** the two named
       reserve items projected from the same rates, the LR sweeps (02 §4.2: points ×
       seed 0 × both arms × every grid cell, each at 25% of the arm's budget) and the
@@ -704,8 +719,9 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     - Row 13 (eval): 5.0 → ≈ 3.6 h, with the linear and kNN fits on CPU.
     - The tabular time-cap fixes row 10 at ≈ 43.0 h, so cases (a), (b) and (c)
       coincide.
-    - LR sweeps: ≈ 32 h at the 2-point grid, which the 25 h rule selects because the
-      3-point estimate is ≈ 48 h (§5.3). The seed-0 continuations: 0 h.
+    - LR sweeps: ≈ 32 h at the 2-point grid for L0-A, which the 25 h rule selects
+      because L0-A's 3-point estimate is ≈ 48 h (§5.3). At the chosen L0-B the sweeps
+      are ≈ 26.7 h. The seed-0 continuations: 0 h.
 
     | Combination | matrix (i) | all-in (ii) |
     |---|---|---|
@@ -786,7 +802,7 @@ are marked `in_grid = false`.
 
 Probe/kNN fits actually execute *inside* each phase (step 2 above) so interims exist; P7
 is the terminal pass that (a) re-runs any missing/failed fits, (b) runs the
-retrieval-bits-vs-chance audit (arXiv:2608.20516) on every primary checkpoint, flagging —
+retrieval audit (MRR against a permutation null, 04 §3.4; arXiv:2608.20516) on every primary checkpoint, flagging —
 never silently dropping — degenerate cells, (c) computes attentive-probe deltas once per
 domain (arXiv:2506.10178), and (d) runs `rand` floors anywhere still missing. The 5 h
 budget line in experiment-design §6 covers the *sum* of interleaved and terminal eval
@@ -804,13 +820,19 @@ reserve:
   around a pilot-set base; superseded: the absolute grid is identical for both arms and
   owes nothing to pilot data, the cleaner parity story).
 - Sweep runs truncate at **25% of the arm's budget** — Arm P: 25% of the epoch cap;
-  Arm S: 25% of cap_S GPU-seconds (`02-training.md` §4.2) — pick by the arm's own
-  plateau metric at that horizon; suffix `-lrA/B/C`.
+  Arm S: 25% of cap_S GPU-seconds (`02-training.md` §4.2); suffix `-lrA/B/C`.
+- **Selection metric** (user decision, 2026-11-18, closure Q4). Arm P picks by
+  validation linear-probe top-1 at the truncation checkpoint: features are extracted
+  there and the endpoint probe (04 §2: BN + Linear, its own 3-LR grid) is fit with probe
+  seed 0 only, and the highest val top-1 wins, with ties going to the lower LR. Arm S
+  picks by val top-1 of its own head. *Why:* a partly collapsed encoder can reach a low
+  JEPA loss, so a loss-based pick could choose the collapsed run in exactly the cells
+  μ predicts will collapse. Both arms are tuned on the same kind of number.
 - The winner's LR is written by the runner to `configs/derived/{run_id}.json` for the
   cell's three (or five) real runs when the sweep finishes (§3, "Two layers"). The
   frozen `configs/runs/` layer does not carry it.
 - Cost estimate at planning rates: 3 short runs per cell-arm (2 under the 2-point grid),
-  24 cells × 2 arms — **from the 63 h reserve**, re-estimated at G3 with measured rates.
+  24 cells × 2 arms — **from the reserve** (240 h − the all-in projection, ≈ 38 h at the central estimate), re-estimated at G3 with measured rates.
   By 02 §4.2's own formula, points × 0.25 × Σ_cells(one Arm-P run) × (1 + f), where
   f ≤ 1 is Arm S's share of cap_S actually used, the estimate at the G3 case-(a) rates
   and f = 1 is ≈ 48 GPU-h (3-point) or ≈ 32 GPU-h (2-point), and ≈ 43 h or ≈ 29 h at
@@ -864,7 +886,7 @@ append entries in that format.
      2026-11-18, closure Q1): a cell without a complete seed set at analysis time is
      *not resolvable* and stays in the 24 (or 21) denominator. The thresholds are
      unchanged.
-2. **Audit flags:** retrieval-bits audit run on the phase's primary checkpoints; degenerate
+2. **Audit flags:** retrieval audit (MRR against the permutation null) run on the phase's primary checkpoints; degenerate
    cells flagged with `status=flagged_degenerate` in `results.csv` (kept, flagged — never
    deleted).
 3. **Variance sanity:** per-cell seed SDs within the planning envelope (~1–2 pts,
@@ -910,7 +932,9 @@ machine:
 
 **Never cuttable:** seeds (3/5/3 floors), arms, any of the 3 domains, ≥2 datasets per
 domain, mediator logging, the retrieval audit. If the ladder cannot save the plan, the
-honest move is the fallback switch, not a weakened grid (decision-memo §5 trigger 2).
+grid is never weakened. The projection decides (§5.5 item 4; user decision, 2026-11-18,
+closure Q8): at ≤ 300 h the grid finishes and the breach of the 240 h working cap is
+disclosed, and above 300 h the grid stops and the user rules the fallback switch (§8.2).
 
 *How this ladder relates to G3's degradation rule (fix rounds 1–2).* They are two
 different instruments. G3's rule (P1 → G3) acts **once**, at G3, before any grid run,
@@ -958,15 +982,15 @@ not an overwrite.
 | 8 | `backbone` | str | `b1\|b2\|b3` | |
 | 9 | `arm` | str | `jepa\|sup\|rand` | |
 | 10 | `train_seed` | int | 0–4 | |
-| 11 | `endpoint` | str | `linear\|knn10\|knn20\|knn200\|attentive\|retrieval_bits` | `linear` is the primary endpoint |
+| 11 | `endpoint` | str | `linear\|knn10\|knn20\|knn200\|attentive\|retrieval` | `linear` is the primary endpoint |
 | 12 | `probe_seed` | int | 0–2; `-1` if endpoint has none (kNN, retrieval) | |
 | 13 | `layer` | str | `enc_final_meanpool` (fixed, pre-registered) | frozen probe layer |
 | 13b | `checkpoint` | str | `primary\|hfix` | which retained checkpoint was evaluated: the plateau-stopped primary, or the seed-0 fixed-horizon sensitivity checkpoint (02-training §1.6); part of the dedupe key |
-| 14 | `metric` | str | `top1_acc\|balanced_acc\|bits_vs_chance\|mrr` | `mrr` rows come from the retrieval audit (04-evaluation §3.4) |
+| 14 | `metric` | str | `top1_acc\|balanced_acc\|mrr` | `retrieval` rows carry `mrr` and `top1_acc` from the audit (04-evaluation §3.4); no bits |
 | 15 | `value` | float | | the measurement |
 | 16 | `n_test` | int | | test-set size backing the value |
 | 17 | `epochs_trained` | int | | actual, not cap |
-| 18 | `stopped_by` | str | `plateau\|epoch_cap\|compute_cap\|manual` | the stopping rule is part of the measurement (arXiv:2609.25541) |
+| 18 | `stopped_by` | str | `plateau\|epoch_cap\|compute_cap\|diverged\|manual` | the stopping rule is part of the measurement (arXiv:2609.25541) |
 | 19 | `train_gpu_h` | float | | measured, this run |
 | 20 | `peak_vram_gib` | float | | torch allocator peak |
 | 21 | `throttle_pct` | float | 0–100 | share of monitor samples with thermal throttle active (06 §5) |
@@ -998,9 +1022,9 @@ code reads them directly for the L1/L2 link tests.
   improvement (arXiv:2109.08203), and the only robust defense is to make seed choice a
   constant of the study, decided before outcomes existed.
 - **What a seed controls:** everything stochastic in the run derives deterministically
-  from the base seed via fixed offsets (mechanics in 06 §6): model init, mask sampling,
-  data order, augmentation, probe init. **Data order and augmentation intentionally vary
-  across seeds** — per-seed variance is supposed to *include* those sources
+  from the base seed via separate `SeedSequence` streams (02 §7.3; mechanics in 06 §6):
+  model init, data order, mask sampling, probe init. Augmentation is none in both arms
+  (02 §2.1). **Data order and mask draws intentionally vary across seeds** — per-seed variance is supposed to *include* those sources
   (arXiv:2103.03098: run-to-run variance accounting requires randomizing them, or the
   reported SD understates reality).
 - **Seed-split reliability:** the disattenuation companion estimate (experiment-design §8)
@@ -1283,3 +1307,17 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
     Each of these is marked in the text as a user decision (2026-11-18) with its
     closure question. The figures from closure register §4 are estimates, not
     measurements.
+
+    Review r1 fixes (2026-11-18, docs batch 5 review):
+    - §5.3 states the sweep selection metric (Q4). §5.6 and the §1.2 diagram now follow
+      the Q8 late trigger, and every fallback switch is shown as the user's ruling.
+    - R-b (the time-cap uses G3's projected epoch time, measured ÷ D), R-c (a censored
+      Arm S pilot is projected at 100% of cap_S), R-e (a refused amendment 1 applies the
+      next level), R-f (P1 spend counts toward test (i)) and R-g (a swapped-in tabular
+      alternate gets the 3-family timing pass) are written into P1, G3 and §4.4.
+    - The ≥ 40-min late-window clause is relabelled as register order A14.
+    - Wording follows A43 (retrieval audit, `retrieval` endpoint, no bits), A32 (`diverged`
+      in `stopped_by`) and A33/A35 (seed streams, no augmentation). The sweep figure for
+      L0-B (≈ 26.7 h, estimate) is added, and the "63 h reserve" is restated as
+      240 h − the all-in projection (≈ 38 h at the central estimate).
+    - For the user to confirm at G1: A04, A06, A07, A12, R-b, R-c, R-e, R-f and R-g.
