@@ -503,9 +503,40 @@ def test_param_report_cli(tmp_path):
     # A tabular row reads its widths from the manifest: helena got 3 numeric + c (width 4).
     assert by_id["helena__b2"]["n_coords"] == "7"
     assert by_id["helena__b2"]["embed_params"] == str(7 * 128 + 4 * 128 + 4 * 128 + 128)
-    # Deterministic bytes: a second run writes the same file.
-    assert param_report.main(argv) == 0
+    # Deterministic bytes: a second run (--force, as the first left the file) writes the same file.
+    assert param_report.main([*argv, "--force"]) == 0
     assert out.read_text(encoding="utf-8") == text
+
+
+def test_param_report_refuses_an_existing_out(tmp_path, capsys):
+    """The CSV is certified: an existing --out is one error line and exit 1, its bytes untouched,
+    and nothing is built; --force replaces it (final branch review, M5)."""
+    data_root = _fake_data_root(tmp_path / "data")
+    out = tmp_path / "recipes-v1.csv"
+    out.write_bytes(b"certified\n")
+    argv = ["--out", str(out), "--data-root", str(data_root), "--recipes-root", str(ROOT)]
+    assert param_report.main(argv) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1 and str(out) in err[0] and "--force" in err[0]
+    assert out.read_bytes() == b"certified\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["data", "recipes-v1.csv"]  # no .tmp
+    assert param_report.main([*argv, "--force"]) == 0
+    assert out.read_text(encoding="utf-8").startswith(",".join(param_report.COLUMNS) + "\n")
+
+
+def test_param_report_recipes_root_ignores_the_cwd(tmp_path, monkeypatch):
+    """The --recipes-root default is <repo>/configs/backbones from any working directory, and a run
+    from elsewhere writes the bytes an explicit-root run writes (final branch review, M5)."""
+    assert param_report.RECIPES_ROOT == ROOT
+    data_root = _fake_data_root(tmp_path / "data")
+    explicit, default = tmp_path / "explicit.csv", tmp_path / "default.csv"
+    assert param_report.main(["--out", str(explicit), "--data-root", str(data_root),
+                              "--recipes-root", str(ROOT)]) == 0  # fmt: skip
+    elsewhere = tmp_path / "elsewhere"  # no configs/ here: a cwd-relative default would fail
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert param_report.main(["--out", str(default), "--data-root", str(data_root)]) == 0
+    assert default.read_bytes() == explicit.read_bytes()
 
 
 def test_param_report_needs_tab_manifests(tmp_path):
