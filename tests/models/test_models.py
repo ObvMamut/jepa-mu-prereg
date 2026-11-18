@@ -144,6 +144,12 @@ def test_recipes_module_is_torch_free():
         (lambda b: b["trunk"].update(heads=True), "positive int"),
         (lambda b: b["init"].update(modules="xavier"), "torch_default"),
         (lambda b: b["ema"].update(m0=float("nan")), "finite"),
+        (lambda b: b["ema"].update(schedule="cosine"), "'linear'"),
+        (lambda b: b["ema"].update(steps="realized"), "'epoch_cap'"),
+        (lambda b: b["ema"].update(m0=1.5), "m0 <= m_end <= 1"),
+        (lambda b: b["ema"].update(m_end=0.2), "m0 <= m_end <= 1"),
+        (lambda b: b["ema"].update(m0=0.0), "m0 <= m_end <= 1"),
+        (lambda b: b["ema"].update(m_end=1.5), "m0 <= m_end <= 1"),
     ],
 )
 def test_load_recipe_rejects(tmp_path, edit, match):
@@ -153,6 +159,26 @@ def test_load_recipe_rejects(tmp_path, edit, match):
     edit(doc["backbone"])
     (tmp_path / "b1.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     with pytest.raises(ValueError, match=match):
+        load_recipe("b1", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("line", "duplicate"),
+    [("  d_fam: 192", "  d_fam: 384"), ("    depth: 12", "    depth: 6")],  # top level, nested
+)
+def test_load_recipe_rejects_duplicate_keys(tmp_path, line, duplicate):
+    """A repeated key is an error, not "the last value wins" (plain ``yaml.safe_load``)."""
+    import yaml
+
+    lines = (ROOT / "b1.yaml").read_text(encoding="utf-8").splitlines(keepends=True)
+    hits = [i for i, text in enumerate(lines) if text.split("#")[0].rstrip() == line]
+    assert len(hits) == 1
+    lines.insert(hits[0] + 1, duplicate + "\n")  # the repeated key, right below the original
+    dup = "".join(lines)
+    assert yaml.safe_load(dup)  # valid YAML: plain safe_load would keep the last value silently
+    (tmp_path / "b1.yaml").write_text(dup, encoding="utf-8")
+    key = line.split(":")[0].strip()
+    with pytest.raises(yaml.YAMLError, match=f"duplicate key '{key}'"):
         load_recipe("b1", tmp_path)
 
 
@@ -406,8 +432,16 @@ def test_apply_pred_init_gain():
         assert torch.equal(after[k], 4.0 * value if k in scaled else value), k
     assert np.allclose(predictor_linear_path(pred), 16.0 * w_p, rtol=1e-12, atol=0)
     assert not any(p.grad is not None for p in pred.parameters())
-    with pytest.raises(ValueError):
-        apply_pred_init_gain(pred, 0.0)
+
+
+@pytest.mark.parametrize("gain", [0.0, -1.0, float("inf"), float("nan"), True, "2.0", None])
+def test_apply_pred_init_gain_rejects(gain):
+    """Only a finite real g > 0 (not a bool) is a gain; a rejected call changes nothing."""
+    pred = build_predictor(_recipe("b1"), 64)
+    before = {k: v.clone() for k, v in pred.state_dict().items()}
+    with pytest.raises(ValueError, match="pred_init_gain"):
+        apply_pred_init_gain(pred, gain)  # type: ignore[arg-type]
+    assert all(torch.equal(v, before[k]) for k, v in pred.state_dict().items())
 
 
 def test_all_params_on_cpu():

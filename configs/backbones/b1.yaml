@@ -1,37 +1,42 @@
 # B1, the Transformer family (ViT-Tiny-class). FROZEN at gate 1: this file's sha256 is pinned in
 # the pre-registration, so an edit after the freeze is a logged deviation, not a config tweak.
 #
-# Why a file and not code: two consumers read it. The frozen, numpy-only mu core reads d_fam,
-# pred_dim and init.pred_proj to draw the predictor's two linear maps (07 D5-D6); the torch models
-# read everything. One file means the filed mu prediction and the trained network cannot disagree
-# about the recipe. Why one top-level key: Phase 2 deep-merges this file with the dataset, arm and
-# base configs (05 §3), and a single namespace cannot collide with their keys.
+# Why a file and not code: two consumers read it. The frozen, numpy-only mu core draws the
+# predictor's two linear maps at d_fam and pred_dim from the init.pred_proj distribution
+# (07 D5-D6); the torch models read everything. One file means the filed mu prediction and the
+# trained network cannot disagree about the recipe. Why one top-level key: Phase 2 deep-merges this
+# file with the base, dataset and arm configs (05 §3), and one namespace key keeps it from
+# colliding with their keys.
 #
-# Sources: 01 §4.4 (dims), 07 D6 (predictor init), 02 §1.4 (EMA). Field meanings and the loader's
-# checks: src/jepa_mu/models/recipes.py.
+# Sources: 01 §4.4 (dims, GELU, the final LayerNorms), 07 D6 (init.pred_proj), 02 §1.4 (ema).
+# init.tables is an executor pin (01 specifies none). init.modules is 02 §1.8 for the predictor and
+# the controller ruling of 2026-11-18 for the rest. Field meanings and the loader's checks:
+# src/jepa_mu/models/recipes.py.
 backbone:
   name: b1
   d_fam: 192            # embedding width = trunk width = probe feature dim
-  trunk:                # pre-norm ViT at the benchmarked dims (tools/bench_gpu.py), GELU, final LN
+  trunk:                # pre-norm ViT; dims as benchmarked (tools/bench_gpu.py); GELU, final LN
     kind: vit
     depth: 12
     heads: 3
     mlp_ratio: 4
-  pred_dim: 96          # predictor: narrow pre-norm ViT, d_fam -> 96 -> d_fam, final LN before out_proj
+  pred_dim: 96          # predictor: narrow pre-norm ViT, d_fam -> 96 -> d_fam; final LN, out_proj
   pred_depth: 6
   pred_heads: 3
   mlp_ratio: 4          # the predictor's MLP ratio
   init:
-    pred_proj:          # predictor in_proj / out_proj: weight trunc_normal_(std, a, b), bias constant
+    pred_proj:          # in_proj / out_proj weights trunc_normal_(std, a, b), bias constant
       std: 0.02
-      a: -2.0           # ABSOLUTE bounds (upstream tensors.py:37): 100 SD at std 0.02, never binds
+      a: -2.0           # ABSOLUTE bounds (upstream tensors.py:37; 07 §2.4): 100 SD, never binds
       b: 2.0
       bias: 0.0
     tables:             # learned positional / channel embeddings, mask vector, mask query
       std: 0.02
       a: -2.0
       b: 2.0
-    modules: torch_default  # every other Linear / Conv / norm keeps torch's own init (02 §1.8)
+    # Every other Linear / Conv / norm keeps torch's own init: 02 §1.8 for the predictor, the
+    # controller ruling of 2026-11-18 for the rest.
+    modules: torch_default
   ema:                  # teacher momentum (02 §1.4): a frozen recipe pin, NOT a mu input (07 D12)
     m0: 0.996
     m_end: 1.0

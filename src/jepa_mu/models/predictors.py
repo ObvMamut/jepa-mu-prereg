@@ -28,6 +28,8 @@ start, after ``build_predictor`` and before the optimizer exists, and never on r
 ``predictor_linear_path`` gives a built predictor's W_p for the smoke runs' step-0 |U| (02 §1.8).
 """
 
+import math
+
 import numpy as np
 import torch
 from torch import nn
@@ -93,8 +95,9 @@ def apply_pred_init_gain(pred: nn.Module, gain: float) -> None:
     only (a resumed run restores the scaled weights from its checkpoint). mu's W_p then scales as
     gain², while the forward output scales as ≈ gain because of the final LayerNorm (07 D6 caveat).
     """
-    if not gain > 0:
-        raise ValueError(f"pred_init_gain must be > 0, got {gain!r}")
+    real = isinstance(gain, (int, float)) and not isinstance(gain, bool)
+    if not (real and math.isfinite(gain) and gain > 0):
+        raise ValueError(f"pred_init_gain must be a finite real > 0, got {gain!r}")
     with torch.no_grad():
         pred.in_proj.weight.mul_(gain)
         pred.out_proj.weight.mul_(gain)

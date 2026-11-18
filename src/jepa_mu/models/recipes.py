@@ -12,8 +12,14 @@ because two consumers read them:
 
 File layout: one top-level key, ``backbone``, holding exactly the ``Recipe`` fields below. Phase 2
 deep-merges this file with the dataset, arm and base configs (05 §3), and a single namespace key
-cannot collide with theirs. ``load_recipe`` rejects a missing or unknown key at any level, so a
-typo can never be silently ignored by a frozen recipe.
+cannot collide with theirs. ``load_recipe`` is strict, so a typo can never be silently ignored by
+a frozen recipe. It rejects:
+
+* a missing, unknown or repeated key at any level (plain YAML keeps a repeated key's last value);
+* a value the code does not implement: ``init.modules``, ``ema.schedule`` and ``ema.steps`` each
+  have exactly one (``torch_default``, ``linear``, ``epoch_cap``);
+* a non-positive or non-int dim, a non-finite number, and EMA momenta outside
+  0 < m0 <= m_end <= 1.
 
 ``trunk`` keys per ``kind``:
 
@@ -25,8 +31,9 @@ typo can never be silently ignored by a frozen recipe.
 
 ``init``: ``pred_proj`` = {std, a, b, bias} for the predictor's in_proj / out_proj (07 D6;
 ``a``, ``b`` are absolute truncation bounds); ``tables`` = {std, a, b} for the learned positional /
-channel embeddings, mask vector and mask query; ``modules`` = ``"torch_default"`` for every other
-module. ``ema`` = {m0, m_end, schedule, steps} (02 §1.4); it is a recipe pin, not a mu input
+channel embeddings, mask vector and mask query (an executor pin: 01 specifies none);
+``modules`` = ``"torch_default"``: every other module keeps torch's own init (02 §1.8 for the
+predictor, the controller ruling of 2026-11-18 for the rest). ``ema`` = {m0, m_end, schedule, steps} (02 §1.4); it is a recipe pin, not a mu input
 (07 D12), so only the Phase-2 training stack reads it.
 
 Mappings come back read-only (``MappingProxyType``) and lists as tuples, so a loaded recipe cannot
@@ -54,6 +61,12 @@ _TRUNK_LISTS = {"vit": (), "conv": ("dilation_ts", "dilation_tab"), "mixer": ()}
 _TOP_INTS = ("d_fam", "pred_dim", "pred_depth", "pred_heads", "mlp_ratio")
 _INIT_KEYS = {"pred_proj": ("std", "a", "b", "bias"), "tables": ("std", "a", "b")}
 _EMA_KEYS = ("m0", "m_end", "schedule", "steps")
+# String values with exactly one implementation: anything else would load and then be ignored.
+_PINNED = {
+    ("init", "modules"): "torch_default",  # torch's own init for every other module
+    ("ema", "schedule"): "linear",  # 02 §1.4: m0 -> m_end linearly
+    ("ema", "steps"): "epoch_cap",  # 02 §1.4: over the epoch cap's step count
+}
 
 
 @dataclass(frozen=True)
@@ -69,6 +82,24 @@ class Recipe:
     mlp_ratio: int  # the predictor's MLP ratio
     init: Mapping[str, Any]
     ema: Mapping[str, Any]
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """``SafeLoader`` that rejects a repeated mapping key; plain YAML keeps the last value."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r}",
+                    key_node.start_mark,
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
 
 
 def _keys(where: str, got: Any, want: tuple[str, ...]) -> None:
@@ -123,11 +154,16 @@ def _check(where: str, b: dict) -> None:
         g = b["init"][group]
         if not g["a"] < 0 < g["b"] or not g["std"] > 0:
             raise ValueError(f"{where}.init.{group}: want std > 0 and a < 0 < b")
-    if b["init"]["modules"] != "torch_default":  # the only init the torch modules implement
-        raise ValueError(f"{where}.init.modules: {b['init']['modules']!r}, want 'torch_default'")
-    _keys(f"{where}.ema", b["ema"], _EMA_KEYS)
-    _real(f"{where}.ema.m0", b["ema"]["m0"])
-    _real(f"{where}.ema.m_end", b["ema"]["m_end"])
+    ema = b["ema"]
+    _keys(f"{where}.ema", ema, _EMA_KEYS)
+    for (group, key), want in _PINNED.items():
+        if b[group][key] != want:
+            raise ValueError(f"{where}.{group}.{key}: {b[group][key]!r}, want {want!r}")
+    _real(f"{where}.ema.m0", ema["m0"])
+    _real(f"{where}.ema.m_end", ema["m_end"])
+    if not 0 < ema["m0"] <= ema["m_end"] <= 1:
+        raise ValueError(f"{where}.ema: m0 {ema['m0']!r}, m_end {ema['m_end']!r}; "
+                         "want 0 < m0 <= m_end <= 1")  # fmt: skip
 
 
 def load_recipe(name: RecipeName, root: Path = Path("configs/backbones")) -> Recipe:
@@ -135,7 +171,7 @@ def load_recipe(name: RecipeName, root: Path = Path("configs/backbones")) -> Rec
     if name not in RECIPE_NAMES:
         raise ValueError(f"unknown recipe {name!r}; want one of {RECIPE_NAMES}")
     path = Path(root) / f"{name}.yaml"
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # a SafeLoader
     _keys(str(path), doc, ("backbone",))
     b = doc["backbone"]
     _check(f"{path}: backbone", b)
