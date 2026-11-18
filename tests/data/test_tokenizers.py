@@ -1,5 +1,7 @@
 """Tokenizer tests: geometry per pool row (03 §1b.4), layout pins, the R6 one-hot rule, purity."""
 
+import hashlib
+
 import numpy as np
 import pytest
 
@@ -140,13 +142,28 @@ def test_adult_declared_levels_give_n_88():
     assert sum(spec.width) == 88
 
 
+MASK_KIND = {"ts": "ts_span", "spec": "spec_block", "img": "multiblock", "tab": "tab_subset"}
+
+
 def test_mask_tokenizer_n_tokens_agree():
-    """masks.py copies T from 03 §1b.4 without importing this module; both must agree."""
+    """masks.py copies T from 03 §1b.4 without importing this module; both must agree, and on
+    the token geometry too (PenDigits 8 steps × 2 channels and 16 × 1 have the same T)."""
     assert set(MASK_SPECS) == set(TOKENIZER_SPECS) | set(TAB_SLUGS)
     for slug, spec in TOKENIZER_SPECS.items():
-        assert MASK_SPECS[slug].n_tokens == spec.n_tokens, slug
+        mask, tok = MASK_SPECS[slug], dict(spec.params)
+        m = dict(mask.params)
+        assert (mask.kind, mask.n_tokens) == (MASK_KIND[spec.kind], spec.n_tokens), slug
+        if spec.kind == "ts":
+            assert (m["channels"], m["steps"]) == (tok["channels"], tok["steps"]), slug
+        else:  # the mask's token grid is the tokenizer's 32/4 × 32/4 patch grid
+            rows, cols = (tok["n_mels"], tok["n_frames"]) if spec.kind == "spec" else (
+                tok["height"], tok["width"])  # fmt: skip
+            assert (
+                (m["height"], m["width"]) == (8, 8) == (rows // tok["patch"], cols // tok["patch"])
+            )
     for slug in TAB_SLUGS:
-        assert MASK_SPECS[slug].n_tokens == spec_for(slug, TAB_MANIFESTS[slug]).n_tokens, slug
+        spec = spec_for(slug, TAB_MANIFESTS[slug])
+        assert (MASK_SPECS[slug].kind, MASK_SPECS[slug].n_tokens) == ("tab_subset", spec.n_tokens)
 
 
 # ------------------------------------------------------------------ layout pins
@@ -338,7 +355,7 @@ def test_flatten_matches_coord_index(spec, x):
     assert idx.shape == (sum(spec.width),)
     assert np.array_equal(idx, np.repeat(np.arange(spec.n_tokens), spec.width))
     assert flat.shape == (tokens.values.shape[0], sum(spec.width))
-    assert flat.dtype == tokens.values.dtype
+    assert flat.dtype == np.float64
     for t in range(spec.n_tokens):
         assert np.array_equal(flat[:, idx == t], tokens.values[:, t, : spec.width[t]])
 
@@ -354,6 +371,56 @@ def test_tokenize_pure(spec, x):
     assert [p.tobytes() for p in parts] == before
     assert not any(np.shares_memory(a.values, p) for p in parts)
     assert flatten(a).tobytes() == flatten(b).tobytes()
+
+
+@pytest.mark.parametrize(
+    ("spec", "x"),
+    [*_flatten_cases(), pytest.param(TOKENIZER_SPECS["sc35"], _input("sc35", dtype=np.float16),
+                                     id="sc35-float16")],
+)  # fmt: skip
+def test_flatten_is_c_contiguous_float64(spec, x):
+    """07 §7.1 step 1 asserts float64 and C order on x; the mu subsample is also sha256-hashed."""
+    flat = flatten(tokenize(spec, x))
+    assert flat.dtype == np.float64
+    assert flat.flags.c_contiguous
+    hashlib.sha256(flat)  # raises on a non-C-contiguous buffer
+
+
+# Literal (flat coordinate, source index) pairs, written out by hand from the layout pins, so the
+# expected values are not re-derived with the implementation's reshapes. x[0] holds its own flat
+# positions, so equality identifies the exact source sample.
+LITERAL_COORDS = {
+    # img: coordinate 48·(8i + j) + 12r + 3s + c = x[0, c, 4i + r, 4j + s]
+    "cifar100": [(0, (0, 0, 0)), (1, (1, 0, 0)), (2, (2, 0, 0)), (3, (0, 0, 1)), (12, (0, 1, 0)),
+                 (47, (2, 3, 3)), (48, (0, 0, 4)), (384, (0, 4, 0)), (1049, (2, 11, 21)),
+                 (3071, (2, 31, 31))],
+    # spec: coordinate 16·(8i + j) + 4a + b = x[0, 4i + a (mel), 4j + b (frame)]
+    "sc35": [(0, (0, 0)), (1, (0, 1)), (4, (1, 0)), (15, (3, 3)), (16, (0, 4)), (128, (4, 0)),
+             (349, (11, 21)), (1023, (31, 31))],
+    # PenDigits: coordinate 8·c + t = x[0, c, t]
+    "pendigits": [(0, (0, 0)), (7, (0, 7)), (8, (1, 0)), (15, (1, 7))],
+    # SpokenArabicDigits: coordinate 92·c + k = x[0, c, k] (92 kept samples per channel)
+    "spokenarabicdigits": [(0, (0, 0)), (91, (0, 91)), (92, (1, 0)), (1195, (12, 91))],
+    # FordA: coordinate k = x[0, 0, k] for the 496 kept samples
+    "forda": [(0, (0, 0)), (16, (0, 16)), (495, (0, 495))],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("slug", sorted(LITERAL_COORDS))
+def test_flatten_literal_coordinates(slug):
+    x = _input(slug)
+    flat = flatten(tokenize(TOKENIZER_SPECS[slug], x))
+    for coord, src in LITERAL_COORDS[slug]:
+        assert flat[0, coord] == x[(0, *src)], (coord, src)
+
+
+def test_coord_token_index_literal():
+    assert coord_token_index(TOKENIZER_SPECS["cifar100"])[[0, 47, 48, 1049, 3071]].tolist() == [
+        0, 0, 1, 21, 63]  # fmt: skip
+    assert coord_token_index(TOKENIZER_SPECS["pendigits"]).tolist() == list(range(16))
+    assert coord_token_index(TOKENIZER_SPECS["forda"])[[0, 15, 16, 495]].tolist() == [0, 0, 1, 30]
+    tab = spec_for("adult", _tab_manifest(2, {"a": [3, 1], "b": [1, 1, 1]}))  # widths 1, 1, 3, 4
+    assert coord_token_index(tab).tolist() == [0, 1, 2, 2, 2, 3, 3, 3, 3]
 
 
 @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])

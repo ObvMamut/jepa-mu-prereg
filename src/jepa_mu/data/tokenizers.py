@@ -28,9 +28,11 @@ The processed inputs (the registry's ``x`` arrays, plus tabular ``cat``):
                                                   tokens, each block in manifest column order
 
 ``Tokens.values`` is ``(n, T, D_max)`` in the input's dtype (the numeric block's for tab) and is
-zero beyond each token's width; only tab has unequal widths. ``flatten`` drops that padding and
-concatenates the tokens in token order: x ∈ ℝᴺ with N = Σ width (07 D2), the ``x`` of
-``data_side_from_x`` (07 §7.1) once cast to float64, which is exact from float16/32.
+zero beyond each token's width; only tab has unequal widths. Training embeds ``Tokens.values``.
+``flatten`` drops that padding and concatenates the tokens in token order: x ∈ ℝᴺ with
+N = Σ width (07 D2), returned as a C-contiguous float64 (n, N) array, which is exactly the ``x``
+that ``data_side_from_x`` asserts (07 §7.1 step 1) and that the subsample hash reads. The cast is
+exact from float16/32, so it changes no value.
 ``coord_token_index`` names the token of each flat coordinate, which is how ``expand_moments``
 repeats each token's mask bit over its coordinates (07 D3).
 
@@ -315,12 +317,15 @@ def detokenize(spec: TokenizerSpec, tokens: Tokens) -> np.ndarray:
 
 
 def flatten(tokens: Tokens) -> np.ndarray:
-    """(n, T, D_max) -> (n, N): each token's ``width`` valid coordinates, token-major (07 D2)."""
+    """(n, T, D_max) -> (n, N) C-contiguous float64: each token's ``width`` valid coordinates,
+    token-major (07 D2). The cast is exact from float16/32."""
     v, width = tokens.values, tokens.width
     if v.ndim != 3 or width.shape != (v.shape[1],) or width.max(initial=0) > v.shape[2]:
         raise ValueError(f"tokens of shape {v.shape} do not fit widths of shape {width.shape}")
     valid = np.arange(v.shape[2])[None, :] < width[:, None]  # (T, D_max), row-major = token-major
-    return v[:, valid]
+    # Boolean indexing over the trailing axes returns an F-ordered array (and astype keeps that
+    # order), while data_side_from_x asserts C order and the subsample is sha256-hashed.
+    return np.ascontiguousarray(v[:, valid], dtype=np.float64)
 
 
 def coord_token_index(spec: TokenizerSpec) -> np.ndarray:
