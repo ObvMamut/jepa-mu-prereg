@@ -68,7 +68,9 @@ that file's sha256.
 Manifest (plan Task 15 Step 3). `prereg/MANIFEST-v1.sha256` is compared byte for byte too: §19
 must hold exactly one fenced `text` block equal to the file, and the next non-blank line after
 that block must be `sha256sum`'s output line for the file (`<hash>  prereg/MANIFEST-v1.sha256`),
-optionally inside its own fence or backticks. The tag message carries the same hash, so a
+optionally inside its own fence or backticks. Any other fenced `text` block in §19 must be that
+hash line, the prereg must have no CRLF line endings, and no `[TBD-FREEZE` placeholder may remain
+anywhere in it (prereg §0). The tag message carries the same hash, so a
 reader can tie the tag, the inlined text and the file together (prereg §2, §19). The test fails
 while the prereg's §19 still holds its placeholder, which is intended: it is never skipped, so a
 missing manifest cannot hide behind a skip marker.
@@ -250,6 +252,13 @@ def test_manifest_inlined() -> None:
         after = after[1:]  # the hash line may sit in a fence of its own
     digest = hashlib.sha256(manifest).hexdigest()
     expected = f"{digest}  prereg/MANIFEST-v1.sha256"
+    others = [m.group(1) for m in TEXT_FENCE.finditer(section) if m.start() != blocks[0].start()]
+    stray = [b[:80] for b in others if b.strip() != expected]
+    assert not stray, f"prereg §19: ```text blocks other than the manifest and its hash: {stray}"
+    assert b"\r" not in PREREG.read_bytes(), "prereg: CRLF line endings; the copy is not exact"
+    assert "TBD-FREEZE" not in PREREG.read_text(encoding="utf-8"), (
+        "prereg: a [TBD-FREEZE] placeholder remains (§0: none may remain after the freeze)"
+    )
     assert after and after[0].strip().strip("`") == expected, (
         f"prereg §19: the line after the manifest block is not `sha256sum`'s {expected!r}"
     )

@@ -1,16 +1,9 @@
 # Pre-registration `prereg-v1`: the μ pre-flight gauge for JEPA pretraining benefit
 
-**Status: DRAFT, not frozen.** Fix round 3 (2026-11-18), the last before the freeze. It is
-written after the P0 μ run whose outputs it files, and before the freeze (plan
-`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`, Task 15 Steps 1–2). Three values
-can be written only by the freeze step itself, and each is an explicit bracketed placeholder
-that names what goes there (§0, "Placeholders"). No version of this file has been tagged `prereg-v1` yet.
-
-[TBD-FREEZE: replace the status paragraph above with "Frozen at gate 1 on <YYYY-MM-DD> UTC. The
-freeze commit, which contains this file's final version, is tagged prereg-v1; the tag message
-carries that commit's hash and sha256(prereg/MANIFEST-v1.sha256) (05 §4.3 step 4). Earlier
-drafts of this file exist in the history and are not the pre-registration." The date is
-`date -u +%F` at the freeze commit (plan Task 15 Step 5). Then delete this placeholder.]
+**Status: FROZEN.** Frozen at gate 1 on 2026-11-18 UTC. The freeze commit, which contains this
+file's final version, is tagged prereg-v1; the tag message carries that commit's hash and
+sha256(prereg/MANIFEST-v1.sha256) (05 §4.3 step 4). Earlier drafts of this file exist in the
+history and are not the pre-registration.
 
 **Decisions made before the freeze**, all on 2026-11-18:
 
@@ -47,8 +40,8 @@ Anyone can then check, mechanically, that nothing moved after the outcomes becam
 (§2).
 
 **What binds.** Where this document quotes a binding file, the binding file is the
-authority, and the quote must match it. Three tests in `tests/test_prereg.py` check the quotes
-that matter most. Each parses the files at run time, with HTML comments removed, and compares
+authority, and the quote must match it. Four tests in `tests/test_prereg.py` check the quotes
+and copies that matter most. Each parses the files at run time, with HTML comments removed, and compares
 after whitespace is normalized:
 
 - `test_thresholds_verbatim`: the ten threshold paragraphs of RQ §4 (one **Quantitative
@@ -59,6 +52,10 @@ after whitespace is normalized:
   binding text are recorded, so a reading cannot drift between the binding file and this copy.
 - `test_predictions_inlined`: the CSV inlined in §7 must equal `prereg/predictions-v1.csv`
   byte for byte.
+- `test_manifest_inlined`: §19 must hold exactly one ```` ```text ```` block equal to
+  `prereg/MANIFEST-v1.sha256`, followed by `sha256sum`'s line for it; every other
+  ```` ```text ```` block in §19 is that hash line; and no bracketed freeze placeholder may
+  remain anywhere in this file (§2 step 2 relies on it).
 
 Other quotes in this document are not machine-checked. Where this document summarizes a spec
 (`docs/architecture/0*.md`), the spec *at the freeze commit* is the full statement, and the
@@ -88,11 +85,16 @@ decision n of 07 §4.
 
 **Placeholders, and where freeze-time values live.** Values fall into three groups:
 
-- **Measured now, on the freeze candidate.** The *freeze candidate* is the final pre-freeze
-  tree: the tree that becomes the freeze commit, which adds to it only this file's three
-  filled placeholders and `prereg/MANIFEST-v1.sha256`. No certified byte (the frozen code, the
-  outputs, the dataset manifests, `uv.lock`) differs between the candidate and the freeze
-  commit, so a check run on the candidate holds for the commit. These checks are written in
+- **Measured now, on the freeze candidate** (controller ruling, 2026-11-18, progress record
+  "Ruling (placeholders)"). The *freeze candidate* is HEAD `f21e44b` with this document's
+  round-3 edits in the working tree, measured at about 18:33Z (laptop clock). Later commits up
+  to the freeze (`0713a78`, `ea1c74f`, `4ea7d58` and the freeze commit itself) change only
+  this file, `tests/test_prereg.py`, `docs/`, `research/` and (in the freeze commit) the
+  uncertified `prereg/MANIFEST-v1.sha256`, never a certified byte (the
+  frozen code, the outputs, the dataset manifests, `uv.lock`), so a check run on the
+  candidate holds for the freeze commit. The freeze script checks that mechanically with
+  `git diff --quiet f21e44b <freeze commit> -- $(cut -c67- prereg/MANIFEST-v1.sha256)`, which
+  must exit 0, and ledger Entry 6 records the result. These checks are written in
   full here: the `frozen_paths()` re-run and the empty-diff check (§3), the `uv.lock` hash and
   the versions (§14), the frozen-set log since P0 (§15 part C), the dataset manifests' last
   change and the determinism test (§18), and the re-check of the specs' stale wording (§17).
@@ -242,8 +244,8 @@ flowchart LR
 5. Push the branch `phase1-p0` and the tag to the private remote **`ObvMamut/jepa-mu-prereg`**
    (github.com/ObvMamut/jepa-mu-prereg), which records when it received the tag. The push is a
    freeze step, not an option (05 §4.3 honesty note; plan Task 15 Step 6). The user chose the
-   name and that the repository is private (user decision, 2026-11-18, recorded in the
-   controller's progress record at 17:59:46Z; §16.3). Pushing the branch puts this file's
+   name and that the repository is private (user decision, answered 2026-11-18T17:59:24Z by
+   the session transcript, `docs/audits/g1/timeline.md`; §16.3). Pushing the branch puts this file's
    earlier drafts on the remote as well, as the status line says: they are history, not the
    pre-registration.
 6. Append Entry 6 (the G1 freeze) to the ledger (plan Task 15 Step 7). It records:
@@ -292,8 +294,9 @@ flowchart LR
    every output byte (§3). Use `uv run --frozen` for every call, never a bare `python`: the
    manifest certifies `uv.lock`'s bytes, not what is installed, and `uv run --frozen` is what
    makes the interpreter and libraries the locked ones, as they were at P0 (§14; 06 §7.3).
-   `env -i` keeps the BLAS and CPU-dispatch variables unset, as they were at P0
-   (`OPENBLAS_CORETYPE`, `NPY_DISABLE_CPU_FEATURES`, `OMP_*`, `MKL_*`), because the frozen
+   `env -i` keeps the BLAS and CPU-dispatch variables unset (`OPENBLAS_CORETYPE`,
+   `NPY_DISABLE_CPU_FEATURES`, `OMP_*`, `MKL_*`), as they were in the harness shell that ran
+   P0 when checked afterwards (P0's log does not record environment variables; §14), because the frozen
    code pins only the thread counts (§14; 06 §2.1).
 5. *Optionally, the recipes table.* `uv run --frozen python -m jepa_mu.models.param_report
    --out <scratch>/recipes-v1.csv`, then `cmp` it with `prereg/recipes-v1.csv`. Write to a
@@ -447,8 +450,8 @@ src/jepa_mu/models/recipes.py      src/jepa_mu/utils/hashing.py
 ```
 
 **Unchanged since P0, checked on the freeze candidate** (§0, "Placeholders"). On 2026-11-18
-(18:33Z, laptop clock) at HEAD `f21e44b` with this round's edits in the working tree, the
-tree that becomes the freeze commit:
+(18:33Z, laptop clock) at HEAD `f21e44b` with round 3's edits in the working tree; no later
+commit changes a certified byte (§0):
 
 - `frozen_paths()` (the command below) prints the same **21 files** as above, and the same
   list as P0's run script at `81a9bec`;
@@ -2491,7 +2494,8 @@ close to a dimension count.
   in the last bits.
 
 **The lock file and the BLAS, measured on the freeze candidate** (§0, "Placeholders";
-2026-11-18, 18:33Z laptop clock, HEAD `f21e44b` with this round's edits in the working tree).
+2026-11-18, 18:33Z laptop clock, HEAD `f21e44b` with round 3's edits in the working tree; no
+later commit changes a certified byte, §0).
 The same values appear at P0, whose log `docs/audits/p0/p0-run-2026-11-18.log` prints the
 interpreter and library versions, the `uv.lock` hash and the BLAS line:
 
@@ -2517,9 +2521,10 @@ line 36, which found no Critical issue and nothing that changes a filed number):
   (`predict.py:110–112`): the thread counts only. It does not pin the BLAS kernel choice or
   numpy's CPU dispatch. OpenBLAS picks its kernels for the detected core (Haswell here) unless
   `OPENBLAS_CORETYPE` overrides it, and numpy's SIMD dispatch can be narrowed by
-  `NPY_DISABLE_CPU_FEATURES`; either could change the last bits of a float. In the shell that
+  `NPY_DISABLE_CPU_FEATURES`; either could change the last bits of a float. In the harness shell that
   ran P0, `OPENBLAS_CORETYPE`, `NPY_DISABLE_CPU_FEATURES`, `OMP_*` and `MKL_*` were all unset
-  (the review's check). The freeze-candidate shell above had none of them set either. So
+  when the controller checked it afterwards (2026-11-18, after the final review); P0's log
+  records versions, the BLAS line and the `uv.lock` hash, but no environment variables. The freeze-candidate shell above had none of them set either. So
   every future `verify` runs under `env -i` with only the pinned variables (06 §2.1; §2 step 4
   here).
 - *The lock file certifies bytes, not the installed environment.* The manifest hashes
@@ -2627,7 +2632,7 @@ glosses.
 | B11 | The G1-checklist decisions: the TAB ID rule confirmed; H2's absolute 12 after a drop confirmed; a domain made one-sided by gate 3 **excluded** and reported untestable after G3 (replacing the pin "score as filed"); the TS span reading confirmed; the AudioMNIST MIT licence confirmed | the user, 2026-11-18 | §16.1; gate-ledger Entry 5; 04 §7.3; 99 §6.5 line 25 |
 | B12 | The one-sided exclusion's trigger is outcome-blind: the filed predictions over the post-G3 grid cells, not the resolvable cells | **the controller**, 2026-11-18, interpreting B11's exclusion | 04 §7.3; RQ H2 glosses; 99 §6.5 line 28; §5 H2 rule 4 |
 | B13 | H2 needs at least 2 scored domains; fewer is *underpowered* | the user, 2026-11-18 | RQ H2 gloss "three records"; 04 §7.3; 99 §6.5 line 30 |
-| B14 | The closure answers Q1–Q8, each option 1 (§16.2). Given after P0's outputs had been written but before any had been shown to the user or read by the controller (part C, C1) | the user, 2026-11-18T14:57:22Z (Q1–Q4) and 14:58:45Z (Q5–Q8) | closure register §1; RQ, ED, DM and constraints glosses; 02, 04, 05, 06 |
+| B14 | The closure answers Q1–Q8, each option 1 (§16.2). Given after P0's outputs had been written but before any had been shown to the user or read by the controller (part C, C1) | the user, 2026-11-18T14:57:05Z (Q1–Q4) and 14:58:35Z (Q5–Q8) | closure register §1; RQ, ED, DM and constraints glosses; 02, 04, 05, 06 |
 | B15 | A57 and A58: the RQ:96 and RQ:101 background sentences are glossed as executor readings, for user confirmation at G1 | **executor readings** accepted by the controller | RQ glosses; 07 §8 item 19; §16.4 items 1–2 |
 
 ### C. Changes after P0's first contact with real data (plan Task 14 Step 4)
@@ -2645,15 +2650,16 @@ before `predict` started (`/usr/bin/time` is absent on this system, exit 127; no
 written, `prereg/` unchanged; progress record), and no other μ run on real data preceded it.
 
 **Rule changes made after P0's outputs were written**, outside the frozen set. None reads
-benefit, because no benefit data existed at any point. But from 16:05:28Z on, each was made by
-people who had read the μ values, so each is disclosed here with its timing. The timing facts
-below are the controller's, verified against its progress record (2026-11-18); all times are
-laptop clock (§2).
+benefit, because no benefit data existed at any point. But from 14:58:54Z on (the controller's
+first read of the outputs; the user first saw μ values at 15:01:23Z), each was made by people
+who had read the μ values, so each is disclosed here with its timing. Answer and reading times
+are from the controlling session's transcript, checked by the controller and tabulated in
+`docs/audits/g1/timeline.md`; commit times are git's; all times are laptop clock (§2).
 
 | # | What | Who, when | What had been observed | Effect |
 |---|---|---|---|---|
-| C1 | The user's answers to Q1–Q8 (§16.2) | the user, 14:57:22Z and 14:58:45Z | `predict` had written P0's outputs at 14:42:01Z, and the full `verify` ran 14:42:04Z–14:57:56Z, so the answers fall during and just after `verify`. **No P0 output had been shown to the user or read by the controller before either answer**: the controller first read the outputs after the P0 completion notice, which followed the second answer. The closure register that drafted the questions was committed at 14:34:18Z, during `predict` and before any output existed. The user chose the recommended option every time | Scoring rules for H1–H5 and budget/gate rules (§5, §10, §12.2); no μ value |
-| C2 | Freeze as filed and disclose; `frac_unstable_eq` an exploratory secondary (§16.3) | the user, 16:05:28Z, after reading the outputs | The near-saturation finding (§7, §13) | Adds one exploratory, threshold-free readout; nothing confirmatory changes |
+| C1 | The user's answers to Q1–Q8 (§16.2) | the user, 14:57:05Z and 14:58:35Z | `predict` had written P0's outputs at 14:42:01Z, and the full `verify` ran 14:42:04Z–14:57:56Z, so the answers fall during and just after `verify`. **No P0 output had been shown to the user or read by the controller before either answer**: Round 1 was put at 14:34:35Z, before any output existed, and Round 2 at 14:57:52Z; the P0 completion notice reached the controller at 14:58:45Z, and its first read of an output was at 14:58:54Z (`docs/audits/g1/timeline.md`). The closure register that drafted the questions was committed at 14:34:18Z, during `predict` and before any output existed. The user chose the recommended option every time | Scoring rules for H1–H5 and budget/gate rules (§5, §10, §12.2); no μ value |
+| C2 | Freeze as filed and disclose; `frac_unstable_eq` an exploratory secondary (§16.3) | the user, 16:05:06Z, after reading the outputs | The near-saturation finding (§7, §13) | Adds one exploratory, threshold-free readout; nothing confirmatory changes |
 | C3 | A full-data undefined Spearman in H1 or H4 is "undefined" and meets neither clause (`3a33508`, 16:09:31Z) | the controller, after reading P0's outputs | All 24 primary counts are distinct (§7), so for H1 the rule can bite only through a constant d | Moot for μ's side of H1 |
 | C4 | R-a: the full-data undefined Spearman of a control drops the domain from that comparison for both μ and the control; a replicate with no defined domain is discarded and counted | the controller, after reading P0's outputs, reading the user's Q6 bundle (B21); for user confirmation at G1 | C4 is constant (1,024) in every audio primary cell, so the rule will fire for (audio, C4) | Decides how H5 compares μ with C4: on time series and tabular only (§8) |
 | C5 | R-b…R-g, the `analysis_id` table, the `results/cells.csv` row order and the other batch-5 review r1 fixes (§16.4; `21e9460`–`664a3cf`, 16:31:00–16:32:10Z) | the controller and the executors, after reading P0's outputs | P0's μ values; no timing and no benefit | Budget projection, seeding and bookkeeping rules; no threshold, hypothesis or μ value |
@@ -2661,13 +2667,16 @@ laptop clock (§2).
 | C7 | Docs batch 5 fix round 2 (`1cca497`, `90fa751`, `b2bffda`, 18:00:41–18:01:17Z; 99 §6.5 line 35): 03's fallback sentence now says the switch is the user's ruling (Q8; §11); R-a relabelled a controller ruling, R-b's unit "per run", R-f's P1 spend counted once, inside test (i); the `analysis_id` table's id 9 and replicate-outermost order (§10.6); stale wording marked superseded; the RQ gloss "correction to two glosses above" and the ED gloss "correction and three readings" (§5, §16.4) | the controller and the executors, after reading P0's outputs | P0's μ values; no benefit | Wording brought into line with the user's Q7 and Q8 decisions, labels corrected, and the bootstrap draw order fixed before any data exists to draw from; no threshold, hypothesis or μ value |
 | C8 | The final whole-branch review (`0fba623`, 18:19:46Z; 99 §6.5 line 36): 06 gains the Phase-2 preflight version check, `uv run --frozen` for every μ or `verify` call, no import of `predict` by Phase-2 code, and `env -i` plus the pinned variables (§14) | the controller, after reading P0's outputs | P0's μ values; the review found no Critical issue and nothing that changes a filed number | Phase-2 requirements only; P0 unaffected (it ran under `uv run --frozen`) |
 | C9 | `param_report` refuses to overwrite an existing `--out` unless given `--force`, and resolves its default path from the repository root (`f21e44b`, 18:25:45Z) | the controller, after the final review | — | Not in the frozen set; its output bytes are unchanged (§9, §2 step 5) |
+| C10 | 06 §7.3's preflight check 2, which compares the manifest's hash with the tag message (§19), and the ED gloss correcting A62a's sweep range (§16.4, §17) (`4ea7d58`; 99 §6.5 line 37) | the controller, after prereg review r2 and this document's round 3 | P0's μ values; no benefit | Closes the delete-and-delist blind spot for automated launches; corrects an estimate's wording; no threshold, hypothesis or μ value |
 
 **Every other commit after P0 was filed** (`19459bd`, 15:00:53Z) also postdates the reading of
 μ values, and belongs to one of the rows above or changes no rule: `c800882` (16:06:52Z, the
 clean-room scripts archived verbatim as evidence), `99035d3` (16:07:33Z, 07 D9's record of the
 P0 observation, C2), `a762002`, `a4faa7c` and `2d565ab` (16:07:52–16:09:06Z, the user's Q1–Q8
 answers and the exploratory readout written into the specs, C1 and C2), `2e7a8c7` (17:59:46Z,
-this document's fix round 2) and this round's edits of this document.
+this document's fix round 2), `0713a78` (the G1 audit records: timeline, arXiv feed, full
+`verify` log), `ea1c74f` (this document's fix round 3) and the freeze commit's own edits of
+this document.
 
 *Why this is not a forking path.* A forking path needs an outcome to fork on. Every change
 above was made with μ visible and benefit nonexistent, and none moves a threshold, a filed
@@ -2747,7 +2756,7 @@ the ledger.
 
 The closure register (`docs/superpowers/phase2-prep/closure-register.md` §1) put eight
 questions to the user in two rounds; the user chose the recommended option 1 every time (Q1–Q4
-at 2026-11-18T14:57:22Z, Q5–Q8 at 14:58:45Z; §15 part C says where these fall relative to P0).
+at 2026-11-18T14:57:05Z, Q5–Q8 at 14:58:35Z, by the session transcript; §15 part C says where these fall relative to P0).
 Each answer is a marked "user decision" gloss in a binding file, copied in this document, and
 each spec carries it.
 
@@ -2764,7 +2773,7 @@ each spec carries it.
 
 ### 16.3 The user's decision on the P0 finding
 
-At 2026-11-18T16:05:28Z, after P0's outputs had been read and the near-saturation finding (§7,
+At 2026-11-18T16:05:06Z, after P0's outputs had been read and the near-saturation finding (§7,
 §13) put to the user, the user chose **"Freeze as filed + disclose"**: every hypothesis and
 statistic stays exactly as pre-registered, the observation is recorded in this document (§7,
 §13, §18), and `frac_unstable_eq` is an **exploratory secondary** with no confirmatory status
@@ -2773,18 +2782,21 @@ chosen, were to change the primary statistic before the freeze, as a logged devi
 without any outcome, or to take the fallback question (the progress record's "substantive
 finding" entry).
 
-**The private remote.** At 2026-11-18T17:59:46Z (the progress record's time) the user chose
+**The private remote.** At 2026-11-18T17:59:24Z (the session transcript's time of the answer;
+the question was put at 16:32:42Z) the user chose
 the repository name **`jepa-mu-prereg`**, as **private**: `github.com/ObvMamut/jepa-mu-prereg`,
 to which the branch `phase1-p0` and the tag `prereg-v1` are pushed at the freeze (§2 step 5).
 The controller ruled that the push goes ahead, since the user chose the name and the approved
-plan authorized the single private push (plan Task 15 Step 6). The recorded time equals the
-commit time of `2e7a8c7` to the second, so Entry 6 should state where that time came from.
+plan authorized the single private push (plan Task 15 Step 6). The progress record's
+17:59:46Z, equal to `2e7a8c7`'s commit time to the second, is when the controller wrote the
+record, in the same shell command as that commit (`git log`; the answer time is from
+`docs/audits/g1/timeline.md`).
 
 ### 16.4 G1 confirmations pending
 
 **How these items are frozen** (controller rulings, 2026-11-18, progress record; they replace
-the earlier ruling that a rejection would be "one-line edit before the tag"). At 18:00:13Z the
-user stepped away and asked the project to continue fully autonomously, with no further
+the earlier ruling that a rejection would be "one-line edit before the tag"). At 17:59:38Z (session
+transcript; the progress record wrote it at 18:00:13Z) the user stepped away and asked the project to continue fully autonomously, with no further
 questions. The controller then ruled to freeze **without** waiting for the user's confirmation
 of the items below. So:
 
@@ -2925,6 +2937,16 @@ under H5 in §5):
 >    (≈ 29–32 h). Item (b)'s continuation cost waits for the user's budget answer (Q7).
 > Record: closure register A60, A61 and A62(a).
 
+> **Gloss (pre-freeze closure, 2026-11-18, correction to the A62a gloss above):** the A62a gloss above
+> says the LR sweeps cost "≈ 29–48 GPU-h at planning rates". Its lower end is the 2-point
+> figure and its upper end is the 3-point one, so the range mixes two grids. The figures are:
+> the 3-point sweep is ≈ 43–48 GPU-h at planning rates (Arm S using 80% to 100% of cap_S) by
+> `02-training.md` §4.2's own formula, which is above `05-experiments.md` §5.3's 25 h rule,
+> so that rule selects the **2-point** grid, at ≈ 29–32 GPU-h at L0-A (≈ 26.7 h at the L0-B
+> choice). The sweep enters test (ii) only. All of these are estimates, from the closure
+> register §4 and 05's current sweep text, and gate 3 replaces them with measured values.
+> The gloss above is left as written.
+
 > **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on
 > "Fallback at any OOM: b128" (line 214). Read as a *micro*-batch of 128 inside the binding
 > effective batch of 256 (gradient accumulation; `docs/architecture/02-training.md` §1.2),
@@ -2969,7 +2991,8 @@ None of these changes a filed value.
   own formula the 3-point sweep is ≈ 43–48 GPU-h at planning rates (Arm S using 80% to 100% of
   cap_S), so the 25 h rule selects the 2-point grid, at ≈ 29–32 GPU-h (≈ 26.7 h at L0-B)
   (closure register A03; 02 §4.2; 05 §5.3). The ED gloss copied in §16.4 says "≈ 29–48 GPU-h"
-  for the sweeps; its lower end is the 2-point figure, and the gloss is left as written. These
+  for the sweeps; its lower end is the 2-point figure, and the gloss is left as written. A
+  correcting ED gloss (`4ea7d58`), copied directly after it in §16.4, gives these figures. These
   are estimates; gate 3 replaces them with measured values. The sweep enters test (ii) only.
 - **P0's CPU time, measured.** 07 Flag 21 estimated about 2.5 h single-threaded,
   pessimistically. The real run took **16 min 3.51 s** for `predict` and **15 min 51.58 s**
@@ -2978,7 +3001,7 @@ None of these changes a filed value.
   here and by the review fixes where they were found. Listed so that a reader who meets them
   knows which wins. Re-checked against `docs/` on the freeze candidate (§0, "Placeholders";
   `docs/` is not certified, and the freeze commit does not change it), after the docs batch 5
-  fix round 2 and the final review (`1cca497`–`f21e44b`):
+  fix round 2, the final review and the pre-freeze follow-ups (`1cca497`–`4ea7d58`):
   - 02 §6.3's mediator table now heads its retrieval row "Retrieval audit (MRR vs permutation
     null)", as A43 reads it, and still says "final primary checkpoint only": that is the
     primary (plateau) checkpoint of each run (§10.3).
@@ -2995,8 +3018,7 @@ None of these changes a filed value.
 - **The arXiv version of 2610.02344** (plan Task 15 Step 4), from the arXiv Atom API
   (`http://export.arxiv.org/api/query?id_list=2610.02344`); gate-ledger Entry 6 records it too:
 
-  [TBD-FREEZE: one line: the latest version, its published and updated times, and the query
-  time.]
+  v1 is the latest version: published 2026-10-01T18:16:38Z and updated 2026-10-01T18:16:38Z (arXiv's clock; no revision); queried 2026-11-18T18:30:38Z (laptop clock); the feed is archived as `docs/audits/g1/arxiv-2610.02344-atom.xml` (`0713a78`).
 
 ---
 
@@ -3070,10 +3092,15 @@ predictions.
 | `verify` (full: hash check of the outputs, then a bitwise re-run) | 14:42:04Z | 14:57:56Z | 15 min 51.58 s | 2,496,868 KB | 0 |
 
 `verify` printed one note, as expected before the freeze: "MANIFEST-v1.sha256 does not exist
-(pre-freeze); code hashes not checked". The code hashes are checked at the freeze (§19).
+(pre-freeze); code hashes not checked". With the manifest present, the full `verify`
+(checks 1–3, including the code hashes) was run again on the freeze candidate,
+2026-11-18T18:30:35Z–18:48:21Z (laptop clock): exit 0, 17 min 46 s wall (slower because the
+test suite ran on the same CPU), maximum RSS 2,489,276 KB, nothing printed
+(`docs/audits/g1/verify-full.log`, `0713a78`; §19).
 
-All three steps ran under `uv run --frozen` from `docs/audits/p0/p0_run.sh`, in a shell where
-`OPENBLAS_CORETYPE`, `NPY_DISABLE_CPU_FEATURES`, `OMP_*` and `MKL_*` were unset (§14). The
+All three steps ran under `uv run --frozen` from `docs/audits/p0/p0_run.sh`, in a harness shell where
+`OPENBLAS_CORETYPE`, `NPY_DISABLE_CPU_FEATURES`, `OMP_*` and `MKL_*` were unset when checked
+afterwards (§14; P0's log does not record environment variables). The
 `param_report` step would now refuse to run as written, because `prereg/recipes-v1.csv` exists
 and `f21e44b` made the script refuse an existing `--out` without `--force`; its output bytes are
 unchanged, and a re-run writes to a scratch `--out` and is compared with `cmp` (§9).
@@ -3113,7 +3140,7 @@ row is a primary, and neither enters a confirmatory test unless a swap brings it
 `starlightcurves`' kept mode, which this recomputation found.)
 
 **Checks run on the freeze candidate** (§0, "Placeholders"; 2026-11-18, HEAD `f21e44b` with
-this round's edits in the working tree): `uv run --frozen pytest -q tests/mu/test_predict.py
+round 3's edits in the working tree): `uv run --frozen pytest -q tests/mu/test_predict.py
 -k "manifest_must_list or full_mode_requires or determinism_two_subprocesses or hash_only"` →
 `12 passed, 97 deselected in 65.06s (0:01:05)`, which includes
 `test_determinism_two_subprocesses`. `git log -1 --format='%h %cI %s' -- data/manifests` →
@@ -3186,13 +3213,12 @@ to drop a line no longer has that hash. *Why not make the check itself stricter:
 outputs is what P0 produced, so `verify` could only learn it from a list, and the manifest is
 that list; certifying the list is the honest fix.
 
-*Closed for whom.* This closes the gap **for an auditor**, who compares the manifest's hash with
-the tag message and with the value printed below (§2, skeptic step 2). It does **not** close it
-for an automated Phase-2 launch: 06 §7.3's preflight runs `verify` and checks that the tag
-`prereg-v1` is reachable, but it does not compare the manifest's hash with the tag message. A
-manifest and an output both deleted after the freeze would therefore pass that preflight, and
-be caught only by an audit. Adding the comparison to 06 §7.3 would be a spec change outside
-this document; it is listed as an open item for the controller.
+*Closed for whom.* An auditor closes it by comparing the manifest's hash with the tag message
+and with the value printed below (§2, skeptic step 2). An automated Phase-2 launch closes it
+too: 06 §7.3's preflight check 2 (`4ea7d58`, controller ruling, 2026-11-18) compares
+sha256(`prereg/MANIFEST-v1.sha256`) with the value recorded in the `prereg-v1` tag message (the
+newest amendment tag's, after an amendment) and refuses to start on a mismatch. A manifest and
+an output both deleted after the freeze therefore fail that preflight.
 
 **Where it landed, and what was tested.** The completeness check landed in `a2216a5`
 ("verify requires outputs listed", Task 13 fix round 2), and the missing-manifest line in
@@ -3227,8 +3253,131 @@ uv run --frozen python -I -m jepa_mu.mu.verify --hash-only   # must exit 0
 This document is not in the manifest, because it contains the manifest; the commit and the tag
 certify it (§2).
 
-[TBD-FREEZE: the full contents of `prereg/MANIFEST-v1.sha256` (`cat
-prereg/MANIFEST-v1.sha256`), byte for byte, inside a fenced block opened with three backticks
-and `text`, 124 lines (above). Directly after that block, the output line of
-`sha256sum prereg/MANIFEST-v1.sha256`, the value the tag message carries.
-`tests/test_prereg.py::test_manifest_inlined` checks both.]
+```text
+2b674acdc3c92db9c8c62aad6204a520e680b7924c514e5cc03892274347863b  configs/backbones/b1.yaml
+76dad495f5f7d38524146fc7d177ec84a74fe52aa1fc02385d3daa934927dae6  configs/backbones/b2.yaml
+bb034347586f902146e4e65e3986523d07782da0676233ac238a5b0dab444af3  configs/backbones/b3.yaml
+69a1b229798c478f769ee16a52d60e22326fbc4875e98447430defe0fbca9212  configs/mu/pipeline.yaml
+b8b550d6e4605b5459973026da09fbf9e9b53b59286fbe6769b585805d9a1c2d  data/manifests/adult.json
+910bc304ae81388ba6b02164aefec1a0051ffcc6c83acd14f61353ad3dacda96  data/manifests/aloi.json
+0521fe807da60952f79d4a2a1ab20aa994cdf733dc0f1901829239bc3269f758  data/manifests/audiomnist.json
+eb184c1015da09444ef551397eb76ee0b2a290edff0ede3f539a547bc5093bcb  data/manifests/cifar100.json
+e1b25df8d16b642b5a0e023c762cb82e66788c264855586af51cc3b3f1adc5e0  data/manifests/crop.json
+a3d8e75d5b6bbca2a004bacfc0249b80a9e4e5914d1dc9c6756da1f224d9c62e  data/manifests/elecdev.json
+721df5f49278b3b999d49ce3321a620571328c548d14504000d9598e0df96f1b  data/manifests/forda.json
+9f6018e877c11f46c8e20ff90f0685263bef4d1c16a07264cd14b9cf0133ebf0  data/manifests/helena.json
+ee3257e2497a4c8c6e8dab46e00af68513dbb0da4d58c39ccf8026bd54dd2fed  data/manifests/higgs.json
+8da43184b1b6843b261974e64ac0b5e29de8a8634bee43e50b024e35147800ba  data/manifests/jannis.json
+b28a456175919347548b2fe8193a36c6f6183f5f3b85544e31cf56adf2f2a93a  data/manifests/melbournepedestrian.json
+61df0076dd1a13523e47d4e2c52526ec2ff8f62b8f40ec797b8c77ce44600276  data/manifests/pendigits.json
+fb7a35e1cb8f98f89403eacfaebcdf7b7247452a4e76b90fb0f506f80eaeec32  data/manifests/sc11.json
+98c6a5d18eb71f275aad43116066d8b5c020def47ef7f82f526eed39061ee314  data/manifests/sc35.json
+bf176ebf13c2947ded5893a006c55ecafa9aed77793299a06aa893e97047b1b2  data/manifests/sc35b.json
+e2c3b7749587f6c30959e5883f57566cc703b904efaae294adc0ec480a3c4329  data/manifests/sc35c.json
+2116589684255757ca32eb84b879583f5ef28914021c7ae9bd5c0676ef44a338  data/manifests/spokenarabicdigits.json
+5d78b7c6ec2f4cfe9fc22683767e4cc196c89ac8ac33f07e576f3645a4365061  data/manifests/starlightcurves.json
+c8fcb250ef28c9df7f8d6ad271af9425af5918be29cd676263f3ebc24706c93b  data/manifests/twopatterns.json
+195722ba939dd4ce52aa2c5d5ccb3d3e91f8538cb670aa4d880accac8a6dae6a  data/manifests/wafer.json
+fb679d50de82e44f0fff7b83d3259c3df36738be47bed861d13434ed8db31c29  prereg/mu-v1/OUTPUTS.sha256
+d99c12455011564bd5770ecc7ac35155e8d4ea3aaf627cbe3aeae0cf7e8e2fea  prereg/mu-v1/cells/adult__b1.json
+15d15e9c7c8bcc4f1e6512616c27c7830866da75dc5b5d30119161775d4e7cf2  prereg/mu-v1/cells/adult__b2.json
+276a0ed501aab95e572b142ae8eabc4ff5fb999e0802f2ee3100cd7cd795da3b  prereg/mu-v1/cells/adult__b3.json
+17187dcc8ec5c097fdb0b25c300587b48823e9cc6a8a1788acf77a2a8a8598fe  prereg/mu-v1/cells/aloi__b1.json
+139b679aa457752cb38bc7d6205793245d9c474a5aa343c0dae7f8fad03086ea  prereg/mu-v1/cells/aloi__b2.json
+c1ec101302378438caa2e5f6ec89e1751b15ec0d466b2f0832b7b962561212bc  prereg/mu-v1/cells/aloi__b3.json
+3790012f29449c4685756f3568a50895aa12893b7ff9d22bd5ad7519c7aecdb6  prereg/mu-v1/cells/audiomnist__b1.json
+75b5ee3e4703e62e656d76f85f2a99f092073e6e28723b1583546c494e34d827  prereg/mu-v1/cells/audiomnist__b2.json
+64b6d113ca7bd72c9097bef6898a2c1114d549b9d4e4533605d4541fc000d1d3  prereg/mu-v1/cells/audiomnist__b3.json
+96729aeda23e988c41002976b45e61b88780161a54496264efb1c61b08e021b8  prereg/mu-v1/cells/cifar100__b1.json
+dfae37e2b367fbe6686a77b564aedbe3ecdf8c450c730c317825c9b0b5f0a53c  prereg/mu-v1/cells/cifar100__b2.json
+3682f9dc067ee7d1cd136be66ccd8f15cdf1495537fe5fd7bcbbba50da35813a  prereg/mu-v1/cells/cifar100__b3.json
+6b599293c2f5f9ba0269a7c1ae27f7303083fb533d05027a1cbbe646dd78b4e4  prereg/mu-v1/cells/cifar100ctx20__b1.json
+8aeace89e74e00840a67c86cf51f200c4163c19eddbdca8dd556f75d31e799b2  prereg/mu-v1/cells/cifar100ctx30__b1.json
+532203d7bab4f73d806f657e4c8e196f63dca6956f5b91aace07c56d45a7fc93  prereg/mu-v1/cells/cifar100ctx40__b1.json
+9157860d27b1701d407d822331ab550fbbfd05ef25c25a4b141ca3250d3e61ef  prereg/mu-v1/cells/cifar100ctx50__b1.json
+6af02584a25653466680e3a873b3d0166d7ab0cd622387b38699d1055832ad6b  prereg/mu-v1/cells/cifar100ctx60__b1.json
+9f37683350158acd450e8fe6e61224b318b81f5238ce546823c14cc5b4a87c93  prereg/mu-v1/cells/cifar100ctx70__b1.json
+bf8d50ec5a9fa4111a90b2b8769d23f444a2d19235b6f84f42605f9e520555f0  prereg/mu-v1/cells/cifar100ctx85__b1.json
+64b7a3ea2d23deddf23e77acb9ca64b74621b72c5166c0c4ab770e4562471f04  prereg/mu-v1/cells/cifar100pis0002__b1.json
+409d2713a2b5f356832b57a6339434b263f2c86aa1ae30e3e398d52ae112d1eb  prereg/mu-v1/cells/cifar100pis0005__b1.json
+d9e5fed31c38f6b38ccf66d274d04f38e80435595306a6e04591dc6a74a10d34  prereg/mu-v1/cells/cifar100pis0010__b1.json
+90229e2559ef2457004b869235d4682d93d9511be4abf5a1adb509c82e6f12d2  prereg/mu-v1/cells/cifar100pis0020__b1.json
+2ff546347d9a5dd63350acc4d0d0d5b2bae37f4ce183ada52f4cb57a1f76e8a6  prereg/mu-v1/cells/cifar100pis0050__b1.json
+16760c4f8dddabac2f7f850dbde685ac4615dccf954aa9d51bdd4ccd8f339581  prereg/mu-v1/cells/cifar100pis0080__b1.json
+1b06fe44d4aefbff84dbf9543744c7a3c3d5af0af29ae5e6d0334e2e5ea35284  prereg/mu-v1/cells/cifar100pis0100__b1.json
+e49b92c767735d83de4f05906d4417976f7e5efb214a0e1d96c563c1cbe87834  prereg/mu-v1/cells/cifar100pis0200__b1.json
+007816fc0da48eaeaf7325f8e16f2b4c11a460ce6d1ef0900d1d31976ae4e4cd  prereg/mu-v1/cells/cifar100pis0500__b1.json
+38dc96ce437abf0bdcdd4737b79ddf292bccbb0659e415f92c282a2274f3662d  prereg/mu-v1/cells/cifar100pis1000__b1.json
+a9d4996ba005d2d6786bc45524585aeb54b9ea02d0e9f5a575f08378acbbed3b  prereg/mu-v1/cells/crop__b1.json
+bc1e76848b68cf26a256fa9be182acb15f1353e4180bcb7b6e8fb76c6f199bb3  prereg/mu-v1/cells/crop__b2.json
+edd03f3bcbe766db16c6515055da5686086d69b021e39dac6c2d78864bea914b  prereg/mu-v1/cells/crop__b3.json
+ab6c3dffb816ed343b3958ea0495078955e6abf5d63c2fa50c23d00cddf9b769  prereg/mu-v1/cells/elecdev__b1.json
+148ea71a13ada11b0e71f8862b9a2b26e9512a89b50a1498da102df7c037429c  prereg/mu-v1/cells/elecdev__b2.json
+7b801155741b18ee1a90fa9e405de7b8c3ab4272184e206dd306f3b6341af14a  prereg/mu-v1/cells/elecdev__b3.json
+e19323ea03ce36a2a16ac362fb8aa46fd19fa5a7bdf1a37ad2903d65bd5ce6cf  prereg/mu-v1/cells/forda__b1.json
+0c582185a46a927df7ad20f5be9e6c807cc65813fcc277e474c704b2196c106d  prereg/mu-v1/cells/forda__b2.json
+8a07de3a519bce14c8485c9d069069e9a973fab8cea76552097d0d4dc86eda12  prereg/mu-v1/cells/forda__b3.json
+1fef21a9a868b750b2f2b725e45649abb49d499aee361e262211f6fcbc50770e  prereg/mu-v1/cells/helena__b1.json
+ffea9093d319a4ea6ed368c043471cb0be55e5d4da4085a3bc9effdfd940eec5  prereg/mu-v1/cells/helena__b2.json
+4794d2f873857794cf7f368919c596bddfcf8c8478cb326bc3de851b62067366  prereg/mu-v1/cells/helena__b3.json
+fba71b8ce6507f6f0e2cfc5bb617e218a84b0748a40b51485f63562c73fc4b04  prereg/mu-v1/cells/higgs__b1.json
+b52670d473939fec427c98f725403557976b4892c9425c7e2612bd67069bfb94  prereg/mu-v1/cells/higgs__b2.json
+f6697d2e5ffa1c9f759bbb25dc2f5294fe92fbe9455a71d65091cb845d5631a8  prereg/mu-v1/cells/higgs__b3.json
+0f7ff8a27069fddcbc1f4477c7afb25840f3cf4a1e26b3f9c1cff18c5bc716fa  prereg/mu-v1/cells/jannis__b1.json
+6224a35658c248c42c836bf5aca7e0e7672e11a1a99de974cd8821f5a4f56e6f  prereg/mu-v1/cells/jannis__b2.json
+2b990073b5ccb69de10d7fde0ea1f756e106131c71b27df84f921303bd4a0226  prereg/mu-v1/cells/jannis__b3.json
+6f49020449df290f2dbab75fe95f0435ac7f86f49e70c3a81041b57169a3a557  prereg/mu-v1/cells/melbournepedestrian__b1.json
+b3ac2ba052e7bb942074540e4ba40f9963cc70d0a94cafce174f7ce35902eeaf  prereg/mu-v1/cells/melbournepedestrian__b2.json
+7bcf861b5340999881a269fcf694c6666c75f59ee26c93db61befa503e59b4ae  prereg/mu-v1/cells/melbournepedestrian__b3.json
+035575998c83bddb544ea9a40f4a293ad62da137495d4af34e79b0da6d525f88  prereg/mu-v1/cells/pendigits__b1.json
+227e78b367dfad787451cc40409c891c5d8e508fea9b7c8da287a7aae8eb32c6  prereg/mu-v1/cells/pendigits__b2.json
+d6de9ff7ef89ca7405bcefacb2be318de8c57f67cec0778e3b070d45dd998b8b  prereg/mu-v1/cells/pendigits__b3.json
+a612daa48984e7d8d4325f2971467e7246d6a06a98560526215423c8ad16d43a  prereg/mu-v1/cells/sc11__b1.json
+8350f53ab94040a8994f4cada9b4b0bcdfaa51eaf0bff60deca6c4b7d6a9fbf1  prereg/mu-v1/cells/sc11__b2.json
+cf303ff0905c50b499b75fd53be36f78e31e5a0018a08ce13a6e697591861d01  prereg/mu-v1/cells/sc11__b3.json
+999e8ed0e8ee5d35997e10b59dff42f13fefc33e793bd04109cd60d0403dda1d  prereg/mu-v1/cells/sc35__b1.json
+7fd1ef1cfa62842e74e663052def427d4c5e680b24a8c90c911348b58e91503a  prereg/mu-v1/cells/sc35__b2.json
+271a43613a3bb63582a37d329091db52297fdeb43b516483167205feaa635038  prereg/mu-v1/cells/sc35__b3.json
+794c1cbd4cd122130e57bb6190ba2b5007f8880d1147696c55033ff779a58d03  prereg/mu-v1/cells/sc35b__b1.json
+dd5cee7111259a6f422ba75f168af61bc446fe740e29d5e06b1ebc1d5d1d8c18  prereg/mu-v1/cells/sc35b__b2.json
+b0f0906bdf96bd2d1fb056dafb16c7b8455d1074935d97df861d116d759573b4  prereg/mu-v1/cells/sc35b__b3.json
+4efc421cf7a63d4b9b29095ee2e5b2bde507f461e61d6f3c07769cea304c8170  prereg/mu-v1/cells/sc35c__b1.json
+af4beffd93afd58a163284d63c3f96af93ec81a72423fce2780aa1075f9f07e3  prereg/mu-v1/cells/sc35c__b2.json
+4c63424586f5f83bb87872c6ee231fe112ccc9b1dd52e72700abe363415e60e6  prereg/mu-v1/cells/sc35c__b3.json
+8e1b946cfd0bb5bd3526cbd44ad99f9107dcd25413ecd3349e9a9130c66b8cd6  prereg/mu-v1/cells/spokenarabicdigits__b1.json
+69d2c84b4518fca031e1824efddb843835445ff6fdad41f1e5720b9a9b28d55b  prereg/mu-v1/cells/spokenarabicdigits__b2.json
+72de209fbbd3b11a28ccb9c821838e0b9f1c910ee68f1172c609b6321a9647eb  prereg/mu-v1/cells/spokenarabicdigits__b3.json
+ee440147cbb4f0281715e229ae174ab77a4ee175b2aed38d2256bc95d53f9824  prereg/mu-v1/cells/starlightcurves__b1.json
+9402488303c32e254a4c8e0899b5c8cd9c36473bf1f0f6a8ad87f1c56d4d70a3  prereg/mu-v1/cells/starlightcurves__b2.json
+f9c69b832e1f86c4e45bbe603faf0e374f4987adac95868327989f15e18a7ff9  prereg/mu-v1/cells/starlightcurves__b3.json
+42b645346873c1a2d4effae9d3bd9ca35c4124a7d2287bad1dc57f97374ffed6  prereg/mu-v1/cells/twopatterns__b1.json
+22917a2a39970c87dec2eab4a121e32ed49ce2e93f7ddd1b373cf2e566d0e765  prereg/mu-v1/cells/twopatterns__b2.json
+65af377f31acd41efca0db2fadb58b8758c8244776ffec10c18c02ffa4122b0f  prereg/mu-v1/cells/twopatterns__b3.json
+5d7ed439920e9537d6735bdd1fb2587c828cc5c608fc66aa2820638aa346ef66  prereg/mu-v1/cells/wafer__b1.json
+4545f205dd500be0188f3b4474b2b912c013b9b03ea1573f9a0c4973e0e277fc  prereg/mu-v1/cells/wafer__b2.json
+845e798899d939e98fe524346c1922b657915c56c52e4355d1bc46a5455c27b4  prereg/mu-v1/cells/wafer__b3.json
+47ceb7f15679d24877b9bcc53559fd500a6ce28ceec69ffcaa369ccd5eb9da1e  prereg/mu-v1/degeneracy_report.json
+39b7ce5a49fca449c8af26089ddf5fefa8a7c767b027c227be53cab0abd5cebb  prereg/mu-v1/smoke_pair.json
+527a2e591cc18810545402918b1e2ab100c9f171f8bbe967c28bbce1b0d99337  prereg/predictions-v1.csv
+f3808f7d6ebb40e3444837fefa0f041f80a080f44384bdd259989abf105fb1c7  prereg/recipes-v1.csv
+609501e9e5202b09b49f0142955ca9c666c6148489eac4920750c7d2c7e014e7  src/jepa_mu/__init__.py
+ce377bc820fef7a37c5f4f02aa977a2a07dbae8b7b6bc7730b7a8aeff22f637e  src/jepa_mu/data/__init__.py
+212d6a94ad7e9d3d1130d1877a658fe9b5fa1efdbca1882804a768e5f97788ef  src/jepa_mu/data/masks.py
+c80ab757633ab6baf15df7c227345ecd3181653f39cd012d94f86a6d81f34dbf  src/jepa_mu/data/tokenizers.py
+191260d31796a4a9b4f379d1c13a670f54a465aa3ed78bb9890178024be54b86  src/jepa_mu/models/__init__.py
+9df62fb61042a7c40e3d4ce58b3ad97e598e641cf10ce57f574cd9e1be2a27f5  src/jepa_mu/models/recipes.py
+3196c8738805f8a69e50c401088f853da92de1bdc455031f75b71e0f0b6f3d78  src/jepa_mu/mu/__init__.py
+10d55e5349c0a67eb654b6208868bdfb964e1b30730153fdb0f6d507c7f9fed5  src/jepa_mu/mu/aggregate.py
+a966eac1746a0eeb1a7e4cc5e699357e2000da02a2ec108383e593c768995dda  src/jepa_mu/mu/controls.py
+1504b0b80201460ac963edf0c2ce452bac9f0b857308f0ae5674f5ac8fcc891a  src/jepa_mu/mu/predict.py
+bcdc3385b41622a563cf729d3829b45bf1ae1516d23110d3a5ac01a27fcc7dae  src/jepa_mu/mu/predictor_side.py
+45326627997028f1395597b8cb13bcaef3e55aac7c4e84108dc17d72bb7809f6  src/jepa_mu/mu/reader.py
+c13bc3fff1be16baec9158189c0d7d53a07a5eec4bcf60a78ef25d674a4e4742  src/jepa_mu/mu/spectrum.py
+30cdccb62fe0e1caa0df74b3ddf4b2ca4ddbf15a7e7dd6663226f74531fc2536  src/jepa_mu/mu/verify.py
+c7d552992a0fde62b842bca662c22e3c305da5a4f806f75d55583c1a99607a9b  src/jepa_mu/utils/__init__.py
+56f1df7f591474c1f42f3cd1cf3af4ecb6331d1103546e63b76dff4ec84ca739  src/jepa_mu/utils/hashing.py
+0e631c3719238bbecaac708f87a4e24bd89b9188e82669035d3071b62bcc5184  src/jepa_mu/utils/numeric.py
+34a206935d75dadcb8759427d6e91991b23a50318d822fbd2f407967374133ee  uv.lock
+```
+
+`dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa  prereg/MANIFEST-v1.sha256`
