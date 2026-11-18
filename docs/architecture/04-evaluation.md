@@ -1087,6 +1087,9 @@ flowchart TD
     applies to H1's pooled estimate (§7.2). For H4's per-domain CIs there are no weights to
     renormalize: the percentile is taken over the replicates in which the correlation is
     defined, and the number dropped is reported.
+  - **A full-data undefined Spearman in H1 or H4 (controller ruling, 2026-11-18).** That
+    domain is reported as "undefined" and meets neither that hypothesis's pass clause nor
+    its falsification clause, and the scorecard discloses it.
 - **C3 enters H5's Spearman ranking through `c3_mst_slope` (m)**, never through
   `c3_mst_id` (d). Why: 1/(1 − m) is strictly increasing on m < 1, so the two give identical
   ranks wherever d exists, and m stays defined where d does not (m ≥ 1, §6.1 P12; Task 12
