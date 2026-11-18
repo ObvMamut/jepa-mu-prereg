@@ -9,6 +9,7 @@ independent O(n²) Prim's algorithm, ``numpy.polyfit``, or a manifold of known d
 Nothing here reads real data. All inputs are synthetic and seeded with explicit generators.
 """
 
+import functools
 import math
 import os
 import subprocess
@@ -22,11 +23,13 @@ from jepa_mu.mu import controls, spectrum
 from jepa_mu.mu.controls import C3Result, c1_log_size, c2_spectral_slope, c3_mst, mst_length
 from jepa_mu.mu.spectrum import centred_covariance, second_moment
 
-# 04 §6.1 "Measured accuracy": the 5-cube in R^64 at N = 2,048 has mean 4.611 and SD 0.138 over
-# 10 data draws (bias -0.389). The band is |bias| + 4 SD = 0.94, rounded up to 1.0.
-TOL_CUBE5 = 1.0
-# The circle in R^10: mean 1.012, SD 0.002 (bias +0.012). |bias| + 4 SD = 0.02, widened to 0.05.
-TOL_CIRCLE = 0.05
+# 04 §6.1 "Measured accuracy", table A at R = 8 (fix round 2): the 5-cube in R^64 at N = 2,048
+# has mean 4.584 and SD 0.053 over 10 data draws (bias -0.416). The band is |bias| + 4 SD =
+# 0.628, rounded up to 0.7. (At R = 1 it was 0.389 + 4 x 0.138 = 0.94, so 1.0.)
+TOL_CUBE5 = 0.7
+# The circle in R^10: mean 1.013, SD 0.001 (bias +0.013). |bias| + 4 SD = 0.017, rounded up to
+# 0.02. (At R = 1 the band had been widened to 0.05.)
+TOL_CIRCLE = 0.02
 
 
 # --------------------------------------------------------------------------- generators
@@ -47,6 +50,16 @@ def _circle(n: int, ambient: int, seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
     t = rng.uniform(0.0, 2.0 * np.pi, n)
     return _embed(np.column_stack([np.cos(t), np.sin(t)]), ambient, rng)
+
+
+@functools.cache
+def _c3_cube(d: int, seed: int) -> C3Result:
+    """c3_mst of _cube(2048, d, 64, seed), shared by the tests that need it.
+
+    ``c3_mst`` is a pure function of its input (P6), so caching changes no result. It only
+    avoids repeating a call that takes about 12 s at R = 8.
+    """
+    return c3_mst(_cube(2048, d, 64, seed=seed))
 
 
 def _prim_length(x: np.ndarray) -> float:
@@ -204,7 +217,7 @@ def test_mst_length_ties_exact():
 # --------------------------------------------------------------------------- C3
 def test_c3_linear_subspace():
     """2,048 points uniform in a 5-D cube, linearly (isometrically) embedded in R^64."""
-    r = c3_mst(_cube(2048, 5, 64, seed=1000))
+    r = _c3_cube(5, 1000)
     assert isinstance(r, C3Result) and (r.n_distinct, r.n_sizes) == (2048, 16)
     assert r.id_d is not None and abs(r.id_d - 5.0) <= TOL_CUBE5, r
     assert r.id_d == 1.0 / (1.0 - r.slope_m)  # P11: d is exactly the paper's relation of m
@@ -219,7 +232,7 @@ def test_c3_circle():
 def test_c3_orders_dimensions():
     """C3 is used through ranks (Spearman, 04 §7.5): cubes of d = 2 < 5 < 8 are ordered, and
     ranking by m (what H5 uses) gives the same order as ranking by d wherever d exists."""
-    rs = [c3_mst(_cube(2048, d, 64, seed=1000)) for d in (2, 5, 8)]
+    rs = [_c3_cube(d, 1000) for d in (2, 5, 8)]
     assert rs[0].slope_m < rs[1].slope_m < rs[2].slope_m, rs
     assert rs[0].id_d < rs[1].id_d < rs[2].id_d, rs
 
@@ -227,14 +240,18 @@ def test_c3_orders_dimensions():
 def test_c3_files_the_slope_when_m_reaches_1():
     """P12 (controller ruling, Task 12 fix round 1): m >= 1 is filed, not raised.
 
-    Three outliers at distance 100 from a 5-cube of 2,048 rows. Each one adds a ~100 edge to a
-    size-n subsample with probability about n/N, a term linear in n that steepens the log-log
-    line past 1 (04 §6.1 table G: m = 1.0665 here). d = 1/(1 - m) is undefined there, so
-    ``id_d`` is None, while m still ranks the cell (at the top) in H5.
+    Three outliers at distance 1,000 from a 5-cube of 2,048 rows. A size-n subsample holds
+    each one with probability n/N, so the small subsamples mostly miss all three (ln L is the
+    bulk's alone) while the large ones always hold them (each adds an edge of ~1,000). That
+    jump steepens the log-log line past 1, and since it is a property of the expectation,
+    averaging the 8 subsamples per size (P5) keeps it (04 §6.1 table G′: m = 1.398 here).
+    d = 1/(1 - m) is undefined there, so ``id_d`` is None, while m still ranks the cell (at the
+    top) in H5. Fix round 2 moved the outliers from 100 to 1,000: with R = 8, distance 100
+    gives m = 0.913 and no longer reaches 1.
     """
-    r = c3_mst(_with_outliers(_cube(2048, 5, 64, seed=1000), k=3, radius=100.0, seed=0))
+    r = c3_mst(_with_outliers(_cube(2048, 5, 64, seed=1000), k=3, radius=1000.0, seed=0))
     assert r.slope_m >= 1.0 and r.id_d is None, r
-    assert 1.03 < r.slope_m < 1.10, r  # the recorded value, 1.0665, with room for BLAS in QR
+    assert 1.35 < r.slope_m < 1.45, r  # the recorded value, 1.398, with room for BLAS in QR
     assert (r.n_distinct, r.n_sizes) == (2048, 16)
     # The vertices of a regular simplex are the extreme case: L = (n - 1)·√2, so m > 1.
     simplex = c3_mst(np.eye(512))
@@ -242,15 +259,22 @@ def test_c3_files_the_slope_when_m_reaches_1():
 
 
 def test_c3_reproduces_the_pinned_procedure():
-    """An independent re-implementation of P2-P10 (grid, sampling, seed, Prim, OLS) agrees."""
+    """An independent re-implementation of P2-P10 agrees: the grid, R = 8 averaged subsamples
+    per size with the full set once, the draw order, the seed, Prim's MST and polyfit's OLS."""
     x = _cube(512, 3, 6, seed=3)
-    rng = np.random.default_rng(0)  # P6: a fresh default_rng(0) per call
+    rng = np.random.default_rng(0)  # P6: one fresh default_rng(0) per call
     sizes = [128, 256, 384, 512]  # P2-P4: 128:128:N with N = 512
-    lengths = []
-    for n in sizes:
-        idx = np.sort(rng.choice(512, size=n, replace=False))  # P5: without replacement
-        lengths.append(_prim_length(x[idx]))
-    m = np.polyfit(np.log(sizes), np.log(lengths), 1)[0]  # P10: OLS of log L on log n
+    mean_logs = []
+    for n in sizes:  # P6: sizes ascending, then repeats 0..7 within a size
+        if n == 512:  # P5: the full set, once, with no draw
+            mean_logs.append(math.log(_prim_length(x)))
+            continue
+        logs = []
+        for _ in range(8):  # P5: R = 8, each without replacement and sorted
+            idx = np.sort(rng.choice(512, size=n, replace=False))
+            logs.append(math.log(_prim_length(x[idx])))
+        mean_logs.append(np.mean(logs))
+    m = np.polyfit(np.log(sizes), mean_logs, 1)[0]  # P10: OLS of mean ln L on ln n
     r = c3_mst(x)
     assert r.slope_m == pytest.approx(m, rel=1e-10)
     assert r.id_d == pytest.approx(1.0 / (1.0 - m), rel=1e-10)
@@ -323,6 +347,7 @@ def test_c3_rejects_bad_input(bad, match):
 def test_c3_pins_are_the_documented_constants():
     """04 §6 and §6.1's pins as module constants (the gate-1 hash covers this file)."""
     assert (controls.C3_N_MIN, controls.C3_DELTA, controls.C3_SEED) == (128, 128, 0)
+    assert controls.C3_REPEATS == 8  # P5, fix round 2
     assert controls.C3_MIN_SIZES == 3
     assert controls.C2_MAX_RANK == 64
     # C2's floor is 07 D7's, imported from the frozen spectrum.py rather than restated.

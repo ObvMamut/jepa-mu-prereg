@@ -796,8 +796,8 @@ Added 2026-11-18 in the pre-G1 docs sync. These come from Phase 1 Tasks 5 and 7�
 the time-series loaders, the audio loaders, the tabular and CIFAR loaders). Each finding
 was ruled by the controller, or accepted by that task's review, before this round. This
 section records the ruling against the flag that the round wrote into each doc. Line 11
-is the one item that also needs the user (§6.4 line 47). Line 13 was added later the same
-day by Task 12 (the H5 controls).
+is the one item that also needs the user (§6.4 line 47). Lines 13 and 14 were added later
+the same day by Task 12 (the H5 controls).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -887,6 +887,18 @@ day by Task 12 (the H5 controls).
     P4 (the inclusive endpoint) and P8 (explicit sparse edges, against scipy's dense
     zero-as-no-edge rule). The test tolerances come from 04 §6.1's measured bias table,
     because the paper reports no numeric accuracy.
+14. *04 Flag 12 — C3 averages 8 subsamples per size (04 §6.1 P5; Task 12 fix round 2):*
+    **ACCEPT as the controller's ruling, recorded as a deviation from the paper's
+    Algorithm 1.** Every size n < N gets 8 independent subsamples from the one pinned
+    generator (sizes ascending, repeats 0…7 within a size), n = N uses the full set once,
+    and the fit is OLS of the per-size mean ln L on ln n. The why: Algorithm 1's single
+    draw left C3 with a seed CV of up to 16%, a handicap that would make H5's win over it a
+    strawman. Averaging is the conservative choice against our own hypothesis. Measured
+    (04 §6.1 table H): the SD of m fell by 0.24–0.47 (geometric mean 0.33) against the
+    expected 1/√8 = 0.354, with means unchanged within noise. The test tolerances were
+    re-derived from the new table A, and the P12 test moved to 3 outliers at 1,000 (table
+    G′). Cost: about 4× the CPU per call (about 15 s at 2,048 × 3,072), 0 GPU-h. Revert by
+    `C3_REPEATS = 1` before the freeze if overruled.
 
 ---
 

@@ -47,6 +47,14 @@ The paper does not give n_min or Δ, and Algorithm 1's loop (``while n < N``) an
 regression vector (``n_min:Δ:N``) disagree about the endpoint. 04 §6.1 pins every such choice
 (P1-P13). This module implements exactly those pins and nothing else.
 
+**One deliberate deviation from Algorithm 1 (P5; controller ruling, Task 12 fix round 2).**
+Algorithm 1 draws one subsample per size. Here every size n < N gets ``C3_REPEATS`` = 8
+independent subsamples, and the fit uses the mean of their ln L. The full set (n = N) is used
+once, because every repeat of it would be identical. Why: with one draw, the same data give d̂
+with a seed CV of up to 16% at high d̂ (04 §6.1 table H). A noisy control is easy for μ to
+beat, so H5 would be testing μ against a strawman. Averaging makes the control as strong as
+we reasonably can, which is the conservative choice against our own hypothesis.
+
 Determinism and the frozen-core rules (01 §6.6)
 -----------------------------------------------
 * numpy, scipy and the standard library only. No torch, directly or transitively (a test runs
@@ -74,10 +82,11 @@ from jepa_mu.mu.spectrum import EXCLUDE_REL
 # C2 (04 §6): the rank cap.
 C2_MAX_RANK = 64
 
-# C3 (04 §6.1): subsample grid n_min:Δ:N (P2-P4), the generator's seed (P6) and the fewest
-# grid sizes a fit may use (P13).
+# C3 (04 §6.1): subsample grid n_min:Δ:N (P2-P4), subsamples per size n < N (P5), the
+# generator's seed (P6) and the fewest grid sizes a fit may use (P13).
 C3_N_MIN = 128
 C3_DELTA = 128
+C3_REPEATS = 8
 C3_SEED = 0
 C3_MIN_SIZES = 3
 
@@ -157,11 +166,12 @@ def c3_mst(x_flat: np.ndarray) -> C3Result:
        Z is the set of distinct rows, in their original order, and N = their count.
     3. Grid (P2-P4): sizes n = 128, 256, ... up to and including N when 128 divides N; that is
        16 sizes for 2,048 distinct medprobe rows.
-    4. Subsamples (P5, P6): a fresh ``default_rng(0)``; for each size in grid order,
-       ``rng.choice(N, size=n, replace=False)``, sorted; one subsample per size.
-    5. Length (P8, P9): L_n = the Eq. 2 length of that subsample's MST, through
-       ``scipy.sparse.csgraph.minimum_spanning_tree``.
-    6. Fit (P10): m = the OLS slope of ln L_n on ln n, with an intercept.
+    4. Subsamples (P5, P6): one fresh ``default_rng(0)``. For each size n < N, in ascending
+       order, repeats r = 0..7 in turn each draw ``rng.choice(N, size=n, replace=False)``,
+       sorted. At n = N the full set is used once and nothing is drawn.
+    5. Length (P8, P9): L_{n,r} = the Eq. 2 length of that subsample's MST, through
+       ``scipy.sparse.csgraph.minimum_spanning_tree``; y_n = the mean over r of ln L_{n,r}.
+    6. Fit (P10): m = the OLS slope of y_n on ln n, with an intercept, one point per size.
     7. Output (P11, P12): ``slope_m`` = m always; ``id_d`` = 1/(1 − m) if m < 1, else None.
        m >= 1 is a value, not an error: a few far outliers produce it (table G), because each
        one adds a long edge to a size-n subsample with probability about n/N.
@@ -186,12 +196,18 @@ def c3_mst(x_flat: np.ndarray) -> C3Result:
             f"{need} distinct rows"
         )
     rng = np.random.default_rng(C3_SEED)
-    lengths = []
-    for n in sizes:
-        idx = np.sort(rng.choice(n_rows, size=n, replace=False))
-        # Distinct rows have pairwise distances > 0, so every L_n > 0 and its log is defined.
-        lengths.append(_tree_length(dist[np.ix_(idx, idx)]))
-    m = _ols_slope([math.log(n) for n in sizes], [math.log(v) for v in lengths])
+    mean_log_lengths = []
+    for n in sizes:  # ascending (P6)
+        # Distinct rows have pairwise distances > 0, so every L > 0 and its log is defined.
+        if n == n_rows:  # the full set: every repeat would be the same tree, so no draw (P5)
+            logs = [math.log(_tree_length(dist))]
+        else:
+            logs = []
+            for _ in range(C3_REPEATS):  # repeats r = 0..R-1, from the one generator (P6)
+                idx = np.sort(rng.choice(n_rows, size=n, replace=False))
+                logs.append(math.log(_tree_length(dist[np.ix_(idx, idx)])))
+        mean_log_lengths.append(math.fsum(logs) / len(logs))
+    m = _ols_slope([math.log(n) for n in sizes], mean_log_lengths)
     if not math.isfinite(m):
         raise ValueError(f"log-log slope m = {m!r} is not finite")
     return C3Result(
