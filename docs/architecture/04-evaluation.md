@@ -95,6 +95,13 @@ checkpoint** of every run and, for seed 0, the fixed-horizon H_fix checkpoint
 defined in `03-data.md` §4, cached to disk, and consumed by all endpoints — so every
 endpoint sees byte-identical features.
 
+**Which encoder (user decision, 2026-11-18, closure Q4).** Every endpoint reads the
+**online** encoder, and for Arm P the EMA teacher is stored alongside it at every retained
+checkpoint. No endpoint reads the teacher. Why: the mediators already read the online
+encoder (§5), so one encoder for every instrument keeps the chain μ → realized rank →
+benefit a statement about a single network. How the Arm P learning-rate sweep picks its
+winner is 02's choice and is recorded there.
+
 ---
 
 ## 2. Primary endpoint: frozen linear probe (+BN)
@@ -256,10 +263,26 @@ SE(Δ) ≈ √(σ²_P/3 + σ²_S/5) ≈ 0.9–1.5 pts at per-seed σ of 1–2 pt
 which is why the power fixes (big test sets, 5 scratch seeds) exist (experiment-design
 §8).
 
-**Sign-resolvability (H2's gate).** A cell is **sign-resolvable** iff its 95% bootstrap
-CI for Δ excludes 0. Cells with true |benefit| ≲ 1 pt are unresolvable *by design*, and
-H2's resolvability rule handles that honestly instead of hiding it
-(research-question §6.4).
+**Sign-resolvability (H2's gate; user decision, 2026-11-18, closure Q3).** A cell is
+**sign-resolvable** iff its 95% **hybrid interval** for Δ excludes 0, strictly (an interval
+with 0 on its boundary is not resolvable). The percentile CIs above are still reported;
+only the resolvability call uses the hybrid:
+- the two-stage cluster bootstrap above is kept exactly as specified, but used only for its
+  standard error: per arm, the variance of the bootstrap arm means is rescaled by
+  n/(n − 1) (n_P = 3, n_S = 5), and SE(Δ̂) is the square root of the two rescaled
+  variances' sum;
+- the interval is Δ̂ ± t₀.₉₇₅,df · SE, with df from Welch–Satterthwaite on the per-run
+  means: df = (s_P²/n_P + s_S²/n_S)² / [ (s_P²/n_P)²/(n_P − 1) + (s_S²/n_S)²/(n_S − 1) ].
+
+*Why.* A percentile bootstrap over 3 and 5 runs treats the observed runs as the whole
+population and uses normal quantiles where a t with about 4 degrees of freedom is honest.
+In the closure register's simulation (2,000 synthetic cells per row) it called a true-zero
+cell resolvable 13.5–15.9% of the time, against the nominal 5%. The hybrid does so 2.9–4.5%
+of the time. Under the calibrated interval, the unresolvable band is wider than 1 pt: at a
+per-run SD of 1.5 pts, only about half of the cells with a true 3-pt benefit resolve.
+H2's underpowered verdict is the honest outcome when benefits are small. (This replaces
+the earlier sentence that cells with true |benefit| ≲ 1 pt are unresolvable "by design";
+research-question §6.4 carries the old wording and is glossed to match.)
 
 ---
 
@@ -798,6 +821,17 @@ flowchart TD
   In a 2-dataset domain (audio), dropping one dataset leaves 3 cells, so the leave-one-out
   Spearman takes only values in {−1, −½, ½, 1} (when no ties occur). It is reported, not
   interpreted.
+- **Readings (user decisions, 2026-11-18, closure Q2 and Q6).**
+  - "CI includes 0" is read as "CI lower bound ≤ 0", so a pooled CI lying entirely below 0
+    (μ significantly backwards) falsifies H1. H1 is **falsified** iff the pooled CI's lower
+    bound ≤ 0 **or** ρ_dom ≤ 0 in ≥ 2 of 3 domains. It **passes** as §7.6 states. Otherwise
+    it is **not supported** (neither clause met), the same third verdict H2 has. The pass
+    and falsification clauses cannot both hold: pass needs ρ_dom ≥ 0.5 in ≥ 2 of 3 domains
+    and a pooled CI above 0, falsification needs ρ_dom ≤ 0 in ≥ 2 of 3 or a lower bound
+    ≤ 0.
+  - An undefined ρ_dom inside a bootstrap replicate (for example a constant μ count in the
+    resampled datasets) drops that domain from that replicate's pooled estimate, with the
+    weights renormalized over the remaining domains (the paired drop of §7.5).
 
 ### 7.3 H2 — balanced sign prediction (confirmatory)
 
@@ -875,7 +909,8 @@ flowchart TD
          *cells*, which is a property of the cells and not of the scoring. An excluded
          domain's resolvable cells therefore still count toward the 12.
        - *Pass.* "Balanced accuracy ≥ 0.75 in each domain with ≥ 6 resolvable cells" is
-         read over the **scored** domains. An excluded domain neither passes nor fails,
+         read over the **scored** domains. "Scored" means **not excluded and ≥ 6
+         resolvable cells** (user decision, 2026-11-18, closure Q1; the verdict block below). An excluded domain neither passes nor fails,
          and the verdict is reported together with the number of domains that were scored
          and the name of each excluded one.
        - *Minimum scored domains (user decision, G1 checklist, 2026-11-18).* **H2 needs at
@@ -883,8 +918,9 @@ flowchart TD
          and the one-sided exclusion, H2 is declared **underpowered**: it is reported as
          underpowered and never as support. Why: it mirrors the falsification clause's
          "≥ 2 domains", which cannot fire with fewer than 2 CIs, and it closes a vacuous
-         pass. Without it H2 could pass on one scored domain, or on none when all three are
-         excluded.
+         pass: with no scored domain, "every scored domain has balanced accuracy ≥ 0.75"
+         is true by default. It also stops a pass resting on one domain alone. Without it
+         H2 could pass on one scored domain, or on none when all three are excluded.
     4. θ\* is **not** recomputed to rescue the domain. Recomputing after gate 3 would
        make the threshold depend on a gate-3 choice.
     5. **The other case is scored as filed.** A domain whose post-G3 predictions are
@@ -939,6 +975,46 @@ flowchart TD
   is informative in itself, and the pre-specified rule prevents post-hoc score invention).
 - **CI:** stratified bootstrap over resolvable cells within domain (resampling positives
   and negatives separately, preserving both strata), 95% percentile.
+- **Scored, and the verdict order (user decisions, 2026-11-18, closure Q1 and Q2).** These
+  are marked readings beside the §7.6 row, which is not rewritten.
+  - *Scored.* A domain is **scored** iff it is not excluded (the edge rule, and the
+    one-sided exclusion of item 2) **and** has ≥ 6 resolvable cells. "Enough resolvable
+    cells" in the falsification clause is the same set. A domain with fewer than 6
+    resolvable cells has a defined balanced accuracy but is not scored: it cannot pass,
+    cannot count toward falsification, and its resolvable cells still count toward the
+    absolute 12. *Why:* read literally, a 5 / 5 / 2 split of resolvable cells could pass H2
+    although no domain reaches the 6-cell bar that the prediction itself states, and in the
+    closure register's simulation a null study then passed 5–25% of the time, against ≤ 2%
+    under this definition.
+  - *Order.* The verdicts are checked in this fixed order, and the first that applies is
+    reported: (1) **underpowered** if fewer than 12 cells are resolvable or fewer than 2
+    domains are scored; (2) **falsified** if the balanced-accuracy CI "includes 0.5" in
+    ≥ 2 scored domains; (3) **pass** if every scored domain has balanced accuracy ≥ 0.75;
+    (4) otherwise **not supported**, reported as no support, never as falsification. *Why
+    the order:* the stratified bootstrap gives a perfect stratum zero variance, so a
+    balanced accuracy of 0.83 can sit next to a CI touching 0.5; checking falsified before
+    pass makes that case a stated falsification, and not a pass chosen by the order.
+  - *"Includes".* "CI includes 0.5" is read as "**CI lower bound ≤ 0.5**": a scored domain
+    counts toward falsification iff its balanced-accuracy CI's lower bound is ≤ 0.5. A CI
+    lying wholly below 0.5 (μ significantly backwards) therefore falsifies. The pass rule
+    is untouched, so its type-I error is unchanged.
+  - *Missing cells.* A cell without a complete seed set at analysis time is **not
+    resolvable** and stays in the 24 (or 21) denominator. The thresholds are unchanged.
+
+```mermaid
+flowchart TD
+  accTitle: H2 verdict order
+  accDescr: The edge rule and the outcome-blind one-sided exclusion are applied first. A scored domain is one that is not excluded and has at least six resolvable cells. Underpowered is checked first, then falsified, then pass. Anything else is not supported.
+  s["resolvable cells, signs,<br/>filed predictions"] --> e["edge rule +<br/>outcome-blind exclusion"]
+  e --> q["scored := not excluded<br/>AND ≥ 6 resolvable"]
+  q --> u{"< 12 resolvable OR<br/>< 2 scored domains?"}
+  u -- yes --> U["UNDERPOWERED"]
+  u -- no --> f{"≥ 2 scored domains with<br/>BA CI lower bound ≤ 0.5?"}
+  f -- yes --> F["FALSIFIED"]
+  f -- no --> p{"every scored domain<br/>BA ≥ 0.75?"}
+  p -- yes --> P["PASS"]
+  p -- no --> N["NOT SUPPORTED"]
+```
 
 ### 7.4 H3 — variance decomposition (secondary, theory-native)
 
@@ -946,16 +1022,27 @@ flowchart TD
   c = dataset; β absorbs domain differences since d is in effect-size units), with the
   per-cell sampling variance v̂_bc (from §4's bootstrap) as the known error stratum —
   "seed replicates as error," the arXiv:2103.03098 variance-accounting pattern.
-- **Estimation:** method-of-moments two-way decomposition — observed mean squares for
-  backbone, dataset, and interaction, each debiased by the average v̂; negative component
-  estimates truncate at 0 (standard). **Non-seed variance** := total between-cell
-  variance minus mean v̂; reported shares = each component / non-seed variance.
+- **Estimation (user decision, 2026-11-18, closure Q5; replaces the earlier "each debiased
+  by the average v̂" wording):** the expected-mean-squares random-effects estimator on the
+  backbone × dataset grid of cell d values, with n_B = 3 backbones and n_D datasets (8, or
+  7 after a tabular drop):
+  - σ²_B = (MS_B − MS_BC)/n_D, σ²_D = (MS_D − MS_BC)/n_B and σ²_BC = MS_BC − v̄, where v̄ is
+    the mean within-cell seed variance of d (the mean of the v̂_bc above);
+  - a negative component is set to 0 and reported;
+  - **non-seed variance** := σ²_B + σ²_D + σ²_BC, and each reported share is a component
+    over that sum, so the three shares add to 1 and "main effects" are σ²_B + σ²_D;
+  - if all three components are ≤ 0, H3 is **not estimable**;
+  - inference is conditional on the grid's 8 (or 7) datasets: they are the fixed set the
+    study measures, not a sample from a population of datasets.
 - **Uncertainty:** full-pipeline cluster bootstrap (resample training seeds → rebuild the
   d grid → re-decompose), B = 2,000, percentile 95% CIs on the three shares.
 - **Backbone-ordering test (H3b):** per domain, refit the decomposition on the domain's
   own grid (3 × 3, 3 × 2, 3 × 3); compare the fitted backbone main-effect ordering (rank
   of α̂_b) with the ordering of μ's predictor-side factor (`01-model.md`); exact 3-rank
-  match, chance 1/6 per domain.
+  match, chance 1/6 per domain. *Reading (user decision, 2026-11-18, closure Q5):* H3b is a
+  **match** iff the descending order of T_b (the backbone's predictor-side scalar, 07 D11)
+  equals the descending order of α̂_b. Exact float ties count as a mismatch. "While H1
+  holds" in H3's falsification clause means H1's pass verdict.
 
 ### 7.5 H4 and H5 — links and controls
 
@@ -964,18 +1051,54 @@ flowchart TD
   inequality:** per domain, check |ρ(early-rank slope, d)| ≥ |ρ(μ-count, d)| − 0.1.
   μ beating its own realized trajectory by > 0.1 contradicts the mediation account — if
   observed, reported as exploratory and flagged (research-question H4).
+  - **Readings (user decisions, 2026-11-18, closure Q5, with Q2 for "includes").**
+    - *L1.* The failure test is checked first: L1 **fails** in a domain iff ρ < 0.4 or its
+      CI's lower bound ≤ 0. L1 **holds** iff ρ ≥ 0.7 and it has not failed. Anything else is
+      **indeterminate**.
+    - *L2.* L2 **fails** iff ρ(trajectory, d) < 0.4 or its CI's lower bound ≤ 0, the mirror
+      of L1. "L1 holds and L2 fails" is the mechanism-level null.
+    - *Mediation.* The inequality is **uninformative** in a domain where |ρ(μ, d)| < 0.1,
+      because |ρ(μ, d)| − 0.1 is then negative and the inequality holds automatically. "μ
+      consistently beats the trajectory" means it does so in every informative domain, with
+      at least 2 informative domains. Sign agreement of ρ(μ, d) and ρ(trajectory, d) is
+      reported alongside.
+    - *Anchor OK* (the qualifier in 05's outcome table) means both anchor cells'
+      early-rank-slope CIs lie above 0. If the ladder drops `b3`, the one remaining cell
+      decides.
 - **H5 paired comparison:** for each control C1–C6, compute the pooled within-domain
   ρ_pooled(control) by §7.2's estimator; **paired** cluster bootstrap (same resampled
   datasets/seeds evaluated under μ and under the control in each replicate) yields the
-  distribution of Δρ = ρ_pooled(μ) − ρ_pooled(control). Pass for a control requires
+  distribution of Δρ = ρ_pooled(μ) − |ρ_pooled(control)| (user decision, 2026-11-18,
+  closure Q6: a practitioner can flip a control's sign for free, so a strongly inverse
+  control is as strong a competitor as a positive one). Pass for a control requires
   **both**: point estimate Δρ ≥ 0.10 **and** one-sided 90% bootstrap CI for Δρ entirely
   above 0. H5 passes only if μ clears *every* control. The one-sided 90% bound is the 10th
   percentile of the paired-bootstrap Δρ. C6 (the one-epoch diagnostic) is recomputed inside
   each replicate from the same resampled P seeds as d, so the pairing holds for it too.
+  - **H5 verdicts (user decision, 2026-11-18, closure Q6).** **Falsified** iff, for at
+    least one control, the one-sided 90% CI's lower bound of Δρ is ≤ 0, meaning μ is not
+    shown to beat it ("ties or beats"). **Pass** iff, for every control, Δρ̂ ≥ 0.10 and the
+    lower bound is > 0. Otherwise **not supported**. The first two cannot both hold.
+  - **An undefined Spearman (user decision, 2026-11-18, closure Q6).** Inside a bootstrap
+    replicate, a domain whose Spearman is undefined for a control (a control constant
+    within the domain) is dropped for both μ and that control in that replicate (a paired
+    drop), with the domain weights renormalized. If it is undefined on the full data, the
+    domain is dropped for that control only, and the report says so. The same paired drop
+    applies to H1's pooled estimate (§7.2). For H4's per-domain CIs there are no weights to
+    renormalize: the percentile is taken over the replicates in which the correlation is
+    defined, and the number dropped is reported.
 - **C3 enters H5's Spearman ranking through `c3_mst_slope` (m)**, never through
   `c3_mst_id` (d). Why: 1/(1 − m) is strictly increasing on m < 1, so the two give identical
   ranks wherever d exists, and m stays defined where d does not (m ≥ 1, §6.1 P12; Task 12
   fix round 1, controller ruling).
+- **Exploratory secondary: `frac_unstable_eq` (user decision, 2026-11-18, after P0).** The
+  I.8 readout of 07 D9 (μ with the predictor factor at the theory's equilibrium scale,
+  s_max = 1 in every draw) is reported as its within-domain Spearman with benefit d, with
+  the §7.1 bootstrap CI alongside. It has **no confirmatory status and no threshold**: it
+  enters no H1–H5 verdict and is never promoted. *Why:* at the D6 init μ is near-saturated
+  on real data. At P0 the primary `frac_unstable` ran 0.71–1.0, and the count tracked
+  n_modes with ρ 0.96–1.00 (disclosed in the prereg), so the readout that removes the init
+  scale is the one place the grid could show a different ordering.
 
 ### 7.6 Pre-registered thresholds, restated verbatim (+ the G1 clauses, marked; frozen at gate 1)
 
@@ -987,11 +1110,25 @@ decision, 2026-11-18); it is marked in the H2 row.
 | Hyp. | Family | Pass requires | Falsified iff |
 |---|---|---|---|
 | H1 | **confirmatory** | within-domain ρ(μ-count, d) ≥ +0.5 in ≥ 2 of 3 domains, AND ρ_pooled > 0 with 95% bootstrap CI excluding 0 | pooled CI includes 0, OR domain ρ ≤ 0 in ≥ 2 of 3 domains |
-| H2 | **confirmatory** | balanced sign accuracy ≥ 0.75 in each domain with ≥ 6 resolvable cells | balanced-accuracy 95% CI includes 0.5 in ≥ 2 domains with enough resolvable cells; OR < 12 of 24 cells resolvable → H2 declared **underpowered** (reported as such, never spun as support); OR fewer than 2 domains scored after the edge rule and the one-sided exclusion → H2 declared **underpowered** (user decision, 2026-11-18; §7.3 item 3, "Minimum scored domains") |
+| H2 | **confirmatory** | balanced sign accuracy ≥ 0.75 in each domain with ≥ 6 resolvable cells | balanced-accuracy 95% CI includes 0.5 in ≥ 2 domains with enough resolvable cells; OR < 12 of 24 cells resolvable → H2 declared **underpowered** (reported as such, never spun as support); OR fewer than 2 domains scored after the edge rule and the one-sided exclusion → H2 declared **underpowered** (user decision, 2026-11-18; §7.3 item 3, "Minimum scored domains"); **scored** = not excluded and ≥ 6 resolvable cells, the same set as "enough resolvable cells" (user decision, 2026-11-18, closure Q1; §7.3) |
 | H3 | secondary | main effects jointly ≥ 60% of non-seed variance, AND predictor-side ordering matches fitted backbone ordering (exact 3-rank match) in ≥ 2 of 3 domains | interaction share exceeds combined main effects; OR ordering mismatch in ≥ 2 domains while H1 holds |
 | H4 | secondary (localizing) | L1: ρ ≥ +0.7 in all 3 domains; mediation inequality holds per domain | L1 ρ < 0.4 or CI includes 0 in a domain → theory-scoping null for that domain; L1 holds + L2 fails → mechanism-level null |
 | H5 | secondary | Δρ ≥ 0.10 vs **every** control, each with one-sided 90% CI above 0 | any control ties or beats μ (one-epoch parity specifically kills the "before any training" headline → pre-committed reframe, decision-memo change 8) |
 | global gate | secondary (demoted) | global 24-cell Spearman ≥ 0.7, reported with disattenuated companion | — (never falsifies the headline on its own) |
+
+**Marked readings of the table (user decisions, 2026-11-18, closure Q1–Q6; the rows
+above are not rewritten).**
+- "CI includes v" means "CI lower bound ≤ v": v = 0 for H1's pooled CI and for L1 and L2,
+  v = 0.5 for H2's balanced accuracy (§7.2, §7.3, §7.5).
+- H1 reports **pass**, **falsified** or **not supported** (neither clause met). H2 reports,
+  in this order, **underpowered**, **falsified**, **pass**, **not supported** (§7.3).
+- H3: the expected-mean-squares estimator, shares over the component sum, "not estimable"
+  when all components are ≤ 0, and the H3b descending-order match (§7.4).
+- H4: L1 failure is checked before L1 holds, L2 fails iff ρ < 0.4 or its CI's lower bound
+  ≤ 0, and the mediation inequality is uninformative where |ρ(μ, d)| < 0.1 (§7.5).
+- H5: Δρ = ρ_μ − |ρ_control|, falsified iff some control's one-sided 90% lower bound is
+  ≤ 0, pass iff Δρ̂ ≥ 0.10 and the lower bound is > 0 for every control, otherwise not
+  supported; an undefined Spearman is a paired drop (§7.5).
 
 **Disattenuated companion (frozen procedure):** ρ_disatt = ρ_obs / √R̂, with reliability
 R̂ from split-seed benefit grids: for each of the 30 pinned disjoint seed splits (3 ways
@@ -1018,6 +1155,13 @@ true ρ ≈ 0.8 cannot masquerade as a theory failure (experiment-design §8).
   secondaries max μ and fraction μ > 1 are reported but never promoted; decision-memo
   change 2).
 - Negative results are reported, not buried (`research/constraints.md`).
+- **Power statements (register A53; user decisions, 2026-11-18, closure Q1 and Q3).**
+  - H1 power at σ = 1.5 pts: 0.44 at a true within-domain ρ ≈ 0.6, 0.80–0.93 at 0.66–0.81,
+    and ≥ 0.995 above 0.86. H1 is weak below about 0.6.
+  - H2, under the Q1 and Q3 readings, is most likely declared underpowered unless benefits
+    are ≳ 3 pts in most cells of at least two domains.
+  - The abstract claims a positive result only if H1 **and** H2 both pass, the positive
+    branch of the experiment-design §9 tree. Everything else is reported as mixed.
 
 ### 7.8 Deliverables of the measurement system
 
@@ -1026,7 +1170,8 @@ true ρ ≈ 0.8 cannot masquerade as a theory failure (experiment-design §8).
 2. `results/benefit.csv` — per cell: Δ, d, CIs, resolvability, all endpoint variants
    (LP primary, kNN ranks, attentive delta, Arm R floor, fixed-horizon sensitivity).
 3. `results/mediators/` — per run: snapshot-level rank trajectories + audit outputs.
-4. `results/predictors.csv` — per cell: μ-count, secondaries, C1–C6.
+4. `results/predictors.csv` — per cell: μ-count, secondaries (including `frac_unstable_eq`,
+   §7.5), C1–C6.
 5. `results/scorecard.md` — the H1–H5 table of §7.6 filled in, generated by code, with
    every number traceable to the CSVs.
 
@@ -1231,9 +1376,14 @@ adjudication in `99-redteam-report.md` §6.4).**
     - *The minimum (user decision, G1 checklist, 2026-11-18).* H2 needs at least 2 scored
       domains. Fewer than 2 after the edge rule and the one-sided exclusion makes H2
       **underpowered** (reported as such, never as support). It mirrors the falsification
-      clause's "≥ 2 domains" and closes a vacuous pass on one scored domain or on none
+      clause's "≥ 2 domains" and closes a vacuous pass (with no scored domain, "every
+      scored domain passes" is true by default) and a pass resting on one domain alone
       (§7.3 item 3). The report still states the number of scored domains and names each
       excluded one.
+    - *What "scored" means (user decision, 2026-11-18, closure Q1).* A domain is scored iff
+      it is not excluded and has ≥ 6 resolvable cells, the same set as "enough resolvable
+      cells". The minimum of 2 therefore counts such domains only. The verdict order is
+      underpowered, falsified, pass, not supported (§7.3, with its flowchart).
     - *What does not change.* The frozen θ\*, `>=`, the 9 / 6 / 9 set, the 21-cell
       arithmetic, and the absolute 12 (user-confirmed at the same checklist).
     - *Narrowed by controller ruling, 2026-11-18, interpreting the user's G1 decision.* The
@@ -1276,8 +1426,8 @@ adjudication in `99-redteam-report.md` §6.4).**
     A45 (Arm R), A46 (Hedges J), A47 (RankMe), A48 (realized unstable count), A49
     (disattenuation), A50 (H5's CI mechanics), A51 (leverage note) and the 04 half of A52
     (C4 is dataset-level per 07 D10).
-    - *Not applied.* A53 (power statements) waits for the user's answers to register Q1 and
-      Q3. The order's other files (02, 05, ED, prereg) belong to other work orders. The
+    - *Not applied here.* The order's other files (02, 05, ED, prereg) belong to other work
+      orders. A53 was held for Q1 and Q3 and is applied in part 2 below. The
       first-checkpoint paragraph in §7.3, which cites N up to 3,072, is marked superseded
       and is left as history.
     - *Consequence for Flag 7.* Flag 7 calls the side-ablated controls C4/C5 the
@@ -1286,6 +1436,19 @@ adjudication in `99-redteam-report.md` §6.4).**
     - *Two wording changes beyond the register text.* `SeedSequence` rejects strings, so
       A39's `"analysis"` became the integer tag 900. A39's "B = 10,000 everywhere" keeps the
       existing B = 2,000 for the H3 re-decomposition (§7.1, §7.4).
-    - *One clause rests on a pending answer.* A43 reads the retrieval audit through the
-      online encoder, the reading register item B12 carries under Q4. The audit is a flag
-      that enters no H1–H5 verdict, so a different answer changes one clause here.
+    - *One clause rested on a pending answer.* A43 reads the retrieval audit through the
+      online encoder, the reading register item B12 carries under Q4. The user chose that
+      reading (part 2, Q4), so the clause stands.
+    - **Part 2 (2026-11-18): the user answered register Q1–Q8 with option 1 (recommended),
+      and every §2 bundle reading B01–B21 applies as written.** Applied in this file:
+      A53 (power statements, §7.7) and A59's body sentence (§4, replacing "≲ 1 pt by
+      design"); Q1 (scored, verdict order, flowchart; §7.3, §7.6 row, Flag 13; B01–B05); Q2
+      ("includes" as lower bound ≤ v, H1's third verdict; §7.2, §7.3, §7.5, §7.6; B06–B08);
+      Q3 (the hybrid resolvability interval; §4; B09, B10); Q4 (the online encoder, §1;
+      B11, B12 — the sweep metric is 02's); Q5 (L1 and L2, mediation, anchor OK, the H3
+      estimator and H3b; §7.4, §7.5; B13–B18); Q6 (Δρ with |ρ_control|, the H5 verdicts,
+      the paired drop for an undefined Spearman, also for H1 and H4; §7.2, §7.5; B19–B21).
+      Q7 and Q8 are budget and gate questions and change nothing in 04. The threshold rows
+      of §7.6 are not rewritten: the readings sit beside them as marked clauses.
+    - *New, user decision after P0:* `frac_unstable_eq`, the 07 D9 I.8 readout, is an
+      exploratory secondary with no threshold (§7.5, §7.8).
