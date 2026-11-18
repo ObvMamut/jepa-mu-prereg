@@ -804,7 +804,8 @@ flowchart TD
     on the frozen 9 / 6 / 9 primary set that θ\* is computed from, and only there.
   - *When gate 3 changes a domain's cells, one predicted class can become empty (fix
     round 2; the verdict is **exclusion**, decided by the user at the G1 checklist,
-    2026-11-18).* θ\* stays frozen, but a tabular drop, a TAB swap or the SC choice
+    2026-11-18, and narrowed to an outcome-blind trigger by the controller the same day;
+    Flag 13).* θ\* stays frozen, but a tabular drop, a TAB swap or the SC choice
     changes which cells the domain scores. Example: θ\*_tab = 1.0 because six of the
     nine tabular cells saturate, and the only three cells below 1.0 belong to the slot
     gate 3 drops. Then every remaining tabular cell is predicted positive: the constant
@@ -813,11 +814,14 @@ flowchart TD
     1. The existing rules apply first and unchanged. A domain whose resolvable cells are
        all one sign is excluded (edge rule). Fewer than 12 resolvable cells in all makes
        H2 underpowered.
-    2. Otherwise, a domain whose **resolvable cells are all predicted the same class**
-       (`h2_predicted_positive` is true on every one of them, or false on every one) is
-       **excluded**, exactly as the edge rule excludes a one-signed domain. It is not
-       scored, it gets no balanced accuracy and no CI, and it is reported as **untestable
-       after G3**.
+    2. Otherwise, a domain is **excluded** iff **its filed predictions over its post-G3
+       scored cells are all one class**: `h2_predicted_positive` is true on every cell the
+       domain scores after gate 3's drop, swap or SC choice, or false on every one. ("Its
+       post-G3 scored cells" are all the domain's cells in the post-G3 grid, resolvable or
+       not.) The domain is not scored, it gets no balanced accuracy and no CI, and it is
+       reported as **untestable after G3**, as the edge rule treats a one-signed domain. The
+       trigger reads only filed predictions and the gate-3 cell set, never an outcome, so
+       gate 3 can evaluate it, and **the G3 ledger entry records it before any grid run**.
     3. Its consequences are those of the edge rule, stated here because the edge rule
        leaves them implicit:
        - *Falsification.* "CI includes 0.5 in ≥ 2 domains" counts only domains that have a
@@ -828,30 +832,47 @@ flowchart TD
        - *Pass.* "Balanced accuracy ≥ 0.75 in each domain with ≥ 6 resolvable cells" is
          read over the **scored** domains. An excluded domain neither passes nor fails,
          and the verdict is reported together with the number of domains that were scored
-         and the name of each excluded one. The rule adds no minimum number of scored
-         domains, because the edge rule has none either.
+         and the name of each excluded one.
+       - *Minimum scored domains (user decision, G1 checklist, 2026-11-18).* **H2 needs at
+         least 2 scored domains.** If fewer than 2 domains are scored after the edge rule
+         and the one-sided exclusion, H2 is declared **underpowered**: it is reported as
+         underpowered and never as support. Why: it mirrors the falsification clause's
+         "≥ 2 domains", which cannot fire with fewer than 2 CIs, and it closes a vacuous
+         pass. Without it H2 could pass on one scored domain, or on none when all three are
+         excluded.
     4. θ\* is **not** recomputed to rescue the domain. Recomputing after gate 3 would
        make the threshold depend on a gate-3 choice.
-    5. The case is known before any grid run whenever it follows from the filed
-       predictions alone (all of the domain's post-G3 cells predicted one class), so the
-       G3 ledger entry records it. When it arises only among the *resolvable* cells,
-       it is known after outcomes, by the same pre-registered rule that decides the edge
-       case.
+    5. **The other case is scored as filed.** A domain whose post-G3 predictions are
+       two-sided, but whose *resolvable* cells all happen to carry one predicted class, is
+       scored. Its prediction is one-sided there, so TPR = 1 and TNR = 0 (or the reverse),
+       balanced accuracy is exactly 0.5 and the stratified bootstrap CI is the single point
+       0.5. It cannot pass, and with ≥ 6 resolvable cells it counts toward the falsification
+       clause like any scored domain.
 
-    *Why exclusion (user decision, G1 checklist, 2026-11-18).* A constant prediction
-    scores balanced accuracy 0.5 by construction, whatever μ's ordering is, so the number
-    carries no evidence about μ. Scoring it would let a gate-3 timing choice push H2
-    toward "falsified" without any test of μ having taken place. Exclusion treats the
-    degenerate domain the way the edge rule treats a one-signed domain: undefined, not
-    a failure. The rule is fixed here, at gate 1, before any outcome exists, so it cannot
-    be chosen after seeing one.
+    *Why exclusion, and why the trigger is outcome-blind (user decision at the G1
+    checklist, 2026-11-18; the trigger is the controller's reading of it, the same day).*
+    A constant prediction scores balanced accuracy 0.5 by construction, whatever μ's
+    ordering is, so the number carries no evidence about μ. Scoring it would let a gate-3
+    timing choice push H2 toward "falsified" without any test of μ having taken place.
+    That is the case the user's question asked about: a gate-3 choice leaves the
+    *prediction* one-sided. Exclusion treats such a domain the way the edge rule treats a
+    one-signed domain: undefined, not a failure. The trigger is limited to the filed
+    predictions for two reasons.
+    - *The two rules are not symmetric.* In the edge rule a **true** class is empty, so
+      balanced accuracy is undefined (a recall over no cases). When the **predicted** class
+      is empty among the resolvable cells, balanced accuracy is defined, and it is 0.5.
+    - *An outcome-dependent trigger is a one-directional rescue.* Which cells are
+      resolvable is an outcome. A trigger that fired on it could only ever remove a domain
+      that would have scored 0.5, that is, one that would fail. It could never remove a
+      domain that would have passed. The rule is fixed here, at gate 1, before any outcome
+      exists, and the outcome-blind trigger keeps it so.
 
-    *The rejected alternative: score as filed.* The domain would be scored with a
-    one-sided prediction: TPR = 1 and TNR = 0 (or the reverse), balanced accuracy exactly
-    0.5, and the stratified bootstrap CI the single point 0.5. It could not pass, and with
-    ≥ 6 resolvable cells it would count toward the falsification clause like any scored
-    domain. This was the executor's pin before the checklist, and the round-2 re-review
-    recommended against it. The user chose exclusion.
+    *The rejected alternative: score as filed everywhere.* A domain with an all-one-class
+    post-G3 prediction would be scored too: TPR = 1 and TNR = 0 (or the reverse), balanced
+    accuracy exactly 0.5, the CI {0.5}. It could not pass, and with ≥ 6 resolvable cells it
+    would count toward falsification like any scored domain. This was the executor's pin
+    before the checklist, and the round-2 re-review recommended against it. The user chose
+    exclusion. Item 5 keeps that treatment for the outcome-dependent case only.
   - *What H2 now tests.* Within each domain, whether the cells μ places in the upper half
     have positive benefit and those in the lower half non-positive: "do higher-μ cells
     benefit more", scored on sign. It is a relative test, and it no longer tests the
@@ -1142,8 +1163,9 @@ adjudication in `99-redteam-report.md` §6.4).**
 **Added 2026-11-18 (the user's G1-checklist decision; adjudication in
 `99-redteam-report.md` §6.4 line 47 and §6.5 line 25).**
 
-13. **§7.3 — a domain whose resolvable cells are all predicted one class after a gate-3
-    drop, swap or SC choice is excluded, not scored as filed (user decision).** This
+13. **§7.3 — a domain whose filed predictions are all one class after a gate-3 drop,
+    swap or SC choice is excluded, not scored as filed (user decision; trigger narrowed
+    below).** This
     **replaces** the pin of fix round 2 ("scored as filed: BA = 0.5, cannot pass, counts
     toward falsification"), which Flag 10 records.
     - *The ruling.* Exclusion, worded like the edge rule: the domain is not scored and is
@@ -1154,12 +1176,23 @@ adjudication in `99-redteam-report.md` §6.4).**
       test runs over the scored domains, and the verdict is reported with their number.
       These three readings are the executor's statement of what the edge rule's text
       already implies. They apply to the edge rule itself, so they change no past reading.
-    - *For the user.* One consequence is worth seeing before the freeze. Because neither
-      rule sets a minimum number of scored domains, H2 could in principle pass on a single
-      scored domain after a drop. The report states the number of scored domains, and the
-      paper must not present such a pass as H2 holding across domains.
+    - *The minimum (user decision, G1 checklist, 2026-11-18).* H2 needs at least 2 scored
+      domains. Fewer than 2 after the edge rule and the one-sided exclusion makes H2
+      **underpowered** (reported as such, never as support). It mirrors the falsification
+      clause's "≥ 2 domains" and closes a vacuous pass on one scored domain or on none
+      (§7.3 item 3). The report still states the number of scored domains and names each
+      excluded one.
     - *What does not change.* The frozen θ\*, `>=`, the 9 / 6 / 9 set, the 21-cell
       arithmetic, and the absolute 12 (user-confirmed at the same checklist).
+    - *Narrowed by controller ruling, 2026-11-18, interpreting the user's G1 decision.* The
+      exclusion trigger is outcome-blind: the domain's **filed predictions over its post-G3
+      scored cells** are all one class, recorded in the G3 ledger entry before any grid run.
+      A domain that is two-sided post-G3 but one-class only among its resolvable cells is
+      scored as filed (BA = 0.5, CI {0.5}, cannot pass, counts toward falsification with
+      ≥ 6 resolvable cells). Why: the user's question was "if a gate-3 choice leaves the
+      prediction one-sided", and an outcome-dependent trigger could only remove domains that
+      would fail. §7.3 items 2 and 5 carry the wording. Adjudication: `99-redteam-report.md`
+      §6.5 line 28.
 
 **Added 2026-11-18 (the clean-room review of 07; adjudication in `99-redteam-report.md`
 §6.5 line 27).**

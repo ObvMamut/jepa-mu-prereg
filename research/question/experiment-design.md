@@ -145,6 +145,12 @@ science is explicitly out of scope (that is gap 6/9's paper, not this one):
 > - Record: `docs/architecture/01-model.md` §3.2 and Flag 19; `docs/architecture/99-redteam-report.md`
 >   §6.4 line 47 (item 4); ledger entry 5.
 
+> **Gloss (G1 confirmation, 2026-11-18, qualifier to the gloss above):** the "realized mean
+> ≈ 3.11" in the span gloss and in its confirmation is the mean of the conditioned
+> distribution. The spans actually placed differ further, because overlap rejection and the
+> trim of the final span change them (`docs/architecture/01-model.md` §3.2). The confirmed
+> rule is the distribution, ℓ ~ Geometric(1/4) conditioned to [1, 8], not the number 3.11.
+
 **μ computation:** transcribed from the Drive-vs-Decay released code (`jose-melo/
 drive-vs-decay`, slice 04), adapted only for our tokenizers; per-cell data-side spectra ×
 predictor-side term; **primary aggregation = unstable-mode count**; pre-listed secondaries

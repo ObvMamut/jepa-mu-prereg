@@ -781,11 +781,14 @@ data-layer findings of the same sync are in §6.5.
        40): **EXCLUDE.** The domain is not scored and is reported as untestable after G3,
        like the edge rule. This **replaces** the "score as filed" pin (§6.5 line 25).
     4. *The time-series span length* (§6.5 line 11): **confirmed.** ℓ ~ Geometric(1/4)
-       conditioned to [1, 8], realized mean ≈ 3.11.
+       conditioned to [1, 8]. The conditioned distribution's mean is ≈ 3.11, and the placed
+       spans differ further after overlap rejection and trimming (01 §3.2).
     5. *The AudioMNIST licence, recorded as MIT* (§6.5 line 10): **confirmed.** The
        licence swap rule does not trigger.
     The decisions are written into 04 §7.3 and Flag 13, 03 Flags 35 and 38, 05 Flag 16, 01
-    Flag 25, two marked research-question and experiment-design glosses, and ledger entry 5.
+    Flag 19 (the edited span bullet), two marked research-question and experiment-design
+    glosses, and ledger entry 5. A sixth decision, the minimum of 2 scored domains, was
+    made later the same day (line 30).
 
 **Still open after the checkpoint** (not on its list):
 - 07 Flag 19a: research-question.md:57, "EMA rate, mask ratio, and predictor scale are
@@ -802,11 +805,12 @@ the time-series loaders, the audio loaders, the tabular and CIFAR loaders). Each
 was ruled by the controller, or accepted by that task's review, before this round. This
 section records the ruling against the flag that the round wrote into each doc. Line 11
 was the one item that also needed the user (§6.4 line 47); the user confirmed it on
-2026-11-18. Lines 13 and 14 were added later
-the same day by Task 12 (the H5 controls). Lines 15–24 were added by the pre-G1 docs batch 2
-(the Task 10 and Task 11 rulings, the frozen-set ruling, C3's CSV fields and the data-helper
-review). Lines 25–27 were added by batch 3 (the user's G1 decisions, the reader
-path, the clean-room review).
+2026-11-18. Lines 13 and 14 were added later the same day by Task 12 (the H5 controls).
+Lines 15–24 were added by the pre-G1 docs batch 2 (the Task 10 and Task 11 rulings, the
+frozen-set ruling, C3's CSV fields and the data-helper review). Lines 25–27 were added by
+batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07). Lines
+28–30 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
+review, the user's minimum of 2 scored domains).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -862,8 +866,9 @@ path, the clean-room review).
 9. *06 Flag 9 — the "Adding a dataset" paragraph (06 §2.1):* **ACCEPT.** It documents the
    registry contract and adds no rule. It was pending since Task 6.
 10. *03 Flag 35 — the AudioMNIST licence is MIT* (`LICENSE` in the fetched repository,
-    © 2018 soerenab): **RECORDED**, and **confirmed by the user at G1, 2026-11-18** (§6.4 line 47, item 5).
-    The licence swap rule does not trigger. This closes 03 Flag 6 and §7's 03 resolution 6.
+    © 2018 soerenab): **RECORDED**, and **confirmed by the user at G1, 2026-11-18** (§6.4 line 47, item
+    5). The licence swap rule does not trigger. This closes 03 Flag 6 and §7's 03
+    resolution 6.
 11. *01 Flag 19 — the time-series span length (01 §3.2):* **ACCEPT as the controller's
     reading; confirmed by the user at G1, 2026-11-18** (§6.4 line 47, item 4).
     - "Truncated to [1, 8]" means conditioned. The nominal mean is 1/p = 4, and the
@@ -979,9 +984,10 @@ path, the clean-room review).
       feature. The qualities, tags and status stay out of the hash.
     - `metadata_projection_sha256` takes a new value for every OpenML row, so a manifest written
       under the narrower projection must be regenerated. No array-side rule changes.
-25. *04 Flag 13 — a domain whose resolvable cells are all predicted one class after a gate-3
-    drop, swap or SC choice is excluded (04 §7.3, Flag 10's pin replaced; the user's G1
-    decision, line 47 item 3):* **DECIDED by the user, 2026-11-18.**
+25. *04 Flag 13 — a domain whose predictions are all one class after a gate-3 drop, swap or
+    SC choice is excluded (04 §7.3, Flag 10's pin replaced; the user's G1 decision, line 47
+    item 3):* **DECIDED by the user, 2026-11-18.** *The trigger was narrowed the same day
+    by line 28: it reads the filed predictions only, not the resolvable cells.*
     - The domain is not scored, gets no balanced accuracy or CI, and is reported as
       untestable after G3, worded like the edge rule. θ\* is not recomputed.
     - The edge rule left three consequences implicit, and 04 §7.3 item 3 now states them. An
@@ -994,9 +1000,7 @@ path, the clean-room review).
       evidence about μ, and the rule is fixed before any outcome. The rejected alternative,
       "score as filed" (BA = 0.5, point CI, cannot pass, counts toward falsification), is
       recorded in §7.3.
-    - Worth seeing: no rule sets a minimum number of scored domains, so a pass on one scored
-      domain is possible in principle. The report states the number and the paper must not
-      present it as H2 holding across domains.
+    - The user then decided that H2 needs at least 2 scored domains (line 30).
 26. *01 Flag 25 / 03 Flag 38 / 05 Flag 16 / 06 Flag 14 — μ reads training data through the
     frozen `mu/reader.py` (01 §6.6 item 7, 03 §7, 05 §4.2 item 1, 06 §2):* **ACCEPT**
     (controller ruling, Task 13 fix round 1; commit `71d63f4`).
@@ -1011,9 +1015,17 @@ path, the clean-room review).
 27. *07 Flag 38 — clean-room clarifications F1–F14 (D1, D2, D5, D6, D8, D11, D13, D15, §7,
     §7.1; the clean-room review, commit `f837ea6`):* **ACCEPT** (controller ruling;
     documentation now matches the code).
-    - An implementation of μ written from 07 alone, without the μ code, its tests or its
+    - An implementation of μ written mostly from 07, without the μ code, its tests or its
       goldens, matched production on all 49,469 cell values of the 30 fixture cells at
       `%.12g`. It also matched on `degeneracy_report.json`, `smoke_pair.json` and the CSV.
+      The independence has limits, which the audit report states:
+      - The oracle also read 01 §6, 03 §1b and §5, 04 §6, the configs and the fixtures.
+      - It imported production's `tokenizers`, `masks` and `recipes`, so it did not check
+        those. They have their own clean-room checks (tokenizers: line 29; masks: running).
+      - Its choices A2 and A4 were steered by docstrings.
+      - The fixture never reaches D1's boundary, c_k < 0, the multiblock mask, the
+        mixed or escalation smoke-pair cases, or the audio rows. A re-run on an extended
+        fixture is pending.
       - In process, 34,640 of the 34,670 cell floats are bit-identical. The other 30 are
         the report-only `overlap_median`, at most 9.2e-16 apart.
       - `aggregate.unstable_count` matched the brute force on 900 adversarial boundary
@@ -1031,6 +1043,49 @@ path, the clean-room review).
     - 04 §6 should mirror 07 §7.1's new "C1 and C2, as built" paragraph (F11). It now does
       (04 Flag 14).
     - Source: `docs/audits/cleanroom-mu-estimator-2026-11-18.md`, §2–§5.
+28. *04 Flag 13 (narrowed) — the one-sided exclusion's trigger is outcome-blind (04 §7.3
+    items 2 and 5; line 25):* **DECIDED by the controller, 2026-11-18, interpreting the
+    user's G1 decision (line 47 item 3).**
+    - A domain is excluded as untestable after G3 only when **its filed predictions over
+      its post-G3 scored cells are all one class**. The G3 ledger entry records it before any
+      grid run.
+    - A domain whose post-G3 predictions are two-sided, but whose *resolvable* cells all
+      carry one predicted class, is **scored as filed**: BA = 0.5, CI {0.5}, it cannot pass,
+      and with ≥ 6 resolvable cells it counts toward falsification.
+    - Why: the user's question was "if a gate-3 choice leaves the prediction one-sided". The
+      two rules are not symmetric: in the edge rule a *true* class is empty and BA is
+      undefined, while an empty *predicted* class leaves BA defined at 0.5. A trigger that
+      fires after outcomes could only remove a domain that would fail, a one-directional
+      rescue.
+    - The first version of line 25, ledger Entry 5 and research-question's G1 confirmation
+      gloss said "resolvable cells". The G1 entry (Entry 6, written at the freeze) carries
+      a "Correction of Entry 5" section, and a research-question gloss corrects the gloss.
+29. *01 Flag 26 / 03 Flag 39 — clean-room tokenizer clarifications (01 §2.2–§2.3; 03 §1b.1,
+    §1b.2, §1b.4, §3.3, §7):* **ACCEPT** (controller ruling; documentation now matches the
+    code).
+    - An independent implementation of `tokenizers.py`, written from 01 and 03 alone,
+      matched production byte for byte on all 37 pool slugs and 8 synthetic tabular
+      manifests. No production defect was found, and no rule or μ byte changes.
+    - The spec was underdetermined in 12 places. The two with the largest μ effect were the
+      image layout (stored `(n, 3, 32, 32)`; tokens (row, col, channel) → 48; 8×8 grid
+      row-major) and the spectrogram layout (row-major (mel, frame)). Both were pinned only
+      in the Phase-1 plan and the module docstring. They are now in 01 §2.2.
+    - Also fixed: 03's "realized widths are written to the manifest" (false: `spec_for`
+      derives them from `train_level_counts`), 03's "embedding lookup" (contradicted the
+      one-hot rule), and 03's stale `fetch_openml` clause.
+    - Fix 5 of the report targets 07 D2 and is not in this change.
+    - Source: `docs/audits/cleanroom-tokenizers-2026-11-18.md`, §2–§4.
+30. *04 Flag 13 / §7.3 item 3 — H2 needs at least 2 scored domains:* **DECIDED by the user,
+    2026-11-18** (AskUserQuestion, at the G1 checklist).
+    - If fewer than 2 domains are scored after the edge rule and the one-sided exclusion
+      (line 28), H2 is declared **underpowered**: it is reported as underpowered, never as
+      support.
+    - It mirrors the falsification clause's "≥ 2 domains", and it closes a vacuous pass.
+      Without it H2 could pass on one scored domain, or on none when all three are excluded,
+      and falsification cannot fire with fewer than 2 CIs.
+    - Recorded in 04 §7.3 and Flag 13, and in a research-question gloss that also separates
+      the three authors (the user's minimum, the controller's trigger, and the executor's
+      statement of the edge rule's consequences).
 
 ---
 

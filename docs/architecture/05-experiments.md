@@ -204,7 +204,7 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
 **Stage A — gate 1 (the μ-freeze, before any GPU run).** Frozen artifact set:
 
 1. **μ pipeline code**: the **computed transitive in-repo import closure** of
-   `jepa_mu.mu.*` (predict, verify, spectrum, predictor_side, aggregate, controls), plus
+   `jepa_mu.mu.*` (predict, verify, reader, spectrum, predictor_side, aggregate, controls), plus
    `src/jepa_mu/data/tokenizers.py` and `masks.py`, plus every file under `configs/mu/` and
    `configs/backbones/`. It is computed by `jepa_mu.mu.verify.frozen_paths()` (Task 13), not
    listed by hand, so §4.3's `sha256sum` step takes its file list from that function.
@@ -398,8 +398,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   measured thermal discount); fix TAB-1..3 (≤ 0.5 A100-h class only — the load-bearing
   restriction; *as ruled 2026-11-09, replaced by the pilot-timing rule:* the three IDs
   are fixed at G3 from the measured pilot timing among the filed tabular rows, by the
-  TAB ID rule below (fix round 2; executor pin, confirmed by the user at G1, 2026-11-18). T-JEPA's
-  Table 11 puts every candidate above 0.5 A100-h: Adult 0.84, Helena 1.03, Jannis 1.27.
+  TAB ID rule below (fix round 2; executor pin, confirmed by the user at G1, 2026-11-18).
+  T-JEPA's Table 11 puts every candidate above 0.5 A100-h: Adult 0.84, Helena 1.03, Jannis 1.27.
   P5 budget risk: scaling row 10 by Table 11 gives ≈ 90 GPU-h instead of 43, so the plan
   rises to ≈ 224 h, or ≈ 236 h if the scratch row scales too. That is above the 180 h
   target, within the 240 h cap and the 300 GPU-h budget. The pilot-budget trigger below
@@ -423,8 +423,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     budget. At those rates "go only if ≤ 180 h" fails as planned, and without the rule
     below the pilot-budget trigger would fire.
   - **The TAB ID rule: which 3 tabular rows enter G3** (fix round 2; **executor pin,
-    confirmed by the user at the G1 checklist, 2026-11-18**). experiment-design §1 says only that
-    "the exact 3 IDs [are] fixed at gate 3 from pilot timing". Without a pinned rule
+    confirmed by the user at the G1 checklist, 2026-11-18**). experiment-design §1 says
+    only that "the exact 3 IDs [are] fixed at gate 3 from pilot timing". Without a pinned rule
     that would be a free choice made after seeing timing. The rule:
     1. **The three pre-listed primaries stand**: `adult`, `helena`, `jannis`.
     2. **Swap only an infeasible primary.** A tabular primary is *infeasible* iff the
@@ -512,7 +512,9 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
        combination tried, the slot costs, any TAB swap, the chosen combination, the
        dropped slug if any, and the sweep grid. After a drop the grid has 21 cells; 04
        §7.1 says how each statistic adapts, and 04 §7.3 says what happens if a
-       domain's predicted classes become one-sided. The thresholds are unchanged
+       domain's predicted classes become one-sided. The entry also records every domain
+       whose filed predictions over its post-G3 cells are all one class, which 04 §7.3
+       excludes as untestable, and how many domains H2 then scores (H2 needs at least 2). The thresholds are unchanged
        (research-question §1 glosses).
   - **The budget re-stated with the rule applied** (planning arithmetic only; the pilot
     replaces it).

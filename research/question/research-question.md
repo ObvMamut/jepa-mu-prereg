@@ -320,6 +320,32 @@ secondary for multiplicity control.
 > - Record: `docs/architecture/04-evaluation.md` §7.3 and Flag 13;
 >   `docs/architecture/99-redteam-report.md` §6.4 line 47 and §6.5 line 25; ledger entry 5.
 
+> **Gloss (G1 checklist, 2026-11-18; user decision on the minimum, controller ruling on the trigger, executor statement of consequences):** three records on H2's Falsification
+> bullet, each with its author. They qualify the G1 confirmation gloss above, which is left
+> as written.
+> 1. *The minimum (user decision).* H2 needs at least 2 scored domains. If fewer than 2
+>    domains are scored after the edge rule and the one-sided exclusion, H2 is declared
+>    **underpowered**: it is reported as underpowered, never as support. This mirrors "≥ 2
+>    domains" in the falsification clause above, and it stops H2 passing on one scored
+>    domain or on none.
+> 2. *The trigger (controller ruling, interpreting the user's decision to exclude).* The
+>    one-sided exclusion applies when the domain's **filed predictions over its post-G3
+>    scored cells** are all one class (`h2_predicted_positive` all true or all false), which
+>    gate 3 can see before any grid run. It does **not** apply when the predictions are
+>    two-sided but the *resolvable* cells happen to carry one predicted class: that domain is
+>    scored as filed (balanced accuracy 0.5, CI {0.5}, cannot pass, counts toward
+>    falsification with ≥ 6 resolvable cells). Why: balanced accuracy is defined when the
+>    predicted class is empty among resolvable cells, unlike the edge rule, and a trigger
+>    that fires after outcomes could only remove a domain that would fail.
+> 3. *The consequences (the executor's statement of what the edge rule implies; not user
+>    decisions).* An excluded domain has no CI, so it counts toward neither side of "≥ 2
+>    domains" in the falsification clause. Its resolvable cells still count toward the 12 of
+>    "< 12 of 24 (or 21) cells are sign-resolvable". The gloss above lists these under the
+>    user's decision. They are the executor's reading, and this gloss corrects the
+>    authorship.
+> - Record: `docs/architecture/04-evaluation.md` §7.3 items 2, 3 and 5 and Flag 13;
+>   `docs/architecture/99-redteam-report.md` §6.5 lines 28 and 30.
+
 ### H3 — Factorization ↔ the backbone-dependence mechanism (the sharpest theory-native test)
 
 - **Mechanism.** μ factorizes into data-side × predictor-side terms, so log μ is additive in

@@ -100,9 +100,9 @@ them are under-specified upstream — see Flags 2 and 3).
 | TS: ElectricDevices | univariate, len 96 | patch 8 | 12 | 8 | same |
 | TS: PenDigits | 2 channels × len 8 | **per-channel patch length 1** [PIN:G1]; token index = 8·c + t; learned channel embedding added at the (family-side) embedding layer | 16 | 1 | per-series, per-channel z-norm |
 | TS: pool alternates (`03-data.md` §1b) | univariate or multichannel, length L (fixed per dataset by R4) | **Generic rule R3:** p = the largest of {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L); T = ⌊L/p⌋ tokens per channel; trailing remainder dropped; multichannel token index = T·c + t. StarLightCurves p 16 (64 tok), Wafer 8 (19), TwoPatterns 8 (16), Crop 2 (23), MelbournePedestrian 2 (12; NaN rule R4a first), SpokenArabicDigits 4 (23 per channel × 13 channels = 299; L = max train length, right zero-pad after z-norm, R4b) [PIN:G1] | T·C | p | same (z-norm over valid samples, then pad) |
-| Audio: SpeechCommands v2 (35-class), AudioMNIST | waveform | resample 16 kHz mono, pad/crop to 1.0 s; log-mel per `03-data.md` §3.2 (canonical): n_fft 1024, win 1024 (Hann), hop 512, center=True, 32 mel bins (f_min 0 Hz, f_max 8 kHz), power 2.0, log(mel + 1e-6); → 32 mels × 32 frames; patch 4×4 on the spectrogram | 64 (8×8 grid) | 16 | per-mel-bin z-score, train-split stats, frozen |
+| Audio: SpeechCommands v2 (35-class), AudioMNIST | waveform | resample 16 kHz mono, pad/crop to 1.0 s; log-mel per `03-data.md` §3.2 (canonical): n_fft 1024, win 1024 (Hann), hop 512, center=True, 32 mel bins (f_min 0 Hz, f_max 8 kHz), power 2.0, log(mel + 1e-6); → 32 mels × 32 frames; patch 4×4 on the stored spectrogram `(n, 32 mel, 32 frame)`; token index 8·i_mel + j_frame (row-major over the 8×8 grid, mel block first); inside a token, coordinate 4·a + b = x[:, 4·i + a, 4·j + b] (row-major in (mel, frame)) | 64 (8×8 grid) | 16 | per-mel-bin z-score, train-split stats, frozen |
 | Tabular (3 slots, OpenML IDs fixed at gate 3) | F features | one token per feature (FT-Transformer-style slot structure, per T-JEPA semantics 2410.05016); numerical → standardized scalar; categorical → stored as integer codes (`03-data.md` §3.3), expanded by the tokenizer to **one-hot raw tokens**, width **min(n_levels_train, 15) + 1**: the 15 most frequent train levels keep their own slots (ties by code order), the last slot pools rare and eval-time unseen levels (`03-data.md` §1b.1 R6) [PIN:G1]. **Token order (controller ruling, 2026-11-18; Flag 18):** the numeric columns first, then the categorical columns, each in manifest order (`manifest["tabular"]["numeric_columns"]`, then `["categorical_columns"]`) | F (primaries ≤ 54; pool alternates Higgs 28, ALOI 128) | 1 (num) / ≤16 (cat) | per-feature z-score (numerical), train stats |
-| Anchor: CIFAR-100 | 32×32 RGB | patch 4×4×3 | 64 (8×8 grid) | 48 | per-channel mean/std, train stats |
+| Anchor: CIFAR-100 | 32×32 RGB | patch 4×4×3 on the stored channel-first array `(n, 3, 32, 32)`; token index 8·i + j (row-major over the 8×8 grid); inside a token, coordinate 12·r + 3·s + c = x[:, c, 4·i + r, 4·j + s], i.e. the patch flattened as (row, col, channel) → 48 | 64 (8×8 grid) | 48 | per-channel mean/std, train stats |
 
 Why these specific low-level audio numbers: hop 512 with center=True gives exactly
 n_frames = 1 + ⌊16000/512⌋ = 32 frames per 1.0 s clip under torchaudio's convention,
@@ -121,7 +121,7 @@ re-verified at download time and recorded (experiment-design §1's fragility rul
 
 ### 2.3 What the tokenizer does NOT include
 
-No learned parameters, no augmentation, no family-specific logic. The learned pieces —
+No learned parameters, no augmentation, no family-specific logic, and no normalization: every standardization in §2.2's last column is applied once at prep (`03-data.md` §3) and is already in the processed arrays, so `tokenize` is a pure layout map. It neither re-normalizes nor checks for NaN (03 §3.1's guard runs at prep). Interface: `tokenize(spec, x)` returns `Tokens(values (n, T, D_max) in the input's dtype, zero beyond each token's width; width (T,) int64)`, with tabular input `x = (num (n, Fn) float, cat (n, Fc) integer codes)`; `flatten` returns (n, N) C-contiguous float64; `coord_token_index` returns (N,) int64. The learned pieces —
 linear embedding to family width, positional embeddings, channel embeddings, mask
 vectors — all live in §4/§5 on the family side, because μ's data-side term must not see
 them.
@@ -573,25 +573,26 @@ pipeline later and get **bit-identical** outputs on the same machine. Requiremen
    (`(A + A.T)/2`); eigenvalues sorted; no iterative/randomized solvers.
 6. **Canonical output.** JSON with sorted keys and `%.12g` float formatting; one file per
    cell plus a manifest.
-7. **The hash manifest** covers the **computed import closure**, not a hand-written list: the
-   transitive in-repo closure of every module under `src/jepa_mu/mu/` (predict, verify,
-   spectrum, predictor_side, aggregate, controls) plus `data/tokenizers.py` and
-   `data/masks.py` (sorted, SHA-256 each, plus a top-level SHA-256), together with every file
-   under `configs/mu/` and `configs/backbones/`, the `uv.lock`-resolved versions of
+7. **The hash manifest** covers the **computed import closure**, not a hand-written list:
+   the transitive in-repo closure of every module under `src/jepa_mu/mu/` (predict, verify,
+   reader, spectrum, predictor_side, aggregate, controls) plus `data/tokenizers.py` and
+   `data/masks.py` (sorted, SHA-256 each, plus a top-level SHA-256), together with every
+   file under `configs/mu/` and `configs/backbones/`, the `uv.lock`-resolved versions of
    numpy/scipy/python, and the SHA-256 of every dataset manifest. The set is computed by
    `jepa_mu.mu.verify.frozen_paths()` (Task 13), which walks the imports with `ast`, and
-   `verify` fails on any file of the closure that the manifest does not list (Flag 24).
-   μ reads its training data through the frozen `src/jepa_mu/mu/reader.py` (Flag 25), so
-   `data/registry.py`, `data/splits.py` and sklearn are **not** in the closure, which is
-   21 files. Why
-   computed: `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and init
-   std, so it is part of what μ depends on. A hand list that omitted it would let the
+   `verify` fails on any file of the closure that the manifest does not list (Flag 24). μ
+   reads its training data through the frozen `src/jepa_mu/mu/reader.py` (Flag 25), so
+   `data/registry.py`, `data/splits.py` and sklearn are **not** in the closure, which is 21
+   files.
+
+   Why computed: `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and
+   init std, so it is part of what μ depends on. A hand list that omitted it would let the
    recipe loader change after the freeze, and the "hostile re-run" claim below would fail.
-   The manifest plus all outputs are committed, and
-   the gate-1 timestamp is the commit time plus an external timestamp (mechanism — e.g.,
-   push to a public remote — is the engineering doc's call; the requirement here is only
-   that it is free, keyless, and third-party-verifiable, per constraints.md tooling
-   rules).
+
+   The manifest plus all outputs are committed, and the gate-1 timestamp is the commit
+   time plus an external timestamp (mechanism — e.g., push to a public remote — is the
+   engineering doc's call; the requirement here is only that it is free, keyless, and
+   third-party-verifiable, per constraints.md tooling rules).
 8. **Verification command.** `python -I -m jepa_mu.mu.verify` re-runs everything and diffs
    against committed outputs; CI-style exit code. The training harness runs the hash
    check (not the full re-run) at every run start and refuses on mismatch.
@@ -952,3 +953,26 @@ adjudication in `99-redteam-report.md` §6.5 line 26).**
       wrong because SpokenArabicDigits (60,864 / 40,704 / 81,408) and ALOI are larger than
       Jannis, so the title and a note under the table now say what the rows are. A
       hand-wrapped line in §6.6 item 7 was re-wrapped.
+
+**Added 2026-11-18 (clean-room tokenizer clarifications; adjudication in
+`99-redteam-report.md` §6.5 line 29).**
+
+26. **Clean-room tokenizer clarifications, 2026-11-18 (§2.2, §2.3).** An independent
+    implementation of `tokenizers.py`, written from 01 and 03 alone, matched production byte
+    for byte on all 37 pool slugs (`docs/audits/cleanroom-tokenizers-2026-11-18.md`). It found
+    that the spec left the image and spectrogram layouts, and the tokenizer's interface,
+    open. They were pinned only in the Phase-1 plan and the module docstring. This round
+    writes what production already does into the spec.
+    - *Image (§2.2, anchor row).* Stored `(n, 3, 32, 32)`, channel-first. Token 8·i + j over
+      the 8×8 grid. Inside a token the 48 values run (row, col, channel). Why it matters: the
+      grid order decides which pixels the multiblock mask covers, and the order inside a
+      token permutes x and changes the subsample hash. A natural CHW reshape would give
+      (channel, row, col) instead.
+    - *Spectrogram (§2.2, audio row).* Stored `(n, 32 mel, 32 frame)`. Token
+      8·i_mel + j_frame. Inside a token, row-major in (mel, frame). Transposing the grid
+      would send the same `rng(12345)` block corners to different tokens.
+    - *§2.3.* The tokenizer does no normalization (the processed arrays are already
+      standardized at prep), so re-z-scoring, which is not bit-idempotent in float32,
+      never happens. The `tokenize`, `flatten` and `coord_token_index` interface and dtypes
+      are stated.
+    - No rule changes and no μ byte changes.

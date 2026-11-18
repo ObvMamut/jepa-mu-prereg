@@ -168,7 +168,10 @@ and flagged for the user. It is never silently swapped.
 
 - p = the largest value in {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L);
 - tokens per channel T = ⌊L/p⌋, non-overlapping, token width p;
-- the L − p·T trailing samples are dropped (the first p·T samples are kept).
+- the L − p·T trailing samples are dropped (the first p·T samples are kept);
+- (C, L) per row are the pinned constants of §1b.3, with SpokenArabicDigits' L = 93 by R4b.
+  `spec_for` does not read them from the manifest for non-tabular rows, and `tokenize`
+  refuses any input whose per-sample shape is not (C, L).
 
 *Why this form.* It reproduces all three primaries exactly (FordA 16 → 31, ElectricDevices
 8 → 12, PenDigits 1 → 8 per channel; arithmetic in §1b.4), so it adds no new freedom to
@@ -238,9 +241,8 @@ feature with n_levels_train levels: one-hot of width **min(n_levels_train, 15) +
   the `__missing__` level of §3.3. In terms of the manifest, it is the number of codes
   whose train count (`train_level_counts`) is > 0.
 - The 15 most frequent train levels get their own slots 0…14, ordered by (count
-  descending, code ascending). **Ties are broken by code order**, the code being the
-  index in the ARFF-declared category order as returned by `fetch_openml` with
-  `__missing__` appended last.
+  descending, code ascending). **Ties are broken by code order**, the code being defined in
+  the next bullet (the declared order, `__missing__` last).
 - **What "code" means exactly (clarified in Phase 1 Task 9; Flag 30).**
   - The code of a level is its index in the order the OpenML features record
     **declares** the categories: the `nominal_value` list of `data/features/<id>`, read
@@ -264,12 +266,16 @@ feature with n_levels_train levels: one-hot of width **min(n_levels_train, 15) +
   hence the slot assignment, hence μ's input.
 - The last slot (index width − 1) pools every rarer level and every level unseen in
   train. With ≤ 15 levels that slot exists but is empty in train (a zero-variance
-  coordinate, which 07 D7 excludes and reports).
+  coordinate, which 07 D7 excludes and reports). A code outside the declared range
+  [0, len(levels)) is not a level. The loader cannot produce one (the `IntegrityError`
+  bullet above), and `tokenize` raises on it rather than pooling it.
 - The number of feature tokens is F = n_numeric + n_categorical (target excluded). The
   masked count per row is **round_half_up(0.5·F)**, uniformly over the F tokens, and
   p_tgt = round_half_up(0.5·F)/F (07 D5).
-- Level maps and the realized widths are computed from train and written to the manifest;
-  that is the pinned artifact. The doc pins the rule and (for Adult) the expected result.
+- The manifest records the level map (`tabular.levels`, in code order) and the train counts
+  (`tabular.train_level_counts`, one per code); together they are the pinned artifact. Widths
+  and code→slot maps are not stored: the frozen `tokenizers.spec_for` derives them from the
+  counts by this rule. The doc pins the rule and (for Adult) the expected result.
 
 **R7 — Split counts.** Every holdout size is `round_half_up(frac · n)` (plan Task 6
 `holdout`), not sklearn's `ceil`, so that the counts in this document are reproducible by
@@ -337,9 +343,9 @@ assert the equality, which is a free integrity check on the determinism contract
 fields are excluded: `upstream_sorted_*` exists on the anchor row only, and
 `frac_unstable_replicate` on the mask-ratio rows only (07 D15).
 
-**How an alternate replaces a primary (fix round 2, 2026-11-18; executor pin, **confirmed by
-the user at the G1 checklist, 2026-11-18**).** The row order of this table is the replacement order
-within a domain. A primary is replaced only in two cases, and only by the next alternate
+**How an alternate replaces a primary (fix round 2, 2026-11-18; executor pin,
+confirmed by the user at the G1 checklist, 2026-11-18).** The row order of this table is
+the replacement order within a domain. A primary is replaced only in two cases, and only by the next alternate
 of its domain, in this table's order, that is not itself excluded:
 
 - *A download or parse failure* (gate 2; §1, `05-experiments.md` G2). This applies in
@@ -416,7 +422,7 @@ OpenML's metadata cannot confirm (§2.3, Flag 18).
 
 p_tgt follows 07 D5: the mean target fraction over the 1,024 mask draws, which is exact for
 the closed-form masks (R5, R6, §3.2) and is computed at P0 for the multiblock masks.
-N is the flattened coordinate count the μ data side sees (token-major, valid coordinates).
+N is the flattened coordinate count the μ data side sees: each token contributes exactly its own width (a categorical token its one-hot width, with no padding to the widest token), and the tokens are concatenated in token order (token-major). SpokenArabicDigits' R4b zero padding is data, not token padding, so its N = 299·4. `tokenizers.flatten` returns this as a C-contiguous float64 (n, N) array, an exact cast from the stored float16/float32, which is the x that 07 §7.1 step 1 asserts and D15 hashes.
 
 | Slug | Tokenizer | T | Width / token | N | Mask kind | Masked tokens | p_tgt |
 |---|---|---|---|---|---|---|---|
@@ -436,15 +442,14 @@ N is the flattened coordinate count the μ data side sees (token-major, valid co
 | `higgs` | tab, 28 num | 28 | 1 | 28 | tab_subset | 14 | 0.5 |
 | `aloi` | tab, 128 num | 128 | 1 | 128 | tab_subset | 64 | 0.5 |
 | `cifar100` | img: patch 4 | 64 | 48 | 3,072 | multiblock (07 D13), batch 256 | realized | ≈ 0.428 (exact expectation 0.428373; the pinned 1,024-draw stream gives 0.42589), computed at P0 |
-| `cifar100ctx20` … `ctx85` | as `cifar100` | 64 | 48 | 3,072 | multiblock, enc scale per §1b.5 | realized | ≈ 0.428 (the oracle's 0.4353–0.4365 is one 40-batch size mix seen seven times; 07 Flag 33), computed at P0 |
-| `cifar100pis0002` … `pis1000` | as `cifar100` | 64 | 48 | 3,072 | multiblock, the anchor's own configuration | realized | identical to `cifar100`'s (same mask stream) |
+| `cifar100ctx20` … `ctx85` | as `cifar100` (its own spec entry under the smoke slug, identical geometry; it reads `cifar100`'s processed train file) | 64 | 48 | 3,072 | multiblock, enc scale per §1b.5 | realized | ≈ 0.428 (the oracle's 0.4353–0.4365 is one 40-batch size mix seen seven times; 07 Flag 33), computed at P0 |
+| `cifar100pis0002` … `pis1000` | as `cifar100` (its own spec entry under the smoke slug, identical geometry; it reads `cifar100`'s processed train file) | 64 | 48 | 3,072 | multiblock, the anchor's own configuration | realized | identical to `cifar100`'s (same mask stream) |
 
 *Adult's N = 88* is the rule applied to the OpenML-declared categories: widths 10
 (`workclass`: 8 declared + `__missing__` = 9 levels), 16 (`education`: 16), 8
 (`marital-status`: 7), 16 (`occupation`: 14 + missing = 15), 7 (`relationship`: 6), 6
 (`race`: 5), 3 (`sex`: 2) and 16 (`native-country`: 41 + missing, capped), summing to 82,
-plus 6 numeric tokens. This assumes every declared level occurs in train. The realized
-widths come from train at prep and replace this expectation in the manifest; the other
+plus 6 numeric tokens. This assumes every declared level occurs in train. The realized widths follow from the manifest's `train_level_counts` (derived by `spec_for`, not a stored field). In the realized train split every declared Adult level occurs (the rarest, `Holand-Netherlands`, once), so the realized N is 88; the other
 four tabular rows have no categorical feature.
 
 **The patch rule, worked.** ✓ means ⌊L/p⌋ ≥ min(12, L). Read the p columns from left
@@ -886,7 +891,7 @@ path from §2.2.
 |---|---|---|
 | Numerical features | z-score with train-split mean/std; missing values → train-split median, imputation count recorded in manifest | Boring and standard; quantile tricks would add an unforced degree of freedom to the μ input |
 | Categorical features | Stored as integer codes; the literal value `"?"` (Adult) is **its own category**, not missing (OpenML returns it as NaN, so a NaN in a categorical column becomes the level `__missing__`, never imputed). The tokenizer expands each code to a **one-hot raw token** of width **min(n_levels_train, 15) + 1** (R6 of §1b.1 is the exact rule: ties by code order, `__missing__` counted as a level, the last slot pooling every rarer or unseen level): the 15 most frequent train-split levels keep their own slots, all rarer levels share the last (pooled) slot, and categories unseen in train map to that same pooled slot (`01-model.md` §2.2, canonical — μ's data-side spectrum needs an un-learned vector representation, and a bare integer index would impose a fake ordinal structure) | Adult's "?" is informative non-response; dropping or imputing it discards signal and changes published row counts |
-| Tokenization | **One token per feature**, FT-Transformer-style: numerical → learned per-feature affine embedding; categorical → embedding lookup (see `01-model.md`) → Adult 14, Helena 27, Jannis 54 tokens (pool alternates: Higgs 28, ALOI 128) | As designed (T-JEPA semantics, arXiv:2410.05016). Note Jannis' 54 tokens exceeds the design's "TS/tabular cells use ≤ 32 tokens" throughput aside — see Flags |
+| Tokenization | **One token per feature**, FT-Transformer-style: the tokenizer emits a width-1 standardized scalar per numerical feature and the one-hot of the row above per categorical feature; the learned per-feature affine embedding of each is on the family side (`01-model.md` §2.3, §4.2) → Adult 14, Helena 27, Jannis 54 tokens (pool alternates: Higgs 28, ALOI 128) | As designed (T-JEPA semantics, arXiv:2410.05016). Note Jannis' 54 tokens exceeds the design's "TS/tabular cells use ≤ 32 tokens" throughput aside — see Flags |
 | Mask distribution | Random feature-subset masking, ratio 0.5 (uniform over features, resampled per step); exactly round_half_up(0.5·F) of the F feature tokens (Adult 7, Helena 14, Jannis 27, Higgs 14, ALOI 64) | T-JEPA semantics (arXiv:2410.05016), as designed |
 
 ### 3.4 Anchor (CIFAR-100)
@@ -942,8 +947,10 @@ is gate-1 frozen: part of the code hash, computed at P0 on CPU, before any GPU r
 
 - **Token tensors:** the exact tokenized **train-split** tensors produced by §3's pipeline —
   the same code path training uses, not a re-implementation. Dtype float64 for spectrum
-  work (CPU; RAM is ample: the largest token tensor, SC at 84,843 × 64 tokens × 16 dims,
-  is ~700 MB in float64).
+  work (CPU; RAM is ample). The full SpeechCommands train split would be 84,843 × 64
+  tokens × 16 dims, about 700 MB in float64, but μ never builds it: the sample cap below
+  limits μ's x to 20,000 rows. The largest x μ builds is the CIFAR anchor's, 20,000 × 3,072
+  float64 = 492 MB (07 §7.1).
 - **Sample cap:** min(n_train, 20,000) samples, drawn uniformly with `rng(0)` and the index
   list hashed. Ten of the 20 datasets exceed the cap (`cifar100`, `sc35`, `sc11`, `sc35b`,
   `sc35c`, `adult`, `helena`, `jannis`, `higgs`, `aloi`); the rest keep all their train rows
@@ -1117,8 +1124,10 @@ data/
 ```
 
 **The arrays in each split file (Flag 32).**
-- Every dataset has `x` (float16 spectrograms; float32 series, images and numeric
-  features) and `y` (int64, dense in [0, C)).
+- Every dataset has `x` and `y`. `x` is already standardized as §3 says: float16
+  spectrograms `(n, 32 mel, 32 frame)`; float32 series `(n, C, L)`; float32 images
+  `(n, 3, 32, 32)`, channel-first; float32 numeric features `(n, Fn)`. `y` is int64, dense
+  in [0, C).
 - A tabular dataset adds `cat`, `(n, Fc)` int64, with the category codes of R6. Its `x`
   is then only the **numeric block**, `(n, Fn)`, z-scored. `Fc` may be 0, as for Helena,
   Jannis, Higgs and ALOI, in which case `cat` has shape `(n, 0)`.
@@ -1591,3 +1600,27 @@ lines 25–26).**
       No other doc repeated the claim.
     - *Polish.* Flag 26's "flags 28–36" now reads "28–37", and one hand-wrapped line of
       Flag 37 was re-wrapped.
+
+**Added 2026-11-18 (clean-room tokenizer clarifications; adjudication in
+`99-redteam-report.md` §6.5 line 29).**
+
+39. **Clean-room tokenizer clarifications, 2026-11-18 (§1b.1, §1b.2, §1b.4, §3.3, §7).** An
+    independent implementation of `tokenizers.py`, written from 01 and 03 alone, matched
+    production byte for byte on all 37 pool slugs
+    (`docs/audits/cleanroom-tokenizers-2026-11-18.md`, §4 fixes 4 and 6 to 13). Each edit
+    records what production already does, and no rule changes.
+    - *The manifest does not store widths (§1b.1).* The text said the realized widths were
+      "written to the manifest". The manifest stores `levels` and `train_level_counts`, and
+      `spec_for` derives the widths and the code→slot map from them. §1b.1 and §1b.4's Adult
+      sentence now say so. Adult's realized N is 88, because every declared level occurs in
+      train (`Holand-Netherlands` once).
+    - *The stale clause (§1b.1).* The tie-break bullet still said "as returned by
+      `fetch_openml`", which the next bullet already replaces (Flag 30). It now points to
+      that bullet.
+    - *An undeclared code (§1b.1).* `tokenize` raises on a code outside the declared range.
+      The loader cannot emit one.
+    - *N and the layout (§1b.4, §7).* N counts each token's own width with no padding.
+      `flatten` returns C-contiguous float64. The stored array layouts are stated.
+    - *R3's (C, L) (§1b.1), the smoke rows' tokenizer (§1b.2) and the §3.3 Tokenization
+      row* ("embedding lookup" contradicted the one-hot rule) are reworded.
+    - *Not in this doc.* Fix 5 of the report, the sentence for 07 D2, is 07's to carry.
