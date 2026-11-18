@@ -1,0 +1,39 @@
+# B2, the Conv/TCN family. FROZEN at gate 1: this file's sha256 is pinned in the
+# pre-registration, so an edit after the freeze is a logged deviation, not a config tweak.
+#
+# Why a file and not code, and why one top-level key: see b1.yaml.
+#
+# Sources: 01 §4.5 (dims), 07 D6 (predictor init), 02 §1.4 (EMA). Field meanings and the loader's
+# checks: src/jepa_mu/models/recipes.py.
+backbone:
+  name: b2
+  d_fam: 128            # constant conv width = probe feature dim
+  trunk:                # residual convs over the EMBEDDED token grid, not raw input (01 §4.5, Flag 5)
+    kind: conv
+    stages: 4
+    blocks_per_stage: 3 # block = [GroupNorm -> GELU -> conv -> GroupNorm -> GELU -> conv] + identity
+    groups: 8           # GroupNorm(8): batch-size independent, no running stats to checkpoint
+    kernel_2d: 3        # spec / img: the 8x8 token grid, 3x3, padding 1, every stage
+    kernel_1d: 9        # ts / tab: 9 taps = a 3x3 kernel's parameter count (128*128*9)
+    dilation_ts: [1, 2, 4, 8]   # per stage, TCN-style, "same" padding
+    dilation_tab: [1, 1, 2, 2]  # per stage, over feature tokens in manifest column order
+  pred_dim: 128         # predictor: pre-norm ViT, d_fam -> 128 -> d_fam, final LN before out_proj
+  pred_depth: 3
+  pred_heads: 4
+  mlp_ratio: 4          # the predictor's MLP ratio
+  init:
+    pred_proj:          # predictor in_proj / out_proj: weight trunc_normal_(std, a, b), bias constant
+      std: 0.02
+      a: -2.0           # ABSOLUTE bounds (upstream tensors.py:37): 100 SD at std 0.02, never binds
+      b: 2.0
+      bias: 0.0
+    tables:             # learned positional / channel embeddings, mask vector, mask query
+      std: 0.02
+      a: -2.0
+      b: 2.0
+    modules: torch_default  # every other Linear / Conv / norm keeps torch's own init (02 §1.8)
+  ema:                  # teacher momentum (02 §1.4): a frozen recipe pin, NOT a mu input (07 D12)
+    m0: 0.996
+    m_end: 1.0
+    schedule: linear
+    steps: epoch_cap    # over the epoch cap's total step count, not the realized stop
