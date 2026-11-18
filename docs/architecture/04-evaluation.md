@@ -59,7 +59,8 @@ gate-3 exception: it is the per-domain median `frac_unstable`, computed from μ 
 frozen with the predictions at gate 1 (§7.3). The gate-3 exceptions are now the audio
 candidate (`03-data.md` §6) and the outcome-blind budget degradation rule
 (`05-experiments.md` G3), which may drop one tabular slot and may cut the LR sweep to
-{3e-4, 1e-3} (`02-training.md` §4.2). All of them read pilot timing only. *Fix round 2
+{3e-4, 1e-3} (the pretraining sweep only; the probe grid {3e-4, 1e-3, 3e-3} is never cut)
+(`02-training.md` §4.2). All of them read pilot timing only. *Fix round 2
 (2026-11-18):* gate 3 also applies the TAB ID rule (`05-experiments.md` G3;
 `03-data.md` §1b.2), which swaps a tabular primary only if timing makes it infeasible.
 That rule is an executor pin that the user confirmed at the G1 checklist (2026-11-18).
@@ -114,9 +115,12 @@ the *layer* is not a degree of freedom at all.
 | Input | cached mean-pooled terminal features (§1), train split; labels from `03-data.md` splits |
 | Optimizer | AdamW, weight decay 0, cosine decay to 0, 100 epochs, batch 1024 |
 | LR | chosen from the pinned symmetric grid **{3e-4, 1e-3, 3e-3}** by validation accuracy, independently per (cell, arm, training seed); identical grid and rule everywhere |
+| Fits and LR selection | Each (run, checkpoint) gets **9 fits** (3 LRs × 3 probe seeds). The LR is chosen by the mean over the 3 probe seeds of val top-1 at epoch 100; ties go to the smaller LR. The endpoint is the mean over the 3 seeds of test top-1 at the chosen LR. *Why:* one LR per run, shared by its probe seeds, keeps the rule a single deterministic function of validation data, so no seed can pick a lucky LR for itself |
+| Fit mechanics | `drop_last=False`; a reshuffle every epoch from the probe seed's generator; cosine stepped per step to 0 with no warmup; BN in train mode while fitting and in eval mode (running stats, momentum 0.1) at val and test. *Why:* each of these is a coin-flip a second implementer would otherwise make differently, and none of them favours either arm |
 | Loss / metric | cross-entropy; endpoint = **top-1 test accuracy**, evaluated once, at the end |
 | Probe seeds | 3 per training run (vary probe init + data order); endpoint per run = mean over probe seeds |
-| Cost | sub-minute per fit at our scale (arXiv:2501.18452); the full ~250-fit eval phase is budgeted at 5 GPU-h (experiment-design §6 row 13) |
+| Cost | sub-minute per fit at our scale (arXiv:2501.18452); the eval phase: **2,664 linear fits** (296 probed checkpoints × 9) plus 216 attentive fits is budgeted at 5 GPU-h (experiment-design §6 row 13). The 296 checkpoints are 72 P primaries, 24 H_fix, 6 anchor primaries, 2 anchor H_fix, 120 S and 72 R |
+| Device | Linear probes and kNN on **CPU** in float32, with a thread count fixed at G3 and recorded in the env fingerprint. The attentive probe runs on the GPU. *Why:* floating-point results differ by device, and CPU probes cost 0 GPU-h |
 
 **Why a 3-point LR grid is not "tuning."** Optimal probe LR shifts with the pretraining
 setup (arXiv:2501.18452), so a single global LR would systematically favor whichever arm
@@ -139,11 +143,15 @@ both checkpoints (requirement on `02-training.md`).
 
 ### 3.1 kNN (no-knob companion)
 
-Cosine similarity on L2-normalized cached features; gallery = train split, queries = test
-split; k ∈ {10, 20, 200}; similarity-weighted vote with temperature 0.07 (pinned). No
-training, no seeds, zero tunable optimization — which is exactly its value: a probe-free
-cross-check that the LP ranking is not a probe artifact. Used for **ranks only**;
-absolute kNN numbers are explicitly not comparable across settings (arXiv:2407.12210).
+Cosine similarity on L2-normalized cached features; gallery = the train split minus val,
+queries = test split; k ∈ {10, 20, 200}; similarity-weighted vote with temperature 0.07
+(pinned). The vote weights are exp(s/τ), with s the cosine similarity and τ = 0.07. Each
+class scores the sum of its neighbours' weights, and ties go to the smallest class index.
+kNN is computed on every probed checkpoint of every arm. No training, no seeds, zero
+tunable optimization — which is exactly its value: a probe-free cross-check that the LP
+ranking is not a probe artifact. Used for **ranks only**; absolute kNN numbers are
+explicitly not comparable across settings (arXiv:2407.12210). "Ranks only" means it feeds
+only the within-domain Spearman of a kNN-based benefit column, which is secondary.
 
 ### 3.2 Attentive-probe delta (context, once per domain)
 
@@ -155,27 +163,45 @@ per fit; reported as the domain-mean of (attentive − linear) test accuracy. Pu
 probe understates patch-local JEPA representations in each domain (arXiv:2506.10178) —
 context for interpretation, never an input to H1–H5 scoring.
 
+*Pinned architecture and scope.* It runs on **Arm P's** seed-0 primary checkpoint of each
+of the 24 grid cells. The block is LN on keys and values, then cross-attention from 4
+learned queries (init N(0, 0.02)) with 4 heads at width d_fam. There is no MLP and no
+residual. The concatenated query outputs go through BN(affine = False), then Linear. It
+uses the §2 recipe (3 LRs × 3 seeds) and runs on the GPU. *Cost:* ≈ 1.5–3.5 GPU-h
+(estimate). *Why:* every detail a second implementer could vary (the norm placement, the
+query init, the extra layers) is fixed here, so the probe is one frozen object and its
+parameter count is the one reported above.
+
 ### 3.3 Arm R floor
 
 Random-init encoder (3 init seeds) → identical frozen-probe protocol. Near-free, and it
 contextualizes every benefit number against "any features at all" (the random-init
 control pattern of arXiv:2610.32067). Reported per cell next to Arms P and S.
 
-### 3.4 Retrieval-bits-vs-chance audit (the degeneracy gate)
+*Pinned semantics.* The encoder is evaluated in eval mode at init, with BN running stats at
+their init values and no recalibration. **The anchor has no Arm R.** *Why:* recalibrating
+the BN statistics on data would give the floor a small piece of training, and then it would
+no longer mean "any features at all".
+
+### 3.4 Retrieval-vs-chance audit (the degeneracy gate)
 
 Probe accuracy and healthy rank can coexist with **zero retrievable instance
 information** (arXiv:2608.20516) — the one failure mode that would silently poison every
-endpoint above. The audit, run on the primary checkpoint of every pretraining run
-(Arm P grid cells + anchor; it needs a mask distribution, so supervised arms have no
-analogue):
+endpoint above. The audit, run on the **primary checkpoint** of every Arm P run and the
+anchor (it needs a mask distribution, so supervised arms have no analogue), read with the
+**online** encoder (the same encoder §5's mediators read):
 
-- Take the cell's 2,048-sample `medprobe` set (`03-data.md` §5.3). Embed each sample
-  twice under two independently drawn masks from the cell's pinned mask distribution
-  (mask seeds 1001/1002, frozen), mean-pooled terminal features, L2-normalized.
-- Retrieval: for each view-1 embedding, rank all 2,048 view-2 embeddings by cosine;
-  record top-1 accuracy and MRR.
+- Take the cell's 2,048-sample `medprobe` set (`03-data.md` §5.3), n = 2,048. Embed each
+  sample twice under two independently drawn masks from the cell's pinned mask
+  distribution (mask seeds 1001/1002, frozen, drawn through the cell's own sampler),
+  mean-pooled terminal features, L2-normalized.
+- Retrieval: for each view-1 embedding, rank all 2,048 view-2 embeddings by cosine, ties
+  broken by index; record top-1 accuracy and MRR.
 - Null: 1,000 random permutations of the correspondence → permutation distribution of
   MRR. **Degenerate flag:** observed MRR below the null's 99.9th percentile.
+- The statistics are MRR and top-1 accuracy, and nothing is expressed in bits. *Why:* MRR
+  against a permutation null is what is actually computed, and a "bits" label would imply
+  an information estimate that is never made.
 
 A flagged cell is **not excluded** from any analysis. A collapsed representation is a
 *legitimate outcome* — it is precisely what low μ predicts — so excluding degenerate
@@ -216,7 +242,9 @@ variance is nested inside per-run means). Why effect sizes and not raw Δ: raw a
 deltas are incommensurable across domains — a 2-point gain means different things on
 FordA and Helena — and the within-domain ranks, the pooled estimate, and the H3 variance
 decomposition all consume d (review 1 §4.3, folded into experiment-design §4). A
-Hedges-style small-sample-corrected d (multiplying by J(n_P+n_S−2)) is reported as a
+Hedges-style small-sample-corrected d (multiplying by J(n_P+n_S−2), with
+J(m) = Γ(m/2) / (√(m/2) · Γ((m − 1)/2)), the exact gamma form, and m = n_P + n_S − 2 = 6,
+giving J = 0.8686, where the approximation would give 0.8696) is reported as a
 sensitivity column, since s_pooled at n = 3+5 is itself noisy; the primary d is exactly
 the design's formula. (Flagged.)
 
@@ -252,13 +280,13 @@ log, never recomputed.
 
 | Instrument | Definition (frozen) | Known failure mode | Mitigation |
 |---|---|---|---|
-| Effective rank, uncentred | RankMe: entropy of the normalized singular-value spectrum of the 2,048 × d embedding matrix (arXiv:2210.02885) | cannot separate task-relevant variance from noise; spectral metrics "generally not reliable" as quality scores (arXiv:2608.23182); never re-validated for predictive objectives (slice 04) | mediator variable only, **never an endpoint**; always reported alongside its centred twin |
+| Effective rank, uncentred | RankMe = **exp**(−Σ p_i log p_i), with p_i = s_i/Σ s_j over all min(2048, d_fam) singular values of the 2,048 × d embedding matrix; 0·log 0 = 0 and no ε is added (the paper's Eq. 2 adds a small ε to p_i; we do not, and use 0·log 0 = 0 instead); **not** normalized by d_fam (arXiv:2210.02885) | cannot separate task-relevant variance from noise; spectral metrics "generally not reliable" as quality scores (arXiv:2608.23182); never re-validated for predictive objectives (slice 04) | mediator variable only, **never an endpoint**; always reported alongside its centred twin |
 | Effective rank, centred | same, after subtracting the column mean | centred vs uncentred variants can disagree across seeds (arXiv:2610.09647) | both logged; H4's trajectory summary pre-commits to the **centred** variant (frozen) |
 | Two-sidedness rule | trajectories are read for *change in either direction* | rank can **rise** under degradation — a one-sided monitor rates the worst checkpoint healthiest (arXiv:2610.09647) | no analysis anywhere treats higher rank as better per se; L1/L2 use slopes and counts, interpretation uses the retrieval audit |
-| Realized unstable-mode count | #{i : s_i(t) > κ·s_i(0)} on the centred spectrum, κ = 1, at the pinned early horizon t = end of epoch 5 | threshold/horizon are free parameters in principle | κ and t frozen at gate 1 with the μ pipeline; pre-listed secondaries (κ = 2; t = epoch 2) reported, never promoted |
+| Realized unstable-mode count | #{i : s_i(t) > κ·s_i(0)} on the centred spectrum, κ = 1, at the pinned early horizon t = end of epoch 5. The count is strict (>), and i indexes the descending-sorted singular values at both times. The per-cell value is the mean over the 3 seeds, a float | threshold/horizon are free parameters in principle | κ and t frozen at gate 1 with the μ pipeline; pre-listed secondaries (κ = 2; t = epoch 2) reported, never promoted |
 | Early-rank slope (the L1 quantity) | OLS slope of centred RankMe over all snapshots in epochs 0–5, per run; per-cell value = mean over the cell's 3 pretrain seeds | early-training noise | ¼-epoch sampling density over the window; 3-seed mean |
 | One-epoch diagnostic (H5's strongest competitor) | OLS slope of centred RankMe over the epoch-0→1 snapshots (5 points: 0, ¼, ½, ¾, 1) per run — the "epoch-1 rank slope" of experiment-design §4, exactly as `02-training.md` §6.3 logs it; per-cell value = mean over 3 pretrain seeds (a practitioner would have 1 run — noted in reporting) | same instrument family as the mediators, so it inherits their caveats | zero extra GPU cost by construction (read from logs); its H5 comparison is the pre-registered defense of the "before any training" headline |
-| Retrieval-bits audit | §3.4, final checkpoints | probe + rank jointly insufficient (arXiv:2608.20516) | it *is* the audit |
+| Retrieval audit | §3.4, primary checkpoints | probe + rank jointly insufficient (arXiv:2608.20516) | it *is* the audit |
 
 **How H4's links consume these.** L1: within-domain Spearman between the μ unstable-mode
 count and the realized early-rank slope. L2: within-domain Spearman between the realized
@@ -283,7 +311,7 @@ dataset — ties are handled by average ranks in Spearman):
 | C1 | Dataset size | log₁₀(n_train) (train-split sample count, `03-data.md` §4) | dataset |
 | C2 | Spectral-decay slope | OLS slope of log λ_i vs log i over ranks i = 1…min(64, #nonzero), with #nonzero = #{λ_i > 10⁻¹²·λ_max} (implementation pins below the table), computed on **`lam_centred`**, as `c2_spectral_slope(ds.lam_centred)` and never on `ds.lam` (07 §7.1): the eigenvalues of the **centred (not standardized) covariance** of the identical flattened raw-token subsample the μ pipeline used for that cell (`07-mu-estimator.md` D2; `03-data.md` §5.2). "It's just the spectrum" is thus tested on literally the same data μ saw. μ's own data side stays uncentred (Eq. 2); C2 is centred so that the mean's rank-one term does not dominate λ₁ (user ruling 2026-11-09, 07 §8 item 9, glossed in experiment-design §5) | cell (tokenizer-dependent) |
 | C3 | Intrinsic dimension | MST-based ID estimator (arXiv:2606.03338 — the most reliable label-free family per arXiv:2608.23182) on the raw tokenized representations of the 2,048-sample medprobe set (pre-encoder, flattened per sample), CPU. The estimator is quoted verbatim and every free choice pinned (P1–P13) in §6.1, with one deliberate deviation from Algorithm 1 (P5: 8 subsamples per size, averaged in log). C3 files the log-log slope m **always** (`c3_mst_slope`) and d = 1/(1 − m) only when m < 1 (`c3_mst_id`, empty otherwise); **H5 ranks C3 by m** (§6.1 P12, §7.5) | dataset×tokenizer |
-| C4 | Data-side-only μ | unstable-mode count with the predictor-side factor replaced by its grid-wide geometric mean (exact construction in `01-model.md`; which side does the work?) | cell |
+| C4 | Data-side-only μ | unstable-mode count with the predictor-side factor replaced by its grid-wide geometric mean (exact construction in `01-model.md`; which side does the work?) (07 D10: the predictor-side factor is one grid-wide constant, so the count varies only with the data side) | dataset |
 | C5 | Predictor-side-only μ | the mirror ablation: data-side factor replaced by its grid-wide geometric mean | cell |
 | C6 | One-epoch diagnostic | §5's epoch-1 centred-RankMe slope | cell (requires 1 training epoch) |
 
@@ -679,6 +707,18 @@ Reporting rule for everything below: every cell = mean ± SD over seeds, all see
 cells, in the released CSV; all curves at the compute actually spent, no extrapolated
 claims (arXiv:1909.03004); variance accounting per arXiv:2103.03098.
 
+**Bootstrap mechanics (frozen).** Every analysis draws from its own
+`np.random.SeedSequence([20261118, 900, analysis_id])`: `SeedSequence` accepts integers
+only, so 900 is the fixed namespace tag for analysis streams and `analysis_id` is the
+analysis's fixed integer in the scoring code's table, frozen with that code. Percentiles
+use `np.percentile(…, method="linear")`. B = 10,000 everywhere, except the H3
+re-decomposition (B = 2,000, §7.1 and §7.4). In a nested replicate, a dataset drawn twice
+gets independent seed resamples. **Every CI is conditional on the fixed test sets**: no
+test example is resampled, so the estimand is "benefit on these pinned test sets". *Why:*
+a CI that silently depended on a shared stream or on numpy's default percentile rule would
+change when someone reorders the analyses, and the test sets are fixed by the freeze, so
+the intervals can only speak to them.
+
 ```mermaid
 flowchart TD
     accTitle: Analysis DAG from per-run accuracies to hypothesis scorecard
@@ -723,7 +763,9 @@ flowchart TD
   - θ\* is **not** recomputed (§7.3). The dropped slot's μ rows stay filed in
     `predictions-v1.csv` and are reported, but they enter no test.
 - All Spearman correlations use average ranks for ties (dataset-level controls produce
-  ties by construction).
+  ties by construction). Spearman = the Pearson correlation of average ranks (ties
+  averaged), never the 1 − 6Σd² shortcut, which is exact only without ties. μ is read from
+  `predictions-v1.csv` as filed.
 - The generic uncertainty engine is the **cluster bootstrap**: datasets are the clusters
   for between-cell inference (resampling a dataset keeps its 3 backbone cells together —
   cells within a dataset share data and are not independent), training seeds are the
@@ -753,6 +795,9 @@ flowchart TD
   leave-one-dataset-out range (min/max over dropping each dataset's backbone triplet).
   This never enters any pass/fail decision — H1's thresholds are scored on the full-data
   estimates only — it exists so a leverage-driven correlation is visible, not deniable.
+  In a 2-dataset domain (audio), dropping one dataset leaves 3 cells, so the leave-one-out
+  Spearman takes only values in {−1, −½, ½, 1} (when no ties occur). It is reported, not
+  interpreted.
 
 ### 7.3 H2 — balanced sign prediction (confirmatory)
 
@@ -924,7 +969,9 @@ flowchart TD
   datasets/seeds evaluated under μ and under the control in each replicate) yields the
   distribution of Δρ = ρ_pooled(μ) − ρ_pooled(control). Pass for a control requires
   **both**: point estimate Δρ ≥ 0.10 **and** one-sided 90% bootstrap CI for Δρ entirely
-  above 0. H5 passes only if μ clears *every* control.
+  above 0. H5 passes only if μ clears *every* control. The one-sided 90% bound is the 10th
+  percentile of the paired-bootstrap Δρ. C6 (the one-epoch diagnostic) is recomputed inside
+  each replicate from the same resampled P seeds as d, so the pairing holds for it too.
 - **C3 enters H5's Spearman ranking through `c3_mst_slope` (m)**, never through
   `c3_mst_id` (d). Why: 1/(1 − m) is strictly increasing on m < 1, so the two give identical
   ranks wherever d exists, and m stays defined where d does not (m ≥ 1, §6.1 P12; Task 12
@@ -950,7 +997,10 @@ decision, 2026-11-18); it is marked in the H2 row.
 R̂ from split-seed benefit grids: for each of the 30 pinned disjoint seed splits (3 ways
 to split P seeds 1-vs-2 × 10 ways to split S seeds 2-vs-3), build two independent d
 grids, Spearman-correlate them, average the 30 correlations, Spearman–Brown-correct
-(R̂ = 2r̄/(1+r̄); the unequal-half caveat is reported). This exists so a noise-attenuated
+(R̂ = 2r̄/(1+r̄); the unequal-half caveat is reported). The split halves pair the 1-P half
+with the 3-S half, 1P+3S | 2P+2S (4 runs each), for example A = {P0; S0, S1, S2} and
+B = {P1, P2; S3, S4}. R̂ is the Spearman–Brown-corrected between-half correlation of d.
+R̂ ≤ 0 means "not estimable". |ρ_disatt| > 1 is reported as is and flagged. This exists so a noise-attenuated
 true ρ ≈ 0.8 cannot masquerade as a theory failure (experiment-design §8).
 
 ### 7.7 Multiplicity handling
@@ -1213,3 +1263,29 @@ adjudication in `99-redteam-report.md` §6.4).**
     13) is a second route to "underpowered", so the row now names it. Without the pointer a
     reader who checks only the table would think H2 can pass on one scored domain. No rule
     changes. The research-question gloss of 2026-11-18 already carries the minimum.
+
+**Added 2026-11-18 (pre-freeze closure; the work orders are in
+`docs/superpowers/phase2-prep/closure-register.md` §3.3).**
+
+16. **Pre-freeze closure, 2026-11-18: class A executor pins applied to this file.** The
+    register collects the places where two careful implementers would write different
+    code, and pins each one before the freeze. Applied here: A37 (probe device), A38 (probe
+    LR selection, fit mechanics and the fit count), A39 (bootstrap seeds, percentiles,
+    conditioning on the fixed test sets), A40 (the Spearman formula), A41 (G3's LR cut
+    leaves the probe grid alone), A42 (kNN), A43 (retrieval audit), A44 (attentive probe),
+    A45 (Arm R), A46 (Hedges J), A47 (RankMe), A48 (realized unstable count), A49
+    (disattenuation), A50 (H5's CI mechanics), A51 (leverage note) and the 04 half of A52
+    (C4 is dataset-level per 07 D10).
+    - *Not applied.* A53 (power statements) waits for the user's answers to register Q1 and
+      Q3. The order's other files (02, 05, ED, prereg) belong to other work orders. The
+      first-checkpoint paragraph in §7.3, which cites N up to 3,072, is marked superseded
+      and is left as history.
+    - *Consequence for Flag 7.* Flag 7 calls the side-ablated controls C4/C5 the
+      backbone-aware comparison. With C4 at dataset level it ties across the 3 backbones of
+      a dataset, so only C5 is backbone-aware.
+    - *Two wording changes beyond the register text.* `SeedSequence` rejects strings, so
+      A39's `"analysis"` became the integer tag 900. A39's "B = 10,000 everywhere" keeps the
+      existing B = 2,000 for the H3 re-decomposition (§7.1, §7.4).
+    - *One clause rests on a pending answer.* A43 reads the retrieval audit through the
+      online encoder, the reading register item B12 carries under Q4. The audit is a flag
+      that enters no H1–H5 verdict, so a different answer changes one clause here.
