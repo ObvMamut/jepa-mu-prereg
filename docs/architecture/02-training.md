@@ -77,7 +77,22 @@ full sequence — 01-model §4.3); EMA teacher processes the full unmasked seque
 `no_grad`; predictor receives visible-position features plus mask queries and outputs
 predictions at masked positions;
 
-> **L = mean over masked tokens, then over batch, of ‖ĝ − LayerNorm(teacher latent)‖²**
+> **L = (1/B) Σ_i (1/|M_i|) Σ_{t∈M_i} (1/d_fam) ‖ĝ_t − LN(z_t)‖²**, computed in fp32: an
+> elementwise mean over feature dimensions and masked tokens per sample, then a mean over
+> the batch
+
+*Pinned by the pre-freeze closure (A17).* This is the "MSE at masked positions" of
+01-model §4. A sum over d_fam would scale the gradient by 128–256, differently per family.
+
+*Target LayerNorm (A18).* The target is `F.layer_norm(z.float(), (d_fam,), eps=1e-5)`,
+with no affine parameters, applied to the teacher trunk's returned latents (after the
+trunk's own final norm), under `no_grad`. This matches upstream `train.py:447`.
+
+*Anchor multiblock target (A19).* Anchor only: the predictor runs **once per target
+block**, 4 passes per sample, each given the context features and that block's mask
+queries. L is the mean over the 4 blocks of the per-block value above. The ragged union of
+the blocks is never formed. Block order is the sampling order of
+`simulate_multiblock_batch` (`masks.py:424`).
 
 No auxiliary losses, no regularization terms beyond weight decay. Why MSE on normalized
 targets and nothing else: the study tests μ for *this* objective class (EMA-teacher
@@ -90,20 +105,26 @@ be a μ-invisible confound. Exact normalization form transcribed from the EB-JEP
 | Item | Pin | Why |
 |---|---|---|
 | Optimizer | AdamW, β = (0.9, 0.999), eps 1e-8 | torch defaults; nothing exotic to tune |
-| Weight decay | 0.05 on trunk + predictor weights; **0** on biases, norms, embeddings, mask tokens/queries, positional tables | ViT convention; decaying embeddings/norms is a known small-model failure mode |
+| Weight decay | 0.05 on trunk + predictor weights; **0** on biases, norms, embeddings, mask tokens/queries, positional tables. *By module type, never by `ndim` (A24):* decay = the `weight` of every `nn.Linear` and `nn.Conv1d/2d`, including the patch and frame `proj`. No decay = every bias; every parameter of a norm layer (LayerNorm, BatchNorm); `nn.Embedding` tables; learned positional and channel embeddings; mask tokens and predictor queries; and TokenwiseLinear's 3-D weight (the tabular feature tokenizer, following the rtdl FT-Transformer convention) | ViT convention; decaying embeddings/norms is a known small-model failure mode. An `ndim` rule would decay TokenwiseLinear and the mask tokens, which the categories above exclude |
 | Base LR | the single tuned hyperparameter — 3-point sweep per §4 | 2003.08505 parity discipline |
-| Schedule | linear warmup 5% of the epoch cap (min 3 epochs) → cosine to eta_min = base/100, **length = the epoch cap, not the realized stop** | tying the schedule to the cap means plateau stopping truncates a *fixed* curve; otherwise the schedule itself would depend on the stopping time and runs would not be comparable across seeds |
-| Batch | 256 (binding, experiment-design §3); OOM fallback b128 with LR × 0.5, logged | linear-scaling rule avoids re-tuning after a fallback |
+| Schedule | linear warmup 5% of the epoch cap (min 3 epochs) → cosine to eta_min = base/100, **length = the epoch cap, not the realized stop**. *Formula (A23):* per optimizer step k (0-indexed), with S = steps_per_epoch (spe) × epoch cap and W = max(3 · spe, round_half_up(0.05 · S)): lr_k = base · (k + 1)/W for k < W; otherwise lr_k = η_min + (base − η_min) · ½(1 + cos(π (k − W)/(S − W))), with η_min = base/100. The cosine length excludes warmup. Past S (Arm S only), lr = η_min | tying the schedule to the cap means plateau stopping truncates a *fixed* curve; otherwise the schedule itself would depend on the stopping time and runs would not be comparable across seeds |
+| Batch | 256 (binding, experiment-design §3). *OOM fallback (A21): gradient accumulation.* The 256-sample batch and its one mask draw (§1.3) are split into micro-batches of 128 (or 64), and each micro-batch loss is weighted by its share of the batch. LR and schedule are unchanged. The micro-batch is a per-(cell, arm) value fixed at G3 from the P1 timing pass, applies to the cell's sweep and all its seeds, is logged, and never changes mid-run. It is exact for every family: B1 and B3 use LayerNorm and B2 uses GroupNorm (01-model §4.5), so no statistic depends on the micro-batch | b128 with LR × 0.5 would change the binding batch of 256 and the anchor's filed mask draw. Accumulation keeps both |
 | Gradient clipping | global-norm 1.0 over online encoder + predictor | cheap insurance against early-phase spikes; same value in Arm S so arms stay matched |
 | Epoch caps | per experiment-design §6: TS 300, AudioMNIST 100, SpeechCommands 80, tabular [PIN:G3 from pilot], anchor 200 | binding |
 
 ### 1.3 Epoch and dataloading definitions
 
 An epoch is one seeded pass over the train split minus the validation holdout (§1.5).
-Dataloader: seeded permutation per epoch (sampler seed = f(run_seed, epoch) — needed for
-mid-epoch resume, §7.3), `drop_last=True` so step counts per epoch are constant (EMA and
+Dataloader: seeded permutation per epoch (one data-order generator per run, §7.3,
+checkpointed at epoch boundaries), `drop_last=True` so step counts per epoch are constant (EMA and
 schedule positions then depend only on the step counter), 4 workers, pinned memory.
-Masks are drawn per sample per step from the run RNG — fresh every epoch.
+Masks are drawn fresh every epoch. *Pinned by the pre-freeze closure (A20):* each
+optimizer step's masks are drawn in the main process by one call per step,
+`sample(spec, rng_mask, B)` (`masks.py:453`), or `simulate_multiblock_batch(spec,
+rng_mask, B)` for the anchor, where B = 256 is the full batch, before any micro-batch
+split. They come from the run's mask stream (§7.3). Dataloader workers never draw masks.
+Why: the anchor's μ was filed for a 256-sample collated multiblock draw (01 §3.2), and any
+other granularity changes the mask distribution μ describes.
 
 ### 1.4 EMA specification [PIN:G1 — a frozen recipe pin; **not** a μ input (`07-mu-estimator.md` D12)]
 
@@ -111,7 +132,10 @@ Masks are drawn per sample per step from the run RNG — fresh every epoch.
 - Update: after **every** optimizer step, θ̄ ← m·θ̄ + (1 − m)·θ, in fp32.
 - Momentum schedule: m(t) linear from **0.996 → 1.0** over the epoch cap's total step
   count (again the cap, not the realized stop; truncation keeps the trajectory
-  deterministic given the step counter).
+  deterministic given the step counter). *Index (A34):* the k-th optimizer update (k = 0,
+  1, …) uses m_k = m₀ + (1 − m₀) · k/S, with S = spe × epoch cap, so m stays below 1.0
+  inside the cap. This matches upstream `train.py:287–288, 499–501` (a generator started
+  at i = 0, advanced once per step).
 - The EMA copy carries no gradients and no optimizer state (constraints.md); it is
   stored fp32 for exact momentum accumulation (bf16 EMA updates lose the (1−m) ≈ 1e-3
   increments to rounding — a real bug class, not a style choice).
@@ -149,10 +173,19 @@ at the end.
   Why fixed draws: mask resampling noise on a 10% split would otherwise dominate the
   plateau signal; averaging over frozen draws makes the metric a deterministic function
   of the weights.
-- Cadence: every epoch (the validation set is ≤ ~8.5k samples everywhere; seconds).
+- Cadence: every epoch (validation sets are ≤ ~10k samples: SC 9,981, ALOI 8,640. With 8
+  draws per sample, one validation pass costs ≈ 16–46% of a training epoch (estimate), and
+  the G3 projection counts it).
 - Rule: stop when the best val loss has not improved by a relative ≥ 1e-3 for
   **patience = max(8, ceil(0.1 × epoch cap)) epochs** (TS: 30, AudioMNIST: 10,
   SpeechCommands: 8, anchor: 20).
+- *Rule, exactly (A15).* Improvement at epoch e iff v_e < best · (1 − 1e-3) (strict). On
+  improvement, best ← v_e and e\* ← e. Otherwise nothing moves: a sub-threshold gain does
+  not reset the count. best is initialized at epoch 1's value, since step 0 is not used.
+  Stop at the end of epoch e iff e − e\* ≥ patience **and** e ≥ W_ep + patience, where
+  W_ep = warmup epochs. The primary checkpoint is the one at e\*. Arm S uses the mirror
+  rule on val top-1: improvement iff a_e > best · (1 + 1e-3). Every clause changes the
+  stop epoch, and so changes cap_S and Δ.
 - The checkpoint at the best val loss is the run's **primary checkpoint** (what gets
   probed and what the EMA teacher state is read from); training stops patience epochs
   after it.
@@ -283,9 +316,15 @@ are instantiated during the grid as Arm P finishes]:
   every checkpoint. Why not wall clock: this laptop sleeps; wall clock across a suspend
   is meaningless. Why not step counts: steps are not comparable across the two arms'
   different per-step costs.
-- **cap_S(cell) = mean over Arm P's 3 seeds of (pretrain GPU-s at plateau stop + probe-fit
-  GPU-s of the primary checkpoint's 3 probe seeds).** Mean, not median: 3 values, and
-  the cap should reflect the arm's expected cost, not its middle seed.
+- **cap_S(cell) = mean over Arm P's 3 seeds of (pretrain GPU-s at plateau stop + the
+  GPU-s of all 9 probe fits of the primary checkpoint (3 LRs × 3 seeds) when probes run
+  on the GPU, and 0 when they run on CPU (04 §2 puts linear probes on CPU)).** (A26.)
+  Mean, not median: 3 values, and the cap should reflect the arm's expected cost, not its
+  middle seed.
+- The event bracket encloses forward, backward, optimizer step and the EMA update.
+  Validation, snapshots, extraction and checkpoint writes are outside it. The cap is
+  checked at epoch boundaries: S stops at the boundary whose cumulative GPU-s is nearest
+  to cap_S, predicted from the running mean epoch time (A26).
 - Arm S stops at **min(plateau stop, compute cap, hard ceiling)**; the hard ceiling is
   3 × (Arm P's epoch cap) epochs — a pure runaway guard that should never bind.
 - Stop reason is logged per run; a cell where every S seed hits the cap before
@@ -415,11 +454,17 @@ and its cost (~3%, budgeted as experiment-design §6 row 14) must stay invisible
 ### 6.2 The snapshot [PIN:G1 for the probe set and cadence — mediator instrument
 definitions freeze with the prereg, 04-evaluation §0/§5]
 
-- **Probe set:** 2,048 fixed samples from the train split (seeded draw, indices hashed
-  into the run manifest; every dataset's train split exceeds 2,048).
-- **Cadence:** every ¼ epoch for epochs 1–5, then every 5 epochs, plus step 0 and the
-  final step (experiment-design §4). Snapshots trigger on step boundaries computed from
+- **Probe set (A30):** the dataset's fixed `medprobe` set (`03-data.md` §5.3; 2,048
+  samples, or the whole train split for the four alternates with 900 or 1,075 train
+  rows). It is per dataset, not per run.
+- **Cadence:** every ¼ epoch for epochs 1–5, then every 5 epochs, plus step 0, **the
+  primary (plateau) checkpoint**, and the final step (experiment-design §4; A29, which
+  04 §5 and the prereg already state). Snapshots trigger on step boundaries computed from
   the fixed steps-per-epoch count, so cadence is deterministic and resume-safe.
+  *Steps (A28):* quarter-epoch snapshot k (k = 1…20) is taken at step round_half_up(k ·
+  spe/4). Later snapshots fall on every 5th epoch boundary (step 5j · spe). The x-axis is
+  step/spe. When spe < 4 (03 §1b.3: the 900-row train splits), duplicate steps collapse to one snapshot, and the OLS
+  slope uses the distinct points, with their count logged.
 - **What is computed:** encoder features at the probe layer (full unmasked sequence,
   mean-pooled, cast fp32) → centered and uncentered singular values via float64 CPU
   `svdvals` (a 2048 × d_fam matrix — milliseconds). **The full singular-value vectors
@@ -442,8 +487,11 @@ definitions freeze with the prereg, 04-evaluation §0/§5]
 
 ### 7.1 AMP/bf16 policy [PIN:G1]
 
-- `torch.autocast("cuda", dtype=torch.bfloat16)` around forward + loss for all training
-  and feature extraction; **no GradScaler** (bf16 has fp32's exponent range; loss
+- `torch.autocast("cuda", dtype=torch.bfloat16)` around forward + loss for training,
+  **including the teacher forward**. Feature extraction, snapshots and the retrieval audit
+  run in **fp32 without autocast** (A31; 04 §2 and the prereg already say float32
+  extraction). `torch.backends.cuda.matmul.allow_tf32 = False` and
+  `torch.backends.cudnn.allow_tf32 = False` are set at process start. **No GradScaler** (bf16 has fp32's exponent range; loss
   scaling is an fp16 artifact — using it here would be cargo cult).
 - fp32 islands: parameter master copies, gradients, optimizer states, EMA update (§1.4),
   LayerNorm/softmax internals (autocast defaults), probe BN statistics, cached eval
@@ -465,19 +513,32 @@ definitions freeze with the prereg, 04-evaluation §0/§5]
   exact deterministic functions of (config, seed table, step counter) — so a resumed run
   consumes the identical data stream in the identical order (§8.4), and any run can be
   re-executed to statistical (not bitwise) equivalence.
-- The gate-1 hash check runs at every process start: `tokenizer.py`, `masking.py`, and
-  the μ-visible config block are re-hashed and compared to the frozen manifest; mismatch
+- The gate-1 hash check runs at every process start: `src/jepa_mu/data/tokenizers.py`,
+  `src/jepa_mu/data/masks.py`, and the μ-visible config block are re-hashed and compared to the frozen manifest; mismatch
   = refuse to start (01-model §3.1).
 
-### 7.3 Seed discipline [PIN:G3]
+### 7.3 Seed discipline [PIN:G1 for the scheme; the table is generated from it at G3]
 
-A seed table is generated once at gate 3 and committed: for every (cell, arm,
-seed_index) it enumerates run_seed, and derived streams are fixed functions of it —
-model init, dataloader permutation seed f(run_seed, epoch), per-step mask stream,
-validation mask draws (§1.6), probe seeds, probe-set draw. Encoder seed indices:
-P ∈ {0,1,2}, S ∈ {0,…,4}, R reuses P's inits. No seed is ever re-rolled; a crashed run
-resumes, it is never restarted under a new seed (2109.08203: a cherry-picked seed is
-worth ~1 SD).
+*Pinned by the pre-freeze closure (A35).* Every stream is `np.random.SeedSequence([20261118,
+cell_id, arm_id, seed_index, stream_id])`, where the ids are the integer positions in
+`results/cells.csv` and fixed enums. The streams are: 0 init, 1 data order (one generator
+per run, advanced once per epoch and checkpointed at epoch boundaries), 2 masks, 3 probe
+(with the probe-seed index appended), and 4 sweep. The validation mask draws (§1.6) are a
+separate dedicated stream pinned there. Arm R reuses Arm P's init stream; S inits are
+independent of P. P1 runs use the same scheme with their own cell ids. The G3 seed table
+is generated *from* this rule, for audit only. Why a rule and not a table: P1 runs happen
+before G3, so a G3 table cannot seed them, and 02 and 06 used to disagree on the source of
+truth.
+
+Encoder seed indices: P ∈ {0,1,2}, S ∈ {0,…,4}, R reuses P's inits. No seed is ever
+re-rolled; a crashed run resumes, it is never restarted under a new seed (2109.08203: a
+cherry-picked seed is worth ~1 SD).
+
+*Divergence (A32).* A run whose training or validation loss becomes non-finite stops at
+once with `stopped_by=diverged`. Its primary checkpoint is the best finite-validation
+checkpoint so far, or step 0 if there is none, and it is probed like any other. It is
+never re-seeded, re-tuned or dropped, and the cell keeps its seed count. A diverged sweep
+point is ineligible (§4.2).
 
 ---
 
@@ -525,7 +586,7 @@ complete".
 ```mermaid
 stateDiagram-v2
     accTitle: Checkpoint and resume lifecycle
-    accDescr: Training writes temp checkpoints and atomically renames them every ten minutes. On any crash or sleep, a supervisor restarts the process, which validates the newest checkpoint, falls back to the previous one if corrupt, restores all state, and replays the dataloader to the exact batch.
+    accDescr: Training writes temp checkpoints at the first epoch boundary at least ten minutes after the previous one and atomically renames them. On any crash or sleep, a supervisor restarts the process. It validates the newest checkpoint, falls back to the previous one if that is corrupt, restores all state, and resumes at the start of the next epoch.
 
     [*] --> Running
     Running --> Writing: epoch boundary ≥10 min after last ckpt OR stop
@@ -579,8 +640,13 @@ deliver.
 | P3 AudioMNIST | 100 | 10 | compute-capped | 64 tokens |
 | P4 SpeechCommands v2 (35-class) | 80 (pilot-fixed) | 8 | compute-capped | largest dataset; ~3.7 h/run plan |
 | P5 Tabular × 3 | [PIN:G3 from pilot] | formula §1.6 | compute-capped | slots fixed at gate 3 |
-| P6 Anchor CIFAR-100 (B1, B3) | 200 | 20 | compute-capped | home-regime tie-in |
+| P6 Anchor CIFAR-100 (B1, B3) | 200 | 20 | — (no scratch arm: ED row 12; 05 §9 item 4) | home-regime tie-in |
 | P1 smoke test (CIFAR-100, B1, 2 configs straddling the μ boundary) | 75 | — (fixed horizon) | — | *deliberately not plateau-stopped*: it reproduces the published boundary protocol, and is the calibration input for H2's sign threshold θ\* (rule frozen at gate 1, value instantiated at gate 3 — 04-evaluation §7.3). *As ruled 2026-11-09:* the two configs are 07 D13's init-gain pair, set through `pred_init_gain` (§1.8). "The published boundary" is the paper's tabular boundary (Fig. 4) plus that pair, and θ\* = 0 in `frac_unstable` units. *Superseded at the second checkpoint (2026-11-09, 07 §8 item 12):* the pair **no longer sets θ\***. θ\* is the per-domain median `frac_unstable` of the primary cells, computed from μ alone and frozen at gate 1; the pair stays the μ-collapse sanity check, and each run logs its own step-0 \|U\| (§1.8) |
+
+*LR for the runs that are not swept (A25).* The P1 timing runs, the two G2 smoke runs and
+the P6 anchor use base LR 1e-3. That is upstream DvD's `lr: 0.001`
+(`cifar100_vits4_ep100.yaml`), and also the middle grid point. Their schedule follows
+§1.2.
 
 All GPU-hour totals, seeds-per-arm, and the 177 h / 240 h budget verdict are
 experiment-design §6's and are unchanged by this spec, except for the two reserve-funded
@@ -617,7 +683,7 @@ particular: flag 5's τ-calibration was replaced by 04-evaluation's κ = 1 gate-
    silent. A skeptic may argue scratch arms are handicapped relative to
    community-recipe supervised baselines on audio/vision-like cells. Needs explicit
    sign-off before gate 1.
-4. **Equal-tuning LR sweeps (~10–15 GPU-h) are not a line in the run matrix** (§4.2);
+4. **Equal-tuning LR sweeps (≈ 29–48 GPU-h at planning rates, and 2-point by the 25 h rule; §4.2) are not a line in the run matrix** (§4.2);
    funded from reserve. Same budget-table remark.
 5. **"Realized unstable-mode count" had no operational definition upstream**; pinned
    here as a singular-value growth count with threshold τ calibrated once on the anchor
@@ -626,7 +692,7 @@ particular: flag 5's τ-calibration was replaced by 04-evaluation's κ = 1 gate-
 6. **cap_S uses the mean over Arm P's 3 seeds** (§2.2); experiment-design says only
    "Arm P's total". Mean/median/max change the cap by a few percent at worst; confirm
    mean.
-7. **EMA schedule (0.996 → 1.0 linear over the cap) is an executor pin**, not an
+7. *Superseded by 07 D12 (the EMA is not a μ input); kept for the record.* **EMA schedule (0.996 → 1.0 linear over the cap) is an executor pin**, not an
    upstream value, and the EMA rate is explicitly one of the theory's μ knobs — it
    therefore shifts every cell's predictor-side μ. It must be in the gate-1 freeze
    (it is), and red-team should sanity-check the value against the transcribed
@@ -693,3 +759,41 @@ review's findings; adjudication in `99-redteam-report.md` §6.4).**
     (01 Flag 20). This is an executor pin that the controller ruled on. It follows I-JEPA and
     cannot move μ, which reads only `in_proj` and `out_proj`. `pred_init_gain` still scales
     only those two weights, so the tables are untouched by the smoke runs' gain.
+
+**Added 2026-11-18 (pre-freeze closure; adjudication in `99-redteam-report.md` §6.5
+line 32).**
+
+13. **Pre-freeze closure, 2026-11-18 (class A pins: A15, A17–A21, A23–A26, A28–A32, A34,
+    A35, A36).** `docs/superpowers/phase2-prep/closure-register.md` §3.2 lists the places
+    where two careful implementers of this spec would write different training code. Each
+    is now pinned in the body above, mostly by writing down what the binding files and the
+    upstream code already decide. No hypothesis, threshold or μ byte changes.
+    - *The loss (§1.1).* The reduction is an elementwise mean (A17), the target is
+      LayerNorm without affine parameters (A18), and the anchor runs the predictor once per
+      target block (A19). Masks are one call per optimizer step in the main process (A20,
+      §1.3).
+    - *The recipe (§1.2, §1.4).* The LR schedule has a formula (A23), weight decay is by
+      module type (A24), the EMA index starts at 0 (A34), and the OOM fallback is gradient
+      accumulation, not b128 with LR × 0.5 (A21). Why the last: the old fallback changed
+      the binding batch of 256 and the anchor's filed 256-sample mask draw. 01 §4.1's
+      fallback sentence now agrees (01 Flag 28).
+    - *Stopping and caps (§1.6, §2.2).* Plateau semantics are exact (A15). cap_S counts
+      all 9 probe fits when probes run on the GPU, and 0 on CPU (A26). That text assumes
+      04 §2 puts linear probes on CPU (register order A37, owned by the 04 round). If that
+      row does not land, the "0 on CPU" case never arises and nothing else changes.
+    - *Mediators and numerics (§6.2, §7.1).* The probe set is the fixed `medprobe` set
+      (A30), the snapshot steps and end points are exact (A28, A29), and feature
+      extraction is fp32 without autocast and without TF32 (A31).
+    - *Seeds and failures (§7.3).* One `SeedSequence` rule replaces the offset table
+      (A35, with 06 §6.2), and a diverged run is probed, never re-rolled (A32).
+    - *Text fixes (A36).* The validation size, the checkpoint-cadence wording, the module
+      paths, Flag 7's status, the P6 Arm S cell (no scratch arm) and Flag 4's sweep cost.
+    - *LR for the unswept runs (§9, A25).* The P1 timing runs, the G2 smoke runs and the
+      anchor use base LR 1e-3.
+    - *Not applied here.* A16, A22 and A27 each wait on a user answer (Q4, Q7). A33's text
+      lives in the prereg and 05, so its owners carry it. A32's `diverged` enum value is in
+      05. The sweep-cost figures in §4.2 (15–20 and 10–13 GPU-h) still stand until the Q7
+      answer fixes them (the register's A03).
+    - *One drift.* A21's text said "if B2 uses BatchNorm, its statistics are per
+      micro-batch". 01 §4.5 builds B2 with GroupNorm, so the sentence says accumulation is
+      exact for every family.

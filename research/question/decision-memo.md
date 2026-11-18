@@ -461,3 +461,9 @@ borders the one 2610.35766 just published in) before any compute is committed.
   framing, not the limitation).
 - **If you veto:** say so before the week-one gates complete; the fallback in §5 starts
   from the same anchor infrastructure with ~nothing wasted.
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on §4.3's
+> "≥ 60 h true reserve" (line 339). This is superseded by the 2026-11-18 budget test
+> (`research-question.md` §1 gloss, lines 55–69). After G3, the reserve is 240 h minus the
+> all-in projection. At the closure register's central estimate that is ≈ 38 h, and ≈ 98 h
+> to the 300 h budget. Both figures are estimates. Record: closure register A63.

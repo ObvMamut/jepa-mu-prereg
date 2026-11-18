@@ -619,3 +619,23 @@ instrumentation, probe/kNN eval) carries over at ~no loss.
 4. The variance decomposition and mediator-chain analysis.
 5. Code: μ pipeline, training/eval harness, exact dataset manifests (versions, hashes,
    splits) — everything needed for a $0-API, single-GPU reproduction.
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** three
+> clarifications of budget and operations text, none of which changes a design choice.
+> 1. *Line 204, "checkpoint/resume every 10 min".* Read as "at the first epoch boundary at
+>    least 10 min after the previous checkpoint", per `docs/architecture/99-redteam-report.md`
+>    §2.3 row 19 (06 §6.3, 02 §8).
+> 2. *Row 13 (line 332), "~250 fits … 5.0".* The row is 2,664 linear fits plus 216
+>    attentive fits (04 §2–§3). Its GPU-h is ≈ 2.6–4.6: extraction ≈ 1 h, attentive
+>    1.5–3.5 h, retrieval ≈ 0.05 h, and linear/kNN on CPU, 0 GPU-h. This is an estimate,
+>    and G3 projects it.
+> 3. *Reserve item (a) (line 376), "≈ 15–20 GPU-h".* The LR sweeps cost ≈ 29–48 GPU-h at
+>    planning rates by 02 §4.2's formula, and the 25 h rule makes the sweep 2-point
+>    (≈ 29–32 h). Item (b)'s continuation cost waits for the user's budget answer (Q7).
+> Record: closure register A60, A61 and A62(a).
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on
+> "Fallback at any OOM: b128" (line 214). Read as a *micro*-batch of 128 inside the binding
+> effective batch of 256 (gradient accumulation; `docs/architecture/02-training.md` §1.2),
+> with LR and schedule unchanged. A literal batch of 128 would change the binding batch and
+> the anchor's filed 256-sample mask draw. Record: closure register A21.

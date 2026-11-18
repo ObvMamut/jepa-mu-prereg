@@ -205,6 +205,14 @@ src/jepa_mu/
     seeding.py hashing.py log.py
 ```
 
+**Phase-2 code and the frozen set.** All code written after the freeze (training, probes,
+evaluation, the runner) must live outside `src/jepa_mu/mu/`, `data/tokenizers.py`,
+`data/masks.py` and every other file `jepa_mu.mu.verify.frozen_paths()` lists, and no
+frozen file may import it. The closure is computed from `mu/*.py` and its imports, so a new
+file in `mu/` or a new import from the frozen set changes the set, and
+`jepa_mu.mu.verify --hash-only` then exits 1 (`UNLISTED <path>`, or `MISMATCH` for an edit)
+against `prereg/MANIFEST-v1.sha256`. Every Phase-2 run's preflight runs that check.
+
 `tools/` keeps thin entrypoints (`gen_configs.py`, `runqueue.py`, `smoke.py`, `gc.py`,
 `bench_gpu.py`) that parse argv and call into the package — logic lives in `src/`, where
 it is importable and testable.
@@ -450,11 +458,15 @@ determinism outranks speed in a gate-1 artifact.
 
 ### 6.2 Training runs
 
-Per run, derived from the base seed `s` with fixed offsets (`utils/seeding.py`):
-`python random (s)`, `numpy (s+1)`, `torch CPU (s+2)`, `torch CUDA (s+3)`, model-init
-generator (`s+4`), mask generator (`s+5`), dataloader generator (`s+6`, plus
-`worker_init_fn` seeding each worker as `s+6+worker_id`), probe generator
-(`1000·probe_seed + s`). Settings, applied identically to every run:
+Per run, every stream comes from the rule of `02-training.md` §7.3 (`utils/seeding.py`):
+`np.random.SeedSequence([20261118, cell_id, arm_id, seed_index, stream_id])`, where the ids
+are the integer positions in `results/cells.csv` and fixed enums, and the streams are 0
+init, 1 data order, 2 masks, 3 probe (with the probe-seed index appended) and 4 sweep. The
+global python, numpy and torch seeds, and each dataloader worker's seed, are drawn from
+stream 1 (`SeedSequence.generate_state`); they feed only library-internal draws, because
+init, masks and probes have their own streams. This replaces the old table of offsets
+`s … s+6`, which 02 and 06 disagreed about and which P1 runs, which precede G3, could not
+use. Settings, applied identically to every run:
 
 - `torch.backends.cudnn.benchmark = False` (benchmark mode picks kernels by timing —
   nondeterministic choice, and timing varies under thermal load of all things);
@@ -523,7 +535,7 @@ commit hash.
 
 Refuses to start a run unless: git tree clean (else `code_commit` would lie — 05 §6
 col 28); tag `prereg-v1` reachable; config hash matches the gate-3 manifest; disk ≥ the
-halt threshold (§8); on AC power; GPU idle (no other process in `nvidia-smi`); env
+halt threshold (§8); on AC power; the gate-1 hash check (`jepa_mu.mu.verify`) passes; GPU idle (no other process in `nvidia-smi`); env
 fingerprint matches the one recorded at gate 3. Each check failure is one clear line and
 a nonzero exit — the queue skips nothing silently.
 
@@ -662,7 +674,8 @@ executed, and flag 8 is new; both await adjudication.**
    the same-machine determinism claims in the test suite (the resume-equivalence test
    will catch any op that actually breaks bitwise resume for our specific models — if it
    passes, the residue is irrelevant in practice).
-5. **GPU-seconds definition** (wall-clock while the process holds the CUDA context,
+5. *Closed (99 §2.3 row 20): the CUDA-event-bracketed GPU-seconds of 02 §2.2 and 05 §5.4
+   supersede the wall-clock definition below.* **GPU-seconds definition** (wall-clock while the process holds the CUDA context,
    cooldowns excluded, measured by the trainer's own accumulator across resumes) is my
    operationalization of "total-compute-matched"; 05 §5.4 consumes it. An alternative
    (step counts × measured step time) is more robust to background interference but
@@ -721,3 +734,18 @@ executed, and flag 8 is new; both await adjudication.**
     Why it is outside the registry: the registry's code and sklearn would otherwise sit in
     the frozen closure (01 Flag 25). `data/registry.py` and `splits.py` are outside the frozen set,
     so a later fix to them does not fail `verify`. `tokenizers.py` and `masks.py` stay in it.
+
+**Added 2026-11-18 (pre-freeze closure; adjudication in `99-redteam-report.md` §6.5
+line 32).**
+
+15. **Pre-freeze closure, 2026-11-18 (class A pins A35, A36 and A54, plus one line the
+    Task 13 implementer asked for).**
+    - *Seeds (§6.2, A35).* The offset table `s … s+6` is replaced by the `SeedSequence`
+      rule of 02 §7.3. The register fixes the rule, not what seeds the library-global
+      generators and the workers, so I drew those from the data-order stream. It is
+      only an executor pin, and no frozen value reads it.
+    - *Preflight (§7.3, A36).* The list gains "the gate-1 hash check passes".
+    - *Flag 5 (A54).* Marked closed: 02 §2.2's CUDA-event GPU-seconds supersede the
+      wall-clock definition (99 §2.3 row 20). The flag's text is left as written.
+    - *The freeze boundary (§2).* A new paragraph says Phase-2 code lives outside the
+      frozen paths, because a new file or import in the closure fails `verify --hash-only`.

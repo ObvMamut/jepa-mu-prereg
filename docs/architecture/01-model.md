@@ -342,7 +342,7 @@ Experiment-design's "2D for spectrograms/images" admits a raw-input reading too 
 | Conv kernels | 2D variant (audio 8×8 grid, anchor): 3×3, padding 1. 1D variant (TS): kernel 9, "same" padding, TCN-style dilation per stage = 1, 2, 4, 8. 1D tabular variant: kernel 9 over feature tokens in **dataset-manifest column order** [PIN:G1] (Flags 6, 18: numeric columns, then categorical, each in manifest order), dilation 1, 1, 2, 2 (feature counts are small) |
 | 1D convolution and channels | For a multichannel TS row the 1D convolution runs over the **flat token sequence, across the channel boundary** (PenDigits: tokens 7 → 8; SpokenArabicDigits: every multiple of 23). It does not restart at each channel. Why: all families consume the same tokenizer output (§4.2), so B2 sees one sequence, not a channel-by-length array; and dilation 8 over PenDigits' 16 tokens spans the two channels anyway, so "convolve per channel" would not even be well defined for the last stage. It has no effect on μ (Flag 22) |
 | Why kernel 9 in 1D | 9 taps = the same per-conv parameter count as a 3×3 2D kernel (128·128·9), so the 1D and 2D variants of B2 have near-identical capacity — otherwise per-domain param counts would silently diverge within one family |
-| Why GroupNorm, not BatchNorm | batch-size-independent (the pinned b128 OOM fallback would otherwise change normalization statistics mid-study) and no running-stats state to checkpoint |
+| Why GroupNorm, not BatchNorm | batch-size-independent (the pinned micro-batch OOM fallback would otherwise change normalization statistics mid-study) and no running-stats state to checkpoint |
 | Readout | final feature map, mean-pooled over the token lattice (dim 128) |
 | Trunk params | 24 × 147,584 + norms ≈ **3.55 M** (3,548,160 built); + embedding 14,592 at the 64-token cells (CIFAR-100), 20,864 at Jannis (which also exceeds the old "≤ 0.02 M" bound; Flag 21) (design's "~4 M" nominal) |
 | Predictor | ViT-style: dim 128, depth 3, heads 4, MLP ratio 4; projections 128↔128; mask query + positional; the same structure as B1's predictor, pre-norm blocks and a final LayerNorm(128) before the output proj |
@@ -687,9 +687,10 @@ B3 scales to ≈ 0.94 + 0.07 static → ×1.3 ≈ **1.31 GiB**; B2 ≈ 0.19 + 0.
 | any Arm S | ≤ 1.31 GiB | ≥ 2.0 GiB headroom | B1 point is measured, not projected |
 
 Every config clears the budget with ≥ 1.5 GiB of headroom; no gradient checkpointing
-anywhere (matching experiment-design §3). **Fallback, pinned:** on any OOM, batch 128
-with LR scaled by 0.5 (02-training §7), which halves every activation row above;
-GroupNorm (§4.5) makes this normalization-safe. The fallback is logged in the run
+anywhere (matching experiment-design §3). **Fallback, pinned:** on any OOM,
+gradient accumulation in micro-batches of 128 inside the binding batch of 256, with LR
+unchanged (02-training §1.2), which halves every activation row above; GroupNorm (§4.5)
+makes this normalization-safe. The fallback is logged in the run
 manifest, never silently applied.
 
 Why we show the arithmetic instead of just citing the review's "VRAM: no issue": the
@@ -1019,3 +1020,16 @@ adjudication in `99-redteam-report.md` §6.5 line 26).**
       below the nominal 0.15.
     - *Not in this doc.* Fixes 12 to 17 of the report (D13's call order, the 07 §7 API row,
       the t_min bound) are 07's, and are carried by 07 Flag 40.
+
+**Added 2026-11-18 (pre-freeze closure; adjudication in `99-redteam-report.md` §6.5
+line 32).**
+
+28. **Pre-freeze closure, 2026-11-18 (class A pin A21; §4.1).** The OOM fallback said "batch
+    128 with LR scaled by 0.5 (02-training §7)". That pointed at the wrong section and,
+    under the closure register's order, at the wrong rule. The fallback is now gradient
+    accumulation in micro-batches of 128 inside the binding batch of 256, LR unchanged, as
+    02 §1.2 pins. Why: b128 with LR × 0.5 would change the binding batch and the anchor's
+    filed 256-sample mask draw. The pointer is also corrected from §7 to §1.2. The
+    GroupNorm row now says "micro-batch" for the same reason. The register gives only the
+    pointer fix, so rewording the sentence is the intent applied, not its letter. No rule
+    in this doc, and no μ byte, changes.

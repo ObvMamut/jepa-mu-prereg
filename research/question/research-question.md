@@ -497,3 +497,21 @@ realized diagnostics carry it.
 > a trigger over the *resolvable* cells. The trigger is outcome-blind: the filed predictions over the post-G3 scored cells.
 > Nothing else in the earlier gloss changes, and the user's decisions (exclusion, minimum
 > of 2 scored domains) are as recorded.
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on item 3 of the
+> source theory's "equivalent knobs" list ("EMA rate, mask ratio, and predictor scale are
+> equivalent knobs on μ", the paragraph at RQ:96). "Equivalent knobs on μ" is the source
+> paper's abstract phrasing. Read it as *knobs on the dynamics μ governs*. Only mask ratio
+> and predictor scale move the init-time unstable-mode count this study files. The EMA rate
+> changes how fast a mode escapes or collapses, not whether it does
+> (`docs/architecture/07-mu-estimator.md` D12; the source's Mechanism 3). No hypothesis,
+> threshold or prediction changes. Record: closure register A57 (07 Flag 19a, K2).
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on the sentence
+> "Its validation is strictly in-regime: … configs plus CIFAR/STL/ImageNet I-JEPA" (RQ:101).
+> The quantitative init-time boundary is confirmed on tabular data only. For images the
+> source states that the init-time quantity is null (its Appendix K.2), and its
+> CIFAR/STL/ImageNet evidence is equilibrium-time. This study's "published boundary" is the
+> tabular boundary plus the 07 D13 smoke pair (07 §8 item 7). No hypothesis changes.
+> Record: closure register A58 (07 Flag 19b, K2). Both glosses restate 07's own adjudicated
+> background wording, which is why they are class A and not B.

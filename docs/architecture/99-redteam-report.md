@@ -74,7 +74,7 @@ other, the pre-registration would silently have been about a different predictor
 | 20 | **GPU-seconds definition** (the compute-matching unit): 02 §2.2 = accumulated **CUDA-event time bracketing each step**; 05 §5.4/06 §5.3 = wall-clock while the process holds the CUDA context. Ruling: 02 — event-bracketed time is identical machinery for both arms, survives suspends by construction, and excludes dataloader/logging stalls that *differ between arms* (JEPA's mask sampling vs supervised loading); the wall-clock version silently inflates under IO stalls. This is the deliberate sign-off 06's flag 5 requested. | 05 + 06 → 02 |
 | 21 | **LR-sweep grid**: 02 §4.2 pinned the absolute grid {3e-4, 1e-3, 3e-3}; 05 §5.3 pinned a relative {÷4, ×1, ×4} grid around a **pilot-set** base. Ruling: 02 — identical for both arms, owes nothing to pilot data (no information path from GPU to the tuning protocol), strictly cleaner parity story. 2-point fallback becomes {3e-4, 1e-3}. | 05 → 02 |
 | 22 | **Sweep horizon for Arm S**: 25% of cap_S GPU-seconds (02) vs 25% of the epoch cap (05). S's budget *is* a compute cap; 02 is the coherent reading. | 05 → 02 |
-| 23 | **Sweep cost estimate**: 10–15 h (02) vs 15–20 h (05). | Harmonized to 15–20 h (conservative), re-estimated at G3 |
+| 23 | **Sweep cost estimate**: 10–15 h (02) vs 15–20 h (05). | Harmonized to 15–20 h (conservative), re-estimated at G3. *2026-11-18, closure register §4:* 02 §4.2's formula gives ≈ 48 h (3-point) or 32 h (2-point) at the 05 G3 case-(a) rates, so the 2-point grid applies at planning rates. |
 | 24 | **Dependency set**: 06 §1.2 excluded `aeon` by design and planned `openml`, omitted `scipy`; but 03 §2.1/§2.3 *pin* `aeon.datasets.load_classification` and `sklearn.fetch_openml` as loaders, and 01 §6.6 mandates `scipy.linalg.eigh`. Ruling: 03 wins on loaders (published-split fidelity is the fragility channel that matters; the loader is pinned in `uv.lock` like everything else); scipy is non-negotiable for the μ core. | 06 → add `aeon`, `scikit-learn`, `scipy`; drop `openml` |
 | 25 | **Mediator storage**: 02 §6.2 requires the **full singular-value vectors**; 06 §4 stored top-64 only. RankMe is an entropy of the whole normalized spectrum — truncation silently changes the logged statistic for d_fam ∈ {128, 192, 256}. Cost of full vectors: ≤ ~2 KB/snapshot. | 06 → full vector (both the bullet and the `runs/` tree comment) |
 | 26 | **Module paths**: 01/02 referenced `tokenizer.py`/`masking.py`, `src/mu/core.py`, `python -I -m mu.verify`, `src/models/param_report.py`; 06's canonical layout is `src/jepa_mu/data/tokenizers.py`, `masks.py`, `src/jepa_mu/mu/{spectrum,predictor_side,…}.py`. `verify.py` and `param_report.py` were referenced by 01 but missing from 06's layout. | 01/02 paths → 06's layout; `mu/verify.py` + `models/param_report.py` added to 06 §2.1; 06 §2.2's "reconcile when siblings land" caveat replaced by the verified mapping |
@@ -810,7 +810,8 @@ Lines 15–24 were added by the pre-G1 docs batch 2 (the Task 10 and Task 11 rul
 frozen-set ruling, C3's CSV fields and the data-helper review). Lines 25–27 were added by
 batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07). Lines
 28–31 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
-review, the user's minimum of 2 scored domains, the clean-room mask review).
+review, the user's minimum of 2 scored domains, the clean-room mask review). Line 32 was
+added by batch 5 (the pre-freeze closure).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -1115,6 +1116,31 @@ review, the user's minimum of 2 scored domains, the clean-room mask review).
       consume nothing, the per-batch interleaving), the §7 `masks.py` API row, the 40-batch
       range wording and the t_min bound (0.4255/0.166 = 2.56 > 1). Fix 19 (the untracked
       methods draft) is the paper-drafting side's.
+    - No rule changes and no μ byte changes.
+32. *02 Flag 13 / 01 Flag 28 / 06 Flag 15 — pre-freeze closure, 2026-11-18 (class A pins from
+    the closure register; user answers Q1–Q8 pending):* **ACCEPT** (controller ruling that
+    every gap the frozen protocol needs is pinned before the freeze).
+    - *Source.* `docs/superpowers/phase2-prep/closure-register.md`, §3. It was synthesized
+      from three spec-gap audits, `audit-02-training.md`, `audit-04-evaluation.md` and
+      `audit-05-06-experiments-engineering.md` (same folder). Each audit found places where
+      two careful implementers of the same spec would write different code. The register
+      sorts them into class A (executor pin), B (interpretation), C (budget or gate) and D
+      (defer), and puts every B and C item to the user in 8 questions.
+    - *Applied in this batch (class A, no dependency on an answer).* 02 §1.1–§1.6, §2.2,
+      §6.2, §7.1–§7.3, §8 and §9 (A15, A17–A21, A23–A26, A28–A32, A34–A36), 06 §2, §6.2, §7.3
+      and Flag 5 (A35, A36, A54), the row 23 note above (A56), and marked glosses on the
+      research question, the experiment design and the decision memo (A21's ED note, A57,
+      A58, A60, A61, A62(a), A63). 01 §4.1's OOM fallback sentence follows 02 (A21).
+    - *Not applied.* Orders that wait for a user answer: A16, A22 and A27 (Q4, Q7), A59
+      (Q3), A62(b) (Q7), A64 (Q8). A33 and the `diverged` enum are in the prereg and 05,
+      which other rounds own. The sweep-cost figures in 02 §4.2 wait for Q7 (A03).
+    - *Gloss placement.* The marked glosses are appended at the end of each binding file,
+      not inline, so that the line numbers the register's pointers use (RQ:96, RQ:101)
+      stay put.
+    - *What changed for a hypothesis.* Nothing. Every pin is a training, logging or
+      accounting choice, or a restatement of text the binding files already decide. No
+      class B item was found among the orders applied. The report lists one near miss
+      (A15's warmup clause).
     - No rule changes and no μ byte changes.
 
 ---
