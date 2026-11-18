@@ -396,4 +396,51 @@ gate that covers its week.
     - P0's CPU time;
     - 07 Flags 19a and 19b.
 
-<!-- Next: Entry 5 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->
+## Entry 5 — Pre-freeze: the user's G1-checklist confirmations (2026-11-18)
+
+- **Event:** pre-freeze checkpoint (the G1 checklist, plan Task 14 Step 7). This is not
+  G1. Nothing is hashed or tagged here, and no μ value has been computed on real data.
+- **Date (UTC):** 2026-11-18
+- **Decided by:** the user, in answer to five questions at the G1 checklist
+  (AskUserQuestion). These are user rulings.
+- **Evidence:** the items Entry 4 listed for confirmation, with the rule text and the
+  executor's recommendation for each (`docs/architecture/99-redteam-report.md` §6.4
+  line 47; `04-evaluation.md` §7.3; `05-experiments.md` G3; `03-data.md` §1b.2, Flag 35;
+  `01-model.md` §3.2, Flag 19).
+- **Outcome:** ruled. Entry 4's open items 1–4 are closed, and so is the AudioMNIST
+  licence. Four items are confirmed as written and one is decided against the pin:
+  1. **The TAB ID rule** (05 G3; 03 §1b.2): **confirmed.**
+     - The primaries stand.
+     - A primary that is infeasible even at L2-C is replaced by the next feasible
+       alternate (`higgs`, then `aloi`), each with its own timing run.
+     - If none remains, the primary is dropped as L1's drop. If fewer than two feasible
+       tabular rows remain, the pilot-budget trigger fires.
+  2. **H2's absolute 12 after a tabular drop** ("< 12 of 21 cells sign-resolvable →
+     underpowered"): **confirmed.** The 12 is not rescaled.
+  3. **One-sided domain after a gate-3 drop, swap or SC choice** (04 §7.3): **exclude.**
+     - A domain whose resolvable cells are all predicted the same class is not scored. It
+       is reported as untestable after G3, like the edge rule.
+     - This **replaces** the "score as filed" pin of fix round 2.
+     - It has no CI, so it counts toward neither side of "≥ 2 domains". Its resolvable
+       cells still count toward the 12. θ\* is not recomputed (04 §7.3 item 3, Flag 13).
+  4. **The time-series span** (01 §3.2; experiment-design §2): **confirmed.** ℓ ~
+     Geometric(1/4) conditioned to [1, 8], realized mean ≈ 3.11.
+  5. **The AudioMNIST licence, recorded as MIT** (03 Flag 35): **confirmed.** The licence
+     swap rule does not trigger.
+- **Records:**
+  - `docs/architecture/99-redteam-report.md` §6.4 line 47 (now DECIDED) and §6.5 line 25;
+  - `04-evaluation.md` §7.3 and Flag 13; `03-data.md` Flags 35 and 38; `05-experiments.md`
+    Flag 16; `01-model.md` Flag 25;
+  - two glosses marked "Gloss (G1 confirmation, 2026-11-18, user decision)":
+    `research/question/experiment-design.md` §2 and the H2 Falsification bullet of
+    `research-question.md`.
+- **Commit / tag:** this entry's commit, subject `ledger: G1-checklist confirmations
+  (user, 2026-11-18)`. It follows Entry 4, whose commit subject is `docs: pre-G1 docs
+  sync (data-layer flags, 3b round-2 minors, G1 checklist)`. There is no tag.
+- **Open items carried forward:**
+  - the 15–20 h sweep estimate, a planning number that enters test (ii) only;
+  - P0's CPU time;
+  - 07 Flags 19a and 19b (research-question.md:57 and :62), which still need a user
+    ruling or a marked gloss before the paper quotes them.
+
+<!-- Next: Entry 6 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->
