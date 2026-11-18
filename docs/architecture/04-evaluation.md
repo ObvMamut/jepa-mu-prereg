@@ -747,12 +747,18 @@ integer below, fixed here so that scoring code written after the freeze cannot c
 | 5 | §7.5 H4 links (L1, L2 and the mediation inequality share one set of replicates) |
 | 6 | §7.5 H5 paired bootstrap (μ and C1–C6 share one set of replicates) |
 | 7 | §7.5 exploratory `frac_unstable_eq` CI |
-| 8 | §3.4 retrieval-audit permutation null |
+| 8 | §3.4 retrieval-audit permutation null (one per run) |
+| 9 | §7.5 anchor-OK CI (each anchor cell's early-rank-slope CI, resampling its P seeds) |
 
-Analyses 1 and 8 run once per cell and append the cell's integer position in
-`results/cells.csv` as a fourth element. Every other analysis draws one stream, in a fixed
-order: domains TS, audio, tabular, then replicates 0…B − 1. The disattenuation splits
-(§7.6) and the leave-one-out ranges (§7.2) draw nothing.
+Analyses 1 and 9 run once per cell and append the cell's integer position in
+`results/cells.csv` as a fourth element. Analysis 8 runs once per run and appends that
+position and the run's `seed_index`, so its key is
+`[20261118, 900, 8, cell_position, seed_index]`. These keys cannot collide with 06 §6.2's
+5-element training keys `[20261118, cell_id, arm_id, seed_index, stream_id]`, because the
+second element is 900 here and a cell id (0–25) there. Every other analysis draws one
+stream, in a fixed order: replicates 0…B − 1 outermost, and inside each replicate the
+domains in the order TS, audio, tabular. This holds for every pooled estimate. The
+disattenuation splits (§7.6) and the leave-one-out ranges (§7.2) draw nothing.
 
 Percentiles use `np.percentile(…, method="linear")`. B = 10,000 everywhere, except the H3
 re-decomposition (B = 2,000, §7.1 and §7.4). In a nested replicate, a dataset drawn twice
@@ -1105,11 +1111,13 @@ flowchart TD
       Spearman is undefined for a control (a control constant within the domain) is dropped
       for both μ and that control in that replicate (a paired drop), with the domain
       weights renormalized. The same paired drop applies to H1's pooled estimate (§7.2).
-    - *On the full data (controller ruling, 2026-11-18, a reading of B21).* A domain whose
+    - *On the full data (controller ruling, 2026-11-18, a reading of B21 — for user
+      confirmation at G1).* A domain whose
       Spearman is undefined for a control is dropped **for both μ and that control** in
       that comparison, as in a replicate, and the report says so. This will fire: C4 is
       constant (1024) in every audio cell.
-    - *A replicate with no defined domain (controller ruling, 2026-11-18).* A bootstrap
+    - *A replicate with no defined domain (controller ruling, 2026-11-18, a reading of B21 —
+      for user confirmation at G1).* A bootstrap
       replicate in which no domain is defined for a comparison is discarded. The CI uses
       the remaining replicates, and the number discarded is reported.
     - *H4 (executor reading — for user confirmation at G1).* For H4's per-domain CIs there
@@ -1486,13 +1494,16 @@ adjudication in `99-redteam-report.md` §6.4).**
       of §7.6 are not rewritten: the readings sit beside them as marked clauses.
     - **Review r1 fixes (2026-11-18, docs batch 5).** R-a: a full-data undefined Spearman
       drops the domain for both μ and that control, and a replicate with no defined domain
-      is discarded and counted (controller ruling, §7.5). Relabelled as executor readings
+      is discarded and counted (controller ruling, a reading of the user's Q6 bundle B21 —
+      for user confirmation at G1; §7.5). Relabelled as executor readings
       for G1 confirmation: H1's pass/falsification exclusivity argument (§7.2), H4's
       replicate rule (§7.5) and the statistic chosen for the `frac_unstable_eq` readout
       (§7.5). §7.3 item 5 now says what "scored" means, and "post-G3 scored cells" is
       renamed "post-G3 grid cells" so Q1's term has one meaning. A27's Δ_fix comparator is
-      added to §2 and §1. The eight `analysis_id` values are enumerated (§7). The hybrid
+      added to §2 and §1. The nine `analysis_id` values are enumerated (§7), with the anchor-OK CI as id 9, the
+      permutation null keyed per run, and the draw order fixed (replicate outer, domain
+      inner). The hybrid
       interval's bounds are columns of `benefit.csv` (§7.8). G1 confirmations from this
-      file: the three executor readings above and the `analysis_id` table.
+      file: R-a, the three executor readings above and the `analysis_id` table.
     - *New, user decision after P0:* `frac_unstable_eq`, the 07 D9 I.8 readout, is an
       exploratory secondary with no threshold (§7.5, §7.8).
