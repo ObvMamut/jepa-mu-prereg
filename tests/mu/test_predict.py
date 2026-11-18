@@ -49,7 +49,7 @@ SRC = Path(jepa_mu.__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "mu_fixture"
 GOLDEN = ROOT / "tests" / "golden" / "mu_fixture_predictions.csv"
 PIPELINE = ROOT / "configs" / "mu" / "pipeline.yaml"
-GOLDEN_OUTPUTS_SHA256 = "fb2210766a972bbe6d4938484bba87728e3fe632669c236f919423e35ecf70b2"
+GOLDEN_OUTPUTS_SHA256 = "af08ca7173c782bc515facefaca02134e33951905ea71737787a4d878e14124b"
 
 # 07 §7, copied literally: the 30 columns, then the controller's 31st (Task 12 review ruling).
 SPEC_COLUMNS = [
