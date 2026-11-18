@@ -1,10 +1,11 @@
 """Task 9: OpenML tabular loaders and the CIFAR-100 anchor (03 §1b, §2.3, §2.4, §3.3, §3.4).
 
-No network. The OpenML call is replaced by a fake with sklearn's signature that writes a cache
-file into ``data_home`` (so "nothing is written outside the raw dir" and "prep never writes into
-the read-only raw dir" are real checks) and returns a tiny synthetic frame. CIFAR-100 is a tiny
-tarball of pickles served with ``Path.as_uri()``. The real downloads happen in the Task 9
-validation run, not here.
+No network. ``tabular.fetch_openml`` is replaced by a wrapper that writes a tiny OpenML cache (real
+ARFF, description, features and qualities records) into ``data_home`` and then calls sklearn's REAL
+``fetch_openml`` on it, so sklearn's own ARFF parser, md5 check, category handling and sparse
+target path are what the loader meets (and "nothing is written outside the raw dir" and "prep never
+writes into the read-only raw dir" are real checks). CIFAR-100 is a tiny tarball of pickles served
+with ``Path.as_uri()``. The real downloads happen in the Task 9 validation run, not here.
 """
 
 import gzip
@@ -21,14 +22,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import scipy.sparse as sp
-from sklearn.utils import Bunch
+from sklearn.datasets import fetch_openml as real_fetch_openml
 
 from jepa_mu.data import cifar, registry, tabular
 from jepa_mu.data.registry import (
     DatasetEntry,
     IntegrityError,
     build_processed,
+    load_arrays,
     load_split,
     read_manifest,
     rebuild_check,
@@ -50,6 +51,16 @@ TAB_POOL = {
 }  # fmt: skip
 
 
+# slug -> (file_id, md5_checksum), copied from the cached OpenML description records
+OPENML_FILES = {
+    "adult": ("1595261", "bb6510925e5d4b23d136715febb2cdf5"),
+    "helena": ("19335692", "59aa07f11a37efd3c183b505c3ced558"),
+    "jannis": ("19335691", "d746ee8959c97962216063096aa3be5f"),
+    "higgs": ("2063675", "1a216f3bb3f6a961b4023179fca78452"),
+    "aloi": ("1595682", "8f8c7c20a27a2a27fa78bfd4221fdba6"),
+}
+
+
 def test_pool_rows_match_the_spec_tables():
     assert set(tabular.POOL) == set(TAB_POOL)
     for slug, (role, slot, data_id, name, ver, rows, nnum, ncat, ncls, splits) in TAB_POOL.items():
@@ -60,6 +71,7 @@ def test_pool_rows_match_the_spec_tables():
             rows, nnum, ncat, ncls,
         )  # fmt: skip
         assert spec.splits == splits
+        assert (spec.file_id, spec.md5_checksum) == OPENML_FILES[slug]
         assert spec.published_counts() == {
             "rows": rows, "features": nnum + ncat, "numeric": nnum, "categorical": ncat,
             "classes": ncls,
@@ -98,21 +110,21 @@ def test_real_tabular_entries_are_declared():
         assert e.published_counts == tabular.POOL[e.slug][0].published_counts()
 
 
-# ------------------------------------------------------------------ a fake OpenML
+# ------------------------------------------------------------------ a fake OpenML cache
 
 
 N = 200
-SPEC = TabSpec(
-    slug="faketab", data_id=999, name="faketab", version=3, rows=N, numeric=3, categorical=2,
-    classes=3, splits=(144, 16, 40),
-)  # fmt: skip
+FILE_ID = "12345"
 CALLS: list[dict] = []
 
 
 def make_table(seed=0, n=N):
-    """Columns interleave num/cat: a (NaNs), cat1 (declared 4 levels, NaNs), b, c (constant), cat2."""
+    """Columns interleave num/cat: a (NaNs), cat1 (declared 4 levels, NaNs), b, c (constant), cat2.
+
+    ``cat1`` is declared as [z, m, a, unused]: not alphabetical, with a level that never occurs.
+    """
     rng = np.random.default_rng(seed)
-    a = rng.normal(10.0, 3.0, n)
+    a = np.round(rng.normal(10.0, 3.0, n), 3)
     a[rng.choice(n, 12, replace=False)] = np.nan
     b = rng.integers(0, 50, n).astype("int64")
     c = np.full(n, 5.0)
@@ -128,66 +140,116 @@ def make_table(seed=0, n=N):
     return X, y
 
 
-class FakeOpenML:
-    """sklearn's ``fetch_openml`` signature; records calls; writes its cache like sklearn does."""
+def _cell(v) -> str:
+    if pd.isna(v):
+        return "?"
+    return (
+        str(v)
+        if isinstance(v, str)
+        else repr(float(v))
+        if isinstance(v, float | np.floating)
+        else str(int(v))
+    )
 
-    def __init__(self, X, y, *, name="faketab", version="3", sparse=False, licence="Public"):
-        self.X, self.y, self.name, self.version = X, y, name, version
-        self.sparse, self.licence = sparse, licence
+
+def build_arff(X: pd.DataFrame, y, name: str, sparse: bool) -> bytes:
+    """A real ARFF file (dense, or sparse with zeros left out) for sklearn's own parser."""
+    y = pd.Series(y)
+    lines = [f"@RELATION {name}"]
+    for c in X.columns:
+        if isinstance(X[c].dtype, pd.CategoricalDtype):
+            lines.append(f"@ATTRIBUTE {c} {{{','.join(map(str, X[c].cat.categories))}}}")
+        else:
+            lines.append(f"@ATTRIBUTE {c} NUMERIC")
+    if isinstance(y.dtype, pd.CategoricalDtype):
+        lines.append(f"@ATTRIBUTE class {{{','.join(map(str, y.cat.categories))}}}")
+    else:
+        lines.append("@ATTRIBUTE class NUMERIC")
+    lines.append("@DATA")
+    for i in range(len(X)):
+        cells = [_cell(X[c].iloc[i]) for c in X.columns] + [_cell(y.iloc[i])]
+        if sparse:
+            cells = [f"{j} {v}" for j, v in enumerate(cells) if v not in ("0", "0.0")]
+            lines.append("{" + ", ".join(cells) + "}")
+        else:
+            lines.append(",".join(cells))
+    return ("\n".join(lines) + "\n").encode()
+
+
+class FakeOpenML:
+    """Writes the OpenML cache sklearn expects (description, features, qualities, ARFF) into
+    ``data_home`` once, then hands over to the REAL ``fetch_openml``, so the real ARFF parser,
+    the real md5 check and the real category handling are what the loader sees. Records calls."""
+
+    def __init__(self, X, y, *, name="faketab", version="3", sparse=False, levels=None, **desc):
+        self.X, self.y, self.name, self.version, self.sparse = X, y, name, version, sparse
+        self.levels, self.desc = levels or {}, desc  # levels: override the declared nominal_value
+        self.arff = build_arff(X, y, name, sparse)
+        self.md5 = hashlib.md5(self.arff).hexdigest()
+
+    def _put(self, root: Path, rel: str, payload: bytes | dict) -> None:
+        path = root / f"{rel}.gz"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        with gzip.GzipFile(path, "wb") as f:  # header carries the write time, like sklearn's
+            f.write(data)
+
+    def _features(self) -> dict:
+        feats, cols = [], [*self.X.columns, "class"]
+        for i, c in enumerate(cols):
+            col = self.y if c == "class" else self.X[c]
+            f = {"index": str(i), "name": c, "is_target": str(c == "class").lower(),
+                 "is_ignore": "false", "is_row_identifier": "false",
+                 "number_of_missing_values": str(int(pd.isna(col).sum()))}  # fmt: skip
+            if isinstance(col.dtype, pd.CategoricalDtype):
+                f["data_type"] = "nominal"
+                f["nominal_value"] = self.levels.get(c, [str(v) for v in col.cat.categories])
+            else:
+                f["data_type"] = "numeric"
+            feats.append(f)
+        return {"data_features": {"feature": feats}}
+
+    def _description(self, data_id) -> dict:
+        ext = "sparse_arff" if self.sparse else "arff"
+        return {"data_set_description": {
+            "id": str(data_id), "name": self.name, "version": self.version, "status": "active",
+            "format": "Sparse_ARFF" if self.sparse else "ARFF", "licence": "Public",
+            "url": f"https://api.openml.org/data/v1/download/{FILE_ID}/{self.name}.{ext}",
+            "file_id": FILE_ID, "md5_checksum": self.md5, "default_target_attribute": "class",
+            "description": "a description OpenML may edit", "tag": ["study_1"],
+            **self.desc,
+        }}  # fmt: skip
 
     def __call__(self, data_id=None, *, as_frame="auto", data_home=None, parser="auto", **kw):
         CALLS.append(
             {"data_id": data_id, "as_frame": as_frame, "data_home": Path(data_home),
              "parser": parser, **kw}
         )  # fmt: skip
-        cache = Path(data_home) / "openml" / "openml.org" / "api" / "v1" / "json" / "data"
-        path = cache / f"{data_id}.gz"
-        if not path.exists():  # a read-only raw dir makes any write here raise PermissionError
-            cache.mkdir(parents=True, exist_ok=True)
-            with gzip.GzipFile(path, "wb") as f:  # stamps time.time() into the header, like sklearn
-                f.write(json.dumps({"id": data_id, "name": self.name}).encode())
-        if self.sparse:
-            self._write_sparse_arff(Path(data_home))
-        details = {
-            "id": str(data_id), "name": self.name, "version": self.version,
-            "licence": self.licence, "file_id": "12345",
-        }  # fmt: skip
-        if as_frame:
-            return Bunch(
-                data=self.X, target=self.y, details=details, feature_names=list(self.X.columns),
-                categories=None,
+        root = Path(data_home) / "openml" / "openml.org"
+        if not (root / "api" / "v1" / "json" / "data" / f"{data_id}.gz").exists():
+            api = root / "api" / "v1" / "json" / "data"
+            ext = "sparse_arff" if self.sparse else "arff"
+            self._put(root, f"data/v1/download/{FILE_ID}/{self.name}.{ext}", self.arff)
+            self._put(api, f"features/{data_id}", self._features())
+            self._put(
+                api, f"qualities/{data_id}",
+                {"data_qualities": {"quality": [
+                    {"name": "NumberOfInstances", "value": str(len(self.X))},
+                    {"name": "NumberOfFeatures", "value": str(self.X.shape[1] + 1)},
+                ]}},
             )  # fmt: skip
-        return Bunch(
-            data=sp.csr_matrix(np.asarray(self.X, dtype=np.float64)) if self.sparse
-            else np.asarray(self.X), target=self._sklearn_target(), details=details,
-            feature_names=list(self.X.columns), categories={},
-        )  # fmt: skip
+            self._put(api, str(data_id), self._description(data_id))
+        return real_fetch_openml(
+            data_id=data_id, as_frame=as_frame, data_home=data_home, parser=parser, **kw
+        )
 
-    def _sklearn_target(self) -> np.ndarray:
-        """sklearn 1.9.1 leaves the cells a sparse ARFF does not store (value 0) uninitialised."""
-        y = np.asarray(self.y, dtype=np.float64).copy()
-        if self.sparse:
-            y[y == 0] = np.random.default_rng().choice([6.9e-310, 4.5e-315, 5e-324], (y == 0).sum())
-        return y
 
-    def _write_sparse_arff(self, data_home: Path) -> None:
-        """The cached sparse ARFF (zeros not stored), as OpenML serves ALOI."""
-        d = data_home / "openml" / "openml.org" / "data" / "v1" / "download" / "12345"
-        path = d / "aloi.sparse_arff.gz"
-        if path.exists():
-            return
-        d.mkdir(parents=True, exist_ok=True)
-        x, y = np.asarray(self.X, dtype=np.float64), np.asarray(self.y, dtype=np.float64)
-        lines = ["@RELATION aloi"]
-        lines += [f"@ATTRIBUTE {c} NUMERIC" for c in self.X.columns] + ["@ATTRIBUTE class NUMERIC"]
-        lines.append("@DATA")
-        for xr, yr in zip(x, y, strict=True):
-            cells = [f"{j} {float(v)!r}" for j, v in enumerate(xr) if v != 0]
-            if yr != 0:
-                cells.append(f"{len(xr)} {float(yr)!r}")
-            lines.append("{" + ", ".join(cells) + "}")
-        with gzip.GzipFile(path, "wb") as f:
-            f.write(("\n".join(lines) + "\n").encode())
+_X0, _Y0 = make_table()
+SPEC = TabSpec(
+    slug="faketab", data_id=999, name="faketab", version=3, file_id=FILE_ID,
+    md5_checksum=FakeOpenML(_X0, _Y0).md5, rows=N, numeric=3, categorical=2, classes=3,
+    splits=(144, 16, 40),
+)  # fmt: skip
 
 
 @pytest.fixture
@@ -280,7 +342,7 @@ def test_numeric_nan_train_median_and_count(fake, tmp_path):
     assert np.isfinite(scatter(out, "x")).all()
 
 
-def test_stats_from_train_only(fake, tmp_path):
+def test_stats_from_train_only(fake, tmp_path, monkeypatch):
     X = fake.X
     _, out = run_prep(tmp_path)
     x_train = npz(out, "train")["x"]
@@ -299,8 +361,10 @@ def test_stats_from_train_only(fake, tmp_path):
     held = np.sort(np.concatenate([idx(out, "val"), idx(out, "test")]))
     shifted.loc[held, "b"] += 1000
     shifted.loc[held, "a"] += 500.0
-    fake.X = shifted
-    _, out2 = run_prep(tmp_path, name="q")
+    shifted_fake = FakeOpenML(shifted, fake.y)
+    monkeypatch.setattr(tabular, "fetch_openml", shifted_fake)
+    shifted_spec = replace(SPEC, md5_checksum=shifted_fake.md5)  # a different file, pinned anew
+    _, out2 = run_prep(tmp_path, spec=shifted_spec, name="q")
     assert (out2 / "train.npz").read_bytes() == (out / "train.npz").read_bytes()
     assert (out2 / "norm_stats.json").read_bytes() == (out / "norm_stats.json").read_bytes()
     assert (out2 / "val.npz").read_bytes() != (out / "val.npz").read_bytes()
@@ -309,7 +373,7 @@ def test_stats_from_train_only(fake, tmp_path):
 @pytest.mark.parametrize(
     "field, value",
     [("name", "other"), ("version", 4), ("rows", N + 1), ("numeric", 2), ("categorical", 1),
-     ("classes", 4)],
+     ("classes", 4), ("file_id", "999"), ("md5_checksum", "0" * 32)],
 )  # fmt: skip
 def test_openml_shape_mismatch_aborts(fake, tmp_path, field, value):
     bad = replace(SPEC, **{field: value})
@@ -390,12 +454,29 @@ def test_no_categorical_columns_gives_an_empty_cat_array(monkeypatch, tmp_path):
     X, y = make_table()
     X = X.drop(columns=["cat1", "cat2"])
     CALLS.clear()
-    monkeypatch.setattr(tabular, "fetch_openml", FakeOpenML(X, y))
-    spec = replace(SPEC, numeric=3, categorical=0)
+    f = FakeOpenML(X, y)
+    monkeypatch.setattr(tabular, "fetch_openml", f)
+    spec = replace(SPEC, numeric=3, categorical=0, md5_checksum=f.md5)
     _, out = run_prep(tmp_path, spec=spec)
     assert npz(out, "train")["cat"].shape == (144, 0)
     assert extra(out)["tabular"]["categorical_columns"] == []
     assert extra(out)["tabular"]["levels"] == {}
+
+
+@pytest.fixture
+def sklearn_sparse_bug(monkeypatch):
+    """Make sklearn 1.9.1's ``np.empty`` hole deterministic: cells a sparse ARFF does not store
+    (value 0) come back as denormal garbage, as the first real ALOI fetch showed."""
+    from sklearn.datasets import _arff_parser
+
+    original = _arff_parser._sparse_data_to_array
+
+    def buggy(arff_data, include_columns):
+        y = original(arff_data, include_columns)
+        y[y == 0] = np.random.default_rng(0).choice([6.9e-310, 4.5e-315, 5e-324], (y == 0).sum())
+        return y
+
+    monkeypatch.setattr(_arff_parser, "_sparse_data_to_array", buggy)
 
 
 def aloi_fake(monkeypatch, y, n=200, d=4, classes=5):
@@ -407,13 +488,14 @@ def aloi_fake(monkeypatch, y, n=200, d=4, classes=5):
     monkeypatch.setattr(tabular, "fetch_openml", f)
     return replace(
         SPEC, slug="fakealoi", data_id=1592, name="aloi", version=1, numeric=d, categorical=0,
-        classes=classes, sparse=True, splits=(144, 16, 40),
+        classes=classes, sparse=True, splits=(144, 16, 40), md5_checksum=f.md5,
     )  # fmt: skip
 
 
-def test_aloi_uses_the_pinned_call_and_label_rule(monkeypatch, tmp_path):
+def test_aloi_uses_the_pinned_call_and_label_rule(monkeypatch, tmp_path, sklearn_sparse_bug):
     # 5 classes, integral floats 0..4; class 0 is not stored in a sparse ARFF, and sklearn 1.9.1
-    # returns uninitialised memory for those rows (Flag 25), which the loader must repair
+    # returns uninitialised memory for those rows (03 §2.3, ALOI target repair), which the loader
+    # must repair from the ARFF file
     y = np.tile(np.arange(0, 5), 40).astype(np.float64)
     spec = aloi_fake(monkeypatch, y)
     raw, out = run_prep(tmp_path, spec=spec)
@@ -425,6 +507,25 @@ def test_aloi_uses_the_pinned_call_and_label_rule(monkeypatch, tmp_path):
     yy = scatter(out, "y")
     assert yy.dtype == np.int64 and sorted(set(yy)) == [0, 1, 2, 3, 4]
     assert (yy == y.astype(np.int64)).all()  # rank in np.unique = ascending numeric
+
+
+def test_aloi_target_disagreement_with_the_arff_file_aborts(
+    monkeypatch, tmp_path, sklearn_sparse_bug
+):
+    y = np.tile(np.arange(0, 5), 40).astype(np.float64)
+    spec = aloi_fake(monkeypatch, y)
+    real = tabular._sparse_target
+
+    def corrupted(*a, **k):
+        t = real(*a, **k)
+        t[np.flatnonzero(t)[0]] += 1  # a stored cell on which sklearn's y and the file differ
+        return t
+
+    monkeypatch.setattr(tabular, "_sparse_target", corrupted)
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    with pytest.raises(IntegrityError, match="disagrees"):
+        tabular.fetch_tab(spec, raw)
 
 
 def test_aloi_non_integral_labels_abort(monkeypatch, tmp_path):
@@ -452,21 +553,126 @@ def test_non_aloi_uses_the_pandas_parser_into_the_raw_dir(fake, tmp_path):
     assert all(c["data_home"] == raw and c["data_id"] == 999 for c in CALLS)
 
 
-def test_fetch_makes_the_raw_cache_deterministic(fake, tmp_path):
-    """sklearn's gzip files carry the write time in their header; two fetches must hash alike."""
+def _rewrite_gz(path: Path, edit) -> None:
+    """Decompress, apply ``edit(bytes) -> bytes``, recompress at another level (new bytes)."""
+    path.chmod(0o644)
+    path.write_bytes(gzip.compress(edit(gzip.decompress(path.read_bytes())), compresslevel=1))
+
+
+def _cache(raw: Path, rel: str) -> Path:
+    return raw / "openml" / "openml.org" / rel
+
+
+def test_declared_category_order_is_not_sklearns_sorted_observed_order(fake, tmp_path):
+    """Through sklearn's real ARFF parser: the frame hands back ['a', 'm', 'z'] (sorted, observed
+    only), the record declares [z, m, a, unused]; 03 R6 pins the declared one."""
+    raw, out = run_prep(tmp_path)
+    frame = real_fetch_openml(data_id=999, as_frame=True, parser="pandas", data_home=str(raw)).data
+    assert list(frame["cat1"].cat.categories) == ["a", "m", "z"]  # what sklearn gives
+    assert extra(out)["tabular"]["levels"]["cat1"] == ["z", "m", "a", "unused", "__missing__"]
+    # codes are the declared indices: 'z' = 0 (not 2), 'a' = 2 (not 0)
+    cat = scatter(out, "cat")[:, 0]
+    by_level = {lv: set(cat[(fake.X["cat1"] == lv).to_numpy()]) for lv in ("z", "m", "a")}
+    assert by_level == {"z": {0}, "m": {1}, "a": {2}}
+
+
+def test_undeclared_level_aborts(monkeypatch, tmp_path):
+    X, y = make_table()
+    f = FakeOpenML(X, y, levels={"cat1": ["z", "m"]})  # the record forgets 'a' and 'unused'
+    monkeypatch.setattr(tabular, "fetch_openml", f)
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    with pytest.raises(IntegrityError, match="does not declare"):
+        tabular.fetch_tab(replace(SPEC, md5_checksum=f.md5), raw)
+
+
+def test_target_attribute_must_be_class(monkeypatch, tmp_path):
+    X, y = make_table()
+    f = FakeOpenML(X, y, default_target_attribute="b")
+    monkeypatch.setattr(tabular, "fetch_openml", f)
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    with pytest.raises(IntegrityError, match="default_target_attribute"):
+        tabular.fetch_tab(replace(SPEC, md5_checksum=f.md5), raw)
+
+
+def test_raw_digest_covers_the_data_and_only_the_data_defining_metadata(fake, tmp_path):
     import time
 
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir()
     b.mkdir()
     tabular.fetch_tab(SPEC, a)
-    time.sleep(1.1)
+    time.sleep(1.1)  # the cache's gzip headers carry the write time
     tabular.fetch_tab(SPEC, b)
-    files_a = sorted(p for p in a.rglob("*.gz"))
-    assert files_a
-    for p in files_a:
-        assert p.read_bytes()[4:8] == b"\0\0\0\0"
-        assert p.read_bytes() == (b / p.relative_to(a)).read_bytes()
+    base = tabular.raw_digest_tab(SPEC, a)
+    assert set(base) == {"arff_decompressed_sha256", "metadata_projection_sha256"}
+    assert tabular.raw_digest_tab(SPEC, b) == base  # independent downloads agree
+    # upstream edits that leave the data alone: description text, tags, qualities, recompression
+    desc, qual = (
+        _cache(a, "api/v1/json/data/999.gz"),
+        _cache(a, "api/v1/json/data/qualities/999.gz"),
+    )
+
+    def edit_description(raw: bytes) -> bytes:
+        d = json.loads(raw)
+        d["data_set_description"].update(description="rewritten", tag=["new_tag"], status="x")
+        return json.dumps(d, indent=2).encode()
+
+    _rewrite_gz(desc, edit_description)
+    _rewrite_gz(qual, lambda raw: raw.replace(b"200", b"201"))
+    arff = next(a.rglob("download/12345/*.gz"))
+    _rewrite_gz(arff, lambda raw: raw)  # same content, different compressed bytes
+    assert tabular.raw_digest_tab(SPEC, a) == base
+
+
+def test_raw_digest_changes_with_the_arff_or_the_declared_order_or_the_pins(fake, tmp_path):
+    base_dir = tmp_path / "base"
+    base_dir.mkdir()
+    tabular.fetch_tab(SPEC, base_dir)
+    base = tabular.raw_digest_tab(SPEC, base_dir)
+
+    def variant(name, rel, edit):
+        d = tmp_path / name
+        d.mkdir()
+        tabular.fetch_tab(SPEC, d)
+        target = next(d.rglob("download/12345/*.gz")) if rel == "arff" else _cache(d, rel)
+        _rewrite_gz(target, edit)
+        return tabular.raw_digest_tab(SPEC, d)
+
+    one_cell = variant(
+        "cell", "arff", lambda r: r.replace(b"@DATA\n", b"@DATA\n1.0,z,0,5.0,x,2\n", 1)
+    )
+    assert one_cell["arff_decompressed_sha256"] != base["arff_decompressed_sha256"]
+    assert one_cell["metadata_projection_sha256"] == base["metadata_projection_sha256"]
+
+    def reorder(raw: bytes) -> bytes:
+        d = json.loads(raw)
+        for f in d["data_features"]["feature"]:
+            if f["name"] == "cat1":
+                f["nominal_value"] = list(reversed(f["nominal_value"]))
+        return json.dumps(d).encode()
+
+    order = variant("order", "api/v1/json/data/features/999.gz", reorder)
+    assert order["arff_decompressed_sha256"] == base["arff_decompressed_sha256"]
+    assert order["metadata_projection_sha256"] != base["metadata_projection_sha256"]
+
+    def new_md5(raw: bytes) -> bytes:
+        d = json.loads(raw)
+        d["data_set_description"]["md5_checksum"] = "0" * 32
+        return json.dumps(d).encode()
+
+    pin = variant("md5", "api/v1/json/data/999.gz", new_md5)
+    assert pin["metadata_projection_sha256"] != base["metadata_projection_sha256"]
+
+
+def test_missing_data_file_raises_from_the_digest(fake, tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    tabular.fetch_tab(SPEC, raw)
+    next(raw.rglob("download/12345/*.gz")).unlink()
+    with pytest.raises(IntegrityError, match="data file"):
+        tabular.raw_digest_tab(SPEC, raw)
 
 
 # ------------------------------------------------------------------ through the registry
@@ -479,7 +685,7 @@ def _prep_fake(raw_dir: Path, out_dir: Path) -> None:
 def _entry(spec=SPEC) -> DatasetEntry:
     return DatasetEntry(
         slug=spec.slug, domain="tab", role="fixture", fetch=partial(tabular.fetch_tab, spec),
-        prep=_prep_fake, published_counts=spec.published_counts(),
+        raw_digest=partial(tabular.raw_digest_tab, spec), prep=_prep_fake, published_counts=spec.published_counts(),
         prep_config=spec.config(),
         meta={"name": spec.name, "source_url": "file://fixture", "license_note": "none",
               "loader": "fake", "slot": "TAB-X"},
@@ -495,17 +701,72 @@ def test_tabular_through_the_registry(fake, data_root):
     assert m["split_counts"] == {"train": 144, "val": 16, "test": 40}
     assert m["label_map"] == {"2": 0, "7": 1, "10": 2}
     assert m["tabular"]["levels"]["cat1"][-1] == "__missing__"
-    assert any("openml" in k for k in m["raw_sha256"])
+    assert set(m["raw_sha256"]) == {"arff_decompressed_sha256", "metadata_projection_sha256"}
     x, y = load_split("faketab", "train", data_root)
     assert x.dtype == np.float32 and x.shape == (144, 3) and y.dtype == np.int64
     raw = registry.raw_dir(entry, data_root)
     assert not any(p.stat().st_mode & 0o222 for p in raw.rglob("*"))
+    # sklearn only ever touched the raw dir (or the registry's partial dir next to it)
     assert all(c["data_home"] == raw or c["data_home"].parent == raw.parent for c in CALLS)
+    arrays = load_arrays("faketab", "train", data_root)
+    assert sorted(arrays) == ["cat", "x", "y"] and arrays["cat"].dtype == np.int64
+
+
+def test_upstream_metadata_edit_is_not_an_integrity_failure_but_a_data_edit_is(fake, data_root):
+    entry = registry.register(_entry())
+    build_processed("faketab", data_root)
+    raw = registry.raw_dir(entry, data_root)
+    _rewrite_gz(
+        _cache(raw, "api/v1/json/data/999.gz"),
+        lambda r: r.replace(b"a description OpenML may edit", b"a new description"),
+    )
+    _rewrite_gz(_cache(raw, "api/v1/json/data/qualities/999.gz"), lambda r: r + b" ")
+    verify("faketab", data_root)  # check 1 still passes
+    rebuild_check("faketab", data_root)
+    _rewrite_gz(next(raw.rglob("download/12345/*.gz")), lambda r: r + b"1,z,0,5.0,x,2\n")
+    with pytest.raises(IntegrityError, match="check 1"):
+        verify("faketab", data_root)
+
+
+def test_check_4_covers_the_cat_block(fake, data_root):
+    registry.register(_entry())
+    build_processed("faketab", data_root)
+    m = read_manifest("faketab", data_root)
+    path = registry.processed_dir("faketab", m["prep_version"], data_root) / "train.npz"
+    with np.load(path) as z:
+        arrays = {k: z[k] for k in z.files}
+    from jepa_mu.data.io import write_npz
+
+    def tamper(**changes):
+        for p in (path,):
+            p.chmod(0o644)
+        write_npz(path, **{**arrays, **changes})
+        # re-pin the file hash so only check 4 can object
+        m["processed_sha256"]["train.npz"] = registry.sha256_file(path)
+        registry._write_manifest("faketab", data_root, m)
+
+    cat = arrays["cat"].copy()
+    cat[0, 0] = 99  # a code outside [0, 5)
+    tamper(cat=cat)
+    with pytest.raises(IntegrityError, match="code outside"):
+        verify("faketab", data_root)
+    cat = arrays["cat"].copy()
+    cat[0, 1] = 1 - cat[0, 1]  # in range, but the train level counts no longer match
+    tamper(cat=cat)
+    with pytest.raises(IntegrityError, match="level counts"):
+        verify("faketab", data_root)
+    tamper(cat=arrays["cat"].astype(np.int32))
+    with pytest.raises(IntegrityError, match="int64"):
+        verify("faketab", data_root)
+    tamper(cat=arrays["cat"][:, :1])
+    with pytest.raises(IntegrityError, match="columns"):
+        verify("faketab", data_root)
 
 
 def test_mismatching_download_installs_nothing(monkeypatch, data_root):
     X, y = make_table()
-    monkeypatch.setattr(tabular, "fetch_openml", FakeOpenML(X, y, name="wrong"))
+    wrong = FakeOpenML(X, y, name="wrong")
+    monkeypatch.setattr(tabular, "fetch_openml", wrong)
     registry.register(_entry())
     with pytest.raises(IntegrityError, match="name"):
         build_processed("faketab", data_root)
@@ -513,10 +774,23 @@ def test_mismatching_download_installs_nothing(monkeypatch, data_root):
     assert not (data_root / "processed").exists()
 
 
-def test_tabular_module_is_in_the_prep_version(fake):
-    """Editing tabular.py (or ts_common's label_map, which it calls) must re-version the rows."""
+def test_editing_tabular_or_ts_common_reversions_the_tabular_rows(monkeypatch):
+    """The label map comes from ts_common and everything else from tabular.py itself."""
     assert "jepa_mu.data.ts_common" in registry.HELPER_MODULES
-    assert list(registry.HELPER_MODULES) == sorted(registry.HELPER_MODULES)
+    original = registry._module_source
+    before = {e.slug: registry.prep_version(e) for e in tabular.ENTRIES}
+    assert len(set(before.values())) == len(before)  # one version per row
+    for module in ("jepa_mu.data.tabular", "jepa_mu.data.ts_common"):
+        monkeypatch.setattr(
+            registry, "_module_source", lambda n, m=module: original(n) + ("#x" if n == m else "")
+        )
+        after = {e.slug: registry.prep_version(e) for e in tabular.ENTRIES}
+        assert all(after[s] != before[s] for s in before), module
+    monkeypatch.undo()
+    # a pin (file_id / md5) is part of the row's config, so re-pinning also re-versions
+    spec = replace(tabular.POOL["adult"][0], md5_checksum="0" * 32)
+    entry = replace(tabular.ENTRIES[0], prep_config=spec.config())
+    assert registry.prep_version(entry) != before["adult"]
 
 
 # ------------------------------------------------------------------ CIFAR-100 fixture

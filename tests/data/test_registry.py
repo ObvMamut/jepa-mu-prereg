@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ from jepa_mu.data.registry import (
     _rmtree,
     build_processed,
     ensure_raw,
+    load_arrays,
     load_split,
     main,
     manifest_path,
@@ -135,6 +137,57 @@ def test_tofu_records_hashes_and_fetches_once(fake_entry, data_root):
     assert len(fetch_calls) == 1
     ensure_raw(SLUG, data_root)  # second call verifies, does not fetch
     assert len(fetch_calls) == 1
+
+
+def test_entry_without_a_raw_digest_hook_records_exactly_the_per_file_map(fake_entry, data_root):
+    """Back-compat: every pre-hook manifest (all non-tabular slugs) stays valid byte for byte."""
+    assert fake_entry.raw_digest is None
+    raw = ensure_raw(SLUG, data_root)
+    m = read_manifest(SLUG, data_root)
+    expected = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(raw.iterdir())}
+    assert canonical_json(m["raw_sha256"]) == canonical_json(expected)
+    assert "raw_tree_sha256" not in m and "raw_digest" not in m
+    assert registry.raw_files(fake_entry, raw) == expected
+
+
+def _train_only_digest(root: Path) -> dict[str, str]:
+    return {"train": sha256_file(root / "fake_train.csv")}
+
+
+def test_raw_digest_hook_replaces_the_per_file_map_in_check_1(data_root):
+    entry = dataclasses.replace(make_entry(), raw_digest=_train_only_digest)
+    register(entry)
+    raw = ensure_raw(SLUG, data_root)
+    m = read_manifest(SLUG, data_root)
+    assert m["raw_sha256"] == {"train": sha256_file(raw / "fake_train.csv")}
+    # a file the digest does not cover may change (and be added) without tripping check 1 ...
+    (raw / "fake_test.csv").chmod(0o644)
+    (raw / "fake_test.csv").write_bytes(b"edited upstream")
+    raw.chmod(0o755)
+    (raw / "extra.txt").write_text("new metadata file")
+    ensure_raw(SLUG, data_root)
+    # ... a covered one may not
+    (raw / "fake_train.csv").chmod(0o644)
+    (raw / "fake_train.csv").write_bytes(b"x")
+    with pytest.raises(IntegrityError, match="check 1"):
+        ensure_raw(SLUG, data_root)
+
+
+def test_raw_digest_hook_also_governs_a_fresh_download_against_the_manifest(data_root):
+    register(dataclasses.replace(make_entry(), raw_digest=_train_only_digest))
+    raw = ensure_raw(SLUG, data_root)
+    _rmtree(raw)
+    ensure_raw(SLUG, data_root)  # re-download must reproduce the digest: it does
+    _rmtree(raw)
+
+    def other_fetch(raw_dir: Path) -> None:
+        fetch(raw_dir)
+        (raw_dir / "fake_train.csv").write_bytes(b"changed upstream")
+
+    registry.REGISTRY[SLUG] = dataclasses.replace(registry.REGISTRY[SLUG], fetch=other_fetch)
+    with pytest.raises(IntegrityError, match="check 1"):
+        ensure_raw(SLUG, data_root)
+    assert not raw.exists()  # the mismatching download was discarded
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
@@ -534,6 +587,16 @@ def test_verify_detects_missing_class_in_a_split(fake_entry, data_root):
     _replace_npz(data_root, "val", x=x, y=np.where(y == 2, 0, y))
     with pytest.raises(IntegrityError, match="class"):
         verify(SLUG, data_root)
+
+
+def test_load_arrays_returns_every_array_and_load_split_is_its_x_y(fake_entry, data_root):
+    build_processed(SLUG, data_root)
+    arrays = load_arrays(SLUG, "val", data_root)
+    assert sorted(arrays) == ["x", "y"]
+    x, y = load_split(SLUG, "val", data_root)
+    assert np.array_equal(arrays["x"], x) and np.array_equal(arrays["y"], y)
+    with pytest.raises(ValueError):
+        load_arrays(SLUG, "holdout", data_root)  # type: ignore[arg-type]
 
 
 def test_load_split_roundtrip_and_tamper(fake_entry, data_root):

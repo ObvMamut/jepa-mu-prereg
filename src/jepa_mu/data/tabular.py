@@ -18,14 +18,26 @@ The data path, in order (nothing is written to ``out_dir`` before step 3 passes)
 
 ALOI is the one row whose target needs repair: sklearn 1.9.1 returns uninitialised memory for the
 rows of the class whose numeric value is 0 (a sparse ARFF does not store zeros), so the target is
-read from the cached ARFF instead (``_sparse_target``, Flag 25); the pinned label rule then runs.
+read from the cached ARFF instead (``_sparse_target``; 03 §2.3, ALOI target repair); the pinned
+label rule then runs.
 
-Raw reproducibility. sklearn writes the OpenML JSON records as ``.gz`` files whose header holds
-the write time. ``fetch_tab`` zeroes those four bytes (nothing else is touched), so downloading
-the same record twice gives the same bytes and the registry's trust-on-first-use hash can be
-re-verified on a fresh checkout. All of sklearn's files live under ``data_home`` = the raw dir;
-the registry then hashes the whole tree and makes it read-only. ``prep`` re-opens the same cache
-read-only (every file it needs is already there, so sklearn never writes).
+Raw integrity. All of sklearn's cache files live under ``data_home`` = the raw dir, which the
+registry makes read-only; ``prep`` re-opens the same cache read-only (everything it needs is
+already there, so sklearn never writes). But the cache mixes data with OpenML metadata that the
+publisher may edit without changing a data byte (description text, tags, status, recomputed
+qualities), and the ``.gz`` bytes depend on the compressor. Hashing every file would turn such
+noise into a forced alternate-slot event on a fresh checkout, so these entries carry a
+``raw_digest`` hook (``raw_digest_tab``, registry check 1 uses it instead of the per-file map):
+
+    arff_decompressed_sha256   sha256 of the DECOMPRESSED ARFF (compressor-independent)
+    metadata_projection_sha256 sha256 of the canonical JSON of the data-defining metadata only:
+        description {name, version, file_id, md5_checksum, default_target_attribute,
+                     ignore_attribute, row_id_attribute}
+        per feature {index, name, data_type, is_target, is_ignore, nominal_value}
+        (the declared category order is in ``nominal_value``, so it is pinned by this digest)
+
+Qualities are not in the digest. ``(file_id, md5_checksum)`` are pinned per row in ``TabSpec`` and
+asserted at fetch, so the data file itself is pinned independently of the hook.
 
 Processed files (the registry contract plus the tabular extras):
 
@@ -41,7 +53,7 @@ Processed files (the registry contract plus the tabular extras):
 label parses as a number (so "2" < "10"), else lexicographic. It is built from the TRAIN labels;
 every val/test label must occur in train (else ``IntegrityError``), and the stratified split
 itself receives the dense int64 labels, so the partition does not depend on how strings sort
-(Flag 18 for ALOI; the same rule is applied to the other four).
+(03 §2.3 pins this for ALOI, Flag 18; the same rule is applied to the other four).
 
 ``manifest["tabular"]`` schema (version 1), the contract Task 4 builds against::
 
@@ -49,13 +61,14 @@ itself receives the dense int64 labels, so the partition does not depend on how 
     "numeric_columns":    [name, ...]       column order of ``x``
     "categorical_columns": [name, ...]      column order of ``cat``
     "levels":             {col: [str, ...]} the level strings in CODE ORDER: ``levels[col][k]``
-                          is the string of code ``k``. Order = the order OpenML/ARFF declares the
-                          categories (the order ``fetch_openml`` returns them in), with
+                          is the string of code ``k``. Order = the order the OpenML record DECLARES
+                          the categories (``nominal_value`` of the features record; 03 R6), NOT the
+                          order pandas/sklearn return (sorted, observed levels only), with
                           ``"__missing__"`` appended last, and only for a column that has at
                           least one NaN anywhere in the dataset (Adult: workclass, occupation,
                           native-country). A declared level that never occurs keeps its code.
     "train_level_counts": {col: [int, ...]} TRAIN-split count of each code, same order and length
-                          as ``levels[col]`` (zeros included)
+                          as ``levels[col]`` (zeros included, so a declared-but-absent level shows 0)
     "n_missing":          {col: int}        NaN cells per categorical column, all splits
     "imputation":         {num_col: {"train_median": float,
                                      "n_imputed": {"train": int, "val": int, "test": int}}}
@@ -63,9 +76,10 @@ itself receives the dense int64 labels, so the partition does not depend on how 
     "openml":             {"data_id", "name", "version", "licence", "file_id"} as the API said
 
 The one-hot slot rule ``min(n_levels_train, 15) + 1`` (03 R6, 01 §2.2) is NOT applied here: it is
-the tokenizer's rule. It derives from ``train_level_counts``: n_levels_train = number of codes
-with a nonzero train count; the 15 most frequent train levels (ties by ascending code) keep their
-slots, and a last pooled slot takes every rarer or unseen level. Counts, not slots, are the
+the tokenizer's rule. It derives from ``train_level_counts``: ``n_levels_train`` is the number of
+codes whose train count is > 0 (``__missing__`` included when it occurs in train; a declared level
+with count 0 does not count); the 15 most frequent train levels (ties by ascending code) keep
+their slots, and a last pooled slot takes every rarer or unseen level. Counts, not slots, are the
 pinned artifact.
 
 Preprocessing constants: z-score ``(x - mean) / (std + 1e-8)`` with train mean and ddof-0 std,
@@ -75,6 +89,8 @@ in ``norm_stats.json``, with the number of val/test cells that differed from the
 """
 
 import gzip
+import hashlib
+import json
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -102,6 +118,7 @@ EPSILON = 1e-8  # 03 §3.1 convention, same placement as Tasks 7 and 8
 SEED = 0
 TEST_FRAC, VAL_FRAC = 0.2, 0.1  # R7: n_test = rhu(0.2 n), n_val = rhu(0.1 (n - n_test))
 MISSING = "__missing__"
+TARGET = "class"  # every pool row's default target attribute (03 §2.3)
 SCHEMA_VERSION = 1
 _CALL = {False: "as_frame=True, parser='pandas'", True: "as_frame=False, parser='liac-arff'"}
 _LICENSE = (
@@ -122,6 +139,8 @@ class TabSpec:
     data_id: int
     name: str
     version: int
+    file_id: str  # OpenML file id of the data file (pinned; asserted at fetch)
+    md5_checksum: str  # md5 of the decompressed data file, as the description states
     rows: int
     numeric: int
     categorical: int
@@ -149,6 +168,8 @@ class TabSpec:
             "data_id": self.data_id,
             "name": self.name,
             "version": self.version,
+            "file_id": self.file_id,
+            "md5_checksum": self.md5_checksum,
             "published_counts": self.published_counts(),
             "splits": list(self.splits),
             "loader": "aloi: as_frame=False, parser=liac-arff"
@@ -159,7 +180,8 @@ class TabSpec:
             "seed": SEED,
             "zscore": {"ddof": 0, "epsilon": EPSILON, "epsilon_placement": "std+epsilon"},
             "impute": {"numeric": "train median", "categorical": MISSING},
-            "cat_code_order": "declared order, __missing__ appended last",
+            "cat_code_order": "declared nominal_value order, __missing__ appended last",
+            "raw_digest": "decompressed ARFF + data-defining metadata projection",
             "label_order": "numeric if every label parses as a number, else lexicographic",
             "medprobe_k": MEDPROBE_K,
             "mu_subsample_k": MU_SUBSAMPLE_K,
@@ -169,24 +191,37 @@ class TabSpec:
 # slug -> (spec, role, slot). Counts: 03 §1b.3 and the §2.3 verification table.
 POOL: dict[str, tuple[TabSpec, str, str]] = {
     "adult": (
-        TabSpec("adult", 1590, "adult", 2, 48842, 6, 8, 2, (35167, 3907, 9768)),
+        TabSpec(
+            "adult", 1590, "adult", 2, "1595261", "bb6510925e5d4b23d136715febb2cdf5",
+            48842, 6, 8, 2, (35167, 3907, 9768),
+        ),
         "primary", "TAB-1",
     ),
     "helena": (
-        TabSpec("helena", 41169, "helena", 1, 65196, 27, 0, 100, (46941, 5216, 13039)),
+        TabSpec(
+            "helena", 41169, "helena", 1, "19335692", "59aa07f11a37efd3c183b505c3ced558",
+            65196, 27, 0, 100, (46941, 5216, 13039),
+        ),
         "primary", "TAB-2",
     ),
     "jannis": (
-        TabSpec("jannis", 41168, "jannis", 1, 83733, 54, 0, 4, (60287, 6699, 16747)),
+        TabSpec(
+            "jannis", 41168, "jannis", 1, "19335691", "d746ee8959c97962216063096aa3be5f",
+            83733, 54, 0, 4, (60287, 6699, 16747),
+        ),
         "primary", "TAB-3",
     ),
     "higgs": (
-        TabSpec("higgs", 23512, "higgs", 2, 98050, 28, 0, 2, (70596, 7844, 19610)),
+        TabSpec(
+            "higgs", 23512, "higgs", 2, "2063675", "1a216f3bb3f6a961b4023179fca78452",
+            98050, 28, 0, 2, (70596, 7844, 19610),
+        ),
         "alternate", "TAB-alt",
     ),
     "aloi": (
         TabSpec(
-            "aloi", 1592, "aloi", 1, 108000, 128, 0, 1000, (77760, 8640, 21600), sparse=True
+            "aloi", 1592, "aloi", 1, "1595682", "8f8c7c20a27a2a27fa78bfd4221fdba6",
+            108000, 128, 0, 1000, (77760, 8640, 21600), sparse=True,
         ),
         "alternate", "TAB-alt",
     ),
@@ -212,7 +247,7 @@ class Table:
 def _sparse_target(spec: TabSpec, data_home: Path, details: dict, n_rows: int) -> np.ndarray:
     """The true target column of a sparse ARFF, read from the cached file (float64, length n).
 
-    Why this exists (found at the first real ALOI fetch, 2026-11-09; Flag 25): sklearn 1.9.1's
+    Why this exists (found at the first real ALOI fetch, 2026-11-09; 03 §2.3, ALOI target repair): sklearn 1.9.1's
     ``_sparse_data_to_array`` allocates ``y = np.empty(...)`` and then assigns only the sparse
     file's *stored* entries. A sparse ARFF omits zeros, and ALOI's target is the numeric class
     value, so every row of the class whose value is 0 (108 rows) is left as uninitialised memory:
@@ -233,7 +268,7 @@ def _sparse_target(spec: TabSpec, data_home: Path, details: dict, n_rows: int) -
     with gzip.open(files[0], "rt", encoding="utf-8") as f:
         doc = _arff.load(f, encode_nominal=False, return_type=_arff.COO)
     names = [a[0] for a in doc["attributes"]]
-    target = details.get("default_target_attribute", "class")
+    target = details["default_target_attribute"]  # load_table pinned it to TARGET
     if target not in names:
         raise IntegrityError(f"[{spec.slug}] target attribute {target!r} not in the ARFF header")
     values, rows, cols = (np.asarray(v) for v in doc["data"])
@@ -276,6 +311,9 @@ def load_table(spec: TabSpec, data_home: Path) -> Table:
     for field, got, want in (
         ("name", details.get("name"), spec.name),
         ("version", int(details.get("version", -1)), spec.version),
+        ("file_id", str(details.get("file_id")), spec.file_id),
+        ("md5_checksum", details.get("md5_checksum"), spec.md5_checksum),
+        ("default_target_attribute", details.get("default_target_attribute"), TARGET),
     ):
         if got != want:
             raise IntegrityError(
@@ -295,12 +333,43 @@ def load_table(spec: TabSpec, data_home: Path) -> Table:
             np.empty((num.shape[0], 0), dtype=np.int64), _aloi_labels(y, spec),
         )  # fmt: skip
     else:
-        table = _table_from_frame(spec, details, bunch.data, bunch.target)
+        table = _table_from_frame(spec, details, bunch.data, bunch.target, data_home)
     _check_counts(spec, table)
     return table
 
 
-def _table_from_frame(spec: TabSpec, details: dict, X: pd.DataFrame, y: pd.Series) -> Table:
+def _cached_json(spec: TabSpec, data_home: Path, kind: str = "") -> dict:
+    """One of sklearn's cached OpenML API records: ``api/v1/json/data/[<kind>/]<id>.gz``."""
+    base = Path(data_home, "openml", "openml.org", "api", "v1", "json", "data", kind)
+    path = base / f"{spec.data_id}.gz"
+    if not path.is_file():
+        raise IntegrityError(f"[{spec.slug}] cached OpenML record {path} is missing")
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _features(spec: TabSpec, data_home: Path) -> list[dict]:
+    feats = _cached_json(spec, data_home, "features")["data_features"]["feature"]
+    return sorted(feats, key=lambda f: int(f["index"]))
+
+
+def declared_levels(spec: TabSpec, data_home: Path) -> dict[str, list[str]]:
+    """Per nominal feature, the categories in the order the OpenML record declares them (R6)."""
+    out = {}
+    for f in _features(spec, data_home):
+        if f["data_type"] == "nominal" and f["name"] != TARGET:
+            levels = [str(v) for v in f["nominal_value"]]
+            if len(set(levels)) != len(levels):
+                raise IntegrityError(
+                    f"[{spec.slug}] column {f['name']!r} declares duplicate levels"
+                )
+            out[f["name"]] = levels
+    return out
+
+
+def _table_from_frame(
+    spec: TabSpec, details: dict, X: pd.DataFrame, y: pd.Series, data_home: Path
+) -> Table:
     num_names, cat_names = [], []
     for c in X.columns:
         if isinstance(X[c].dtype, pd.CategoricalDtype):
@@ -312,12 +381,29 @@ def _table_from_frame(spec: TabSpec, details: dict, X: pd.DataFrame, y: pd.Serie
     num = np.column_stack(
         [X[c].to_numpy(dtype=np.float64) for c in X.columns if str(c) in num_names]
     ) if num_names else np.empty((len(X), 0))  # fmt: skip
+    # pandas returns the SORTED, OBSERVED levels; 03 R6 pins the DECLARED order (a property of the
+    # pinned file, not of which rows are present), so every column is recoded to ``nominal_value``.
+    declared = declared_levels(spec, data_home)
+    if sorted(declared) != sorted(cat_names):
+        raise IntegrityError(
+            f"[{spec.slug}] nominal columns of the features record {sorted(declared)} != "
+            f"categorical columns of the frame {sorted(cat_names)}"
+        )
     levels: dict[str, list[str]] = {}
     codes = []
     for c in cat_names:
-        col = X[c]
-        levels[c] = [str(v) for v in col.cat.categories]
-        codes.append(col.cat.codes.to_numpy(dtype=np.int64))
+        col, levels[c] = X[c], declared[c]
+        index = {v: i for i, v in enumerate(levels[c])}
+        observed = [str(v) for v in col.cat.categories]
+        unknown = sorted(set(observed) - set(index))
+        if unknown:
+            raise IntegrityError(
+                f"[{spec.slug}] column {c!r} holds level(s) {unknown[:5]} that the record does "
+                "not declare"
+            )
+        remap = np.array([index[v] for v in observed], dtype=np.int64)
+        raw = col.cat.codes.to_numpy(dtype=np.int64)
+        codes.append(np.where(raw >= 0, remap[np.maximum(raw, 0)], -1))
     cat = np.column_stack(codes) if codes else np.empty((len(X), 0), dtype=np.int64)
     if y.isna().any():
         raise IntegrityError(f"[{spec.slug}] the target has missing values")
@@ -345,25 +431,51 @@ def _check_counts(spec: TabSpec, table: Table) -> None:
             )
 
 
-def _zero_gzip_mtime(raw_dir: Path) -> None:
-    """Zero the 4-byte MTIME field of every gzip file under ``raw_dir`` (header only)."""
-    for p in sorted(Path(raw_dir).rglob("*.gz")):
-        with open(p, "r+b") as f:
-            head = f.read(8)
-            if head[:2] == b"\x1f\x8b" and head[4:8] != b"\0\0\0\0":
-                f.seek(4)
-                f.write(b"\0\0\0\0")
+def _data_file(spec: TabSpec, raw_dir: Path) -> Path:
+    files = sorted(Path(raw_dir).rglob(f"download/{spec.file_id}/*.gz"))
+    if len(files) != 1:
+        raise IntegrityError(f"[{spec.slug}] expected one cached data file for file {spec.file_id}")
+    return files[0]
+
+
+_DESCRIPTION_KEYS = (
+    "name", "version", "file_id", "md5_checksum", "default_target_attribute",
+    "ignore_attribute", "row_id_attribute",
+)  # fmt: skip
+_FEATURE_KEYS = ("index", "name", "data_type", "is_target", "is_ignore", "nominal_value")
+
+
+def raw_digest_tab(spec: TabSpec, raw_dir: Path) -> dict[str, str]:
+    """Check-1 digest of an OpenML raw dir: the decompressed ARFF plus the data-defining metadata.
+
+    Everything else in the cache (description text, tags, status, qualities, the compressor's
+    bytes) may change upstream without changing the dataset, so it is stored but not hashed.
+    """
+    h = hashlib.sha256()
+    with gzip.open(_data_file(spec, raw_dir), "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    desc = _cached_json(spec, raw_dir)["data_set_description"]
+    projection = {
+        "description": {k: desc.get(k) for k in _DESCRIPTION_KEYS},
+        "features": [{k: f.get(k) for k in _FEATURE_KEYS} for f in _features(spec, raw_dir)],
+    }
+    return {
+        "arff_decompressed_sha256": h.hexdigest(),
+        "metadata_projection_sha256": hashlib.sha256(
+            canonical_json(projection).encode("utf-8")
+        ).hexdigest(),
+    }
 
 
 def fetch_tab(spec: TabSpec, raw_dir: Path) -> None:
-    """Fill ``raw_dir`` with sklearn's cache of the record, verified, with a reproducible header.
+    """Fill ``raw_dir`` with sklearn's cache of the record, verified.
 
     ``data_home`` is ``raw_dir`` itself, so sklearn writes nowhere else. The checks of
     ``load_table`` run here: a mismatching record raises and the registry discards the partial
     directory, so nothing is ever installed or hashed for it.
     """
     load_table(spec, Path(raw_dir))
-    _zero_gzip_mtime(Path(raw_dir))
 
 
 # ------------------------------------------------------------------ prep
@@ -491,7 +603,8 @@ def prepare_tab(raw_dir: Path, out_dir: Path, spec: TabSpec) -> None:
                 "name": table.details.get("name"),
                 "version": int(table.details["version"]),
                 "licence": table.details.get("licence"),
-                "file_id": table.details.get("file_id"),
+                "file_id": spec.file_id,
+                "md5_checksum": spec.md5_checksum,
             },
         },
     }
@@ -527,6 +640,7 @@ ENTRIES = tuple(
             domain="tab",
             role=role,
             fetch=partial(fetch_tab, spec),
+            raw_digest=partial(raw_digest_tab, spec),
             prep=_PREPS[slug],
             published_counts=spec.published_counts(),
             prep_config=spec.config(),

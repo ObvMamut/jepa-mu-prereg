@@ -9,6 +9,9 @@ What this module guarantees (03 §0, §7, §8):
   ``raw_tree_sha256`` (sha256 of the sorted ``"<relpath>\\t<sha256>\\n"`` lines) plus
   ``raw_file_count``, which keeps the committed manifest small; the check is the same
   (a changed, missing or extra file changes the digest), only the diagnosis is coarser.
+  An entry may carry a ``raw_digest(raw_dir) -> {name: sha256}`` hook that replaces the per-file
+  hashing for datasets whose raw dir holds publisher-editable metadata next to the data (OpenML);
+  the returned dict is recorded and checked in place of the per-file map. Without it nothing changes.
 * ``processed/<slug>/<prep_version>/`` is a deterministic function of ``raw/`` plus code.
   ``prep_version`` is the sha256-12 of the prep function, its module, the shared data-layer
   helper modules and its config, so a preprocessing fix creates a new directory instead of
@@ -143,6 +146,15 @@ class DatasetEntry:
     ``source_url``, ``loader``, ``license_note``, optionally ``retrieval_date``);
     ``raw_subdir`` (default: the slug) is the directory under ``data/raw/`` that holds exactly
     this dataset's raw files, e.g. ``"ucr_uea/forda"``.
+
+    ``raw_digest`` (default ``None``) replaces check 1's per-file hashing for a dataset whose raw
+    dir mixes data with metadata that its publisher may edit without changing a data byte (OpenML's
+    description, tags and recomputed qualities). It maps the raw dir to a ``{name: sha256}`` dict
+    covering only the data-defining content; the registry records and re-checks that dict in the
+    manifest's ``raw_sha256`` exactly as it would the per-file map (and applies the same
+    ``RAW_LIST_MAX`` rule). The raw files are still stored and made read-only. With ``None`` every
+    file is hashed as before, so a hook-less manifest is byte-identical to one written without
+    this field. The hook must raise ``IntegrityError`` if the data-defining files are missing.
     """
 
     slug: str
@@ -154,6 +166,7 @@ class DatasetEntry:
     prep_config: dict = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
     raw_subdir: str | None = None
+    raw_digest: Callable[[Path], dict[str, str]] | None = None
 
 
 REGISTRY: dict[str, DatasetEntry] = {}
@@ -276,6 +289,11 @@ def _rmtree(path: Path) -> None:
     shutil.rmtree(path)
 
 
+def raw_files(entry: DatasetEntry, root: Path) -> dict[str, str]:
+    """What check 1 compares: the entry's ``raw_digest`` of ``root``, else every file's sha256."""
+    return entry.raw_digest(root) if entry.raw_digest is not None else _hash_tree(root)
+
+
 def _diff(recorded: dict[str, str], actual: dict[str, str]) -> str:
     changed = sorted(k for k in recorded.keys() & actual.keys() if recorded[k] != actual[k])
     missing = sorted(recorded.keys() - actual.keys())
@@ -307,7 +325,7 @@ def ensure_raw(slug: str, data_root: Path) -> Path:
     if raw.exists():
         if recorded is None:
             raise _fail(slug, "check 1 (raw)", f"{raw} exists but the manifest has no hashes")
-        _check_raw(slug, recorded, _hash_tree(raw))
+        _check_raw(slug, recorded, raw_files(entry, raw))
         _make_readonly(raw)  # idempotent: repairs a crash between the move and the chmod
         return raw
 
@@ -317,9 +335,9 @@ def ensure_raw(slug: str, data_root: Path) -> Path:
     partial.mkdir(parents=True)
     try:
         entry.fetch(partial)
-        actual = _hash_tree(partial)
-        if not actual:
+        if not any(p.is_file() for p in partial.rglob("*")):
             raise _fail(slug, "check 1 (raw)", "fetch produced no files")
+        actual = raw_files(entry, partial)
         if recorded is not None:
             _check_raw(slug, recorded, actual)
         else:
@@ -588,7 +606,7 @@ def _verify_manifest(
     raw = raw_dir(entry, data_root)
     if not raw.is_dir():
         raise _fail(slug, "check 1 (raw hashes)", f"{raw} is missing")
-    _check_raw(slug, _recorded_raw(manifest), _hash_tree(raw))
+    _check_raw(slug, _recorded_raw(manifest), raw_files(entry, raw))
 
     # Check 3a: every processed file (incl. all index files) hash-matches the manifest.
     out = processed or processed_dir(slug, manifest["prep_version"], data_root)
@@ -608,7 +626,7 @@ def _verify_manifest(
     sizes = _check_splits(slug, manifest, out, labels)
 
     # Check 4: tensor sanity.
-    _check_tensors(slug, arrays, sizes)
+    _check_tensors(slug, arrays, sizes, manifest)
 
     hist = _class_histogram(arrays)
     if canonical_json(hist) != canonical_json(manifest["class_histogram"]):
@@ -676,7 +694,7 @@ def _check_splits(slug: str, manifest: dict, out: Path, labels: dict) -> dict[st
     return sizes
 
 
-def _check_tensors(slug: str, arrays: dict, sizes: dict[str, int]) -> None:
+def _check_tensors(slug: str, arrays: dict, sizes: dict[str, int], manifest: dict) -> None:
     check = "check 4 (tensors)"
     tails = set()
     for s in SPLITS:
@@ -700,6 +718,8 @@ def _check_tensors(slug: str, arrays: dict, sizes: dict[str, int]) -> None:
         if a["x"].shape[0] != a["y"].shape[0]:
             raise _fail(slug, check, f"{s}.npz x and y have different lengths")
         tails.add(a["x"].shape[1:])
+        if "cat" in a:
+            _check_cat(slug, s, a, manifest)
     if len(tails) != 1:
         raise _fail(slug, check, f"x shapes differ across splits: {sorted(map(str, tails))}")
     classes = np.unique(np.concatenate([arrays[s]["y"] for s in SPLITS]))
@@ -707,10 +727,41 @@ def _check_tensors(slug: str, arrays: dict, sizes: dict[str, int]) -> None:
         raise _fail(slug, check, "labels are not dense in [0, C)")
 
 
-def load_split(
+def _check_cat(slug: str, split: str, a: dict, manifest: dict) -> None:
+    """Check 4 for the integer-code block ``cat`` of a tabular split (03 §3.3).
+
+    Always: 2-D int64 with one row per ``x`` row. With the manifest's ``tabular`` schema: one column
+    per categorical column, every code in ``[0, len(levels[col]))``, and (train) the per-code counts
+    equal ``train_level_counts``, which is what the tokenizer derives its slots from.
+    """
+    check, cat = "check 4 (tensors)", a["cat"]
+    if cat.ndim != 2 or cat.dtype != np.int64 or cat.shape[0] != a["x"].shape[0]:
+        raise _fail(slug, check, f"{split}.npz[cat] is {cat.dtype}{cat.shape}, want 2-D int64 "
+                    f"with {a['x'].shape[0]} rows")  # fmt: skip
+    tab = manifest.get("tabular")
+    if tab is None:
+        return
+    names = tab["categorical_columns"]
+    if cat.shape[1] != len(names):
+        raise _fail(slug, check, f"{split}.npz[cat] has {cat.shape[1]} columns, manifest lists "
+                    f"{len(names)}")  # fmt: skip
+    for j, name in enumerate(names):
+        n_levels = len(tab["levels"][name])
+        col = cat[:, j]
+        if col.size and (col.min() < 0 or col.max() >= n_levels):
+            raise _fail(slug, check, f"{split}.npz[cat][:, {name!r}] has a code outside "
+                        f"[0, {n_levels})")  # fmt: skip
+        if split == "train":
+            counts = np.bincount(col, minlength=n_levels).tolist()
+            if counts != tab["train_level_counts"][name]:
+                raise _fail(slug, check, f"train level counts of {name!r} differ from the manifest")
+
+
+def load_arrays(
     slug: str, split: Literal["train", "val", "test"], data_root: Path
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``(x, y)`` of one split, after re-hashing its file against the manifest."""
+) -> dict[str, np.ndarray]:
+    """Every array of one split (``x``, ``y`` and extras such as tabular ``cat``), after
+    re-hashing its file against the manifest."""
     if split not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
     manifest = read_manifest(slug, data_root)
@@ -721,11 +772,19 @@ def load_split(
     if not path.is_file() or sha256_file(path) != manifest["processed_sha256"][f"{split}.npz"]:
         raise _fail(slug, "load_split", f"{split}.npz is missing or does not match the manifest")
     with np.load(path, allow_pickle=False) as z:
-        x, y = z["x"], z["y"]
-    if x.shape[0] != manifest["split_counts"][split]:
-        raise _fail(slug, "load_split", f"{split}.npz has {x.shape[0]} rows, manifest "
+        arrays = {k: z[k] for k in z.files}
+    if arrays["x"].shape[0] != manifest["split_counts"][split]:
+        raise _fail(slug, "load_split", f"{split}.npz has {arrays['x'].shape[0]} rows, manifest "
                     f"{manifest['split_counts'][split]}")  # fmt: skip
-    return x, y
+    return arrays
+
+
+def load_split(
+    slug: str, split: Literal["train", "val", "test"], data_root: Path
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(x, y)`` of one split, after re-hashing its file against the manifest."""
+    arrays = load_arrays(slug, split, data_root)
+    return arrays["x"], arrays["y"]
 
 
 # ------------------------------------------------------------------ CLI
