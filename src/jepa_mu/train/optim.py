@@ -87,11 +87,14 @@ def lr_at(
     if k < 0:
         raise ValueError(f"step k must be >= 0, got {k}")
     w, s = warmup_steps(spe, schedule_epochs), total_steps(spe, schedule_epochs)
-    if k < w:
-        return base * (k + 1) / w
-    eta_min = base * eta_min_ratio
+    # Exact rational product, so eta_min_ratio 0.01 gives bitwise ``base / 100`` (prereg §10.7).
+    eta_min = float(Fraction(base) * Fraction(eta_min_ratio).limit_denominator())
+    # k >= S is checked first: a 1-epoch shape-pass horizon has W > S, and past S the LR is
+    # eta_min whatever W is. For every real cap (>= 50 epochs) W < S and the order is moot.
     if k >= s:
         return eta_min
+    if k < w:
+        return base * (k + 1) / w
     return eta_min + (base - eta_min) * 0.5 * (1.0 + math.cos(math.pi * (k - w) / (s - w)))
 
 

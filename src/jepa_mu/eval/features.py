@@ -11,8 +11,8 @@ the encoder, keeps the attentive probe's un-pooled token set the same forward.
 extraction, snapshots and the retrieval audit in fp32 without autocast"). ``torch.autocast(...,
 enabled=False)`` switches off any autocast the caller is inside, such as the training loop's
 bf16 region, so a snapshot taken mid-epoch reads the same bytes as one taken outside it. TF32
-off is a process flag set at start-up; ``mediators.snapshots.take_snapshot`` asserts it, and an
-extraction caller is responsible for it here.
+off is a process flag set at start-up (``utils.seeding.apply_process_flags``); ``encode_pooled``
+and ``mediators.snapshots.take_snapshot`` both refuse to run without it (``require_tf32_off``).
 
 **Mode.** The encoder runs in eval mode and every submodule's own ``training`` flag is restored
 afterwards, so a snapshot inside a training epoch leaves the training state as it found it. (No
@@ -24,6 +24,20 @@ import hashlib
 import numpy as np
 import torch
 from torch import nn
+
+
+def require_tf32_off(where: str) -> None:
+    """Raise ``RuntimeError`` unless TF32 is off for matmul and cuDNN (prereg §10.7 "Precision").
+
+    cuDNN's flag defaults to True in torch, so this is a real check, not a formality. It reads the
+    legacy ``allow_tf32`` flags, which is what ``apply_process_flags`` sets.
+    """
+    matmul, cudnn = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
+    if matmul or cudnn:
+        raise RuntimeError(
+            f"{where}: TF32 must be off: torch.backends.cuda.matmul.allow_tf32 = {matmul}, "
+            f"torch.backends.cudnn.allow_tf32 = {cudnn}"
+        )
 
 
 @torch.no_grad()
@@ -42,6 +56,7 @@ def encode_pooled(
     The encoder must already be on ``device``. Rows are processed in ``batch_size`` chunks and
     returned in row order. Batch size 512 is pinned for extraction (digest 04 §1.1, audit F-A9).
     """
+    require_tf32_off("encode_pooled")
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}")
     n = values.shape[0]

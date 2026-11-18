@@ -18,6 +18,9 @@ from jepa_mu.eval.features import encode_pooled, encoder_sha256
 from jepa_mu.models.encoders import build_encoder
 from jepa_mu.models.recipes import load_recipe
 
+# encode_pooled refuses to run with TF32 on; the fixture (tests/conftest.py) turns it off.
+pytestmark = pytest.mark.usefixtures("tf32_off")
+
 BACKBONES = Path(__file__).resolve().parents[2] / "configs" / "backbones"
 CPU = torch.device("cpu")
 D_FAM = {"b1": 192, "b2": 128, "b3": 256}
@@ -122,3 +125,15 @@ def test_protocol_constants_frozen():
     assert protocol.BN_MOMENTUM == 0.1
     assert (protocol.KAPPA, protocol.T_EPOCH) == (1.0, 5)
     assert (protocol.KAPPA_SEC, protocol.T_EPOCH_SEC) == (2.0, 2)
+
+
+@pytest.mark.parametrize("flag", ["matmul", "cudnn"])
+def test_encode_pooled_requires_tf32_off(flag):
+    enc = build_encoder(load_recipe("b1", root=BACKBONES), TOKENIZER_SPECS["forda"])
+    x = _values(2)
+    if flag == "matmul":
+        torch.backends.cuda.matmul.allow_tf32 = True
+    else:
+        torch.backends.cudnn.allow_tf32 = True
+    with pytest.raises(RuntimeError, match="encode_pooled: TF32 must be off"):
+        encode_pooled(enc, x, device=CPU)

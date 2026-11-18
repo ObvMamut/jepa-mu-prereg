@@ -41,7 +41,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from jepa_mu.eval.features import encode_pooled
+from jepa_mu.eval.features import encode_pooled, require_tf32_off
 from jepa_mu.eval.protocol import KAPPA, KAPPA_SEC, T_EPOCH, T_EPOCH_SEC
 from jepa_mu.utils.numeric import round_half_up
 
@@ -105,7 +105,7 @@ def rankme(s: np.ndarray) -> float:
     return math.exp(-math.fsum((p * np.log(p)).tolist()))
 
 
-def realized_unstable_count(s_t: np.ndarray, s_0: np.ndarray, kappa: float = 1.0) -> int:
+def realized_unstable_count(s_t: np.ndarray, s_0: np.ndarray, kappa: float = KAPPA) -> int:
     """#{i : s_t[i] > kappa·s_0[i]}, strict, on equal-length descending spectra (prereg §10.5).
 
     Pass the centred spectra. Non-finite input raises: an undefined count is not 0.
@@ -115,6 +115,10 @@ def realized_unstable_count(s_t: np.ndarray, s_0: np.ndarray, kappa: float = 1.0
         raise ValueError(f"realized_unstable_count: spectra shapes {a.shape} vs {b.shape}")
     if not (np.isfinite(a).all() and np.isfinite(b).all()):
         raise ValueError("realized_unstable_count: non-finite spectrum")
+    # i indexes the descending-sorted values at both times (prereg §10.5); an unsorted input
+    # (e.g. ascending eigenvalues read back from a log) would pair the wrong modes silently.
+    if (np.diff(a) > 0).any() or (np.diff(b) > 0).any():
+        raise ValueError("realized_unstable_count: spectra must be sorted descending")
     return int(np.count_nonzero(a > kappa * b))
 
 
@@ -171,12 +175,7 @@ def take_snapshot(
     Raises ``RuntimeError`` unless TF32 is off for both matmul and cuDNN (prereg §10.7
     "Precision": set at process start; cuDNN's flag defaults to True in torch).
     """
-    if torch.backends.cuda.matmul.allow_tf32 or torch.backends.cudnn.allow_tf32:
-        raise RuntimeError(
-            "take_snapshot: TF32 must be off: torch.backends.cuda.matmul.allow_tf32 = "
-            f"{torch.backends.cuda.matmul.allow_tf32}, torch.backends.cudnn.allow_tf32 = "
-            f"{torch.backends.cudnn.allow_tf32}"
-        )
+    require_tf32_off("take_snapshot")
     roles = tuple(roles)
     if not roles or len(set(roles)) != len(roles) or any(r not in ROLES for r in roles):
         raise ValueError(f"roles must be distinct, non-empty, from {ROLES}; got {roles}")

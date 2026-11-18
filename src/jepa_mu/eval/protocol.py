@@ -1,7 +1,9 @@
 """Frozen evaluation constants in one place (prereg §10.2, §10.5; digest 04 §1.0).
 
-Every value is quoted from the frozen preregistration (tag ``prereg-v1``), never re-derived. One
-module holds them so the probe, the mediators and the analysis cannot drift apart: a change here
+Values are the frozen preregistration's (tag ``prereg-v1``), never re-derived. Two are naming
+choices of the Phase-2 plan where the prereg states only the content: the layer tag
+``"enc_final_meanpool"`` (§10.1's terminal feature map, mean-pooled) and the probe-seed values
+``(0, 1, 2)`` (§10.2's "3 per training run"). One module holds them so the probe, the mediators and the analysis cannot drift apart: a change here
 is an amendment, not a refactor.
 """
 

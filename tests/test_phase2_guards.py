@@ -28,6 +28,10 @@ PHASE2_PACKAGES = ("train", "mediators", "eval", "runner", "monitor", "analysis"
 PHASE2_UTILS = ("seeding", "log", "store")
 THREAD_PINS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 PREDICT = "jepa_mu.mu.predict"
+# verify imports predict at call time (check_rerun, main without --hash-only), so Phase-2 code
+# may only run it as a subprocess (plan Global Constraints): an in-process import is forbidden too.
+VERIFY = "jepa_mu.mu.verify"
+FORBIDDEN = (PREDICT, VERIFY)
 
 
 def _python_I(code: str, *args: str, env: dict[str, str] | None = None):
@@ -93,11 +97,24 @@ def _module_name(path: Path) -> str:
 
 
 def _predict_imports(source: str, module: str, is_package: bool = False) -> list[int]:
-    """Line numbers of every static import of ``jepa_mu.mu.predict`` in ``source``. Absolute
-    and relative forms both count, at any depth (inside functions too)."""
+    """Line numbers in ``source`` of every static import of ``jepa_mu.mu.predict`` or
+    ``jepa_mu.mu.verify`` (absolute or relative, at any depth, inside functions too), and of
+    every ``import_module`` / ``__import__`` call naming either module by literal."""
     package = module if is_package else module.rpartition(".")[0]
     hits = []
     for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call):
+            # importlib.import_module("...") / __import__("..."); a subprocess argv naming
+            # ``-m jepa_mu.mu.verify`` is the sanctioned path and is not a call to these.
+            func = node.func
+            fname = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            arg = node.args[0] if node.args else None
+            name = str(arg.value) if isinstance(arg, ast.Constant) else ""
+            if fname in ("import_module", "__import__") and any(
+                name == m or name.startswith(m + ".") for m in FORBIDDEN
+            ):
+                hits.append(node.lineno)
+            continue
         if isinstance(node, ast.Import):
             names = [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -109,7 +126,7 @@ def _predict_imports(source: str, module: str, is_package: bool = False) -> list
             names = [parent] + [f"{parent}.{a.name}" for a in node.names]
         else:
             continue
-        if any(n == PREDICT or n.startswith(PREDICT + ".") for n in names):
+        if any(n == m or n.startswith(m + ".") for n in names for m in FORBIDDEN):
             hits.append(node.lineno)
     return hits
 
@@ -125,6 +142,11 @@ def _predict_imports(source: str, module: str, is_package: bool = False) -> list
         "from ..mu import predict",
         "from ..mu.predict import run",
         "def f():\n    from jepa_mu.mu import predict\n",
+        "import jepa_mu.mu.verify",
+        "from jepa_mu.mu import verify",
+        "from jepa_mu.mu.verify import main",
+        "import importlib\nimportlib.import_module('jepa_mu.mu.predict')",
+        "importlib.import_module('jepa_mu.mu.verify')",
     ],
 )
 def test_predict_import_detector_catches(source):
@@ -134,11 +156,13 @@ def test_predict_import_detector_catches(source):
 @pytest.mark.parametrize(
     "source",
     [
-        "import jepa_mu.mu.verify",
         "from jepa_mu.mu import aggregate",
         "from jepa_mu.mu import predictor_side",
         "import jepa_mu.mu.predictor_side",
         "from . import predictor",
+        "x = 'jepa_mu.mu.predict'",
+        "cmd = ['uv', 'run', 'python', '-I', '-m', 'jepa_mu.mu.verify', '--hash-only']",
+        "importlib.import_module('jepa_mu.mu.predictor_side')",
     ],
 )
 def test_predict_import_detector_ignores(source):

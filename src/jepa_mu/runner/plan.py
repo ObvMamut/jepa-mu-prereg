@@ -97,7 +97,8 @@ def parse_run_id(s: str) -> RunId:
     return RunId(phase, dataset, backbone, arm, int(seed), suffix)
 
 
-def _prediction_table(path: Path) -> list[dict[str, str]]:
+def _prediction_table(path: Path | str) -> list[dict[str, str]]:
+    path = Path(path)
     path = path if path.is_absolute() else REPO_ROOT / path
     with path.open(newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -113,7 +114,7 @@ def _prediction_table(path: Path) -> list[dict[str, str]]:
     return table
 
 
-def prediction_rows(path: Path = Path("prereg/predictions-v1.csv")) -> list[str]:
+def prediction_rows(path: Path | str = Path("prereg/predictions-v1.csv")) -> list[str]:
     """The ``cell_id`` column of the frozen P0 predictions, in file order. A relative ``path``
     resolves against the repository root."""
     return [row["cell_id"] for row in _prediction_table(path)]

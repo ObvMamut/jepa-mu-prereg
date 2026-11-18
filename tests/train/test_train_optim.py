@@ -101,6 +101,22 @@ def test_lr_at():
     assert mid == pytest.approx((base + 1e-5) / 2, rel=1e-9)
 
 
+@pytest.mark.parametrize("base", [1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 7e-4])
+def test_eta_min_is_bitwise_base_over_100(base):
+    # prereg §10.7 states eta_min = base / 100; base * 0.01 differs by 1 ulp at base 1e-4.
+    assert lr_at(10**6, base, 12, 300) == base / 100
+
+
+def test_shape_horizon_warmup_longer_than_schedule():
+    # 1-epoch shape pass: W = 3*spe > S = spe. Every step it runs (k < S) is in warmup;
+    # past S the LR is eta_min.
+    spe = 26
+    w, s = warmup_steps(spe, 1), spe
+    assert w == 3 * spe > s
+    assert [lr_at(k, 1e-3, spe, 1) for k in range(s)] == [1e-3 * (k + 1) / w for k in range(s)]
+    assert lr_at(s, 1e-3, spe, 1) == 1e-3 / 100
+
+
 def test_lr_at_warmup_is_linear_from_first_step():
     base = 3e-4
     w = warmup_steps(175, 75)

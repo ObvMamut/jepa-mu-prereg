@@ -32,16 +32,6 @@ BACKBONES = Path(__file__).resolve().parents[2] / "configs" / "backbones"
 CPU = torch.device("cpu")
 
 
-@pytest.fixture
-def tf32_off():
-    """Snapshots require TF32 off (prereg:2060-2061); cudnn's flag defaults to True in torch."""
-    old = (torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32)
-    torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.allow_tf32 = False
-    yield
-    torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = old
-
-
 # ------------------------------------------------------------------ cadence
 
 
@@ -134,6 +124,16 @@ def test_realized_count():
         realized_unstable_count(st[:2], s0)
     with pytest.raises(ValueError):
         realized_unstable_count(np.array([np.nan, 1.0, 1.0]), s0)
+
+
+def test_realized_count_requires_descending():
+    # Ascending input (e.g. eigenvalues read back from a log) would pair the wrong modes.
+    s0 = np.array([3.0, 2.0, 1.0])
+    assert realized_unstable_count(np.array([2.0, 2.0, 1.0]), s0) == 0  # ties are sorted
+    with pytest.raises(ValueError, match="sorted descending"):
+        realized_unstable_count(s0[::-1].copy(), s0)
+    with pytest.raises(ValueError, match="sorted descending"):
+        realized_unstable_count(s0, s0[::-1].copy())
 
 
 def test_ols_slope():
