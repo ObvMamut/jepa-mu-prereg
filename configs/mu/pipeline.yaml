@@ -1,0 +1,89 @@
+# The μ pipeline's configuration. FROZEN at gate 1: this file's sha256 is pinned in the
+# pre-registration (05 §4.2 item 1), so an edit after the freeze is a logged deviation.
+#
+# Why a file and not constants in predict.py: the gate-1 manifest hashes this file next to the
+# code, and a reader can audit every number the predictions depend on in one place, each with
+# the spec line it comes from. predict.py reads every value from here. Where a frozen module
+# also holds the value as a constant (aggregate.THRESH, spectrum.EXCLUDE_REL, the registry's
+# subset sizes, ...), predict.py asserts that the two agree instead of choosing between them.
+#
+# Sources: 07 = docs/architecture/07-mu-estimator.md, 03 = docs/architecture/03-data.md.
+pipeline:
+  seeds:
+    mask: 12345            # 07 D3, §7: a FRESH default_rng(12345) per pool row
+    mask_replicate: 12346  # 07 D3, D13: the mask-grid replicate, a fresh generator per setting
+    init: 0                # 07 D6, §7: a FRESH default_rng(0) per backbone (per cell)
+    subsample: 0           # 03 §5.1, §5.3: the seed recorded in mu_subsample.json / medprobe.json
+  n_mask_draws: 1024       # 07 D3, §7 ("1,024 mask draws"); 03 §5.1 (M = 1,024)
+  n_init_draws: 64         # 07 D6, D8 ("ensemble of 64 init draws"); 03 §5.1
+  mu_subsample_cap: 20000  # 03 §5.1: N = min(n_train, 20,000), drawn by prep with rng(0)
+  medprobe_size: 2048      # 03 §5.3: min(n_train, 2,048), drawn by prep with rng(0); C3's input
+  thresholds:              # asserted equal to the frozen modules' constants
+    unstable: 1.0          # 07 D1: U = {(k, l) : fl(r_k * t_l) > 1}   (aggregate.THRESH)
+    eps: 1.0e-6            # 07 D1: the 1 -/+ 1e-6 audit counts       (aggregate.EPS)
+    exclude_rel: 1.0e-12   # 07 D7: excluded iff <= 1e-12 x the largest (spectrum.EXCLUDE_REL)
+    saturation: 0.99       # 07 D9: saturated iff frac_unstable >= 0.99 (aggregate.SATURATION_THRESHOLD)
+  backbones: [b1, b2, b3]  # 03 §1b.2 "μ backbones"; recipes: configs/backbones (01 §4.4-§4.6)
+  backbone_root: configs/backbones  # relative to the repository root
+  predictions_csv: predictions-v1.csv  # 07 §7: written next to the output directory, <out>/../
+  pool_source: "03 §1b.2 (the 37 rows, in table order), §1b.5 (smoke grids; 07 D13)"
+  expected:                # asserted on the real pool; a --fixture run has its own pool
+    pool_rows: 37          # 03 §1b.2: 8 primary, 1 anchor, 11 alternate, 17 smoke
+    roles: {primary: 8, anchor: 1, alternate: 11, smoke: 17}
+    cells: 77              # 03 §1b.2, 07 §7: 20 x 3 + 17 x 1
+    grid_cells: 24         # 07 D9: the primary cells (aggregate.N_GRID_CELLS)
+    domain_cells: {ts: 9, audio: 6, tab: 9}  # 07 D13, §7.1: θ* is a median over these
+    mask_grid: 7           # 07 D13 mask-ratio grid (report-only)
+    gain_grid: 10          # 07 D13 init-gain grid (the G2 candidates)
+    smoke_backbones: [b1]  # 07 D13: both smoke grids are CIFAR-100 with B1
+  anchor: cifar100         # 07 D13: the anchor whose data side the smoke grids share; r_max's source
+  equal_rows:              # 03 §1b.2 / 07 D15: equal another row bit for bit (asserted)
+    - [sc11, sc35]
+    - [cifar100ctx85, cifar100]
+    - [cifar100pis0002, cifar100]
+  # One entry per 03 §1b.2 row, in its order (the same order as masks.MASK_SPECS, asserted).
+  # `data` is the registry slug whose processed train split the row reads (default: the slug):
+  # the 17 smoke rows are CIFAR-100 settings, so they read `cifar100`'s files (03 §1b.3).
+  # Mask-grid rows carry the upstream context_ratio that names them (03 §1b.5; it orders the
+  # D13 readout's tie-breaks). Init-gain rows carry the gain g (the pinned value) and the
+  # nominal std 0.02·g, which is a label (07 D13 table).
+  pool:
+    - {slug: forda, role: primary, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: elecdev, role: primary, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: pendigits, role: primary, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: sc35, role: primary, domain: audio, backbones: [b1, b2, b3]}
+    - {slug: audiomnist, role: primary, domain: audio, backbones: [b1, b2, b3]}
+    - {slug: adult, role: primary, domain: tab, backbones: [b1, b2, b3]}
+    - {slug: helena, role: primary, domain: tab, backbones: [b1, b2, b3]}
+    - {slug: jannis, role: primary, domain: tab, backbones: [b1, b2, b3]}
+    - {slug: cifar100, role: anchor, domain: anchor, backbones: [b1, b2, b3]}
+    - {slug: starlightcurves, role: alternate, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: wafer, role: alternate, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: twopatterns, role: alternate, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: crop, role: alternate, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: melbournepedestrian, role: alternate, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: spokenarabicdigits, role: alternate, domain: ts, backbones: [b1, b2, b3]}
+    - {slug: sc35b, role: alternate, domain: audio, backbones: [b1, b2, b3]}
+    - {slug: sc35c, role: alternate, domain: audio, backbones: [b1, b2, b3]}
+    - {slug: sc11, role: alternate, domain: audio, backbones: [b1, b2, b3]}
+    - {slug: higgs, role: alternate, domain: tab, backbones: [b1, b2, b3]}
+    - {slug: aloi, role: alternate, domain: tab, backbones: [b1, b2, b3]}
+    # 03 §1b.5 mask-ratio grid (report-only): enc_mask_scale per setting lives in masks.py.
+    - {slug: cifar100ctx20, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: mask, key: smoke_c020, context_ratio: 0.2}
+    - {slug: cifar100ctx30, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: mask, key: smoke_c030, context_ratio: 0.3}
+    - {slug: cifar100ctx40, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: mask, key: smoke_c040, context_ratio: 0.4}
+    - {slug: cifar100ctx50, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: mask, key: smoke_c050, context_ratio: 0.5}
+    - {slug: cifar100ctx60, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: mask, key: smoke_c060, context_ratio: 0.6}
+    - {slug: cifar100ctx70, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: mask, key: smoke_c070, context_ratio: 0.7}
+    - {slug: cifar100ctx85, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: mask, key: smoke_c085, context_ratio: 0.85}
+    # 03 §1b.5 / 07 D13 init-gain grid (the G2 candidates): the anchor's mask and data side.
+    - {slug: cifar100pis0002, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0002, gain: 1.0, nominal_std: 0.02}
+    - {slug: cifar100pis0005, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0005, gain: 2.5, nominal_std: 0.05}
+    - {slug: cifar100pis0010, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0010, gain: 5.0, nominal_std: 0.1}
+    - {slug: cifar100pis0020, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0020, gain: 10.0, nominal_std: 0.2}
+    - {slug: cifar100pis0050, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0050, gain: 25.0, nominal_std: 0.5}
+    - {slug: cifar100pis0080, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0080, gain: 40.0, nominal_std: 0.8}
+    - {slug: cifar100pis0100, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0100, gain: 50.0, nominal_std: 1.0}
+    - {slug: cifar100pis0200, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0200, gain: 100.0, nominal_std: 2.0}
+    - {slug: cifar100pis0500, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis0500, gain: 250.0, nominal_std: 5.0}
+    - {slug: cifar100pis1000, role: smoke, domain: anchor, backbones: [b1], data: cifar100, grid: gain, key: smoke_pis1000, gain: 500.0, nominal_std: 10.0}
