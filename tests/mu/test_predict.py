@@ -263,6 +263,17 @@ def test_pipeline_caps_match_registry():
     )
 
 
+def test_pipeline_yaml_rejects_a_duplicate_key(tmp_path):
+    """strict_yaml_load: a repeated key is an error, never "the last value wins"."""
+    text = PIPELINE.read_text(encoding="utf-8")
+    line = "  n_mask_draws: 1024"
+    assert text.count(line) == 1
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(text.replace(line, line + "\n  n_mask_draws: 512"), encoding="utf-8")
+    with pytest.raises(yaml.YAMLError, match="duplicate key 'n_mask_draws'"):
+        predict.load_config(pipeline_yaml=path)
+
+
 def test_fixture_cli_rejects_two_data_roots(tmp_path):
     with pytest.raises(SystemExit):
         predict.main(["--fixture", str(FIXTURE), "--data-root", "data", "--out", str(tmp_path)])
@@ -671,6 +682,20 @@ def test_reader_rejects_tampered_train(tmp_path):
     with pytest.raises(reader.IntegrityError, match="train.npz"):  # and so does a predict run
         _run_fixture(tmp_path / "out" / "mu-v1", data_root=root)
     assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
+
+
+def test_reader_refuses_pickled_arrays(tmp_path):
+    """allow_pickle=False, as the registry: an object array in train.npz is refused even when
+    the manifest's hash matches it (loading a pickle executes code)."""
+    root = _copy_fixture(tmp_path)
+    path = next((root / "processed" / "fxtsb").iterdir()) / "train.npz"
+    np.savez(path, x=np.array([{"row": i} for i in range(400)], dtype=object), y=np.zeros(400))
+    mpath = root / "manifests" / "fxtsb.json"
+    manifest = json.loads(mpath.read_text())
+    manifest["processed_sha256"]["train.npz"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    mpath.write_text(canonical_json(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="allow_pickle"):
+        reader.load_train("fxtsb", root, reader.read_manifest("fxtsb", root))
 
 
 @pytest.mark.parametrize(
