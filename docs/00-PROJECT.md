@@ -3,7 +3,7 @@
 **Single entry point for every future session.** If you are a Claude session (or a human)
 resuming this project, read this file first, then follow §7 ("How to resume work").
 **Status (2026-11-09):** research phase complete · documentation pass complete (red-teamed,
-all 326 citations verified) · **implementation not started** · zero GPU-hours spent.
+all 326 citations verified) · **implementation in progress (Phase 1 CPU slice, branch `phase1-p0`)** · zero GPU-hours spent.
 
 ---
 
@@ -221,8 +221,8 @@ if you believe it contains an error, flag it, don't silently diverge.
 | Path | Role |
 |---|---|
 | `tools/bench_gpu.py` | The GPU micro-benchmark behind every number in `constraints.md`; re-run for 1 h sustained at pilot stage (thermal re-bench) |
-| `src/` *(future, M1)* | Library code: μ pipeline, data, models, training, eval. Layout per `docs/architecture/` engineering spec |
-| `configs/` *(future, M1)* | One config file per run in the matrix; configs are the pre-registration's executable form |
+| `src/` | Library code: μ pipeline, data, models, training, eval. Layout per `docs/architecture/` engineering spec |
+| `configs/` | One config file per run in the matrix; configs are the pre-registration's executable form |
 | `results/gate-ledger.md` | Append-only ledger of gate decisions: one entry per gate event (G1–G4, the two pre-freeze checkpoints and the two 2026-11-18 corrections, entries 1–4), each with date, who decided, the evidence and pointers. Committed |
 | `runs/` *(future, M3+)* | Local experiment tracking only (CSV/JSON + TensorBoard per `constraints.md`); never committed |
 | `data/` | Downloaded datasets, pinned versions + hashes in manifests; never committed except `data/manifests/`. Raw trees for all 20 slugs on disk (≈ 5.6 GB raw + ≈ 2.6 GB downloads cache); final processed builds in the Task 14 pass (layout: `docs/architecture/03-data.md` §7) |

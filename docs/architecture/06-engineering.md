@@ -163,7 +163,7 @@ src/jepa_mu/
     tokenizers.py      # per-domain tokenizers (experiment-design §2) — FROZEN at gate 1
     masks.py           # mask distributions per domain — FROZEN at gate 1
     spectro.py         # one-off log-mel precompute to disk (float16 cache)
-  mu/          # the μ pipeline — FROZEN at gate 1 (prereg-v1 tag covers this dir)
+  mu/          # the μ pipeline — FROZEN at gate 1, together with its computed import closure (05 §4.2 item 1)
     spectrum.py        # token-correlation spectra under tokenizer+mask (CPU, float64)
     predictor_side.py  # predictor-parametrization term at init
     aggregate.py       # unstable-mode count (primary), max μ, fraction μ>1, side ablations
@@ -707,3 +707,8 @@ executed, and flag 8 is new; both await adjudication.**
     with size and md5 checks, because aeon 1.6.0's downloader truncated files without
     any error. aeon is still pinned, both for parsing and for its `tsc_zenodo` record-id
     table (03 Flag 33).
+13. **The `mu/` freeze comment (§2 tree).** It said "the prereg-v1 tag covers this dir", which
+    understated the set. The frozen set is the transitive in-repo import closure of `mu/`
+    plus the tokenizer and mask files and the `configs/mu/` and `configs/backbones/` files,
+    computed by `jepa_mu.mu.verify.frozen_paths()` (Task 13; 05 §4.2 item 1, 01 Flag 24).
+    Only the comment changed, and no rule is new here.

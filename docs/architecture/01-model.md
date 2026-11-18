@@ -243,12 +243,39 @@ Every family consumes the tokenizer output identically:
 
 ```
 raw tokens (T × D_raw)
-  → Linear(D_raw → d_fam)                 # per-domain weights (D_raw varies)
+  → Linear(D_raw → d_fam)                 # ts, spec, img: ONE Linear shared by every token
+                                          # tab: one Linear(width_t → d_fam) PER TOKEN, bias kept
   → + learned positional embedding (T × d_fam)
-  → + learned channel embedding (PenDigits only; 2 × d_fam)
+  → + learned channel embedding (every multichannel TS row: C × d_fam;
+                                 PenDigits C = 2, SpokenArabicDigits C = 13)
   → [B2/B3 only] masked positions replaced by a learned mask vector (d_fam)
   → trunk
 ```
+
+Three pins on this stage (Flag 20; none of them is read by μ):
+
+- **Channel embedding for every multichannel TS row.** This was written as "PenDigits only"
+  before the pool gained alternates. It now covers PenDigits (2 channels) and the alternate
+  SpokenArabicDigits (13 channels). Token T_c·c + t belongs to channel c, so the table is
+  indexed by `token // steps`. A univariate row has no channel table. Why: the positional
+  table is per token, so on its own it would have to learn separately, for every token, that
+  tokens 0–7 belong together and tokens 8–15 belong together. The channel table gives all of a
+  channel's tokens one shared vector, a cheap (C × d_fam) statement of "same channel".
+- **The tabular per-token Linear keeps its bias.** Feature *t* has its own
+  `Linear(width_t → d_fam)` with its own bias, as in the FT-Transformer's feature tokenizer.
+  Why: the bias is that feature's learned "column offset" and costs only (T × d_fam)
+  parameters. It also makes the tabular embedding a stack of ordinary `nn.Linear` layers,
+  which is what the init rule below assumes.
+- **Learned tables use `trunc_normal_(std 0.02, a = −2, b = 2)`; every other module keeps
+  torch's default init.** The tables are the positional table, the channel table, the mask
+  vector (B2/B3) and the predictor's positional table and mask query (02 §1.8). This
+  follows the I-JEPA convention for its learned position and mask-token parameters. The
+  tabular per-token Linear reproduces `nn.Linear`'s default per token (U(±1/√width_t) for
+  weight and bias). Why this is safe: μ reads only `init.pred_proj` (the predictor's two
+  projections, 07 D5–D6), so nothing above can move a filed prediction. The pin is the
+  controller's ruling on an executor choice (`configs/backbones/b*.yaml`, key
+  `init.tables`; `init.modules: torch_default`). It is in the hashed YAML so the
+  built network and the file the recipe was read from cannot disagree.
 
 Why learned positional embeddings everywhere: one mechanism across 1D, 2D, and set-like
 (tabular) token geometries; for tabular, the positional embedding *is* the column
@@ -275,11 +302,20 @@ what "family" means when H3 attributes variance to backbone main effects. Flag 4
 
 Exactly the benchmarked `tools/bench_gpu.py` trunk, so all measured numbers transfer.
 
+*A difference to know about (Flag 23).* The benchmark used `nn.TransformerEncoderLayer`'s
+defaults, so its activation was **ReLU** and it had **no final LayerNorm**. The table below
+pins GELU and a final LayerNorm, which is what `src/jepa_mu/models/encoders.py` builds. The
+measured wall-clock and VRAM in `research/constraints.md` therefore come from a slightly
+different network. The difference is negligible: the final LayerNorm adds 384 parameters
+and one elementwise pass, and ReLU against GELU changes the cost of one elementwise
+activation, not the matmuls or the attention that dominate both numbers. The envelope in §7
+is not re-derived for it.
+
 | Component | Spec |
 |---|---|
 | Trunk | pre-norm ViT: dim 192, depth 12, heads 3, MLP ratio 4, GELU, LayerNorm, biases on, no dropout, no CLS token |
 | Readout | final-block output, mean-pooled over tokens (the pre-registered fixed probe layer) |
-| Trunk params | **5,338,752** (12 × 444,864 + final LN 384); + embedding stage ≤ 0.03 M per domain → ≈ 5.4 M total, matching the measured 5.4 M |
+| Trunk params | **5,338,752** (12 × 444,864 + final LN 384); + the embedding stage → ≈ 5.4 M total, matching the measured 5.4 M. The embedding stage is **21,696** at the 64-token cells (CIFAR-100) and **31,104** at Jannis (54 tokens: 54 × 2 × 192 per-token Linear + 54 × 192 positional). The earlier derived bound "≤ 0.03 M" was an estimate and Jannis exceeds it (Flag 21); the component rows are the spec |
 | Predictor | pre-norm ViT: dim 96, depth 6, heads 3, MLP ratio 4; input proj 192→96, output proj 96→192, learned mask query (96), learned predictor positional embedding (T × 96); a **final LayerNorm(96)** over the whole sequence after the last block and before the output proj [PIN:G1]. The final norm is the I-JEPA convention, and upstream has it too (`predictor_norm`, `vision_transformer.py:228`, applied at 284 before `predictor_proj` at 287). It is why the smoke runs' init gain changes the realized output scale by ≈ g (07 D6; Flag 17) |
 | Predictor params | **≈ 0.71 M** (6 × 111,840 + projections + extras) — see Flag 1: experiment-design §3 says "~1.3 M", which does not match depth 6 / dim 96 arithmetic |
 
@@ -295,10 +331,11 @@ Experiment-design's "2D for spectrograms/images" admits a raw-input reading too 
 |---|---|
 | Trunk | width 128 constant; **4 stages × 3 residual blocks**, each block = [GroupNorm(8) → GELU → Conv → GroupNorm(8) → GELU → Conv] + identity skip; 24 convs total |
 | Conv kernels | 2D variant (audio 8×8 grid, anchor): 3×3, padding 1. 1D variant (TS): kernel 9, "same" padding, TCN-style dilation per stage = 1, 2, 4, 8. 1D tabular variant: kernel 9 over feature tokens in **dataset-manifest column order** [PIN:G1] (Flags 6, 18: numeric columns, then categorical, each in manifest order), dilation 1, 1, 2, 2 (feature counts are small) |
+| 1D convolution and channels | For a multichannel TS row the 1D convolution runs over the **flat token sequence, across the channel boundary** (PenDigits: tokens 7 → 8; SpokenArabicDigits: every multiple of 23). It does not restart at each channel. Why: all families consume the same tokenizer output (§4.2), so B2 sees one sequence, not a channel-by-length array; and dilation 8 over PenDigits' 16 tokens spans the two channels anyway, so "convolve per channel" would not even be well defined for the last stage. It has no effect on μ (Flag 22) |
 | Why kernel 9 in 1D | 9 taps = the same per-conv parameter count as a 3×3 2D kernel (128·128·9), so the 1D and 2D variants of B2 have near-identical capacity — otherwise per-domain param counts would silently diverge within one family |
 | Why GroupNorm, not BatchNorm | batch-size-independent (the pinned b128 OOM fallback would otherwise change normalization statistics mid-study) and no running-stats state to checkpoint |
 | Readout | final feature map, mean-pooled over the token lattice (dim 128) |
-| Trunk params | 24 × 147,584 + norms ≈ **3.55 M**; + embedding ≤ 0.02 M (design's "~4 M" nominal) |
+| Trunk params | 24 × 147,584 + norms ≈ **3.55 M** (3,548,160 built); + embedding 14,592 at the 64-token cells (CIFAR-100), 20,864 at Jannis (≈ 0.02 M; Flag 21) (design's "~4 M" nominal) |
 | Predictor | ViT-style: dim 128, depth 3, heads 4, MLP ratio 4; projections 128↔128; mask query + positional; the same structure as B1's predictor, pre-norm blocks and a final LayerNorm(128) before the output proj |
 | Predictor params | **≈ 0.64 M** (design table "~0.9 M" — Flag 1) |
 
@@ -536,10 +573,17 @@ pipeline later and get **bit-identical** outputs on the same machine. Requiremen
    (`(A + A.T)/2`); eigenvalues sorted; no iterative/randomized solvers.
 6. **Canonical output.** JSON with sorted keys and `%.12g` float formatting; one file per
    cell plus a manifest.
-7. **The hash manifest** covers: all source files under `src/jepa_mu/mu/` and the shared
-   `src/jepa_mu/data/tokenizers.py`/`masks.py` (sorted, SHA-256 each, plus a top-level SHA-256), the
-   frozen config files, the `uv.lock`-resolved versions of numpy/scipy/python, and the
-   SHA-256 of every dataset manifest. The manifest plus all outputs are committed, and
+7. **The hash manifest** covers the **computed import closure**, not a hand-written list: the
+   transitive in-repo closure of every module under `src/jepa_mu/mu/` (predict, verify,
+   spectrum, predictor_side, aggregate, controls) plus `data/tokenizers.py` and
+   `data/masks.py` (sorted, SHA-256 each, plus a top-level SHA-256), together with every file
+   under `configs/mu/` and `configs/backbones/`, the `uv.lock`-resolved versions of
+   numpy/scipy/python, and the SHA-256 of every dataset manifest. The set is computed by
+   `jepa_mu.mu.verify.frozen_paths()` (Task 13), which walks the imports with `ast`, and
+   `verify` fails on any file of the closure that the manifest does not list (Flag 24). Why
+   computed: `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and init
+   std, so it is part of what μ depends on. A hand list that omitted it would let the
+   recipe loader change after the freeze, and the "hostile re-run" claim below would fail. The manifest plus all outputs are committed, and
    the gate-1 timestamp is the commit time plus an external timestamp (mechanism — e.g.,
    push to a public remote — is the engineering doc's call; the requirement here is only
    that it is free, keyless, and third-party-verifiable, per constraints.md tooling
@@ -642,16 +686,32 @@ had computed it. It still clears by 1.5 GiB — but now that is a shown number, 
 
 ## 8. Parameter-count summary (exact, worst-case domain)
 
-| Family | Trunk | Embedding stage (≤) | Predictor | Total (T = 64 cell) | Arm-S head (100 cls) |
+| Family | Trunk | Embedding stage (T = 64 cell; Jannis) | Predictor | Total (T = 64 cell) | Arm-S head (100 cls) |
 |---|---|---|---|---|---|
-| B1 | 5,338,752 | ~0.03 M | ~0.71 M | **≈ 6.08 M** | 19,300 |
-| B2 | ~3.55 M | ~0.02 M | ~0.64 M | **≈ 4.21 M** | 12,900 |
-| B3 | ~4.35 M | ~0.03 M | ~1.73 M | **≈ 6.11 M** | 25,700 |
+| B1 | 5,338,752 | 21,696; 31,104 | ~0.71 M | **≈ 6.08 M** | 19,300 |
+| B2 | ~3.55 M | 14,592; 20,864 | ~0.64 M | **≈ 4.20 M** | 12,900 |
+| B3 | ~4.35 M | 29,184; 41,728 | ~1.73 M | **≈ 6.10 M** | 25,700 |
+
+*Built numbers (Flag 21).* The figures above are what `param_report.py` reads off the built
+modules (CIFAR-100 is the T = 64 anchor cell). They correct two earlier values. The derived
+"embedding stage ≤ 0.03 M" was an estimate, not a spec, and the tabular rows break it:
+Jannis (54 tokens, so one bias-carrying Linear and one positional row per token) has 31,104
+(B1) and 41,728 (B3) embedding parameters. The totals for the 64-token cell are 6,075,072
+(B1), 4,199,168 (B2) and 6,103,296 (B3), so B2 is 4.20 M and B3 is 6.10 M, not 4.21 M and
+6.11 M. The component rows in §4.4–§4.6 are the spec. This table is a derived summary of
+them.
 
 All ≪ the 30 M constraints.md ceiling; JEPA's EMA copy adds parameters but no gradients
 or optimizer state (constraints.md). Exact per-domain tables are generated by
 `src/jepa_mu/models/param_report.py` at gate 1 and committed next to the μ outputs, so the frozen
 recipe is auditable as numbers, not prose.
+
+**What the report does not contain.** `prereg/recipes-v1.csv` has one row per (dataset ×
+backbone) with the columns `embed_params`, `trunk_params`, `predictor_params` and
+`total_params`. It has **no Arm-S head column**, although the table above does. Why: the head,
+(d_fam + 1) · n_classes (§4.7), is not part of the JEPA recipe that μ and the freeze concern,
+and it depends only on the class count, so it is derived from the table's formula. The report's
+code is unchanged and its docstring says the same (Flag 21).
 
 ---
 
@@ -801,3 +861,61 @@ review's findings; adjudication in `99-redteam-report.md` §6.4).**
       realized mean ≈ 3.11. This is an **executor reading, for user confirmation at
       G1**. If the user wants a realized mean of 4 instead, p and the truncation must
       change before the freeze, and every TS row's mask, and hence its μ, changes.
+
+**Added 2026-11-18 (pre-G1 docs batch 2: the Task 10 model and recipe rulings and the
+frozen-set ruling; adjudication in `99-redteam-report.md` §6.5).**
+
+20. **Input-stage pins: the learned tables' init, the channel embedding, the tabular bias
+    (§4.2).** The built models (`encoders.py`, `predictors.py`) forced three choices that
+    this document had left open or had stated too narrowly.
+    - *Table init.* The positional, channel and mask vectors, and the predictor's
+      positional table and mask query, are drawn `trunc_normal_(std 0.02, a = −2, b = 2)`.
+      Every other module keeps torch's default init. This was an executor pin (01 gave
+      none), and the controller ruled it, because it follows the I-JEPA convention.
+    - *Why it cannot move a prediction.* μ reads only `init.pred_proj`, the predictor's
+      two projections (07 D5–D6), and the recipe YAML keeps `init.tables` as a separate
+      key from it. The tables do change the trained network's starting point, identically
+      in both arms.
+    - *Channel embedding.* §4.2 said "PenDigits only". It predates the alternates. The
+      rule is now "every multichannel TS row": PenDigits (2 × d_fam) and the alternate
+      SpokenArabicDigits (13 × d_fam).
+    - *Tabular bias.* The per-token `Linear(width_t → d_fam)` keeps its bias, in the
+      FT-Transformer style. That bias is why Flag 21's embedding counts are what they are.
+21. **Embedding-stage figures, §8 totals, and the parameter report (§4.4, §4.5, §8).**
+    - *The estimate was wrong, the components were right.* "Embedding stage ≤ 0.03 M" was
+      derived, not specified. Jannis (54 tokens) has 31,104 (B1), 20,864 (B2) and 41,728
+      (B3) embedding parameters, so B1 and B3 exceed their bounds. The component rows are
+      the spec. The §4.4 row and the §8 table now carry the built numbers.
+    - *Totals.* For the 64-token cell the built B2 is 4.20 M (4,199,168) and B3 is 6.10 M
+      (6,103,296), not 4.21 M and 6.11 M. B1's 6.08 M (6,075,072) stands.
+    - *The report has no Arm-S head column.* `prereg/recipes-v1.csv` is written by
+      `param_report.py`, which lists the JEPA recipe only. The §8 table's head column is the
+      formula (d_fam + 1) · n_classes. The code is unchanged, by ruling. The user-visible
+      consequence is that the CSV's `total_params` omits the head.
+22. **B2's 1D convolution crosses the channel boundary (§4.5).** It runs over the flat token
+    sequence. For PenDigits that means tokens 7 → 8 sit in one kernel window. The ruling's
+    reason is that all families consume one tokenizer output (§4.2), and a per-channel
+    convolution would still be crossed by dilation 8 over 16 tokens. It has no effect on
+    μ, which does not see the trunk. It falls under Flag 6's limitation sentence: B2's
+    inductive bias on multichannel TS rows is "adjacent in the flat token order", which is
+    not the same as "adjacent in time" at a channel boundary.
+23. **The benchmark network differs from the pinned one (§4.4).** `tools/bench_gpu.py` used
+    `nn.TransformerEncoderLayer`'s default ReLU and no final LayerNorm. §4.4 pins GELU and a
+    final LayerNorm (and `encoders.py` builds them). The wall-clock and VRAM in
+    `constraints.md` come from the benchmark's network. The ruling is that the difference is
+    negligible: 384 LayerNorm parameters and the choice of one elementwise activation. The
+    benchmark script itself was not changed.
+24. **The frozen set is the computed import closure (§6.6 item 7; 05 §4.2 item 1).** The
+    gate-1 hashed set was "everything under `src/jepa_mu/mu/` plus the tokenizer and mask
+    files". It is now the transitive in-repo import closure of `jepa_mu.mu.*`, plus
+    `configs/mu/**`, `configs/backbones/**`, `data/tokenizers.py` and `data/masks.py`,
+    computed by `jepa_mu.mu.verify.frozen_paths()` (Task 13) and not hand-listed.
+    - *Why.* `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and std. If
+      it were outside the set, it could change after the freeze while every hashed file
+      stayed identical, and the claim "a hostile reviewer re-runs the pipeline and gets the
+      same bytes" would fail.
+    - *Consequence to watch.* A new in-repo import added to μ's code joins the closure
+      silently, and `verify` then reports the new file as UNLISTED until the manifest is
+      regenerated. After the freeze, that is a deviation, by design.
+    - *For the user.* The closure is larger than the old list, and what it contains is
+      computed, so the manifest is the record of it.

@@ -183,7 +183,12 @@ TensorBoard (constraints.md: no hosted tracking).
   `07-mu-estimator.md` D6:
   - `in_proj` and `out_proj` weights from `trunc_normal_(std=0.02, a=-2, b=2)`;
   - their biases 0;
-  - everything else in the predictor with its own default init (01 §4).
+  - the predictor's learned tables, its positional table (T × pred_dim) and its mask query
+    (pred_dim), from `trunc_normal_(std=0.02, a=-2, b=2)`, the same rule as the encoder's
+    learned tables (01 §4.2, Flag 20). Why: it is the I-JEPA convention for these
+    parameters. μ does not read them, because it reads only the two projections;
+  - everything else in the predictor (the blocks, their LayerNorms and the final
+    LayerNorm) with torch's own default init (01 §4).
 
   That includes the anchor's P6 runs. The per-run config omits `pred_init_gain`, which
   means 1.0, and the runner asserts that value.
@@ -677,3 +682,14 @@ review's findings; adjudication in `99-redteam-report.md` §6.4).**
     all-in ≤ 240 h, and the cut order: SC first, then a tabular slot, then the 2-point
     sweep. L2's grid {3e-4, 1e-3} is user-approved and reuses 05 §5.3, so it is no
     longer an executor pin. The §9 footer is superseded accordingly.
+
+**Added 2026-11-18 (pre-G1 docs batch 2; adjudication in `99-redteam-report.md` §6.5).**
+
+12. **§1.8 — the predictor's learned tables use `trunc_normal_(std 0.02, a = −2, b = 2)`.**
+    The bullet used to say "everything else in the predictor with its own default init",
+    which left the positional table and mask query without a rule, because a bare
+    `nn.Parameter` has no default init. The built predictor
+    (`predictors.py`) draws them from `init.tables`, as it does the encoder's tables
+    (01 Flag 20). This is an executor pin that the controller ruled on. It follows I-JEPA and
+    cannot move μ, which reads only `in_proj` and `out_proj`. `pred_init_gain` still scales
+    only those two weights, so the tables are untouched by the smoke runs' gain.

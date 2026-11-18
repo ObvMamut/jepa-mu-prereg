@@ -990,6 +990,18 @@ the grid and selection are in D13).
   - Means are computed in float64 and compared, wherever a rule compares them (D9, D13),
     **before** the `%.12g` serialization. The rounded value in the JSON is for reading
     only.
+  - **Degenerate inputs raise; they are never filed as NaN or 0.** `aggregate.py` raises on:
+    a cell with no valid data mode; a draw with no valid predictor mode; an empty or unknown
+    θ\* domain; a sorted count (D1) with no product above its floor; and a geometric mean
+    (t̄, r̄, T_b; D10, D11) over any value that is ≤ 0 or non-finite. The last one matters
+    for r̄: a data mode with c_k = 0.0 exactly has r_k = 0 and no logarithm, and a silent
+    r̄ = 0 would file every C5 as 0 (Flag 35).
+  - **`n_modes` and `n_excluded` (the CSV columns).** They count (k, ℓ) pairs, the
+    unit of the unstable-mode count: `n_modes` = the mean over draws of
+    n_valid_data · L_valid,i, which is the denominator of `frac_unstable`; `n_excluded` =
+    N · d_fam − `n_modes`. They sum to N · d_fam. They are not `n_excluded_data` (excluded
+    data modes, an int) or `n_excluded_pred` (excluded predictor modes per draw), which
+    count modes of one factor (Flag 34).
 - **Why.** The count is a property of the init *distribution*, not of one seed (01 §6.3).
   The mean of counts is pinned explicitly because it is not the same as the count at the
   mean t, and the same holds for every other statistic, which is why all of them are
@@ -1075,7 +1087,7 @@ the grid and selection are in D13).
 
   | Field | Type | Definition |
   |---|---|---|
-  | `n_cells` | int | 24, asserted |
+  | `n_cells` | int | 24, asserted. The function's `n_expected` keyword exists only for `--fixture` runs, whose pool is the fixture's; the real run always uses 24, exactly as the θ\* 9 / 6 / 9 check is skipped only under `--fixture` (Flag 36) |
   | `saturation_statistic` | str | `"frac_unstable"` |
   | `saturation_threshold` | float | 0.99 |
   | `cells` | list of 24 objects, sorted by `cell_id` | each `{cell_id, frac_unstable, unstable_count, saturated, zero}`. `saturated` = (`frac_unstable >= 0.99`) and `zero` = (`unstable_count == 0.0`), both booleans computed on the unrounded float64 means |
@@ -1127,7 +1139,18 @@ the grid and selection are in D13).
   - t̄ = the geometric mean of t_ℓ over all non-excluded predictor modes, all 64 draws,
     all three backbones and the 24 grid cells. Each cell contributes its own p_tgt.
   - r̄ = the geometric mean of r_k over all non-excluded data modes of the 24 grid cells.
-  - The anchor is excluded from both means.
+  - The anchor is excluded from both means. So is every other non-grid row (the
+    alternates, the CSV's smoke rows), by passing the grid explicitly (§7:
+    `side_ablations(cells, grid_cells)`).
+  - **Evaluation order (as built; Flag 35).** Each mean is exp(mean(log v)) over the grid
+    cells' values concatenated in sorted `cell_id` order, with each cell's values in
+    (draw, mode) row-major order. t̄ concatenates each cell's valid t (each with its own
+    p_tgt). r̄ concatenates **per grid cell**, so each dataset's r enters three times, once
+    per backbone, because the data side does not depend on the backbone. The mean is
+    value-equivalent to entering each dataset once (a tripled list has the same mean of
+    logs), and the filed rule is the per-cell concatenation. The two differ only in
+    float64 rounding of the sum, so the per-cell form is pinned so that two
+    implementations agree bit for bit.
   - **C4** (data-only) = #{k : r_k·t̄ > 1}, one number per dataset.
   - **C5** (predictor-only) = the mean over draws of #{ℓ : r̄·t_ℓ > 1}, per backbone
     (and per p_tgt).
@@ -1138,6 +1161,9 @@ the grid and selection are in D13).
     01 §6.4's literal wording ("side-ablated unstable counts") read as a pair count would
     multiply C4 by L_valid ∈ {96, 128, 256}. That reintroduces the backbone into the
     data-only control and defeats its purpose.
+- **Rows that are not grid cells** (the anchor, the alternates, the smoke rows) still get
+  C4, C5 and T_b. They use the grid's t̄ and r̄, and their backbone's grid T_b (D11). They
+  never enter any mean.
 - **Mirrors.** 01 §6.4 and experiment-design §5 (side-ablated μ); the additivity of
   log μ (D1).
 - **Deviation.** Pooled-over-modes means let high-N datasets dominate r̄, so this is a
@@ -1146,7 +1172,12 @@ the grid and selection are in D13).
 ### D11 — H3b predictor-side scalar
 
 - **Rule.** Per backbone, T_b = the geometric mean of t_ℓ = 0.5/s_ℓ over the non-excluded
-  modes and the 64 D6 draws. Only the ordering of T_b over b enters H3b, and that ordering
+  modes and the 64 D6 draws. T_b is a per-backbone constant, read from that backbone's grid
+  cells. `side_ablations` asserts that those cells' s arrays are bit-identical, because the
+  64 s-draws are shared by every cell of a backbone (D8), and it raises if they are not.
+  Every non-grid cell of the backbone (the anchor, alternates and smoke rows) files that
+  same grid T_b, including the init-gain rows, whose own s is the shared draws times g²
+  (D6). Only the ordering of T_b over b enters H3b, and that ordering
   is invariant to any common p_tgt.
 - **Why.** H3b compares μ's predictor-side backbone ordering with the fitted backbone
   main-effect ordering. The geometric mean is the natural centre of a multiplicative
@@ -1656,7 +1687,7 @@ sanity check, and it no longer sets θ\*.
 - *Fields.*
   - Each cell JSON (D15) gets `theta_star_domain` (float, its domain's θ\*) and
     `h2_predicted_positive` (bool). Both are JSON `null` on `anchor`-domain cells.
-  - `prereg/predictions-v1.csv` gets the same two columns, appended last (§7).
+  - `prereg/predictions-v1.csv` gets the same two columns, appended at the end of the 30-column layout, followed by `c3_mst_slope` (§7).
   - Computed by `aggregate.h2_theta_star` (§7) after every cell summary exists. Task 13
     therefore writes the cell files and the CSV only after all summaries are computed.
   - `prereg/preregistration.md` quotes the three values.
@@ -1733,7 +1764,9 @@ Flag 29 (θ\* = the per-domain median, `>=`), Flag 32 (each smoke run's step-0 |
   | report-only | `r_tight_tilde`, `r_tight_tilde_min`, `r_tight_tilde_max`; `frac_unstable_rayleigh` (the same mean fraction with t^R in place of t, D5 R5); `unstable_count_eq`, `frac_unstable_eq`, `mu_max_eq` (the I.8 readout, D9; every cell); anchor-row cells only: `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` (D1); mask-grid cells only: `frac_unstable_replicate` (D13) |
   | C2 input | `lam_centred` (all N eigenvalues of the centred covariance, descending, D2; one per dataset row, repeated in its cells) |
   | H2 prediction (D13 θ\*; ts, audio and tab cells; JSON `null` on anchor-domain cells) | `theta_star_domain` (float: the cell's domain median, the same in every cell of that domain), `h2_predicted_positive` (bool: `frac_unstable >= theta_star_domain` on unrounded values) |
-  | diagnostics | `n_valid_data`, `n_excluded_data`, `n_excluded_pred` (64 ints), `n_negative_c`, `decoupling_residual` |
+  | diagnostics | `n_valid_data`, `n_excluded_data`, `n_excluded_pred` (64 ints), `n_negative_c`, `decoupling_residual`; `n_modes` and `n_excluded` (floats: the means over draws, in (k, ℓ) pairs: `n_modes` = n_valid_data · L_valid,i, `frac_unstable`'s denominator, and `n_excluded` = N · d_fam − `n_modes`; Flag 34) |
+  | C3 (04 §6.1; Task 12) | `c3_mst_slope` (float, the slope m, always filed), `c3_mst_id` (float d = 1/(1 − m) when m < 1, else JSON `null`), `c3_n_distinct` (int, the number of rows left after C3's duplicate-row rule, P1; Flag 37). H5 ranks C3 by `c3_mst_slope` (04 §7.5) |
+  | identity and the other controls (the CSV's remaining columns; the identity fields are per cell, and `c1_log_size`, `c2_spectral_slope` and the two hashes are per pool row, repeated in its backbone cells) | `cell_id`, `dataset`, `backbone`, `domain`, `role`, `c1_log_size`, `c2_spectral_slope`, `mu_subsample_sha256`, `mask_moments_sha256`. They are in the cell file so that the CSV is a pure projection of the cell JSONs (controller ruling, 2026-11-18) |
   | H5 controls and H3b (D10, D11) | `data_side_only` (C4, an int), `pred_side_only` (C5, a float: the mean over draws), `pred_factor_scalar` (T_b of the cell's backbone), and the grid constants they used, `t_bar` and `r_bar` (the same in every cell, repeated so each file is self-contained) |
   | predictor non-normality (report-only, per backbone, repeated in its cells) | `spectral_radius_over_smax` (64 floats), `overlap_median` (median \|⟨u_ℓ, y_ℓ⟩\| over draws and valid modes) |
 
@@ -1935,14 +1968,14 @@ estimates. The exact anchor value is 0.428373 (Flag 33).
 | `cell_summary`: the D8 aggregation table, field by field, including the I.8 readout (`s_eq = s / s[:, :1]`, `t_eq = p_tgt / s_eq`, NaN where D7 excludes, then D1's counter); JSON `null` for excluded t | D8, D9, D15 |
 | `upstream_sorted_count(ds, ps) -> dict` (anchor-row cells only): D1's six-step sorted recipe on `ds.a_all`, `ds.gamma_data`, `ps.s` and `ps.p_tgt`, float64 quotient, absolute 1e-12 floor; fields `upstream_sorted_count`, `upstream_sorted_total`, `upstream_sorted_frac` | D1, §7.1 |
 | `h2_theta_star(summaries, domain_cells) -> dict[str, float]`: θ\*_dom = `float(np.median(...))` of the unrounded `frac_unstable` over the domain's primary cells; then each `ts`/`audio`/`tab` row gets `theta_star_domain` and `h2_predicted_positive = frac_unstable >= theta_star_domain`, and every other row gets `null` for both | D13, D15, §7.1 |
-| `degeneracy_report(summaries, grid_cells) -> dict`: exactly D9's field table (`n_cells`, `saturation_statistic`, `saturation_threshold`, `cells`, `n_saturated`, `n_zero`, `saturated_cells`, `zero_cells`, `all_saturated`, `all_zero`, `trigger_fires`, and report-only `n_distinct`, `frac_unstable_range`, `frac_unstable_eq_range`); `saturated` = `frac_unstable >= 0.99` and `zero` = `unstable_count == 0.0`, on unrounded float64 means; `trigger_fires` = all 24 saturated or all 24 zero. This supersedes plan Task 11's "per statistic: all_zero, all_saturated, n_distinct" and Task 14 Step 7's reading | D9 |
+| `degeneracy_report(summaries, grid_cells, n_expected=24) -> dict`: `n_expected` is a fixture-only keyword (a `--fixture` run's pool has its own count); the real run uses 24. Exactly D9's field table (`n_cells`, `saturation_statistic`, `saturation_threshold`, `cells`, `n_saturated`, `n_zero`, `saturated_cells`, `zero_cells`, `all_saturated`, `all_zero`, `trigger_fires`, and report-only `n_distinct`, `frac_unstable_range`, `frac_unstable_eq_range`); `saturated` = `frac_unstable >= 0.99` and `zero` = `unstable_count == 0.0`, on unrounded float64 means; `trigger_fires` = all 24 saturated or all 24 zero. This supersedes plan Task 11's "per statistic: all_zero, all_saturated, n_distinct" and Task 14 Step 7's reading | D9 |
 | `smoke_pair.json`: classification zero / positive / mixed from `unstable_count_max` / `unstable_count_min`; `-mulo` = smallest-g zero, `-muhi` = largest-g positive; the five order checks; `pair: null` plus a reason on escalation; `mask_grid_readout` with the paired SD | D13 |
-| `side_ablations`: t̄ and r̄ pooled geometric means over grid cells (anchor out); C4 over k, C5 over ℓ; output fields `data_side_only`, `pred_side_only`, `pred_factor_scalar`, `t_bar`, `r_bar` | D10, D11, D15 |
+| `side_ablations(cells, grid_cells) -> dict[cell_id, dict]`: the grid is passed explicitly, so the anchor and every other non-grid row stay out of t̄ and r̄ (the plan's one-argument form could not tell them apart). t̄ and r̄ are pooled geometric means, exp(mean(log v)), over the grid cells concatenated in sorted `cell_id` order and (draw, mode) row-major order within a cell; r̄ concatenates per grid cell, so each data side enters once per backbone. A non-grid row takes its backbone's grid T_b, whose s is asserted bit-identical across the grid cells. C4 over k, C5 over ℓ; output fields `data_side_only`, `pred_side_only`, `pred_factor_scalar`, `t_bar`, `r_bar`. A geometric-mean input ≤ 0 or non-finite raises | D10, D11, D15 |
 | anchor and smoke masks: §2.3 semantics, constants of D13, batch 256; each of the 1,024 μ-mode draws is the first sample of an independently simulated batch | D3, D13 |
 | mask seeding: a fresh `np.random.default_rng(12345)` per pool row, consumed sequentially within the row; the mask-grid replicate uses a fresh `np.random.default_rng(12346)` per mask setting | D3 |
 | p_tgt = mean target fraction over the same 1,024 draws | D5 |
 | init-gain grid (10 rows, the G2 candidates) and mask-ratio grid (7 rows, report-only, plus the replicate), both computed at P0 | D13 |
-| predictions CSV (`prereg/predictions-v1.csv`), one line per (pool row × backbone) = 77 lines plus a header, sorted by `cell_id`, floats `%.12g`. Columns in order: `cell_id, dataset, backbone, domain, role, unstable_count, unstable_count_sd, unstable_count_min, unstable_count_max, unstable_count_eps_lo, unstable_count_eps_hi, mu_max, frac_unstable, data_side_only, pred_side_only, pred_factor_scalar, c1_log_size, c2_spectral_slope, c3_mst_id, n_modes, n_excluded, decoupling_residual, mu_subsample_sha256, mask_moments_sha256, frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain, theta_star_domain, h2_predicted_positive` (30 columns). This is plan Task 13's 24-column list with the last six columns appended; it supersedes that list. Two serialization pins for the new columns: JSON `null` is an empty CSV field, and a bool is written `true` / `false` (lowercase, as in JSON). `theta_star_domain` is `%.12g` like every float | D9, D13, D15 |
+| predictions CSV (`prereg/predictions-v1.csv`), one line per (pool row × backbone) = 77 lines plus a header, sorted by `cell_id`, floats `%.12g`. Columns in order: `cell_id, dataset, backbone, domain, role, unstable_count, unstable_count_sd, unstable_count_min, unstable_count_max, unstable_count_eps_lo, unstable_count_eps_hi, mu_max, frac_unstable, data_side_only, pred_side_only, pred_factor_scalar, c1_log_size, c2_spectral_slope, c3_mst_id, n_modes, n_excluded, decoupling_residual, mu_subsample_sha256, mask_moments_sha256, frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain, theta_star_domain, h2_predicted_positive, c3_mst_slope` (31 columns). This is plan Task 13's 24-column list with the last seven columns appended; it supersedes that list. Two serialization pins for the new columns: JSON `null` is an empty CSV field, and a bool is written `true` / `false` (lowercase, as in JSON). `theta_star_domain` is `%.12g` like every float. Three pins on existing and late columns (Flags 34, 37). (1) `n_modes` and `n_excluded` count (k, ℓ) pairs: `n_modes` = the mean over draws of n_valid_data · L_valid,i, `frac_unstable`'s denominator, and `n_excluded` = N · d_fam − `n_modes`. (2) `c3_mst_slope` is C3's slope m, appended after `h2_predicted_positive`. `c3_mst_id` keeps its place and holds d = 1/(1 − m) when m < 1, and is an empty field (JSON `null`) when m ≥ 1. H5 ranks C3 by m (04 §7.5). (3) The CSV is a **pure projection of the cell JSONs**: every column is a field of the cell file (D15), with the same value, and nothing is computed while writing the CSV | D9, D13, D15 |
 | run outputs: `cells/{cell_id}.json`, `degeneracy_report.json`, `smoke_pair.json`, `OUTPUTS.sha256` (covering all of them), plus `../predictions-v1.csv` | D9, D13, D15 |
 
 ### 7.1 Pinned signatures (fix round 1, 2026-11-09)
@@ -2260,7 +2293,7 @@ longer sets θ\*.
   - the prediction `frac_unstable >= θ*_dom`, with `>=` so that a median of 1.0 from
     saturated cells does not empty the positive class;
   - the fields `theta_star_domain` and `h2_predicted_positive`, in the cell JSON and as
-    the CSV's last two columns;
+    the CSV's two columns before the final `c3_mst_slope`;
   - no recomputation at G3, after a swap or a dropped slot.
 - *What H2 now tests:* within each domain, whether the cells μ ranks in the upper half
   have positive benefit and the lower half non-positive. It no longer tests the absolute
@@ -2877,7 +2910,7 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     - Task 12: "Consumes: `DataSide.lam`" becomes `DataSide.lam_centred`;
       `c2_spectral_slope` keeps its signature and is called on `ds.lam_centred`.
     - Task 13: the CSV gains `theta_star_domain` and `h2_predicted_positive` (30 columns,
-      six appended in all); null is an empty field, a bool is `true` / `false`; the writer
+      six appended in all; 31 and seven after Flag 37 adds `c3_mst_slope`); null is an empty field, a bool is `true` / `false`; the writer
       computes θ\* after every summary and before writing any file.
     - Task 14: `prereg/preregistration.md` quotes the three θ\* values.
     - Phase 2 (02 §1.8): each G2 smoke run writes `runs/{run_id}/step0_mu.json` (Flag 32).
@@ -2978,3 +3011,55 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       as the oracle's. Appendix A.4's `P_TGT` constant is annotated with what it was and
       what the exact value is. 03 §1b.4's table is corrected the same way.
       Adjudication: `99-redteam-report.md` §6.5 line 12.
+
+34. **D8, D15, §7 — `n_modes` and `n_excluded` are defined (pre-G1 docs batch 2; Task 11).**
+    Plan Task 13 listed these two CSV columns, and 07 defined them nowhere. They are
+    now pinned in D8, D15 and the §7 CSV row as counts of (k, ℓ) pairs, the unit of the
+    unstable-mode count, and they are written into the cell JSON so that the CSV is a pure
+    projection of the cell files.
+    - `n_modes` = the mean over draws of n_valid_data · L_valid,i, which is the denominator
+      of `frac_unstable`. It is a float because L_valid varies by draw.
+    - `n_excluded` = N · d_fam − `n_modes`, so the two sum to N · d_fam.
+    - *Why pairs and not modes of one factor.* The count they sit beside, `unstable_count`,
+      is a count of pairs, and `frac_unstable` = count / `n_modes` must be recomputable from
+      the CSV alone. The per-factor exclusions already have names (`n_excluded_data`,
+      `n_excluded_pred`).
+    - *Why the cell JSON gains the identity fields, C1, C2 and both hashes.* "A CSV that is
+      a pure projection" needs every CSV column to exist in the cell file. D15's table now
+      lists them in two new rows. Controller ruling, Task 11.
+35. **D10, D11, §7 — `side_ablations(cells, grid_cells)`, the geometric mean's order, and
+    what raises (Task 11).** Three executor readings, ruled by the controller.
+    - *The signature.* The plan's one-argument form took `cells` only, and so could not
+      tell the 24 grid cells from the anchor, an alternate or a smoke row. Passing
+      `grid_cells` makes "the anchor is out of t̄ and r̄" a property of the call. A non-grid
+      row takes its backbone's grid T_b, which is read from the grid cells after asserting
+      their s arrays are bit-identical (D8).
+    - *The order.* t̄ and r̄ are exp(mean(log v)) over the grid cells in sorted `cell_id`
+      order, with (draw, mode) row-major order inside a cell. r̄ concatenates per grid cell,
+      so each data side enters three times, once per backbone. D10's wording, "all non-excluded
+      data modes of the 24 grid cells", could be read as 24 cells' modes (each dataset thrice)
+      or 8 datasets' modes (once). They are value-equivalent. The per-cell form is the one built
+      and filed, so a re-implementation must use it to match to the bit.
+    - *What raises.* The geometric mean raises on any value that is ≤ 0 or non-finite, listed
+      under D8's "degenerate inputs raise". This was added in Task 11's fix commit (`cc4a802`): an
+      r_k = 0 (c_k = 0.0 exactly) would otherwise give log 0 = −∞, r̄ = 0, and C5 = 0 in every
+      cell, silently.
+36. **D9, §7 — `degeneracy_report(…, n_expected=24)` (Task 11).** The `n_expected` keyword
+    exists so that Task 13's `--fixture` run, whose pool is the fixture's, can call the same
+    function. The real run always uses 24. This mirrors the θ\* check, whose 9 / 6 / 9
+    assertion is skipped only under `--fixture` (§7.1). Executor choice, controller-ruled;
+    nothing about the frozen predictions depends on it.
+37. **D15, §7 — the predictions CSV has 31 columns, and C3 files its slope (Task 12 fix
+    round 1).** The seven columns appended to plan Task 13's 24 are
+    `frac_unstable_eq, unstable_count_eq, mu_max_eq, pred_init_gain, theta_star_domain,
+    h2_predicted_positive` (the six of Flag 28) and **`c3_mst_slope`**, last.
+    - *Why a new column and not a changed one.* `c3_mst_id` keeps its position, so no
+      existing column moves. It holds d = 1/(1 − m) when m < 1 and is empty otherwise. The
+      Task 12 review showed that plain outliers give m ≥ 1 (04 §6.1 table G), so d is not
+      always defined, and H5 needs a defined C3 value in every cell. H5 ranks C3 by m
+      (04 §7.5). Flag 28's "30 columns, six appended" is superseded.
+    - *Cell JSON.* D15 gains `c3_mst_slope`, `c3_mst_id` (nullable) and `c3_n_distinct`.
+      `c3_n_distinct` is report-only, and it is not a CSV column.
+    - *Nothing in μ changes.* C3 is a control computed on the medprobe rows, not an input
+      of the unstable-mode count.
+    Adjudication: `99-redteam-report.md` §6.5 lines 13 and 22.

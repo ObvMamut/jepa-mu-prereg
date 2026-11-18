@@ -203,9 +203,15 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
 
 **Stage A — gate 1 (the μ-freeze, before any GPU run).** Frozen artifact set:
 
-1. **μ pipeline code**: everything under `src/jepa_mu/mu/` plus the tokenizer and mask
-   implementations it calls (`src/jepa_mu/data/tokenizers*`, `.../masks*`) — the pipeline
-   includes its inputs' definitions, or the freeze is a fiction.
+1. **μ pipeline code**: the **computed transitive in-repo import closure** of
+   `jepa_mu.mu.*` (predict, verify, spectrum, predictor_side, aggregate, controls), plus
+   `src/jepa_mu/data/tokenizers.py` and `masks.py`, plus every file under `configs/mu/` and
+   `configs/backbones/`. It is computed by `jepa_mu.mu.verify.frozen_paths()` (Task 13), not
+   listed by hand, so §4.3's `sha256sum` step takes its file list from that function.
+   *Why:* the pipeline includes its inputs' definitions, or the freeze is a fiction, and
+   `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and std, so it is an
+   input too. A hand-written list would miss it, and the hostile re-run would no longer
+   be a re-run of what was hashed (01 §6.6 item 7; 01 Flag 24).
 2. **Pipeline spec**: tokenizer and mask tables (experiment-design §2), aggregation
    statistic (= unstable-mode count, primary), the pre-listed secondaries (max μ,
    fraction μ > 1) and side-ablated variants (data-only, predictor-only).
@@ -1003,3 +1009,12 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
       rule itself is unchanged; it only acts less often than round 2 implied.
 
     Adjudication: `99-redteam-report.md` §6.4 lines 43 and 45.
+
+15. **§4.2 item 1 — the frozen code set is computed (pre-G1 docs batch 2, 2026-11-18).**
+    The hand-written list ("everything under `src/jepa_mu/mu/` plus the tokenizer and mask
+    files") is replaced by the import closure from `frozen_paths()`, which also covers the
+    backbone recipe YAMLs and `models/recipes.py`. This is a controller ruling. The
+    manifest in §4.3 step 1 is therefore generated, and `verify` fails when the closure
+    holds a file the manifest does not list. For the user: the number of frozen files is a
+    computed fact, and `prereg/MANIFEST-v1.sha256` is its record. Adjudication:
+    `99-redteam-report.md` §6.5 line 18.
