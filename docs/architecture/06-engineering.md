@@ -244,6 +244,11 @@ coarser, and it keeps the committed manifests small. (2) Big downloads go throug
 cached in `<data_root>/downloads/`, which is outside every raw dir and therefore never hashed.
 `download.py` is fetch-only (no `prep` calls it), so it is deliberately not in `HELPER_MODULES`;
 a fetcher's own module is a prep module and re-versions its rows when edited.
+(3) The UCR/UEA rows use `fetch_url` too, not aeon's downloader: `fetch_aeon` reads the Zenodo
+record JSON, downloads every file through `fetch_url` and checks each against the record's own
+`size` and md5 (aeon's reader cannot tell a dropped connection from a finished file, and a
+truncated `.ts` would otherwise be TOFU-pinned); aeon only parses, and both splits must parse
+before the raw tree is hashed.
 
 ### 2.2 Mapping to the other architecture docs
 

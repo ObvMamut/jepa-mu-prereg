@@ -24,12 +24,18 @@ This module is in ``registry.HELPER_MODULES``: editing it re-versions *every* da
 ``prep_version`` (03 §7 rule ii), which is the point.
 """
 
+import hashlib
+import http.client
+import json
+import shutil
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
 
+from jepa_mu.data.download import DownloadError, downloads_dir, fetch_url
 from jepa_mu.data.io import write_npz
 from jepa_mu.data.registry import (
     MANIFEST_EXTRA,
@@ -141,26 +147,131 @@ def label_map(labels) -> dict[str, int]:
     return {label: i for i, label in enumerate(order)}
 
 
-# ------------------------------------------------------------------ aeon boundary
+# ------------------------------------------------------------------ fetch (Zenodo) + aeon parse
+
+ZENODO_RECORD_URL = "https://zenodo.org/api/records/{}"
+USER_AGENT = "jepa-mu-data-fetch/1.0"  # generic on purpose: no email, no identity
+RECORD_TIMEOUT = 30.0
+
+
+def _zenodo_files(record_id: int, aeon_name: str) -> list[dict]:
+    """The record's ``files[]`` (key, size, checksum, links.self), from the keyless JSON API."""
+    request = urllib.request.Request(
+        ZENODO_RECORD_URL.format(record_id),
+        headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=RECORD_TIMEOUT) as resp:
+            body = resp.read()
+            promised = resp.headers.get("Content-Length")
+    except (OSError, http.client.HTTPException) as e:
+        raise DownloadError(f"[{aeon_name}] Zenodo record {record_id}: {e}") from e
+    if promised is not None and promised.isdigit() and int(promised) != len(body):
+        raise IntegrityError(
+            f"[{aeon_name}] Zenodo record {record_id}: JSON cut short ({len(body)} of "
+            f"{promised} bytes); rerun"
+        )
+    try:
+        files = json.loads(body).get("files")
+    except (ValueError, AttributeError) as e:
+        raise IntegrityError(f"[{aeon_name}] Zenodo record {record_id}: not valid JSON: {e}") from e
+    if not files:
+        raise IntegrityError(f"[{aeon_name}] Zenodo record {record_id} lists no files")
+    return files
+
+
+def _file_spec(item: dict, record_id: int, aeon_name: str) -> tuple[str, str, int, str, str]:
+    """Validate one ``files[]`` item -> (key, url, size, hash algorithm, hex digest)."""
+    where = f"[{aeon_name}] Zenodo record {record_id}"
+    key = item.get("key")
+    if not isinstance(key, str) or not key or Path(key).name != key or key in (".", ".."):
+        raise IntegrityError(f"{where}: unusable file key {key!r} (must be a plain file name)")
+    links = item.get("links")
+    url = links.get("self") if isinstance(links, dict) else None
+    if not isinstance(url, str) or not url:
+        raise IntegrityError(f"{where}: {key} has no links.self download URL")
+    size = item.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise IntegrityError(f"{where}: {key} has no usable size ({size!r})")
+    algo, _, digest = str(item.get("checksum") or "").partition(":")
+    try:
+        hashlib.new(algo, usedforsecurity=False)
+    except ValueError:
+        algo = ""
+    if not algo or not digest:
+        raise IntegrityError(
+            f"{where}: {key} has no usable checksum ({item.get('checksum')!r}; "
+            "expected '<algorithm>:<hex>')"
+        )
+    return key, url, size, algo, digest.lower()
+
+
+def _file_digest(path: Path, algo: str) -> str:
+    h = hashlib.new(algo, usedforsecurity=False)
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def fetch_aeon(aeon_name: str, raw_dir: Path) -> None:
-    """Download one archive dataset into ``raw_dir`` (aeon 1.6.0 reads from Zenodo).
+    """Fetch one archive dataset's Zenodo record into ``<raw_dir>/<aeon_name>/`` and parse it.
 
-    ``extract_path=raw_dir`` is the only place aeon writes: ``<raw_dir>/<aeon_name>/*.ts``
-    (the whole Zenodo record, including any ``_eq``/``_nmv`` variants, which the registry then
-    hashes). aeon's own cache (``_get_data_home``) is never used when ``extract_path`` is given.
+    aeon only *parses* (``_load_raw``); the network path is ours. Why: aeon's own downloader
+    reads until ``read()`` returns ``b""``, and ``http.client`` returns a short body silently
+    when the connection drops, so a truncated ``.ts`` file looks like a finished download (it
+    happened: Wafer, Crop and MelbournePedestrian test files were 1-80 % short, and TOFU then
+    pinned the bad hashes). It is also not resumable.
+
+    Every file of the record (the same set aeon downloads, including ``_eq``/``_nmv``
+    variants) goes through the resumable ``download.fetch_url`` into the persistent cache
+    ``<data_root>/downloads/zenodo-<id>/``, is checked against the record's own ``size`` and
+    checksum (a mismatch deletes the cached file, so the next call refetches cleanly), and is
+    copied to ``raw_dir`` only once *all* files have passed. Last, both published splits are
+    parsed, so a file that does not parse can never be hash-pinned either.
     """
-    from aeon.datasets import load_classification  # lazy: aeon pulls in numba
+    from aeon.datasets.tsc_datasets import tsc_zenodo  # lazy: aeon pulls in numba
 
-    load_classification(aeon_name, split="train", extract_path=str(raw_dir))
-    missing = [
-        f"{aeon_name}_{s}.ts"
-        for s in ("TRAIN", "TEST")
-        if not (Path(raw_dir) / aeon_name / f"{aeon_name}_{s}.ts").is_file()
-    ]
+    raw_dir = Path(raw_dir)
+    try:
+        record_id = tsc_zenodo[aeon_name]
+    except KeyError:
+        raise IntegrityError(
+            f"[{aeon_name}] fetch: not a dataset in aeon's pinned Zenodo table (tsc_zenodo)"
+        ) from None
+    specs = [_file_spec(item, record_id, aeon_name) for item in _zenodo_files(record_id, aeon_name)]
+
+    cache = downloads_dir(raw_dir) / f"zenodo-{record_id}"
+    for key, url, size, algo, digest in specs:
+        path = fetch_url(url, cache / key)
+        actual_size = path.stat().st_size
+        actual = _file_digest(path, algo) if actual_size == size else None
+        if actual_size != size or actual != digest:
+            path.unlink()  # a bad file (or a bad resumed prefix) must not be reused
+            detail = (
+                f"size {actual_size}, Zenodo says {size} (truncated download)"
+                if actual_size != size
+                else f"{algo} {actual}, Zenodo says {digest}"
+            )
+            raise IntegrityError(f"[{aeon_name}] fetch: {key}: {detail}; deleted, rerun")
+
+    target = raw_dir / aeon_name
+    target.mkdir(parents=True, exist_ok=True)
+    for key, *_ in specs:
+        shutil.copyfile(cache / key, target / key)  # copy: the cache is the resume store
+
+    base = [f"{aeon_name}_{s}.ts" for s in ("TRAIN", "TEST")]
+    missing = [name for name in base if not (target / name).is_file()]
     if missing:
         raise IntegrityError(f"[{aeon_name}] fetch: aeon did not produce {missing} in {raw_dir}")
+    for split in ("train", "test"):
+        try:
+            _load_raw(raw_dir, aeon_name, split)
+        except (OSError, ValueError) as e:  # aeon's parse errors; anything else is a real bug
+            raise IntegrityError(
+                f"[{aeon_name}] fetch: the {split.upper()} file does not parse: "
+                f"{type(e).__name__}: {e}"
+            ) from e
 
 
 def _load_raw(raw_dir: Path, aeon_name: str, split: str):

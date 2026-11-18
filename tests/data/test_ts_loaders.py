@@ -6,15 +6,19 @@ No network: raw data are tiny synthetic ``.ts`` files laid out the way aeon stor
 """
 
 import hashlib
+import io
 import json
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from jepa_mu.data import registry, ts_common, ucr, uea
+from jepa_mu.data.download import DownloadError
 from jepa_mu.data.registry import (
     DatasetEntry,
     IntegrityError,
@@ -542,29 +546,249 @@ def test_prep_versions_differ_per_dataset():
 # ------------------------------------------------------------------ fetching
 
 
-def test_fetch_downloads_only_into_the_given_raw_dir(tmp_path, monkeypatch):
-    """aeon is pointed at the registry's directory; nothing lands in aeon's own cache."""
+class _Resp(io.BytesIO):
+    """What ``urlopen`` returns: a readable context manager with ``headers``."""
+
+    def __init__(self, body: bytes):
+        super().__init__(body)
+        self.headers = {"Content-Length": str(len(body))}
+
+
+class FakeZenodo:
+    """The HTTP layer for ``fetch_aeon``, faked at its two boundaries.
+
+    ``urllib.request.urlopen`` serves the record JSON (and records the request, so the headers
+    can be checked); ``ts_common.fetch_url`` stands in for the resumable downloader and serves
+    ``served`` (by default the bytes the record describes; a test swaps in damaged bytes). Like
+    the real ``fetch_url``, it returns an existing ``dest`` without touching the network.
+    """
+
+    ID = 4242
+
+    def __init__(self, monkeypatch, files: dict[str, bytes], record_id: int = ID):
+        self.record_id = record_id
+        self.served = dict(files)
+        self.record = {
+            "files": [
+                {
+                    "key": key,
+                    "size": len(body),
+                    "checksum": "md5:" + hashlib.md5(body).hexdigest(),
+                    "links": {"self": self.url(key)},
+                }
+                for key, body in files.items()
+            ]
+        }
+        self.api_requests: list = []
+        self.downloads: list[tuple[str, Path]] = []
+        monkeypatch.setattr(urllib.request, "urlopen", self._urlopen)
+        monkeypatch.setattr(ts_common, "fetch_url", self._fetch_url)
+
+    def url(self, key: str) -> str:
+        return f"https://zenodo.org/api/records/{self.record_id}/files/{key}/content"
+
+    def _urlopen(self, request, timeout=None):
+        assert request.full_url == f"https://zenodo.org/api/records/{self.record_id}"
+        self.api_requests.append(request)
+        return _Resp(json.dumps(self.record).encode())
+
+    def _fetch_url(self, url, dest, sha256=None, **kwargs):
+        dest = Path(dest)
+        self.downloads.append((url, dest))
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(self.served[url.rsplit("/files/", 1)[1].removesuffix("/content")])
+        return dest
+
+
+@pytest.fixture
+def aeon_cannot_download(monkeypatch):
     import aeon.datasets._data_loaders as dl
 
-    seen = []
+    def refuse(*a, **k):
+        pytest.fail("aeon touched the network")
 
-    def fake_download(record_id, target_dir):
-        seen.append((record_id, Path(target_dir)))
-        write_ts(Path(target_dir).parent, "FordA", "train", [np.ones((1, 4))] * 2, ["1", "2"])
-        write_ts(Path(target_dir).parent, "FordA", "test", [np.ones((1, 4))] * 2, ["1", "2"])
-        return {"FordA_TRAIN.ts", "FordA_TEST.ts"}
-
-    monkeypatch.setattr(dl, "_download_all_zenodo_files", fake_download)
+    monkeypatch.setattr(dl, "_download_all_zenodo_files", refuse)
     monkeypatch.setattr(dl, "_get_data_home", lambda: pytest.fail("aeon default cache used"))
-    entry = next(e for e in ucr.ENTRIES if e.slug == "forda")
-    raw = tmp_path / "data" / "raw" / "ucr_uea" / "forda"
+
+
+def tiny_record_files(tmp_path: Path, name: str = "Tiny") -> dict[str, bytes]:
+    """TRAIN + TEST + an ``_eq`` variant, as the real records ship them."""
+    src = tmp_path / "zsrc"
+    synth(src, name, 6, 4, c=1, length=8)
+    synth(src, name + "_eq", 6, 4, c=1, length=8, seed=1)
+    return {p.name: p.read_bytes() for p in sorted((src / name).glob("*.ts"))} | {
+        p.name: p.read_bytes() for p in sorted((src / (name + "_eq")).glob("*.ts"))
+    }
+
+
+@pytest.fixture
+def raw_dir(tmp_path) -> Path:
+    raw = tmp_path / "data" / "raw" / "ucr_uea" / ".tiny.partial"
     raw.mkdir(parents=True)
-    entry.fetch(raw)
-    assert len(seen) == 1 and seen[0][1] == raw / "FordA"
-    assert sorted(p.relative_to(raw).as_posix() for p in raw.rglob("*.ts")) == [
-        "FordA/FordA_TEST.ts",
-        "FordA/FordA_TRAIN.ts",
+    return raw
+
+
+@pytest.fixture
+def tiny_zenodo(tmp_path, monkeypatch, aeon_cannot_download):
+    from aeon.datasets import tsc_datasets
+
+    monkeypatch.setitem(tsc_datasets.tsc_zenodo, "Tiny", FakeZenodo.ID)
+    return FakeZenodo(monkeypatch, tiny_record_files(tmp_path))
+
+
+def test_fetch_lands_every_record_file_byte_identical_and_parseable(tiny_zenodo, raw_dir):
+    ts_common.fetch_aeon("Tiny", raw_dir)
+    got = {p.name: p.read_bytes() for p in (raw_dir / "Tiny").iterdir()}
+    assert got == tiny_zenodo.served  # TRAIN, TEST and both _eq files, nothing else
+    assert sorted(got) == ["Tiny_TEST.ts", "Tiny_TRAIN.ts", "Tiny_eq_TEST.ts", "Tiny_eq_TRAIN.ts"]
+    # the resumable cache is outside every raw dir, keyed by record id
+    cache = raw_dir.parents[2] / "downloads" / f"zenodo-{FakeZenodo.ID}"
+    assert sorted(p.name for p in cache.iterdir()) == sorted(got)
+    assert {d for _, d in tiny_zenodo.downloads} == {cache / k for k in got}
+    assert all(url == tiny_zenodo.url(d.name) for url, d in tiny_zenodo.downloads)
+
+
+def test_fetch_asks_zenodo_without_identifying_the_user(tiny_zenodo, raw_dir):
+    ts_common.fetch_aeon("Tiny", raw_dir)
+    (request,) = tiny_zenodo.api_requests
+    headers = {k.lower(): v for k, v in request.header_items()}
+    assert headers["accept"] == "application/json"
+    assert headers["user-agent"] and "@" not in headers["user-agent"]
+    assert set(headers) <= {"accept", "user-agent"}
+
+
+def test_fetch_parses_both_splits_so_a_bad_test_file_is_never_pinned(
+    tmp_path, monkeypatch, aeon_cannot_download, raw_dir
+):
+    """Right size and right md5 but not a ``.ts`` file: only the parse can catch this."""
+    from aeon.datasets import tsc_datasets
+
+    monkeypatch.setitem(tsc_datasets.tsc_zenodo, "Tiny", FakeZenodo.ID)
+    files = tiny_record_files(tmp_path)
+    files["Tiny_TEST.ts"] = files["Tiny_TEST.ts"][:-40] + b"1.0,2.0,3\n"  # ragged last row
+    FakeZenodo(monkeypatch, files)
+    with pytest.raises(IntegrityError, match=r"Tiny.*TEST"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+
+
+def test_truncated_file_raises_and_leaves_nothing(tiny_zenodo, raw_dir):
+    """The Wafer/Crop/Melbourne bug: the connection dropped and the file is short."""
+    full = tiny_zenodo.served["Tiny_TEST.ts"]
+    tiny_zenodo.served["Tiny_TEST.ts"] = full[: len(full) // 2]
+    with pytest.raises(IntegrityError) as e:
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert "Tiny_TEST.ts" in str(e.value)
+    assert str(len(full)) in str(e.value) and str(len(full) // 2) in str(e.value)
+    assert list(raw_dir.rglob("*")) == []  # not even the files that were fine
+    cache = raw_dir.parents[2] / "downloads" / f"zenodo-{FakeZenodo.ID}"
+    assert any(d.name == "Tiny_TEST.ts" for _, d in tiny_zenodo.downloads)  # it was fetched...
+    assert not (cache / "Tiny_TEST.ts").exists()  # ...and a bad prefix is never resumed again
+
+
+def test_wrong_md5_at_the_right_size_raises(tiny_zenodo, raw_dir):
+    body = bytearray(tiny_zenodo.served["Tiny_TRAIN.ts"])
+    body[-3] ^= 0x01
+    tiny_zenodo.served["Tiny_TRAIN.ts"] = bytes(body)
+    with pytest.raises(IntegrityError, match=r"md5.*Tiny_TRAIN\.ts|Tiny_TRAIN\.ts.*md5"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert list(raw_dir.rglob("*")) == []
+    cache = raw_dir.parents[2] / "downloads" / f"zenodo-{FakeZenodo.ID}"
+    assert any(d.name == "Tiny_TRAIN.ts" for _, d in tiny_zenodo.downloads)
+    assert not (cache / "Tiny_TRAIN.ts").exists()
+
+
+def test_a_rerun_after_a_bad_download_fetches_it_again(tiny_zenodo, raw_dir):
+    good = tiny_zenodo.served["Tiny_TEST.ts"]
+    tiny_zenodo.served["Tiny_TEST.ts"] = good[:-5]
+    with pytest.raises(IntegrityError):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    tiny_zenodo.served["Tiny_TEST.ts"] = good
+    ts_common.fetch_aeon("Tiny", raw_dir)
+    assert (raw_dir / "Tiny" / "Tiny_TEST.ts").read_bytes() == good
+
+
+@pytest.mark.parametrize("field", ["checksum", "size", "key"])
+def test_record_file_without_a_required_field_raises(tiny_zenodo, raw_dir, field):
+    del tiny_zenodo.record["files"][1][field]
+    with pytest.raises(IntegrityError, match=field):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert list(raw_dir.rglob("*")) == []
+
+
+def test_record_file_without_links_self_raises(tiny_zenodo, raw_dir):
+    del tiny_zenodo.record["files"][0]["links"]["self"]
+    with pytest.raises(IntegrityError, match="links"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert tiny_zenodo.downloads == [] and list(raw_dir.rglob("*")) == []
+
+
+@pytest.mark.parametrize(
+    "checksum", ["d41d8cd98f00b204e9800998ecf8427e", "nosuchalgo:abcd", "md5:"]
+)
+def test_unusable_checksum_raises(tiny_zenodo, raw_dir, checksum):
+    tiny_zenodo.record["files"][0]["checksum"] = checksum
+    with pytest.raises(IntegrityError, match="checksum"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+
+
+@pytest.mark.parametrize("key", ["../evil.ts", "sub/evil.ts", "/abs.ts", ""])
+def test_record_key_may_not_escape_the_dataset_dir(tiny_zenodo, raw_dir, key):
+    tiny_zenodo.record["files"][0]["key"] = key
+    with pytest.raises(IntegrityError, match="key"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert list(raw_dir.rglob("*")) == []
+
+
+def test_record_without_files_raises(tiny_zenodo, raw_dir):
+    tiny_zenodo.record["files"] = []
+    with pytest.raises(IntegrityError, match="no files"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+
+
+def test_record_missing_the_base_files_raises(tiny_zenodo, raw_dir):
+    tiny_zenodo.record["files"] = [
+        f for f in tiny_zenodo.record["files"] if f["key"] != "Tiny_TRAIN.ts"
     ]
+    with pytest.raises(IntegrityError, match=r"aeon did not produce.*Tiny_TRAIN\.ts"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+
+
+def test_dataset_unknown_to_aeon_raises_naming_it(tmp_path, monkeypatch, raw_dir):
+    FakeZenodo(monkeypatch, {})  # any network use would be a failure of the lookup
+    with pytest.raises(IntegrityError, match="NoSuchDataset"):
+        ts_common.fetch_aeon("NoSuchDataset", raw_dir)
+
+
+def test_record_json_cut_short_raises(tiny_zenodo, raw_dir, monkeypatch):
+    body = json.dumps(tiny_zenodo.record).encode()
+
+    def short(request, timeout=None):
+        resp = _Resp(body[: len(body) // 2])
+        resp.headers["Content-Length"] = str(len(body))  # the server promised more
+        return resp
+
+    monkeypatch.setattr(urllib.request, "urlopen", short)
+    with pytest.raises(IntegrityError, match="record"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+
+
+def test_network_failure_on_the_record_is_a_download_error(tiny_zenodo, raw_dir, monkeypatch):
+    def down(request, timeout=None):
+        raise urllib.error.URLError("no route")
+
+    monkeypatch.setattr(urllib.request, "urlopen", down)
+    with pytest.raises(DownloadError, match="record"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+
+
+def test_the_four_good_manifests_stay_valid(tiny_zenodo, raw_dir):
+    """Same set of files, same bytes in raw/ as aeon's own downloader wrote."""
+    ts_common.fetch_aeon("Tiny", raw_dir)
+    assert sorted(registry._hash_tree(raw_dir)) == [f"Tiny/{k}" for k in sorted(tiny_zenodo.served)]
+    assert registry._hash_tree(raw_dir) == {
+        f"Tiny/{k}": hashlib.sha256(b).hexdigest() for k, b in tiny_zenodo.served.items()
+    }
 
 
 def test_prep_never_downloads(tmp_path, monkeypatch):
@@ -619,6 +843,18 @@ def int_entry(tmp_path):
     return registry.register(_int_entry())
 
 
+def test_a_failing_prep_leaves_no_scratch_directory(int_entry, data_root, monkeypatch):
+    def failing_prep(raw_dir, out_dir, spec):
+        (out_dir / "half-written.npz").write_bytes(b"x")  # _run_prep made out_dir already
+        raise IntegrityError("prep blew up")
+
+    monkeypatch.setattr(sys.modules[__name__], "prepare_ts", failing_prep)
+    with pytest.raises(IntegrityError, match="prep blew up"):
+        build_processed("tinyts", data_root)
+    processed = data_root / "processed" / "tinyts"
+    assert not processed.exists() or list(processed.iterdir()) == []
+
+
 def test_build_verify_rebuild_and_manifest_through_the_registry(int_entry, data_root):
     out = build_processed("tinyts", data_root)
     verify("tinyts", data_root)
@@ -654,7 +890,7 @@ def test_label_map_lands_in_manifest_extra_and_is_checked(int_entry, data_root):
 
 @pytest.mark.network
 def test_pendigits_real_fetch(tmp_path):
-    """Real path end to end: aeon download into the registry's raw dir, TOFU, prep, verify.
+    """Real path end to end: Zenodo record + size/md5 via fetch_url, TOFU, prep, verify.
 
     Published counts 7,494 / 3,498, 2 channels x 8 samples, 10 classes (03 §1b.3). No mu.
     """

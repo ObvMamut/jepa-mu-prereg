@@ -502,8 +502,8 @@ def build_processed(slug: str, data_root: Path) -> Path:
         return out
 
     scratch = out.parent / f".build-{pv}"
-    _run_prep(entry, raw, scratch)
     try:
+        _run_prep(entry, raw, scratch)  # inside the try: a failing prep leaves no scratch dir
         actual = _hash_tree(scratch)
         if pinned:
             recorded = _recorded_processed_hashes(slug, manifest)
