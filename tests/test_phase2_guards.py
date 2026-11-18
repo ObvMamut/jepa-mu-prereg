@@ -1,0 +1,178 @@
+"""Phase-2 guards on the gate-1 freeze (plan Task 1; Global Constraints "Never edit" / "Never import").
+
+1. ``test_prep_versions_unchanged``: no dataset prep module or registry helper module was
+   edited. Such an edit changes ``prep_version``, so the committed manifests would stop matching.
+2. ``test_hash_only_passes``: the frozen set, ``uv.lock``, the manifests and the filed μ outputs
+   still match ``prereg/MANIFEST-v1.sha256``. This is the same subprocess every training preflight
+   runs.
+3. ``test_no_phase2_imports_predict``: Phase-2 code never imports ``jepa_mu.mu.predict``, whose
+   first statements pin the BLAS/OpenMP threads for the whole process (06:216).
+
+The checks run as ``python -I`` subprocesses because the pytest process is not clean. Other
+tests swap the dataset registry out, and ``tests/mu`` imports ``predict``, which has already set
+``OMP_NUM_THREADS`` in this process.
+"""
+
+import ast
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+SRC = REPO / "src" / "jepa_mu"
+PHASE2_PACKAGES = ("train", "mediators", "eval", "runner", "monitor", "analysis")
+PHASE2_UTILS = ("seeding", "log", "store")
+THREAD_PINS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+PREDICT = "jepa_mu.mu.predict"
+
+
+def _python_I(code: str, *args: str, env: dict[str, str] | None = None):
+    return subprocess.run(
+        [sys.executable, "-I", "-c", code, *args],
+        cwd=REPO,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+
+# --------------------------------------------------------------------------- prep_version
+
+_PREP_VERSIONS = """
+import importlib, json
+from jepa_mu.data import registry
+for name in registry.ENTRY_MODULES:
+    importlib.import_module(name)
+print(json.dumps({s: registry.prep_version(e) for s, e in sorted(registry.REGISTRY.items())}))
+"""
+
+
+def test_prep_versions_unchanged():
+    manifests = sorted((REPO / "data" / "manifests").glob("*.json"))
+    assert len(manifests) == 20
+    r = _python_I(_PREP_VERSIONS)
+    assert r.returncode == 0, r.stderr
+    computed = json.loads(r.stdout)
+    committed = {
+        p.stem: json.loads(p.read_text(encoding="utf-8"))["prep_version"] for p in manifests
+    }
+    unregistered = sorted(set(committed) - set(computed))
+    assert not unregistered, f"manifests with no registry entry: {unregistered}"
+    changed = {s: (committed[s], computed[s]) for s in committed if computed[s] != committed[s]}
+    assert not changed, f"prep_version (committed, now) differs: {changed}"
+
+
+# --------------------------------------------------------------------------- freeze manifest
+
+
+def test_hash_only_passes():
+    cmd = [
+        "env", "-i", f"HOME={os.environ['HOME']}", f"PATH={os.environ['PATH']}",
+        "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "MKL_NUM_THREADS=1",
+        "uv", "run", "--frozen", "--offline", "python", "-I", "-m", "jepa_mu.mu.verify",
+        "--hash-only",
+    ]  # fmt: skip
+    r = subprocess.run(cmd, cwd=REPO, check=False, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+
+
+# --------------------------------------------------------------------------- no predict import
+
+
+def _module_name(path: Path) -> str:
+    parts = list(path.relative_to(SRC.parent).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _predict_imports(source: str, module: str, is_package: bool = False) -> list[int]:
+    """Line numbers of every static import of ``jepa_mu.mu.predict`` in ``source``. Absolute
+    and relative forms both count, at any depth (inside functions too)."""
+    package = module if is_package else module.rpartition(".")[0]
+    hits = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split(".")[: len(package.split(".")) - (node.level - 1)]
+                parent = ".".join(base + ([node.module] if node.module else []))
+            else:
+                parent = node.module or ""
+            names = [parent] + [f"{parent}.{a.name}" for a in node.names]
+        else:
+            continue
+        if any(n == PREDICT or n.startswith(PREDICT + ".") for n in names):
+            hits.append(node.lineno)
+    return hits
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import jepa_mu.mu.predict",
+        "import jepa_mu.mu.predict as p",
+        "from jepa_mu.mu import predict",
+        "from jepa_mu.mu import aggregate, predict",
+        "from jepa_mu.mu.predict import run",
+        "from ..mu import predict",
+        "from ..mu.predict import run",
+        "def f():\n    from jepa_mu.mu import predict\n",
+    ],
+)
+def test_predict_import_detector_catches(source):
+    assert _predict_imports(source, "jepa_mu.runner.run") != []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import jepa_mu.mu.verify",
+        "from jepa_mu.mu import aggregate",
+        "from jepa_mu.mu import predictor_side",
+        "import jepa_mu.mu.predictor_side",
+        "from . import predictor",
+    ],
+)
+def test_predict_import_detector_ignores(source):
+    assert _predict_imports(source, "jepa_mu.runner.run") == []
+
+
+_IMPORT_ALL = """
+import importlib, json, os, sys
+for name in sys.argv[1:]:
+    importlib.import_module(name)
+print(json.dumps({"predict": "jepa_mu.mu.predict" in sys.modules,
+                  "pins": sorted(k for k in os.environ if k in %r)}))
+"""
+
+
+def test_no_phase2_imports_predict():
+    files = sorted(p for p in SRC.rglob("*.py") if not p.is_relative_to(SRC / "mu"))
+    assert SRC / "runner" / "plan.py" in files and SRC / "utils" / "seeding.py" in files
+    offenders = {}
+    for p in files:
+        source = p.read_text(encoding="utf-8")
+        if lines := _predict_imports(source, _module_name(p), p.name == "__init__.py"):
+            offenders[str(p.relative_to(REPO))] = lines
+    assert not offenders, f"Phase-2 code imports {PREDICT}: {offenders}"
+
+    modules = [
+        _module_name(p)
+        for pkg in PHASE2_PACKAGES
+        if (SRC / pkg).is_dir()
+        for p in sorted((SRC / pkg).rglob("*.py"))
+    ]
+    modules += [f"jepa_mu.utils.{m}" for m in PHASE2_UTILS if (SRC / "utils" / f"{m}.py").is_file()]
+    assert "jepa_mu.runner.plan" in modules and "jepa_mu.utils.seeding" in modules
+    env = {k: v for k, v in os.environ.items() if k not in THREAD_PINS}
+    r = _python_I(_IMPORT_ALL % (THREAD_PINS,), *modules, env=env)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"predict": False, "pins": []}
