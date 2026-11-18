@@ -518,7 +518,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
       the `_eps_lo` and `_eps_hi` thresholds, so `unstable_count_eps_lo` −
       `unstable_count_eps_hi` is an upper bound.
     - The bit-for-bit guarantee is therefore the determinism contract's (01 §6.6): same
-      code, same machine. Across implementations it holds only under the §7 order.
+      code, same machine. Across implementations it holds only under the §7 order, and
+      only when both use the same mask moments, which come from the hashed `masks.py`
+      stream (Flag 40).
 - **Mirrors.** Eq. 7 (structure), Eq. 51 (absolute values on the data side), Eq. 52
   (report-only), and Lemma 3.4 (why |U| is the count, under its assumptions).
 - **Deviation.** Upstream sorts the product lists independently (`mu_utils.py:199–200`).
@@ -1173,8 +1175,8 @@ the grid and selection are in D13).
     equilibration. It is a readout of how much of the count is the init scale.
   - *What it can and cannot show.* It cannot be zero: t_eq,max = p_tgt·s_max/s_min, and
     for B1 the smallest per-draw s_max/s_min is 10.13 (Appendix A.4), so
-    t_eq,max ≥ 0.426·10.13 ≈ 4.3 > 1 even at the pool's smallest p_tgt (the anchor's,
-    0.42589 on the pinned stream; Flag 33),
+    t_eq,max ≥ 0.4255·10.13 ≈ 4.3 > 1 even at the pool's smallest p_tgt (0.425552, the
+    0.4 mask setting on the pinned stream; the anchor's is 0.42589; Flags 33 and 40),
     and max r ≥ 1 does the rest. B2 and B3 have far larger ratios (their t_max/t_min is
     above 10³ in every draw, Appendix A.1). It saturates only if every valid data mode has
     r_k > 1/p_tgt ≈ 2, which the trace identity makes unusual: when every c_k ≥ 0, the
@@ -1299,16 +1301,21 @@ the grid and selection are in D13).
   | batch | 256 (our training batch, 02 §1.2) |
 
   The behaviour must match the upstream semantics exactly:
-  1. **Sizes, per batch, from two separate uniforms.** Draw u_pred first and u_enc
-     second. Each sets the scale *and* the aspect of its own block:
+  1. **Sizes, per batch, from two separate uniforms.** Draw u_pred = `rng.random()`
+     first and u_enc = `rng.random()` second, both float64. Upstream's are float32,
+     which moves P(4×3) by 1.4e-8, an immaterial difference. Each sets the scale *and*
+     the aspect of its own block:
      scale = lo + u·(hi − lo), aspect = a_lo + u·(a_hi − a_lo), with aspect ≡ 1 for the
      context block. Then max_keep = int(64·scale), h = int(round(√(max_keep·aspect))),
      w = int(round(√(max_keep/aspect))), followed by `while h >= 8: h -= 1` and
      `while w >= 8: w -= 1`. Python's `round` rounds halves to even, and that is part of
      the rule.
-  2. **Positions, per sample.** Draw the 4 target blocks first, then the context block.
-     Each top-left is uniform on {0, …, 8 − h − 1} × {0, …, 8 − w − 1}, so the upper
-     bound is exclusive.
+  2. **Positions, per sample, samples in order 0 … B − 1.** Draw the 4 target blocks
+     first, then the context block. Each top-left is top = `rng.integers(0, 8 − h)`,
+     then left = `rng.integers(0, 8 − w)`: uniform on {0, …, 8 − h − 1} ×
+     {0, …, 8 − w − 1}, so the upper bound is exclusive. A one-value range (a 7×7 block)
+     returns 0 without consuming the generator. Each target is accepted on its first
+     draw (h·w > `min_keep` is required, and checked).
   3. **Context.** The context is the enc block minus the target union. It is accepted
      only if it has more than `min_keep` tokens (≥ 5); otherwise a new position is drawn.
      After every 20 consecutive rejections the constraint drops one more target region,
@@ -1318,9 +1325,12 @@ the grid and selection are in D13).
      lowest raster indices. The same crop on the targets is a no-op (§2.3).
 
   In μ mode all randomness comes from the explicit `rng(12345)` stream, with the batch
-  structure of D3: 1,024 independent simulated batches, first sample kept. In training it
-  comes from the run RNG. Matching is distributional, plus the exact size map of §6.3,
-  not stream-identical.
+  structure of D3: 1,024 independent simulated batches, first sample kept. Per batch it
+  is consumed in this order: u_pred, u_enc, then for each sample its 4 target corners and
+  its context attempts; batches follow one another (D3). In training it comes from the
+  run RNG, and `sample(spec, rng, n)` is one collated batch of n (one size draw, one crop
+  over n). Matching *upstream* is distributional, plus the exact size map of §6.3. Our
+  own stream is pinned by this call order and the `uv.lock` numpy (Flag 40).
 - **Why.**
   - The anchor's job is to look like the theory's home turf (01 §3.2). The paper's CIFAR
     runs used DvD's own collator, so that is the home turf, rather than EB-JEPA's
@@ -1380,7 +1390,7 @@ flowchart TB
 - **What the grid actually does at 8×8** (oracle, batch 256, 10,240 samples per setting;
   Appendix B):
 
-  | context_ratio | enc block (share of draws) | context before crop | realized context | tokens after crop, per batch | relaxations | samples with context ∩ target ≠ ∅ | p_tgt (oracle) |
+  | context_ratio | enc block (share of draws) | context before crop | realized context | tokens after crop, per batch (range over the oracle's 40 batches; over 10,240 batches: 5–9 at 0.5 and 0.6, 5–17 at 0.7, 6–17 at 0.85) | relaxations | samples with context ∩ target ≠ ∅ | p_tgt (oracle) |
   |---|---|---|---|---|---|---|---|
   | 0.2 | 3×3 54%, 4×4 46% | 0.105 | **0.0781** | 5 in every batch | 432 | 315 (3.1%) | 0.4365 |
   | 0.3 | 4×4 79%, 5×5 21% | 0.117 | **0.0781** | 5 in every batch | 193 | 166 (1.6%) | 0.4360 |
@@ -1434,7 +1444,8 @@ flowchart TB
   4. *Predictor side.* t_min = p_tgt/s_max. Every setting has p_tgt ≈ 0.43: the exact
      anchor value is 0.428373, the pinned stream gives 0.42589, and the oracle's ≈ 0.436
      is one size mix (Flag 33). B1's s_max at D6 lies in [0.150, 0.166] over the 64
-     draws, so t_min ≥ 0.426/0.166 = 2.57 > 1 in every draw.
+     draws, so t_min ≥ 0.4255/0.166 = 2.56 > 1 in every draw (the lowest pinned-stream
+     p_tgt over the anchor and the seven mask settings is 0.425552, at 0.4; Flag 40).
   5. *Conclusion.* Take k* = argmax r. Then r_k*·t_ℓ ≥ t_min > 1 for every valid ℓ, so
      |U| ≥ L_valid = 96 in every draw of every setting. **On the mask-ratio grid Case 1
      cannot occur at the D6 init, so only an ordinal Case 2 was possible there.** The
@@ -2044,7 +2055,7 @@ estimates. The exact anchor value is 0.428373 (Flag 33).
 | Item | Pinned in |
 |---|---|
 | Linear algebra (frozen core): `scipy.linalg.eigh(S)` with S = (A + Aᵀ)/2 and every other argument at its scipy 1.17.1 default, for Σ₁₁ (vectors) and Σ (`eigvals_only=True`); results re-ordered descending. `scipy.linalg.svd(W_p, compute_uv=False, lapack_driver="gesdd")` for s. Report-only diagnostics: `scipy.linalg.svd(W_p, lapack_driver="gesdd")` for u, y and `scipy.linalg.eigvals(W_p)` for the spectral radius. The prototype (Appendix A) uses `numpy.linalg` and is not bound by this row | D2, D4, D5 |
-| **Evaluation order (bit-exactness; as built, Flag 38, F1).** D1's exact comparison makes a count bit-exact only if r and t are bit-exact too, and these are the expression orders that make them so. Each expression is evaluated as numpy evaluates it as written, `@` and `*` left to right. (i) Σ = `(x.T @ x) / n`, then `(Σ + Σ.T) / 2` (`spectrum.second_moment`). (ii) x̄ = `x.mean(axis=0)`; X_c = `x − x̄`; C = `(X_c.T @ X_c) / n`, then `(C + C.T) / 2` (`spectrum.centred_covariance`). (iii) Σ₁₁ = `Σ * P` and Σ_X1 = `Σ * ρ[None, :]`, with coordinate-level ρ and P (`spectrum.masked_moments`); `eigh` receives `(Σ₁₁ + Σ₁₁.T) / 2`. (iv) M = `v_v.T @ Σ_X1 @ v_v`, that is `(v_v.T @ Σ_X1) @ v_v`, with `v_v = np.ascontiguousarray(V[:, :n_valid])`; c = `np.diagonal(M).copy()`; r = `np.abs(c) / a`; δ_dec = `np.linalg.norm(M − np.diag(c)) / np.linalg.norm(M)` (`spectrum.data_side_from_x`). (v) W_p = `(g * W_out) @ (g * W_in)` per draw (`predictor_side.predictor_side`). (vi) t = `p_tgt / s[valid]` per draw; overlap = `np.abs(np.einsum("il,li->l", U, Vh))` (`predictor_side.pred_side_from_matrices`). (vii) t_eq = `p_tgt / (s / s[:, :1])[valid]`; t^R = `t * overlap` (`aggregate.cell_summary`). (viii) Every D8 mean is `float(np.mean(np.asarray(v, dtype=np.float64)))` and every SD is `np.std(v, ddof=0)`, over the per-draw values in draw order (`aggregate._mean`, `aggregate._sd`). (ix) The per-draw fraction is `count / (n_valid_data * L_valid_i)`, with the integer product formed first (`aggregate.cell_summary`). (x) Every geometric mean is `float(np.exp(np.mean(np.log(v))))` over v in the order D10 and D11 give (`aggregate._geo_mean`). (xi) Every count is `aggregate._n_above` on the ascending valid t (the D1 counter row below). `aggregate.cell_summary` calls it per draw at each threshold through `_draw_counts`. `aggregate.unstable_count`, used by `side_ablations` for C4 and C5, drops NaN, sorts and calls the same function. All of this runs single-threaded on the locked stack (numpy 2.3.5 with its bundled scipy-openblas 0.3.30, scipy 1.17.1): `predict.py` hard-sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 before numpy is imported, and `predict.assert_single_threaded` checks every thread pool. **Why:** a different association or thread count reorders floating-point sums. Computing M as `v_v.T @ (Σ_X1 @ v_v)` moves r by up to 6.9e-15 relative on the fixture, so it is not bit-identical. An implementation that departs from this row agrees to about 1e-14, and its counts can differ only on pairs that close to the threshold (D1) | D1, D2, D3, D5, D8, D10, D11 |
+| **Evaluation order (bit-exactness; as built, Flag 38, F1).** D1's exact comparison makes a count bit-exact only if r and t are bit-exact too, and these are the expression orders that make them so, given the same inputs x, ρ, P and p_tgt. ρ, P and p_tgt are reproducible only by running the hashed `masks.py` under the `uv.lock` numpy, not from the spec alone (Flag 40). Each expression is evaluated as numpy evaluates it as written, `@` and `*` left to right. (i) Σ = `(x.T @ x) / n`, then `(Σ + Σ.T) / 2` (`spectrum.second_moment`). (ii) x̄ = `x.mean(axis=0)`; X_c = `x − x̄`; C = `(X_c.T @ X_c) / n`, then `(C + C.T) / 2` (`spectrum.centred_covariance`). (iii) Σ₁₁ = `Σ * P` and Σ_X1 = `Σ * ρ[None, :]`, with coordinate-level ρ and P (`spectrum.masked_moments`); `eigh` receives `(Σ₁₁ + Σ₁₁.T) / 2`. (iv) M = `v_v.T @ Σ_X1 @ v_v`, that is `(v_v.T @ Σ_X1) @ v_v`, with `v_v = np.ascontiguousarray(V[:, :n_valid])`; c = `np.diagonal(M).copy()`; r = `np.abs(c) / a`; δ_dec = `np.linalg.norm(M − np.diag(c)) / np.linalg.norm(M)` (`spectrum.data_side_from_x`). (v) W_p = `(g * W_out) @ (g * W_in)` per draw (`predictor_side.predictor_side`). (vi) t = `p_tgt / s[valid]` per draw; overlap = `np.abs(np.einsum("il,li->l", U, Vh))` (`predictor_side.pred_side_from_matrices`). (vii) t_eq = `p_tgt / (s / s[:, :1])[valid]`; t^R = `t * overlap` (`aggregate.cell_summary`). (viii) Every D8 mean is `float(np.mean(np.asarray(v, dtype=np.float64)))` and every SD is `np.std(v, ddof=0)`, over the per-draw values in draw order (`aggregate._mean`, `aggregate._sd`). (ix) The per-draw fraction is `count / (n_valid_data * L_valid_i)`, with the integer product formed first (`aggregate.cell_summary`). (x) Every geometric mean is `float(np.exp(np.mean(np.log(v))))` over v in the order D10 and D11 give (`aggregate._geo_mean`). (xi) Every count is `aggregate._n_above` on the ascending valid t (the D1 counter row below). `aggregate.cell_summary` calls it per draw at each threshold through `_draw_counts`. `aggregate.unstable_count`, used by `side_ablations` for C4 and C5, drops NaN, sorts and calls the same function. All of this runs single-threaded on the locked stack (numpy 2.3.5 with its bundled scipy-openblas 0.3.30, scipy 1.17.1): `predict.py` hard-sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 before numpy is imported, and `predict.assert_single_threaded` checks every thread pool. **Why:** a different association or thread count reorders floating-point sums. Computing M as `v_v.T @ (Σ_X1 @ v_v)` moves r by up to 6.9e-15 relative on the fixture, so it is not bit-identical. An implementation that departs from this row agrees to about 1e-14, and its counts can differ only on pairs that close to the threshold (D1) | D1, D2, D3, D5, D8, D10, D11 |
 | `DataSide.lam` = eig(Σ) desc (report-only); `DataSide.lam_centred` = eig of the centred covariance C = X_cᵀX_c/n, symmetrized, `scipy.linalg.eigh(eigvals_only=True)`, desc (the only C2 input; `c2_spectral_slope(ds.lam_centred)`); `.a`, `.c` (signed), `.r = \|c\|/a` on non-excluded k; `.a_all` and `.gamma_data` (all N values, for the sorted count); `.n_excluded`; `.decoupling_residual`. Entry point `data_side_from_x(x, m_mean, m_outer)`, which receives the subsample X itself. Exact fields, shapes, dtypes, order and steps: §7.1 | D1, D2, D4, D7, §7.1 |
 | `masked_moments(Σ, ρ, P) → (Σ ⊙ P, Σ·diag(ρ))`, where ρ and P are coordinate-level exact means over 1,024 draws | D3 |
 | `PredSide.s` (64 × d_fam, desc); `.t = p_tgt/s`, NaN where excluded; `.n_excluded` per draw; `.p_tgt`; report-only `.overlap` and `.spectral_radius_over_smax` (§7.1) | D5, D7, §7.1 |
@@ -2060,6 +2071,7 @@ estimates. The exact anchor value is 0.428373 (Flag 33).
 | `smoke_pair.json`: classification zero / positive / mixed from `unstable_count_max` / `unstable_count_min`; `-mulo` = smallest-g zero, `-muhi` = largest-g positive; the five order checks; `pair: null` plus a reason on escalation; `mask_grid_readout` with the paired SD | D13 |
 | `side_ablations(cells, grid_cells) -> dict[cell_id, dict]`: the grid is passed explicitly, so the anchor and every other non-grid row stay out of t̄ and r̄ (the plan's one-argument form could not tell them apart). t̄ and r̄ are pooled geometric means, exp(mean(log v)), over the grid cells concatenated in sorted `cell_id` order and (draw, mode) row-major order within a cell; r̄ concatenates per grid cell, so each data side enters once per backbone. A non-grid row takes its backbone's grid T_b, whose s is asserted bit-identical across the grid cells. C4 over k, C5 over ℓ; output fields `data_side_only`, `pred_side_only`, `pred_factor_scalar`, `t_bar`, `r_bar`. A geometric-mean input ≤ 0 or non-finite raises | D10, D11, D15 |
 | anchor and smoke masks: §2.3 semantics, constants of D13, batch 256; each of the 1,024 μ-mode draws is the first sample of an independently simulated batch | D3, D13 |
+| `masks.py` API: `MASK_SPECS` (37 rows); `sample(spec, rng, n) -> MaskDraw(context, target)`, (n, T) bool, where multiblock is one collated batch of n; `mu_draws(spec, rng, n_draws)`, which is `sample` for the per-sample kinds and, for multiblock, sample 0 of each of n_draws sequential batches of `batch` = 256; `keep_moments(context) -> (ρ, P)` = int64 counts / n; `context_moments = keep_moments(mu_draws(...).context)`. Every rejection loop is capped at 10,000 tries (`RuntimeError`), which is stream-neutral | 01 §3.2, D3, D13 |
 | mask seeding: a fresh `np.random.default_rng(12345)` per pool row, consumed sequentially within the row; the mask-grid replicate uses a fresh `np.random.default_rng(12346)` per mask setting | D3 |
 | p_tgt = the pooled target fraction over the same 1,024 draws, `float(draws.target.mean())`, rounded once; not the mean of the per-draw fractions (`predict.mask_moments`) | D5 |
 | init-gain grid (10 rows, the G2 candidates) and mask-ratio grid (7 rows, report-only, plus the replicate), both computed at P0 | D13 |
@@ -3115,8 +3127,9 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       and gives 0.42589, about 1 SD from its own size mix. That realized value is what
       enters μ. Nothing in the pipeline uses 0.4353.
     - *What changes.* Only quoted numbers change, and every conclusion holds:
-      - t_min ≥ 0.426/0.166 = 2.57 > 1 (D13 item 4);
-      - t_eq,max ≥ 0.426·10.13 ≈ 4.3 > 1 (D9);
+      - t_min ≥ 0.4255/0.166 = 2.56 > 1 (D13 item 4; the lowest pinned-stream p_tgt over
+        the anchor and the seven mask settings is 0.425552, at 0.4; Flag 40);
+      - t_eq,max ≥ 0.4255·10.13 ≈ 4.3 > 1 (D9);
       - the init-gain band edges R0 and R1 scale by 1.6–2.2%, so "within about 1% of a
         band edge" becomes "within about 2.5%";
       - the bracket is unaffected, because consecutive g² differ by ≥ 1.5625×.
@@ -3200,7 +3213,10 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
         So the tokenized x, the mask draws and their moments, and the backbone recipes
         are production's own, and **this review did not check them independently**.
         Each now has its own clean-room check. The tokenizers check is complete and
-        matches (`docs/audits/cleanroom-tokenizers-2026-11-18.md`).
+        matches (`docs/audits/cleanroom-tokenizers-2026-11-18.md`). The masks check is
+        complete and faithful (`docs/audits/cleanroom-masks-2026-11-18.md`), but it shows
+        that the mask moments and p_tgt the fixture feeds into μ come from the hashed
+        `masks.py` stream, not from 07's text (Flag 40).
       - *Choices steered by docstrings.* Two of the oracle's choices came from docstrings
         it was allowed to read, not from 07, so agreement on them is weaker evidence that
         07 suffices.
@@ -3313,3 +3329,46 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     tokenizer clean-room review, `docs/audits/cleanroom-tokenizers-2026-11-18.md` §4, and it
     is documentation only. The review's other fixes are in 01 Flag 26 and 03 Flag 39.
     Adjudication: `99-redteam-report.md` §6.5 line 29.
+40. **D13, D9, §7, Flag 33 — clean-room mask clarifications (2026-11-18).**
+    - *What was done.* An independent implementation of `masks.py` was written from the
+      specs. Those were 01 §3; 03 §1b and the mask rows of §3.1–§3.4; 07 D3, D5, D13, §2.3,
+      §6.3 and the §7 mask rows; and 99's mask lines. In its blind phase it called
+      production only through the public API (`MASK_SPECS`, `sample`, `mu_draws`,
+      `keep_moments`, …) and read no production docstring or source. It was compared with
+      production under `default_rng(12345)` × 1,024 μ-mode draws.
+    - *What it found.* The implementation is **faithful, with no defect**.
+      - 32 of the 37 `MASK_SPECS` rows are bit-exact, covering every ts_span, spec_block
+        and multiblock row.
+      - The 5 tabular rows are bit-exact once the oracle uses `rng.permutation(F)[:k]`.
+      - 321 distributional tests and 459 invariant checks found nothing.
+      - 19 ambiguities, 8 of which leave the exact random stream open.
+    - *What changed in 07* (the report's §7 fixes 12–17):
+      - D13 rule 1: float64 `rng.random()` size uniforms (A5).
+      - D13 rule 2: top drawn before left by `integers(0, 8 − h)`; a one-value range
+        consumes no state; targets accepted on the first draw (A6).
+      - The μ-mode paragraph: the call order on the single stream; `sample(n)` in
+        training; matching upstream is distributional, but our own stream is pinned
+        (A7, A10, A16).
+      - The D13 table's crop-range header gives the 10,240-batch ranges (A17).
+      - t_min: 0.4255/0.166 = 2.56, here in D13 item 4 and in Flag 33 (A18).
+      - A new §7 row for the `masks.py` API (A10–A12).
+      - Beyond the report's list, two more uses of the same 0.426 quote are corrected:
+        - D9 and Flag 33's t_eq bound becomes 0.4255·10.13 ≈ 4.3.
+        - D9 no longer calls the anchor's p_tgt the pool's smallest. That is the 0.4
+          setting's 0.425552.
+      - Every conclusion holds.
+      - The 0.428373 expectation holds under float32 and float64 u alike (A19; the note is
+        in 99).
+    - **What can be re-implemented, and what cannot.**
+      - The mask **distribution** can be re-implemented from the spec alone, and the
+        oracle shows it.
+      - The **pinned values** cannot: the 1,024-draw ρ and P, `mask_moments_sha256`, and
+        pinned p_tgt such as 0.42589 and 0.425552. Reproducing them needs the hashed
+        `masks.py` under the `uv.lock` numpy (2.3.5, PCG64), because the stream depends
+        on numpy's internal algorithms.
+      - So the §7 evaluation-order row, D1's bit-exactness note and Flag 38 now say that
+        bit-exact μ across implementations assumes the same mask moments. 01 §6.6's
+        hostile re-run is a re-*run* of the hashed code, so it is unaffected.
+    - The report: `docs/audits/cleanroom-masks-2026-11-18.md` (§4 ambiguities, §6 the
+      stream, §7 fixes). The fixes outside 07 are 01 Flag 27 and 03 Flag 40.
+    Adjudication: `99-redteam-report.md` §6.5 line 31.
