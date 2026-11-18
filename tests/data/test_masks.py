@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 import sys
+from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
 
@@ -92,6 +93,30 @@ def _specs(kind: str) -> list[MaskSpec]:
 
 def _oracle() -> dict:
     return json.loads(ORACLE.read_text(encoding="utf-8"))
+
+
+class _ScriptedRng:
+    """Stands in for numpy's Generator: hands out scripted uniforms, integers and lengths."""
+
+    def __init__(self, uniforms=(), integers=(), geometric=()):
+        self._uniforms = list(uniforms)
+        self._integers = list(integers)
+        self._geometric = list(geometric)
+        self.integers_drawn = 0
+        self.geometric_drawn = 0
+
+    def random(self) -> float:
+        return self._uniforms.pop(0)
+
+    def integers(self, low: int, high: int) -> int:
+        value = self._integers.pop(0)
+        assert low <= value < high
+        self.integers_drawn += 1
+        return value
+
+    def geometric(self, p: float) -> int:
+        self.geometric_drawn += 1
+        return self._geometric.pop(0)
 
 
 # --------------------------------------------------------------------------- pool and helpers
@@ -184,6 +209,51 @@ def test_ts_span_length_is_truncated_geometric():
     pmf /= pmf.sum()
     freq = np.bincount(lengths, minlength=9)[1:] / n
     assert (np.abs(freq - pmf) <= 4 * np.sqrt(pmf * (1 - pmf) / n)).all()
+
+
+def test_ts_span_overlap_uses_full_span_and_trim_keeps_first_steps():
+    """Scripted generator on ElectricDevices (S = 12, M_t = 6), pinning three unstated choices.
+
+    1. ℓ = 3 at start 9 covers steps 9-11 (count 3).
+    2. ℓ = 9 > 8 is rejected by the truncation and consumes no start draw; ℓ = 8 at start 4 is
+       [4, 12), which overlaps step 9-11, so it is rejected. Its *trimmed* form [4, 7) would
+       not overlap: the overlap test must use the full drawn span.
+    3. ℓ = 5 at start 0 is placed and trimmed to the remaining 3 steps, keeping its FIRST
+       steps 0-2 (not 2-4).
+    """
+    rng = _ScriptedRng(geometric=[3, 9, 8, 5], integers=[9, 4, 0])
+    target = masks.sample(MASK_SPECS["elecdev"], rng, 1).target[0]
+    assert np.flatnonzero(target).tolist() == [0, 1, 2, 9, 10, 11]
+    assert (rng.geometric_drawn, rng.integers_drawn) == (4, 3)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        # five 4×4 blocks can never be pairwise disjoint on an 8×8 grid
+        MaskSpec(
+            "bad_spec", "spec_block", 64,
+            (("height", 8), ("width", 8), ("block_h", 4), ("block_w", 4), ("n_blocks", 5)),
+        ),
+        # every span length exceeds span_max = 0
+        MaskSpec(
+            "bad_len", "ts_span", 8,
+            (("channels", 1), ("steps", 8), ("masked_steps", 4), ("span_p", 0.25),
+             ("span_max", 0)),
+        ),
+        # 5 steps can never be covered in a 4-step series: every later span overlaps
+        MaskSpec(
+            "bad_count", "ts_span", 4,
+            (("channels", 1), ("steps", 4), ("masked_steps", 5), ("span_p", 0.25),
+             ("span_max", 4)),
+        ),
+    ],
+    ids=lambda s: s.name,
+)  # fmt: skip
+def test_rejection_loops_are_bounded(spec):
+    """An impossible configuration raises instead of hanging (e.g. a Phase-2 DataLoader worker)."""
+    with pytest.raises(RuntimeError, match="rejection"):
+        masks.sample(spec, np.random.default_rng(10), 1)
 
 
 def _block_bits(top: int, left: int, size: int = 4, width: int = 8) -> int:
@@ -388,22 +458,92 @@ def test_multiblock_distribution_matches_oracle(smoke_runs):
             assert se["context"] == 0 and per_batch["context"].mean() == 0.078125
 
 
-class _ScriptedRng:
-    """Stands in for numpy's Generator: hands out scripted uniforms and integers in order."""
+# P(target 4×3) at the anchor's pred scale/aspect. u > 16/33 gives max_keep 11 with
+# 11·aspect >= 12.25 (h = 4), or max_keep 12; below it, 3×3 (test_multiblock_target_size_threshold).
+P_43 = Fraction(17, 33)
 
-    def __init__(self, uniforms: list[float], integers: list[int]):
-        self._uniforms = list(uniforms)
-        self._integers = list(integers)
-        self.integers_drawn = 0
 
-    def random(self) -> float:
-        return self._uniforms.pop(0)
+def _one_block_coverage(h: int, w: int) -> list[Fraction]:
+    """q_t = P(one uniformly placed h×w block covers token t), exclusive upper bound (07 §2.3)."""
+    counts = [0] * 64
+    for top in range(8 - h):
+        for left in range(8 - w):
+            for r in range(h):
+                for c in range(w):
+                    counts[(top + r) * 8 + left + c] += 1
+    return [Fraction(k, (8 - h) * (8 - w)) for k in counts]
 
-    def integers(self, low: int, high: int) -> int:
-        value = self._integers.pop(0)
-        assert low <= value < high
-        self.integers_drawn += 1
-        return value
+
+def _union_coverage(hw: tuple[int, int]) -> list[Fraction]:
+    """P(t in the union of 4 independent target blocks) = 1 − (1 − q_t)⁴."""
+    return [1 - (1 - q) ** 4 for q in _one_block_coverage(*hw)]
+
+
+def _exact_p_tgt() -> Fraction:
+    c33, c43 = (sum(_union_coverage(hw)) / 64 for hw in ((3, 3), (4, 3)))
+    return (1 - P_43) * c33 + P_43 * c43
+
+
+@pytest.fixture(scope="module")
+def anchor_runs() -> list[masks.MultiblockBatch]:
+    """300 anchor batches of 256 from rng(12345) (76,800 samples)."""
+    rng = np.random.default_rng(MU_SEED)
+    return [masks.simulate_multiblock_batch(MASK_SPECS["cifar100"], rng, BATCH) for _ in range(300)]
+
+
+def test_multiblock_target_size_threshold():
+    """block_size is 3×3 for u < 16/33 and 4×3 for u > 16/33, so P(4×3) = 17/33 exactly."""
+    p = _p(MASK_SPECS["cifar100"])
+
+    def size(u: float) -> tuple[int, int]:
+        return masks.block_size(u, p["pred_scale"], p["pred_aspect"], 8, 8)
+
+    u_star = 16 / 33
+    for u in np.linspace(0.0, 1.0, 20_001)[:-1]:
+        assert size(float(u)) == ((4, 3) if u > u_star else (3, 3)), u
+    assert size(u_star - 1e-9) == (3, 3) and size(u_star + 1e-9) == (4, 3)
+
+
+def test_multiblock_closed_form_coverage(anchor_runs):
+    """Block-position uniformity and p_tgt against closed forms, independent of the golden.
+
+    Given the batch's target size, a sample's 4 target blocks are independent and uniform over
+    the (8 − h)(8 − w) positions, so token t is in the union with probability 1 − (1 − q_t)⁴.
+    At the anchor the enc block is always 7×7 at (0, 0), and it never relaxes: four targets
+    cover at most 43 of its 49 tokens (brute force over all placements), leaving >= 6 > 4. The
+    pre-crop context therefore keeps t with probability [t in 7×7]·(1 − q_t)⁴. Each per-token
+    frequency lies within 4 SE of its closed form (SE 0 where the closed form is 0).
+
+    p_tgt = (16/33)·c(3×3) + (17/33)·c(4×3) = 0.428373, checked within 4 SE of the 300 batch
+    means (samples within a batch share one size draw). The oracle's 0.4353 is the mix of its
+    40 batches, 25 of them 4×3.
+    """
+    in_block = np.zeros((8, 8), dtype=bool)
+    in_block[:7, :7] = True
+    in_block = in_block.ravel()
+    for hw in ((3, 3), (4, 3)):
+        batches = [b for b in anchor_runs if b.target_hw == hw]
+        assert all(b.context_hw == (7, 7) and (b.n_relaxations == 0).all() for b in batches)
+        target = np.concatenate([b.target for b in batches])
+        before_crop = np.concatenate([b.context_before_crop for b in batches])
+        n = target.shape[0]
+        cover = np.array([float(x) for x in _union_coverage(hw)])
+        keep = np.where(in_block, 1.0 - cover, 0.0)
+        for freq, want in ((target.mean(axis=0), cover), (before_crop.mean(axis=0), keep)):
+            assert (np.abs(freq - want) <= 4 * np.sqrt(want * (1 - want) / n)).all(), hw
+    p_tgt = float(_exact_p_tgt())
+    assert round(p_tgt, 6) == 0.428373
+    batch_means = np.array([b.target.mean() for b in anchor_runs])
+    se = batch_means.std(ddof=1) / math.sqrt(len(batch_means))
+    assert abs(batch_means.mean() - p_tgt) <= 4 * se
+    share_43 = np.mean([b.target_hw == (4, 3) for b in anchor_runs])
+    p43 = float(P_43)
+    assert abs(share_43 - p43) <= 4 * math.sqrt(p43 * (1 - p43) / len(anchor_runs))
+
+
+def test_multiblock_batch_size_must_be_positive():
+    with pytest.raises(ValueError, match="positive integer"):
+        masks.simulate_multiblock_batch(MASK_SPECS["cifar100"], np.random.default_rng(0), 0)
 
 
 @pytest.mark.parametrize(

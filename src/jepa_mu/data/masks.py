@@ -116,7 +116,10 @@ from 07's description of upstream ``MaskCollator`` (``image/src/masks/multiblock
    (every target block in a batch has exactly h·w tokens), so it is not repeated here.
 
 ``MaskDraw.target`` for multiblock is the union of the 4 target blocks. Its mean is p_tgt
-(07 D5, ≈ 0.435 at the anchor). The u values are float64 numpy draws, where upstream uses
+(07 D5). At the anchor its expectation is exactly 0.42837: P(4×3 target) = 17/33, and the
+union covers 0.393285 of the grid for 3×3 targets and 0.461398 for 4×3, under the exclusive
+bound. The oracle's 0.4353 (07 Appendix B) is not that expectation but the mix of its 40
+batches, 25 of which drew 4×3. The u values are float64 numpy draws, where upstream uses
 float32 torch draws. 07 D13 asks for a distributional match plus the exact size map (07
 §6.3), not stream identity.
 
@@ -203,19 +206,40 @@ class MultiblockBatch:
 # --------------------------------------------------------------------------- per-sample kinds
 
 
+# Every rejection loop below is capped at _MAX_TRIES attempts and raises RuntimeError past it,
+# so an impossible configuration fails loudly instead of hanging, for example inside a Phase-2
+# DataLoader worker. The cap is stream-neutral: every path that ends within it draws exactly
+# what an uncapped loop would. For every MASK_SPECS row, the chance that a valid draw trips it
+# is astronomically small; each loop states its bound.
+_MAX_TRIES = 10_000
+
+
 def _span_length(rng: np.random.Generator, p: float, max_len: int) -> int:
     """ℓ ~ Geometric(p) on {1, 2, …} conditioned on ℓ <= max_len, by rejection."""
-    while True:
+    # A draw is rejected with probability (1 - p)^max_len = 0.75^8 ≈ 0.100, so 10,000
+    # consecutive rejections have probability ≈ 1e-9995.
+    for _ in range(_MAX_TRIES):
         length = int(rng.geometric(p))
         if length <= max_len:
             return length
+    raise RuntimeError(f"span length: {_MAX_TRIES} rejections (p={p}, span_max={max_len})")
 
 
 def _ts_span_one(rng: np.random.Generator, n_tokens: int, p: dict) -> np.ndarray:
     steps, masked = p["steps"], p["masked_steps"]
     covered = [False] * steps
     count = 0
+    attempts = 0
     while count < masked:
+        # Each attempt places a span with probability >= P(ℓ = 1 | ℓ <= 8)·(S - M_t + 1)/S
+        # >= 0.278·16/31 > 0.14 for every pool row. At most M_t <= 32 placements are needed,
+        # so 10,000 attempts fall short with probability < e^-1300 (Chernoff bound).
+        attempts += 1
+        if attempts > _MAX_TRIES:
+            raise RuntimeError(
+                f"ts_span: {_MAX_TRIES} span attempts (overlap rejections) without covering "
+                f"{masked} of {steps} steps"
+            )
         length = _span_length(rng, p["span_p"], p["span_max"])
         start = int(rng.integers(0, steps - length + 1))
         if any(covered[start : start + length]):
@@ -228,7 +252,9 @@ def _ts_span_one(rng: np.random.Generator, n_tokens: int, p: dict) -> np.ndarray
 
 def _spec_block_one(rng: np.random.Generator, n_tokens: int, p: dict) -> np.ndarray:
     height, width, bh, bw = p["height"], p["width"], p["block_h"], p["block_w"]
-    while True:
+    # A pair is accepted with probability 96/625 (the non-overlapping ordered pairs), so
+    # 10,000 consecutive rejections have probability (529/625)^10000 ≈ e^-1667.
+    for _ in range(_MAX_TRIES):
         corners = [
             (int(rng.integers(0, height - bh + 1)), int(rng.integers(0, width - bw + 1)))
             for _ in range(p["n_blocks"])
@@ -240,6 +266,8 @@ def _spec_block_one(rng: np.random.Generator, n_tokens: int, p: dict) -> np.ndar
         )
         if not overlap:
             break
+    else:
+        raise RuntimeError(f"spec_block: {_MAX_TRIES} rejections of overlapping blocks")
     grid = np.zeros((height, width), dtype=bool)
     for r, c in corners:
         grid[r : r + bh, c : c + bw] = True
@@ -353,6 +381,9 @@ def _multiblock_bits(p: dict, rng: Any, batch_size: int) -> _BatchBits:
             left = integers(0, width - wp)
             sample_targets.append(pred_table[top][left])
         tries, timeout = 0, RELAX_AFTER
+        # Bounded by construction: after n_pred·RELAX_AFTER rejections no target constrains
+        # the block, and an unconstrained block has he·we > min_keep tokens (checked above),
+        # so at most n_pred·RELAX_AFTER + 1 positions are drawn.
         while True:
             top = integers(0, height - he)
             left = integers(0, width - we)
@@ -396,6 +427,7 @@ def simulate_multiblock_batch(spec: MaskSpec, rng: Any, batch_size: int) -> Mult
     ``rng`` is a ``numpy.random.Generator`` (any object with ``random()`` and
     ``integers(low, high)`` works, which is what the relaxation-order test uses).
     """
+    _check_n(batch_size)
     p = _check_multiblock(spec)
     t = spec.n_tokens
     b = _multiblock_bits(p, rng, batch_size)
