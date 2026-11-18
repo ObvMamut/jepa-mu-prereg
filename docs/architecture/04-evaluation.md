@@ -59,7 +59,10 @@ gate-3 exception: it is the per-domain median `frac_unstable`, computed from μ 
 frozen with the predictions at gate 1 (§7.3). The gate-3 exceptions are now the audio
 candidate (`03-data.md` §6) and the outcome-blind budget degradation rule
 (`05-experiments.md` G3), which may drop one tabular slot and may cut the LR sweep to
-{3e-4, 1e-3} (`02-training.md` §4.2). All of them read pilot timing only.
+{3e-4, 1e-3} (`02-training.md` §4.2). All of them read pilot timing only. *Fix round 2
+(2026-11-18):* gate 3 also applies the TAB ID rule (`05-experiments.md` G3;
+`03-data.md` §1b.2), which swaps a tabular primary only if timing makes it infeasible.
+That rule is an executor pin, for user confirmation at the G1 checklist.
 
 ---
 
@@ -418,7 +421,32 @@ flowchart TD
   - *Why `>=`.* A saturated cell has `frac_unstable` = 1.0 exactly. If more than half a
     domain's cells saturate, θ\* = 1.0, and a strict `>` would predict no positive cell,
     the constant classifier again. `>=` keeps both classes non-empty unless every cell of
-    the domain has the same value (07 D13).
+    the domain has the same value (07 D13). *Scope (fix round 2):* that guarantee holds
+    on the frozen 9 / 6 / 9 primary set that θ\* is computed from, and only there.
+  - *When gate 3 changes a domain's cells, one predicted class can become empty (fix
+    round 2, pinned).* θ\* stays frozen, but a tabular drop, a TAB swap or the SC choice
+    changes which cells the domain scores. Example: θ\*_tab = 1.0 because six of the
+    nine tabular cells saturate, and the only three cells below 1.0 belong to the slot
+    gate 3 drops. Then every remaining tabular cell is predicted positive: the constant
+    classifier, inside that domain only. A swap or SC variant can also empty the negative
+    class. The pre-registered verdict is deterministic, and no new exclusion is added:
+    1. The existing rules apply first and unchanged. A domain whose resolvable cells are
+       all one sign is excluded (edge rule). Fewer than 12 resolvable cells in all makes
+       H2 underpowered.
+    2. Otherwise the domain is **scored as filed**. A one-sided prediction gives TPR = 1
+       and TNR = 0 (or the reverse), so balanced accuracy is exactly 0.5. The stratified
+       bootstrap CI is the single point 0.5.
+    3. The domain therefore **cannot pass** (≥ 0.75). If it has ≥ 6 resolvable cells, it
+       counts toward the falsification clause ("CI includes 0.5") exactly like any other
+       scored domain.
+    4. θ\* is **not** recomputed to rescue it. Recomputing after gate 3 would make the
+       threshold depend on a gate-3 choice.
+
+    *Why score it instead of excluding it.* The degeneracy follows from filed μ values
+    and an outcome-blind gate-3 choice. Excluding the domain would let a timing decision
+    remove an H2 domain, and scoring it is the conservative reading. Gate 3 can see the
+    degeneracy before any grid run, so the G3 ledger entry records it. Its effect is then
+    known in advance and cannot be discovered after outcomes.
   - *What H2 now tests.* Within each domain, whether the cells μ places in the upper half
     have positive benefit and those in the lower half non-positive: "do higher-μ cells
     benefit more", scored on sign. It is a relative test, and it no longer tests the
@@ -619,3 +647,8 @@ adjudication in `99-redteam-report.md` §6.4).**
       datasets per domain. The tabular domain then has 6 cells, so H2 can score it only
       if all 6 are resolvable with both signs. That is a power cost of the rule, stated
       here so it is not discovered later.
+    - *Fix round 2 (2026-11-18):* `>=`'s "both classes non-empty" holds only on the
+      frozen 9 / 6 / 9 set. After a gate-3 drop, swap or SC choice a domain's prediction
+      can become one-sided. §7.3 now pins that case: the domain is scored as filed,
+      balanced accuracy is exactly 0.5, it cannot pass, and it counts toward
+      falsification like any scored domain. θ\* is not recomputed.

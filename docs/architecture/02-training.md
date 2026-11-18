@@ -340,8 +340,10 @@ experiment-design §6's matrix rows and is charged to the 63 h reserve — Flag 
 demands it:
 
 - 05 §5.3's existing rule: the measured 3-point sweep estimate exceeds 25 GPU-h;
-- the user's degradation rule (ruled 2026-11-09, second checkpoint; 05 G3): level L2,
-  reached when the projected total spend is still > 180 h after dropping one tabular slot.
+- the user's degradation rule (ruled 2026-11-09; test and order decided by the user on
+  2026-11-18; 05 G3): level L2. It is reached only when no SC variant passes G3's two
+  tests at L1, (i) matrix ≤ 180 h and (ii) all-in ≤ 240 h. Since the sweep is not a
+  matrix row, L2 can only help (ii).
 
 The choice is made once at G3 and applies identically to every cell and both arms, so
 parity still holds by construction: both arms get exactly 2 × 25%-horizon runs. The
@@ -580,10 +582,15 @@ experiment-design §6's and are unchanged by this spec, except for the two reser
 additions flagged below (LR sweeps, fixed-horizon re-reads).
 
 *Fix round 1 (2026-11-09).* Gate 3 tests **projected total spend** against 180 h: the
-matrix rows plus those two reserve-funded additions, as the user's degradation rule
-defines it (05 G3). Those two additions are therefore no longer outside the number G3
+matrix rows plus those two reserve-funded additions, as fix round 1 read the user's
+degradation rule (05 G3; "total spend" was a paraphrase, not the user's words). Those two additions are therefore no longer outside the number G3
 tests. If that rule drops a tabular slot, the P5 row runs 2 slots; if it reaches level
 L2, §4.2's sweep runs on 2 points.
+
+*Superseded on 2026-11-18 (the user's decision; 05 G3).* Gate 3 runs **two tests**. (i)
+The matrix rows must be ≤ 180 h, as experiment-design §6 has always summed them. (ii) The
+matrix plus the two reserve-funded additions must be ≤ 240 h, the working cap. The two
+additions are inside test (ii) only.
 
 ---
 
@@ -664,3 +671,8 @@ review's findings; adjudication in `99-redteam-report.md` §6.4).**
       05 §5.3 already pre-registered as the fallback. No new grid is introduced.
     - §9: the P1 pair no longer sets θ\* (07 §8 item 12), and G3 tests projected total
       spend, reserve-funded additions included.
+
+    *Fix round 2 (2026-11-18):* the user decided G3's test, (i) matrix ≤ 180 h and (ii)
+    all-in ≤ 240 h, and the cut order: SC first, then a tabular slot, then the 2-point
+    sweep. L2's grid {3e-4, 1e-3} is user-approved and reuses 05 §5.3, so it is no
+    longer an executor pin. The §9 footer is superseded accordingly.

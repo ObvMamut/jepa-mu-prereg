@@ -52,6 +52,22 @@ scoop window is unchanged since review 1's sweep. No ID is cited from memory.
 > - Record: `docs/architecture/07-mu-estimator.md` §8 item 13;
 >   `docs/architecture/05-experiments.md` G3.
 
+> **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decisions of 2026-11-18. This
+> supersedes the route in the 2026-11-09 gloss above, which said "projects total spend
+> above 180 h".
+> - *The user's words* (2026-11-09) were: "If the gate-3 pilot projects over 180 h, drop
+>   to 2 tabular slots first (still ≥ 2 datasets per domain), then cut LR-sweep breadth."
+> - *The test* (2026-11-18). The route is taken only if the gate-3 budget test fails.
+>   That test needs both (i) the projected training matrix ≤ 180 h and (ii) the all-in
+>   projection (the matrix plus the reserve-funded LR sweeps and fixed-horizon
+>   continuations) ≤ 240 h.
+> - *The order* (2026-11-18). SpeechCommands is subsampled first. Only then is a tabular
+>   slot dropped, and only then is the LR sweep cut. Which tabular slot (the costliest,
+>   ties by byte order) is an executor pin accepted by the controller, not a user ruling.
+> - The 8 → 7 datasets, 21 cells, and unchanged thresholds of the gloss above stand. At
+>   planning rates no slot is dropped (experiment-design §6, 2026-11-18 gloss).
+> - Record: `docs/architecture/05-experiments.md` G3.
+
 **Headline framing (decision-memo change 8, binding):** the paper leads as (a) the **first
 external-validity test of the field's only quantitative JEPA dynamics theory (2610.02344)
 outside its home regime**, and (b) the **first candidate mechanism for the backbone-dependence
@@ -260,6 +276,20 @@ secondary for multiplicity control.
 - **Falsification.** Balanced accuracy's 95% CI includes 0.5 in ≥ 2 domains with enough
   resolvable cells; **or** < 12 of 24 cells are sign-resolvable, in which case H2 is declared
   *underpowered* (reported as such, never spun as support).
+
+  > **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the cell count after a gate-3
+  > tabular drop. If gate 3 drops one tabular slot (§1 glosses), the grid has **21**
+  > cells, and the clause reads "< 12 of **21** cells are sign-resolvable → underpowered".
+  > The 12 is an absolute count and is unchanged. Each domain is still scored on its own
+  > cells, so the tabular domain has 6. "≥ 6 resolvable cells" then needs all 6 of them
+  > resolvable.
+  > - *Why the threshold is not rescaled.* Scaling 12/24 to 10.5/21 would change a
+  >   pre-registered number. Keeping 12 is the stricter choice.
+  > - *Scope of this gloss.* The drop rule and the 21-cell count follow from the user's
+  >   rulings of 2026-11-09 and 2026-11-18. Keeping 12 follows from experiment-design §1's
+  >   binding text, which lets the pilot change "never the count, domains, or thresholds".
+  >   The 2026-11-09 §1 gloss above records it the same way.
+  > - Record: `docs/architecture/04-evaluation.md` §7.1 and §7.3.
 
 ### H3 — Factorization ↔ the backbone-dependence mechanism (the sharpest theory-native test)
 

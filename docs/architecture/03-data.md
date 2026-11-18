@@ -303,6 +303,29 @@ assert the equality, which is a free integrity check on the determinism contract
 fields are excluded: `upstream_sorted_*` exists on the anchor row only, and
 `frac_unstable_replicate` on the mask-ratio rows only (07 D15).
 
+**How an alternate replaces a primary (fix round 2, 2026-11-18; executor pin, for user
+confirmation at the G1 checklist).** The row order of this table is the replacement order
+within a domain. A primary is replaced only in two cases, and only by the next alternate
+of its domain, in this table's order, that is not itself excluded:
+
+- *A download or parse failure* (gate 2; §1, `05-experiments.md` G2). This applies in
+  every domain.
+- *The TAB ID rule* (gate 3; `05-experiments.md` G3). It applies to tabular rows only.
+  The three tabular primaries (`adult`, `helena`, `jannis`) stand unless one is
+  *infeasible*: the gate-3 budget test fails even in the cheapest grid that can contain
+  it (L2-C, with that slot and the cheapest other tabular primary). Its replacement is
+  `higgs`, then `aloi`. Each gets its own P1-style timing run (b1, `jepa`, seed 0,
+  ≤ 30 epochs, charged to the reserve), and an alternate that is itself infeasible, or
+  exceeds the VRAM envelope (`01-model.md` §7), is skipped. If none remains, the
+  infeasible primary is dropped, and that drop counts as the degradation rule's L1
+  drop.
+
+This is how experiment-design §1's "exact 3 IDs fixed at gate 3 from pilot timing" is
+applied. It is a mechanical function of timing and VRAM, and every row it can select
+already has its μ filed. As §1 requires, every swap is logged in the pre-registration as
+a deviation. The SC variants (`sc35b`, `sc35c`) are chosen by §6's rule, not by this one.
+`sc11` replaces `sc35` only on a download or parse failure.
+
 ### 1b.3 Published counts, classes and splits
 
 "Published" is what the source states; val is never published and is carved from the
@@ -854,18 +877,23 @@ none does, the **pilot-budget trigger** fires and the project switches to the fa
 decision-memo §5 — that outcome is also pre-registered, not a judgment call.
 
 *Amended before the freeze by the user's degradation rule (2026-11-09, second checkpoint;
-`05-experiments.md` G3; `07-mu-estimator.md` §8 item 13).* Two phrases of the rule above
-change meaning, and the A → B → C order does not change:
+the test and the order decided by the user on 2026-11-18; `05-experiments.md` G3;
+`07-mu-estimator.md` §8 item 13).* Two phrases of the rule above change meaning, and the
+A → B → C order does not change:
 
-- "the re-budgeted whole-grid total" is the all-in projected spend P of 05 G3: the matrix
-  rows plus the LR sweeps and the fixed-horizon continuations;
+- "keeps the re-budgeted whole-grid total ≤ 180 GPU-h" is 05 G3's **two-threshold test**:
+  (i) the training matrix (experiment-design §6 rows 1–14) ≤ 180 h **and** (ii) the
+  all-in projection (the matrix plus the LR sweeps and the fixed-horizon continuations)
+  ≤ 240 h. This supersedes fix round 1's reading, in which the all-in projection was
+  held to ≤ 180 h;
 - "if none does" now hands over to the next level of the degradation rule instead of
   firing the trigger. The A → B → C search runs at L0 (3 tabular slots), then at L1 (one
   tabular slot dropped), then at L2 (also the 2-point LR sweep). The pilot-budget trigger
-  fires only if no level has a fitting SC candidate.
+  fires only if no level has an SC candidate that passes both tests.
 
-The selection still reads timing only. The rule nests SC inside each level, so SC is
-subsampled before a tabular slot is dropped (05 G3 says why).
+The selection still reads timing only. SpeechCommands shrinks first: the rule nests SC
+inside each level, so SC is subsampled before a tabular slot is dropped. The user approved
+that order on 2026-11-18 (05 G3 says why).
 
 **The freeze record (gate 3).** The pre-registration appends: chosen candidate, measured
 s/epoch, projected block cost, re-budgeted grid total, and the (already-filed) μ values of
@@ -1176,10 +1204,17 @@ The flags below keep their original text.
 **Added 2026-11-09 (Task 3b fix round 1, the user's second checkpoint).**
 
 26. **§6's SC rule now nests inside G3's degradation rule.** The user ruled that when the
-    pilot projects total spend above 180 h, G3 first drops to 2 tabular slots and then
-    cuts the LR sweep to 2 points (`05-experiments.md` G3; 07 §8 item 13). §6's A → B → C
-    rule is unchanged inside each level. Its "if none does" now moves to the next level,
-    and its total is the all-in projection. Running SC inside each level, so that SC is
+    pilot projects over 180 h, G3 first drops to 2 tabular slots and then cuts the LR
+    sweep to 2 points (`05-experiments.md` G3; 07 §8 item 13). §6's A → B → C rule is
+    unchanged inside each level. Its "if none does" now moves to the next level, and its
+    total is the all-in projection. Running SC inside each level, so that SC is
     subsampled before a tabular slot is dropped, is an executor pin (07 Flag 30). After a
     drop, the dropped slot's μ rows stay in the pool and in `predictions-v1.csv`: filed
     rows are never removed. Proposed adjudication: `99-redteam-report.md` §6.4.
+
+    *Fix round 2 (user decisions of 2026-11-18):*
+    - The total is now the two-threshold test (matrix ≤ 180 h and all-in ≤ 240 h), not
+      the all-in projection ≤ 180 h.
+    - The SC nesting is user-approved and no longer an executor pin.
+    - §1b.2 now pins how an alternate replaces a primary, including gate 3's TAB ID rule.
+      That rule is an executor pin, for user confirmation at the G1 checklist.

@@ -56,6 +56,25 @@ named candidate fills a slot — never the count, domains, or thresholds).
 >   `docs/architecture/05-experiments.md` G3. Record: `docs/architecture/07-mu-estimator.md`
 >   §8 item 13.
 
+> **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decisions of 2026-11-18. This
+> supersedes the 2026-11-09 gloss above where it says "projects total spend above 180 h".
+> - *The user's words* (2026-11-09) were: "If the gate-3 pilot projects over 180 h, drop
+>   to 2 tabular slots first (still ≥ 2 datasets per domain), then cut LR-sweep breadth."
+>   "Total spend" was a paraphrase, not the user's word.
+> - *The test* (decided 2026-11-18). The exception is triggered when the gate-3 budget
+>   test fails. That test needs both (i) the projected training matrix (§6 rows 1–14)
+>   ≤ 180 h and (ii) the all-in projection (the matrix plus the reserve-funded LR sweeps
+>   and fixed-horizon continuations) ≤ 240 h.
+> - *The order* (decided 2026-11-18). SpeechCommands shrinks first (the A → B → C
+>   subsample rule). Only then is the tabular slot dropped, and only then is the LR sweep
+>   cut.
+> - *Status of the slot choice.* "The tabular slot with the highest pilot-projected cost;
+>   ties … byte order" is the executor's pin, accepted by the controller. It is not a
+>   user ruling.
+> - At planning rates the plan passes as designed: matrix 176.9 h, all-in 196.9–204.9 h,
+>   so no slot is dropped. Record: `docs/architecture/07-mu-estimator.md` §8 item 13;
+>   `docs/architecture/05-experiments.md` G3.
+
 | Slot | Dataset (pinned version) | Size / split | Why this one |
 |---|---|---|---|
 | TS-1 | **FordA** — UCR Archive 2018 (`UCRArchive_2018.zip`, timeseriesclassification.com, free) | 3,601 train / 1,320 test, len 500, 2 classes | Test n ≥ 1000 (power fix, change 4); the classic "sensor" UCR benchmark |
@@ -189,6 +208,15 @@ Arm P against "any features at all," cf. 2610.32067's random-init controls).
   >   reused for all seeds.
   > - Record: `docs/architecture/07-mu-estimator.md` §8 item 13;
   >   `docs/architecture/02-training.md` §4.2.
+
+  > **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decisions of
+  > 2026-11-18. The 2-point grid {3e-4, 1e-3} is user-approved as the last step of the
+  > degradation order: SpeechCommands first, then one tabular slot, then this sweep cut.
+  > "Its second step" in the gloss above now means that last step. It is taken only if
+  > no SpeechCommands variant passes the gate-3 budget test with one tabular slot
+  > dropped. That test needs (i) the training matrix ≤ 180 h and (ii) the all-in
+  > projection ≤ 240 h. The sweeps are not matrix rows, so the cut can only help (ii).
+  > Record: `docs/architecture/05-experiments.md` G3.
 
 **Primary endpoint:** frozen linear probe (+BN in the probe head — 2304.03456, 2407.12210)
 at a **fixed, pre-registered layer** (final encoder block output, mean-pooled over tokens),
@@ -351,6 +379,56 @@ Both leave ≥ ~35 h of true reserve for failures and §9's held-out option. Ope
 >   Even the original 177 h plan is 197–205 h all-in at SC-A. The full 9-row table is in
 >   `docs/architecture/05-experiments.md` G3.
 > - Record: `docs/architecture/07-mu-estimator.md` §8 item 13; ledger entry 2.
+
+> **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decisions of 2026-11-18. This
+> **supersedes** the 2026-11-09 gloss above in three places: its reading of "total spend",
+> its "executor pinning" bullet and its budget table. Its correction bullet (the 240 h
+> headroom) stands.
+> - *The user's words* (2026-11-09) were: "If the gate-3 pilot projects over 180 h, drop
+>   to 2 tabular slots first (still ≥ 2 datasets per domain), then cut LR-sweep breadth."
+>   The gloss above put "total spend" in bold and said its reading "matches the ruling's
+>   words". It did not. "Total spend" was a paraphrase in the executor's brief. The
+>   all-in reading came from the checkpoint question, which had framed the overspend
+>   all-in.
+> - *The budget test* (decided 2026-11-18). Gate 3 passes iff **both** hold:
+>   - (i) the projected **training matrix**, rows 1–14 of the table above, is ≤ 180 h.
+>     This is the decision memo's ≤ ~180 h re-budget, on the quantity this table has
+>     always summed;
+>   - (ii) the **all-in** projection, the matrix plus the reserve-funded LR sweeps and
+>     fixed-horizon continuations, is ≤ 240 h, the working cap that keeps constraints.md's
+>     ≥ 20% margin on the 300 h budget.
+> - *The degradation order* (decided 2026-11-18). The steps are walked in order until
+>   both tests hold:
+>   1. SpeechCommands shrinks first, by the A → B → C subsample rule
+>      (`docs/architecture/03-data.md` §6);
+>   2. then one tabular slot is dropped, still ≥ 2 datasets per domain, and the A → B → C
+>      search runs again;
+>   3. then the LR sweep is cut to {3e-4, 1e-3} (§4 glosses), and the search runs again.
+>
+>   If nothing passes both tests, the pilot-budget trigger fires (decision-memo §5
+>   trigger 2). Every input is pilot timing. Which tabular slot is dropped (the highest
+>   pilot-projected cost, ties to the slug first in byte order) is the executor's pin,
+>   accepted by the controller, not a user ruling.
+> - *The budget with the decided rule applied* (planning arithmetic; the pilot replaces
+>   it).
+>   - The matrix is a single number. The all-in figure is a range because the reserve
+>     items are planning ranges: its low end uses sweeps 15 h + continuations 5 h, and
+>     its high end 20 h + 8 h.
+>   - A 2-point sweep is 2/3 of the sweep cost.
+>   - At gate 3 the pilot projects one value. In all three cases below the choice is the
+>     same at both ends of the range.
+>
+>   | Rates | Rule's choice | (i) matrix ≤ 180 h | (ii) all-in ≤ 240 h |
+>   |---|---|---|---|
+>   | planning (row 10 = 43 h) | as designed: 3 tabular slots, full SpeechCommands, 3-point sweep | 176.9 h ✓ | 196.9–204.9 h ✓ |
+>   | T-JEPA Table 11 for row 10 (≈ 90 h) | drop Jannis (the costliest, 1.27 A100-h), SpeechCommands at 50% (SC-B), 3-point sweep | 161.3 h ✓ (183.8 h with full SC ✗) | 181.3–189.3 h ✓ |
+>   | Table 11 for rows 10 and 11 | drop Jannis, SC-B, 3-point sweep | 167.7 h ✓ (190.2 h with full SC ✗) | 187.7–195.7 h ✓ |
+>
+>   The full 9-combination table, with both tests for each, is in
+>   `docs/architecture/05-experiments.md` G3. It supersedes the table above, which
+>   tested the all-in figure against 180 h.
+> - Record: `docs/architecture/07-mu-estimator.md` §8 item 13 and Flag 30; ledger
+>   entry 3.
 
 **Why this phase order (cheapest decisive first):**
 - **P0 before everything** — zero GPU, decisive twice over: it is the falsifiable-prediction

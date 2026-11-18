@@ -2095,7 +2095,9 @@ The review of that write-in raised two more questions only the user could settle
 decided in advance under θ\* = 0, and the budget had no rule for what to cut when the
 pilot overruns. The user ruled on both, and confirmed two readings, at a **second
 checkpoint** the same day. Those are items 12–14, written in by Task 3b fix round 1, and
-entry 2 of the gate ledger.
+entry 2 of the gate ledger. On 2026-11-18 the user decided the two points item 13 had left
+to the executor, the budget test and the cut order. Fix round 2 wrote them in, and they
+are entry 3 of the gate ledger.
 
 Each item keeps its original number, so older cross-references still resolve. Items 10
 and 11 were raised outside 07 (by 03 and by the reviewer) and ruled at the same
@@ -2117,7 +2119,7 @@ original text visible.
 | 10 | TAB "≤ 0.5 A100-h" restriction | **Replaced by the pilot-timing rule** already in that row | glosses on experiment-design §1 and §6 row 10, research-question §1, decision-memo §4.1, §4.2 and §5; 05 G3 |
 | 11 | The candidate pool | **As listed** in 03 §1b | 03 §1b.6, Flag 24 |
 | 12 | *(second checkpoint)* H2's θ\*, given that θ\* = 0 made H2 constant | **θ\*_dom = the per-domain median `frac_unstable` of the primary cells**, from μ alone, frozen at G1. The smoke pair no longer sets θ\* | D13 (θ\*), D15, §7, §7.1; 01 §6.4; 02 §9; 04 §7.3; 05 §4.2, G1–G3; glosses on research-question H2 and decision-memo §4.2 change 4; Flags 23, 29 |
-| 13 | *(second checkpoint)* What G3 cuts if the pilot projects total spend > 180 h | **A pre-registered, outcome-blind degradation rule:** first drop to 2 tabular slots, then cut LR-sweep breadth; otherwise the pilot-budget trigger | 05 G3, §5.3, §5.5, §5.6, §8.2; 02 §4.2; 03 §6; 04 §7.1; glosses on experiment-design §1, §4, §6, research-question §1 and decision-memo §4.1, §4.2 change 1, §5 trigger 2; ledger; Flag 30 |
+| 13 | *(second checkpoint)* What G3 cuts if the pilot projects over 180 h | **A pre-registered, outcome-blind degradation rule:** first drop to 2 tabular slots, then cut LR-sweep breadth; otherwise the pilot-budget trigger. *2026-11-18:* the user fixed the test, (i) matrix ≤ 180 h and (ii) all-in ≤ 240 h, and the order: SC first, then the slot, then the sweep | 05 G3, §5.3, §5.5, §5.6, §8.2; 02 §4.2; 03 §6; 04 §7.1; glosses on experiment-design §1, §4, §6, research-question §1 and decision-memo §4.1, §4.2 change 1, §5 trigger 2; ledger; Flag 30 |
 | 14 | *(second checkpoint)* Keep the extra glosses? Sorted count report-only? | **Both confirmed:** the glosses on research-question §1 and decision-memo §4.1, §4.2 and §5 trigger 2 stay; the sorted count stays report-only, on the three anchor-row cells, and need not tie to 1,507 / 147,072 | D1; 99 §6.4; Flag 25 |
 
 **1. The smoke pair** (Flags 12, 13, 17, 22). *Asked:* option A, the 7-setting
@@ -2245,10 +2247,16 @@ longer sets θ\*.
 **13. The G3 degradation rule** (second checkpoint; Flag 30; 05 G3 holds the full rule).
 *Asked:* what G3 cuts when the pilot projects more than 180 h. *Ruled:* **first drop to 2
 tabular slots, keeping ≥ 2 datasets per domain; then cut the LR sweep's breadth;
-pre-registered and outcome-blind.**
-- *Pinned at write-in:*
+pre-registered and outcome-blind.** The user's words were: "If the gate-3 pilot projects
+over 180 h, drop to 2 tabular slots first (still ≥ 2 datasets per domain), then cut
+LR-sweep breadth."
+- *Pinned at write-in (fix round 1; the first bullet and the bad news below are
+  superseded by the 2026-11-18 decision that follows):*
   - the quantity is projected **total** spend P: matrix rows 1–14 plus the two named
-    reserve items, the LR sweeps and the fixed-horizon continuations;
+    reserve items, the LR sweeps and the fixed-horizon continuations. "Total spend" was
+    the controller brief's paraphrase, not the user's word. The executor chose the
+    all-in reading because the checkpoint question (finding I1) had framed the overspend
+    all-in;
   - the dropped slot is the tabular slot with the highest pilot-projected slot cost, ties
     to the slug first in byte order;
   - "cut LR-sweep breadth" is 05 §5.3's pre-registered 2-point sweep {3e-4, 1e-3},
@@ -2260,6 +2268,27 @@ pre-registered and outcome-blind.**
   plan (177 h + 20–28 h) is over 180 h at SC-A. At Table 11's rates the rule keeps the
   study only at SC-C with 2 tabular slots, and also needs the 2-point sweep if row 11
   scales too. Table: 05 G3.
+- **Decided by the user, 2026-11-18** (fix round 2; ledger entry 3). These decisions
+  supersede the all-in-≤-180 reading above.
+  - *The budget test.* G3 passes iff **both** (i) the training matrix (rows 1–14) is
+    ≤ 180 h **and** (ii) the all-in projection (the matrix plus the LR sweeps and the
+    fixed-horizon continuations) is ≤ 240 h, the working cap that keeps constraints.md's
+    20% margin. Degradation walks the levels in order until both hold. L2 stays live
+    because it lowers (ii).
+  - *The cut order.* SpeechCommands shrinks first (03 §6's A → B → C nested inside each
+    level), then the costliest tabular slot is dropped, then the 2-point sweep
+    {3e-4, 1e-3} applies.
+  - *Status of each pin.* The all-in P is superseded. The SC nesting is user-approved.
+    The slot cost and its byte-order tie-break are an executor pin, accepted by the
+    controller. The L2 grid reuses 05 §5.3 and is user-approved.
+  - *Outcome at the planning arithmetic* (05 G3 table).
+    - At planning rates the rule keeps the plan as designed: L0-A, matrix 176.9 h,
+      all-in 196.9–204.9 h.
+    - At Table 11's rates it chooses L1-B: Jannis dropped, SC-B, and the 3-point sweep.
+      The matrix is 161.3 h with row 10 scaled, or 167.7 h with rows 10 and 11 scaled.
+  - *New in the same round:* the TAB ID rule (05 G3, 03 §1b.2) pins how the three
+    tabular IDs are fixed from pilot timing. It is an executor pin, for user
+    confirmation at the G1 checklist.
 
 **14. Confirmations** (second checkpoint; Flag 25). *Ruled:* the glosses Task 3b added
 beyond the minimum (research-question §1; decision-memo §4.1, §4.2 change 1, §5 trigger 2)
@@ -2292,6 +2321,8 @@ consistent with ruling 11 (D1).
     before those items, and committed spend is ≈ 244–264 h, **over** the 240 h cap that
     holds constraints.md's 20% margin, though under the 300 h budget. At these rates G3's
     "go only if ≤ 180 h" fails at L0, and the item 13 rule decides.
+  - *Since 2026-11-18,* G3 tests both figures separately: the matrix against 180 h and
+    the all-in figure against 240 h (item 13).
 - **The init-gain smoke runs and the forward pass** (Flag 22). μ's linear path scales as
   g², but a LayerNorm-ed residual stream before `out_proj` makes the realized output scale
   roughly as g. Only `in_proj` and `out_proj` are scaled; upstream tabular scales every
@@ -2823,7 +2854,8 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     What H2 now tests is a within-domain median split, not the μ = 1 boundary.
 30. **05 G3 — the degradation rule's executor pins (§8 item 13).** The user ruled the two
     steps and their order. Four readings were the executor's, stated so they can be
-    challenged:
+    challenged. *Status after the user's 2026-11-18 decisions (fix round 2), at the end
+    of this flag.*
     - *"Total spend" is all-in* (reading R2): the matrix rows plus the LR sweeps and the
       fixed-horizon continuations. The other reading (R1, matrix rows only) would leave
       step 2 inert in every scenario of the 05 G3 table and gives L0-A at 176.9 h in (a),
@@ -2839,6 +2871,20 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     planning number that the 05 G3 table holds fixed. 02 §4.2's horizon definition (25%
     of each arm's budget, every cell) may make it low at Table 11's tabular rates. The
     pilot replaces it.
+
+    *Correction and status (fix round 2, 2026-11-18).*
+    - *The correction.* "Total spend" was the controller brief's paraphrase, not the
+      user's words ("projects over 180 h"). The all-in reading came from the checkpoint
+      question, which had framed the overspend all-in, not from the ruling.
+    - *All-in P ≤ 180 h (R2):* **superseded.** The user chose the two-threshold test:
+      (i) matrix ≤ 180 h and (ii) all-in ≤ 240 h. It is neither R1 nor R2.
+    - *SC nesting:* **user-approved.**
+    - *Slot cost and byte-order tie-break:* **executor pin, accepted by the controller.**
+    - *L2 grid {3e-4, 1e-3}:* reuses 05 §5.3, **user-approved.**
+    - *New:* the TAB ID rule (05 G3; 03 §1b.2), an **executor pin, for user
+      confirmation at the G1 checklist.**
+    - Under the two tests, the planning-rate plan passes at L0-A. Table 11's rates give
+      L1-B, and L2 is not reached in any of the three scenarios.
 31. **§7.1 — the interfaces for the new fields (review finding I2).** Plan Task 11's
     `data_side_from_sigma(sigma, …)` could not produce `lam_centred`, which needs X, or
     the sorted count's inputs, which need all N clamped Σ₁₁ eigenvalues and Σ_X1's

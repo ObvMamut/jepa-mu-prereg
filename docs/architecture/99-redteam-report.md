@@ -483,6 +483,11 @@ items 12–14; ledger entry 2), lines 24–32 record the review fixes, and lines
 adjudicate the flags the round raised. Earlier lines keep their text and gain closing
 notes where the second checkpoint changed them.
 
+Lines 39 onward are new in **Task 3b fix round 2** (2026-11-18). A scoped re-review of
+round 1 found one decision-gated Important item, the budget test, and four Minors. The
+user decided the gated items on 2026-11-18 (ledger entry 3). Lines 21, 34 and 38 gain
+closing notes.
+
 1. *07 §8 item 1 (§6.2 lines 13, 14, 20; §6.3 line 12) — the smoke pair:* **RULED by user
    2026-11-09: option B.**
    - The two G2 runs vary the predictor init gain g ∈ {1, 2.5, 5, 10, 25, 40, 50, 100,
@@ -618,13 +623,16 @@ notes where the second checkpoint changed them.
     - The executor's pins: the cell sets 9 / 6 / 9, the unrounded means, `np.median`,
       `>=`, no recomputation, and the two field names (line 33).
 21. *Second checkpoint — the G3 budget degradation rule (I1):* **RULED by user 2026-11-09
-    (second checkpoint): if the G3 pilot projects total spend > 180 h, first drop to 2
-    tabular slots (still ≥ 2 datasets per domain), then cut LR-sweep breadth;
-    pre-registered and outcome-blind.**
+    (second checkpoint): "If the gate-3 pilot projects over 180 h, drop to 2 tabular
+    slots first (still ≥ 2 datasets per domain), then cut LR-sweep breadth"; pre-registered
+    and outcome-blind.** (Corrected in fix round 2: round 1 quoted this as "total spend",
+    which was the controller brief's paraphrase, not the user's words.)
     - The full rule and the re-stated budget table are in 05 G3. It is glossed on
       experiment-design §1, §4 and §6, research-question §1 and decision-memo §4.1, §4.2
       change 1 and §5 trigger 2. The ledger's open items carry it.
     - The executor's pins are at line 34.
+    - *Completed by the user on 2026-11-18 (line 39):* the two-threshold test and the cut
+      order.
 22. *Second checkpoint — confirmations:* **RULED by user 2026-11-09 (second checkpoint):
     the extra glosses stay (line 10), and the upstream sorted count stays report-only on
     the three anchor-row cells and need not tie (lines 3 and 16).**
@@ -668,13 +676,58 @@ notes where the second checkpoint changed them.
       under which step 2 can ever act. But it also means SC-A no longer fits even at
       planning rates. Under R1, matrix rows only, the rule's choices would be L0-A,
       L1-B and L1-B in the three scenarios.
+    - *Corrected and settled in fix round 2 (line 39).* "It matches the ruling's words"
+      was wrong. The ruling says "projects over 180 h", and "total spend" was the
+      controller brief's paraphrase. The real reason for the all-in reading was that the
+      checkpoint question had framed the overspend all-in. The user then chose neither
+      R1 nor R2 but a two-threshold test.
+    - Final status:
+      - all-in P ≤ 180 h: superseded;
+      - SC nesting: user-approved;
+      - slot cost and tie-break: executor pin, accepted by the controller;
+      - the L2 grid {3e-4, 1e-3}: reuses 05 §5.3, user-approved.
 35. *07 Flag 31 — §7.1 signatures:* **ACCEPT; the controller must carry it** (line 19).
 36. *07 Flag 32 — the step-0 record:* **ACCEPT.** It is a diagnostic only, never a re-seed.
 37. *01 Flag 17 — the final LayerNorm:* **ACCEPT.** It is a recipe fact, and the
     parameter counts are unchanged at their precision.
 38. *Pre-existing gap carried, not fixed:* the exact rule by which G3 picks the 3
     tabular IDs "from pilot timing" among the filed rows is still not pinned. It predates
-    this round. It is in the ledger's open items.
+    this round. It is in the ledger's open items. *Pinned in fix round 2 (line 41).*
+39. *Fix round 2 — the budget test and the cut order:* **DECIDED by user 2026-11-18.**
+    - *The test.* G3 passes iff both (i) the projected training matrix (rows 1–14) is
+      ≤ 180 h and (ii) the all-in projection (the matrix plus the LR sweeps and the
+      fixed-horizon continuations) is ≤ 240 h. This supersedes round 1's all-in-≤-180
+      reading.
+    - *The order.* Degradation walks the levels in order until both hold, with
+      SpeechCommands shrinking first: SC A → B → C nests inside each level. Then the
+      costliest tabular slot is dropped (ties by byte order), then the 2-point sweep
+      {3e-4, 1e-3} applies. L2 stays live because it lowers (ii).
+    - *Written into* 05 G3, §5.3, §5.5, §5.6 and §8.2; 03 §6 and Flag 26; 02 §4.2, §9 and
+      Flag 11; 07 §8 item 13 and Flag 30; the ledger (entry 3); 00-PROJECT; and new
+      2026-11-18 marked glosses beside each round-1 gloss in experiment-design §1, §4 and
+      §6, research-question §1 and decision-memo §4.1, §4.2 change 1 and §5 trigger 2.
+      The round-1 glosses are kept, and the new ones mark them superseded.
+    - *Re-stated table* (05 G3): L0-A at planning rates (matrix 176.9 h, all-in
+      196.9–204.9 h), and L1-B at Table 11's rates (matrix 161.3 / 167.7 h). L2 is not
+      reached in any scenario.
+40. *Re-review Minor 3 — `>=` and one-sided classes after gate 3:* **FIXED.** 04 §7.3
+    now scopes "both classes non-empty" to the frozen 9 / 6 / 9 set. It pins the
+    one-sided case after a drop, swap or SC choice: scored as filed, balanced accuracy
+    exactly 0.5, cannot pass, counts toward falsification, and θ\* is not recomputed.
+41. *The TAB ID rule (re-review, out of scope, pin before G1):* **PINNED as an executor
+    pin, for user confirmation at the G1 checklist** (05 G3; 03 §1b.2).
+    - The primaries stand.
+    - A primary is replaced only if it is infeasible even at L2-C. Its replacement is the
+      next feasible alternate in §1b order (`higgs`, then `aloi`), each with its own
+      timing run.
+    - If none remains, the primary is dropped, and that drop counts as L1's.
+42. *Re-review Minors 2, 4 and 5:* **FIXED.**
+    - Minor 2: the pin status is now worded the same way in every file (line 34's final
+      status).
+    - Minor 4: 00-PROJECT states the two-threshold test with both figures.
+    - Minor 5: "top/bottom of the range" is defined as the named items' planning range,
+      and research-question H2's "< 12 of 24" gets a 2026-11-18 gloss for the 21-cell
+      case.
 
 **Still open after the checkpoint** (not on its list):
 - 07 Flag 19a: research-question.md:57, "EMA rate, mask ratio, and predictor scale are

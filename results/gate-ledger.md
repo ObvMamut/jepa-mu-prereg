@@ -243,4 +243,89 @@ gate that covers its week.
   - **Still open from Entry 1:** 07 Flag 19a (research-question.md:57) and Flag 19b
     (research-question.md:62).
 
-<!-- Next: Entry 3 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->
+---
+
+## Entry 3 — Correction of Entry 2, and the user's budget decisions (2026-11-18)
+
+- **Event:** correction of Entry 2, plus a pre-freeze user decision on the two items
+  Entry 2 left open for confirmation. This is not G1. Nothing is hashed or tagged.
+- **Why a new entry.** The ledger is append-only (Rules). The one-time exception was spent
+  on Entry 1, so Entry 2's text stays as written and this entry corrects it.
+- **Date (UTC):** 2026-11-18
+- **Decided by:** the user (decisions 1 and 2 below, chosen via the checkpoint question
+  with the recommended options). The executor pinned the TAB ID rule; it awaits the
+  user's confirmation at the G1 checklist.
+- **Evidence:**
+  - a scoped re-review of fix round 1 (commit `2cdcda5`). It found one decision-gated
+    Important item, the budget test, plus four Minors;
+  - experiment-design §6's matrix and its reserve items;
+  - T-JEPA's Table 11 rates.
+- **Correction of Entry 2.**
+  - Entry 2 item 2 says "If the G3 pilot projects total spend above 180 h". The user's
+    words were: "If the gate-3 pilot projects over 180 h, drop to 2 tabular slots first
+    (still ≥ 2 datasets per domain), then cut LR-sweep breadth." "Total spend" was the
+    controller brief's paraphrase.
+  - Fix round 1 read it as all-in spend ≤ 180 h. The reason it gave, that this "matches
+    the ruling's words", was wrong. The real reason was that the checkpoint question had
+    framed the overspend all-in.
+  - Entry 2's first open item ("the reading of 'total spend'") is settled by decision 1.
+    Its "SC nesting and slot-cost" item is settled by decision 2 and the controller's
+    acceptance. Its "TAB selection rule" item is pinned below, pending confirmation.
+- **Outcome:** ruled. These decisions are binding, and the spec now carries them:
+  1. **The budget test.** G3 passes iff **both** hold:
+     - (i) the projected training matrix (experiment-design §6 rows 1–14) is ≤ 180 h;
+     - (ii) the all-in projection (the matrix plus the LR sweeps and fixed-horizon
+       continuations) is ≤ 240 h, which keeps constraints.md's ≥ 20% margin on 300 h.
+
+     Degradation walks the levels in order until both hold. This supersedes the
+     all-in-≤-180 reading. The 2-point sweep (L2) stays live because it lowers (ii).
+  2. **The cut order.** SpeechCommands shrinks first: 03 §6's A → B → C nests inside
+     each level, so L0-A, L0-B, L0-C come before L1-A and so on. Then the costliest
+     tabular slot is dropped, then the 2-point sweep {3e-4, 1e-3} applies.
+  - *Status of each pin:*
+    - the all-in P is superseded;
+    - the SC nesting is user-approved;
+    - the slot cost and its byte-order tie-break are an executor pin, accepted by the
+      controller;
+    - the L2 grid reuses 05 §5.3 and is user-approved.
+  - *The planning arithmetic under the decided rule* (05 G3 table, hand-checked):
+    - planning rates: **L0-A**, matrix 176.9 h ✓, all-in 196.9–204.9 h ✓;
+    - Table 11 for row 10: **L1-B**, Jannis dropped and SC-B, matrix 161.3 h ✓,
+      all-in 181.3–189.3 h ✓;
+    - Table 11 for rows 10 and 11: **L1-B**, matrix 167.7 h ✓, all-in 187.7–195.7 h ✓;
+    - L2 is not reached in any of the three.
+  - *Also fixed in the same round:*
+    - 04 §7.3 now pins the case where a gate-3 drop, swap or SC choice leaves a
+      domain's prediction one-sided: scored as filed, balanced accuracy 0.5, cannot
+      pass, and θ\* is not recomputed;
+    - 00-PROJECT states both budget figures;
+    - research-question H2 has a gloss for "< 12 of 21" after a drop;
+    - the pin status is worded the same way across 05, 07, 99 and the glosses.
+- **Records:**
+  - `docs/architecture/05-experiments.md` G3 (the test, the rule, the TAB ID rule and
+    the re-stated table);
+  - `07-mu-estimator.md` §8 item 13 and Flag 30;
+  - `03-data.md` §1b.2 and §6;
+  - `99-redteam-report.md` §6.4 lines 39–42;
+  - new glosses marked "Gloss (gate-1 checkpoint, 2026-11-18, user-approved)" in
+    `research/question/experiment-design.md` §1, §4 and §6, `research-question.md` §1
+    and H2, and `decision-memo.md` §4.1, §4.2 change 1 and §5 trigger 2. Each one marks
+    the 2026-11-09 gloss beside it as superseded where they differ, and the old glosses
+    are kept.
+- **Commit / tag:** this entry's commit, subject `docs: gate-1 checkpoint fixes round 2
+  (user budget decisions)`. It corrects Entry 2, whose commit is `2cdcda5`. There is no
+  tag, because this is not G1.
+- **Open items carried forward:**
+  - **The TAB ID rule — executor pin, for user confirmation at the G1 checklist.**
+    - The three pre-listed tabular primaries stand.
+    - A primary is replaced only if it is infeasible: the budget test fails even at L2-C
+      with that slot and the cheapest other primary.
+    - Its replacement is the next feasible alternate in 03 §1b order (`higgs`, then
+      `aloi`), each with its own P1-style timing run.
+    - If none remains, the primary is dropped, and that drop counts as L1's (05 G3;
+      03 §1b.2).
+  - **The 15–20 h sweep estimate** is still a planning number. It enters test (ii) only.
+  - **P0 CPU time** is unchanged from Entry 2.
+  - **07 Flags 19a and 19b** are still open from Entry 1.
+
+<!-- Next: Entry 4 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->

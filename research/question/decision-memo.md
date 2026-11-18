@@ -242,6 +242,11 @@ is half-published.
 > outcome-blind route: the gate-3 degradation rule under §5 trigger 2 below. Every domain
 > keeps ≥ 2 datasets. Record: `docs/architecture/07-mu-estimator.md` §8 item 13.
 
+> **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decisions of 2026-11-18 fix
+> when that route is taken: only after SpeechCommands has been subsampled, and only if the
+> gate-3 budget test still fails. The test needs both (i) the training matrix ≤ 180 h
+> and (ii) the all-in projection ≤ 240 h (§4.2 change 1 and §5 trigger 2 glosses).
+
 Headline framing (change 8): the paper leads as the **first external-validity test of the
 field's only quantitative dynamics theory (2610.02344) outside its home regime, and the
 first candidate mechanism for 2609.31680's backbone-dependence puzzle**. The zero-GPU
@@ -273,6 +278,19 @@ true ρ = 0.8 read as ~0.66–0.72).
    > rule applies (§5 trigger 2 gloss). The all-in reading is the executor's and is marked
    > for the user's confirmation (`docs/architecture/07-mu-estimator.md` §8 item 13,
    > Flag 30).
+
+   > **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decision of
+   > 2026-11-18. It **supersedes** the gloss above, which tested "≤ ~180 h" on the all-in
+   > spend. The user's 2026-11-09 words were "If the gate-3 pilot projects over 180 h …";
+   > "total" was a paraphrase.
+   > - "≤ ~180 h" is tested on the **training matrix** (experiment-design §6 rows 1–14).
+   > - A second test is added: the **all-in** projection (the matrix plus the
+   >   reserve-funded LR sweeps and fixed-horizon continuations) must be ≤ 240 h, the
+   >   working cap.
+   > - The re-budget passes only if both hold.
+   > - At planning rates both do (176.9 h; 196.9–204.9 h). At T-JEPA's Table 11 rates
+   >   neither holds at first, and the degradation rule decides (§5 trigger 2 glosses).
+   > - Record: `docs/architecture/05-experiments.md` G3; ledger entry 3.
 2. **Freeze and timestamp the full μ pipeline** (tokenizers, mask distributions,
    aggregation = unstable-mode count primary, listed secondaries) with a code hash before
    any GPU run. This is also the scoop insurance — a hard week-one milestone.
@@ -368,6 +386,25 @@ actually costed; scoop sweep re-run at commit time.
    > brings the projected total spend to ≤ ~180 h. Every input is pilot timing. Record:
    > `docs/architecture/05-experiments.md` G3; `docs/architecture/07-mu-estimator.md` §8
    > item 13.
+
+   > **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decisions of
+   > 2026-11-18. They **supersede** two points of the gloss above: its test ("projected
+   > total spend to ≤ ~180 h") and its order.
+   > - *The user's words* (2026-11-09) were: "If the gate-3 pilot projects over 180 h,
+   >   drop to 2 tabular slots first (still ≥ 2 datasets per domain), then cut LR-sweep
+   >   breadth."
+   > - *The test.* "Under ~180 h" means **both** (i) the projected training matrix
+   >   ≤ 180 h and (ii) the all-in projection (the matrix plus the reserve-funded LR
+   >   sweeps and fixed-horizon continuations) ≤ 240 h.
+   > - *The order.* The steps are walked in order until both hold:
+   >   1. SpeechCommands shrinks first (subsample rule A → B → C);
+   >   2. then one tabular slot is dropped, with A → B → C again;
+   >   3. then the LR sweep is cut to {3e-4, 1e-3}, with A → B → C again.
+   > - The trigger fires only if no step passes both tests.
+   > - The choice of tabular slot (the costliest, ties by byte order) is the executor's
+   >   pin, accepted by the controller, not a user ruling.
+   > - Record: `docs/architecture/05-experiments.md` G3; ledger entry 3.
+
 3. **Pipeline trigger:** the μ computation itself fails to produce a stable, pre-specifiable
    statistic on the pilot data (e.g. the unstable-mode count is degenerate — all-zero or
    all-saturated — across the grid under every pre-listed secondary), making the
