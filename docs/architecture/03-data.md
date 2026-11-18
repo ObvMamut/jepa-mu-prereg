@@ -858,7 +858,7 @@ Computing them on all splits would be a (mild, classic) leak.
 | FordA tokenization | First 496 samples (31 patches × 16), **the trailing 4 samples are dropped**; non-overlapping patch length 16 → **31 tokens** | 500 is not divisible by 16; the design table says "31 tok", which implies truncation — we pin truncation at the end, where FordA's spectral content is least informative (see Flags) |
 | ElectricDevices | Patch length 8 → **12 tokens** | As designed (96/8 = 12, exact) |
 | PenDigits | Patch length 1 per channel → 8 tokens/channel × 2 channels = **16 tokens**, each token = one (timestep, channel) sample; a learned channel embedding is added to each token (see `01-model.md`) | The design pins "per-channel patches + channel embedding" but not the patch length. With only 8 timesteps, patch 2 would leave 8 total tokens, which degenerates under span masking (one mean-span-4 mask ≈ half the sequence in one block). 16 tokens keeps the pinned mask distribution meaningful and gives μ a richer correlation spectrum. **Red-team cross-check 2026-11-09: `01-model.md` §2.2 pins the same patch length 1 → 16 tokens, and its §3.2 now carries this doc's time-aligned cross-channel masking — consistent.** |
-| Mask distribution | Contiguous-span masking in **time**, ratio 0.5, mean span 4 tokens (geometric span lengths, clipped to the sequence; "mean span 4" is the nominal 1/p of `01-model.md` §3.2's Geometric(1/4) truncated to [1, 8], realized mean ≈ 3.11; Flag 34); for PenDigits, masked timesteps are masked **in both channels simultaneously**; for any multichannel series, in all C channels simultaneously with C·round_half_up(0.5·T) masked tokens (R5 of §1b.1) | Ratio/span as designed. Time-aligned masking across channels prevents the trivial shortcut of copying the co-located visible channel instead of learning temporal structure |
+| Mask distribution | Contiguous-span masking in **time**, ratio 0.5, mean span 4 tokens (span lengths ℓ ~ Geometric(1/4) conditioned on ℓ ≤ 8; each span lies wholly inside the sequence because its start is drawn on {0, …, S − ℓ}, so nothing is clipped; "mean span 4" is the nominal 1/p of `01-model.md` §3.2's Geometric(1/4) truncated to [1, 8], realized mean ≈ 3.11; Flag 34); for PenDigits, masked timesteps are masked **in both channels simultaneously**; for any multichannel series, in all C channels simultaneously with C·round_half_up(0.5·T) masked tokens (R5 of §1b.1) | Ratio/span as designed. Time-aligned masking across channels prevents the trivial shortcut of copying the co-located visible channel instead of learning temporal structure |
 
 ### 3.2 Audio (both AU slots share one pipeline)
 
@@ -875,7 +875,7 @@ the plan. The pilot procedure that fixes (and freezes) the final choice is §6; 
 | Log + normalize | `log(mel + 1e-6)`; then per-mel-bin standardization using train-split mean/std (stored in manifest) |
 | Storage | float16, shape (32, 32), precomputed **once** to `data/processed/` so training epochs are GPU-bound, not IO-bound (experiment-design §1) |
 | Tokenization | 4×4 patches → 8×8 = **64 tokens** |
-| Mask distribution | Time×frequency block masking, ratio 0.5, 4×4-token blocks: **two non-overlapping 4×4 blocks** per draw (top-left corners uniform on the 5×5 valid grid, rejection-sampled for overlap) → exactly 2 × 16 = 32 of 64 tokens masked, every draw (`01-model.md` §3.2, canonical — an exact masked count removes per-batch loss variance and makes the μ-side Monte Carlo cheaper to converge; an earlier draft here sampled blocks until ≥ 0.5 coverage, superseded) |
+| Mask distribution | Time×frequency block masking, ratio 0.5, 4×4-token blocks: **two non-overlapping 4×4 blocks** per draw (top-left corners uniform on the 5×5 valid grid, drawn top then left, block 1 then block 2; an overlapping pair is redrawn whole) → exactly 2 × 16 = 32 of 64 tokens masked, every draw (`01-model.md` §3.2, canonical — an exact masked count removes per-batch loss variance and makes the μ-side Monte Carlo cheaper to converge; an earlier draft here sampled blocks until ≥ 0.5 coverage, superseded) |
 
 Arithmetic check for the frame count: with center=True, `n_frames = 1 + floor(16000/512) = 32`. ✓
 Empirical check (2026-11-09, pinned torchaudio): the exact `MelSpectrogram` above applied to
@@ -892,7 +892,7 @@ path from §2.2.
 | Numerical features | z-score with train-split mean/std; missing values → train-split median, imputation count recorded in manifest | Boring and standard; quantile tricks would add an unforced degree of freedom to the μ input |
 | Categorical features | Stored as integer codes; the literal value `"?"` (Adult) is **its own category**, not missing (OpenML returns it as NaN, so a NaN in a categorical column becomes the level `__missing__`, never imputed). The tokenizer expands each code to a **one-hot raw token** of width **min(n_levels_train, 15) + 1** (R6 of §1b.1 is the exact rule: ties by code order, `__missing__` counted as a level, the last slot pooling every rarer or unseen level): the 15 most frequent train-split levels keep their own slots, all rarer levels share the last (pooled) slot, and categories unseen in train map to that same pooled slot (`01-model.md` §2.2, canonical — μ's data-side spectrum needs an un-learned vector representation, and a bare integer index would impose a fake ordinal structure) | Adult's "?" is informative non-response; dropping or imputing it discards signal and changes published row counts |
 | Tokenization | **One token per feature**, FT-Transformer-style: the tokenizer emits a width-1 standardized scalar per numerical feature and the one-hot of the row above per categorical feature; the learned per-feature affine embedding of each is on the family side (`01-model.md` §2.3, §4.2) → Adult 14, Helena 27, Jannis 54 tokens (pool alternates: Higgs 28, ALOI 128) | As designed (T-JEPA semantics, arXiv:2410.05016). Note Jannis' 54 tokens exceeds the design's "TS/tabular cells use ≤ 32 tokens" throughput aside — see Flags |
-| Mask distribution | Random feature-subset masking, ratio 0.5 (uniform over features, resampled per step); exactly round_half_up(0.5·F) of the F feature tokens (Adult 7, Helena 14, Jannis 27, Higgs 14, ALOI 64) | T-JEPA semantics (arXiv:2410.05016), as designed |
+| Mask distribution | Random feature-subset masking, ratio 0.5 (uniform over features, resampled per step); exactly k = round_half_up(0.5·F) of the F feature tokens, the first k entries of `rng.permutation(F)` (Adult 7, Helena 14, Jannis 27, Higgs 14, ALOI 64) | T-JEPA semantics (arXiv:2410.05016), as designed |
 
 ### 3.4 Anchor (CIFAR-100)
 
@@ -1624,3 +1624,21 @@ lines 25–26).**
     - *R3's (C, L) (§1b.1), the smoke rows' tokenizer (§1b.2) and the §3.3 Tokenization
       row* ("embedding lookup" contradicted the one-hot rule) are reworded.
     - *Not in this doc.* Fix 5 of the report, the sentence for 07 D2, is 07's to carry.
+
+**Added 2026-11-18 (clean-room mask clarifications; adjudication in
+`99-redteam-report.md` §6.5 line 31).**
+
+40. **Clean-room mask clarifications, 2026-11-18 (§1b.4).** An independent implementation of
+    `masks.py` matched production on all 37 mask rows
+    (`docs/audits/cleanroom-masks-2026-11-18.md`, §7 fixes 9 to 11). Each edit records what
+    production already does, and no rule changes.
+    - *Time series.* The table said "geometric span lengths, clipped to the sequence".
+      Nothing is ever clipped, because the start is drawn on {0, …, S − ℓ}. It now says
+      ℓ is conditioned on ℓ ≤ 8 (01 Flag 19) and that every span lies inside the sequence.
+    - *Audio.* The corners are drawn top then left, block 1 then block 2, and an
+      overlapping pair is redrawn whole (01 Flag 27).
+    - *Tabular.* The k masked tokens are the first k entries of `rng.permutation(F)`. The
+      alternative `rng.choice(F, k, replace=False)` has the same distribution and a
+      different stream.
+    - *Authority.* 01 §3.2 stays the canonical statement of the algorithms. This table
+      carries the same wording and no more.

@@ -938,7 +938,7 @@ operational restatement and must never drift from it.
 | Hyp. | Family | Pass requires | Falsified iff |
 |---|---|---|---|
 | H1 | **confirmatory** | within-domain ρ(μ-count, d) ≥ +0.5 in ≥ 2 of 3 domains, AND ρ_pooled > 0 with 95% bootstrap CI excluding 0 | pooled CI includes 0, OR domain ρ ≤ 0 in ≥ 2 of 3 domains |
-| H2 | **confirmatory** | balanced sign accuracy ≥ 0.75 in each domain with ≥ 6 resolvable cells | balanced-accuracy 95% CI includes 0.5 in ≥ 2 domains with enough resolvable cells; OR < 12 of 24 cells resolvable → H2 declared **underpowered** (reported as such, never spun as support) |
+| H2 | **confirmatory** | balanced sign accuracy ≥ 0.75 in each domain with ≥ 6 resolvable cells | balanced-accuracy 95% CI includes 0.5 in ≥ 2 domains with enough resolvable cells; OR < 12 of 24 cells resolvable → H2 declared **underpowered** (reported as such, never spun as support); OR fewer than 2 domains scored after the edge rule and the one-sided exclusion → H2 declared **underpowered** (user decision, 2026-11-18; §7.3 item 3, "Minimum scored domains") |
 | H3 | secondary | main effects jointly ≥ 60% of non-seed variance, AND predictor-side ordering matches fitted backbone ordering (exact 3-rank match) in ≥ 2 of 3 domains | interaction share exceeds combined main effects; OR ordering mismatch in ≥ 2 domains while H1 holds |
 | H4 | secondary (localizing) | L1: ρ ≥ +0.7 in all 3 domains; mediation inequality holds per domain | L1 ρ < 0.4 or CI includes 0 in a domain → theory-scoping null for that domain; L1 holds + L2 fails → mechanism-level null |
 | H5 | secondary | Δρ ≥ 0.10 vs **every** control, each with one-sided 90% CI above 0 | any control ties or beats μ (one-epoch parity specifically kills the "before any training" headline → pre-committed reframe, decision-memo change 8) |
@@ -1201,3 +1201,13 @@ adjudication in `99-redteam-report.md` §6.4).**
     §7.1 (07 Flag 38, F11).** C1's `n_train` is the row count of `train.npz`'s `x`, and C2
     uses natural logs and the `math.fsum` closed-form OLS. These were implemented that way
     already, so no value and no rule changes. This is documentation only.
+
+**Added 2026-11-18 (the verbatim table's pointer; adjudication in
+`99-redteam-report.md` §6.5 line 31).**
+
+15. **§7.6 — H2's row now points at the scored-domains minimum.** The row restates
+    `research-question.md` §4 "verbatim", and it had only the "< 12 of 24 cells" underpowered
+    condition. The user's minimum (H2 needs at least 2 scored domains, §7.3 item 3 and Flag
+    13) is a second route to "underpowered", so the row now names it. Without the pointer a
+    reader who checks only the table would think H2 can pass on one scored domain. No rule
+    changes. The research-question gloss of 2026-11-18 already carries the minimum.

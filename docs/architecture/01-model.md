@@ -147,16 +147,17 @@ sampling algorithms are pinned here.
 
 **Time series — contiguous spans, ratio 0.5, mean span 4.**
 With T tokens, target masked count M = round_half_up(0.5·T) (FordA 16, ElectricDevices 6,
-PenDigits 8). Repeat: draw span length ℓ ~ Geometric(p = 1/4) truncated to [1, 8]
+PenDigits 8). *Summary; the bullets below are binding, and for C > 1 the loop counts
+timesteps (M_t), not tokens (M = C·M_t).* Repeat: draw span length ℓ ~ Geometric(p = 1/4) truncated to [1, 8]
 (mean ≈ 4), draw a start position uniformly in the valid range, reject on overlap with
 already-placed spans; stop when the masked count reaches M, trimming the final span to
 hit exactly M.
 
-*The span-length distribution and the loop, exactly as `data/masks.py` implements them
-(controller ruling, 2026-11-18; Flag 19).*
+*The span-length distribution and the loop, as pinned here; `data/masks.py` implements
+exactly this (controller ruling, 2026-11-18; Flags 19 and 27).*
 - **"Truncated" means conditioned, not clipped.** P(ℓ = k) ∝ (3/4)^(k−1)·(1/4) for
-  k = 1…8, and 0 above 8. The sampler draws ℓ ~ Geometric(1/4) on {1, 2, …} and redraws
-  while ℓ > 8. It never replaces an ℓ > 8 by 8.
+  k = 1…8, and 0 above 8. The sampler draws ℓ = `int(rng.geometric(0.25))` (numpy's
+  Geometric on {1, 2, …}) and redraws while ℓ > 8. It never replaces an ℓ > 8 by 8.
 - **"Mean ≈ 4" is the nominal mean 1/p = 4.** The realized mean is ≈ 3.11 after
   truncation, before overlap rejection and the final trim. Both of those shift the
   lengths actually placed further. The computation: the eight weights sum to
@@ -164,7 +165,7 @@ hit exactly M.
 - **The loop, per sample.** S is the number of timesteps and M_t = round_half_up(0.5·S)
   the target count. Repeat while fewer than M_t timesteps are covered:
   1. draw ℓ as above;
-  2. draw the start uniformly on {0, …, S − ℓ};
+  2. draw the start as `int(rng.integers(0, S − ℓ + 1))`, i.e. uniformly on {0, …, S − ℓ};
   3. if [start, start + ℓ) shares any timestep with a span already placed, reject it
      and go back to step 1. **Both ℓ and the start are redrawn**, not the start alone;
   4. otherwise place it. If it would cover more than the M_t − count timesteps still
@@ -175,8 +176,10 @@ hit exactly M.
   redrawing ℓ makes the loop end with probability 1.
 - **Channels.** The resulting timestep mask is applied to all C channels; token index =
   S·c + t.
-- Every draw uses the passed `numpy.random.Generator` sequentially, so one call for n
-  draws equals n calls for one draw (07 D3).
+- Every draw uses the passed `numpy.random.Generator` sequentially, in the order written
+  here (per attempt: ℓ, then start), so one call for n draws equals n calls for one draw
+  (07 D3). The exact stream is that of these numpy calls under the `uv.lock` numpy (2.3.5,
+  PCG64). A re-implementation outside numpy reproduces the distribution, not the stream.
 
 For PenDigits, spans are drawn over the 8 **timesteps** and applied to **both channels
 simultaneously** (M = 8 tokens = 4 masked timesteps × 2 channels). In general, for C
@@ -191,20 +194,26 @@ task degenerates to interpolation — the span structure is what makes the TS ce
 informative about γ at all.
 
 **Audio — time×frequency blocks, ratio 0.5, 4×4-token blocks.**
-On the 8×8 token grid, draw two non-overlapping 4×4 blocks (top-left corners uniform on
-the 5×5 valid grid; rejection-sample overlap). 2 × 16 = 32 tokens = exactly ratio 0.5,
+On the 8×8 token grid (raster index 8·r + c), draw two non-overlapping 4×4 blocks: block
+1's top = `rng.integers(0, 5)`, then its left = `rng.integers(0, 5)`, then block 2's top
+and left the same way. If the blocks share a token, redraw the **whole pair**. Redrawing
+block 2 alone never ends when block 1's corner lies in {1, 2, 3}². The union is uniform
+over the 48 non-overlapping unordered pairs. 2 × 16 = 32 tokens = exactly ratio 0.5,
 every draw. Why exact: a deterministic masked count removes one source of per-batch loss
 variance for free and makes the μ-side Monte Carlo cheaper to converge.
 
 **Tabular — random feature subset, ratio 0.5.**
-Uniformly choose exactly round_half_up(0.5·F) feature tokens (T-JEPA semantics, 2410.05016):
+Uniformly choose exactly k = round_half_up(0.5·F) feature tokens (T-JEPA semantics,
+2410.05016): the target is the first k entries of `rng.permutation(F)`, one call per sample
+(`rng.choice(F, k, replace=False)` has the same distribution but a different stream):
 Adult 7, Helena 14, Jannis 27, and the pool alternates Higgs 14 and ALOI 64.
 
 **Anchor (CIFAR-100) — I-JEPA multi-block, as Drive-vs-Decay's own collator implements it
 at 8×8 scale.** The mask has these parts:
 
-- 4 target blocks, each a rectangle covering 0.15–0.2 of the grid. Upstream's integer
-  sizing makes them 3×3 or 4×3, i.e. 9 or 12 tokens on 64.
+- 4 target blocks at nominal scale 0.15–0.2. Upstream's integer sizing makes them h×w =
+  3×3 or 4×3 (rows × columns), i.e. 9 or 12 tokens on 64 (0.141 or 0.1875 of the grid),
+  with P(4×3) = 17/33.
 - Target aspect ratio in [0.75, 1.5].
 - A context block at scale **0.8–0.9**, minus the union of the targets. Its aspect is
   fixed at 1 by upstream, so at 8×8 it is always 7×7.
@@ -976,3 +985,35 @@ adjudication in `99-redteam-report.md` §6.5 line 26).**
       never happens. The `tokenize`, `flatten` and `coord_token_index` interface and dtypes
       are stated.
     - No rule changes and no μ byte changes.
+
+**Added 2026-11-18 (clean-room mask clarifications; adjudication in
+`99-redteam-report.md` §6.5 line 31).**
+
+27. **Clean-room mask clarifications, 2026-11-18 (§3.2).** An independent implementation of
+    `masks.py`, written from the specs alone, matched production on all 37 `MASK_SPECS`
+    rows: 32 rows bit-exact under `rng(12345)` × 1,024 μ-mode draws, and the 5 tabular rows
+    bit-exact once the oracle used `rng.permutation(F)[:k]` (`docs/audits/cleanroom-masks-2026-11-18.md`,
+    §7 fixes 1 to 8). It found no defect. It found 19 ambiguities, and for 8 of them the
+    spec fixed the distribution but not the numpy call, so the exact stream was open. Each
+    edit writes down what production already does. No rule changes and no μ byte changes.
+    - *The calls (§3.2).* TS: ℓ = `int(rng.geometric(0.25))` redrawn while > 8, then
+      start = `int(rng.integers(0, S − ℓ + 1))`. Audio: top then left, each
+      `rng.integers(0, 5)`, block 1 then block 2. Tabular: the first k entries of
+      `rng.permutation(F)`. Why it matters: `choice(F, k, replace=False)` is just as
+      uniform but consumes the generator differently, so the pinned moments and
+      `mask_moments_sha256` would change.
+    - *The audio overlap rule.* The whole pair is redrawn. Redrawing block 2 alone never
+      ends when block 1's corner lies in {1, 2, 3}² (probability 9/25), so only the pair
+      reading is well defined. The union is uniform over the 48 unordered pairs.
+    - *The stream's reproducibility (§3.2).* The stream is that of these numpy calls under
+      the `uv.lock` numpy (2.3.5, PCG64). The distribution can be re-implemented from the
+      spec, and the oracle shows it. The exact stream, and so the pinned values, need the
+      hashed module under that numpy. 01 §6.6's hostile re-run is a re-*run*, so it is
+      unaffected.
+    - *Wording.* The TS lead paragraph is marked a summary (the bullets win, and for C > 1
+      the loop counts timesteps, not tokens). The "implements them" line says the spec
+      pins the code, not the reverse. The multiblock target blocks are h×w = 3×3 or 4×3
+      with P(4×3) = 17/33 and the realized fractions 0.141 and 0.1875, because 9/64 is
+      below the nominal 0.15.
+    - *Not in this doc.* Fixes 12 to 17 of the report (D13's call order, the 07 §7 API row,
+      the t_min bound) are 07's, and are carried by 07 Flag 40.

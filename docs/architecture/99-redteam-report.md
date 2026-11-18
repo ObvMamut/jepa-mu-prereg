@@ -809,8 +809,8 @@ was the one item that also needed the user (§6.4 line 47); the user confirmed i
 Lines 15–24 were added by the pre-G1 docs batch 2 (the Task 10 and Task 11 rulings, the
 frozen-set ruling, C3's CSV fields and the data-helper review). Lines 25–27 were added by
 batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07). Lines
-28–30 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
-review, the user's minimum of 2 scored domains).
+28–31 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
+review, the user's minimum of 2 scored domains, the clean-room mask review).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -881,7 +881,9 @@ review, the user's minimum of 2 scored domains).
 12. *07 Flag 33 / 03 Flag 36 — the anchor's p_tgt is 0.428373 exactly, not ≈ 0.435:*
     **ACCEPT** (the Task 5 review's analytic derivation).
     - *The derivation.* The 4×3 target block has probability 17/33 and the 3×3 block
-      16/33; this was enumerated over all 2²⁴ float32 u. The union coverages are
+      16/33; this was enumerated over all 2²⁴ float32 u. Under the float64 u that `masks.py`
+      draws, P(4×3) = 17/33 to within 1e-16, and the float32 value differs by 1.4e-8, so
+      0.428373 holds for both. The union coverages are
       0.393285 and 0.461398.
     - *The oracle's 0.4353.* It is one 40-batch size mix (25 of 40 batches drew 4×3,
       +1.4 SD), and the seven grid settings share it.
@@ -1086,6 +1088,31 @@ review, the user's minimum of 2 scored domains).
     - Recorded in 04 §7.3 and Flag 13, and in a research-question gloss that also separates
       the three authors (the user's minimum, the controller's trigger, and the executor's
       statement of the edge rule's consequences).
+31. *01 Flag 27 / 03 Flag 40 / 04 Flag 15 — clean-room mask clarifications (01 §3.2; 03
+    §1b.4; 04 §7.6):* **ACCEPT** (controller ruling; documentation now matches the code).
+    - An independent implementation of `masks.py`, written from the specs alone, matched
+      production on all 37 rows: 32 bit-exact under `rng(12345)` × 1,024 draws, and the 5
+      tabular rows bit-exact once it used `rng.permutation(F)[:k]`. 321 distributional tests
+      and 459 invariant checks found no defect. The anchor p_tgt is 0.4258880615 (spec
+      0.42589). Source: `docs/audits/cleanroom-masks-2026-11-18.md`, §4 to §7.
+    - *What the paper may claim.* The mask **distribution** can be re-implemented from the
+      spec alone. The **pinned values** (the 1,024-draw moments, `mask_moments_sha256`, the
+      anchor p_tgt 0.42589) can be reproduced only by the hashed module under the `uv.lock`
+      numpy (2.3.5, PCG64). The spec states distributions and supports, and 8 of the 19
+      ambiguities left the exact stream open. 01 §6.6's hostile re-run is a re-*run*, so it
+      is unaffected.
+    - Written into 01 §3.2 (the numpy calls, the whole-pair redraw, the stream statement,
+      the summary mark, the 3×3 or 4×3 wording) and 03 §1b.4 (clipping, corner order,
+      permutation prefix). Fix 18 of the report is the float64 note on line 12's derivation
+      of 0.428373 ("enumerated over all 2²⁴ float32 u"), added there.
+    - *04 §7.6.* The H2 row of the verbatim table now points at the user's minimum of 2
+      scored domains (line 30).
+    - *Carried by 07 Flag 40 (the clean-room agent's):* fixes 12 to 17, mainly D13's
+      multiblock call order (u_pred then u_enc as float64, top then left, one-value ranges
+      consume nothing, the per-batch interleaving), the §7 `masks.py` API row, the 40-batch
+      range wording and the t_min bound (0.4255/0.166 = 2.56 > 1). Fix 19 (the untracked
+      methods draft) is the paper-drafting side's.
+    - No rule changes and no μ byte changes.
 
 ---
 
