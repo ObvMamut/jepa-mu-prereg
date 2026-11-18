@@ -1,10 +1,10 @@
 # Pre-registration `prereg-v1`: the μ pre-flight gauge for JEPA pretraining benefit
 
-**Status: DRAFT, not frozen.** Fix round 2 (2026-11-18). It is written after the P0 μ run whose
-outputs it files, and before the freeze (plan
-`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`, Task 15 Steps 1–2). Every value
-that exists only at the freeze itself is an explicit `[TBD-FREEZE: …]` placeholder that names
-the file or command producing it. No version of this file has been tagged `prereg-v1` yet.
+**Status: DRAFT, not frozen.** Fix round 3 (2026-11-18), the last before the freeze. It is
+written after the P0 μ run whose outputs it files, and before the freeze (plan
+`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`, Task 15 Steps 1–2). Three values
+can be written only by the freeze step itself, and each is an explicit bracketed placeholder
+that names what goes there (§0, "Placeholders"). No version of this file has been tagged `prereg-v1` yet.
 
 [TBD-FREEZE: replace the status paragraph above with "Frozen at gate 1 on <YYYY-MM-DD> UTC. The
 freeze commit, which contains this file's final version, is tagged prereg-v1; the tag message
@@ -18,10 +18,16 @@ drafts of this file exist in the history and are not the pre-registration." The 
 - the user's answers to the eight pre-freeze closure questions Q1–Q8, each the closure
   register's recommended option 1 (§16.2);
 - the user's decision on the P0 saturation finding: **freeze as filed and disclose**, with
-  `frac_unstable_eq` an exploratory secondary (§16.3, §18).
+  `frac_unstable_eq` an exploratory secondary (§16.3, §18);
+- the user's choice of the private remote, `ObvMamut/jepa-mu-prereg` (§16.3, §2).
 
-The text below follows all of them. What the user still has to confirm at the G1 checklist is
-listed in §16.4. The G1 freeze itself will be gate-ledger Entry 6.
+The text below follows all of them. The rules listed in §16.4 are **not** user decisions: they
+are executor readings, executor pins and controller rulings, frozen as written and still
+pending the user's confirmation. The user, who stepped away and asked the project to proceed
+autonomously, reviews them after the tag and before any GPU run. A rejection is filed as a
+dated amendment of its own series before any GPU run (§2, §16.4). The G1 freeze itself will be
+gate-ledger Entry 6, which records that the user had not reviewed the §16.4 items at the
+tag.
 
 ---
 
@@ -66,9 +72,11 @@ the rules have different authority and a reader must be able to tell them apart:
 - **Controller ruling**: the agent that runs the project ruled, interpreting a binding text or
   a user decision. The user has not ruled on it unless the text says so.
 - **Executor pin** or **executor reading**: written by an implementing or documenting agent
-  where the binding files leave a choice open, and accepted by the controller. The user sees
-  these at the G1 checklist (closure register §0, class A), and §16.4 lists the ones still
-  marked for the user's confirmation.
+  where the binding files leave a choice open, and accepted by the controller. The closure
+  register's class A means "the executor writes the value; the user sees it at the G1
+  checklist" (register, "How to read this"). This freeze proceeds before the user has seen
+  them (§16.4 says why and what follows), and §16.4 lists every one still marked for the
+  user's confirmation, with the controller rulings the user has not ruled on.
 - **Spec**: a choice the specs derived from the binding files or the source paper, with no
   ruling.
 
@@ -78,11 +86,27 @@ the rules have different authority and a reader must be able to tell them apart:
 "DM" is `research/question/decision-memo.md`. "Ledger" is `results/gate-ledger.md`. "Dn" is
 decision n of 07 §4.
 
-**Placeholders.** `[TBD-FREEZE: …]` marks every value that exists only at the freeze: the
-freeze commit and date, the manifest and its hash, the remote's name, the arXiv version of
-2610.02344 re-checked then, and the re-runs of the environment and closure checks. Each says
-what goes there and which file or command produces it. At the freeze each is replaced by its
-value, and none may remain. Every value that P0 produced is already filled in.
+**Placeholders, and where freeze-time values live.** Values fall into three groups:
+
+- **Measured now, on the freeze candidate.** The *freeze candidate* is the final pre-freeze
+  tree: the tree that becomes the freeze commit, which adds to it only this file's three
+  filled placeholders and `prereg/MANIFEST-v1.sha256`. No certified byte (the frozen code, the
+  outputs, the dataset manifests, `uv.lock`) differs between the candidate and the freeze
+  commit, so a check run on the candidate holds for the commit. These checks are written in
+  full here: the `frozen_paths()` re-run and the empty-diff check (§3), the `uv.lock` hash and
+  the versions (§14), the frozen-set log since P0 (§15 part C), the dataset manifests' last
+  change and the determinism test (§18), and the re-check of the specs' stale wording (§17).
+- **Written by the freeze step: exactly three bracketed placeholders.** The status line at the
+  top (the freeze date), the manifest's contents and its sha256 (§19), and the arXiv version of
+  2610.02344 (§17). Each value exists before the freeze commit, and the controller's freeze
+  script fills all three. None may remain after it: the frozen file contains no placeholder.
+- **Existing only after the freeze commit: not in this file.** A file cannot contain the hash
+  of the commit that contains it, or anything that happens after that commit. The commit hash
+  and the tag time go in the tag message and ledger Entry 6; the GitHub receipt time, the
+  fresh-clone check at the freeze commit and the worktree `sha256sum -c` at the tag go in
+  Entry 6 (§2). **Results at the freeze commit itself are in Entry 6.**
+
+Every value that P0 produced is already filled in.
 
 **Where 05 §4.2's frozen-artifact list is covered.**
 
@@ -203,35 +227,80 @@ flowchart LR
     P --> C
     C -->|hash in message| T["annotated tag prereg-v1<br/>+ sha256(MANIFEST)"]
     T --> L["results/gate-ledger.md<br/>Entry 6 (G1 freeze)"]
-    T --> R["private remote<br/>receipt time"]
+    T --> R["private remote<br/>ObvMamut/jepa-mu-prereg<br/>receipt time"]
 ```
 
 **The procedure** (05 §4.3, plan Task 15 Steps 3–7):
 
 1. Hash every file of the frozen set and every filed output into
    `prereg/MANIFEST-v1.sha256` (sorted, relative paths; the exact command is in §19).
-2. Inline the manifest's full contents in §19 of this document, and replace every
-   `[TBD-FREEZE: …]` placeholder.
+2. Inline the manifest's full contents and its sha256 in §19 of this document, and fill the
+   other two placeholders (the status line and the arXiv version; §0, "Placeholders").
 3. Make **one commit** containing the frozen set, the manifest and this document, with the
    message `prereg: freeze mu pipeline + predictions (gate 1)`.
 4. Tag it: `git tag -a prereg-v1 -m "<commit>; <date -u>; sha256(MANIFEST-v1)=<hash>"`.
-5. Push the tag to a private remote, which records when it received the tag. This is a freeze
-   step, not an option, and the user names the remote at freeze time (05 §4.3 honesty note;
-   plan Task 15 Step 6).
-6. Append Entry 6 (the G1 freeze) to the ledger, with the tag, the commit hash, the UTC
-   timestamp, the remote's receipt time and the G1 checklist (plan Task 15 Step 7). Entry 5
-   already holds the user's G1-checklist decisions (§16.1). Entry 6 also carries the
-   "Correction of Entry 5" (99 §6.5 line 28; §16.4) and the corrected section references of
-   the ledger's header, which are not edited in place because the ledger is append-only
-   (controller ruling, 2026-11-18: closure register A66 is not applied as an edit).
+5. Push the branch `phase1-p0` and the tag to the private remote **`ObvMamut/jepa-mu-prereg`**
+   (github.com/ObvMamut/jepa-mu-prereg), which records when it received the tag. The push is a
+   freeze step, not an option (05 §4.3 honesty note; plan Task 15 Step 6). The user chose the
+   name and that the repository is private (user decision, 2026-11-18, recorded in the
+   controller's progress record at 17:59:46Z; §16.3). Pushing the branch puts this file's
+   earlier drafts on the remote as well, as the status line says: they are history, not the
+   pre-registration.
+6. Append Entry 6 (the G1 freeze) to the ledger (plan Task 15 Step 7). It records:
+   - the tag, the commit hash, the tag time and the remote's receipt time, with the raw
+     responses archived (below);
+   - the worktree check at the tag (`sha256sum -c prereg/MANIFEST-v1.sha256` in a scratch
+     `git worktree` of `prereg-v1`), `verify`'s exit status, and the fresh-clone check at the
+     freeze commit;
+   - that **the user had not reviewed the §16.4 items at the tag**, which are frozen as
+     written and pending the user's confirmation, and how a rejection is filed (below and
+     §16.4);
+   - the "Correction of Entry 5" (99 §6.5 line 28; §16.4) and the corrected section references
+     of the ledger's header, which are not edited in place because the ledger is append-only
+     (controller ruling, 2026-11-18: closure register A66 is not applied as an edit);
+   - the facts §16.4 items 19–23 list, which until then live only in the controller's working
+     file.
 
-[TBD-FREEZE: the remote, as `<owner>/<repo>`, named by the user at the freeze.]
+**How a skeptic checks it.** Each step names what it proves.
 
-**How a skeptic checks it.** `git show prereg-v1` gives the commit and the manifest hash.
-Check out that commit and run `sha256sum -c prereg/MANIFEST-v1.sha256`; it must pass bit for
-bit. Then run `python -I -m jepa_mu.mu.verify`. It re-hashes the frozen set, checks the filed
-outputs against `prereg/mu-v1/OUTPUTS.sha256`, and re-runs the pipeline into scratch space and
-compares every output byte (§3, §14). Four conditions apply to that last step:
+1. `git show prereg-v1` prints the tag message: the commit hash, the UTC date and
+   `sha256(MANIFEST-v1)`.
+2. Check out that commit. `sha256sum prereg/MANIFEST-v1.sha256` must equal **both** the hash in
+   the tag message **and** the hash printed in §19, and the manifest's contents must equal the
+   block inlined in §19 (`tests/test_prereg.py::test_manifest_inlined` checks the last two
+   mechanically). *Why this comes first:* without it, the next step shows only that the files
+   match *a* manifest. These comparisons tie that manifest to the tag and to this document, and
+   they are what closes the manifest's blind spot (§19).
+3. `sha256sum -c prereg/MANIFEST-v1.sha256` must report every line OK. The files are then
+   byte-identical to what was certified.
+4. Build the pinned environment and re-run the pipeline:
+
+   ```sh
+   uv sync --frozen
+   env -i HOME="$HOME" PATH="$PATH" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+     uv run --frozen python -I -m jepa_mu.mu.verify --hash-only
+   env -i HOME="$HOME" PATH="$PATH" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+     uv run --frozen python -I -m jepa_mu.mu.verify
+   ```
+
+   `env -i` starts from an empty environment; `HOME` and `PATH` are passed so that `uv` finds
+   its cache and the interpreter, and the three thread counts are the ones `predict.py` also
+   hard-sets (06 §2.1's "the pinned variables").
+
+   The full `verify` re-hashes the frozen set, checks the filed outputs against
+   `prereg/mu-v1/OUTPUTS.sha256`, then re-runs the pipeline into scratch space and compares
+   every output byte (§3). Use `uv run --frozen` for every call, never a bare `python`: the
+   manifest certifies `uv.lock`'s bytes, not what is installed, and `uv run --frozen` is what
+   makes the interpreter and libraries the locked ones, as they were at P0 (§14; 06 §7.3).
+   `env -i` keeps the BLAS and CPU-dispatch variables unset, as they were at P0
+   (`OPENBLAS_CORETYPE`, `NPY_DISABLE_CPU_FEATURES`, `OMP_*`, `MKL_*`), because the frozen
+   code pins only the thread counts (§14; 06 §2.1).
+5. *Optionally, the recipes table.* `uv run --frozen python -m jepa_mu.models.param_report
+   --out <scratch>/recipes-v1.csv`, then `cmp` it with `prereg/recipes-v1.csv`. Write to a
+   scratch path: since `f21e44b` the script refuses an existing `--out` unless given `--force`,
+   and its output bytes are unchanged by that fix (§9).
+
+Four conditions apply to step 4:
 
 - **Run every command from the repository root.** `predict`'s `--out` and `--fixture` are
   relative paths that resolve against the working directory. (`verify` resolves its own path
@@ -242,9 +311,9 @@ compares every output byte (§3, §14). Four conditions apply to that last step:
   and its CUDA libraries, used by training, not by μ). On this machine that took 10 min 51 s.
   No key or account is needed.
 - **It needs the data.** The re-run reads `data/processed/`, which is not in git. Rebuild it
-  first with the data registry (`python -m jepa_mu.data.registry fetch --all`, then
-  `verify --all`). On a checkout that carries the committed manifests, the downloads must match
-  the recorded raw hashes, and every rebuilt processed file must match the recorded
+  first with the data registry (`uv run --frozen python -m jepa_mu.data.registry fetch --all`,
+  then `verify --all`). On a checkout that carries the committed manifests, the downloads must
+  match the recorded raw hashes, and every rebuilt processed file must match the recorded
   `processed_sha256`; any difference is an `IntegrityError`, never a re-pin (03 §8.2;
   `registry.py`'s docstring).
 - **Bit-identity is claimed on this machine only** (06 §6.1; §14). On other hardware or another
@@ -257,22 +326,37 @@ compares every output byte (§3, §14). Four conditions apply to that last step:
 tests passed, 1 network test deselected; cold cache), at `a2216a5` (732 passed) and at
 `81a9bec` (739 passed), the commit P0 ran at. Source: the controller's progress record, a
 working file outside git (§16.4 item 21 asks that Entry 6 carry such facts into the repository).
-The same check runs again at the freeze commit as part of the G1 checklist.
-
-[TBD-FREEZE: the result of the fresh-clone check at the freeze commit (sync exit status,
-`make check` counts, fixture CSV and `OUTPUTS.sha256` digest against the golden, `verify` on
-the fixture).]
+The same check at the freeze commit itself can run only after that commit exists; it is run
+after the tag and recorded in Entry 6.
 
 **Honesty note** (05 §4.3). A local git timestamp is good evidence, not proof: a determined
 forger can backdate a commit. The independent evidence is the remote's receipt time for the
 tag. The paper will state exactly what was done and claim no more.
 
-**Where the receipt time is recorded.** In gate-ledger Entry 6, not here, because it exists
-only after the commit that freezes this file. It is the server-side `created_at` of the push
-(CreateEvent) for tag `prereg-v1` in `gh api repos/<owner>/<repo>/events`, read promptly
-after the push, because that events list is short-lived (plan Task 15 Step 6).
-`gh api repos/<owner>/<repo>/git/refs/tags/prereg-v1` confirms the tag's target but carries
-no timestamp.
+**The clock behind every timestamp here.** Every time in this document (commit times, the P0
+log, the progress record's decision times) is the laptop's local clock. On 2026-11-18 the
+controller measured it at about **328 s behind** GitHub's server clock: local 18:30:44Z against
+the `Date` header 18:36:12 GMT of a response from api.github.com. The ordering of the local
+timestamps among themselves is unaffected. The GitHub receipt time is the authoritative
+external timestamp.
+
+**Where the receipt time is recorded, and what a skeptic can check.** In gate-ledger Entry 6,
+not here, because it exists only after the commit that freezes this file. It is the
+server-side `created_at` of the push (CreateEvent) for tag `prereg-v1` in
+`gh api repos/ObvMamut/jepa-mu-prereg/events`, read promptly after the push, because that
+events list is short-lived (plan Task 15 Step 6).
+`gh api repos/ObvMamut/jepa-mu-prereg/git/refs/tags/prereg-v1` confirms the tag's target but
+carries no timestamp. Entry 6 archives **both raw JSON
+responses verbatim**. Their limits, stated plainly:
+
+- The remote is private, so nobody outside the project can query it now.
+- The events list does not keep old events, so even after the repository is opened, a skeptic
+  can no longer fetch the original CreateEvent from GitHub. Until then, and after, the archived
+  JSON is the project's own record of GitHub's answer: self-reported.
+- What anyone can check once the repository is opened: that the remote's tag `prereg-v1`
+  points to the commit the tag message names, and that this commit's tree passes steps 2–4
+  above. That proves *what* was frozen. *When* rests on the archived receipt time and the
+  commit's own (local) time.
 
 **Amendments are append-only** (05 §4.4). Each is `prereg/amendment-{n}-{reason}.md`, with an
 updated manifest `MANIFEST-v1.{n}.sha256` and a tag `prereg-v1.{n}`, made by the same
@@ -281,6 +365,19 @@ alternates rule, a degradation-ladder step) is its own numbered amendment. It st
 changed, why, which pre-listed rule authorized it, and **what had already been observed at the
 time**. An amendment filed after seeing partial results must say so, and the analysis treats
 everything it touched as exploratory.
+
+**A separate series for the G1 confirmations: amendment 0** (controller ruling, 2026-11-18,
+restating the ruling to freeze before the user's review; progress record). The §16.4 items are
+frozen as written, pending the user's confirmation. If the user rejects one after the tag, the
+rejection is filed as a dated entry in **`prereg/amendment-0-g1-confirmations.md`**, tagged
+**`prereg-v1.0.1`**, by the same commit-tag-push-ledger procedure, and only with the user's
+written approval (A07, §10.7). It must be filed **before any GPU run**. The number is 0, not 1,
+so that it can never collide with "the gate-3 grid freeze is amendment 1" (here and in 05
+§4.4), which stays as written. A rejection made after the first entry is tagged is a further
+dated entry of the same file and takes the next tag of the series (`prereg-v1.0.2`; an executor
+reading of the ruling, §16.4 item 11). *Why integrity holds:* before any GPU run no benefit
+data can exist, so a rejection can be informed by P0's μ values and by nothing else, and the
+entry's "what had already been observed" reads exactly that: "P0's μ values; no benefit".
 
 ---
 
@@ -328,9 +425,9 @@ YAMLs and the data root, whose manifests are hashed. Third-party code is outside
   stayed in the closure, every later data-layer fix would have failed Phase 2's
   `verify --hash-only`.
 
-**The closure at drafting time (informational).** Computed on 2026-11-18 at commit `e078d6e`
-(this round's base) with `uv run --frozen python -I -c "from jepa_mu.mu.verify import
-REPO_ROOT, frozen_paths; …"`: 21 files, the same list that P0's run script printed at
+**The closure (informational).** Computed on 2026-11-18 at `e078d6e` (fix round 2's base) and
+again on the freeze candidate (below) with `uv run --frozen python -I -c "from jepa_mu.mu.verify
+import REPO_ROOT, frozen_paths; …"`: 21 files, the same list that P0's run script printed at
 `81a9bec` ("frozen set clean (21 files)", `docs/audits/p0/p0-run-2026-11-18.log`). The
 manifest in §19 is the record. This list is shown only so that a reader sees what the closure
 contains. Its third-party imports are numpy, scipy, threadpoolctl and yaml, and nothing else.
@@ -349,18 +446,27 @@ src/jepa_mu/models/recipes.py      src/jepa_mu/utils/hashing.py
                                    src/jepa_mu/utils/numeric.py
 ```
 
-**Unchanged since P0.** `git diff 81a9bec 664a3cf --` over these 21 files, `data/manifests`
-and `uv.lock` is empty, and so is `git log 81a9bec..664a3cf` over the same paths (checked on
-2026-11-18 at the last docs commit of this round, `664a3cf`, after the batch-5 review fixes;
-the list was recomputed there and is the same 21 files; §15 part C). P0's outputs
-(`prereg/predictions-v1.csv`, `prereg/recipes-v1.csv`, `prereg/mu-v1/`) are unchanged since
-the commit that filed them, `19459bd`. The outputs filed here were therefore produced by
-exactly the code this section lists.
+**Unchanged since P0, checked on the freeze candidate** (§0, "Placeholders"). On 2026-11-18
+(18:33Z, laptop clock) at HEAD `f21e44b` with this round's edits in the working tree, the
+tree that becomes the freeze commit:
 
-[TBD-FREEZE: re-run `frozen_paths()` at the freeze commit (`uv run --frozen python -I -c "from
-jepa_mu.mu.verify import REPO_ROOT, frozen_paths; print('\n'.join(str(p.relative_to(REPO_ROOT))
-for p in frozen_paths()))"`) and the empty-diff check against `81a9bec`. If the list differs
-from the one above, say which files joined or left, and why, and log it in §15 part C.]
+- `frozen_paths()` (the command below) prints the same **21 files** as above, and the same
+  list as P0's run script at `81a9bec`;
+- `git diff 81a9bec HEAD --` over those 21 files, `data/manifests` and `uv.lock` is empty, and
+  so is `git log 81a9bec..HEAD` over the same paths; `git status` shows no uncommitted change
+  to any of them;
+- P0's outputs (`prereg/predictions-v1.csv`, `prereg/recipes-v1.csv`, `prereg/mu-v1/`) are
+  unchanged since the commit that filed them, `19459bd`.
+
+Between this tree and the freeze commit only this file's three placeholders and
+`prereg/MANIFEST-v1.sha256` change, and neither is a certified file, so these results hold for
+the freeze commit. The outputs filed here were therefore produced by exactly
+the code this section lists.
+
+```sh
+uv run --frozen python -I -c "from jepa_mu.mu.verify import REPO_ROOT, frozen_paths; \
+print('\n'.join(str(p.relative_to(REPO_ROOT)) for p in frozen_paths()))"
+```
 
 **What else the manifest covers** (05 §4.2, plan Task 15 Step 3; §19), beyond the code set:
 the dataset manifests `data/manifests/*.json` (03 §8.1, including every raw and processed hash
@@ -546,8 +652,9 @@ checked as expected (§18).
 
 ### 4.4 What the pipeline writes (07 §7, D9, D13, D15)
 
-Into `prereg/mu-v1/`, by `python -I -m jepa_mu.mu.predict --data-root data --out prereg/mu-v1`
-(the directory appears atomically and is never overwritten):
+Into `prereg/mu-v1/`, by `uv run --frozen python -I -m jepa_mu.mu.predict --data-root data --out
+prereg/mu-v1`, the command P0 ran (`docs/audits/p0/p0_run.sh`; the directory appears atomically
+and is never overwritten):
 
 - `cells/{cell_id}.json`: one canonical JSON per (pool row × backbone), `cell_id` =
   `{slug}__{backbone}`, holding every D15 field, including the per-draw factors;
@@ -659,6 +766,15 @@ clause (and H2's):
   scorecard discloses it" (controller ruling, 2026-11-18, 04 §7.5; made after P0's outputs had
   been read, §15 part C). At P0 all 24 primary counts are distinct (§7), so only a constant d
   could trigger it.
+- **The full-data pooled point when one domain is undefined** (executor reading, this
+  document, fix round 3 — for user confirmation at G1; §16.4 item 11). The pooled point
+  estimate is then formed over the defined domains with the weights renormalized, exactly as in
+  a replicate (§10.6's formula without the undefined domain, for example (9·ρ_TS + 9·ρ_TAB)/18
+  without audio). *Why:* the replicates are formed that way (Q6), and a constant d within a
+  domain is constant in every replicate too, so the CI is already a two-domain CI; a point
+  estimate built differently from its own CI would not be a point of that distribution. The
+  undefined domain counts toward neither "≥ 2 of 3" clause. With no defined domain at all, the
+  pooled estimate is undefined and H1 is *not supported*.
 
 ### H2 — Phase-boundary sign prediction (confirmatory)
 
@@ -975,7 +1091,8 @@ copied under H3 reads H4 as well.
   consistently beating the realized trajectory" means in every informative domain, with at
   least 2 informative domains. Sign agreement is reported alongside.
 - **"Anchor OK"** (05 §8.1) means both anchor cells' early-rank-slope CIs lie above 0; if the
-  ladder drops `b3`, the remaining cell decides.
+  ladder drops `b3`, the remaining cell decides. Each anchor cell's CI resamples its Arm P
+  seeds from its own stream, `analysis_id` 9 (§10.6).
 - **An undefined Spearman**: as for H1. Inside a replicate it is dropped, and the percentile is
   taken over the replicates in which the correlation is defined, with the number dropped
   reported (04 §7.5; how the Q6 rule carries to H4's unweighted per-domain CIs is an executor
@@ -993,9 +1110,10 @@ copied under H3 reads H4 as well.
   theory scoping (decision-memo change 8 already pre-commits this reframe), and reports
   honestly that collapse diagnostics, not the a-priori theory, carry the predictive power.
 
-The controls' exact definitions are §8. The Q6 gloss reads the H5 clauses, and the gloss
-after it, an executor reading of the same answer, fixes two consequences the user did not
-rule on:
+The controls' exact definitions are §8. The Q6 gloss reads the H5 clauses. The gloss after
+it, a controller ruling (R-a) that reads the same answer, fixes two consequences the user did
+not rule on; its header says "executor reading", and the third gloss corrects that label
+without editing it:
 
 > **Gloss (pre-freeze closure, 2026-11-18, user decision — Q6):** **H5: how "μ beats every trivial control" is scored.** Reads "μ's pooled
 > within-domain rank correlation exceeds that of *each* control … by ≥ 0.10" and "any control
@@ -1020,8 +1138,19 @@ rule on:
 > the user chose the paired drop (B21) but not these two consequences. Record: controller
 > ruling R-a, `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/docs-batch5-fix-brief.md`.
 
-The second gloss does **not** edit the first. The Q6 gloss's own sentence "if it is undefined
-on the full data, the domain is dropped for that control only" stands as the user wrote it;
+> **Gloss (pre-freeze closure, 2026-11-18, correction to two glosses above):** two label fixes. Existing glosses are left as written.
+> 1. *R-a.* The gloss above headed "executor reading of the Q6 bundle (B21)" records a
+>    **controller ruling (reading of the user's Q6 bundle B21) — for user confirmation at
+>    G1**. The content is unchanged.
+> 2. *"post-G3 scored cells".* The batch-4 gloss that says the trigger is over "the post-G3
+>    scored cells" means the **post-G3 grid cells**. "Scored" is the term of the Q1 gloss
+>    (a domain that is not excluded and has ≥ 6 resolvable cells), which is a different
+>    set. `04-evaluation.md` has used "post-G3 grid cells" since review r1.
+
+The third gloss's item 2 concerns H2's one-sided trigger, and §5 H2 already uses its "post-G3
+grid cells". The second gloss does **not** edit the first. The Q6 gloss's own sentence "if it
+is undefined on the full data, the domain is dropped for that control only" stands as the user
+wrote it;
 the reading says what "dropped" means for the comparison of μ with that control, namely that
 the domain leaves both sides of that one comparison, and that μ's comparisons with the other
 controls keep it.
@@ -1034,9 +1163,21 @@ bound is > 0. Otherwise **not supported**. The first two cannot both hold. §8 g
 mechanics and the one fact P0 already fixes: the control C4 is constant within the audio
 domain, so its Spearman there is undefined on the full data, and the audio domain is dropped
 from the μ-versus-C4 comparison, for both μ and C4, with disclosure (controller ruling R-a,
-2026-11-18, the executor reading above; for user confirmation at G1, §16.4). A bootstrap
-replicate in which no domain is defined for a comparison is discarded, and the number
-discarded is reported (same ruling).
+2026-11-18, a reading of the user's Q6 bundle B21, glossed above; for user confirmation at
+G1, §16.4). A bootstrap replicate in which no domain is defined for a comparison is discarded,
+and the number discarded is reported (same ruling).
+
+**A control with no defined domain on the full data** (executor reading, this document, fix
+round 3 — for user confirmation at G1; §16.4 item 11). If a control is constant within every
+domain, its comparison with μ has no point estimate and every replicate is discarded. That
+comparison is then *undefined*: it meets neither the pass condition (Δρ̂_c ≥ 0.10 and a lower
+bound > 0) nor the falsification condition (a lower bound ≤ 0), as the controller ruling for
+H1 and H4 treats an undefined domain. H5 then cannot pass, because a pass needs every control.
+It is falsified if another control falsifies it, and otherwise *not supported*, and the
+scorecard discloses it. *Why spell it out:* without this sentence the verdict falls to "not
+supported" by default, which is the same verdict, but a default is not a rule. Of the five
+controls P0 fixes, none is in this state: C1, C2, C3 and C5 vary within every domain, and C4
+within two (§8). C6 exists only after training.
 
 ---
 
@@ -1111,9 +1252,13 @@ at the first checkpoint (07 §8 item 5).*
   does not test the absolute μ = 1 boundary, which every primary cell exceeds at the D6 init.
 
 **The filed values** (`theta_star_domain` and `h2_predicted_positive` of
-`prereg/predictions-v1.csv`, written at P0 by `python -I -m jepa_mu.mu.predict --data-root data
---out prereg/mu-v1`, computed by `aggregate.h2_theta_star`; every row of a domain carries the
-same θ\*):
+`prereg/predictions-v1.csv`, written at P0 by `uv run --frozen python -I -m jepa_mu.mu.predict
+--data-root data --out prereg/mu-v1`, computed by `aggregate.h2_theta_star`; every row of a
+domain carries the same θ\*). θ\* is the median of the **unrounded** float64 64-draw means,
+computed in process before any value is rounded for output (RQ H2 gloss: "the unrounded mean
+over the 64 predictor-init draws"). The CSV and the cell JSONs print 12 significant digits, so
+a reader who takes the median of the printed values can differ in the 12th digit: for audio
+that gives 0.9992267688115, which prints as …811, against the filed 0.999226768812.
 
 | Domain | θ\*_dom (`%.12g`) | Primary cells predicted positive / negative | Primary cell equal to θ\* |
 |---|---|---|---|
@@ -1161,13 +1306,16 @@ checks that the code's μ separates a configuration that should collapse from on
 not.
 
 - **Why not the mask ratio.** On the anchor's data side max_k r_k ≥ 1 for any mask (the trace
-  identity, 07 D13 proof), and B1's t_min ≥ 0.4255/0.166 = 2.56 > 1 at the D6 init, in every
-  draw. The 0.4255 is the lowest pinned-stream p_tgt over the anchor and the seven mask
-  settings, 0.425552 at context ratio 0.4 (the anchor's own is 0.42589; §4.3; 07 D13 proof
-  step 4, Flag 40), and 0.166 is the largest s_max over B1's 64 draws. So every draw of every
-  mask-ratio setting has |U| ≥ L_valid = 96, and no zero setting can exist on that grid.
-  |U| = 0 needs s_min ≥ p_tgt·r_max, which only a larger predictor init can give. (Fix round 1
-  of this document said 2.57; 2.56 is the value 07 and 04 §7.3 state.)
+  identity, 07 D13 proof), and B1's t_min ≥ 0.425552/0.166186 ≈ 2.561 > 1 at the D6 init, in
+  every draw. The 0.425552 is the lowest pinned-stream p_tgt over the anchor and the seven mask
+  settings, at context ratio 0.4 (the anchor's own is 0.42589; §4.3; 07 D13 proof step 4, Flag
+  40), and 0.166186 is the largest s_max over B1's 64 draws (07 rounds it to 0.166, which
+  would overstate the bound in its third digit). The filed worst-draw t_min is 2.5607 at
+  context ratio 0.4 and 2.5627 at the anchor (recomputed from `t_modes_per_draw` in the cell
+  files). So every draw of every mask-ratio setting has |U| ≥ L_valid = 96, and no zero
+  setting can exist on that grid. |U| = 0 needs s_min ≥ p_tgt·r_max, which only a larger
+  predictor init can give. (Fix round 1 of this document said 2.57; 07 and 04 §7.3 state
+  2.56.)
 - **The init-gain grid** (pre-listed; upstream's own tabular phase-grid scales ≥ 0.02,
   `MASTER_SCALES`): the anchor's data side exactly, and the D6 draws times g on both maps.
 
@@ -1464,12 +1612,29 @@ controls, not about benefit):
   (`elecdev`), 496 (`forda`); `tab` 21 (`helena`), 49 (`jannis`), 81 (`adult`).
 - **C5** (`pred_side_only`) takes one value per backbone, 96 / 128 / 256 for B1 / B2 / B3, so
   it varies within every domain. C1, C2 and C3 vary within every domain.
-- **How closely μ already tracks the controls** (within-domain Spearman over the primary
-  cells, μ against the control, not against benefit): ρ(`unstable_count`, C4) = 0.949 (ts) and
-  0.791 (tab), undefined in audio. H5 is decided by each quantity's correlation with **d**,
-  which no one has seen, so these numbers do not decide H5. They do say that μ and its
-  data-side ablation will rank cells similarly, and that is why H5 compares μ against each of
-  C1–C6 separately.
+- **How closely μ already tracks C4 and C5** (recomputed for this round from the cell files;
+  within-domain Spearman over the primary cells, μ against a control, **not** against
+  benefit). These are observations: they decide nothing, and H5 stays exactly as filed. The
+  six separate comparisons were designed before P0 (RQ H5; 04 §7.5), not because of these
+  numbers.
+  - In **every one of the 8 primary datasets** the count orders the backbones B1 < B2 < B3,
+    which is C5's order (96 < 128 < 256).
+  - The count sits close to its ceiling `n_modes` = n_valid_data × L_valid (§7). In every
+    primary cell C5 equals L_valid (96 / 128 / 256), and C4 equals n_valid_data in every
+    time-series and audio cell and nearly so in tabular (`adult` 81 of 82, `helena` 21 of 27,
+    `jannis` 49 of 54).
+  - So within a domain μ's ranking is almost a function of C4 and C5: ρ(count, `n_modes`) =
+    1.000 (ts), 0.956 (audio), 0.996 (tab), and ρ(count, C4 × C5) = 1.000, 0.956, 1.000.
+    Separately, ρ(count, C4) = 0.949 (ts), undefined (audio, C4 constant), 0.791 (tab), and
+    ρ(count, C5) = 0.316 (ts), 0.956 (audio), 0.580 (tab).
+  - The product C4 × C5 (or `n_modes`) is not itself one of the six controls. H5 compares μ
+    with C4 and with C5 one at a time.
+  - The predictor-side factor T_b orders the backbones B2 > B3 > B1 (§7), which is not the
+    count's order.
+
+  *What a reader should take from this.* If μ beats C4 and C5 in H5, it does so although its
+  within-domain ranking is close to their product; if it fails against one of them, these
+  numbers are the likely reason. §13 makes the same disclosure for saturation.
 
 ---
 
@@ -1504,10 +1669,18 @@ Notes:
   no Arm-S head column, because the head is not part of the JEPA recipe and depends only on the
   class count (01 §8, Flag 21).
 
-**The hashes** (`sha256sum` at `664a3cf`, 2026-11-18; the frozen set is unchanged since
-P0, §3). `prereg/recipes-v1.csv` was written at P0 by `uv run --frozen python -m
+**The hashes** (`sha256sum` on the freeze candidate, 2026-11-18, equal to the same four lines
+of the controller's `prereg/MANIFEST-v1.sha256`; the frozen set is unchanged since P0, §3).
+`prereg/recipes-v1.csv` was written at P0 by `uv run --frozen python -m
 jepa_mu.models.param_report --out prereg/recipes-v1.csv` (3 s, exit 0;
 `docs/audits/p0/p0-run-2026-11-18.log`) and committed in `19459bd`.
+
+**Re-running it.** `param_report.py` is not in the frozen set. Since `f21e44b` (after P0, §15
+part C, C9) it refuses an existing `--out` unless given `--force`, and it resolves its default
+paths from the repository root; its output bytes are unchanged. So a skeptic writes to a scratch
+path and compares: `uv run --frozen python -m jepa_mu.models.param_report --out
+<scratch>/recipes-v1.csv`, then `cmp <scratch>/recipes-v1.csv prereg/recipes-v1.csv`. Run that
+way on the freeze candidate, it exited 0 and `cmp` found the bytes identical.
 
 ```text
 f3808f7d6ebb40e3444837fefa0f041f80a080f44384bdd259989abf105fb1c7  prereg/recipes-v1.csv
@@ -1692,12 +1865,19 @@ validation is a symmetric, deterministic rule applied identically to every arm.
   | 5 | H4's links (L1, L2 and the mediation inequality share one set of replicates) |
   | 6 | H5's paired bootstrap (μ and C1–C6 share one set of replicates) |
   | 7 | the exploratory `frac_unstable_eq` CI |
-  | 8 | the retrieval audit's permutation null (§10.3) |
+  | 8 | the retrieval audit's permutation null (§10.3), one per run |
+  | 9 | the anchor-OK CI (each anchor cell's early-rank-slope CI, resampling its P seeds; §5 H4) |
 
-  Analyses 1 and 8 run once per cell and append the cell's integer position in
-  `results/cells.csv` as a fourth element. Every other analysis draws one stream, in a fixed
-  order: domains TS, audio, tabular, then replicates 0…B − 1. The disattenuation splits and
-  the leave-one-out ranges draw nothing. Percentiles use
+  Analyses 1 and 9 run once per cell and append the cell's integer position in
+  `results/cells.csv` as a fourth element. Analysis 8 runs once per run and appends that
+  position and the run's `seed_index`, so its key is
+  `[20261118, 900, 8, cell_position, seed_index]`. These keys cannot collide with 06 §6.2's
+  5-element training keys `[20261118, cell_id, arm_id, seed_index, stream_id]`, because the
+  second element is 900 here and a cell id (0–25) there. Every other analysis draws one
+  stream, in a fixed order: replicates 0…B − 1 outermost, and inside each replicate the
+  domains in the order TS, audio, tabular. This holds for every pooled estimate (04 §7, as
+  amended in docs batch 5 fix round 2, after P0's outputs had been read; §15 part C). The
+  disattenuation splits and the leave-one-out ranges draw nothing. Percentiles use
   `np.percentile(…, method="linear")`. In a nested replicate, a dataset drawn twice gets
   independent seed resamples. **Every CI is conditional on the fixed test sets**: no test
   example is resampled, so the estimand is "benefit on these pinned test sets". *Why:* a CI
@@ -1943,8 +2123,9 @@ steady-state seconds per epoch after warm-up, and peak VRAM; since the user's cl
 decision it measures the **full protocol** (validation every epoch on the full val split,
 snapshots and checkpoint writes inside the timed loop; no plateau stop), and the other two
 families and Arm S get their own timed runs (05 P1; §12.2). Projected full-run cost = the
-80-epoch cap × the measured s/epoch ÷ the thermal discount D, plus probe overhead: Arm P is
-projected at its epoch cap, not at a plateau (closure Q7). Subsample candidates scale by their
+80-epoch cap × the measured s/epoch ÷ the thermal discount D (defined in §12.2, with A14's
+late-window clause), plus probe overhead: Arm P is projected at its epoch cap, not at a plateau
+(closure Q7). Subsample candidates scale by their
 sample fraction.
 
 **The frozen selection rule, verbatim from 03 §6** (gate-1 text, applied verbatim at gate 3):
@@ -1952,8 +2133,16 @@ sample fraction.
 > **The frozen selection rule (gate-1 text, applied verbatim at gate 3):** choose the first
 > candidate in the order A → B → C whose projected P4 block (9 pretrain runs + 15 scratch
 > runs) keeps the **re-budgeted whole-grid total ≤ 180 GPU-h** (decision-memo change 1). If
-> none does, the **pilot-budget trigger** fires and the project switches to the fallback per
-> decision-memo §5 — that outcome is also pre-registered, not a judgment call.
+> none does, the **pilot-budget trigger** fires. The trigger is pre-registered and automatic,
+> but **the switch to the fallback (decision-memo §5) is the user's ruling**, recorded in the
+> gate ledger (closure Q8, 2026-11-18), not an automatic consequence.
+
+*Its last sentence changed after P0's outputs had been read* (`b2bffda`, docs batch 5 fix
+round 2; 03 Flag 41; 99 §6.5 line 35; §15 part C). It used to read "fires and the project
+switches to the fallback per decision-memo §5 — that outcome is also pre-registered, not a
+judgment call". The user's answer to closure Q8, given before P0's outputs existed, is that
+every fallback switch is the user's ruling; the edit brings 03 into line with it. The
+candidates, their order and the test are unchanged.
 
 **Its pre-freeze amendment, verbatim from 03 §6:**
 
@@ -2020,8 +2209,9 @@ MIT and the user confirmed it, neither rule applies.
 
 ### 12.2 The alternates swap rule (03 §1b.2; 05 G2, G3)
 
-*Fix round 2, 2026-11-18: an executor pin. The user **confirmed** the TAB ID rule at the G1
-checklist on 2026-11-18 (§16.1 item 1; gate-ledger Entry 5).*
+*The TAB ID rule is a user decision (2026-11-18, G1 checklist; §16.1 item 1; gate-ledger
+Entry 5), originally an executor pin (fix round 2). 05 G3's label "executor pin, confirmed by
+the user at G1" means the same.*
 
 - **The replacement order.** The row order of §4.2 is the replacement order within a domain.
   A primary is replaced only in the two cases below, and only by the next alternate of its
@@ -2110,10 +2300,11 @@ stated per part, because the parts have different provenance:
 - **The budget test** (the user, 2026-11-18). G3 passes iff (i) the projected training matrix
   (ED §6 rows 1–14) ≤ 180 h **and** (ii) the all-in projection (the matrix plus the LR sweeps
   and the fixed-horizon continuations) ≤ 240 h. Test (ii) counts **every GPU-h spent**, the
-  reserve spent before G3 included (smoke-test debugging, alternate timing runs, the P1
-  additions) (user decision, closure Q7), and P1's spend also counts toward test (i), as the
-  closure register's `budget.py` computes it (executor reading R-f, for user confirmation at
-  G1, §16.4).
+  reserve spent before G3 included (user decision, closure Q7). P1 spend (the P1 additions,
+  smoke-test debugging and alternate timing runs, all inside rows 1–3 at their spent values)
+  is **counted once, inside test (i)**: test (ii) adds only the sweeps and the continuations on
+  top of (i)'s total (executor reading R-f, for user confirmation at G1, §16.4; 05 G3). So no
+  GPU-h is counted twice, and none spent before G3 escapes test (ii).
 - **The levels** (the user, 2026-11-09; L2 approved 2026-11-18). L0: as planned, 3 tabular
   slots and the 3-point sweep {3e-4, 1e-3, 3e-3}. L1: one tabular slot dropped, leaving 2.
   L2: L1 plus the 2-point sweep {3e-4, 1e-3} for every cell and both arms.
@@ -2131,8 +2322,9 @@ stated per part, because the parts have different provenance:
   sweep cost, so a per-combination comparison could give different answers). L2 can therefore
   change G3's choice only if the sweep is ≤ 25 h and the continuations exceed about 35 h, and
   then it saves at most 8.3 h (ledger Entry 4). By 02 §4.2's own formula the 3-point sweep is
-  ≈ 29–48 GPU-h at planning rates (an estimate; closure register A03), so the 2-point grid is
-  the one that applies at planning rates.
+  ≈ 43–48 GPU-h at planning rates, for Arm S using 80% to 100% of cap_S (the 2-point sweep is
+  ≈ 29–32 GPU-h; estimates, 05 §5.3; closure register A03), so the 2-point grid is the one that
+  applies at planning rates.
 - **If no combination passes both tests**, the pilot-budget trigger fires (DM §5 trigger 2),
   and the switch to the fallback is the user's ruling (user decision, closure Q8, below).
 - **If the user refuses amendment 1** at G3, G3 applies the next combination of the rule
@@ -2298,24 +2490,49 @@ close to a dimension count.
   across `uv sync --frozen` rebuilds **on this machine**. Another BLAS build or CPU may differ
   in the last bits.
 
-**The lock file and the BLAS, as recorded** (2026-11-18, at this round's base; the same at
-P0, whose log `docs/audits/p0/p0-run-2026-11-18.log` prints the BLAS line):
+**The lock file and the BLAS, measured on the freeze candidate** (§0, "Placeholders";
+2026-11-18, 18:33Z laptop clock, HEAD `f21e44b` with this round's edits in the working tree).
+The same values appear at P0, whose log `docs/audits/p0/p0-run-2026-11-18.log` prints the
+interpreter and library versions, the `uv.lock` hash and the BLAS line:
 
 ```text
 34a206935d75dadcb8759427d6e91991b23a50318d822fbd2f407967374133ee  uv.lock
 ```
 
 - `uv run --frozen python -I -c "import sys, numpy, scipy, yaml, threadpoolctl; …"` prints
-  `3.12.12 … 2.3.5 1.17.1 6.0.3 3.8.0`.
+  `3.12.12 2.3.5 1.17.1 6.0.3 3.8.0`.
 - threadpoolctl finds one BLAS: OpenBLAS 0.3.30, the file
-  `numpy.libs/libscipy_openblas64_-fdde5778.so` (numpy's bundled scipy-openblas build), with
-  20 threads available before `predict.py` limits it to one.
-- `uv.lock` has not changed since P0 (`git diff 81a9bec HEAD -- uv.lock` is empty; §15
-  part C).
+  `numpy.libs/libscipy_openblas64_-fdde5778.so` (numpy's bundled scipy-openblas build),
+  **architecture Haswell**, **threading layer pthreads**, with 20 threads available before
+  `predict.py` limits it to one. (P0's log prints the version, the thread count and the
+  file; the architecture and threading layer are from this re-run and the final whole-branch
+  review, 99 §6.5 line 36.)
+- `uv.lock` has not changed since P0 (`git diff 81a9bec HEAD -- uv.lock` is empty; §3).
 
-[TBD-FREEZE: re-run `sha256sum uv.lock` and the version command above at the freeze commit. If
-any value, or the machine above, differs from what is written here, correct the text and log
-the difference in §15 part C.]
+**What else bit-identity depends on** (disclosed from the final whole-branch review, 99 §6.5
+line 36, which found no Critical issue and nothing that changes a filed number):
+
+- *The variables the frozen code pins, and the ones it does not.* `predict.py` hard-sets
+  `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 before numpy loads
+  (`predict.py:110–112`): the thread counts only. It does not pin the BLAS kernel choice or
+  numpy's CPU dispatch. OpenBLAS picks its kernels for the detected core (Haswell here) unless
+  `OPENBLAS_CORETYPE` overrides it, and numpy's SIMD dispatch can be narrowed by
+  `NPY_DISABLE_CPU_FEATURES`; either could change the last bits of a float. In the shell that
+  ran P0, `OPENBLAS_CORETYPE`, `NPY_DISABLE_CPU_FEATURES`, `OMP_*` and `MKL_*` were all unset
+  (the review's check). The freeze-candidate shell above had none of them set either. So
+  every future `verify` runs under `env -i` with only the pinned variables (06 §2.1; §2 step 4
+  here).
+- *The lock file certifies bytes, not the installed environment.* The manifest hashes
+  `uv.lock`; nothing in it proves what is installed in `.venv`. P0 ran under
+  `uv run --frozen`, which syncs `.venv` to the lock before running, so P0's libraries were
+  the locked ones (the versions above, printed by P0's own log). A skeptic must therefore use
+  `uv sync --frozen` and `uv run --frozen` (§2), never a bare `python`.
+- *What 06 now requires of Phase 2* (`0fba623`; §15 part C): a preflight that compares the
+  installed versions of numpy, scipy, threadpoolctl, pyyaml, torch and scikit-learn with
+  `uv.lock` and refuses to start on a mismatch (06 §7.3, "check 1"); `uv run --frozen` for
+  every μ or `verify` call; no import of `jepa_mu.mu.predict` by Phase-2 code, because
+  importing it pins the thread counts for the whole process (with a test); and `env -i` plus
+  the pinned variables for every future `verify`.
 
 ---
 
@@ -2324,10 +2541,12 @@ the difference in §15 part C.]
 **What belongs here.** Every place where the frozen pipeline, its inputs or its rules differ
 from what a binding file, a spec, the upstream code or the plan said earlier, and every rule a
 user decision changed before the freeze. Each entry gives a one-line reason and a pointer to the
-full record ("99 §6.5 line n" is the adjudication). None of these was made after a μ value on
-real data had been seen; part C exists for any change made after that point.
+full record ("99 §6.5 line n" is the adjudication). Parts A and B were made **before P0's
+outputs existed** (P0's `predict` started at 14:25:58Z and wrote its outputs from 14:42:01Z),
+except where a row says otherwise. Part C lists every change made after that point, with what
+had been observed when it was made.
 
-### A. Found while implementing the data layer, the μ core and its tooling (before P0)
+### A. Found while implementing the data layer, the μ core and its tooling (before P0's outputs existed)
 
 | # | What changed | Why (one line) | Record | Effect on filed μ |
 |---|---|---|---|---|
@@ -2354,7 +2573,7 @@ real data had been seen; part C exists for any change made after that point.
 | A21 | The predictor dims and depths are binding; ED §3's approximate predictor parameter counts were wrong | The counts did not match the stated depth and dim | 01 Flag 1 | Defines μ's predictor side as stated |
 | A22 | The GPU benchmark's network differed from the pinned B1 (ReLU, no final LayerNorm) | Found when building the models | 01 §4.4, Flag 23; 99 §6.5 line 18 | None on μ; the compute envelope is not re-derived |
 | A23 | `verify.py`'s dynamic-import guard is widened to the names `__import__`, `exec`, `eval`, `compile` and `__builtins__`, the attributes `__import__` and `import_module`, and the modules `importlib`, `runpy` and `builtins`; a missing manifest is one `MISSING` line (controller rulings, Task 13 fix rounds 2–3; commits `a2216a5`, `81a9bec`) | The scoped re-review found that the first guard missed attribute `__import__` and `compile`, so a dynamic import could escape the computed closure | §3; progress record (Task 13 rounds 2–3) | None on values; the fixture's golden outputs are unchanged |
-| A24 | The 66 class A pins of the pre-freeze closure register (A01–A66) are written into the specs, by owner (register §3): 05 (A01–A14), 02 (A15–A36), 04 (A37–A53), 06 (A54), 07 (A55), 99 (A56), the marked glosses on RQ, ED and DM (A57–A64), this document (A65) and the ledger (A66, applied through Entry 6 instead) | The register's audits found places where two careful implementers would write different code; each pin fixes one before the freeze | closure register §3; 99 §6.5 lines 32–34; §10.7 here | None on μ: no pin touches the frozen set. They fix how benefit will be measured and scored |
+| A24 | The 66 class A pins of the pre-freeze closure register (A01–A66) are written into the specs, by owner (register §3): 05 (A01–A14), 02 (A15–A36), 04 (A37–A53), 06 (A54), 07 (A55), 99 (A56), the marked glosses on RQ, ED and DM (A57–A64), this document (A65) and the ledger (A66, applied through Entry 6 instead). The register was committed at 14:34:18Z and the spec commits landed 14:36:00–14:38:43Z (`71bc3ef`, `9199377`, `7f1349a`, `f21756e`), **during** P0's `predict` and before any output existed. **Exception:** A38's and A55's 05 halves landed later, in `e078d6e` (16:10:25Z), after the outputs had been read (part C, C6) | The register's audits found places where two careful implementers would write different code; each pin fixes one before the freeze | closure register §3; 99 §6.5 lines 32–34; §10.7 here | None on μ: no pin touches the frozen set. They fix how benefit will be measured and scored |
 | A25 | Clean-room re-implementations checked the estimator, the tokenizers and the masks against production, from the specs alone (§18) | Independent evidence that the frozen code computes what the specs say | `docs/audits/cleanroom-*.md`; 99 §6.5 lines 27, 29, 31 | None: no production defect; only spec wording was clarified (07 Flag 38; 01 Flags 26–27; 03 Flags 39–40; 04 Flag 15) |
 
 ### A′. The estimator's deviation register (07 §5), summarized
@@ -2387,7 +2606,7 @@ B6. None of the A′ rows is new: each was fixed in 07 before any μ value on re
 07 §5.1's last column says on which oracle fixture each V row vanishes, so that the oracle
 comparison isolates it (07 §6).
 
-### B. Rulings that changed the reading of a binding text (before P0)
+### B. Rulings that changed the reading of a binding text (before P0, except B14)
 
 The "Ruled by" column separates the user's rulings from the controller's and from decisions the
 specs derived. Only the user's rulings change a binding file, and they do so through marked
@@ -2408,7 +2627,7 @@ glosses.
 | B11 | The G1-checklist decisions: the TAB ID rule confirmed; H2's absolute 12 after a drop confirmed; a domain made one-sided by gate 3 **excluded** and reported untestable after G3 (replacing the pin "score as filed"); the TS span reading confirmed; the AudioMNIST MIT licence confirmed | the user, 2026-11-18 | §16.1; gate-ledger Entry 5; 04 §7.3; 99 §6.5 line 25 |
 | B12 | The one-sided exclusion's trigger is outcome-blind: the filed predictions over the post-G3 grid cells, not the resolvable cells | **the controller**, 2026-11-18, interpreting B11's exclusion | 04 §7.3; RQ H2 glosses; 99 §6.5 line 28; §5 H2 rule 4 |
 | B13 | H2 needs at least 2 scored domains; fewer is *underpowered* | the user, 2026-11-18 | RQ H2 gloss "three records"; 04 §7.3; 99 §6.5 line 30 |
-| B14 | The closure answers Q1–Q8, each option 1 (§16.2) | the user, 2026-11-18T14:57:22Z (Q1–Q4) and 14:58:45Z (Q5–Q8) | closure register §1; RQ, ED, DM and constraints glosses; 02, 04, 05, 06 |
+| B14 | The closure answers Q1–Q8, each option 1 (§16.2). Given after P0's outputs had been written but before any had been shown to the user or read by the controller (part C, C1) | the user, 2026-11-18T14:57:22Z (Q1–Q4) and 14:58:45Z (Q5–Q8) | closure register §1; RQ, ED, DM and constraints glosses; 02, 04, 05, 06 |
 | B15 | A57 and A58: the RQ:96 and RQ:101 background sentences are glossed as executor readings, for user confirmation at G1 | **executor readings** accepted by the controller | RQ glosses; 07 §8 item 19; §16.4 items 1–2 |
 
 ### C. Changes after P0's first contact with real data (plan Task 14 Step 4)
@@ -2417,24 +2636,38 @@ From the first real-data μ run on, any change to the frozen set is logged here 
 reason, and superseded outputs move to `prereg/superseded/<n>/`, never deleted.
 
 **Changes to the frozen set after P0: none.** P0's real-data run started at
-2026-11-18T14:25:58Z at `81a9bec`. `git log --format='%h %cI %s' 81a9bec..664a3cf` over the 21
-files of §3, `data/manifests` and `uv.lock` is empty, and so is the `git diff` (§3). Nothing
-was moved to `prereg/superseded/`, which does not exist. The filed outputs are those of the
-first real-data run: an earlier attempt, the same minute, aborted before `predict` started
-(`/usr/bin/time` is absent on this system, exit 127; nothing was written, `prereg/`
-unchanged; progress record), and no other μ run on real data preceded it.
+2026-11-18T14:25:58Z at `81a9bec`. On the freeze candidate (§0, "Placeholders"; HEAD
+`f21e44b`), `git log --format='%h %cI %s' 81a9bec..HEAD --` over the 21 files of §3,
+`data/manifests` and `uv.lock` (no `--follow`, which accepts one path only) is empty, and so is
+the `git diff` (§3). Nothing was moved to `prereg/superseded/`, which does not exist. The filed
+outputs are those of the first real-data run: an earlier attempt, the same minute, aborted
+before `predict` started (`/usr/bin/time` is absent on this system, exit 127; nothing was
+written, `prereg/` unchanged; progress record), and no other μ run on real data preceded it.
 
 **Rule changes made after P0's outputs were written**, outside the frozen set. None reads
-benefit, because no benefit exists yet, but each was made by people who could see, or had
-seen, the μ values, so each is disclosed here with its timing:
+benefit, because no benefit data existed at any point. But from 16:05:28Z on, each was made by
+people who had read the μ values, so each is disclosed here with its timing. The timing facts
+below are the controller's, verified against its progress record (2026-11-18); all times are
+laptop clock (§2).
 
 | # | What | Who, when | What had been observed | Effect |
 |---|---|---|---|---|
-| C1 | The user's answers to Q1–Q8 (§16.2) | the user, 14:57:22Z and 14:58:45Z | The questions were drafted before P0 (the closure register was committed at 14:34:18Z, during P0's `predict`, which had started at 14:25:58Z). `predict` finished writing at 14:42:01Z; the full `verify` ran 14:42:04Z–14:57:56Z. In the progress record the answers come **before** the controller's entries that read P0's outputs. The user chose the recommended option every time | Scoring rules for H1–H5 and budget/gate rules (§5, §10, §12.2); no μ value |
+| C1 | The user's answers to Q1–Q8 (§16.2) | the user, 14:57:22Z and 14:58:45Z | `predict` had written P0's outputs at 14:42:01Z, and the full `verify` ran 14:42:04Z–14:57:56Z, so the answers fall during and just after `verify`. **No P0 output had been shown to the user or read by the controller before either answer**: the controller first read the outputs after the P0 completion notice, which followed the second answer. The closure register that drafted the questions was committed at 14:34:18Z, during `predict` and before any output existed. The user chose the recommended option every time | Scoring rules for H1–H5 and budget/gate rules (§5, §10, §12.2); no μ value |
 | C2 | Freeze as filed and disclose; `frac_unstable_eq` an exploratory secondary (§16.3) | the user, 16:05:28Z, after reading the outputs | The near-saturation finding (§7, §13) | Adds one exploratory, threshold-free readout; nothing confirmatory changes |
-| C3 | A full-data undefined Spearman in H1 or H4 is "undefined" and meets neither clause | the controller, after P0 | All 24 primary counts are distinct (§7), so for H1 the rule can bite only through a constant d | Moot for μ's side of H1 |
-| C4 | R-a: the full-data undefined Spearman of a control drops the domain from that comparison for both μ and the control; a replicate with no defined domain is discarded and counted | the controller, after P0, reading the user's Q6 bundle (B21); for user confirmation at G1 | C4 is constant (1,024) in every audio primary cell, so the rule will fire for (audio, C4) | Decides how H5 compares μ with C4: on time series and tabular only (§8) |
-| C5 | R-b…R-g, the `analysis_id` table, the `results/cells.csv` row order and the other batch-5 review fixes (§16.4) | the controller and the executors, after P0 | P0's outputs; no timing and no benefit | Budget projection, seeding and bookkeeping rules; no threshold, hypothesis or μ value |
+| C3 | A full-data undefined Spearman in H1 or H4 is "undefined" and meets neither clause (`3a33508`, 16:09:31Z) | the controller, after reading P0's outputs | All 24 primary counts are distinct (§7), so for H1 the rule can bite only through a constant d | Moot for μ's side of H1 |
+| C4 | R-a: the full-data undefined Spearman of a control drops the domain from that comparison for both μ and the control; a replicate with no defined domain is discarded and counted | the controller, after reading P0's outputs, reading the user's Q6 bundle (B21); for user confirmation at G1 | C4 is constant (1,024) in every audio primary cell, so the rule will fire for (audio, C4) | Decides how H5 compares μ with C4: on time series and tabular only (§8) |
+| C5 | R-b…R-g, the `analysis_id` table, the `results/cells.csv` row order and the other batch-5 review r1 fixes (§16.4; `21e9460`–`664a3cf`, 16:31:00–16:32:10Z) | the controller and the executors, after reading P0's outputs | P0's μ values; no timing and no benefit | Budget projection, seeding and bookkeeping rules; no threshold, hypothesis or μ value |
+| C6 | A38's and A55's 05 halves; the P1 shape-pass and Arm S plateau-pilot pins (`e078d6e`, 16:10:25Z; §16.4 item 17) | the controller and the executors, after reading P0's outputs | P0's μ values; no timing and no benefit | P1 budget pins; no threshold, hypothesis or μ byte |
+| C7 | Docs batch 5 fix round 2 (`1cca497`, `90fa751`, `b2bffda`, 18:00:41–18:01:17Z; 99 §6.5 line 35): 03's fallback sentence now says the switch is the user's ruling (Q8; §11); R-a relabelled a controller ruling, R-b's unit "per run", R-f's P1 spend counted once, inside test (i); the `analysis_id` table's id 9 and replicate-outermost order (§10.6); stale wording marked superseded; the RQ gloss "correction to two glosses above" and the ED gloss "correction and three readings" (§5, §16.4) | the controller and the executors, after reading P0's outputs | P0's μ values; no benefit | Wording brought into line with the user's Q7 and Q8 decisions, labels corrected, and the bootstrap draw order fixed before any data exists to draw from; no threshold, hypothesis or μ value |
+| C8 | The final whole-branch review (`0fba623`, 18:19:46Z; 99 §6.5 line 36): 06 gains the Phase-2 preflight version check, `uv run --frozen` for every μ or `verify` call, no import of `predict` by Phase-2 code, and `env -i` plus the pinned variables (§14) | the controller, after reading P0's outputs | P0's μ values; the review found no Critical issue and nothing that changes a filed number | Phase-2 requirements only; P0 unaffected (it ran under `uv run --frozen`) |
+| C9 | `param_report` refuses to overwrite an existing `--out` unless given `--force`, and resolves its default path from the repository root (`f21e44b`, 18:25:45Z) | the controller, after the final review | — | Not in the frozen set; its output bytes are unchanged (§9, §2 step 5) |
+
+**Every other commit after P0 was filed** (`19459bd`, 15:00:53Z) also postdates the reading of
+μ values, and belongs to one of the rows above or changes no rule: `c800882` (16:06:52Z, the
+clean-room scripts archived verbatim as evidence), `99035d3` (16:07:33Z, 07 D9's record of the
+P0 observation, C2), `a762002`, `a4faa7c` and `2d565ab` (16:07:52–16:09:06Z, the user's Q1–Q8
+answers and the exploratory readout written into the specs, C1 and C2), `2e7a8c7` (17:59:46Z,
+this document's fix round 2) and this round's edits of this document.
 
 *Why this is not a forking path.* A forking path needs an outcome to fork on. Every change
 above was made with μ visible and benefit nonexistent, and none moves a threshold, a filed
@@ -2443,22 +2676,19 @@ labelled exploratory and can never decide a hypothesis. C4 was written knowing w
 it would affect; its alternative (drop the domain for C4 only, keep it for μ) would compare
 μ on three domains with C4 on two, which is not a paired comparison.
 
-[TBD-FREEZE: re-run `git log --format='%h %cI %s' 81a9bec..<freeze commit> --` over the 21
-frozen files, `data/manifests` and `uv.lock` (no `--follow`, which accepts one path only). If
-it is not empty, add one row per change: what changed, why, what had been observed, and the
-`prereg/superseded/<n>/` directory. Add a row for any rule change after this round.]
-
 ---
 
 ## 16. Decisions made before the freeze, and what the user still has to confirm
 
 Four groups, by who decided and when. 16.1–16.3 are **user decisions**, each recorded by
 AskUserQuestion with its UTC time in the controller's progress record (a working file outside
-git) and, for 16.1, in gate-ledger Entry 5. 16.4 lists every rule that is **not** a user
-decision yet but is marked in a binding file or a spec "for user confirmation at G1", plus the
-other items the G1 checklist must show the user. *Why list them here:* the G1 checklist is the
-user's last chance to overturn a reading before it is frozen, and a reading that is not listed
-would be frozen without the user having seen it.
+git) and, for 16.1, in gate-ledger Entry 5; the one without a recorded time is said so. 16.4
+lists every rule that is **not** a user decision yet but is marked in a binding file or a spec
+"for user confirmation at G1", plus the other items the G1 checklist must show the user, and
+the records Entry 6 must carry. *Why list them here:* these readings are frozen **before** the
+user has reviewed them (16.4 says why and what follows). A reading that is not listed would be
+frozen without the user ever being asked about it, and a rejection could not then be filed
+against it.
 
 ### 16.1 The user's G1-checklist decisions (gate-ledger Entry 5)
 
@@ -2543,13 +2773,34 @@ chosen, were to change the primary statistic before the freeze, as a logged devi
 without any outcome, or to take the fallback question (the progress record's "substantive
 finding" entry).
 
+**The private remote.** At 2026-11-18T17:59:46Z (the progress record's time) the user chose
+the repository name **`jepa-mu-prereg`**, as **private**: `github.com/ObvMamut/jepa-mu-prereg`,
+to which the branch `phase1-p0` and the tag `prereg-v1` are pushed at the freeze (§2 step 5).
+The controller ruled that the push goes ahead, since the user chose the name and the approved
+plan authorized the single private push (plan Task 15 Step 6). The recorded time equals the
+commit time of `2e7a8c7` to the second, so Entry 6 should state where that time came from.
+
 ### 16.4 G1 confirmations pending
 
-The user sees each item below at the G1 checklist and confirms or rejects it. A rejection is
-one edit before the tag (the controller's ruling on R-a…R-g, in its progress record: "one G1
-checklist item rejected → one-line edit before the tag"). None of them is a user decision
-yet, and each is marked as an executor reading, an executor pin or a controller ruling where it
-is written.
+**How these items are frozen** (controller rulings, 2026-11-18, progress record; they replace
+the earlier ruling that a rejection would be "one-line edit before the tag"). At 18:00:13Z the
+user stepped away and asked the project to continue fully autonomously, with no further
+questions. The controller then ruled to freeze **without** waiting for the user's confirmation
+of the items below. So:
+
+- every item below is **frozen as written**, labelled as it is where it is written (executor
+  reading, executor pin or controller ruling), and **pending the user's confirmation**. None is
+  a user decision;
+- the user reviews them **after the tag and before any GPU run**;
+- a rejection is filed as a dated entry in `prereg/amendment-0-g1-confirmations.md`, tag
+  `prereg-v1.0.1`, before any GPU run and with the user's written approval (A07, item 9; §2
+  says why the series is numbered 0, not 1);
+- gate-ledger Entry 6 records that **the user had not reviewed these items at the tag**.
+
+*Why this keeps the pre-registration's integrity.* Before any GPU run no benefit data exists,
+so a rejection can be informed by P0's μ values and by nothing else, and the amendment's "what
+had already been observed" says exactly that: "P0's μ values; no benefit". Every item below was
+already written, and visible in the repository, before the tag.
 
 *Executor readings glossed on binding files* (each gloss says "for user confirmation at G1"):
 
@@ -2563,12 +2814,16 @@ is written.
    batch of 256 (§10.7).
 5. **A63** (DM gloss on "≥ 60 h true reserve"): superseded by 240 h minus the all-in
    projection, ≈ 38 h at the central estimate (§12.2).
-6. **R-b and A43** (ED gloss "two notes", review r1): the time-cap divides by the projected
-   epoch time (§12.2); the retrieval audit runs on the primary checkpoint and reports MRR
-   against a permutation null (§10.3).
-7. **R-a** (RQ gloss "executor reading of the Q6 bundle (B21)"): a full-data undefined
-   Spearman drops the domain for both μ and that control; a replicate with no defined domain
-   is discarded and counted (§5 H5, §8). It fires: C4 is constant in audio.
+6. **R-b and A43** (ED gloss "two notes", review r1, with its correction, ED gloss
+   "correction and three readings"): the time-cap divides by the projected epoch time, so row
+   10 projects to ≈ 1.6 h per run (§12.2); the retrieval audit runs on the primary checkpoint
+   and reports MRR against a permutation null (§10.3). The correction gloss's items 2 and 3
+   are readings of the same kind: ED's "63 h reserve" is 240 h − the all-in projection
+   (≈ 38 h, an estimate), and ED's "switch to the fallback" is the user's ruling (closure Q8).
+7. **The RQ:294 gloss** ("gate-1 checkpoint, 2026-11-18, executor reading — for user
+   confirmation at G1", a correction of the H2 scope gloss) still carries its "for user
+   confirmation" marker. It is **moot**: its substance, keeping the absolute 12 after a drop,
+   became a user decision at the G1 checklist (16.1 item 2). Nothing is pending there.
 
 *Executor readings and pins in the specs, not glossed on a binding file:*
 
@@ -2578,11 +2833,17 @@ is written.
    every amendment needs the user's written approval; the VRAM envelope is measured peak
    allocated memory ≤ 3.3 GiB, and a failed timing run is handled by cause (§10.7, §12.2).
 10. **R-c, R-e, R-f, R-g** (05 P1, §4.4, G3): a censored Arm S pilot is projected at 100% of
-    cap_S; a refused amendment 1 applies the next combination; P1's spend counts toward test
-    (i); a swapped-in tabular alternate gets a 3-family timing pass (§12.2).
-11. **04's executor readings** (04 §7.2, §7.5, §7): that H1's pass and falsification clauses
-    cannot both hold; how the Q6 replicate rule carries to H4's per-domain CIs; the statistic
-    and CI of the `frac_unstable_eq` readout; and the `analysis_id` table (§5, §10.6).
+    cap_S, and tabular Arm S pilots use the time-cap computed first; a refused amendment 1
+    applies the next combination; P1's spend is counted once, inside test (i), and test (ii)
+    adds only the sweeps and the continuations; a swapped-in tabular alternate gets a 3-family
+    timing pass (§12.2).
+11. **04's executor readings and this document's** (04 §7.2, §7.5, §7; §5): that H1's pass and
+    falsification clauses cannot both hold; how the Q6 replicate rule carries to H4's
+    per-domain CIs; the statistic and CI of the `frac_unstable_eq` readout; the `analysis_id`
+    table, with its 9 ids and the replicate-outermost order (§10.6); and two corners this
+    document pins in fix round 3, H1's full-data pooled point with one undefined domain and an
+    H5 control with no defined domain (§5), and the tag of a second amendment-0 entry,
+    `prereg-v1.0.2` (§2).
 12. **The L1 slot-cost rule** (05 G3): drop the tabular slot with the highest slot cost, ties
     by byte order. An executor pin accepted by the controller, never put to the user (§12.2;
     §15 B9).
@@ -2596,7 +2857,12 @@ is written.
 *Controller rulings that the user has not ruled on:*
 
 14. The **outcome-blind one-sided trigger** (§5 H2 rule 4; 04 §7.3), which narrowed the user's
-    G1 decision to exclude.
+    G1 decision to exclude; and **R-a** (the RQ gloss headed "executor reading of the Q6 bundle
+    (B21)", relabelled a **controller ruling (reading of the user's Q6 bundle B21) — for user
+    confirmation at G1** by the RQ gloss "correction to two glosses above"; both copied under
+    H5 in §5): a full-data
+    undefined Spearman drops the domain for both μ and that control; a replicate with no
+    defined domain is discarded and counted (§5 H5, §8). It fires: C4 is constant in audio.
 15. The **full-data undefined Spearman for H1 and H4** → "undefined", meeting neither clause
     (§5; 04 §7.5). Made after P0's outputs were read (§15 part C).
 16. **R-d** (the validation draws, d = the draw index 0…7; §10.7), restoring the closure audit's
@@ -2612,13 +2878,20 @@ is written.
 live only in the controller's working file):
 
 19. The **Correction of Entry 5** (the trigger wording, 16.1 item 3) and the user's minimum of
-    2 scored domains, which Entry 5 predates.
-20. The **UTC times of the decisions** in 16.2 and 16.3, and the times of P0 (§18).
+    2 scored domains, which Entry 5 predates. That decision has **no recorded time**: it comes
+    before P0 by the order of the progress record (its line precedes P0's), and Entry 6 should
+    say exactly that.
+20. The **UTC times of the decisions** in 16.2 and 16.3 and of the remote's name, the times of
+    P0 (§18), and the laptop clock's offset from GitHub's (§2).
 21. The **fresh-clone results** at `82821dc`, `a2216a5` and `81a9bec` (§2), and the one at the
     freeze commit.
+22. **That the user had not reviewed the items above at the tag**, and the amendment-0
+    procedure for a rejection (this section's lead; §2).
+23. The **raw JSON** of the remote's CreateEvent for the tag and of
+    `git/refs/tags/prereg-v1`, verbatim (§2).
 
-The binding-file glosses of items 1–6, verbatim, in that order (item 7's is copied under H5 in
-§5):
+The binding-file glosses of items 1–6, verbatim, in that order (R-a's two glosses are copied
+under H5 in §5):
 
 > **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on item 3 of the
 > source theory's "equivalent knobs" list ("EMA rate, mask ratio, and predictor scale are
@@ -2672,6 +2945,15 @@ The binding-file glosses of items 1–6, verbatim, in that order (item 7's is co
 >    checkpoint" are read as the **primary (plateau) checkpoint**, and "bits vs chance" as
 >    MRR against a permutation null (`04-evaluation.md` §3.4). Record: closure register A43.
 
+> **Gloss (pre-freeze closure, 2026-11-18, correction and three readings, for user confirmation at G1):**
+> 1. *The row-10 note's unit.* The note above says row 10 projects to "≈ 1.6 h × slots".
+>    The unit is "≈ 1.6 h **per run** (× the slot's runs)". Its words "controller ruling
+>    R-b" mean the **executor reading** R-b, as the header of that gloss says.
+> 2. *"63 h reserve" (lines 369, 375, 604).* Read as: the reserve is 240 h − the all-in
+>    projection (≈ 38 h at the central estimate, closure register §4; an estimate).
+> 3. *"Switch to the fallback" (line 594).* The triggers fire automatically, but the switch
+>    is the user's ruling (decision-memo §5 gloss; closure Q8).
+
 ---
 
 ## 17. Other open items carried to the freeze
@@ -2684,35 +2966,37 @@ None of these changes a filed value.
   study's own claim. (Fix round 1 of this document cited them as RQ:57 and RQ:62, line numbers
   that moved when RQ grew; closure register A55.)
 - **The LR-sweep estimate.** Fix round 1 carried "15–20 h", a harmonized guess. By 02 §4.2's
-  own formula the 3-point sweep is ≈ 29–48 GPU-h at planning rates, so the 25 h rule selects
-  the 2-point grid, at ≈ 29–32 GPU-h (≈ 26.7 h at L0-B) (closure register A03; 02 §4.2; 05
-  §5.3). These are estimates; gate 3 replaces them with measured values. The sweep enters
-  test (ii) only.
+  own formula the 3-point sweep is ≈ 43–48 GPU-h at planning rates (Arm S using 80% to 100% of
+  cap_S), so the 25 h rule selects the 2-point grid, at ≈ 29–32 GPU-h (≈ 26.7 h at L0-B)
+  (closure register A03; 02 §4.2; 05 §5.3). The ED gloss copied in §16.4 says "≈ 29–48 GPU-h"
+  for the sweeps; its lower end is the 2-point figure, and the gloss is left as written. These
+  are estimates; gate 3 replaces them with measured values. The sweep enters test (ii) only.
 - **P0's CPU time, measured.** 07 Flag 21 estimated about 2.5 h single-threaded,
   pessimistically. The real run took **16 min 3.51 s** for `predict` and **15 min 51.58 s**
   for the full `verify` re-run, both single-threaded (§18). 0 GPU-h.
 - **Stale wording in the specs**, none of which changes a rule, all superseded by the text
-  here and by the review r1 fixes where they were found. Listed so that a reader who meets
-  them knows which wins:
-  - 02 §6.3's mediator table still heads its retrieval row "Retrieval-bits-vs-chance" and says
-    "final primary checkpoint only"; the content is A43's (MRR against a permutation null, the
-    primary checkpoint; §10.3).
+  here and by the review fixes where they were found. Listed so that a reader who meets them
+  knows which wins. Re-checked against `docs/` on the freeze candidate (§0, "Placeholders";
+  `docs/` is not certified, and the freeze commit does not change it), after the docs batch 5
+  fix round 2 and the final review (`1cca497`–`f21e44b`):
+  - 02 §6.3's mediator table now heads its retrieval row "Retrieval audit (MRR vs permutation
+    null)", as A43 reads it, and still says "final primary checkpoint only": that is the
+    primary (plateau) checkpoint of each run (§10.3).
   - 05 P1 (b)'s "mask-ratio knob" wording is annotated by a later ruling bullet in the same
     item; the init-gain pair of §6.2 is what G2 uses.
-  - 06's Flag 3 (§9) still says a cell with epochs over about 10 min "needs mid-epoch
-    checkpointing after all"; A13, now in 02 §8.1, rules that no mid-epoch machinery is
-    built and that such an epoch only lengthens the window a crash can lose (§10.7).
   - Flags of 02 and 05 written before the closure keep the older "63 h reserve" and
-    "~15–20 h" sweep wording as history; the body text and the later flag bullets are current
-    (§12.2).
+    "~15–20 h" sweep wording as history (02 Flag 2; 05 G3's fix-round-1 correction and its
+    pre-closure budget restatement; 05 §9 Flag 1); the body text and the later flag bullets
+    are current (§12.2). ED's own "63 h reserve" sentences carry the gloss copied in
+    §16.4.
 
-  [TBD-FREEZE: re-check this list against `docs/` at the freeze commit, and drop any item the
-  specs have since fixed.]
-- **The arXiv version of 2610.02344** (plan Task 15 Step 4).
+  Two items of fix round 2's list are fixed in the specs and dropped: 02's retrieval-row
+  header (renamed) and 06 Flag 3, now marked "Superseded 2026-11-18 (closure A13)" in place.
+- **The arXiv version of 2610.02344** (plan Task 15 Step 4), from the arXiv Atom API
+  (`http://export.arxiv.org/api/query?id_list=2610.02344`); gate-ledger Entry 6 records it too:
 
-  [TBD-FREEZE: the version of arXiv:2610.02344 returned by the arXiv Atom API
-  (`http://export.arxiv.org/api/query?id_list=2610.02344`) at the freeze, expected v1, and the
-  query date. It is also recorded in gate-ledger Entry 6.]
+  [TBD-FREEZE: one line: the latest version, its published and updated times, and the query
+  time.]
 
 ---
 
@@ -2788,18 +3072,53 @@ predictions.
 `verify` printed one note, as expected before the freeze: "MANIFEST-v1.sha256 does not exist
 (pre-freeze); code hashes not checked". The code hashes are checked at the freeze (§19).
 
-**Sanity checks on the filed outputs** (each re-derived for this round from the cell files):
-the data side excludes 720 modes on every `cifar100*` row (the anchor mask's 15 never-context
-tokens × 48 coordinates have zero rows in Σ₁₁, 07 D7), 6 on `adult` (82 of 88 modes valid, §4.3) and none elsewhere;
-the predictor side excludes 96 modes per draw on B1 (its W_p has rank 96 of 192) and none on
-B2 or B3.
+All three steps ran under `uv run --frozen` from `docs/audits/p0/p0_run.sh`, in a shell where
+`OPENBLAS_CORETYPE`, `NPY_DISABLE_CPU_FEATURES`, `OMP_*` and `MKL_*` were unset (§14). The
+`param_report` step would now refuse to run as written, because `prereg/recipes-v1.csv` exists
+and `f21e44b` made the script refuse an existing `--out` without `--force`; its output bytes are
+unchanged, and a re-run writes to a scratch `--out` and is compared with `cmp` (§9).
 
-**Checks run for this round** (2026-11-18, at `664a3cf`): `uv run --frozen pytest -q
-tests/mu/test_predict.py -k "manifest_must_list or full_mode_requires or
-determinism_two_subprocesses or hash_only"` → `12 passed, 97 deselected in 38.09s`, which
-includes
-`test_determinism_two_subprocesses`. The dataset manifests last changed in `01973e7`
-(2026-11-18T13:42:37+01:00), before P0.
+**Sanity checks on the filed outputs: the D7 exclusions** (re-derived for fix round 3 from
+the cell files, and the data side recomputed from the frozen code for all 37 pool rows, whose
+`n_valid_data` and `n_excluded_data` match the 77 filed cells exactly; the scratch script is not
+part of the study). Fix round 2 of this document said "720 on every `cifar100*` row, 6 on
+`adult` and none elsewhere". That was wrong, and so is the progress record's line that it
+followed; the final whole-branch review found it (99 §6.5 line 36; progress record). The
+correct counts:
+
+| Rows | Data modes excluded | Valid | Why |
+|---|---|---|---|
+| every `cifar100`, `cifar100ctx*` and `cifar100pis*` row except `cifar100ctx70` | 720 | 2,352 of 3,072 | the anchor mask's 15 never-context tokens × 48 coordinates have zero rows in Σ₁₁ (07 D7) |
+| `cifar100ctx70` | **768** | 2,304 | 16 never-context tokens × 48: token 54 is also never in context in that row's 1,024 pinned draws |
+| `adult` | 6 | 82 of 88 | §4.3 |
+| `spokenarabicdigits` | **296** | 900 of 1,196 | |
+| `wafer` | **1** | 151 of 152 | the one near-floor exclusion, below |
+| every other row | 0 | | |
+
+The predictor side excludes 96 modes per draw on B1 (its W_p has rank 96 of 192) and none on B2
+or B3. Only alternates and mask-ratio settings carry the corrected rows, so no primary cell and
+no filed prediction changes; the correction is to this document's description of them.
+
+**How close the D7 decisions sit to the floor** (from the same recomputation; the floor
+excludes a_k ≤ 1e-12·a_max). Every excluded mode is far below the floor (at most
+3.0e-17·a_max) except **`wafer`'s**: its excluded mode sits at **7.0e-13·a_max, 1.43× below the
+floor**, and its next mode, kept, at 1.27e-11·a_max. One kept mode is close from the other side:
+**`starlightcurves`'** smallest valid mode is at **1.24e-12·a_max, 1.24× above the floor**. Every
+other row's smallest kept mode is ≥ 1.4e-09·a_max. So two decisions, both on time-series
+alternates, would flip if the eigenvalues moved by a factor of about 1.2–1.4: on another BLAS
+build or CPU, `wafer` could keep a 152nd mode, or `starlightcurves` lose its 1,024th. That is
+inside 06 §6.1's scope statement, which claims bit-identity on this machine only (§14). Neither
+row is a primary, and neither enters a confirmatory test unless a swap brings it in (§12.2).
+(The final whole-branch review called `wafer`'s the only near-floor decision; it did not report
+`starlightcurves`' kept mode, which this recomputation found.)
+
+**Checks run on the freeze candidate** (§0, "Placeholders"; 2026-11-18, HEAD `f21e44b` with
+this round's edits in the working tree): `uv run --frozen pytest -q tests/mu/test_predict.py
+-k "manifest_must_list or full_mode_requires or determinism_two_subprocesses or hash_only"` →
+`12 passed, 97 deselected in 65.06s (0:01:05)`, which includes
+`test_determinism_two_subprocesses`. `git log -1 --format='%h %cI %s' -- data/manifests` →
+`01973e7 2026-11-18T13:42:37+01:00 data: manifests for all 20 slugs (fetch, verify --all and
+rebuild --check all ok)`, that is 12:42:37Z, before P0.
 
 **Compute.** P0 is CPU only: 0 GPU-h and 0 VRAM, about 32 min of single-threaded CPU in all,
 against 07 Flag 21's pessimistic 2.5 h estimate. The grid this freeze makes possible is
@@ -2810,10 +3129,6 @@ replaces them with measured numbers before any grid run, and the GPU-hours spent
 so far are 0.
 
 No other μ run on real data preceded the filed one (§15 part C).
-
-[TBD-FREEZE: at the freeze commit, re-run `git log -1 --format='%h %cI %s' -- data/manifests`
-and `uv run --frozen pytest -q tests/mu/test_predict.py::test_determinism_two_subprocesses`,
-and state the results here.]
 
 ---
 
@@ -2838,9 +3153,12 @@ freeze is a logged deviation.
 **How the check works** (`verify.py`'s docstring and `required_paths`). The set the manifest
 must list is `required_paths()`: the union of `frozen_paths()`, the three named files (required
 **whether or not they exist**, because an absent file cannot be listed either), and every
-*existing* file matching `data/manifests/*.json` or lying under `prereg/mu-v1/`. At this round's
-last docs commit that set has **124 paths**: 21 code files, 20 dataset manifests, 3 named files
-and 80 output files (77 cells, `degeneracy_report.json`, `smoke_pair.json`, `OUTPUTS.sha256`).
+*existing* file matching `data/manifests/*.json` or lying under `prereg/mu-v1/`. On the freeze
+candidate (§0, "Placeholders") that set has **124 paths**: 21 code files, 20 dataset manifests,
+3 named files and 80 output files (77 cells, `degeneracy_report.json`, `smoke_pair.json`,
+`OUTPUTS.sha256`). The controller built `prereg/MANIFEST-v1.sha256` with the command below: it
+has 124 lines, it lists exactly `required_paths()`, and `verify --hash-only` exits 0 against it
+(progress record, 2026-11-18; the line count and the exit status re-checked for this round).
 Each problem is one line on stdout, and any line makes the exit status 1:
 
 | Line | Meaning | Mode |
@@ -2850,9 +3168,12 @@ Each problem is one line on stdout, and any line makes the exit status 1:
 | `UNLISTED <path>` | a file of `required_paths()` (or of the output directory, check 2) is not listed | both |
 | `RERUN-DIFFERS <path>` | the bitwise re-run produced different bytes | full only |
 
-`--hash-only` runs check 1 alone and imports none of the code it certifies, so a post-freeze
-edit that breaks an import shows as `MISMATCH`, not as a traceback. It is the preflight of
-every Phase-2 run (06 §7.3).
+`--hash-only` runs check 1 alone. It imports only five of the files it certifies:
+`jepa_mu/__init__.py`, `jepa_mu/mu/__init__.py`, `jepa_mu/mu/verify.py`,
+`jepa_mu/utils/__init__.py` and `jepa_mu/utils/hashing.py` (`verify.py:91`; checked with
+`python -X importtime`). So a post-freeze edit to any other certified file shows as `MISMATCH`,
+while an edit that breaks one of those five can show as a traceback instead. Either way the
+exit status is nonzero. It is the preflight of every Phase-2 run (06 §7.3).
 
 **The blind spot, and how it is closed.** For the globs and the tree, only files that exist
 are required. A dataset manifest or an output file that is **both deleted from the disk and
@@ -2865,11 +3186,19 @@ to drop a line no longer has that hash. *Why not make the check itself stricter:
 outputs is what P0 produced, so `verify` could only learn it from a list, and the manifest is
 that list; certifying the list is the honest fix.
 
+*Closed for whom.* This closes the gap **for an auditor**, who compares the manifest's hash with
+the tag message and with the value printed below (§2, skeptic step 2). It does **not** close it
+for an automated Phase-2 launch: 06 §7.3's preflight runs `verify` and checks that the tag
+`prereg-v1` is reachable, but it does not compare the manifest's hash with the tag message. A
+manifest and an output both deleted after the freeze would therefore pass that preflight, and
+be caught only by an audit. Adding the comparison to 06 §7.3 would be a spec change outside
+this document; it is listed as an open item for the controller.
+
 **Where it landed, and what was tested.** The completeness check landed in `a2216a5`
 ("verify requires outputs listed", Task 13 fix round 2), and the missing-manifest line in
-`81a9bec` (fix round 3), both before P0 and both inside the frozen set. Run for this round
-(2026-11-18), `test_manifest_must_list_what_the_freeze_certifies` (seven cases: a dataset
-manifest, `uv.lock` listed-but-dropped and absent, each prereg CSV, a cell file and
+`81a9bec` (fix round 3), both before P0 and both inside the frozen set. Run on the freeze
+candidate (2026-11-18), `test_manifest_must_list_what_the_freeze_certifies` (seven cases: a
+dataset manifest, `uv.lock` listed-but-dropped and absent, each prereg CSV, a cell file and
 `OUTPUTS.sha256`, each dropped from a scratch copy's manifest and each reported as exactly one
 `UNLISTED` line under `--hash-only`) and `test_full_mode_requires_the_certified_files_too`
 (the same rule in full mode) passed, within the `12 passed, 97 deselected` run of §18.
@@ -2899,7 +3228,7 @@ This document is not in the manifest, because it contains the manifest; the comm
 certify it (§2).
 
 [TBD-FREEZE: the full contents of `prereg/MANIFEST-v1.sha256` (`cat
-prereg/MANIFEST-v1.sha256`), byte for byte, inside a ```text fenced block; it should have 124
-lines (above). Below it, the output of `sha256sum prereg/MANIFEST-v1.sha256`, the same value as
-in the tag message. Plan Task 15 Step 3 adds `tests/test_prereg.py::test_manifest_inlined`,
-which checks that the manifest's contents appear here.]
+prereg/MANIFEST-v1.sha256`), byte for byte, inside a fenced block opened with three backticks
+and `text`, 124 lines (above). Directly after that block, the output line of
+`sha256sum prereg/MANIFEST-v1.sha256`, the value the tag message carries.
+`tests/test_prereg.py::test_manifest_inlined` checks both.]

@@ -1,11 +1,13 @@
 """The pre-registration quotes its binding text verbatim (plan Task 15 Steps 1-2; 05 §4.2 item 4).
 
-Three checks, each parsing the files at run time:
+Four checks, each parsing the files at run time:
 
 - `test_thresholds_verbatim`: every H1-H5 threshold paragraph (below);
 - `test_glosses_verbatim`: the marked glosses, the user's and the executors' recorded
-  readings of the binding text (see "Glosses" at the end);
-- `test_predictions_inlined`: the filed predictions CSV, inlined in the prereg's §7.
+  readings of the binding text (see "Glosses" below);
+- `test_predictions_inlined`: the filed predictions CSV, inlined in the prereg's §7;
+- `test_manifest_inlined`: the freeze manifest, inlined in the prereg's §19 (see "Manifest"
+  at the end).
 
 Thresholds.
 
@@ -56,15 +58,20 @@ are checked, because each catches a different failure:
   drift from its source, be truncated, or be invented.
 
 ED, DM and constraints glosses are copied selectively (only those a prereg section relies on),
-so only the second direction applies to them.
+so only the second direction applies to them. That leaves one blind spot: a new ED, DM or
+constraints gloss that the prereg should copy but does not is not detected here.
 
 Predictions. The CSV is compared byte for byte, not whitespace-normalized, because it is data:
 §7 must hold exactly one fenced `csv` block, equal to `prereg/predictions-v1.csv`, and must state
 that file's sha256.
 
-Not here yet: `test_manifest_inlined` (the manifest's contents appear in the prereg) belongs to
-plan Task 15 Step 3, when `prereg/MANIFEST-v1.sha256` first exists. It is deliberately absent
-rather than skipped, so a missing check cannot hide behind a skip marker.
+Manifest (plan Task 15 Step 3). `prereg/MANIFEST-v1.sha256` is compared byte for byte too: §19
+must hold exactly one fenced `text` block equal to the file, and the next non-blank line after
+that block must be `sha256sum`'s output line for the file (`<hash>  prereg/MANIFEST-v1.sha256`),
+optionally inside its own fence or backticks. The tag message carries the same hash, so a
+reader can tie the tag, the inlined text and the file together (prereg §2, §19). The test fails
+while the prereg's §19 still holds its placeholder, which is intended: it is never skipped, so a
+missing manifest cannot hide behind a skip marker.
 """
 
 from __future__ import annotations
@@ -80,12 +87,15 @@ DECISION_MEMO = REPO_ROOT / "research" / "question" / "decision-memo.md"
 CONSTRAINTS = REPO_ROOT / "research" / "constraints.md"
 PREREG = REPO_ROOT / "prereg" / "preregistration.md"
 PREDICTIONS = REPO_ROOT / "prereg" / "predictions-v1.csv"
+MANIFEST = REPO_ROOT / "prereg" / "MANIFEST-v1.sha256"
 
 RQ_SECTION = "## 4. Hypotheses"
 PREREG_SECTION = "## 5. Thresholds, verbatim"
 PREDICTIONS_SECTION = "## 7. Predictions"
+MANIFEST_SECTION = "## 19. The freeze manifest"
 GLOSS_START = re.compile(r"^\s*> \*\*Gloss \(")
 CSV_FENCE = re.compile(r"^```csv\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+TEXT_FENCE = re.compile(r"^```text\n(.*?)^```$\n?", re.MULTILINE | re.DOTALL)
 HYPOTHESIS_HEADING = re.compile(r"^### (H[1-5]) ")
 THRESHOLD_BULLET = re.compile(r"^- \*\*(Quantitative prediction|Falsification)\b[^*]*\*\*")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -100,13 +110,19 @@ def _normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-def _section(text: str, heading: str, name: str) -> list[str]:
-    """The lines of the level-2 section whose heading starts with `heading`, comments removed."""
+def _section(text: str, heading: str, name: str, last: bool = False) -> list[str]:
+    """The lines of the level-2 section whose heading starts with `heading`, comments removed.
+
+    `last=True` lets the section run to the end of the file (the prereg's §19 is its last).
+    """
     lines = HTML_COMMENT.sub("", text).splitlines()
     starts = [i for i, line in enumerate(lines) if line.startswith(heading)]
     assert len(starts) == 1, f"{name}: expected one {heading!r} heading, found {len(starts)}"
     body = lines[starts[0] + 1 :]
     ends = [i for i, line in enumerate(body) if line.startswith("## ")]
+    if last:
+        assert not ends, f"{name}: a level-2 heading follows {heading!r}; it is not the last"
+        return body
     assert ends, f"{name}: no level-2 heading after {heading!r}; cannot bound the section"
     return body[: ends[0]]
 
@@ -215,4 +231,25 @@ def test_predictions_inlined() -> None:
     digest = hashlib.sha256(csv).hexdigest()
     assert f"{digest}  prereg/predictions-v1.csv" in section, (
         f"prereg §7 does not state the CSV's sha256 {digest}"
+    )
+
+
+def test_manifest_inlined() -> None:
+    assert MANIFEST.is_file(), f"{MANIFEST} does not exist (built at plan Task 15 Step 3)"
+    manifest = MANIFEST.read_bytes()
+    section = "\n".join(
+        _section(PREREG.read_bytes().decode("utf-8"), MANIFEST_SECTION, "prereg §19", last=True)
+    )
+    section += "\n"
+    blocks = [m for m in TEXT_FENCE.finditer(section) if m.group(1) == manifest.decode("utf-8")]
+    assert len(blocks) == 1, (
+        f"prereg §19: expected one ```text block equal to {MANIFEST.name}, found {len(blocks)}"
+    )
+    after = [line for line in section[blocks[0].end() :].splitlines() if line.strip()]
+    while after and after[0].strip().startswith("```"):
+        after = after[1:]  # the hash line may sit in a fence of its own
+    digest = hashlib.sha256(manifest).hexdigest()
+    expected = f"{digest}  prereg/MANIFEST-v1.sha256"
+    assert after and after[0].strip().strip("`") == expected, (
+        f"prereg §19: the line after the manifest block is not `sha256sum`'s {expected!r}"
     )
