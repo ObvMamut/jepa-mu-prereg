@@ -557,6 +557,12 @@ scikit-learn against `uv.lock`, refuses to start on any mismatch, and records th
 in each run's fingerprint. P0 was safe because it ran under `uv run --frozen`. Every μ or
 `verify` invocation goes through `uv run --frozen`.
 
+**Phase-2 preflight, check 2: the manifest matches its tag.** The preflight compares
+sha256(`prereg/MANIFEST-v1.sha256`) with the value recorded in the `prereg-v1` tag message
+(`git cat-file -p prereg-v1`) and refuses on mismatch. This closes `verify`'s
+delete-and-delist blind spot (prereg §19) for automated launches, not only for auditors.
+After an amendment it compares against the newest amendment tag's message.
+
 What is deliberately *not* tested: model quality (that is what the experiments measure),
 and anything requiring a second GPU or cloud CI (none exists; `make check` = ruff +
 pytest locally).
@@ -784,3 +790,9 @@ line 32).**
       imports `jepa_mu.mu.predict`, which pins BLAS and OpenMP threads for the whole
       process, and a test checks the runner's import graph. Future `verify` runs use
       `env -i` plus the pinned variables.
+    - *Manifest against its tag (pre-freeze, 2026-11-18; adjudication in
+      `99-redteam-report.md` §6.5 line 37).* A second Phase-2 preflight check compares the
+      manifest's sha256 with the one in the `prereg-v1` tag message (the newest amendment
+      tag after an amendment). `verify` cannot see a manifest that was edited together with
+      the files it lists, or a listed file that was deleted and delisted, so the tag is the
+      outside witness. No rule changes.

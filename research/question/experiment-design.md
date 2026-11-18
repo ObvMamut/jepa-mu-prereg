@@ -681,3 +681,13 @@ instrumentation, probe/kNN eval) carries over at ~no loss.
 >    projection (≈ 38 h at the central estimate, closure register §4; an estimate).
 > 3. *"Switch to the fallback" (line 594).* The triggers fire automatically, but the switch
 >    is the user's ruling (decision-memo §5 gloss; closure Q8).
+
+> **Gloss (pre-freeze closure, 2026-11-18, correction to the A62a gloss above):** the A62a gloss above
+> says the LR sweeps cost "≈ 29–48 GPU-h at planning rates". Its lower end is the 2-point
+> figure and its upper end is the 3-point one, so the range mixes two grids. The figures are:
+> the 3-point sweep is ≈ 43–48 GPU-h at planning rates (Arm S using 80% to 100% of cap_S) by
+> `02-training.md` §4.2's own formula, which is above `05-experiments.md` §5.3's 25 h rule,
+> so that rule selects the **2-point** grid, at ≈ 29–32 GPU-h at L0-A (≈ 26.7 h at the L0-B
+> choice). The sweep enters test (ii) only. All of these are estimates, from the closure
+> register §4 and 05's current sweep text, and gate 3 replaces them with measured values.
+> The gloss above is left as written.

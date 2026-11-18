@@ -812,8 +812,8 @@ batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07).
 28–31 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
 review, the user's minimum of 2 scored domains, the clean-room mask review). Lines 32–35
 were added by batch 5 (the pre-freeze closure, then the user's answers to its eight
-questions and the P0 saturation decision, then the first and second reviews' fixes). Line
-36 is the final whole-branch review.
+questions and the P0 saturation decision, then the first and second reviews' fixes). Lines
+36–37 are the final whole-branch review and the manifest-against-tag preflight check.
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -1221,6 +1221,12 @@ questions and the P0 saturation decision, then the first and second reviews' fix
     scikit-learn), `uv run --frozen` for every μ or `verify` call, no import of
     `jepa_mu.mu.predict` by Phase-2 code (with a test), and `env -i` plus the pinned
     variables for future `verify` runs. No rule changes.
+37. *06 Flag 15 — the manifest-against-tag preflight check (06 §7.3):* **ACCEPT**
+    (controller ruling, recorded in the gate ledger with the prereg round 3). The Phase-2
+    preflight compares sha256(`prereg/MANIFEST-v1.sha256`) with the value in the
+    `prereg-v1` tag message, or the newest amendment tag's message after an amendment, and
+    refuses on mismatch. This closes `verify`'s delete-and-delist blind spot (prereg §19) for
+    automated launches, not only for auditors. No rule changes.
 
 ---
 
