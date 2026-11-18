@@ -31,10 +31,11 @@ Into ``--out`` (nothing is overwritten; the directory appears atomically, comple
 
 How a pool row is computed (07 D2-D8, D13)
 ------------------------------------------
-1. Read the row's ``train.npz`` through ``registry.load_arrays`` (re-hashed against the
-   manifest), and ``mu_subsample.json`` / ``medprobe.json`` (re-hashed against the manifest's
-   ``split_sha256``; seed, size min(cap, n_train), sorted and inside the train split, all
-   asserted). Nothing else under ``processed/`` is opened: never val, never test (03 §0).
+1. Read the row's manifest, ``train.npz`` and ``mu_subsample.json`` / ``medprobe.json`` through
+   ``jepa_mu.mu.reader`` (each file's sha256 checked against the manifest before use; indices
+   sorted and inside the train split), then assert the seed and the size min(cap, n_train).
+   The reader cannot name val, test or ``splits/`` (03 §0); the registry is not imported, so
+   it is not part of the frozen set (controller ruling, Task 13 fix round 1).
 2. x = ``flatten(tokenize(spec, train[mu_subsample]))``, rows in index-file order; the medprobe
    rows likewise, for C3.
 3. Masks: ``mu_draws(MASK_SPECS[slug], default_rng(12345), 1024)`` with a FRESH generator for
@@ -109,7 +110,6 @@ os.environ["MKL_NUM_THREADS"] = "1"
 import argparse
 import hashlib
 import itertools
-import json
 import math
 import shutil
 import sys
@@ -120,14 +120,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 from threadpoolctl import threadpool_info, threadpool_limits
 
-from jepa_mu.data import registry
 from jepa_mu.data.masks import MASK_SPECS, keep_moments, mu_draws
 from jepa_mu.data.tokenizers import coord_token_index, flatten, spec_for, tokenize
-from jepa_mu.models.recipes import _StrictLoader, load_recipe
-from jepa_mu.mu import aggregate, spectrum
+from jepa_mu.models.recipes import load_recipe, strict_yaml_load
+from jepa_mu.mu import aggregate, reader, spectrum
 from jepa_mu.mu import controls as h5_controls
 from jepa_mu.mu.aggregate import (
     cell_summary,
@@ -234,11 +232,6 @@ _ROW_OPTIONAL = ("data", "tokenizer", "mask", "grid", "key", "context_ratio", "g
 _SMOKE_FIELDS = {"mask": ("key", "context_ratio"), "gain": ("key", "gain", "nominal_std")}
 
 
-def _load_yaml(path: Path) -> Any:
-    # The recipes' strict SafeLoader: a repeated key is an error, not "last value wins".
-    return yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_StrictLoader)
-
-
 def _keys(where: str, got: Any, required: Sequence[str], optional: Sequence[str] = ()) -> None:
     if not isinstance(got, dict):
         raise PipelineError(f"{where}: want a mapping, got {type(got).__name__}")
@@ -322,8 +315,6 @@ def _check_module_pins(p: Mapping[str, Any]) -> None:
         ("thresholds.exclude_rel", th["exclude_rel"], spectrum.EXCLUDE_REL),
         ("thresholds.saturation", th["saturation"], aggregate.SATURATION_THRESHOLD),
         ("expected.grid_cells", p["expected"]["grid_cells"], aggregate.N_GRID_CELLS),
-        ("mu_subsample_cap", p["mu_subsample_cap"], registry.MU_SUBSAMPLE_K),
-        ("medprobe_size", p["medprobe_size"], registry.MEDPROBE_K),
     )
     for name, value, constant in pins:
         if isinstance(value, bool) or value != constant:
@@ -389,7 +380,7 @@ def _check_real_pool(rows: Sequence[Row], p: Mapping[str, Any]) -> None:
 def load_config(fixture_dir: Path | None = None, pipeline_yaml: Path = PIPELINE_YAML) -> Config:
     """``configs/mu/pipeline.yaml``, checked; with ``fixture_dir``, its ``pool.yaml`` replaces the
     pool, the anchor and ``equal_rows`` and may override the Monte-Carlo sizes (Readings)."""
-    doc = _load_yaml(pipeline_yaml)
+    doc = strict_yaml_load(pipeline_yaml)
     _keys(str(pipeline_yaml), doc, ("pipeline",))
     p = doc["pipeline"]
     _keys("pipeline", p, _PIPELINE_KEYS)
@@ -398,7 +389,7 @@ def load_config(fixture_dir: Path | None = None, pipeline_yaml: Path = PIPELINE_
     sizes = {k: p[k] for k in ("n_mask_draws", *FIXTURE_OVERRIDABLE)}
     pool_doc = {"pool": p["pool"], "anchor": p["anchor"], "equal_rows": p["equal_rows"]}
     if fixture_dir is not None:
-        fx = _load_yaml(Path(fixture_dir) / FIXTURE_POOL)
+        fx = strict_yaml_load(Path(fixture_dir) / FIXTURE_POOL)
         _keys(f"{fixture_dir}/{FIXTURE_POOL}", fx, ("fixture",))
         fx = fx["fixture"]
         _keys("fixture", fx, ("pool", "anchor", "equal_rows", "overrides"))
@@ -476,39 +467,27 @@ class TrainData:
         return (x, self.arrays["cat"][idx]) if tabular else x
 
 
-def _index_file(path: Path, sha: str, n_train: int, k: int, seed: int) -> np.ndarray:
-    """A train-split index file: hash, seed, size min(k, n_train), sorted, inside the train split."""
-    if sha256_file(path) != sha:
-        raise PipelineError(f"{path} does not match the manifest's split_sha256")
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    if doc.get("seed") != seed:
-        raise PipelineError(f"{path}: seed {doc.get('seed')!r}, pinned {seed} (03 §5)")
-    idx = np.asarray(doc["indices"], dtype=np.int64)
-    if idx.ndim != 1 or idx.size != min(k, n_train):
-        raise PipelineError(f"{path}: {idx.size} indices, want min({k}, {n_train})")
-    if idx.size and (idx[0] < 0 or idx[-1] >= n_train or np.any(np.diff(idx) <= 0)):
-        raise PipelineError(
-            f"{path}: indices must be sorted, unique and inside train [0, {n_train})"
-        )
+def _subset(
+    slug: str, name: str, data_root: Path, manifest: dict, n_train: int, k: int, seed: int
+) -> np.ndarray:
+    """A train-split index file (``reader.load_index``: hash-checked, sorted, inside train) with
+    the pinned seed and size min(k, n_train) (03 §5.1, §5.3)."""
+    idx, got_seed = reader.load_index(slug, name, data_root, manifest, n_train)
+    if isinstance(got_seed, bool) or got_seed != seed:
+        raise PipelineError(f"[{slug}] {name}.json: seed {got_seed!r}, pinned {seed} (03 §5)")
+    if idx.size != min(k, n_train):
+        raise PipelineError(f"[{slug}] {name}.json: {idx.size} indices, want min({k}, {n_train})")
     return idx
 
 
 def load_train(slug: str, data_root: Path, cfg: Config) -> TrainData:
-    """The only reads of a dataset: its manifest, ``train.npz`` and the two index files."""
-    manifest = registry.read_manifest(slug, data_root)
-    if manifest is None:
-        raise PipelineError(f"{slug}: no manifest under {data_root}")
-    arrays = registry.load_arrays(slug, "train", data_root)  # re-hashed against the manifest
+    """The only reads of a dataset, all through ``reader``: manifest, train.npz, two index files."""
+    manifest = reader.read_manifest(slug, data_root)
+    arrays = reader.load_train(slug, data_root, manifest)
     n_train = int(arrays["x"].shape[0])
-    pdir = registry.processed_dir(slug, manifest["prep_version"], data_root)
-    shas = manifest["split_sha256"]
     seed = cfg.seed_subsample
-    mu_idx = _index_file(
-        pdir / "mu_subsample.json", shas["mu_subsample"], n_train, cfg.mu_subsample_cap, seed
-    )
-    med_idx = _index_file(
-        pdir / "medprobe.json", shas["medprobe"], n_train, cfg.medprobe_size, seed
-    )
+    mu_idx = _subset(slug, "mu_subsample", data_root, manifest, n_train, cfg.mu_subsample_cap, seed)
+    med_idx = _subset(slug, "medprobe", data_root, manifest, n_train, cfg.medprobe_size, seed)
     return TrainData(arrays, n_train, mu_idx, med_idx, manifest)
 
 

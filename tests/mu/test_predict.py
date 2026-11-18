@@ -21,11 +21,13 @@ The CSV golden is the readable one (a diff shows which cell moved); the second p
 not carry (``frac_unstable_replicate``, ``t_modes_per_draw``, the reports).
 """
 
+import ast
 import copy
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,8 +39,9 @@ import pytest
 import yaml
 
 import jepa_mu
+from jepa_mu.data import registry, splits  # test-only: the frozen code may not import them
 from jepa_mu.data.masks import MASK_SPECS
-from jepa_mu.mu import aggregate, predict, verify
+from jepa_mu.mu import aggregate, predict, reader, verify
 from jepa_mu.utils.hashing import canonical_json, write_sha256_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -237,7 +240,6 @@ def _edited_pipeline(tmp_path: Path, edit) -> Path:
         lambda p: p["thresholds"].update(saturation=0.98),  # != aggregate.SATURATION_THRESHOLD
         lambda p: p["thresholds"].update(unstable=1.0 + 1e-9),  # != aggregate.THRESH
         lambda p: p["thresholds"].update(exclude_rel=1e-10),  # != spectrum.EXCLUDE_REL
-        lambda p: p.update(medprobe_size=1024),  # != registry.MEDPROBE_K
         lambda p: p["expected"].update(grid_cells=23),  # != aggregate.N_GRID_CELLS
         lambda p: p["pool"][0].update(tokenizer="crop"),  # a real row may not borrow a spec
         lambda p: p["pool"].pop(),  # 36 rows
@@ -249,6 +251,16 @@ def _edited_pipeline(tmp_path: Path, edit) -> Path:
 def test_config_is_checked(tmp_path, edit):
     with pytest.raises(predict.PipelineError):
         predict.load_config(pipeline_yaml=_edited_pipeline(tmp_path, edit))
+
+
+def test_pipeline_caps_match_registry():
+    """The two subset sizes are pinned twice: pipeline.yaml (frozen, read by predict) and the
+    registry that draws the index files (not frozen, not imported by predict). They must agree."""
+    cfg = predict.load_config()
+    assert (cfg.mu_subsample_cap, cfg.medprobe_size) == (
+        registry.MU_SUBSAMPLE_K,
+        registry.MEDPROBE_K,
+    )
 
 
 def test_fixture_cli_rejects_two_data_roots(tmp_path):
@@ -535,7 +547,9 @@ def poisoned_run(tmp_path_factory):
         "def _dump():\n"
         "    mods = sorted(m.__file__ for m in list(sys.modules.values()) "
         f"if (getattr(m, '__file__', None) or '').startswith({str(SRC)!r}))\n"
-        "    doc = {'opened': _opened, 'modules': mods, 'torch': 'torch' in sys.modules}\n"
+        "    names = list(sys.modules)\n"
+        "    doc = {'opened': _opened, 'modules': mods, 'torch': 'torch' in names,\n"
+        "           'sklearn': any(n.split('.')[0] == 'sklearn' for n in names)}\n"
         f"    open({str(log)!r}, 'w').write(_j.dumps(doc))\n"
         "atexit.register(_dump)\n"
     )
@@ -561,10 +575,13 @@ def test_reads_train_only(poisoned_run):
 
 
 def test_no_torch_and_runtime_imports_are_frozen(poisoned_run):
-    """After a whole run: no torch, and every jepa_mu module the run loaded (lazy imports
-    included) is in the frozen set, so the AST walk misses nothing the pipeline executes."""
+    """After a whole run: no torch, no sklearn, no registry or splits (fix round 1), and every
+    jepa_mu module the run loaded (lazy imports included) is in the frozen set, so the AST walk
+    misses nothing the pipeline executes."""
     audit = poisoned_run["audit"]
-    assert audit["torch"] is False
+    assert audit["torch"] is False and audit["sklearn"] is False
+    loaded = {Path(m).relative_to(SRC).as_posix() for m in audit["modules"]}
+    assert not loaded & {"jepa_mu/data/registry.py", "jepa_mu/data/splits.py"}
     frozen = {str(p) for p in verify.frozen_paths(SRC.parent)}
     assert audit["modules"] and set(audit["modules"]) <= frozen
 
@@ -582,19 +599,21 @@ def _rewrite_index(root: Path, slug: str, name: str, edit) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "edit", "match"),
-    [
-        ("mu_subsample", lambda d: d["indices"].__setitem__(-1, 400), "inside train"),
-        ("medprobe", lambda d: d["indices"].__setitem__(0, -1), "inside train"),
-        ("mu_subsample", lambda d: d.update(indices=d["indices"][::-1]), "sorted"),
-        ("mu_subsample", lambda d: d.update(indices=d["indices"][:-1]), "min"),
-        ("medprobe", lambda d: d.update(seed=1), "seed"),
+    ("name", "edit", "error", "match"),
+    [  # structure: the reader's train-only guarantee; seed and size: the pipeline's pins
+        ("mu_subsample", lambda d: d["indices"].__setitem__(-1, 400), "reader", "inside train"),
+        ("medprobe", lambda d: d["indices"].__setitem__(0, -1), "reader", "inside train"),
+        ("mu_subsample", lambda d: d.update(indices=d["indices"][::-1]), "reader", "sorted"),
+        ("medprobe", lambda d: d["indices"].__setitem__(0, 0.5), "reader", "integers"),
+        ("mu_subsample", lambda d: d.update(indices=d["indices"][:-1]), "pipeline", "min"),
+        ("medprobe", lambda d: d.update(seed=1), "pipeline", "seed"),
     ],
 )
-def test_index_sets_are_checked(tmp_path, name, edit, match):
+def test_index_sets_are_checked(tmp_path, name, edit, error, match):
     root = _copy_fixture(tmp_path)
     _rewrite_index(root, "fxtsa", name, edit)
-    with pytest.raises(predict.PipelineError, match=match):
+    exc = reader.IntegrityError if error == "reader" else predict.PipelineError
+    with pytest.raises(exc, match=match):
         predict.load_train("fxtsa", root, predict.load_config(root))
 
 
@@ -602,8 +621,109 @@ def test_index_file_hash_is_checked(tmp_path):
     root = _copy_fixture(tmp_path)
     proc = next((root / "processed" / "fxtsa").iterdir())
     (proc / "mu_subsample.json").write_text((proc / "mu_subsample.json").read_text() + " ")
-    with pytest.raises(predict.PipelineError, match="split_sha256"):
+    with pytest.raises(reader.IntegrityError, match="mu_subsample.json: sha256"):
         predict.load_train("fxtsa", root, predict.load_config(root))
+
+
+# --------------------------------------------------------------------------- the reader
+
+
+def _fixture_slugs() -> list[str]:
+    return sorted(p.stem for p in (FIXTURE / "manifests").glob("*.json"))
+
+
+def test_reader_mirrors_registry():
+    """reader.py's layout and reads agree with the registry functions they mirror, on every
+    fixture dataset: same manifest path, manifest, processed dir, train arrays (bytes, dtype,
+    shape) and index files."""
+    slugs = _fixture_slugs()
+    assert len(slugs) == 6
+    for slug in slugs:
+        assert reader.manifest_path(slug, FIXTURE) == registry.manifest_path(slug, FIXTURE)
+        manifest = reader.read_manifest(slug, FIXTURE)
+        assert manifest == registry.read_manifest(slug, FIXTURE)
+        pv = manifest["prep_version"]
+        pdir = reader.processed_dir(slug, pv, FIXTURE)
+        assert pdir == registry.processed_dir(slug, pv, FIXTURE)
+        ours = reader.load_train(slug, FIXTURE, manifest)
+        theirs = registry.load_arrays(slug, "train", FIXTURE)
+        assert sorted(ours) == sorted(theirs)
+        for k in ours:
+            a, b = ours[k], theirs[k]
+            assert (a.dtype, a.shape, a.tobytes()) == (b.dtype, b.shape, b.tobytes()), (slug, k)
+        n_train = theirs["x"].shape[0]
+        for name in reader.INDEX_FILES:
+            idx, seed = reader.load_index(slug, name, FIXTURE, manifest, n_train)
+            want = splits.read_index_file(pdir / f"{name}.json")
+            assert idx.dtype == want.dtype and np.array_equal(idx, want)
+            assert seed == json.loads((pdir / f"{name}.json").read_text())["seed"]
+
+
+def test_reader_rejects_tampered_train(tmp_path):
+    root = _copy_fixture(tmp_path)
+    path = next((root / "processed" / "fxtsa").iterdir()) / "train.npz"
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0x01  # one bit, inside the x array's bytes
+    path.write_bytes(bytes(data))
+    manifest = reader.read_manifest("fxtsa", root)
+    with pytest.raises(reader.IntegrityError, match=r"\[fxtsa\] train.npz: sha256"):
+        reader.load_train("fxtsa", root, manifest)
+    with pytest.raises(reader.IntegrityError, match="train.npz"):  # and so does a predict run
+        _run_fixture(tmp_path / "out" / "mu-v1", data_root=root)
+    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda m: m["processed_sha256"].pop("train.npz"), "no processed_sha256.train.npz"),
+        (lambda m: m["split_sha256"].pop("medprobe"), "no split_sha256.medprobe"),
+        (lambda m: m.update(prep_version=""), "prep_version"),
+        (lambda m: m["split_counts"].update(train=399), "399 train rows"),
+    ],
+)
+def test_reader_checks_the_manifest(tmp_path, edit, match):
+    root = _copy_fixture(tmp_path)
+    mpath = root / "manifests" / "fxtsb.json"
+    manifest = json.loads(mpath.read_text())
+    edit(manifest)
+    mpath.write_text(canonical_json(manifest), encoding="utf-8")
+    with pytest.raises(reader.IntegrityError, match=match):
+        m = reader.read_manifest("fxtsb", root)
+        reader.load_train("fxtsb", root, m)
+
+
+def test_reader_missing_manifest(tmp_path):
+    with pytest.raises(reader.IntegrityError, match="does not exist"):
+        reader.read_manifest("fxtsa", tmp_path)
+
+
+def test_reader_cannot_name_val_or_test():
+    """03 §0 by construction: no split parameter, no string naming val, test or splits/ outside
+    docstrings, the only .npz it can open is train.npz, and only the two subsets are indexable."""
+    tree = ast.parse(Path(reader.__file__).read_text(encoding="utf-8"))
+    docs = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+    }
+    literals = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs
+    ]
+    assert literals  # the walk sees the module's strings
+    assert [v for v in literals if re.search(r"\b(val|test)\b|splits", v)] == []
+    assert {v for v in literals if ".npz" in v} == {"train.npz"}
+    params = {a.arg for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) for a in n.args.args}
+    assert "split" not in params
+    assert reader.INDEX_FILES == ("mu_subsample", "medprobe")
+    manifest = reader.read_manifest("fxtsa", FIXTURE)
+    with pytest.raises(ValueError, match="index file"):
+        reader.load_index("fxtsa", "val", FIXTURE, manifest, 400)
 
 
 def test_never_overwrites(tmp_path):
@@ -757,8 +877,6 @@ def test_frozen_set_covers_imports():
         "src/jepa_mu/__init__.py",
         "src/jepa_mu/data/__init__.py",
         "src/jepa_mu/data/masks.py",
-        "src/jepa_mu/data/registry.py",
-        "src/jepa_mu/data/splits.py",
         "src/jepa_mu/data/tokenizers.py",
         "src/jepa_mu/models/__init__.py",
         "src/jepa_mu/models/recipes.py",
@@ -767,6 +885,7 @@ def test_frozen_set_covers_imports():
         "src/jepa_mu/mu/controls.py",
         "src/jepa_mu/mu/predict.py",
         "src/jepa_mu/mu/predictor_side.py",
+        "src/jepa_mu/mu/reader.py",
         "src/jepa_mu/mu/spectrum.py",
         "src/jepa_mu/mu/verify.py",
         "src/jepa_mu/utils/__init__.py",

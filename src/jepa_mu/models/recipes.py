@@ -102,6 +102,18 @@ class _StrictLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
+def strict_yaml_load(path: Path) -> dict:
+    """Parse a YAML file whose top level is a mapping, rejecting a repeated key at any depth.
+
+    ``yaml.safe_load`` semantics (no arbitrary objects), through ``_StrictLoader``. Used for the
+    backbone recipes and for ``configs/mu/pipeline.yaml``.
+    """
+    doc = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_StrictLoader)
+    if not isinstance(doc, dict):
+        raise TypeError(f"{path}: top level is {type(doc).__name__}, want a mapping")
+    return doc
+
+
 def _keys(where: str, got: Any, want: tuple[str, ...]) -> None:
     if not isinstance(got, dict) or set(got) != set(want):
         keys = sorted(got) if isinstance(got, dict) else type(got).__name__
@@ -171,7 +183,7 @@ def load_recipe(name: RecipeName, root: Path = Path("configs/backbones")) -> Rec
     if name not in RECIPE_NAMES:
         raise ValueError(f"unknown recipe {name!r}; want one of {RECIPE_NAMES}")
     path = Path(root) / f"{name}.yaml"
-    doc = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # a SafeLoader
+    doc = strict_yaml_load(path)
     _keys(str(path), doc, ("backbone",))
     b = doc["backbone"]
     _check(f"{path}: backbone", b)

@@ -4,8 +4,10 @@
 # Why a file and not constants in predict.py: the gate-1 manifest hashes this file next to the
 # code, and a reader can audit every number the predictions depend on in one place, each with
 # the spec line it comes from. predict.py reads every value from here. Where a frozen module
-# also holds the value as a constant (aggregate.THRESH, spectrum.EXCLUDE_REL, the registry's
-# subset sizes, ...), predict.py asserts that the two agree instead of choosing between them.
+# also holds the value as a constant (aggregate.THRESH, spectrum.EXCLUDE_REL, ...), predict.py
+# asserts that the two agree instead of choosing between them. The two subset sizes also exist
+# in jepa_mu.data.registry, which is not frozen and not imported by predict; there a test
+# (tests/mu/test_predict.py) asserts the agreement.
 #
 # Sources: 07 = docs/architecture/07-mu-estimator.md, 03 = docs/architecture/03-data.md.
 pipeline:
