@@ -488,6 +488,11 @@ round 1 found one decision-gated Important item, the budget test, and four Minor
 user decided the gated items on 2026-11-18 (ledger entry 3). Lines 21, 34 and 38 gain
 closing notes.
 
+Lines 43 onward are new in the **pre-G1 docs sync** (2026-11-18). The scoped re-review of
+round 2 found nothing Critical or Important. It did find three Minors and some nits, and
+it named the items the user must confirm at G1. Line 39 gains a closing note. The
+data-layer findings of the same sync are in §6.5.
+
 1. *07 §8 item 1 (§6.2 lines 13, 14, 20; §6.3 line 12) — the smoke pair:* **RULED by user
    2026-11-09: option B.**
    - The two G2 runs vary the predictor init gain g ∈ {1, 2.5, 5, 10, 25, 40, 50, 100,
@@ -710,6 +715,8 @@ closing notes.
     - *Re-stated table* (05 G3): L0-A at planning rates (matrix 176.9 h, all-in
       196.9–204.9 h), and L1-B at Table 11's rates (matrix 161.3 / 167.7 h). L2 is not
       reached in any scenario.
+    - *Corrected in the pre-G1 docs sync (line 45):* "L2 stays live" overstated it. L2
+      is effectively unreachable.
 40. *Re-review Minor 3 — `>=` and one-sided classes after gate 3:* **FIXED.** 04 §7.3
     now scopes "both classes non-empty" to the frozen 9 / 6 / 9 set. It pins the
     one-sided case after a drop, swap or SC choice: scored as filed, balanced accuracy
@@ -728,6 +735,52 @@ closing notes.
     - Minor 5: "top/bottom of the range" is defined as the named items' planning range,
       and research-question H2's "< 12 of 24" gets a 2026-11-18 gloss for the 21-cell
       case.
+43. *Round-2 re-review Minor 1 — the TAB ID trigger miscounted:* **FIXED** (05 G3
+    step 3, 05 Flag 14; 03 §1b.2, 03 Flag 27). The trigger now fires when fewer than two
+    feasible tabular rows remain. The old condition, "two primaries infeasible and only
+    one replacement", still leaves {remaining primary, the replacement} = 2 datasets.
+44. *Round-2 re-review Minor 2 — the audio download-failure replacement was ill-posed:*
+    **FIXED** (03 §1b.2, 03 Flag 27).
+    - `sc35b` and `sc35c` are reserved for §6.
+    - `sc11` shares `sc35`'s clips, so it fails with it.
+    - `audiomnist` has no eligible replacement.
+    - 03 now says so, and that audio at one dataset fires the pilot-budget trigger
+      (decision-memo §5 trigger 2).
+45. *Round-2 re-review Minor 3 — L2 is effectively unreachable:* **CORRECTED** (05 G3
+    level 2 and "What the table says", 05 Flag 14; 07 §8 item 13 and Flag 30; line 39;
+    ledger entry 4).
+    - A measured 3-point sweep over 25 h already gets the 2-point grid at every level
+      (05 §5.3), and L2 then equals L1.
+    - L2 can change the choice only if the sweep is ≤ 25 h and the continuations exceed
+      ~35 h, and then it saves ≤ 8.3 h.
+    - The rule is unchanged.
+    - The controller tells the user.
+46. *Round-2 re-review nits:* **FIXED, or RECORDED where the file is binding.**
+    - 02 §9: the over-long line from round 2 is reflowed.
+    - 07 §8 item 13: the supersession note now also covers the fourth bullet's "first
+      combination with P ≤ 180 h".
+    - research-question H2: the 2026-11-18 gloss garbles experiment-design §1's
+      sentence ("lets the pilot change 'never the count, domains, or thresholds'"). A new
+      marked gloss quotes the sentence correctly and states that the "absolute 12"
+      reading is the executor's (line 47).
+    - experiment-design §6, 2026-11-18 gloss: "a paraphrase in the executor's brief"
+      should read "the controller brief". The file is binding, so its text is left as
+      written and recorded here. The paraphrase was the controller's, as 05 G3 and
+      ledger entry 3 say.
+47. *The G1-checklist confirmations (for the user, at plan Task 14 Step 7; ledger
+    entry 4):* **OPEN — the user decides.**
+    1. *The TAB ID rule* (line 41, as corrected by line 43): an executor pin.
+    2. *H2's absolute 12 after a drop* ("< 12 of 21"; research-question H2 glosses): an
+       executor derivation, not a user ruling, although its gloss carries the
+       user-approved marker.
+    3. *One-sided-domain scoring after a gate-3 drop, swap or SC choice* (04 §7.3; line
+       40). The current pin is "score as filed": BA = 0.5, the domain cannot pass and it
+       counts toward falsification. The reviewer's recommendation is "not scored,
+       reported untestable after G3, like the edge rule". **Recommendation: exclusion.**
+       Both options are written out in 04 §7.3.
+    4. *The time-series span length* (§6.5 line 11). "Mean span 4" is read as p = 1/4,
+       with a nominal mean of 4 and a realized mean of ≈ 3.11. This is an executor
+       reading.
 
 **Still open after the checkpoint** (not on its list):
 - 07 Flag 19a: research-question.md:57, "EMA rate, mask ratio, and predictor scale are
@@ -736,6 +789,80 @@ closing notes.
   I-JEPA", against K.2.
 
 Both still need a user ruling or a marked gloss before the paper quotes them.
+
+### 6.5 Phase-1 implementation findings (data layer)
+
+Added 2026-11-18 in the pre-G1 docs sync. These come from Phase 1 Tasks 5 and 7–9 (masks,
+the time-series loaders, the audio loaders, the tabular and CIFAR loaders). Each finding
+was ruled by the controller, or accepted by that task's review, before this round. This
+section records the ruling against the flag that the round wrote into each doc. Line 11
+is the one item that also needs the user (§6.4 line 47).
+
+1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
+   1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
+   The loader re-reads the target from the same cached ARFF with sklearn's vendored
+   `_arff`, starting from zeros, and cross-checks it against sklearn's `y` on every
+   stored cell. The label rule is unchanged.
+2. *03 Flag 29 / 06 Flag 10 — stdlib download paths for CIFAR-100 and SpeechCommands:*
+   **ACCEPT as a recorded deviation** from `VISION_BACKEND = "torchvision"` (and from the
+   `SPEECHCOMMANDS` download).
+   - The bytes are the same: CIFAR's pinned sha256 `85cd44d0…77a7` and md5
+     `eb9058c3…`, which equals torchvision's.
+   - The tar members are whitelisted, and nothing is unpickled before the sha256 check.
+   - The downloads are resumable on a slow link.
+   - The backend pins stay.
+3. *03 Flag 30 — R6 codes follow the declared order:* **ACCEPT** (controller ruling after
+   the Task 9 review).
+   - The codes follow `nominal_value`, not the sorted, observed-only order.
+   - Unused declared levels keep their codes.
+   - `__missing__` is last, and only where a NaN occurs.
+   - Observed ⊆ declared is asserted.
+   - n_levels_train is the number of codes with a train count > 0.
+4. *03 Flag 31 / 06 Flag 11 — the raw-hash scope for OpenML rows:* **ACCEPT** (controller
+   ruling).
+   - The `raw_digest` hook pins the decompressed ARFF plus a canonical projection of the
+     data-defining metadata. Qualities are excluded, and `(file_id, md5_checksum)` are
+     pinned per row.
+   - Other domains are unchanged.
+   - Why: publisher-editable OpenML metadata must not force an alternate-slot event on
+     a fresh checkout.
+5. *03 Flag 32 — §7 layout, the array keys, the download status:* **ACCEPT** (documentation
+   now matches the code and `data/`).
+   - The layout is one raw directory per slug.
+   - The arrays are `x`, `y` and, for tabular, `cat`, read through `load_arrays`.
+   - All 20 raw trees were on disk on 2026-11-18, raw ≈ 5.6 GB.
+6. *01 Flag 18 — tabular token order:* **ACCEPT** (controller ruling).
+   - The order is `numeric_columns`, then `categorical_columns`, each in manifest order.
+   - μ is invariant to a consistent token permutation.
+   - Only B2's tabular convolution sees the order, and only Adult mixes the two kinds.
+7. *03 Flag 33 / 06 Flag 12 — the time-series fetch path:* **ACCEPT** (controller ruling,
+   Task 7 fix round).
+   - aeon parses only.
+   - The download is Zenodo record → `fetch_url` → size and md5 → both splits parsed →
+     TOFU.
+   - Why: aeon 1.6.0's downloader truncated 5 of 9 datasets without any error, and TOFU
+     had pinned the truncated hashes.
+8. *03 Flag 34 — the time-series disk use, the z-norm ε, ragged MelbournePedestrian:*
+   **ACCEPT** (controller rulings deferred from Task 7).
+   - Disk is 347 MB, not ~50 MB.
+   - The z-norm is `(x − mean)/(std + 1e-8)`, and a constant series (`ptp == 0`) maps
+     to exactly 0.
+   - The test series of lengths 9 and 21 are NaN-padded to 24 and filled by R4a. No
+     frozen μ moves.
+9. *06 Flag 9 — the "Adding a dataset" paragraph (06 §2.1):* **ACCEPT.** It documents the
+   registry contract and adds no rule. It was pending since Task 6.
+10. *03 Flag 35 — the AudioMNIST licence is MIT* (`LICENSE` in the fetched repository,
+    © 2018 soerenab): **RECORDED.** The licence swap rule does not trigger. This closes
+    03 Flag 6 and §7's 03 resolution 6.
+11. *01 Flag 19 — the time-series span length (01 §3.2):* **ACCEPT as the controller's
+    reading; for user confirmation at G1** (§6.4 line 47, item 4).
+    - "Truncated to [1, 8]" means conditioned. The nominal mean is 1/p = 4, and the
+      realized mean is ≈ 3.11.
+    - 01 §3.2 now spells out the trim and redraw rules as `masks.py` implements them.
+    - experiment-design §2 has a marked gloss that reads "executor reading — for user
+      confirmation at G1".
+    - 03 §3.1's "clipped to the sequence" refers to the sequence boundary and does not
+      conflict.
 
 ---
 

@@ -328,4 +328,72 @@ gate that covers its week.
   - **P0 CPU time** is unchanged from Entry 2.
   - **07 Flags 19a and 19b** are still open from Entry 1.
 
-<!-- Next: Entry 4 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->
+---
+
+## Entry 4 — Correction of Entry 3, and the G1-checklist confirmations (2026-11-18)
+
+- **Event:** correction of Entry 3, made in the pre-G1 docs sync. This is not G1, and
+  nothing is hashed or tagged. The entry also collects, in one place, every item the user
+  must confirm at the G1 checklist (plan Task 14 Step 7).
+- **Date (UTC):** 2026-11-18
+- **Decided by:** no new decision. The corrections are wording fixes inside rules that
+  the user or the controller already ruled. Each confirmation below awaits the user.
+- **Evidence:**
+  - the scoped re-review of fix round 2 (commit `b225b76`), which found no Critical or
+    Important issues and three Minors;
+  - the controller's ruling on the time-series span length, made after Task 5 (commit
+    `a2aa495`) flagged it.
+- **Correction of Entry 3.**
+  - Entry 3's decision 1 says that the 2-point sweep (L2) "stays live because it lowers
+    (ii)". That overstates it. If the measured 3-point sweep exceeds 25 h, 05 §5.3
+    already cuts the sweep to 2 points at every level, and L2 then equals L1. L2 can
+    therefore change G3's choice only if the sweep is ≤ 25 h and the fixed-horizon
+    continuations exceed about 35 h (planning value 5–8 h). Even then it saves at most
+    8.3 h. The rule is unchanged; only the claim about how often it acts was wrong
+    (05 G3 and Flag 14; 07 §8 item 13).
+  - Two details of the TAB ID rule as Entry 3's open items describe it are corrected in
+    05 G3 step 3 and 03 §1b.2. The pilot-budget trigger fires when *fewer than two
+    feasible tabular rows remain*. Two infeasible primaries with one feasible alternate
+    still keep two rows. Audio has no download-failure replacement, so an audio failure
+    leaves one dataset and fires the trigger.
+- **Outcome:** recorded. No threshold, rule or μ input changes.
+- **Records:**
+  - `docs/architecture/99-redteam-report.md` §6.4 lines 43–47 and §6.5;
+  - `05-experiments.md` Flag 14;
+  - `03-data.md` Flags 27–35;
+  - `01-model.md` Flags 18–19;
+  - `06-engineering.md` Flags 10–12;
+  - two new glosses marked "Gloss (gate-1 checkpoint, 2026-11-18, executor reading — for
+    user confirmation at G1)": `research/question/experiment-design.md` §2, and the H2
+    Falsification bullet of `research-question.md`.
+- **Commit / tag:** this entry's commit, subject `docs: pre-G1 docs sync (data-layer
+  flags, 3b round-2 minors, G1 checklist)`. It corrects Entry 3, whose commit is
+  `b225b76`. There is no tag.
+- **Open items carried forward — the G1-checklist confirmations.** The user confirms or
+  changes each of these at the G1 checklist, before the freeze:
+  1. **The TAB ID rule** (05 G3; 03 §1b.2), an executor pin.
+     - The primaries stand.
+     - A primary that is infeasible even at L2-C is replaced by the next feasible
+       alternate (`higgs`, then `aloi`), each with its own timing run.
+     - If none remains, the primary is dropped as L1's drop.
+     - If fewer than two feasible tabular rows remain, the trigger fires.
+  2. **H2's absolute 12 after a drop** (research-question H2 glosses). After a tabular
+     drop the clause reads "< 12 of 21 cells sign-resolvable → underpowered". Keeping the
+     absolute 12 is the executor's derivation from experiment-design §1's "never …
+     thresholds". The alternative is to rescale it.
+  3. **One-sided-domain scoring after a gate-3 drop, swap or SC choice** (04 §7.3). The
+     user picks one of two options:
+     - *Current pin:* score as filed. BA = 0.5 and the CI is {0.5}, so the domain cannot
+       pass and counts toward falsification.
+     - *Recommended (the round-2 re-review's recommendation):* exclusion. The domain is
+       not scored and is reported as untestable after G3, like the edge rule.
+  4. **The time-series span length** (01 §3.2; experiment-design §2 gloss).
+     experiment-design §2's "mean span 4" is honoured as the geometric parameter
+     p = 1/4, with a nominal mean of 4. Truncation to [1, 8] by conditioning gives a
+     realized mean of ≈ 3.11. This is the controller's reading.
+  - Still open from earlier entries:
+    - the 15–20 h sweep estimate, a planning number that enters test (ii) only;
+    - P0's CPU time;
+    - 07 Flags 19a and 19b.
+
+<!-- Next: Entry 5 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->

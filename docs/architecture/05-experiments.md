@@ -438,9 +438,11 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
          at P1.
     3. **If no feasible alternate remains**, the infeasible primary is dropped. That
        drop *is* L1's drop: the degradation rule below then starts at L1 and drops no
-       further tabular slot. If two primaries are infeasible and only one replacement
-       exists, the grid cannot keep ≥ 2 tabular datasets, and the pilot-budget trigger
-       fires.
+       further tabular slot. **If fewer than two feasible tabular rows remain**, the grid
+       cannot keep ≥ 2 tabular datasets, and the pilot-budget trigger fires. (Corrected
+       in the pre-G1 docs sync. The earlier wording, "two primaries infeasible and only
+       one replacement", miscounted. In that case the remaining primary and the one
+       feasible alternate still make two rows, and the grid starts at L1.)
     4. **A download or parse failure** (G2) is replaced the same way, by the next
        pre-listed alternate of that domain in §1b row order (03 §1).
     5. *Why this rule.* It changes the pre-listed slots only when timing proves a slot
@@ -483,7 +485,11 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
          already pre-registers as the sweep's fallback, so no new grid is introduced.
          Parity holds: both arms get 2 truncated runs (02 §4.2). L2 lowers only (ii),
          because the sweeps are not matrix rows. It therefore acts only when (i) holds
-         at L1 and (ii) does not.
+         at L1 and (ii) does not. *How rarely that happens (pre-G1 docs sync):* if the
+         measured 3-point sweep S exceeds 25 h, step 3 below already applies the 2-point
+         sweep at every level, so L2 equals L1. L2 can therefore change the choice only
+         when S ≤ 25 h and, with the matrix ≤ 180 h, the continuations C exceed
+         240 − 180 − 25 = 35 h (planning value 5–8 h). Even then it saves S/3 ≤ 8.3 h.
     2. **The order: SpeechCommands shrinks first.** 03 §6's SC rule (A → B → C) runs
        inside each level: L0-A, L0-B, L0-C, L1-A, L1-B, L1-C, L2-A, L2-B, L2-C.
        *Status:* user-approved 2026-11-18. *Why:* subsampling SC keeps every cell,
@@ -550,9 +556,13 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
       - **At planning rates the plan passes as designed** (L0-A).
       - At Table 11's rates, (i) is the binding test. Jannis is dropped and SC is halved,
         and the 3-point sweep survives.
-      - (ii) holds wherever (i) does in all three cases, so L2 is never reached here. It
-        stays live for a pilot that measures much costlier sweeps. For example, at
-        (c) L1-B, (ii) fails only if the named items exceed 240 − 167.7 = 72.3 h.
+      - (ii) holds wherever (i) does in all three cases, so L2 is never reached here.
+        *Corrected in the pre-G1 docs sync:* L2 is effectively unreachable, not "live for
+        costlier sweeps". A sweep over 25 h already gets the 2-point grid at every level
+        (step 3), so L2 can matter only if the continuations exceed about 35 h. For
+        example, at (c) L1-B, (ii) fails only if the named items exceed
+        240 − 167.7 = 72.3 h. With the sweep at most 25 h, that needs continuations above
+        47.3 h.
       - The round-1 all-in-≤-180 reading would instead have forced SC-B or SC-C even at
         planning rates. That reading is superseded.
 - **Gate G4 (scoop re-sweep):** re-run review 1's q1–q8 against the arXiv API; check
@@ -980,3 +990,16 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
       picks L0-A at planning rates and L1-B (Jannis dropped, SC-B) at Table 11's rates.
     - The **TAB ID rule** is now pinned in G3 and 03 §1b. It is an executor pin, for
       user confirmation at the G1 checklist.
+14. **Pre-G1 docs sync (2026-11-18): two corrections to the round-2 text.** Both came
+    from the scoped re-review of round 2, and both are wording fixes inside rules
+    already ruled.
+    - *TAB ID rule, step 3.* The trigger condition is now "fewer than two feasible
+      tabular rows remain". The old "two primaries infeasible and only one
+      replacement" fired the trigger in a case that still keeps two tabular datasets.
+      03 §1b.2 says the same.
+    - *L2's reach.* L1 → L2 changes the choice only if S ≤ 25 h and C > ~35 h, and then
+      saves at most 8.3 h, because a sweep over 25 h is already cut at every level. G3
+      level 2 and "What the table says" now state this instead of "L2 stays live". The
+      rule itself is unchanged; it only acts less often than round 2 implied.
+
+    Adjudication: `99-redteam-report.md` §6.4 lines 43 and 45.

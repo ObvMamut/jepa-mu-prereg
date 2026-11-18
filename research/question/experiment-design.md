@@ -123,6 +123,20 @@ science is explicitly out of scope (that is gap 6/9's paper, not this one):
 | Tabular | One token per feature (FT-Transformer-style numerical/categorical embedding) | Random feature-subset masking, ratio 0.5 (T-JEPA semantics, 2410.05016) |
 | Anchor (CIFAR-100) | 32×32 RGB, patch 4 → 64 tokens | I-JEPA-style multi-block (2301.08243 defaults at our scale) |
 
+> **Gloss (gate-1 checkpoint, 2026-11-18, executor reading — for user confirmation at G1):** "mean span 4
+> tokens" in the time-series row is honoured as the **geometric parameter p = 1/4**, whose
+> nominal mean 1/p is 4.
+> - `docs/architecture/01-model.md` §3.2 draws the span length ℓ ~ Geometric(1/4)
+>   truncated to [1, 8]. "Truncated" means conditioned: P(ℓ = k) ∝ (3/4)^(k−1)·(1/4) for
+>   k = 1…8, and the sampler redraws while ℓ > 8.
+> - The realized mean is therefore ≈ 3.11, not 4. That is the mean after truncation,
+>   before overlap rejection and the trim of the final span.
+> - This is the controller's ruling on the ambiguity Task 5 flagged. It is an executor
+>   reading and **not** a user ruling, so the user confirms it at the G1 checklist.
+> - If the user wants the realized mean to be 4, p or the truncation must change before
+>   the freeze. Every time-series row's mask, and hence its μ, would then change.
+> - Record: `docs/architecture/01-model.md` §3.2 and Flag 19; ledger entry 4.
+
 **μ computation:** transcribed from the Drive-vs-Decay released code (`jose-melo/
 drive-vs-decay`, slice 04), adapted only for our tokenizers; per-cell data-side spectra ×
 predictor-side term; **primary aggregation = unstable-mode count**; pre-listed secondaries

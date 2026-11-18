@@ -193,6 +193,18 @@ number is R4b.
   After the fill, the §3.1 no-NaN guard applies and must pass. Why a rule is needed:
   aeon lists MelbournePedestrian among the 4 UCR datasets with missing values, and the
   §3.1 guard (rightly) rejects NaN for the other slots.
+  5. **Ragged test series (found at the first fetch; controller ruling; Flag 34).** Two
+     MelbournePedestrian *test* series stop early, at 9 and 21 samples instead of 24.
+     R4a did not mention them. The missing tail is treated as missing values:
+     - the series is NaN-padded to L = 24, the train maximum, which is asserted equal
+       to the published length;
+     - steps 1–4 then fill the padding. Under step 2 a trailing gap takes the last
+       valid value, so in effect the tail is edge-filled;
+     - a series *longer* than L aborts.
+
+     Only test rows are affected, and μ reads the train split only (§5), so no frozen μ
+     value moves. Why padding and not dropping: dropping two test series would change
+     the published test count, which §8.2 check 2 asserts.
 - **R4b — Variable length and many channels (SpokenArabicDigits).**
   1. **Fixed length** L := max over the **train split only** of the series length,
      computed at prep time. The archive's published `Length` (93) is recorded as an
@@ -223,11 +235,33 @@ M_t / T. For single-channel series C = 1 and this is the usual round_half_up(0.5
 feature with n_levels_train levels: one-hot of width **min(n_levels_train, 15) + 1**.
 
 - n_levels_train counts the levels that occur at least once in the train split, including
-  the `__missing__` level of §3.3.
+  the `__missing__` level of §3.3. In terms of the manifest, it is the number of codes
+  whose train count (`train_level_counts`) is > 0.
 - The 15 most frequent train levels get their own slots 0…14, ordered by (count
   descending, code ascending). **Ties are broken by code order**, the code being the
   index in the ARFF-declared category order as returned by `fetch_openml` with
   `__missing__` appended last.
+- **What "code" means exactly (clarified in Phase 1 Task 9; Flag 30).**
+  - The code of a level is its index in the order the OpenML features record
+    **declares** the categories: the `nominal_value` list of `data/features/<id>`, read
+    from sklearn's cached copy of that record. The raw digest pins this list (§8.2
+    check 1).
+  - It is **not** the order that pandas or `fetch_openml(as_frame=True)` returns. That
+    order is sorted and lists only the levels that actually occur, so "as returned by
+    `fetch_openml`" in the bullet above is wrong on that point, and this bullet replaces
+    it. The loader recodes every column to the declared order.
+  - A declared level that never occurs **keeps its code**. Its train count is 0, so it
+    does not count toward n_levels_train and lands in the pooled slot if it ever
+    appears.
+  - `__missing__` is appended **last**, and only for a column that has at least one NaN
+    anywhere in the dataset (Adult: `workclass`, `occupation`, `native-country`).
+  - Every observed level must be declared. Otherwise the loader raises `IntegrityError`
+    and nothing is written.
+
+  *Why declared and not observed order:* the declared order belongs to the pinned file.
+  The observed set depends on which rows are present, so a split, a subsample or one
+  absent rare level would renumber every code after it. That would move the tie-break,
+  hence the slot assignment, hence μ's input.
 - The last slot (index width − 1) pools every rarer level and every level unseen in
   train. With ≤ 15 levels that slot exists but is empty in train (a zero-variance
   coordinate, which 07 D7 excludes and reports).
@@ -309,7 +343,7 @@ within a domain. A primary is replaced only in two cases, and only by the next a
 of its domain, in this table's order, that is not itself excluded:
 
 - *A download or parse failure* (gate 2; §1, `05-experiments.md` G2). This applies in
-  every domain.
+  every domain, but audio has no eligible replacement (see the paragraph after this list).
 - *The TAB ID rule* (gate 3; `05-experiments.md` G3). It applies to tabular rows only.
   The three tabular primaries (`adult`, `helena`, `jannis`) stand unless one is
   *infeasible*: the gate-3 budget test fails even in the cheapest grid that can contain
@@ -318,13 +352,33 @@ of its domain, in this table's order, that is not itself excluded:
   ≤ 30 epochs, charged to the reserve), and an alternate that is itself infeasible, or
   exceeds the VRAM envelope (`01-model.md` §7), is skipped. If none remains, the
   infeasible primary is dropped, and that drop counts as the degradation rule's L1
-  drop.
+  drop. **If fewer than two feasible tabular rows remain, the pilot-budget trigger
+  fires** (decision-memo §5 trigger 2). Two infeasible primaries with one feasible
+  alternate still leave two rows, the remaining primary and that alternate, so the trigger
+  does not fire then (corrected in the pre-G1 docs sync; Flag 27).
+
+*Audio has no download-failure replacement (pre-G1 docs sync; Flag 27).* The rule above
+cannot be applied to audio, and the reason is structural:
+- `sc35b` and `sc35c` are excluded, because §6's timing rule is the only thing that may
+  choose them.
+- `sc11` is built from `sc35`'s archive and clips (§2.2; it equals `sc35` clip for clip,
+  above). A download or parse failure of `sc35` therefore takes `sc11` down with it.
+- `audiomnist` has no alternate of its own. Every audio alternate is a view of
+  SpeechCommands, and putting one in its place would give the domain two views of one
+  dataset, not two datasets.
+
+So either audio failure leaves the domain with **one** dataset. That breaks "≥ 2 datasets
+per domain", and the **pilot-budget trigger fires** (decision-memo §5 trigger 2;
+`05-experiments.md` §8.2). It is stated here so that nobody improvises an audio swap at
+gate 2.
 
 This is how experiment-design §1's "exact 3 IDs fixed at gate 3 from pilot timing" is
 applied. It is a mechanical function of timing and VRAM, and every row it can select
 already has its μ filed. As §1 requires, every swap is logged in the pre-registration as
 a deviation. The SC variants (`sc35b`, `sc35c`) are chosen by §6's rule, not by this one.
-`sc11` replaces `sc35` only on a download or parse failure.
+`sc11` replaces `sc35` only on a download or parse failure. *Pre-G1 docs sync:* that case
+cannot arise, because `sc11` shares `sc35`'s clips. So `sc11` stays a μ-only pool row
+and is never a replacement (the audio paragraph above).
 
 ### 1b.3 Published counts, classes and splits
 
@@ -525,6 +579,15 @@ every byte that lands on disk is hashed into a manifest (§8) on first download
 (trust-on-first-use, then pinned forever — a later re-download that hashes differently is a
 hard failure, not a silent refresh).
 
+**Download status (2026-11-18; Flag 32).** The raw trees of all 20 dataset rows of §1b.2
+are on disk: 9 time series, 5 audio rows, 5 tabular rows and `cifar100`. The 17 smoke rows
+are μ cells over `cifar100` and have no raw tree of their own. The raw zone measures
+≈ 5.6 GB, against the 30 GB dataset cap. The downloads cache (§7) adds ≈ 2.6 GB, which is
+mostly the retained SpeechCommands archive. Each raw tree passed its fetch-time checks
+and was hash-pinned on that download (TOFU). Plan Task 14 Step 2 therefore *verifies* the
+manifests (§8.2 checks 1–4) instead of downloading. Processed builds wait for the Task 14
+data pass, so that late edits to helper modules do not force repeated rebuilds.
+
 ### 2.1 Time series — UCR/UEA 2018 archives
 
 - **Loader (pinned):** `aeon.datasets.load_classification(name, extract_path="data/raw/ucr_uea")`,
@@ -534,6 +597,35 @@ hard failure, not a silent refresh).
   **default train/test split exactly as published** — which we must preserve. The
   monolithic zip (password published on the archive's own page) is the pre-listed fallback
   if the per-dataset endpoint breaks.
+- **The fetch path as implemented (Phase 1 Task 7 fix round, `ts_common.fetch_aeon`;
+  supersedes the network half of the bullet above; Flag 33).** aeon 1.6.0 now only
+  *parses*. The download is ours, in this order:
+  1. the Zenodo record id comes from aeon 1.6.0's pinned table
+     `aeon.datasets.tsc_datasets.tsc_zenodo` (for example FordA = 11191164). aeon 1.6.0
+     itself downloads from these Zenodo records, not from the archive host;
+  2. the keyless Zenodo record API, `https://zenodo.org/api/records/<id>`, lists every
+     file of the record with its `size` and `checksum` (`md5:<hex>`);
+  3. each file is fetched with `download.fetch_url`, which is resumable and caches in
+     `data/downloads/zenodo-<id>/` (§7);
+  4. each cached file's size and md5 are checked against the record. A mismatch deletes
+     the cached file and aborts, so the next call refetches cleanly;
+  5. only after *all* files pass are they copied into the raw partial directory,
+     `<raw>/<Name>/`;
+  6. **both** the TRAIN and the TEST file must parse with aeon;
+  7. only then does the registry hash the tree and pin it (TOFU, §8.2 check 1).
+
+  *Why.* aeon 1.6.0's own downloader truncated 5 of the 9 time-series datasets without
+  any error on the slow link. It reads until `read()` returns empty bytes, and CPython's
+  `http.client` returns 0 bytes on a dropped connection without raising
+  `IncompleteRead`, so a cut-off file looked like a finished one. The old fetch also
+  parsed only the train split, so TOFU pinned the truncated hashes, and those raw trees
+  had to be quarantined and fetched again. Checking against the publisher's own size and
+  md5, and parsing both splits before hashing, closes both holes. The manifest's
+  `source_url` is the Zenodo record.
+- **Disk (measured 2026-11-18; Flag 34).** The nine time-series raw trees take **347 MB**,
+  not the ~50 MB estimated above. The records also ship the archive's `_eq` and `_nmv`
+  variants, which are fetched and kept so that the raw tree is the record as published.
+  Only the default files are read.
 - **Version pin:** the "2018" archive versions of FordA, ElectricDevices, PenDigits and the
   six time-series alternates of §1b (StarLightCurves, Wafer, TwoPatterns, Crop,
   MelbournePedestrian from the UCR 2018 archive; SpokenArabicDigits from the UEA
@@ -571,7 +663,14 @@ hard failure, not a silent refresh).
 
 - **SpeechCommands v2** — loader: `torchaudio.datasets.SPEECHCOMMANDS(root="data/raw/", download=True)`
   (fetches `speech_commands_v0.02.tar.gz`, ~2.4 GB; torchaudio verifies its built-in
-  checksum — we additionally record our own sha256). **`AUDIO_BACKEND = "torchaudio"`
+  checksum — we additionally record our own sha256). *As implemented (Phase 1 Task 8
+  fix round, the resumable-download ruling; Flag 29):* the archive is fetched with
+  `download.fetch_url` from the official `download.tensorflow.org` bucket. It is
+  resumable, which a 2.4 GB transfer on a 50–650 KB/s link needs, and it is checked
+  against the sha256 in torchaudio's own checksum table. It is then extracted with
+  `tarfile`. The `SPEECHCOMMANDS` class is not called at all, which supersedes "the class
+  is used for the download/extract and for enumerating files" below. Each SC row has its
+  own raw directory, and the later rows are filled from the first by hard links (§7). **`AUDIO_BACKEND = "torchaudio"`
   (decided 2026-11-09, 06 §1.2): the class is used for the download/extract and for
   enumerating files, but never for decoding.** Since torchaudio 2.9, `torchaudio.load`
   (called by `SPEECHCOMMANDS.__getitem__`) requires TorchCodec, which we deliberately do
@@ -591,7 +690,11 @@ hard failure, not a silent refresh).
   μ is computed from these files and frozen at gate 1, so the commit must be fixed before
   that; gate 3 only re-confirms it. License: the repository ships a license
   file; its identity is re-verified and recorded at download rather than asserted here from
-  memory (see Flags). **Split (pinned):** speaker-disjoint — shuffle the 60 speaker IDs
+  memory (see Flags). **Recorded at download (2026-11-18; Flag 35): the licence is MIT**
+  (the `LICENSE` file of the fetched repository, © 2018 soerenab). That is not
+  research-restrictive, so Flag 6's licence swap rule does not trigger. The manifest
+  records the licence file, its sha256 and the source commit. The repository also ships
+  Python scripts (`preprocess_data.py` and others), which are data, never executed. **Split (pinned):** speaker-disjoint — shuffle the 60 speaker IDs
   with `numpy.random.default_rng(0)`, assign the first 12 speakers to test (6,000 clips =
   the 80/20 split the design pins), the next 8 to val (4,000), the remaining 40 to train
   (20,000). Why speaker-disjoint: speaker identity is a shortcut feature; a random
@@ -605,7 +708,10 @@ hard failure, not a silent refresh).
 ### 2.3 Tabular — OpenML, pinned by dataset id
 
 - **Loader (pinned):** `sklearn.datasets.fetch_openml(data_id=<id>, as_frame=True, data_home="data/raw/openml")`
-  — keyless HTTPS, cached under `data/raw/`. **Exception: `aloi` (id 1592) is a sparse
+  — keyless HTTPS, cached under `data/raw/`. *As implemented (Phase 1 Task 9):*
+  `data_home` is the row's own raw directory, `data/raw/<slug>/`, so each dataset's
+  sklearn cache (`openml/openml.org/…`) is one raw tree, as the registry requires (§7).
+  The dense rows pass `parser="pandas"` explicitly. **Exception: `aloi` (id 1592) is a sparse
   ARFF, for which `fetch_openml` raises with `as_frame=True`** (sklearn 1.9.1,
   `_openml.py:1108`); it is loaded with the explicit call
   `X, y = fetch_openml(data_id=1592, as_frame=False, parser="liac-arff",
@@ -652,6 +758,25 @@ hard failure, not a silent refresh).
   "2") would give different stratified partitions and therefore a different frozen μ. Any
   assertion failure aborts the download and is flagged; nothing is re-pinned. (d) One Higgs row has 9 missing numeric cells; §3.3's train-median
   rule covers it and the imputation count goes to the manifest.
+  **ALOI target repair (Phase 1 Task 9; accepted by review; Flag 28).** The pinned ALOI
+  call returns a wrong `y`, so the loader reads the target from the cached ARFF instead.
+  - *The bug.* sklearn 1.9.1's sparse-ARFF path allocates the target with `np.empty`
+    and then writes only the cells the file *stores*. A sparse ARFF does not store zeros.
+    ALOI's target is the numeric class value, so the 108 rows of class 0 are left as
+    uninitialised memory. In practice that is denormal garbage such as 1e-310 or 5e-324,
+    and it changes from run to run. The label rule above rejects it, as it should.
+  - *The repair.* The same cached, md5-verified ARFF is parsed again with the liac-arff
+    parser that sklearn itself vendors (`sklearn.externals._arff`, COO form). The
+    target column starts as zeros, which is what the format defines for an unstored
+    cell, and the stored entries are written into it.
+  - *The cross-check.* On every stored cell, the repaired target must equal sklearn's
+    `y`. Otherwise the loader raises `IntegrityError`. `X` is still sklearn's densified
+    array.
+  - The **label rule above then runs unchanged**: integral values, exactly 1,000
+    classes, ascending numeric order.
+  - *Why this is not a free choice.* It reads the same pinned bytes with the same
+    parser and changes only the cells sklearn left undefined. Any other target would
+    disagree with the file.
 - **License note:** all five are redistributed by OpenML as public datasets; the OpenML
   record's license field is copied into the manifest at download time.
 - **Split (pinned):** stratified 80/20 train-pool/test, then a stratified 90/10 train/val
@@ -670,6 +795,26 @@ hard failure, not a silent refresh).
   fallback was `urllib` + `tarfile` + `pickle` on the official archive with the sha256
   recorded on first download. Split: published 50k/10k preserved; val = 5,000
   images stratified out of train (`rng(0)`), train = 45,000.
+- **The loader as implemented (Phase 1 Task 9; a recorded deviation; Flag 29).** The
+  loader takes the stdlib path that the bullet above names as the fallback, although
+  torchvision passed its test.
+  1. `download.fetch_url` fetches `https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz`
+     (161 MB) into `data/downloads/`. It is resumable and checked against the pinned
+     sha256 `85cd44d02ba6437773c5bbd22e183051d648de2e7d6b014e1ef29b855ba677a7`.
+  2. That sha256 was computed on the first real download. The same file's md5 equals the
+     `eb9058c3a382ffc7106e4002c42a8d85` that torchvision's `CIFAR100` checks, so these
+     are the bytes torchvision would have used.
+  3. `tarfile` extracts it with `filter="data"`. Every member name is checked before the
+     first byte is written: only `cifar-100-python/{train, test, meta, file.txt~}` is
+     allowed, and nothing else is extracted.
+  4. The pickles are read with the stdlib `pickle` only after the sha256 matched. That
+     check is what makes unpickling them safe.
+
+  *Why:* `cifar.py` imports neither torch nor torchvision in Phase 1. The only torch
+  import in the data layer is the audio helper's lazy torchaudio import. torchvision's
+  downloader is also not resumable, and the link ran at about 54 KB/s. The bytes, the split and the arrays are the same as the
+  torchvision path's. `VISION_BACKEND = "torchvision"` (06 §1.2) stays pinned for any
+  later code that wants the class. It is not the Phase-1 loader.
 - **Why it exists:** the anchor ties our μ implementation to the theory's validated home
   regime — Drive-vs-Decay ran ViT-S/4 on CIFAR (arXiv:2610.02344). If mediator link L1
   fails *here*, our code is wrong, not the theory. It is outside the 24-cell grid and
@@ -694,13 +839,13 @@ Computing them on all splits would be a (mild, classic) leak.
 
 | Step | Pinned choice | Why |
 |---|---|---|
-| Normalization | Per-series, per-channel z-normalization (mean 0, std 1 over the series' own samples; ε = 1e-8) | The UCR convention; idempotent on the (mostly pre-normalized) UCR 2018 data, and makes the three TS slots commensurable for μ's correlation spectra |
+| Normalization | Per-series, per-channel z-normalization (mean 0, std 1 over the series' own samples; ε = 1e-8). *Pinned in Phase 1 Task 7 (Flag 34):* `(x − mean) / (std + 1e-8)`, population std (ddof 0), so ε sits next to the std. A constant series (`ptp == 0`) maps to **exactly 0**: the explicit mask stops the rounding residue of `x − mean` from surviving as noise of size ~1e-8 | The UCR convention; idempotent on the (mostly pre-normalized) UCR 2018 data, and makes the three TS slots commensurable for μ's correlation spectra |
 | NaN / length guard | Assert: no NaN/Inf, all series equal-length per dataset — **except** the two pool rows with a pinned rule: `melbournepedestrian` (NaN, rule R4a of §1b.1, interpolate then guard) and `spokenarabicdigits` (unequal length, rule R4b, normalize then pad to L = max train length then guard) | FordA/ElectricDevices/PenDigits are equal-length and complete; the assert catches archive surprises, not expected data. The two exceptions are *expected* data irregularities, so each has one rule stated in advance rather than a guard that would stop the run |
 | Patch size, any series | R3 of §1b.1: p = largest of {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L), trailing remainder dropped | One rule that reproduces the three primaries below and fixes the six alternates (worked in §1b.4) without a per-dataset judgment call |
 | FordA tokenization | First 496 samples (31 patches × 16), **the trailing 4 samples are dropped**; non-overlapping patch length 16 → **31 tokens** | 500 is not divisible by 16; the design table says "31 tok", which implies truncation — we pin truncation at the end, where FordA's spectral content is least informative (see Flags) |
 | ElectricDevices | Patch length 8 → **12 tokens** | As designed (96/8 = 12, exact) |
 | PenDigits | Patch length 1 per channel → 8 tokens/channel × 2 channels = **16 tokens**, each token = one (timestep, channel) sample; a learned channel embedding is added to each token (see `01-model.md`) | The design pins "per-channel patches + channel embedding" but not the patch length. With only 8 timesteps, patch 2 would leave 8 total tokens, which degenerates under span masking (one mean-span-4 mask ≈ half the sequence in one block). 16 tokens keeps the pinned mask distribution meaningful and gives μ a richer correlation spectrum. **Red-team cross-check 2026-11-09: `01-model.md` §2.2 pins the same patch length 1 → 16 tokens, and its §3.2 now carries this doc's time-aligned cross-channel masking — consistent.** |
-| Mask distribution | Contiguous-span masking in **time**, ratio 0.5, mean span 4 tokens (geometric span lengths, clipped to the sequence); for PenDigits, masked timesteps are masked **in both channels simultaneously**; for any multichannel series, in all C channels simultaneously with C·round_half_up(0.5·T) masked tokens (R5 of §1b.1) | Ratio/span as designed. Time-aligned masking across channels prevents the trivial shortcut of copying the co-located visible channel instead of learning temporal structure |
+| Mask distribution | Contiguous-span masking in **time**, ratio 0.5, mean span 4 tokens (geometric span lengths, clipped to the sequence; "mean span 4" is the nominal 1/p of `01-model.md` §3.2's Geometric(1/4) truncated to [1, 8], realized mean ≈ 3.11; Flag 34); for PenDigits, masked timesteps are masked **in both channels simultaneously**; for any multichannel series, in all C channels simultaneously with C·round_half_up(0.5·T) masked tokens (R5 of §1b.1) | Ratio/span as designed. Time-aligned masking across channels prevents the trivial shortcut of copying the co-located visible channel instead of learning temporal structure |
 
 ### 3.2 Audio (both AU slots share one pipeline)
 
@@ -908,6 +1053,10 @@ reported as such in the paper.
 Everything lives under the repo's `data/` directory (git-ignored; `06-engineering.md`
 covers backup). Three zones with different mutability rules:
 
+*Superseded tree (pre-G1 docs sync; Flag 32).* The tree directly below is the design-time
+sketch, kept for the record. The layout the registry actually writes, checked against
+`data/` on 2026-11-18, is the second tree. Its rules (i)–(iii) are the same.
+
 ```text
 data/
 ├── raw/                      # IMMUTABLE after first download (chmod a-w)
@@ -927,6 +1076,48 @@ data/
 └── manifests/
     └── <dataset>.json        # the integrity record (§8) — committed to git
 ```
+
+The layout as implemented. The registry's contract is **one raw directory per slug**
+(`DatasetEntry.raw_subdir`, default the slug), because check 1 hashes exactly that
+directory:
+
+```text
+data/
+├── downloads/                       # resumable-download cache (download.fetch_url):
+│   ├── cifar-100-python.tar.gz      #   outside raw/, never hashed, safe to delete
+│   ├── speech_commands_v0.02.tar.gz
+│   └── zenodo-<record>/             #   one per UCR/UEA Zenodo record fetched by fetch_aeon
+├── raw/                             # IMMUTABLE after first download (made read-only)
+│   ├── ucr_uea/<slug>/<Name>/       #   <Name>_{TRAIN,TEST}.ts plus the record's _eq/_nmv files
+│   ├── speechcommands/<slug>/       #   sc35, sc35b, sc35c, sc11: <word>/*.wav + the two list
+│   │                                #   files; later rows hard-linked from the first (§2.2)
+│   ├── audiomnist/                  #   the repository at the pinned commit (data/, LICENSE,
+│   │                                #   SOURCE_COMMIT, …); its scripts are never executed
+│   ├── <tabular slug>/openml/…      #   sklearn's fetch_openml cache, data_home = data/raw/<slug>
+│   │                                #   (adult, helena, jannis, higgs, aloi)
+│   └── cifar100/cifar-100-python/   #   train, test, meta, file.txt~
+├── processed/<slug>/<prep_version>/
+│   ├── train.npz  val.npz  test.npz #   arrays x and y, plus cat for tabular (below)
+│   ├── splits/{train,val,test}.json
+│   ├── medprobe.json  mu_subsample.json  norm_stats.json
+│   ├── observed_counts.json         #   counts measured in raw/ before splitting (check 2)
+│   └── manifest_extra.json          #   optional: label_map, the tabular schema; merged into
+│                                    #   the manifest
+└── manifests/<slug>.json            # the integrity record (§8), committed to git
+```
+
+**The arrays in each split file (Flag 32).**
+- Every dataset has `x` (float16 spectrograms; float32 series, images and numeric
+  features) and `y` (int64, dense in [0, C)).
+- A tabular dataset adds `cat`, `(n, Fc)` int64, with the category codes of R6. Its `x`
+  is then only the **numeric block**, `(n, Fn)`, z-scored. `Fc` may be 0, as for Helena,
+  Jannis, Higgs and ALOI, in which case `cat` has shape `(n, 0)`.
+- The column orders of `x` and `cat` are `manifest["tabular"]["numeric_columns"]` and
+  `["categorical_columns"]`.
+- Code reads all arrays of a split with `registry.load_arrays(slug, split, data_root)`,
+  which re-hashes the file against the manifest. `load_split` returns only `(x, y)`.
+- There is no array called `num`. The Phase-1 plan's Task 9 interface used that name,
+  and the implementation uses `x`.
 
 Rules: (i) `raw/` is written exactly once, then made read-only; (ii) `processed/` is keyed
 by `prep_version` (a short hash of the preprocessing code + config — bump it and old
@@ -952,11 +1143,11 @@ prove its own identity. The manifest is the contract; the check suite enforces i
 {
   "name": "FordA",
   "slot": "TS-1",
-  "source_url": "https://timeseriesclassification.com/...",
+  "source_url": "https://zenodo.org/records/11191164",
   "loader": "aeon==<version from uv.lock>",
   "retrieval_date": "2026-11-XX",
   "license_note": "free for research; archive citation recorded",
-  "raw_sha256": {"FordA_TRAIN.ts": "…", "FordA_TEST.ts": "…"},
+  "raw_sha256": {"FordA/FordA_TRAIN.ts": "…", "FordA/FordA_TEST.ts": "…"},
   "published_counts": {"train": 3601, "test": 1320, "length": 500, "channels": 1, "classes": 2},
   "split_counts": {"train": 3241, "val": 360, "test": 1320},
   "split_sha256": {"train": "…", "val": "…", "test": "…", "medprobe": "…", "mu_subsample": "…"},
@@ -972,6 +1163,31 @@ prove its own identity. The manifest is the contract; the check suite enforces i
 1. **Raw hashes match the manifest** (trust-on-first-use at first download; immutable
    after). Any mismatch is a hard abort — a changed upstream file means the pinned version
    no longer exists, which is an alternate-slot event, never a silent re-pin.
+   **What is hashed, per domain (Phase 1 Tasks 8 and 9; Flag 31).**
+   - *Default.* A raw tree of ≤ 1,000 files is recorded as the per-file `raw_sha256` map
+     (paths relative to the slug's raw directory). A larger tree (SpeechCommands,
+     AudioMNIST) is recorded as `raw_tree_sha256`, the sha256 of the sorted
+     `"<relpath>\t<sha256>\n"` lines, plus `raw_file_count`. This applies to every
+     domain except tabular.
+   - *OpenML rows.* These carry a `raw_digest` hook, and `raw_sha256` holds exactly two
+     digests:
+     - `arff_decompressed_sha256`: the sha256 of the **decompressed** ARFF, so the
+       compressor's bytes do not matter;
+     - `metadata_projection_sha256`: the sha256 of the canonical JSON of the
+       data-defining metadata only. From the description that is `name`, `version`,
+       `file_id`, `md5_checksum`, `default_target_attribute`, `ignore_attribute` and
+       `row_id_attribute`. From each feature it is `index`, `name`, `data_type`,
+       `is_target`, `is_ignore` and `nominal_value`. `nominal_value` carries R6's
+       declared category order.
+
+     The qualities are **not** hashed. `(file_id, md5_checksum)` are pinned per row in
+     the loader and asserted at fetch, so the data file is pinned twice over. The rest
+     of sklearn's cache is still stored and made read-only.
+   - *Why the OpenML exception.* OpenML's cache mixes the data with metadata that the
+     publisher may edit without changing one data byte: description text, tags, status
+     and recomputed qualities. Hashing every cached file would turn such an edit into a
+     forced alternate-slot event on a fresh checkout, months into the study, for a
+     dataset that did not change.
 2. **Published counts match** the pre-registered table (§1/§2.1) — classes, lengths,
    channels, rows.
 3. **Split sanity:** index files hash-match; splits pairwise disjoint; union = full
@@ -1022,7 +1238,8 @@ matches 01-model's exact-two-blocks rule).**
    from memory. If the license proves research-restrictive, AudioMNIST must be swapped for
    the pre-listed alternate (SpokenArabicDigits is the nearest audio-adjacent UEA option,
    or the SC 12-class view with its same-source caveat) — red team should decide whether
-   that swap rule needs to be in the pre-registration text explicitly.
+   that swap rule needs to be in the pre-registration text explicitly. *Closed
+   2026-11-18 (Flag 35):* the licence is MIT, so the swap rule does not trigger.
 7. **Gate ordering for the audio pilot** (μ frozen at gate 1 vs tokenization pilot-fixed at
    gate 3) is resolved here by pre-listing candidates SC-A/B/C, μ-scoring all of them at
    P0, and a timing-only selection rule (§6). Confirm this matches the decision memo's
@@ -1218,3 +1435,86 @@ The flags below keep their original text.
     - The SC nesting is user-approved and no longer an executor pin.
     - §1b.2 now pins how an alternate replaces a primary, including gate 3's TAB ID rule.
       That rule is an executor pin, for user confirmation at the G1 checklist.
+
+**Added 2026-11-18 (pre-G1 docs sync: the data-layer findings of Phase 1 Tasks 7–9 and
+the round-2 re-review's Minors). Every item below was already ruled by the user or the
+controller; this round writes it in. Adjudications: `99-redteam-report.md` §6.4
+lines 43–44 (flag 27) and §6.5 (flags 28–35).**
+
+27. **§1b.2 — two corrections to the replacement rule.**
+    - *TAB ID trigger.* The trigger now fires when fewer than two feasible tabular rows
+      remain. The earlier "two primaries infeasible and only one replacement" fired it
+      in a case that still keeps two rows (05 Flag 14).
+    - *Audio has no download-failure replacement.* `sc35b`/`sc35c` are reserved for §6.
+      `sc11` shares `sc35`'s clips, so an `sc35` failure takes it down too. `audiomnist`
+      has no alternate of its own, and an SC view would duplicate a dataset. So an audio
+      failure leaves one dataset, and trigger 2 fires. The "`sc11` replaces `sc35`"
+      sentence is annotated as a case that cannot arise.
+28. **§2.3 — ALOI target repair.** sklearn 1.9.1 leaves class-0 targets uninitialised
+    (`np.empty`, and a sparse ARFF stores no zeros). The loader re-reads the target from
+    the same cached ARFF with sklearn's vendored `_arff`, starting from zeros, and
+    cross-checks every stored cell against sklearn's `y`. The Flag 18 label rule then
+    runs unchanged. The review verified the cause in sklearn's source and accepted the
+    repair. Plan Task 9's pinned call is unchanged; only `y` is replaced.
+29. **§2.2 and §2.4 — stdlib download paths (a deviation from the backend pins).**
+    - CIFAR-100 uses the urllib (`fetch_url`) + `tarfile` + `pickle` path although §2.4
+      and 06 §1.2 pin `VISION_BACKEND = "torchvision"`. The bytes are the same: the
+      pinned sha256 `85cd44d0…77a7`, whose md5 equals torchvision's `eb9058c3…`. The
+      tar members are whitelisted, and nothing is unpickled before the sha256 check.
+    - SpeechCommands likewise uses `fetch_url` + `tarfile`, not the `SPEECHCOMMANDS`
+      class. That was the Task 8 resumable-download ruling.
+    - Reason, for both: resumability on a slow link, and no torch import in the Phase-1
+      loaders.
+    - Red team: confirm that "same bytes, different downloader" is acceptable under the
+      backend rule. If it is not, the alternative is torchvision's non-resumable
+      download of the same file.
+30. **R6 — category codes follow the declared order.**
+    - The code is the index in the OpenML features record's `nominal_value` list. It is
+      not pandas'/sklearn's sorted, observed-only order, which the earlier wording "as
+      returned by `fetch_openml`" implied.
+    - Declared-but-unused levels keep their codes, with a train count of 0.
+    - `__missing__` is last, and only where a NaN occurs.
+    - Observed ⊆ declared is asserted.
+    - n_levels_train is the number of codes with a train count > 0.
+    - Controller ruling after the Task 9 review found the first implementation coded by
+      sorted order. The tabular rows were re-versioned before any manifest was committed.
+31. **§8.2 check 1 — the raw-hash scope for OpenML rows.** These rows use a per-entry
+    `raw_digest` hook: the sha256 of the decompressed ARFF plus the sha256 of a canonical
+    projection of the data-defining metadata (the fields listed in check 1). Qualities
+    are excluded. `(file_id, md5_checksum)` are pinned per row. Other domains are
+    unchanged. The reason: publisher-editable OpenML metadata would otherwise force an
+    alternate-slot event on a fresh checkout. Controller ruling; 06 §2.1 records the
+    registry hook.
+32. **§7 — the layout tree was stale, plus the array keys and the download status.**
+    - The real layout is one raw directory per slug: `ucr_uea/<slug>/<Name>/`,
+      `speechcommands/<slug>/`, `<tabular slug>/openml/…`,
+      `cifar100/cifar-100-python/`, and the `downloads/` cache with `zenodo-<record>/`.
+      It was checked against `data/` on 2026-11-18.
+    - The processed arrays are `x`, `y` and, for tabular, `cat`, read through
+      `registry.load_arrays`. No doc used the plan's `num`, and the new §7 text says so.
+    - All 20 raw trees were downloaded on 2026-11-18 (raw ≈ 5.6 GB ≤ 30 GB cap; §2
+      intro). This supersedes Flag 5's "≈ 8–9 GB" estimate only for the raw zone. The
+      full footprint is still measured at the Task 14 data pass.
+33. **§2.1 — the time-series fetch path.**
+    - aeon parses only. The download runs: Zenodo record API → `fetch_url` (resumable,
+      cached in `data/downloads/zenodo-<id>/`) → size and md5 checked against the
+      record → copy into the raw partial → both TRAIN and TEST parsed → only then TOFU.
+    - Reason: aeon 1.6.0's downloader truncated 5 of the 9 datasets without any error,
+      because CPython's `http.client` returns 0 bytes on a dropped connection without
+      `IncompleteRead`. TOFU had pinned the truncated hashes.
+    - Controller ruling (Task 7 fix round); 06 §2.1 note (3) and 06 Flag 12.
+34. **§2.1, §3.1 and R4a — three measured or pinned details.**
+    - The time-series disk use is 347 MB measured, not ~50 MB. The records include the
+      `_eq`/`_nmv` variants.
+    - The z-normalization is `(x − mean)/(std + 1e-8)` with ddof 0. A constant series
+      (`ptp == 0`) maps to exactly 0.
+    - MelbournePedestrian's two ragged test series (lengths 9 and 21) are NaN-padded to
+      L = 24 and filled by R4a. These are test rows only, so no frozen μ value moves.
+    - All three are controller rulings deferred from Task 7.
+    - §3.1's "mean span 4" now points to 01 §3.2, where it is the nominal 1/p, with a
+      realized mean of ≈ 3.11 (01 Flag 19; an executor reading for user confirmation at
+      G1).
+35. **§2.2 — the AudioMNIST licence is MIT** (the `LICENSE` file in the fetched
+    repository, © 2018 soerenab). Flag 6's licence swap rule does not trigger, which
+    closes Flag 6's open question. The licence goes into the pre-registration (plan
+    Task 15).

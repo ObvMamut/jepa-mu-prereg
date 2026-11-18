@@ -83,7 +83,7 @@ section; review 1 §4.4 called the un-frozen alternative "a garden of forking pa
 | Hypotheses + experiment design (~208 runs, ≈177 GPU-h) | ✅ done | `research/question/research-question.md`, `experiment-design.md` |
 | Documentation pass (this file, architecture specs, paper outline, red-team audit) | ✅ done | `docs/` (audit log: `docs/architecture/99-redteam-report.md`) |
 | Implementation (code) | ⬜ not started | `src/`, `configs/` (do not exist yet) |
-| μ-pipeline freeze (gate 1) | ⬜ not started (the user signed off two pre-freeze design checkpoints on 2026-11-09 and decided the G3 budget test on 2026-11-18; the P0 run has not happened) | pre-registration doc, hash, timestamp; `results/gate-ledger.md` entries 1–3; `docs/architecture/07-mu-estimator.md` §8 |
+| μ-pipeline freeze (gate 1) | ⬜ not started (the user signed off two pre-freeze design checkpoints on 2026-11-09 and decided the G3 budget test on 2026-11-18; four G1-checklist confirmations are listed in ledger entry 4; the P0 run has not happened) | pre-registration doc, hash, timestamp; `results/gate-ledger.md` entries 1–4; `docs/architecture/07-mu-estimator.md` §8 |
 | Pilot (gate 2) + grid freeze (gates 3–4) | ⬜ not started | — |
 | Grid phases P2–P7 | ⬜ not started | `runs/` (does not exist yet) |
 | Analysis, paper, arXiv submission | ⬜ not started | `docs/paper/` |
@@ -221,7 +221,7 @@ if you believe it contains an error, flag it, don't silently diverge.
 | `tools/bench_gpu.py` | The GPU micro-benchmark behind every number in `constraints.md`; re-run for 1 h sustained at pilot stage (thermal re-bench) |
 | `src/` *(future, M1)* | Library code: μ pipeline, data, models, training, eval. Layout per `docs/architecture/` engineering spec |
 | `configs/` *(future, M1)* | One config file per run in the matrix; configs are the pre-registration's executable form |
-| `results/gate-ledger.md` | Append-only ledger of gate decisions: one entry per gate event (G1–G4, the two pre-freeze checkpoints and the 2026-11-18 correction, entries 1–3), each with date, who decided, the evidence and pointers. Committed |
+| `results/gate-ledger.md` | Append-only ledger of gate decisions: one entry per gate event (G1–G4, the two pre-freeze checkpoints and the two 2026-11-18 corrections, entries 1–4), each with date, who decided, the evidence and pointers. Committed |
 | `runs/` *(future, M3+)* | Local experiment tracking only (CSV/JSON + TensorBoard per `constraints.md`); never committed |
 | `data/` *(future, M1/M3)* | Downloaded datasets (~7 GB total), pinned versions + hashes in manifests; never committed |
 

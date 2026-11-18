@@ -447,6 +447,19 @@ flowchart TD
     remove an H2 domain, and scoring it is the conservative reading. Gate 3 can see the
     degeneracy before any grid run, so the G3 ledger entry records it. Its effect is then
     known in advance and cannot be discovered after outcomes.
+
+    *Pending the user's decision at the G1 checklist (pre-G1 docs sync).* "Score as
+    filed" is the executor's pin. The round-2 re-review recommends the alternative, and
+    the user decides between them at G1 (ledger entry 4):
+    - **Pin, score as filed.** BA = 0.5 and the CI is {0.5}, so the domain cannot pass and
+      counts toward falsification.
+    - **Recommended alternative, exclusion.** The domain is not scored, and is reported as
+      *untestable after G3*, exactly as the edge rule treats a one-signed domain. The
+      reason: a constant prediction carries no information about μ's ordering, so
+      scoring it would let a gate-3 timing choice push H2 toward "falsified" without any
+      test of μ.
+
+    Either way θ\* is not recomputed, and gate 3 records the case before any grid run.
   - *What H2 now tests.* Within each domain, whether the cells μ places in the upper half
     have positive benefit and those in the lower half non-positive: "do higher-μ cells
     benefit more", scored on sign. It is a relative test, and it no longer tests the
@@ -652,3 +665,7 @@ adjudication in `99-redteam-report.md` §6.4).**
       can become one-sided. §7.3 now pins that case: the domain is scored as filed,
       balanced accuracy is exactly 0.5, it cannot pass, and it counts toward
       falsification like any scored domain. θ\* is not recomputed.
+    - *Pre-G1 docs sync (2026-11-18):* that verdict is the executor's pin. §7.3 now also
+      presents the re-review's recommended alternative: the domain is not scored and is
+      reported untestable after G3, like the edge rule. The user decides between them at
+      the G1 checklist (ledger entry 4; `99-redteam-report.md` §6.4 line 47).

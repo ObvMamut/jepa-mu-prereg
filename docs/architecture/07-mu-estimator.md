@@ -2250,8 +2250,9 @@ tabular slots, keeping ≥ 2 datasets per domain; then cut the LR sweep's breadt
 pre-registered and outcome-blind.** The user's words were: "If the gate-3 pilot projects
 over 180 h, drop to 2 tabular slots first (still ≥ 2 datasets per domain), then cut
 LR-sweep breadth."
-- *Pinned at write-in (fix round 1; the first bullet and the bad news below are
-  superseded by the 2026-11-18 decision that follows):*
+- *Pinned at write-in (fix round 1; the first bullet, the fourth bullet's "first
+  combination with P ≤ 180 h", and the bad news below are superseded by the 2026-11-18
+  decision that follows):*
   - the quantity is projected **total** spend P: matrix rows 1–14 plus the two named
     reserve items, the LR sweeps and the fixed-horizon continuations. "Total spend" was
     the controller brief's paraphrase, not the user's word. The executor chose the
@@ -2274,7 +2275,10 @@ LR-sweep breadth."
     ≤ 180 h **and** (ii) the all-in projection (the matrix plus the LR sweeps and the
     fixed-horizon continuations) is ≤ 240 h, the working cap that keeps constraints.md's
     20% margin. Degradation walks the levels in order until both hold. L2 stays live
-    because it lowers (ii).
+    because it lowers (ii). *Corrected in the pre-G1 docs sync:* L2 is effectively
+    unreachable. A measured 3-point sweep over 25 h already gets the 2-point grid at
+    every level (05 §5.3), so L2 can change the choice only if the sweep is ≤ 25 h and
+    the continuations exceed ~35 h, and then it saves ≤ 8.3 h (05 G3, Flag 14).
   - *The cut order.* SpeechCommands shrinks first (03 §6's A → B → C nested inside each
     level), then the costliest tabular slot is dropped, then the 2-point sweep
     {3e-4, 1e-3} applies.
@@ -2885,6 +2889,14 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       confirmation at the G1 checklist.**
     - Under the two tests, the planning-rate plan passes at L0-A. Table 11's rates give
       L1-B, and L2 is not reached in any of the three scenarios.
+
+    *Pre-G1 docs sync (2026-11-18).* Two corrections to the round-2 write-in.
+    - Item 13's supersession note now also covers the fourth bullet's "first
+      combination with P ≤ 180 h".
+    - "L2 stays live" now says that L2 is effectively unreachable. It can act only if the
+      sweep is ≤ 25 h and the continuations are > ~35 h, and it saves ≤ 8.3 h.
+
+    The rule itself is unchanged. Adjudication: `99-redteam-report.md` §6.4 line 45.
 31. **§7.1 — the interfaces for the new fields (review finding I2).** Plan Task 11's
     `data_side_from_sigma(sigma, …)` could not produce `lam_centred`, which needs X, or
     the sorted count's inputs, which need all N clamped Σ₁₁ eigenvalues and Σ_X1's

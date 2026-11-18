@@ -291,6 +291,20 @@ secondary for multiplicity control.
   >   The 2026-11-09 §1 gloss above records it the same way.
   > - Record: `docs/architecture/04-evaluation.md` §7.1 and §7.3.
 
+  > **Gloss (gate-1 checkpoint, 2026-11-18, executor reading — for user confirmation at G1):** a correction
+  > of the gloss above and a statement of its status.
+  > - *The quote.* Its "Scope" bullet garbles experiment-design §1. It says that text "lets
+  >   the pilot change 'never the count, domains, or thresholds'". The binding text actually
+  >   reads: "the only thing the pilot may change is which named candidate fills a slot —
+  >   never the count, domains, or thresholds". The pilot may change *which candidate*
+  >   fills a slot, and never a threshold. The one exception to "never the count" is the
+  >   2026-11-09 slot-drop ruling.
+  > - *The status.* Keeping the absolute 12 after a drop ("< 12 of 21") is the executor's
+  >   derivation from that sentence. The user has not ruled on it, although the gloss
+  >   above carries the "user-approved" marker. It is therefore on the G1 checklist for
+  >   the user's confirmation. The alternative is to rescale the 12.
+  > - Record: `docs/architecture/99-redteam-report.md` §6.4 lines 46–47; ledger entry 4.
+
 ### H3 — Factorization ↔ the backbone-dependence mechanism (the sharpest theory-native test)
 
 - **Mechanism.** μ factorizes into data-side × predictor-side terms, so log μ is additive in

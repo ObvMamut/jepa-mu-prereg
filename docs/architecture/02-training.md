@@ -583,9 +583,10 @@ additions flagged below (LR sweeps, fixed-horizon re-reads).
 
 *Fix round 1 (2026-11-09).* Gate 3 tests **projected total spend** against 180 h: the
 matrix rows plus those two reserve-funded additions, as fix round 1 read the user's
-degradation rule (05 G3; "total spend" was a paraphrase, not the user's words). Those two additions are therefore no longer outside the number G3
-tests. If that rule drops a tabular slot, the P5 row runs 2 slots; if it reaches level
-L2, §4.2's sweep runs on 2 points.
+degradation rule (05 G3; "total spend" was a paraphrase, not the user's words). Those
+two additions are therefore no longer outside the number G3 tests. If that rule drops a
+tabular slot, the P5 row runs 2 slots; if it reaches level L2, §4.2's sweep runs on 2
+points.
 
 *Superseded on 2026-11-18 (the user's decision; 05 G3).* Gate 3 runs **two tests**. (i)
 The matrix rows must be ≤ 180 h, as experiment-design §6 has always summed them. (ii) The

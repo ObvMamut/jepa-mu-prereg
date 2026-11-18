@@ -101,7 +101,7 @@ them are under-specified upstream — see Flags 2 and 3).
 | TS: PenDigits | 2 channels × len 8 | **per-channel patch length 1** [PIN:G1]; token index = 8·c + t; learned channel embedding added at the (family-side) embedding layer | 16 | 1 | per-series, per-channel z-norm |
 | TS: pool alternates (`03-data.md` §1b) | univariate or multichannel, length L (fixed per dataset by R4) | **Generic rule R3:** p = the largest of {16, 8, 4, 2, 1} with ⌊L/p⌋ ≥ min(12, L); T = ⌊L/p⌋ tokens per channel; trailing remainder dropped; multichannel token index = T·c + t. StarLightCurves p 16 (64 tok), Wafer 8 (19), TwoPatterns 8 (16), Crop 2 (23), MelbournePedestrian 2 (12; NaN rule R4a first), SpokenArabicDigits 4 (23 per channel × 13 channels = 299; L = max train length, right zero-pad after z-norm, R4b) [PIN:G1] | T·C | p | same (z-norm over valid samples, then pad) |
 | Audio: SpeechCommands v2 (35-class), AudioMNIST | waveform | resample 16 kHz mono, pad/crop to 1.0 s; log-mel per `03-data.md` §3.2 (canonical): n_fft 1024, win 1024 (Hann), hop 512, center=True, 32 mel bins (f_min 0 Hz, f_max 8 kHz), power 2.0, log(mel + 1e-6); → 32 mels × 32 frames; patch 4×4 on the spectrogram | 64 (8×8 grid) | 16 | per-mel-bin z-score, train-split stats, frozen |
-| Tabular (3 slots, OpenML IDs fixed at gate 3) | F features | one token per feature (FT-Transformer-style slot structure, per T-JEPA semantics 2410.05016); numerical → standardized scalar; categorical → stored as integer codes (`03-data.md` §3.3), expanded by the tokenizer to **one-hot raw tokens**, width **min(n_levels_train, 15) + 1**: the 15 most frequent train levels keep their own slots (ties by code order), the last slot pools rare and eval-time unseen levels (`03-data.md` §1b.1 R6) [PIN:G1] | F (primaries ≤ 54; pool alternates Higgs 28, ALOI 128) | 1 (num) / ≤16 (cat) | per-feature z-score (numerical), train stats |
+| Tabular (3 slots, OpenML IDs fixed at gate 3) | F features | one token per feature (FT-Transformer-style slot structure, per T-JEPA semantics 2410.05016); numerical → standardized scalar; categorical → stored as integer codes (`03-data.md` §3.3), expanded by the tokenizer to **one-hot raw tokens**, width **min(n_levels_train, 15) + 1**: the 15 most frequent train levels keep their own slots (ties by code order), the last slot pools rare and eval-time unseen levels (`03-data.md` §1b.1 R6) [PIN:G1]. **Token order (controller ruling, 2026-11-18; Flag 18):** the numeric columns first, then the categorical columns, each in manifest order (`manifest["tabular"]["numeric_columns"]`, then `["categorical_columns"]`) | F (primaries ≤ 54; pool alternates Higgs 28, ALOI 128) | 1 (num) / ≤16 (cat) | per-feature z-score (numerical), train stats |
 | Anchor: CIFAR-100 | 32×32 RGB | patch 4×4×3 | 64 (8×8 grid) | 48 | per-channel mean/std, train stats |
 
 Why these specific low-level audio numbers: hop 512 with center=True gives exactly
@@ -150,7 +150,33 @@ With T tokens, target masked count M = round_half_up(0.5·T) (FordA 16, Electric
 PenDigits 8). Repeat: draw span length ℓ ~ Geometric(p = 1/4) truncated to [1, 8]
 (mean ≈ 4), draw a start position uniformly in the valid range, reject on overlap with
 already-placed spans; stop when the masked count reaches M, trimming the final span to
-hit exactly M. For PenDigits, spans are drawn over the 8 **timesteps** and applied to
+hit exactly M.
+
+*The span-length distribution and the loop, exactly as `data/masks.py` implements them
+(controller ruling, 2026-11-18; Flag 19).*
+- **"Truncated" means conditioned, not clipped.** P(ℓ = k) ∝ (3/4)^(k−1)·(1/4) for
+  k = 1…8, and 0 above 8. The sampler draws ℓ ~ Geometric(1/4) on {1, 2, …} and redraws
+  while ℓ > 8. It never replaces an ℓ > 8 by 8.
+- **"Mean ≈ 4" is the nominal mean 1/p = 4.** The realized mean is ≈ 3.11 after
+  truncation, before overlap rejection and the final trim. Both of those shift the
+  lengths actually placed further. The computation: the eight weights sum to
+  1 − (3/4)^8 ≈ 0.8999, and Σ k·P(k) ≈ 3.110.
+- **The loop, per sample.** S is the number of timesteps and M_t = round_half_up(0.5·S)
+  the target count. Repeat while fewer than M_t timesteps are covered:
+  1. draw ℓ as above;
+  2. draw the start uniformly on {0, …, S − ℓ};
+  3. if [start, start + ℓ) shares any timestep with a span already placed, reject it
+     and go back to step 1. **Both ℓ and the start are redrawn**, not the start alone;
+  4. otherwise place it. If it would cover more than the M_t − count timesteps still
+     needed, keep only its **first** M_t − count timesteps. This is the trim of the
+     final span. The overlap test in step 3 used the full span.
+- **Why both are redrawn.** Once placed spans fragment the sequence, a fixed ℓ may fit
+  nowhere, and the loop would never end. ℓ = 1 always fits while a timestep is free, so
+  redrawing ℓ makes the loop end with probability 1.
+- **Channels.** The resulting timestep mask is applied to all C channels; token index =
+  S·c + t.
+- Every draw uses the passed `numpy.random.Generator` sequentially, so one call for n
+  draws equals n calls for one draw (07 D3). For PenDigits, spans are drawn over the 8 **timesteps** and applied to
 **both channels simultaneously** (M = 8 tokens = 4 masked timesteps × 2 channels). In general, for C channels and T
 tokens per channel, M_t = round_half_up(0.5·T) timesteps are masked in all C channels at
 once, so the masked count is C·M_t and p_tgt = M_t/T (`03-data.md` §1b.1 R5; SpokenArabicDigits:
@@ -265,7 +291,7 @@ Experiment-design's "2D for spectrograms/images" admits a raw-input reading too 
 | Component | Spec |
 |---|---|
 | Trunk | width 128 constant; **4 stages × 3 residual blocks**, each block = [GroupNorm(8) → GELU → Conv → GroupNorm(8) → GELU → Conv] + identity skip; 24 convs total |
-| Conv kernels | 2D variant (audio 8×8 grid, anchor): 3×3, padding 1. 1D variant (TS): kernel 9, "same" padding, TCN-style dilation per stage = 1, 2, 4, 8. 1D tabular variant: kernel 9 over feature tokens in **dataset-manifest column order** [PIN:G1] (Flag 10), dilation 1, 1, 2, 2 (feature counts are small) |
+| Conv kernels | 2D variant (audio 8×8 grid, anchor): 3×3, padding 1. 1D variant (TS): kernel 9, "same" padding, TCN-style dilation per stage = 1, 2, 4, 8. 1D tabular variant: kernel 9 over feature tokens in **dataset-manifest column order** [PIN:G1] (Flags 6, 18: numeric columns, then categorical, each in manifest order), dilation 1, 1, 2, 2 (feature counts are small) |
 | Why kernel 9 in 1D | 9 taps = the same per-conv parameter count as a 3×3 2D kernel (128·128·9), so the 1D and 2D variants of B2 have near-identical capacity — otherwise per-domain param counts would silently diverge within one family |
 | Why GroupNorm, not BatchNorm | batch-size-independent (the pinned b128 OOM fallback would otherwise change normalization statistics mid-study) and no running-stats state to checkpoint |
 | Readout | final feature map, mean-pooled over the token lattice (dim 128) |
@@ -736,3 +762,39 @@ review's findings; adjudication in `99-redteam-report.md` §6.4).**
     family (192, 256, 512), which leaves the ≈ 0.71 M / 0.64 M / 1.73 M counts unchanged
     at their stated precision. §6.4 gains the two H2 fields
     (07 D13, §8 item 12).
+
+**Added 2026-11-18 (pre-G1 docs sync; adjudication in `99-redteam-report.md` §6.5).**
+
+18. **Tabular token order (§2.2, §4.5).** "Dataset-manifest column order" is now exact:
+    the numeric columns first, then the categorical columns, each in the order the
+    manifest lists them (`numeric_columns`, `categorical_columns`). This was a
+    controller ruling after Task 9 defined the manifest.
+    - *Why this order.* The OpenML frame interleaves the two kinds, but the manifest does
+      not record that interleaving. The two arrays `x` and `cat` are stored separately
+      (03 §7), so "manifest order" is the only order the frozen tokenizer can reproduce
+      from the manifest alone.
+    - *What it affects.* μ is invariant to a consistent permutation of the tokens: the
+      data-side spectrum and the mask (a uniform feature subset) are both
+      permutation-equivariant. Only B2's tabular 1D convolution sees the order, as its
+      kernel-9 neighbourhood. Helena, Jannis, Higgs and ALOI are all numeric, so the
+      order is their column order and nothing changes. Adult has 6 numeric and 8
+      categorical columns, and its B2 neighbourhoods are the only ones that differ from
+      the frame's interleaved order. Flag 6's limitation sentence covers it. The pointer
+      "(Flag 10)" in the §4.5 conv row was stale (Flag 10 is the EMA flag) and now reads
+      "Flags 6, 18".
+19. **TS span length (§3.2).** The text said ℓ ~ Geometric(p = 1/4) "truncated to
+    [1, 8] (mean ≈ 4)".
+    - *The ruling.* The controller ruled, after Task 5 flagged the ambiguity, that
+      "truncated" means conditioned: P(ℓ = k) ∝ (3/4)^(k−1)·(1/4) on 1…8.
+    - *The mean.* "Mean ≈ 4" is the nominal 1/p. The realized mean is ≈ 3.11 after
+      truncation, before overlap rejection and the final trim.
+    - *The loop.* §3.2 now spells out `masks.py`'s loop: both ℓ and the start are
+      redrawn on overlap, and the final span is trimmed to its first M_t − count steps.
+    - *Consistency.* 03 §3.1's "clipped to the sequence" refers to the sequence boundary
+      (the start range), not to [1, 8], so it does not conflict. This document is the
+      authority for mask algorithms (the precedent is `99-redteam-report.md` §2.1 row 6).
+    - *For the user.* experiment-design §2's binding "mean span 4 tokens" gets a marked
+      gloss. It is honoured as the geometric parameter p = 1/4 (nominal mean 4), with a
+      realized mean ≈ 3.11. This is an **executor reading, for user confirmation at
+      G1**. If the user wants a realized mean of 4 instead, p and the truncation must
+      change before the freeze, and every TS row's mask, and hence its μ, changes.

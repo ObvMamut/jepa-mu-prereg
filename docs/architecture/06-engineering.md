@@ -92,10 +92,10 @@ test before entering `pyproject.toml`; versions are the 2026-11-09 resolution):
 |---|---|---|
 | `torch` | `2.15.0` (+cu132 from the cu132 index) | models, training |
 | `torchaudio` | `2.11.1` (+cu132) | `MelSpectrogram` and `Resample` for the audio tokenizer (03 §3.2) |
-| `torchvision` | `0.29.2` (+cu132) | `CIFAR100` download/parse (03 §2.4) |
+| `torchvision` | `0.29.2` (+cu132) | `CIFAR100` download/parse (03 §2.4). *Phase 1 does not use it:* `cifar.py` takes the stdlib path on the same bytes (03 §2.4; Flag 10) |
 | `numpy` / `scipy` / `pandas` | `2.3.5` / `1.17.1` / `3.0.6` | μ core is numpy/scipy only (`scipy.linalg.eigh`, 01 §6.6); pandas for results handling. Held below latest by aeon's caps (§1.1) |
 | `scikit-learn` | `1.9.1` | `fetch_openml` by dataset ID + stratified splits (03 §2.3) |
-| `aeon` | `1.6.0` | UCR/UEA download + published-split loading (`aeon.datasets.load_classification`, 03 §2.1); the earlier hand-rolled `.ts` parser was dropped because aeon returns the archive's default split exactly as published |
+| `aeon` | `1.6.0` | UCR/UEA download + published-split loading (`aeon.datasets.load_classification`, 03 §2.1); the earlier hand-rolled `.ts` parser was dropped because aeon returns the archive's default split exactly as published. *Since the Task 7 fix round, aeon parses only.* Its pinned `tsc_zenodo` table supplies the record ids, and the download is `fetch_aeon`'s (§2.1 note (3); Flag 12) |
 | `pyyaml`, `threadpoolctl` | `6.0.3`, `3.8.0` | configs (§3); `threadpoolctl` lets the μ entrypoint read back and assert the BLAS thread count |
 | dev: `pytest`, `ruff` | `9.2.0`, `0.17.4` | `[dependency-groups] dev` |
 
@@ -249,6 +249,18 @@ record JSON, downloads every file through `fetch_url` and checks each against th
 `size` and md5 (aeon's reader cannot tell a dropped connection from a finished file, and a
 truncated `.ts` would otherwise be TOFU-pinned); aeon only parses, and both splits must parse
 before the raw tree is hashed.
+(4) *The `raw_digest` hook (Phase 1 Task 9 fix round; Flag 11).* A `DatasetEntry` may carry
+`raw_digest(raw_dir) -> {name: sha256}`, and check 1 then records and compares that dict in
+place of the per-file map. The `RAW_LIST_MAX` rule is unchanged. The OpenML rows use it:
+`tabular.raw_digest_tab` returns the sha256 of the decompressed ARFF plus the sha256 of a
+canonical projection of the data-defining metadata (03 §8.2 check 1 lists the fields).
+Every other entry has no hook, so its manifest is byte-identical to one written before the
+hook existed. The hook exists because OpenML's cache holds metadata that the publisher may
+edit without changing the data. Hashing it would force an alternate-slot event on a fresh
+checkout.
+(5) *Arrays and the loader API.* A processed split holds `x` and `y`, plus `cat` for
+tabular rows. `registry.load_arrays` returns all of them after re-hashing the file, and
+`load_split` returns `(x, y)` (03 §7).
 
 ### 2.2 Mapping to the other architecture docs
 
@@ -670,4 +682,24 @@ executed, and flag 8 is new; both await adjudication.**
 9. **Data-layer contract note (Phase 1 Task 6 fix round).** §2.1 gained an "Adding a
    dataset" paragraph pointing at the `registry.py` docstring. It documents behaviour, not
    a new rule. Awaits adjudication; no `99-redteam-report.md` line was added because that
-   file is being edited in a parallel worktree.
+   file is being edited in a parallel worktree. *Adjudicated in the pre-G1 docs sync:*
+   `99-redteam-report.md` §6.5 line 9.
+
+**Added 2026-11-18 (pre-G1 docs sync; adjudication in `99-redteam-report.md` §6.5).**
+
+10. **`VISION_BACKEND = "torchvision"` is pinned, but the Phase-1 CIFAR loader does not
+    use it (§1.2).** `cifar.py` downloads with `fetch_url` (resumable, pinned sha256
+    `85cd44d0…77a7`), extracts with `tarfile` under a member whitelist, and unpickles only
+    after the sha256 check. The file's md5 equals torchvision's `eb9058c3…`, so the bytes
+    are the ones torchvision would use. SpeechCommands likewise bypasses the
+    `SPEECHCOMMANDS` class for its download (Task 8's resumable-download ruling). This is
+    a recorded deviation from the backend decision. The pins stay, because nothing
+    downstream depends on whether the class is used (03 Flag 29).
+11. **The `raw_digest` hook (§2.1 note (4)).** It is a registry extension for datasets
+    whose raw cache mixes data with publisher-editable metadata. Only the OpenML rows
+    use it. Controller ruling after the Task 9 review (03 Flag 31).
+12. **aeon is parse-only (§1.2, §2.1 note (3)).** The §1.2 row said "UCR/UEA download".
+    Since the Task 7 fix round the download is `fetch_aeon`'s Zenodo + `fetch_url` path
+    with size and md5 checks, because aeon 1.6.0's downloader truncated files without
+    any error. aeon is still pinned, both for parsing and for its `tsc_zenodo` record-id
+    table (03 Flag 33).
