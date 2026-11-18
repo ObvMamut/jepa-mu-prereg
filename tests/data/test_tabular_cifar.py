@@ -342,6 +342,25 @@ def test_numeric_nan_train_median_and_count(fake, tmp_path):
     assert np.isfinite(scatter(out, "x")).all()
 
 
+def test_an_all_nan_categorical_column_is_an_integrity_error_naming_it(monkeypatch, tmp_path):
+    """No level is observed, so there is nothing to recode (was an IndexError)."""
+    X, y = make_table()
+    X["cat2"] = pd.Categorical([None] * len(X), categories=["x", "y"])
+    f = FakeOpenML(X, y)
+    monkeypatch.setattr(tabular, "fetch_openml", f)
+    with pytest.raises(IntegrityError, match=r"column 'cat2'.*every value is NaN"):
+        run_prep(tmp_path, replace(SPEC, md5_checksum=f.md5))
+
+
+def test_an_all_nan_numeric_column_is_an_integrity_error_naming_it(monkeypatch, tmp_path):
+    X, y = make_table()
+    X["a"] = np.nan
+    f = FakeOpenML(X, y)
+    monkeypatch.setattr(tabular, "fetch_openml", f)
+    with pytest.raises(IntegrityError, match=r"column 'a' is entirely NaN"):
+        run_prep(tmp_path, replace(SPEC, md5_checksum=f.md5))
+
+
 def test_stats_from_train_only(fake, tmp_path, monkeypatch):
     X = fake.X
     _, out = run_prep(tmp_path)
@@ -666,6 +685,39 @@ def test_raw_digest_changes_with_the_arff_or_the_declared_order_or_the_pins(fake
     assert pin["metadata_projection_sha256"] != base["metadata_projection_sha256"]
 
 
+def test_raw_digest_covers_the_row_identifier_flag_and_the_file_format(fake, tmp_path):
+    """Both change how the ARFF's columns are read without changing a byte of the ARFF."""
+    base_dir = tmp_path / "base"
+    base_dir.mkdir()
+    tabular.fetch_tab(SPEC, base_dir)
+    base = tabular.raw_digest_tab(SPEC, base_dir)
+
+    def variant(name, rel, edit):
+        d = tmp_path / name
+        d.mkdir()
+        tabular.fetch_tab(SPEC, d)
+        _rewrite_gz(_cache(d, rel), edit)
+        return tabular.raw_digest_tab(SPEC, d)
+
+    def row_identifier(raw: bytes) -> bytes:
+        d = json.loads(raw)
+        d["data_features"]["feature"][2]["is_row_identifier"] = "true"
+        return json.dumps(d).encode()
+
+    def file_format(raw: bytes) -> bytes:
+        d = json.loads(raw)
+        d["data_set_description"]["format"] = "Sparse_ARFF"
+        return json.dumps(d).encode()
+
+    for name, rel, edit in (
+        ("rowid", "api/v1/json/data/features/999.gz", row_identifier),
+        ("format", "api/v1/json/data/999.gz", file_format),
+    ):
+        changed = variant(name, rel, edit)
+        assert changed["arff_decompressed_sha256"] == base["arff_decompressed_sha256"], name
+        assert changed["metadata_projection_sha256"] != base["metadata_projection_sha256"], name
+
+
 def test_missing_data_file_raises_from_the_digest(fake, tmp_path):
     raw = tmp_path / "raw"
     raw.mkdir()
@@ -760,6 +812,82 @@ def test_check_4_covers_the_cat_block(fake, data_root):
         verify("faketab", data_root)
     tamper(cat=arrays["cat"][:, :1])
     with pytest.raises(IntegrityError, match="columns"):
+        verify("faketab", data_root)
+
+
+def _rewrite_processed(data_root: Path, split: str, drop=(), manifest_edit=None, **changes):
+    """Rewrite one processed npz (and re-pin its hash) so that only check 4 can object."""
+    from jepa_mu.data.io import write_npz
+
+    m = read_manifest("faketab", data_root)
+    path = registry.processed_dir("faketab", m["prep_version"], data_root) / f"{split}.npz"
+    with np.load(path) as z:
+        arrays = {k: z[k] for k in z.files if k not in drop}
+    path.chmod(0o644)
+    write_npz(path, **{**arrays, **changes})
+    m["processed_sha256"][f"{split}.npz"] = registry.sha256_file(path)
+    if manifest_edit:
+        manifest_edit(m["tabular"])
+    registry._write_manifest("faketab", data_root, m)
+
+
+def test_cat_is_required_when_the_schema_lists_categorical_columns(fake, data_root):
+    registry.register(_entry())
+    build_processed("faketab", data_root)
+    _rewrite_processed(data_root, "val", drop=("cat",))
+    with pytest.raises(IntegrityError, match=r"check 4.*val\.npz.*'cat'"):
+        verify("faketab", data_root)
+    with pytest.raises(IntegrityError, match=r"load_arrays.*val\.npz.*'cat'"):
+        load_arrays("faketab", "val", data_root)
+    load_arrays("faketab", "train", data_root)  # the untouched split still loads
+
+
+def test_cat_may_be_absent_when_the_schema_lists_no_categorical_columns(monkeypatch, data_root):
+    X, y = make_table()
+    X = X.drop(columns=["cat1", "cat2"])
+    f = FakeOpenML(X, y)
+    monkeypatch.setattr(tabular, "fetch_openml", f)
+    spec = replace(SPEC, md5_checksum=f.md5, numeric=3, categorical=0)
+
+    def prep_no_cat(raw_dir: Path, out_dir: Path) -> None:
+        tabular.prepare_tab(raw_dir, out_dir, spec)
+
+    registry.register(replace(_entry(spec), prep=prep_no_cat))
+    build_processed("faketab", data_root)
+    _rewrite_processed(data_root, "train", drop=("cat",))
+    verify("faketab", data_root)
+    assert sorted(load_arrays("faketab", "train", data_root)) == ["x", "y"]
+
+
+def _drop(key, col=None):
+    def edit(tab):
+        if col is None:
+            del tab[key]
+        else:
+            del tab[key][col]
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    "edit, what",
+    [
+        (_drop("categorical_columns"), "categorical_columns"),
+        (_drop("levels"), "levels"),
+        (_drop("levels", "cat1"), "levels.*cat1"),
+        (_drop("train_level_counts"), "train_level_counts"),
+        (_drop("train_level_counts", "cat2"), "train_level_counts.*cat2"),
+        (lambda tab: tab.update(levels=[]), "levels"),
+    ],
+    ids=["no-columns", "no-levels", "level-missing", "no-counts", "count-missing", "levels-list"],
+)
+def test_a_malformed_tabular_schema_is_an_integrity_error_not_a_key_error(
+    fake, data_root, edit, what
+):
+    registry.register(_entry())
+    build_processed("faketab", data_root)
+    _rewrite_processed(data_root, "train", manifest_edit=edit)  # train: the counts are checked
+    with pytest.raises(IntegrityError, match=rf"check 4.*tabular.*{what}"):
         verify("faketab", data_root)
 
 

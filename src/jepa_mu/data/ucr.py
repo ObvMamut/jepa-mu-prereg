@@ -1,9 +1,11 @@
 """UCR Archive 2018 time-series pool rows (03 §1b.2 rows 1, 2, 10-14; §2.1).
 
-Seven univariate datasets, fetched with ``aeon.datasets.load_classification`` into
-``data/raw/ucr_uea/<slug>/<Name>/`` (aeon 1.6.0 pulls the per-dataset record from Zenodo, the
-TSML community copy of the archive). All preprocessing is in ``ts_common``; this module is the
-pool declaration: archive name, pre-registered counts (03 §1b.3) and the one irregularity rule.
+Seven univariate datasets, fetched with ``ts_common.fetch_aeon`` into
+``data/raw/ucr_uea/<slug>/<Name>/``: it reads the per-dataset Zenodo record that aeon 1.6.0
+lists in ``tsc_zenodo`` (the TSML community copy of the archive), downloads and checks every file
+itself (size + checksum, resumable), and only then parses it with aeon's ``load_classification``.
+All preprocessing is in ``ts_common``; this module is the pool declaration: archive name,
+pre-registered counts (03 §1b.3) and the one irregularity rule.
 
 Each ``prep_*`` is a separate function so that ``prep_version`` hashes a distinct function per
 dataset; all of them share this module's source, so any edit here re-versions all seven.

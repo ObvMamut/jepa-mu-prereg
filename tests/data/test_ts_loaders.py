@@ -5,9 +5,12 @@ No network: raw data are tiny synthetic ``.ts`` files laid out the way aeon stor
 ``test_pendigits_real_fetch`` (``-m network``).
 """
 
+import functools
 import hashlib
+import http.client
 import io
 import json
+import ssl
 import subprocess
 import sys
 import urllib.error
@@ -23,6 +26,7 @@ from jepa_mu.data.registry import (
     DatasetEntry,
     IntegrityError,
     build_processed,
+    ensure_raw,
     load_split,
     read_manifest,
     rebuild_check,
@@ -724,7 +728,14 @@ def test_record_file_without_links_self_raises(tiny_zenodo, raw_dir):
 
 
 @pytest.mark.parametrize(
-    "checksum", ["d41d8cd98f00b204e9800998ecf8427e", "nosuchalgo:abcd", "md5:"]
+    "checksum",
+    [
+        "d41d8cd98f00b204e9800998ecf8427e",
+        "nosuchalgo:abcd",
+        "md5:",
+        "shake_128:abcd",  # hashlib.new accepts it, but its hexdigest needs a length
+        "shake_256:abcd",
+    ],
 )
 def test_unusable_checksum_raises(tiny_zenodo, raw_dir, checksum):
     tiny_zenodo.record["files"][0]["checksum"] = checksum
@@ -773,13 +784,103 @@ def test_record_json_cut_short_raises(tiny_zenodo, raw_dir, monkeypatch):
         ts_common.fetch_aeon("Tiny", raw_dir)
 
 
-def test_network_failure_on_the_record_is_a_download_error(tiny_zenodo, raw_dir, monkeypatch):
+@pytest.fixture
+def slept(monkeypatch) -> list[float]:
+    """Record the retry backoff instead of sleeping it."""
+    delays: list[float] = []
+    monkeypatch.setattr(ts_common.time, "sleep", delays.append)
+    return delays
+
+
+def _http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://zenodo.org/api/records/4242", code, "x", {}, None)
+
+
+def _flaky(zenodo: FakeZenodo, monkeypatch, errors: list[BaseException]) -> list:
+    """``urlopen`` raises ``errors`` in turn, then serves the record. Returns the call log."""
+    calls: list = []
+
+    def urlopen(request, timeout=None):
+        calls.append(request)
+        if len(calls) <= len(errors):
+            raise errors[len(calls) - 1]
+        return zenodo._urlopen(request, timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return calls
+
+
+def test_network_failure_on_the_record_is_a_download_error(
+    tiny_zenodo, raw_dir, monkeypatch, slept
+):
     def down(request, timeout=None):
         raise urllib.error.URLError("no route")
 
     monkeypatch.setattr(urllib.request, "urlopen", down)
     with pytest.raises(DownloadError, match="record"):
         ts_common.fetch_aeon("Tiny", raw_dir)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.URLError("no route"),
+        TimeoutError("timed out"),
+        ConnectionResetError("reset"),
+        http.client.IncompleteRead(b"{"),
+        _http_error(503),
+        _http_error(500),
+    ],
+    ids=lambda e: type(e).__name__ + str(getattr(e, "code", "")),
+)
+def test_a_transient_record_error_is_retried_with_backoff(
+    tiny_zenodo, raw_dir, monkeypatch, slept, error
+):
+    calls = _flaky(tiny_zenodo, monkeypatch, [error, error])
+    ts_common.fetch_aeon("Tiny", raw_dir)  # third attempt succeeds
+    assert len(calls) == 1 + ts_common.RECORD_RETRIES == 3
+    assert slept == [ts_common.RECORD_BACKOFF, 2 * ts_common.RECORD_BACKOFF]
+    assert (raw_dir / "Tiny" / "Tiny_TRAIN.ts").is_file()
+
+
+def test_the_record_request_gives_up_after_the_retries_and_says_so(
+    tiny_zenodo, raw_dir, monkeypatch, slept
+):
+    calls = _flaky(tiny_zenodo, monkeypatch, [_http_error(502)] * 10)
+    with pytest.raises(DownloadError, match=r"record.*502.*3 attempts"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert len(calls) == 3 and len(slept) == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _http_error(404),
+        _http_error(403),
+        _http_error(429),
+        urllib.error.URLError(ssl.SSLCertVerificationError("bad certificate")),
+        PermissionError("denied"),
+    ],
+    ids=lambda e: type(e).__name__ + str(getattr(e, "code", "")),
+)
+def test_a_permanent_record_error_fails_at_once(tiny_zenodo, raw_dir, monkeypatch, slept, error):
+    calls = _flaky(tiny_zenodo, monkeypatch, [error, error])
+    with pytest.raises(DownloadError, match="record"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert len(calls) == 1 and slept == []
+
+
+def test_malformed_record_json_is_not_retried(tiny_zenodo, raw_dir, monkeypatch, slept):
+    calls: list = []
+
+    def garbage(request, timeout=None):
+        calls.append(request)
+        return _Resp(b"<html>not json</html>")
+
+    monkeypatch.setattr(urllib.request, "urlopen", garbage)
+    with pytest.raises(IntegrityError, match="not valid JSON"):
+        ts_common.fetch_aeon("Tiny", raw_dir)
+    assert len(calls) == 1 and slept == []
 
 
 def test_the_four_good_manifests_stay_valid(tiny_zenodo, raw_dir):
@@ -800,6 +901,36 @@ def test_prep_never_downloads(tmp_path, monkeypatch):
     raw = tmp_path / "raw"
     synth(raw, "Tiny", 40, 10, c=1, length=8)
     run_prep(raw, tmp_path, spec_for(40, 10, 8, 1, 3))
+
+
+@pytest.mark.parametrize("present", [(), ("TRAIN",), ("TEST",)])
+def test_load_raw_without_the_base_files_never_reaches_aeon(
+    tmp_path, aeon_cannot_download, present
+):
+    """A direct call must fail on the missing file, not fall through to aeon's downloader."""
+    raw = tmp_path / "raw"
+    (raw / "Tiny").mkdir(parents=True)
+    for split in present:
+        (raw / "Tiny" / f"Tiny_{split}.ts").write_bytes(b"")
+    missing = {"TRAIN", "TEST"} - set(present)
+    with pytest.raises(IntegrityError, match="|".join(f"Tiny_{m}.ts" for m in sorted(missing))):
+        ts_common._load_raw(raw, "Tiny", "train")
+
+
+def test_prepare_ts_on_an_empty_raw_dir_never_reaches_aeon(tmp_path, aeon_cannot_download):
+    with pytest.raises(IntegrityError, match=r"Tiny_TRAIN\.ts"):
+        run_prep(tmp_path / "empty", tmp_path, spec_for(40, 10, 8, 1, 3))
+
+
+def test_a_test_label_unseen_in_train_aborts(tmp_path):
+    """The map is built from train + test; a test-only label must not slip into it."""
+    raw = tmp_path / "raw"
+    rng = np.random.default_rng(0)
+    for split, labels in (("train", ["1", "10"] * 20), ("test", ["1", "10", "2"] * 4)):
+        series = [rng.normal(size=(1, 8)) for _ in labels]
+        write_ts(raw, "Tiny", split, series, labels)
+    with pytest.raises(IntegrityError, match=r"label.*'2'.*not in train"):
+        run_prep(raw, tmp_path, spec_for(40, 12, 8, 1, 3))
 
 
 # ------------------------------------------------------------------ through the registry
@@ -853,6 +984,46 @@ def test_a_failing_prep_leaves_no_scratch_directory(int_entry, data_root, monkey
         build_processed("tinyts", data_root)
     processed = data_root / "processed" / "tinyts"
     assert not processed.exists() or list(processed.iterdir()) == []
+
+
+def _fail_prep(raw_dir: Path, out_dir: Path) -> None:
+    raise AssertionError("a record that fails to parse must never reach prep")
+
+
+def test_a_record_that_fails_to_parse_leaves_no_partial_dir_and_no_manifest(
+    tmp_path, monkeypatch, aeon_cannot_download, data_root
+):
+    """Through the registry's TOFU path with the real ``fetch_aeon``: nothing is pinned."""
+    from aeon.datasets import tsc_datasets
+
+    monkeypatch.setitem(tsc_datasets.tsc_zenodo, "Tiny", FakeZenodo.ID)
+    files = tiny_record_files(tmp_path)
+    files["Tiny_TEST.ts"] = files["Tiny_TEST.ts"][:-40] + b"1.0,2.0,3\n"  # ragged last row
+    zenodo = FakeZenodo(monkeypatch, files)
+    spec = spec_for(6, 4, 8, 1, 3)
+    registry.register(
+        DatasetEntry(
+            slug="tinyts",
+            domain="ts",
+            role="fixture",
+            fetch=functools.partial(ts_common.fetch_aeon, "Tiny"),
+            prep=_fail_prep,
+            published_counts=dict(spec.published_counts),
+            prep_config=spec.config(),
+            meta={"name": "Tiny", "source_url": "file://fixture", "license_note": "none",
+                  "loader": "aeon", "slot": "TS-X"},
+            raw_subdir="ucr_uea/tinyts",
+        )
+    )  # fmt: skip
+    for call in (ensure_raw, build_processed):
+        with pytest.raises(IntegrityError, match=r"Tiny.*TEST.*does not parse"):
+            call("tinyts", data_root)
+        parent = data_root / "raw" / "ucr_uea"
+        assert not (parent / ".tinyts.partial").exists()
+        assert not (parent / "tinyts").exists()
+        assert not registry.manifest_path("tinyts", data_root).exists()
+        assert not (data_root / "processed").exists()
+    assert zenodo.api_requests  # the fetch really ran, so the assertions above are not vacuous
 
 
 def test_build_verify_rebuild_and_manifest_through_the_registry(int_entry, data_root):

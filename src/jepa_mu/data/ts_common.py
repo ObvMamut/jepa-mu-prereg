@@ -28,6 +28,9 @@ import hashlib
 import http.client
 import json
 import shutil
+import ssl
+import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,6 +155,21 @@ def label_map(labels) -> dict[str, int]:
 ZENODO_RECORD_URL = "https://zenodo.org/api/records/{}"
 USER_AGENT = "jepa-mu-data-fetch/1.0"  # generic on purpose: no email, no identity
 RECORD_TIMEOUT = 30.0
+RECORD_RETRIES = 2  # extra attempts for the record JSON, transient errors only
+RECORD_BACKOFF = 1.0  # seconds; attempt k (from 0) waits RECORD_BACKOFF * 2**k before the next try
+
+
+def _is_transient(error: BaseException) -> bool:
+    """Worth another try: a timeout, a connection that failed or dropped, a 5xx.
+
+    A 4xx (wrong record, rate limit, forbidden), a TLS certificate failure or any other OS error
+    will answer the same way next time, so it fails at once.
+    """
+    if isinstance(error, urllib.error.HTTPError):  # before URLError: HTTPError subclasses it
+        return error.code >= 500
+    if isinstance(error, urllib.error.URLError):  # DNS, refused, unreachable, timeout in connect
+        return not isinstance(error.reason, ssl.SSLError)
+    return isinstance(error, TimeoutError | ConnectionError | http.client.HTTPException)
 
 
 def _zenodo_files(record_id: int, aeon_name: str) -> list[dict]:
@@ -160,12 +178,17 @@ def _zenodo_files(record_id: int, aeon_name: str) -> list[dict]:
         ZENODO_RECORD_URL.format(record_id),
         headers={"Accept": "application/json", "User-Agent": USER_AGENT},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=RECORD_TIMEOUT) as resp:
-            body = resp.read()
-            promised = resp.headers.get("Content-Length")
-    except (OSError, http.client.HTTPException) as e:
-        raise DownloadError(f"[{aeon_name}] Zenodo record {record_id}: {e}") from e
+    for attempt in range(RECORD_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=RECORD_TIMEOUT) as resp:
+                body = resp.read()
+                promised = resp.headers.get("Content-Length")
+            break
+        except (OSError, http.client.HTTPException) as e:
+            if not _is_transient(e) or attempt == RECORD_RETRIES:
+                tries = f" (after {attempt + 1} attempts)" if attempt else ""
+                raise DownloadError(f"[{aeon_name}] Zenodo record {record_id}: {e}{tries}") from e
+            time.sleep(RECORD_BACKOFF * 2**attempt)
     if promised is not None and promised.isdigit() and int(promised) != len(body):
         raise IntegrityError(
             f"[{aeon_name}] Zenodo record {record_id}: JSON cut short ({len(body)} of "
@@ -195,8 +218,10 @@ def _file_spec(item: dict, record_id: int, aeon_name: str) -> tuple[str, str, in
         raise IntegrityError(f"{where}: {key} has no usable size ({size!r})")
     algo, _, digest = str(item.get("checksum") or "").partition(":")
     try:
-        hashlib.new(algo, usedforsecurity=False)
+        fixed_length = hashlib.new(algo, usedforsecurity=False).digest_size > 0
     except ValueError:
+        fixed_length = False
+    if not fixed_length:  # unknown, or shake_*: its hexdigest needs a length the record cannot give
         algo = ""
     if not algo or not digest:
         raise IntegrityError(
@@ -220,7 +245,7 @@ def fetch_aeon(aeon_name: str, raw_dir: Path) -> None:
     aeon only *parses* (``_load_raw``); the network path is ours. Why: aeon's own downloader
     reads until ``read()`` returns ``b""``, and ``http.client`` returns a short body silently
     when the connection drops, so a truncated ``.ts`` file looks like a finished download (it
-    happened: Wafer, Crop and MelbournePedestrian test files were 1-80 % short, and TOFU then
+    happened: Wafer, Crop and MelbournePedestrian test files were ~0.3-82 % short, and TOFU then
     pinned the bad hashes). It is also not resumable.
 
     Every file of the record (the same set aeon downloads, including ``_eq``/``_nmv``
@@ -275,9 +300,24 @@ def fetch_aeon(aeon_name: str, raw_dir: Path) -> None:
 
 
 def _load_raw(raw_dir: Path, aeon_name: str, split: str):
-    """The published split, as shipped: base ``.ts`` files, never the ``_eq``/``_nmv`` ones."""
+    """The published split, as shipped: base ``.ts`` files, never the ``_eq``/``_nmv`` ones.
+
+    Both base files must already be in ``<raw_dir>/<aeon_name>/``. aeon downloads whatever it does
+    not find, and its downloader is the truncation-prone one ``fetch_aeon`` replaces, so a direct
+    call on an incomplete raw dir must fail here and never reach it.
+    """
     from aeon.datasets import load_classification
 
+    missing = [
+        name
+        for name in (f"{aeon_name}_TRAIN.ts", f"{aeon_name}_TEST.ts")
+        if not (Path(raw_dir) / aeon_name / name).is_file()
+    ]
+    if missing:
+        raise IntegrityError(
+            f"[{aeon_name}] raw: {missing} not found in {Path(raw_dir) / aeon_name}; refusing "
+            "to let aeon download them (fetch_aeon is the only network path)"
+        )
     return load_classification(
         aeon_name,
         split=split,
@@ -379,6 +419,12 @@ def prepare_ts(raw_dir: Path, out_dir: Path, spec: TsSpec) -> None:
     observed = _observed(train, test, y_tr, y_te, spec)
     _assert_counts(observed, spec)  # before anything is written
 
+    unseen = sorted({str(v) for v in y_te} - {str(v) for v in y_tr})
+    if unseen:  # then the train codes of the union map would depend on test labels
+        raise IntegrityError(
+            f"[{spec.slug}] label(s) {unseen[:5]} in the test split are not in train; the "
+            "train label set must equal the union (a class absent from train cannot be indexed)"
+        )
     lmap = label_map([*y_tr, *y_te])
     n_train, length = len(train), observed["length"]
     x_all, tallies = _normalize([*train, *test], spec, length)

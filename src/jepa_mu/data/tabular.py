@@ -31,9 +31,10 @@ noise into a forced alternate-slot event on a fresh checkout, so these entries c
 
     arff_decompressed_sha256   sha256 of the DECOMPRESSED ARFF (compressor-independent)
     metadata_projection_sha256 sha256 of the canonical JSON of the data-defining metadata only:
-        description {name, version, file_id, md5_checksum, default_target_attribute,
+        description {name, version, format, file_id, md5_checksum, default_target_attribute,
                      ignore_attribute, row_id_attribute}
-        per feature {index, name, data_type, is_target, is_ignore, nominal_value}
+        per feature {index, name, data_type, is_target, is_ignore, is_row_identifier,
+                     nominal_value}
         (the declared category order is in ``nominal_value``, so it is pinned by this digest)
 
 Qualities are not in the digest. ``(file_id, md5_checksum)`` are pinned per row in ``TabSpec`` and
@@ -73,7 +74,10 @@ itself receives the dense int64 labels, so the partition does not depend on how 
     "imputation":         {num_col: {"train_median": float,
                                      "n_imputed": {"train": int, "val": int, "test": int}}}
                           every numeric column is listed; the counts are 0 where nothing was NaN
-    "openml":             {"data_id", "name", "version", "licence", "file_id"} as the API said
+    "openml":             {"data_id", "name", "version", "licence", "file_id", "md5_checksum"}
+                          ``data_id``, ``file_id`` and ``md5_checksum`` come from the ``TabSpec``
+                          pin (``load_table`` asserted the record agrees); ``name``, ``version``
+                          and ``licence`` are what the record said
 
 The one-hot slot rule ``min(n_levels_train, 15) + 1`` (03 R6, 01 §2.2) is NOT applied here: it is
 the tokenizer's rule. It derives from ``train_level_counts``: ``n_levels_train`` is the number of
@@ -181,7 +185,8 @@ class TabSpec:
             "zscore": {"ddof": 0, "epsilon": EPSILON, "epsilon_placement": "std+epsilon"},
             "impute": {"numeric": "train median", "categorical": MISSING},
             "cat_code_order": "declared nominal_value order, __missing__ appended last",
-            "raw_digest": "decompressed ARFF + data-defining metadata projection",
+            "raw_digest": "decompressed ARFF + data-defining metadata projection "
+            "(incl. format, is_row_identifier)",
             "label_order": "numeric if every label parses as a number, else lexicographic",
             "medprobe_k": MEDPROBE_K,
             "mu_subsample_k": MU_SUBSAMPLE_K,
@@ -393,6 +398,8 @@ def _table_from_frame(
     codes = []
     for c in cat_names:
         col, levels[c] = X[c], declared[c]
+        if col.isna().all():  # no level is observed: there is nothing to recode or to learn from
+            raise IntegrityError(f"[{spec.slug}] column {c!r}: every value is NaN")
         index = {v: i for i, v in enumerate(levels[c])}
         observed = [str(v) for v in col.cat.categories]
         unknown = sorted(set(observed) - set(index))
@@ -439,10 +446,12 @@ def _data_file(spec: TabSpec, raw_dir: Path) -> Path:
 
 
 _DESCRIPTION_KEYS = (
-    "name", "version", "file_id", "md5_checksum", "default_target_attribute",
+    "name", "version", "format", "file_id", "md5_checksum", "default_target_attribute",
     "ignore_attribute", "row_id_attribute",
 )  # fmt: skip
-_FEATURE_KEYS = ("index", "name", "data_type", "is_target", "is_ignore", "nominal_value")
+_FEATURE_KEYS = (
+    "index", "name", "data_type", "is_target", "is_ignore", "is_row_identifier", "nominal_value",
+)  # fmt: skip
 
 
 def raw_digest_tab(spec: TabSpec, raw_dir: Path) -> dict[str, str]:

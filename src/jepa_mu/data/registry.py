@@ -720,11 +720,51 @@ def _check_tensors(slug: str, arrays: dict, sizes: dict[str, int], manifest: dic
         tails.add(a["x"].shape[1:])
         if "cat" in a:
             _check_cat(slug, s, a, manifest)
+        else:
+            _require_cat(slug, check, s, a, manifest)
     if len(tails) != 1:
         raise _fail(slug, check, f"x shapes differ across splits: {sorted(map(str, tails))}")
     classes = np.unique(np.concatenate([arrays[s]["y"] for s in SPLITS]))
     if not np.array_equal(classes, np.arange(classes.size)):
         raise _fail(slug, check, "labels are not dense in [0, C)")
+
+
+def _tabular_schema(slug: str, manifest: dict, check: str) -> dict | None:
+    """The manifest's ``tabular`` object (03 §3.3), or None; a malformed one is an IntegrityError.
+
+    Only what the integer-code checks read is validated: ``categorical_columns`` (a list), and
+    ``levels`` and ``train_level_counts`` (objects with an entry per categorical column).
+    """
+    tab = manifest.get("tabular")
+    if tab is None:
+        return None
+    if not isinstance(tab, dict):
+        raise _fail(slug, check, "manifest['tabular'] must be an object")
+    names = tab.get("categorical_columns")
+    if not isinstance(names, list):
+        raise _fail(slug, check, "manifest['tabular']['categorical_columns'] must be a list")
+    for key in ("levels", "train_level_counts"):
+        entries = tab.get(key)
+        if not isinstance(entries, dict):
+            raise _fail(slug, check, f"manifest['tabular'][{key!r}] must be an object")
+        absent = [n for n in names if n not in entries]
+        if absent:
+            raise _fail(slug, check, f"manifest['tabular'][{key!r}] has no entry for {absent}")
+    return tab
+
+
+def _require_cat(slug: str, check: str, split: str, arrays: dict, manifest: dict) -> None:
+    """A split without a ``cat`` block is only valid if the tabular schema lists no such column."""
+    if "cat" in arrays:
+        return
+    tab = _tabular_schema(slug, manifest, check)
+    if tab and tab["categorical_columns"]:
+        raise _fail(
+            slug,
+            check,
+            f"{split}.npz has no 'cat' array, but manifest['tabular'] lists "
+            f"{len(tab['categorical_columns'])} categorical columns",
+        )
 
 
 def _check_cat(slug: str, split: str, a: dict, manifest: dict) -> None:
@@ -738,7 +778,7 @@ def _check_cat(slug: str, split: str, a: dict, manifest: dict) -> None:
     if cat.ndim != 2 or cat.dtype != np.int64 or cat.shape[0] != a["x"].shape[0]:
         raise _fail(slug, check, f"{split}.npz[cat] is {cat.dtype}{cat.shape}, want 2-D int64 "
                     f"with {a['x'].shape[0]} rows")  # fmt: skip
-    tab = manifest.get("tabular")
+    tab = _tabular_schema(slug, manifest, check)
     if tab is None:
         return
     names = tab["categorical_columns"]
@@ -766,16 +806,17 @@ def load_arrays(
         raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
     manifest = read_manifest(slug, data_root)
     if not manifest or "processed_sha256" not in manifest:
-        raise _fail(slug, "load_split", "not built; run fetch first")
+        raise _fail(slug, "load_arrays", "not built; run fetch first")
     _require_keys(slug, manifest)
     path = processed_dir(slug, manifest["prep_version"], data_root) / f"{split}.npz"
     if not path.is_file() or sha256_file(path) != manifest["processed_sha256"][f"{split}.npz"]:
-        raise _fail(slug, "load_split", f"{split}.npz is missing or does not match the manifest")
+        raise _fail(slug, "load_arrays", f"{split}.npz is missing or does not match the manifest")
     with np.load(path, allow_pickle=False) as z:
         arrays = {k: z[k] for k in z.files}
     if arrays["x"].shape[0] != manifest["split_counts"][split]:
-        raise _fail(slug, "load_split", f"{split}.npz has {arrays['x'].shape[0]} rows, manifest "
+        raise _fail(slug, "load_arrays", f"{split}.npz has {arrays['x'].shape[0]} rows, manifest "
                     f"{manifest['split_counts'][split]}")  # fmt: skip
+    _require_cat(slug, "load_arrays", split, arrays, manifest)
     return arrays
 
 

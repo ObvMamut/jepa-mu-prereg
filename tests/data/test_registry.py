@@ -613,6 +613,18 @@ def test_load_split_roundtrip_and_tamper(fake_entry, data_root):
         load_split(SLUG, "test", data_root)
 
 
+def test_load_arrays_errors_carry_their_own_label(fake_entry, data_root):
+    with pytest.raises(IntegrityError, match=r"\[.*\] load_arrays: not built"):
+        load_arrays(SLUG, "val", data_root)
+    out = build_processed(SLUG, data_root)
+    (out / "val.npz").chmod(0o644)
+    (out / "val.npz").write_bytes(b"junk")
+    with pytest.raises(IntegrityError, match=r"load_arrays: val\.npz is missing or does not"):
+        load_arrays(SLUG, "val", data_root)
+    with pytest.raises(IntegrityError, match="load_arrays"):  # load_split is a view of it
+        load_split(SLUG, "val", data_root)
+
+
 def test_write_npz_is_byte_deterministic(tmp_path):
     a, b = tmp_path / "a.npz", tmp_path / "b.npz"
     arrs = {"x": np.arange(6, dtype=np.float32).reshape(2, 3), "y": np.array([0, 1])}
