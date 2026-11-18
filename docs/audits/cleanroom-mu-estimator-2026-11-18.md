@@ -682,3 +682,188 @@ N6)":
   `unstable_count`, so it covers `_n_above` through that wrapper.
 - **N11.** §5.4's draft no longer calls this report untracked, and the note at the top
   records the move.
+
+---
+
+## 6. Re-run on extended fixture (a2216a5), 2026-11-18
+
+**Verdict: production matches the oracle on every value, and on the five new paths too.
+There is no mismatch, so nothing needs classifying as (a) or (b).** The one bit-level
+difference is the known report-only `overlap_median` (A12), at most 9.2e-16.
+
+### 6.1 Setup
+
+- **Tree.** HEAD `a2216a5`, with a clean working tree. The fixture has 41 cells, up from 30.
+  The new rows are:
+  - `fxaua` (64 tab tokens under the `cifar100` multiblock mask);
+  - `fxaub` (c_k < 0);
+  - `fxauc` (float16 32×32 audio, `sc35` spectrogram tokenizer and `spec_block` mask);
+  - `fxpisbnd` (the threshold-boundary gain);
+  - `fxpismix` (a mixed smoke setting).
+
+  The three `fxau*` rows make audio a 9-cell domain.
+- **The oracle is unchanged.** `oracle.py` was last modified at 13:52:30. That is before
+  the Phase A comparison output (13:53:26), so before any production code was read. Its
+  sha256 is `d3234b77…ea24`. It ran as is: it needed no change for spec_block, multiblock,
+  float16 input or the new rows. I read production code in Phase B, so the person running
+  this is no longer blind, but the code that ran is the blind Phase A code.
+- **Production** ran as `uv run --frozen python -I -m jepa_mu.mu.predict --fixture
+  tests/fixtures/mu_fixture --out <scratchpad>/cleanroom/rerun_a2216a5/prod/mu-v1`. That
+  run went into the scratchpad, not `prereg/`, and touched no real data.
+  - Its CSV is **byte-identical** to `tests/golden/mu_fixture_predictions.csv`.
+  - The sha256 of its `OUTPUTS.sha256` is `87d49e65…f415`, which equals
+    `GOLDEN_OUTPUTS_SHA256`.
+
+  So the files compared below are the golden ones.
+- **Comparisons:**
+  - the unchanged `compare.py`;
+  - the unchanged `bitcheck.py` (in process, unrounded);
+  - a new `rerun_report.py`, which adds the maximum absolute difference, compares the
+    oracle against the golden CSV per column, and checks the new paths. It reads only the
+    output files and imports nothing from `jepa_mu`.
+
+  Raw output is in `<scratchpad>/cleanroom/rerun_a2216a5/`: `compare.txt`, `bitcheck.txt`,
+  `rerun_report.txt` and `newpaths_extra.txt`.
+
+### 6.2 Values compared
+
+| Comparison | Values | Mismatches | Max rel | Max abs |
+|---|---|---|---|---|
+| 41 cell JSONs, 53 fields (oracle vs production) | 73,745 | 0 | 4.96e-12 | 4.98e-6 (`mu_max_max`, a value of order 10⁶) |
+| `degeneracy_report.json` | 109 | 0 | 8.59e-13 | 3.75e-13 |
+| `smoke_pair.json` | 133 | 0 | 2.45e-12 | 1.96e-11 |
+| golden CSV, 41 rows × 29 columns | 1,189 | 0 | 3.86e-12 | 4.19e-7 (`mu_max`) |
+| **total** | **75,176** | **0** | | |
+| in process, unrounded cell floats | 54,752 | 40 not bit-identical, all `overlap_median` (A12), ≤ 9.22e-16 | | |
+
+How to read the comparison:
+
+- A "mismatch" is any exact failure (an int, bool, string, hash or null position) or any
+  float whose `%.12g` string differs.
+- Every relative difference is below 5e-12, which is the `%.12g` rounding of the files.
+- The absolute differences scale with the value. The largest are on `mu_max*` and
+  `t_modes_per_draw`, which reach 10⁵–10⁶ on modes with tiny singular values.
+- In process, everything else is bit-identical: `degeneracy_report` (41 floats),
+  `smoke_pair` (67 floats) and θ\*.
+
+**Per column, oracle vs the golden CSV.** A max of 0 means the column is exact (ints,
+strings, hashes, bools).
+
+| column | values | max rel | max abs |
+|---|---|---|---|
+| `cell_id`, `dataset`, `backbone`, `domain`, `role` | 41 each | 0 | 0 |
+| `unstable_count`, `_min`, `_max`, `_eps_lo`, `_eps_hi` | 41 each | 0 | 0 |
+| `unstable_count_sd` | 41 | 3.34e-12 | 1.79e-10 |
+| `mu_max` | 41 | 3.86e-12 | 4.19e-7 |
+| `frac_unstable` | 41 | 1.02e-12 | 4.82e-13 |
+| `data_side_only`, `pred_side_only` | 41 each | 0 | 0 |
+| `pred_factor_scalar` | 41 | 1.30e-12 | 2.17e-11 |
+| `c1_log_size` | 41 | 7.83e-13 | 2.04e-12 |
+| `c2_spectral_slope` | 41 | 2.89e-12 | 3.70e-12 |
+| `n_modes`, `n_excluded` | 41 each | 0 | 0 |
+| `decoupling_residual` | 41 | 1.86e-12 | 4.00e-13 |
+| `mu_subsample_sha256`, `mask_moments_sha256` | 41 each | 0 | 0 |
+| `frac_unstable_eq` | 41 | 1.86e-12 | 5.00e-13 |
+| `unstable_count_eq` | 41 | 0 | 0 |
+| `mu_max_eq` | 41 | 3.58e-12 | 4.76e-8 |
+| `pred_init_gain` | 41 | 0 | 0 |
+| `theta_star_domain` | 41 (24 non-null) | 2.38e-13 | 2.07e-13 |
+| `h2_predicted_positive` | 41 | 0 | 0 |
+| `c3_mst_id`, `c3_mst_slope` | — | not compared: the oracle does not compute C3 (04 §6.1) | |
+
+**The cell-JSON fields that are not CSV columns:**
+
+| field | values | max rel | max abs |
+|---|---|---|---|
+| `t_modes_per_draw` | 62,976 (45,312 floats) | 4.96e-12 | 4.76e-7 |
+| `r_modes` | 3,971 | 4.90e-12 | 4.99e-12 |
+| `lam_centred` | 4,040 | 4.77e-12 | 4.94e-11 |
+| `spectral_radius_over_smax` | 328 | 1.25e-12 | 4.99e-13 |
+| `counts_per_draw`, `n_excluded_pred` | 328 each | 0 | 0 |
+| `mu_max_min` / `mu_max_max` | 41 each | 1.95e-12 / 4.31e-12 | 4.85e-8 / 4.98e-6 |
+| `frac_unstable_rayleigh` / `_sd` / `_replicate` (2 cells) | 41 / 41 / 2 | ≤ 3.30e-12 | ≤ 4.78e-13 |
+| `overlap_median` | 41 | 8.76e-13 | 3.73e-14 |
+| `p_tgt`, `t_bar`, `r_bar` | 41 each | ≤ 1.87e-12 | ≤ 2.70e-11 |
+| `upstream_sorted_count` / `_total` / `_frac` (anchor) | 3 each | 0 / 0 / 3.34e-13 | 0 / 0 / 3.33e-13 |
+| `r_tight_tilde` and its min / max; `n_valid_data`, `n_excluded_data`, `n_negative_c` | 41 each | 0 | 0 |
+
+### 6.3 The new paths
+
+1. **The boundary ε counts.** Two cells now have `_eps_lo` ≠ `_eps_hi`, and the oracle's
+   materialized brute-force count agrees with production's on every per-draw count, at
+   all three thresholds.
+   - `fxpisbnd__b1`: count / eps_lo / eps_hi = 1348.125 / 1348.125 / 1348.0 in both.
+     Draw 5 has one pair (k = 8, ℓ = 3) with fl(r·t) = 1 + 3.0e-7. It is counted above 1
+     and above 1 − 1e-6, but not above 1 + 1e-6.
+   - `fxauc__b3` (unplanned): 194198.875 / 194199.125 / 194198.875 in both. Draws 1 and 2
+     each have one pair at 1 − 9.99e-7 and 1 − 6.10e-7. Both are counted only at
+     1 − 1e-6.
+   - **Still not exercised end to end:** a pair within a few ulps of the threshold. The
+     nearest is about 1.35·10⁹ ulps away (3e-7). D1's ulp-level semantics, including
+     fl(r·t) > thresh against t > thresh/r, are still covered only by the 900-case probe
+     (§3.6) and the unit tests.
+2. **c_k < 0.** `fxaub` has `n_negative_c` = 2 in all three cells, in both implementations.
+   A note on the brief's wording: 07 does **not** exclude negative c_k. D4 keeps them and
+   uses r_k = |c_k|/a_k (D7 excludes on a_k only), so `n_valid_data` is 16 of N = 16.
+   `r_modes` agree to `%.12g`, and are bit-identical in process. So the |c| branch is now
+   exercised, and agrees.
+3. **Multiblock moments.** `fxaua` runs the `cifar100` multiblock mask.
+   - Its per-draw target-union size ranges over 9–41 tokens, so p_tgt is no longer a
+     constant per draw.
+   - p_tgt = 0.4258880615234375 in both. That is the anchor's pinned 0.42589, as it must
+     be: same mask, same stream. Pooled and per-draw-mean p_tgt are equal here, because
+     T = 64 is a power of two (F4 predicts this).
+   - `mask_moments_sha256` and `mu_subsample_sha256` agree, and all `frac_unstable`
+     values agree.
+   - 15 of the 64 tokens are never in any context draw, so Σ₁₁ has 15 zero rows. D7
+     excludes exactly those 15 modes in both implementations.
+   - **Caveat.** The oracle imports `masks.mu_draws` and `keep_moments`, so equal moments
+     here show only that both sides used them the same way. They are not an independent
+     check of the multiblock sampler. That check is
+     `docs/audits/cleanroom-masks-2026-11-18.md`, where every multiblock row, `cifar100`
+     included, is bit-exact.
+4. **The smoke pair.** All 12 settings get the same class on both sides:
+   - fxpis0002, fxpisbnd, fxpis0005 and fxpis0010 are positive;
+   - fxpismix (g = 6.93413, per-draw counts 0–1) is mixed;
+   - fxpis0020 through fxpis1000 are zero.
+
+   The pair is {mulo: fxpis0020, g = 10; muhi: fxpis0010, g = 5}, with no escalation, on
+   both sides. Order check 3 now meets its mixed setting between muhi and mulo, and it
+   passes.
+
+   The mask-grid readout is lo = fxctx30, hi = fxctx85, with se_diff 2.2811357e-4 (√8)
+   and `separated` true, on both sides.
+
+   **Still not exercised:** the escalation branch, and with it the A18 / F13 precedence.
+   This matters because the oracle checks `no_zero_setting` before the order checks, and
+   F13 pins the reverse. On a fixture that reached that case, the oracle would disagree,
+   and the oracle would be wrong (class (c)).
+5. **The 9-cell median.** Audio has 9 primary cells, and θ\*_audio = 0.869227409362793
+   bit for bit (np.median of 9 values: the 5th). The other domains:
+   - ts (6 cells, an even median, the mean of 0.818550441576 and 0.984344482422) gives
+     0.901447461998981;
+   - tab (3 cells) gives 0.9994959677419355.
+
+   Two cells sit exactly on their domain's θ\*: `fxtab__b1` (the odd median of 3) and
+   `fxauc__b2` (the median of 9). On both, `>=` makes `h2_predicted_positive` true, and
+   the two sides agree on all 24 primary cells.
+
+### 6.4 What is still not covered
+
+- **ulp-level boundary pairs end to end** (point 1 above).
+- **The escalation branch and A18 precedence** (point 4 above).
+- **A data-side a_k near the 1e-12 relative floor.** Every excluded value is at
+  rounding-level zero (|a_k/a_1| ≤ 1.1e-16: `fxtab` 8 modes, `fxaua` 15). Every kept value
+  is ≥ 1.6e-5 (`fxauc`). So the D7 cut is decided by about 11 orders of magnitude.
+- **64 init draws.** The fixture still overrides `n_init_draws` to 8.
+- **C3** (`c3_mst_id`, `c3_mst_slope`, `c3_n_distinct`). The oracle does not compute it.
+- **The tokenizer, mask and recipe code.** The oracle imports it, so this run does not
+  check it independently (Flag 38 records this). The tokenizers and masks have their own
+  clean-room reports.
+
+**One bit-level difference, the same as before.** `overlap_median` differs in the last
+bits on 40 of 41 cells (≤ 9.22e-16), because the oracle uses a per-mode `@` and
+production uses `einsum`. Under the 07 the oracle was written from, this is class (a)
+(A12). F1 now pins `einsum`, so under 07 as it stands it is an oracle-side departure (c),
+in a report-only field. I left the oracle unchanged, so that this re-run tests the same
+blind code.
