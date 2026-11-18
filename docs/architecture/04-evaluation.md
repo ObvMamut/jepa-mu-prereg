@@ -930,10 +930,12 @@ flowchart TD
   ranks wherever d exists, and m stays defined where d does not (m ≥ 1, §6.1 P12; Task 12
   fix round 1, controller ruling).
 
-### 7.6 Pre-registered thresholds, restated verbatim (frozen at gate 1)
+### 7.6 Pre-registered thresholds, restated verbatim (+ the G1 clauses, marked; frozen at gate 1)
 
 The authoritative text is `research/question/research-question.md` §4; this table is its
-operational restatement and must never drift from it.
+operational restatement and must never drift from it. The one clause the research question
+carries only in a G1 gloss, not in its body, is the H2 minimum of 2 scored domains (user
+decision, 2026-11-18); it is marked in the H2 row.
 
 | Hyp. | Family | Pass requires | Falsified iff |
 |---|---|---|---|

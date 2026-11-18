@@ -490,3 +490,10 @@ flowchart LR
 L1 failing → theory-scoping null. L1 holding + L2 failing → mechanism-level null. All links
 holding → the bridge exists, and H5 decides whether the *a-priori* theory or merely the
 realized diagnostics carry it.
+
+> **Gloss (batch 4 review, 2026-11-18, executor):** item 2 of the G1 checklist gloss above
+> (the trigger) **supersedes** the trigger wording of the G1 confirmation gloss before it,
+> which wrote "a domain whose resolvable cells are all predicted the same class", that is,
+> a trigger over the *resolvable* cells. The trigger is outcome-blind: the filed predictions over the post-G3 scored cells.
+> Nothing else in the earlier gloss changes, and the user's decisions (exclusion, minimum
+> of 2 scored domains) are as recorded.

@@ -967,8 +967,10 @@ adjudication in `99-redteam-report.md` §6.5 line 26).**
 `99-redteam-report.md` §6.5 line 29).**
 
 26. **Clean-room tokenizer clarifications, 2026-11-18 (§2.2, §2.3).** An independent
-    implementation of `tokenizers.py`, written from 01 and 03 alone, matched production byte
-    for byte on all 37 pool slugs (`docs/audits/cleanroom-tokenizers-2026-11-18.md`). It found
+    implementation of `tokenizers.py`, written from 01 §2, 03 §1b, §3 and §7, 07 D2 (lines
+    585–664), the data manifests and the real train arrays (opened read-only; no μ computed),
+    matched production byte for byte on all 37 pool slugs
+    (`docs/audits/cleanroom-tokenizers-2026-11-18.md`, Phase A). It found
     that the spec left the image and spectrogram layouts, and the tokenizer's interface,
     open. They were pinned only in the Phase-1 plan and the module docstring. This round
     writes what production already does into the spec.

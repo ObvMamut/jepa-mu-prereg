@@ -151,6 +151,16 @@ science is explicitly out of scope (that is gap 6/9's paper, not this one):
 > trim of the final span change them (`docs/architecture/01-model.md` §3.2). The confirmed
 > rule is the distribution, ℓ ~ Geometric(1/4) conditioned to [1, 8], not the number 3.11.
 
+> **Gloss (clarification, 2026-11-18, executor; correcting the label of the gloss above):**
+> the gloss above is headed "G1 confirmation", but it is **not** a user decision. It was
+> written by the executor (docs agent) at the controller's direction. The user confirmed
+> only the rule, ℓ ~ Geometric(1/4) conditioned to [1, 8], with p = 1/4 and the realized
+> mean ≈ 3.11 (the gloss before it). This clarifies what the user confirmed. It does not
+> change it. The user's confirmation covers p and the truncation, and it says nothing
+> about the overlap rejection or the trim of the final span, whose effect on the placed
+> spans is described in `docs/architecture/01-model.md` §3.2. The earlier glosses are left
+> as written.
+
 **μ computation:** transcribed from the Drive-vs-Decay released code (`jose-melo/
 drive-vs-decay`, slice 04), adapted only for our tokenizers; per-cell data-side spectra ×
 predictor-side term; **primary aggregation = unstable-mode count**; pre-listed secondaries

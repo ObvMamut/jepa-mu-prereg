@@ -1605,9 +1605,10 @@ lines 25–26).**
 `99-redteam-report.md` §6.5 line 29).**
 
 39. **Clean-room tokenizer clarifications, 2026-11-18 (§1b.1, §1b.2, §1b.4, §3.3, §7).** An
-    independent implementation of `tokenizers.py`, written from 01 and 03 alone, matched
-    production byte for byte on all 37 pool slugs
-    (`docs/audits/cleanroom-tokenizers-2026-11-18.md`, §4 fixes 4 and 6 to 13). Each edit
+    independent implementation of `tokenizers.py`, written from 01 §2, 03 §1b, §3 and §7,
+    07 D2 (lines 585–664), the data manifests and the real train arrays (opened read-only;
+    no μ computed), matched production byte for byte on all 37 pool slugs
+    (`docs/audits/cleanroom-tokenizers-2026-11-18.md`, Phase A; §4 fixes 4 and 6 to 13). Each edit
     records what production already does, and no rule changes.
     - *The manifest does not store widths (§1b.1).* The text said the realized widths were
       "written to the manifest". The manifest stores `levels` and `train_level_counts`, and

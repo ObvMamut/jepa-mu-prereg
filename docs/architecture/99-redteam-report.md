@@ -888,7 +888,8 @@ review, the user's minimum of 2 scored domains, the clean-room mask review).
     - *The oracle's 0.4353.* It is one 40-batch size mix (25 of 40 batches drew 4×3,
       +1.4 SD), and the seven grid settings share it.
     - *What P0 files.* The pinned stream gives 0.42589.
-    - *Knock-ons.* No conclusion changes: t_min ≥ 2.57 and t_eq,max ≥ 4.3 are both > 1.
+    - *Knock-ons.* No conclusion changes: t_min ≥ 2.56 (0.4255/0.166; 07 Flag 40) and
+      t_eq,max ≥ 4.3 are both > 1.
       The band edges move by 1.6–2.2%, so the tolerance becomes "within about 2.5%". The
       bracket is unchanged.
     - *The record.* Oracle numbers are kept and labelled. Appendix A.4's `P_TGT` (0.4353)
@@ -1023,7 +1024,8 @@ review, the user's minimum of 2 scored domains, the clean-room mask review).
       The independence has limits, which the audit report states:
       - The oracle also read 01 §6, 03 §1b and §5, 04 §6, the configs and the fixtures.
       - It imported production's `tokenizers`, `masks` and `recipes`, so it did not check
-        those. They have their own clean-room checks (tokenizers: line 29; masks: running).
+        those. They have their own clean-room checks (tokenizers: line 29; masks: done, faithful (line 31;
+        `docs/audits/cleanroom-masks-2026-11-18.md`)).
       - Its choices A2 and A4 were steered by docstrings.
       - The fixture never reaches D1's boundary, c_k < 0, the multiblock mask, the
         mixed or escalation smoke-pair cases, or the audio rows. A re-run on an extended
@@ -1065,9 +1067,10 @@ review, the user's minimum of 2 scored domains, the clean-room mask review).
 29. *01 Flag 26 / 03 Flag 39 — clean-room tokenizer clarifications (01 §2.2–§2.3; 03 §1b.1,
     §1b.2, §1b.4, §3.3, §7):* **ACCEPT** (controller ruling; documentation now matches the
     code).
-    - An independent implementation of `tokenizers.py`, written from 01 and 03 alone,
-      matched production byte for byte on all 37 pool slugs and 8 synthetic tabular
-      manifests. No production defect was found, and no rule or μ byte changes.
+    - An independent implementation of `tokenizers.py`, written from 01 §2, 03 §1b, §3 and
+      §7, 07 D2 (lines 585–664), the data manifests and the real train arrays (opened
+      read-only; no μ computed; not from 01 and 03 alone), matched production byte for
+      byte on all 37 pool slugs and 8 synthetic tabular manifests. No production defect was found, and no rule or μ byte changes.
     - The spec was underdetermined in 12 places. The two with the largest μ effect were the
       image layout (stored `(n, 3, 32, 32)`; tokens (row, col, channel) → 48; 8×8 grid
       row-major) and the spectrogram layout (row-major (mel, frame)). Both were pinned only

@@ -511,11 +511,13 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     6. **The record.** The G3 ledger entry and amendment 1 list (i) and (ii) for every
        combination tried, the slot costs, any TAB swap, the chosen combination, the
        dropped slug if any, and the sweep grid. After a drop the grid has 21 cells; 04
-       §7.1 says how each statistic adapts, and 04 §7.3 says what happens if a
-       domain's predicted classes become one-sided. The entry also records every domain
-       whose filed predictions over its post-G3 cells are all one class, which 04 §7.3
-       excludes as untestable, and how many domains H2 then scores (H2 needs at least 2). The thresholds are unchanged
-       (research-question §1 glosses).
+       §7.1 says how each statistic adapts, and 04 §7.3 says what happens if a domain's
+       predicted classes become one-sided. The entry also records every domain whose
+       filed predictions over its post-G3 cells are all one class, which 04 §7.3 excludes
+       as untestable. From that, G3 can state **at most** how many domains H2 will score
+       (H2 needs at least 2). It cannot state the exact number, because the edge rule and
+       the fewer-than-6-resolvable state depend on grid outcomes, which do not exist yet.
+       The thresholds are unchanged (research-question §1 glosses).
   - **The budget re-stated with the rule applied** (planning arithmetic only; the pilot
     replaces it).
     - *Inputs.* The matrix rows are experiment-design §6's. SC-B and SC-C scale rows 8–9
@@ -1031,4 +1033,10 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
       and sklearn, because μ reads its training data through the frozen `mu/reader.py`
       (01 Flag 25; 03 Flag 38). The closure is 21 files, and §4.3 step 1 still takes its
       list from `frozen_paths()`.
-    Adjudication: `99-redteam-report.md` §6.4 line 47 and §6.5 line 26.
+    - *Narrowing and minimum (batch 4 review, 2026-11-18).* The one-sided exclusion that
+      G3 records has an outcome-blind trigger: the filed predictions over the post-G3
+      scored cells are all one class (04 §7.3, Flag 13). A domain that is two-sided
+      post-G3 but one-class only among its resolvable cells is scored as filed. H2 also
+      needs at least 2 scored domains (user decision, 04 §7.3 item 3). G3 therefore
+      records at most the count of scored domains, never the exact count. Wording only.
+    Adjudication: `99-redteam-report.md` §6.4 line 47 and §6.5 line 26 (the narrowing: line 28; the minimum: line 30).
