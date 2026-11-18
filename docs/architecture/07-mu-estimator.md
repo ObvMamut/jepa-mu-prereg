@@ -1336,7 +1336,7 @@ flowchart TB
      c_k = 0, and dropping it changes neither sum. A mode dropped by the relative rule
      with 0 < a_k ≤ 1e-12·a_max can lower Σ|c_k| by at most √(λ_max(Σ)·1e-12·a_max). All
      such modes together lower the bound on max_k r_k by at most
-     N·1e-6·√(λ_max(Σ)/a_max). Step 5 needs only max_k r_k > 1/t_min ≈ 0.38, so this could
+     N·1e-6·√(λ_max(Σ)/a_max). Step 5 needs only max_k r_k > 1/t_min ≈ 0.39, so this could
      matter only if λ_max(Σ)/a_max exceeded about 4·10⁴ at N = 3,072. The filed `r_modes`
      shows max_k r_k directly in every cell.
   4. *Predictor side.* t_min = p_tgt/s_max. Every setting has p_tgt ≈ 0.43: the exact
@@ -2610,9 +2610,13 @@ table says how much that matters).
   mixed bands never overlap on a grid whose consecutive g² ratios are ≥ 1.5625.
 - The smallest per-draw s_max/s_min (10.131) is why the I.8 readout can never be zero for
   B1 (D9).
-- At p_tgt = 0.43 and 0.44 every R value moves by under 1.5%, so the realized anchor
-  p_tgt (Monte-Carlo SD 0.0023, D3) cannot move a band edge by more than a few tenths of
-  a percent.
+- R0 and R1 scale as 1/p_tgt. Against the printed `P_TGT = 0.4353`, every band edge
+  moves up by 1.6% at the exact anchor value 0.428373 and by 2.2% at the pinned stream's
+  0.42589, which is the value P0 files. The bracket is unaffected, because consecutive g²
+  differ by at least 1.5625× (Flag 33; D13). *Corrected in the docs-sync review round.*
+  This bullet used to say that the realized p_tgt "cannot move a band edge by more than
+  a few tenths of a percent". That held only around the oracle's estimate, with its
+  Monte-Carlo SD of 0.0023, and not against the exact value.
 
 ---
 

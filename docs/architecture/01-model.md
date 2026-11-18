@@ -176,16 +176,19 @@ hit exactly M.
 - **Channels.** The resulting timestep mask is applied to all C channels; token index =
   S·c + t.
 - Every draw uses the passed `numpy.random.Generator` sequentially, so one call for n
-  draws equals n calls for one draw (07 D3). For PenDigits, spans are drawn over the 8 **timesteps** and applied to
-**both channels simultaneously** (M = 8 tokens = 4 masked timesteps × 2 channels). In general, for C channels and T
-tokens per channel, M_t = round_half_up(0.5·T) timesteps are masked in all C channels at
-once, so the masked count is C·M_t and p_tgt = M_t/T (`03-data.md` §1b.1 R5; SpokenArabicDigits:
-12 of 23 steps, 156 of 299 tokens). This is time-aligned cross-channel masking, canonical per `03-data.md` §3.1: masking one
-channel's timestep while the co-located other channel stays visible would let the model
-copy the visible channel instead of learning temporal structure. Why spans and not
-i.i.d. tokens: with patch tokens, i.i.d. masking leaves
-every masked token adjacent to a visible one and the task degenerates to interpolation —
-the span structure is what makes the TS cells informative about γ at all.
+  draws equals n calls for one draw (07 D3).
+
+For PenDigits, spans are drawn over the 8 **timesteps** and applied to **both channels
+simultaneously** (M = 8 tokens = 4 masked timesteps × 2 channels). In general, for C
+channels and T tokens per channel, M_t = round_half_up(0.5·T) timesteps are masked in all
+C channels at once, so the masked count is C·M_t and p_tgt = M_t/T (`03-data.md` §1b.1
+R5; SpokenArabicDigits: 12 of 23 steps, 156 of 299 tokens). This is time-aligned
+cross-channel masking, canonical per `03-data.md` §3.1: masking one channel's timestep
+while the co-located other channel stays visible would let the model copy the visible
+channel instead of learning temporal structure. Why spans and not i.i.d. tokens: with
+patch tokens, i.i.d. masking leaves every masked token adjacent to a visible one and the
+task degenerates to interpolation — the span structure is what makes the TS cells
+informative about γ at all.
 
 **Audio — time×frequency blocks, ratio 0.5, 4×4-token blocks.**
 On the 8×8 token grid, draw two non-overlapping 4×4 blocks (top-left corners uniform on

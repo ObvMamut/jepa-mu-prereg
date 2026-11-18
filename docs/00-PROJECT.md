@@ -82,14 +82,16 @@ section; review 1 §4.4 called the un-frozen alternative "a garden of forking pa
 | Question selection (binding decision) | ✅ done | `research/question/decision-memo.md` |
 | Hypotheses + experiment design (~208 runs, ≈177 GPU-h) | ✅ done | `research/question/research-question.md`, `experiment-design.md` |
 | Documentation pass (this file, architecture specs, paper outline, red-team audit) | ✅ done | `docs/` (audit log: `docs/architecture/99-redteam-report.md`) |
-| Implementation (code) | ⬜ not started | `src/`, `configs/` (do not exist yet) |
+| Implementation (code) | in progress (Phase 1 CPU slice, branch phase1-p0) | `src/`, `configs/` |
 | μ-pipeline freeze (gate 1) | ⬜ not started (the user signed off two pre-freeze design checkpoints on 2026-11-09 and decided the G3 budget test on 2026-11-18; four G1-checklist confirmations are listed in ledger entry 4; the P0 run has not happened) | pre-registration doc, hash, timestamp; `results/gate-ledger.md` entries 1–4; `docs/architecture/07-mu-estimator.md` §8 |
 | Pilot (gate 2) + grid freeze (gates 3–4) | ⬜ not started | — |
 | Grid phases P2–P7 | ⬜ not started | `runs/` (does not exist yet) |
 | Analysis, paper, arXiv submission | ⬜ not started | `docs/paper/` |
 
 **GPU-hours spent so far: 0** (only `tools/bench_gpu.py` micro-benchmarks, 2026-11-08).
-Nothing in the experiment matrix has run. No dataset has been downloaded.
+Nothing in the experiment matrix has run. The raw trees of all 20 dataset slugs are on disk
+(≈ 5.6 GB raw, plus a ≈ 2.6 GB downloads cache; `docs/architecture/03-data.md` §2). The
+final processed builds are made in the plan's Task 14 data pass.
 
 ## 4. Roadmap: from here to arXiv
 
@@ -223,7 +225,7 @@ if you believe it contains an error, flag it, don't silently diverge.
 | `configs/` *(future, M1)* | One config file per run in the matrix; configs are the pre-registration's executable form |
 | `results/gate-ledger.md` | Append-only ledger of gate decisions: one entry per gate event (G1–G4, the two pre-freeze checkpoints and the two 2026-11-18 corrections, entries 1–4), each with date, who decided, the evidence and pointers. Committed |
 | `runs/` *(future, M3+)* | Local experiment tracking only (CSV/JSON + TensorBoard per `constraints.md`); never committed |
-| `data/` *(future, M1/M3)* | Downloaded datasets (~7 GB total), pinned versions + hashes in manifests; never committed |
+| `data/` | Downloaded datasets, pinned versions + hashes in manifests; never committed except `data/manifests/`. Raw trees for all 20 slugs on disk (≈ 5.6 GB raw + ≈ 2.6 GB downloads cache); final processed builds in the Task 14 pass (layout: `docs/architecture/03-data.md` §7) |
 
 ## 6. Binding hierarchy — where decisions live
 

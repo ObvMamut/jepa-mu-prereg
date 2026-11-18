@@ -585,8 +585,9 @@ are μ cells over `cifar100` and have no raw tree of their own. The raw zone mea
 ≈ 5.6 GB, against the 30 GB dataset cap. The downloads cache (§7) adds ≈ 2.6 GB, which is
 mostly the retained SpeechCommands archive. Each raw tree passed its fetch-time checks
 and was hash-pinned on that download (TOFU). Plan Task 14 Step 2 therefore *verifies* the
-manifests (§8.2 checks 1–4) instead of downloading. Processed builds wait for the Task 14
-data pass, so that late edits to helper modules do not force repeated rebuilds.
+manifests (§8.2 checks 1–4) instead of downloading. The final processed builds are made in
+the Task 14 data pass, so that late edits to helper modules do not force repeated
+rebuilds.
 
 ### 2.1 Time series — UCR/UEA 2018 archives
 
@@ -623,9 +624,10 @@ data pass, so that late edits to helper modules do not force repeated rebuilds.
   md5, and parsing both splits before hashing, closes both holes. The manifest's
   `source_url` is the Zenodo record.
 - **Disk (measured 2026-11-18; Flag 34).** The nine time-series raw trees take **347 MB**,
-  not the ~50 MB estimated above. The records also ship the archive's `_eq` and `_nmv`
-  variants, which are fetched and kept so that the raw tree is the record as published.
-  Only the default files are read.
+  not the ~50 MB estimated above. Two records also ship the archive's variants:
+  SpokenArabicDigits its `_eq` files and MelbournePedestrian its `_nmv` files. They are
+  fetched and kept so that the raw tree is the record as published. Only the default files
+  are read.
 - **Version pin:** the "2018" archive versions of FordA, ElectricDevices, PenDigits and the
   six time-series alternates of §1b (StarLightCurves, Wafer, TwoPatterns, Crop,
   MelbournePedestrian from the UCR 2018 archive; SpokenArabicDigits from the UEA
@@ -670,10 +672,11 @@ data pass, so that late edits to helper modules do not force repeated rebuilds.
   against the sha256 in torchaudio's own checksum table. It is then extracted with
   `tarfile`. The `SPEECHCOMMANDS` class is not called at all, which supersedes "the class
   is used for the download/extract and for enumerating files" below. Each SC row has its
-  own raw directory, and the later rows are filled from the first by hard links (§7). **`AUDIO_BACKEND = "torchaudio"`
-  (decided 2026-11-09, 06 §1.2): the class is used for the download/extract and for
-  enumerating files, but never for decoding.** Since torchaudio 2.9, `torchaudio.load`
-  (called by `SPEECHCOMMANDS.__getitem__`) requires TorchCodec, which we deliberately do
+  own raw directory, and the later rows are filled from the first by hard links (§7).
+  **`AUDIO_BACKEND = "torchaudio"` (decided 2026-11-09, 06 §1.2): the class is used for
+  the download/extract and for enumerating files, but never for decoding.** Since
+  torchaudio 2.9, `torchaudio.load` (called by `SPEECHCOMMANDS.__getitem__`) requires
+  TorchCodec, which we deliberately do
   not install; clips are read with `scipy.io.wavfile.read` and scaled by 1/32768, which
   gives the same float samples as `torchaudio.load(normalize=True)` for int16 PCM. Why
   not add the dependency: it needs system FFmpeg libraries to do what scipy does in two
@@ -694,8 +697,9 @@ data pass, so that late edits to helper modules do not force repeated rebuilds.
   (the `LICENSE` file of the fetched repository, © 2018 soerenab). That is not
   research-restrictive, so Flag 6's licence swap rule does not trigger. The manifest
   records the licence file, its sha256 and the source commit. The repository also ships
-  Python scripts (`preprocess_data.py` and others), which are data, never executed. **Split (pinned):** speaker-disjoint — shuffle the 60 speaker IDs
-  with `numpy.random.default_rng(0)`, assign the first 12 speakers to test (6,000 clips =
+  Python scripts (`preprocess_data.py` and others), which are data, never executed.
+  **Split (pinned):** speaker-disjoint — shuffle the 60 speaker IDs with
+  `numpy.random.default_rng(0)`, assign the first 12 speakers to test (6,000 clips =
   the 80/20 split the design pins), the next 8 to val (4,000), the remaining 40 to train
   (20,000). Why speaker-disjoint: speaker identity is a shortcut feature; a random
   clip-level split would let the probe read speakers, not digits, and inflate every arm.
@@ -715,8 +719,10 @@ data pass, so that late edits to helper modules do not force repeated rebuilds.
   ARFF, for which `fetch_openml` raises with `as_frame=True`** (sklearn 1.9.1,
   `_openml.py:1108`); it is loaded with the explicit call
   `X, y = fetch_openml(data_id=1592, as_frame=False, parser="liac-arff",
-  data_home="data/raw/openml", return_X_y=True)`, the sparse `X` is densified to float32
-  (108,000 × 128, about 55 MB), and `y` is converted by the **label rule below** (Flag 18). The three primary slots are the cheap end of
+  data_home="data/raw/openml", return_X_y=True)` (as implemented, `data_home` is
+  `data/raw/aloi/`, as in the bullet's first paragraph), the sparse `X` is densified to
+  float32 (108,000 × 128, about 55 MB), and `y` is converted by the **label rule below**
+  (Flag 18). The three primary slots are the cheap end of
   T-JEPA's benchmark list (arXiv:2410.05016), restricted to **classification** sets (the
   primary endpoint is probe *accuracy*; regression sets like California Housing are a
   compute-class reference in the design memo, not slot candidates — see Flags) and to the
@@ -811,10 +817,12 @@ data pass, so that late edits to helper modules do not force repeated rebuilds.
      check is what makes unpickling them safe.
 
   *Why:* `cifar.py` imports neither torch nor torchvision in Phase 1. The only torch
-  import in the data layer is the audio helper's lazy torchaudio import. torchvision's
-  downloader is also not resumable, and the link ran at about 54 KB/s. The bytes, the split and the arrays are the same as the
-  torchvision path's. `VISION_BACKEND = "torchvision"` (06 §1.2) stays pinned for any
-  later code that wants the class. It is not the Phase-1 loader.
+  imports in the data layer are in the audio helper `spectro.py`, which imports torch and
+  torchaudio lazily, inside its functions; the SC and AudioMNIST preps use it.
+  torchvision's downloader is also not resumable, and the link ran at about 54 KB/s. The
+  bytes, the split and the arrays are the same as the torchvision path's.
+  `VISION_BACKEND = "torchvision"` (06 §1.2) stays pinned for any later code that wants
+  the class. It is not the Phase-1 loader.
 - **Why it exists:** the anchor ties our μ implementation to the theory's validated home
   regime — Drive-vs-Decay ran ViT-S/4 on CIFAR (arXiv:2610.02344). If mediator link L1
   fails *here*, our code is wrong, not the theory. It is outside the 24-cell grid and
@@ -1455,7 +1463,8 @@ lines 43–44 (flag 27) and §6.5 (flags 28–36).**
     the same cached ARFF with sklearn's vendored `_arff`, starting from zeros, and
     cross-checks every stored cell against sklearn's `y`. The Flag 18 label rule then
     runs unchanged. The review verified the cause in sklearn's source and accepted the
-    repair. Plan Task 9's pinned call is unchanged; only `y` is replaced.
+    repair. Plan Task 9's pinned call is unchanged apart from `data_home`, which is the
+    row's own raw directory (§2.3); only `y` is replaced.
 29. **§2.2 and §2.4 — stdlib download paths (a deviation from the backend pins).**
     - CIFAR-100 uses the urllib (`fetch_url`) + `tarfile` + `pickle` path although §2.4
       and 06 §1.2 pin `VISION_BACKEND = "torchvision"`. The bytes are the same: the
@@ -1463,8 +1472,9 @@ lines 43–44 (flag 27) and §6.5 (flags 28–36).**
       tar members are whitelisted, and nothing is unpickled before the sha256 check.
     - SpeechCommands likewise uses `fetch_url` + `tarfile`, not the `SPEECHCOMMANDS`
       class. That was the Task 8 resumable-download ruling.
-    - Reason, for both: resumability on a slow link, and no torch import in the Phase-1
-      loaders.
+    - Reason, for both: resumability on a slow link. For CIFAR also: `cifar.py` imports
+      no torch. The SC prep does use torch and torchaudio, lazily, through
+      `spectro.py`.
     - Red team: confirm that "same bytes, different downloader" is acceptable under the
       backend rule. If it is not, the alternative is torchvision's non-resumable
       download of the same file.
@@ -1503,9 +1513,9 @@ lines 43–44 (flag 27) and §6.5 (flags 28–36).**
       because CPython's `http.client` returns 0 bytes on a dropped connection without
       `IncompleteRead`. TOFU had pinned the truncated hashes.
     - Controller ruling (Task 7 fix round); 06 §2.1 note (3) and 06 Flag 12.
-34. **§2.1, §3.1 and R4a — three measured or pinned details.**
-    - The time-series disk use is 347 MB measured, not ~50 MB. The records include the
-      `_eq`/`_nmv` variants.
+34. **§2.1, §3.1 and R4a — four measured or pinned details.**
+    - The time-series disk use is 347 MB measured, not ~50 MB. Two records include
+      variants: SpokenArabicDigits `_eq` and MelbournePedestrian `_nmv`.
     - The z-normalization is `(x − mean)/(std + 1e-8)` with ddof 0. A constant series
       (`ptp == 0`) maps to exactly 0.
     - MelbournePedestrian's two ragged test series (lengths 9 and 21) are NaN-padded to

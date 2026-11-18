@@ -130,6 +130,10 @@ needs system FFmpeg libraries, to read 16 kHz mono PCM WAVs that
 the SC download come from torchaudio; WAV decoding is `scipy.io.wavfile.read`, scaled by
 1/32768 for int16 (identical to `torchaudio.load(normalize=True)`)*, and the dataset's
 `__getitem__` is never called. The data task (Task 8) implements it that way.
+*As implemented (Task 8 fix round; Flag 10):* the SC archive is not downloaded through
+torchaudio either. `speech.py` fetches it with `download.fetch_url` (resumable, checked
+against the sha256 in torchaudio's checksum table) and extracts it with `tarfile`
+(03 §2.2). torchaudio supplies only the transforms.
 
 ### 1.3 The environment fingerprint
 
