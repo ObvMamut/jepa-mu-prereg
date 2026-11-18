@@ -1,6 +1,9 @@
 # Paper Outline — The μ Pre-Flight Gauge
 
 **Status:** skeleton written 2026-11-09, before implementation, before any GPU run.
+Revised 2026-11-18 (paper-drafts fix round 1) to match `07-mu-estimator.md` D9, D12, D13 and
+the gate-3 rules of `05-experiments.md` G3 and `04-evaluation.md` §7.3; still before any μ on
+real data and before any GPU run.
 **Binding inputs:** `research/question/research-question.md` (H1–H5, scope limits),
 `research/question/experiment-design.md` (datasets, arms, matrix, statistical plan,
 decision tree — source of truth), `research/question/decision-memo.md` §4 (headline
@@ -84,15 +87,15 @@ deliverable, which is what makes the paper citable even on the worst branch
 | § | Section | Content | Feeds from | Tests |
 |---|---|---|---|---|
 | 1 | Introduction | The two non-citing literatures; the bridge question; headline framing per decision-memo change 8 (external-validity test + backbone-mechanism candidate first, gauge as corollary); contributions list; outcome-branch honesty paragraph | — | — |
-| 2 | Related work | (a) Theory camp: 2610.02344 and what it validated in-regime; (b) transplant negatives: 2609.31680, 2609.25541, 2610.29528, 2609.16551; (c) the instrument class: pre-training-time scores (2609.32481 — precedent, images only); (d) transferability estimation (2610.17573, 2602.23916) — needs trained checkpoints, different target, one paragraph to prevent the "this is just TE" misreading; (e) controlled benefit grids: 2610.32067 (single-domain EEG) — our subsidiary claim is scoped against it | literature slices 02, 04, 06, 08 | — |
-| 3 | Background: the μ theory | Pedagogical recap of drive γ vs decay σ; why μ is CPU-computable pre-training; the three published properties under test (rank tracking, factorization, equivalent-knobs); exact statement of what "external validity" demands of it | slice 04; `research-question.md` §3 | — |
+| 2 | Related work | (a) Theory camp: 2610.02344 and what it validated in-regime; (b) transplant negatives: 2609.31680, 2609.25541, 2610.29528, 2609.16551; (c) the instrument class: pre-training-time scores (2609.32481 — precedent; images and video, ImageNet-100 and UCF101); (d) transferability estimation (2610.17573, 2602.23916) — needs trained checkpoints, different target, one paragraph to prevent the "this is just TE" misreading; (e) controlled benefit grids: 2610.32067 (single-domain EEG) — our subsidiary claim is scoped against it | literature slices 02, 04, 06, 08 | — |
+| 3 | Background: the μ theory | Pedagogical recap of drive γ vs decay σ; why μ is CPU-computable pre-training; the two published properties under test (rank tracking, factorization); the paper's third claim, that predictor scale, mask ratio and EMA are "equivalent knobs" on μ, stated as an **open question, not a property under test**: under `07-mu-estimator.md` D12 the EMA is not an input of the init-time μ, and under D13 only predictor scale moves the init-time count (the mask ratio provably cannot reach \|U\| = 0 at the D6 init); whether `research-question.md`'s "equivalent knobs on μ" still binds awaits a user ruling (07 Flag 19a); exact statement of what "external validity" demands of it | slice 04; `research-question.md` §3 | — |
 | 4 | Pre-registered design | 4.1 grid (3 recipes × 8 datasets + CIFAR-100 anchor); 4.2 μ pipeline + freeze protocol (hash, timestamp, gate 1); 4.3 arms P/S/R and matching rules (plateau stopping, compute cap, tuning parity — each pinned to the failure mode it prevents: 2609.25541, 2003.08505); 4.4 endpoints (frozen probe+BN at fixed layer per 2304.03456, 2407.12210, 2610.32067; kNN secondary); 4.5 mediator logging (RankMe 2210.02885 centred+uncentred per 2610.09647; retrieval audit 2608.20516); 4.6 statistical plan (within-domain primaries, balanced sign, variance decomposition per 2103.03098, disattenuated secondary) | `experiment-design.md` §1–§8 | — |
-| 5.1 | Results: the benefit grid | The 24-cell d grid itself, both arms, floors, resolvability status per cell | P2–P5 + P7 | — (artifact) |
+| 5.1 | Results: the benefit grid | The 24-cell d grid itself (21 cells if gate 3 drops a tabular slot), both arms, floors, resolvability status per cell | P2–P5 + P7 | — (artifact) |
 | 5.2 | Results: rank transport | Within-domain Spearman per domain + pooled hierarchical estimate vs frozen thresholds | P0 μ + §5.1 grid | **H1** |
-| 5.3 | Results: sign prediction | Frozen threshold θ\*_dom in `frac_unstable` units = the per-domain median of the primary cells, from μ alone, frozen at gate 1; a cell is predicted positive iff `frac_unstable` ≥ θ\*_dom (ruled 2026-11-09 at the second checkpoint, `07-mu-estimator.md` D13; it replaces the earlier θ\* = 0 calibration on the tabular boundary plus the smoke pair, which made H2 constant); balanced accuracy over resolvable cells; underpowered verdict if < 12 resolvable | P0 + §5.1 | **H2** |
+| 5.3 | Results: sign prediction | Frozen threshold θ\*_dom in `frac_unstable` units = the per-domain median of the primary cells, from μ alone, frozen at gate 1; a cell is predicted positive iff `frac_unstable` ≥ θ\*_dom (ruled 2026-11-09 at the second checkpoint, `07-mu-estimator.md` D13; it replaces the earlier θ\* = 0 calibration on the tabular boundary plus the smoke pair, which made H2 constant); balanced accuracy over resolvable cells; a domain whose filed post-G3 predictions are all one class is excluded as untestable (outcome-blind, `04-evaluation.md` §7.3); underpowered verdict if < 12 resolvable (absolute, also after a drop) **or** if fewer than 2 domains are scored (user decision 2026-11-18) | P0 + §5.1 | **H2** |
 | 5.4 | Results: the mediator chain | L1 (μ → realized early-rank slope, incl. anchor cell), L2 (trajectory → d), L3 coherence; per-link verdicts that name the branch | mediator logs from every pretraining run (P2–P6) | **H4** |
 | 5.5 | Results: factorization | Variance decomposition of the d grid (backbone main / dataset main / interaction / seed); predictor-side μ factor vs fitted backbone ordering | §5.1 grid + P0 side-ablated μ | **H3** |
-| 5.6 | Results: incremental value | μ vs dataset size, spectral slope, intrinsic dimension (2606.03338, 2608.23182), side-ablated μ, one-epoch diagnostic; paired-bootstrap deltas. Text explicitly separates the dataset-level controls (C1/C3 — tie-limited within domains by construction) from the backbone-aware side-ablations (C4/C5 — the honest comparison on μ's predictor-side axis; 04-evaluation flag 7) | P0 controls + epoch-1 mediator logs + §5.1 | **H5** |
+| 5.6 | Results: incremental value | μ vs dataset size, spectral slope, intrinsic dimension (2606.03338, 2608.23182), side-ablated μ, one-epoch diagnostic; paired-bootstrap deltas. Text explicitly separates the dataset-level controls (C1–C4, tie-limited within domains by construction; C4, the data-side-only μ, is one number per dataset, `07-mu-estimator.md` D10) from the backbone-aware side-ablation C5 (the predictor-side-only μ, the honest comparison on μ's predictor-side axis; 04-evaluation flag 7) | P0 controls + epoch-1 mediator logs + §5.1 | **H5** |
 | 6 | Discussion | The realized outcome branch (§4 below) read against the decision tree; what each camp should take from it; the backbone-selection decision value (scoped per `research-question.md` §2.4) | all | — |
 | 7 | Threats to validity | Mandatory section, drafted in §6 below | — | — |
 | 8 | Conclusion + release | Scorecard summary; code/data/prereg release pointers | — | — |
@@ -117,9 +120,9 @@ work).
 ```mermaid
 flowchart LR
     accTitle: Mapping from experiment phases to paper sections and figures
-    accDescr: Phase P0 mu computation feeds the rank, sign, factorization and baselines sections. Grid phases P2 through P5 feed the benefit grid section. Mediator logs feed the mediator chain section. Pilot and anchor phases feed the calibration and code-validity figure. Each results section drives one main figure.
+    accDescr: Phase P0 mu computation feeds the rank, sign, factorization and baselines sections. Grid phases P2 through P5 feed the benefit grid section. Mediator logs feed the mediator chain section. Pilot and anchor phases feed the smoke-test and anchor-context figure. Each results section drives one main figure.
 
-    P0["P0 μ pipeline (CPU)<br/>24 cells + controls"]
+    P0["P0 μ pipeline (CPU)<br/>37-row pool, 77 predictions + controls"]
     P1["P1 pilot + smoke test"]
     GRID["P2–P5 grid arms P/S/R<br/>+ P7 probes"]
     MED["Mediator logs<br/>(SVDs, every pretraining run)"]
@@ -181,11 +184,20 @@ realized branch are not made — this table is the narrative pre-registration.
 
 ### B3 — Theory-scoping null (L1 fails in ≥ 1 domain)
 
-- **Lead claim:** the field's only quantitative JEPA dynamics theory does not transport
-  to [domain(s)]: μ fails to rank realized early collapse there, while the CIFAR-100
-  anchor cell reproduces μ's boundary (the P1 init-gain pair, `07-mu-estimator.md` D13;
-  the paper's published boundary is tabular, Fig. 4) — so the failure is the domain, not our
-  implementation.
+- **Lead claim:** the init-time μ, as estimated here, does not transport to [domain(s)]:
+  it fails to rank realized early collapse there. The claim is scoped by
+  `07-mu-estimator.md` D9. The source paper validates the init-time quantity on tabular
+  data only and calls it null on images, so a failure is as consistent with "the init-time
+  estimator is the wrong instrument there" as with "the theory does not transport there",
+  and the paper says both.
+- The CIFAR-100 anchor does **not** show that the failure lies in the domain rather than
+  in our implementation. The anchor is the image setting of the source paper's I-JEPA
+  experiments, reported as context. The P1 init-gain smoke pair (D13) is a sanity check:
+  its collapse side sits at g ≥ 10, more than 15× the paper's equilibrium s_max, the
+  predictor re-equilibrates in training, and the paper's published boundary is tabular
+  (Fig. 4), so the pair does not reproduce it. Evidence that the code implements the
+  specification comes from elsewhere: the oracle comparison against the released code
+  (07 D14, §5.1) and the clean-room re-implementations (`docs/audits/`, 2026-11-18).
 - First scoping result for 2610.02344; a validity map its follow-ups must engage.
 - The benefit grid is released as a standalone artifact. Title T4.
 
@@ -211,10 +223,14 @@ realized branch are not made — this table is the narrative pre-registration.
 - Tabular contributes to sign/mediator analyses only; this was a disclosed residual risk
   (decision-memo §6, risk 1), reported as such, never spun. Title T3.
 
-### B7 — H2 underpowered (< 12 of 24 cells sign-resolvable)
+### B7 — H2 underpowered (< 12 of 24 cells sign-resolvable — of 21 after a gate-3 tabular drop — or < 2 scored domains)
 
 - H2 is declared underpowered, verbatim per its falsification clause; no sign-accuracy
-  claim of any kind. H1 (rank) and H4 (chain) carry whatever they earned. The paper says
+  claim of any kind. Either trigger suffices: fewer than 12 sign-resolvable cells (an
+  absolute count, unchanged after a drop), or fewer than 2 domains scored after the edge
+  rule and the outcome-blind one-sided exclusion (user decision 2026-11-18;
+  `04-evaluation.md` §7.3). The second trigger is reported with the number of scored
+  domains and the name and reason of each excluded one. H1 (rank) and H4 (chain) carry whatever they earned. The paper says
   the power design (test n ≥ 1000, 5 scratch seeds) was insufficient against realized
   seed noise, and reports realized SEs against the planned 0.9–1.5 pt envelope.
 
@@ -240,19 +256,22 @@ Style: colorblind-safe, one visual system across all figures, readable grayscale
 | Fig | Shows | Type | Fed by | Section |
 |---|---|---|---|---|
 | F1 | The design in one picture: μ pipeline (CPU, frozen) → three-link mediator chain → benefit endpoint; gate timeline along the bottom (freeze before first GPU run) | Schematic (no data) | — | §1 |
-| F2 | **The benefit grid:** 3 × 8 heatmap of effect size d (probe acc P − S in pooled-SD units), per-cell CI glyph, sign-resolvable cells outlined, Arm R floor inset per domain | Annotated heatmap | P2–P5 arms P (3 seeds) + S (5 seeds), P7 probes (3 probe seeds) | §5.1 |
-| F3 | **H1:** unstable-mode count vs d, one panel per domain (n = 9/6/9), within-domain Spearman + CI per panel, pooled hierarchical estimate as a summary band | 3-panel scatter | P0 μ values + F2 grid | §5.2 |
-| F4 | **H2:** benefit sign vs frozen μ threshold — per-domain dot strip of resolvable cells ordered by μ, threshold line, balanced-accuracy + CI annotation; unresolvable cells greyed, counted | Ordered dot strip | P0 + F2 + the per-domain median θ\*_dom, one threshold line per domain (`07-mu-estimator.md` D13) | §5.3 |
-| F5 | **H4:** the chain — (a) L1: μ vs realized early-rank slope, anchor cell highlighted (code-validity proof); (b) L2: realized trajectory vs d; (c) per-link verdict table rendered as traffic-light strip per domain | 2 scatters + verdict strip | Mediator SVD logs from every pretraining run (P2–P6: RankMe centred+uncentred @ ¼-epoch cadence), F2 | §5.4 |
+| F2 | **The benefit grid:** 3 × 8 heatmap (3 × 7 after a gate-3 tabular drop) of effect size d (probe acc P − S in pooled-SD units), per-cell CI glyph, sign-resolvable cells outlined, Arm R floor inset per domain | Annotated heatmap | P2–P5 arms P (3 seeds) + S (5 seeds), P7 probes (3 probe seeds) | §5.1 |
+| F3 | **H1:** unstable-mode count vs d, one panel per domain (n = 9/6/9; 9/6/6 after a gate-3 tabular drop), within-domain Spearman + CI per panel, pooled hierarchical estimate as a summary band | 3-panel scatter | P0 μ values + F2 grid | §5.2 |
+| F4 | **H2:** benefit sign vs frozen μ threshold — per-domain dot strip of resolvable cells ordered by μ, threshold line, balanced-accuracy + CI annotation; unresolvable cells greyed, counted; a domain excluded as untestable after G3 is shown with no score and labelled | Ordered dot strip | P0 + F2 + the per-domain median θ\*_dom, one threshold line per domain (`07-mu-estimator.md` D13) | §5.3 |
+| F5 | **H4:** the chain — (a) L1: μ vs realized early-rank slope, anchor cell highlighted as context (not a code-validity check: the source paper calls the init-time quantity null on images, `07-mu-estimator.md` D9); (b) L2: realized trajectory vs d; (c) per-link verdict table rendered as traffic-light strip per domain | 2 scatters + verdict strip | Mediator SVD logs from every pretraining run (P2–P6: RankMe centred+uncentred @ ¼-epoch cadence), F2 | §5.4 |
 | F6 | **H3:** stacked variance shares of the d grid (backbone main / dataset main / interaction / seed error) with bootstrap CIs, one bar per domain + pooled; side panel: predictor-side μ factor ordering vs fitted backbone main-effect ordering (3 ranks, match/mismatch) | Stacked bars + rank-match panel | F2 grid with seed replicates; P0 side-ablated μ | §5.5 |
 | F7 | **H5:** forest plot of paired-bootstrap Δρ (μ minus each control: dataset size, spectral-decay slope, intrinsic dimension, data-side-only μ, predictor-side-only μ, one-epoch rank slope), one-sided 90% CIs, the ≥ 0.10 pre-registered margin as a reference line | Forest plot | P0 controls (CPU) + epoch-1 slopes from mediator logs + F2 | §5.6 |
-| F8 | **Anchor + calibration:** CIFAR-100 μ-boundary smoke test — rank trajectories for the predictor init-gain pair `-mulo`/`-muhi` that straddles the \|U\| = 0 boundary (`07-mu-estimator.md` D13), read against the paper's tabular boundary (Fig. 4); plus anchor-cell grid results (B1, B3) | Trajectory plot + mini-grid | P1 run #2 (2 configs), P6 (6 runs) | §4 / App. C |
+| F8 | **Anchor + smoke test:** CIFAR-100 μ smoke test — rank trajectories for the predictor init-gain pair `-mulo`/`-muhi` that straddles the \|U\| = 0 boundary (`07-mu-estimator.md` D13), labelled as a sanity check and not a reproduction of the paper's tabular boundary (Fig. 4), with D13's limits in the caption (collapse side at g ≥ 10, re-equilibration); plus anchor-cell grid results (B1, B3) | Trajectory plot + mini-grid | P1 run #2 (2 configs), P6 (6 runs) | §4 / App. C |
 | A-figs | Robustness: plateau vs fixed-horizon sensitivity re-read; linear-probe vs kNN rank agreement; disattenuated global Spearman vs raw (the demoted gate); retrieval-bits-vs-chance audit outcomes per cell; realized vs planned wall-clock per phase | Small multiples | P2–P7 logs; `experiment-design.md` §6 plan column | App. B–D |
 
 **Why 8:** F2 is the artifact, F3–F7 are one-per-hypothesis (a reader can audit the
-scorecard visually), F1 and F8 carry the two credibility loads a small-compute paper
-needs most — "the design was frozen first" and "our μ code reproduces the theory's home
-regime." Under null branches the same figures work: F5's verdict strip *is* the
+scorecard visually), F1 carries the credibility load a small-compute paper needs most, "the
+design was frozen first". F8 carries the smoke-test sanity check and the anchor context,
+with their limits stated; it does not claim that our μ code reproduces the theory's home
+regime (`07-mu-estimator.md` D9, D13). The evidence that the code implements its
+specification is the oracle comparison and the clean-room audits, reported in App. D.
+Under null branches the same figures work: F5's verdict strip *is* the
 localization result, and F3/F4 showing flat clouds are the evidence, not an embarrassment.
 
 ---
@@ -302,7 +321,11 @@ results exist is deliberate (it cannot be softened later to protect a finding). 
    pre-registered fixed layer (+BN). Fine-tuning endpoints can fully reorder methods
    (2609.16551); kNN and one attentive-probe delta per domain bound, but do not remove,
    endpoint dependence (2506.10178).
-4. **Statistical reach: n = 24 cells.** Global cross-domain correlations are
+4. **Statistical reach: n = 24 cells, or 21 after a gate-3 tabular drop** (9/6/6 per
+   domain). The hypotheses' absolute thresholds are kept after a drop (user-confirmed): H2's
+   underpowered count stays 12, θ\*_dom is not recomputed, a domain whose filed post-G3
+   predictions are all one class is excluded as untestable, and H2 needs at least 2 scored
+   domains (`04-evaluation.md` §7.3). Global cross-domain correlations are
    attenuation-fragile at this n (a true ρ = 0.8 reads as ~0.66–0.72), hence within-domain
    primaries and a demoted, disattenuation-accompanied global gate. Cells with true
    |benefit| ≲ 1 pt are sign-unresolvable *by design*; H2's resolvability rule reports
@@ -318,7 +341,7 @@ results exist is deliberate (it cannot be softened later to protect a finding). 
    the **masking interface** with the architecture — B1 processes visible tokens only
    (canonical I-JEPA) while B2/B3 must mask-fill, an architecturally forced asymmetry
    (`01-model.md` §4.3); (b) B2's tabular variant convolves over an arbitrary feature
-   order (pinned to dataset-manifest column order), an inductive bias chosen for recipe
+   order (pinned: numeric columns, then categorical, each in dataset-manifest order), an inductive bias chosen for recipe
    uniformity, not plausibility.
 7. **Convention and hardware fragility.** Identical configs can differ by up to 4 probe
    points across GPU types (2609.32481); small-scale rankings are convention-fragile
@@ -344,7 +367,9 @@ results exist is deliberate (it cannot be softened later to protect a finding). 
 
 **Resolved 2026-11-09 — adjudications in `docs/architecture/99-redteam-report.md`
 (§Flag resolutions): flag 1 — confirmed, decision-memo §2 now carries the 24-cell gloss
-and the paper says "24-cell grid" throughout; flag 2 — ruling: keep 8 main figures, no
+and the paper says "24-cell grid" throughout (2026-11-18: "24-cell" names the planned
+grid; wherever a count, power statement or caption depends on it, the paper also states the
+gate-3 branch, 21 cells after a tabular drop, per `05-experiments.md` G3); flag 2 — ruling: keep 8 main figures, no
 appendix panel promoted (the plateau-vs-fixed-horizon panel stays the designated
 promotion candidate if a later pass disagrees); flag 3 — confirmed: arXiv cs.LG
 (+ optional stat.ML cross-list) only, no venue speculation.**

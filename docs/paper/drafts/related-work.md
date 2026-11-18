@@ -1,0 +1,363 @@
+# Draft — §2 Related work
+
+**Status.** Drafted 2026-11-18, before the gate-1 freeze. It positions the study; it reports
+no result of ours, because none exists yet. At the time of writing, μ has not been computed on
+any real dataset and no training run has taken place. Its one placeholder, `[TBD-FREEZE: …]`
+in §2.6, is filled by the gate-1 freeze.
+
+**How this section maps onto the outline.** The outline (§3.1, row 2) asks for five
+positioning moves: (a) the theory camp and what Drive-vs-Decay validated in its own regime;
+(b) the transplant negatives; (c) pre-training-time scores, with 2609.32481 as precedent;
+(d) transferability estimation, one paragraph to prevent the "this is just TE" misreading; and
+(e) controlled benefit grids, against which our subsidiary claim is scoped. Six subsections
+carry them. §2.1 (the JEPA lineage) and §2.3 (collapse and dynamics theory) carry (a); §2.2
+(JEPA outside vision) carries (b); §2.4 (predicting SSL success) carries (c) and (d); §2.5
+(small-compute methodology) carries (e); §2.6 covers pre-registration in ML, which the outline
+assumes but does not list.
+
+**Citation provenance.** Every arXiv ID below either appears in `research/literature/`, whose
+entries were verified against the arXiv API when the survey was compiled, or was fetched from
+the arXiv Atom API in this drafting session on 2026-11-18, with its title and abstract checked
+against the use made of it here. Claims about a cited paper are limited to what its abstract,
+or the survey's reading of its full text, states. BibTeX keys refer to
+`research/literature/bibliography.bib`. The IDs verified in this session have no key yet and
+are marked † on first use; they need entries before the paper is typeset.
+
+---
+
+## 2. Related work
+
+### 2.1 The JEPA lineage, and the recipe class this study tests
+
+Joint-embedding predictive architectures learn by predicting, in representation space, the
+embedding of a masked target from the embedding of a visible context. I-JEPA established the
+recipe for images: a context encoder, an exponential-moving-average (EMA) target encoder with
+a stop-gradient, and a narrow transformer predictor. It reported that predicting
+representations of masked blocks beats pixel reconstruction on ImageNet linear probes, without
+hand-crafted view augmentations [arXiv:2301.08243, `assran2023self`]. V-JEPA extended feature
+prediction to video, with no pixels, negatives or pretrained encoders [arXiv:2404.08471].
+V-JEPA 2 scaled it to more than a million hours of video, with action anticipation and
+zero-shot robot planning [arXiv:2506.09985]. Since 2025 a second recipe has developed beside
+the EMA teacher. LeJEPA replaces stop-gradient and teacher with SIGReg, a regulariser that
+pushes embeddings toward an isotropic Gaussian, which it argues is the distribution that
+minimises downstream risk [arXiv:2511.08544, `balestriero2025lejepa`]. LeWorldModel builds a
+roughly 15M-parameter end-to-end JEPA world model on SIGReg, trained on one GPU in a few hours
+[arXiv:2603.19312, `maes2026leworldmodel`]. EB-JEPA packages image, video and
+action-conditioned JEPAs as single-GPU examples [arXiv:2602.03604, `terver2026lightweight`].
+
+We deliberately test the older recipe class: masked-latent prediction with an EMA teacher and
+a separate predictor. Our three backbones are implemented against the EB-JEPA stack. The
+reason is not preference but scope. The stability theory whose predictions we test is derived
+for exactly this class (§2.3). A SIGReg objective changes the anti-collapse mechanism that the
+theory linearises, so testing μ under SIGReg would mix the question "does the theory
+transport across domains?" with "does it transport across objectives?". The cost is real. The
+recipe most practitioners at our compute scale now reach for is the SIGReg one. Much of the
+2026 critique literature targets it, and our results will say nothing directly about it.
+
+### 2.2 JEPA outside vision, and where pretraining stops paying
+
+The question of when pretraining beats training from scratch is older than JEPA, and the answer
+has long been conditional. On COCO detection, models trained from random initialisation
+matched their ImageNet-pretrained counterparts once trained long enough; pretraining sped up
+convergence but did not necessarily improve final accuracy [arXiv:1811.08883†]. A follow-up
+found that stronger augmentation and more labelled data diminish the value of pretraining:
+on COCO it helped with one fifth of the labels and hurt with all of them
+[arXiv:2006.06882†]. Across 16 networks and 12 image classification datasets, ImageNet
+accuracy correlated strongly with transfer accuracy, whether the networks were used as fixed
+feature extractors or fine-tuned. Yet on two small fine-grained datasets, pretraining on
+ImageNet gave minimal benefit [arXiv:1805.08974†]. A 40-task evaluation of 13 self-supervised models found that no single
+method dominated [arXiv:2011.13377†]. Pretraining on the target data alone can match ImageNet
+pretraining, and masked autoencoders are more robust than joint-embedding methods to the type
+and size of the pretraining data [arXiv:2112.10740, `elnouby2021large`]. In language, a second
+phase of in-domain pretraining helped across four domains [arXiv:2004.10964†]. Our study
+inherits this framing. The benefit of pretraining is a property of a (data, recipe) pair, not
+of the method, and the open problem is to predict it.
+
+JEPA has since been transplanted to most modalities, usually by porting the I-JEPA recipe with
+small changes. In audio, A-JEPA applies it to spectrogram patches and reports gains over
+reconstruction-based (AudioMAE-style) pretraining [arXiv:2311.15830, `fei2023jepa`].
+Audio-JEPA, a near-verbatim I-JEPA port, reports matching or beating wav2vec 2.0 and data2vec
+on X-ARES [arXiv:2507.02915, `tuncay2025audio`]; the survey notes that this reaches it through
+secondary summaries. A systematic ablation of design choices exists for general audio
+[arXiv:2405.08679, `riou2024investigating`]. A-JEPA's own motivation concedes that the vanilla
+mask transplant does not make the task hard enough on spectrograms. In time series, a minimal
+patch-mask-predict JEPA gives competitive classification and forecasting
+[arXiv:2509.25449, `ennadir2025joint`]. A causal next-latent objective with SIGReg transfers
+across signal families [arXiv:2607.00958, `chemeris2026lenepa`]. One encoder pretrained across
+heterogeneous industrial domains improves on random initialisation under leave-one-domain-out
+transfer [arXiv:2611.02489, `rico2026cross`]. In tabular data, T-JEPA predicts the latent of
+one feature subset from another and so needs no augmentations, which tabular data famously
+lacks [arXiv:2410.05016, `thimonier2024t`]. Our tabular mask follows it.
+
+The negative results matter more to us than the positive ones, because they are what makes
+the benefit vary. On time-series forecasting, the largest cross-architecture study to date
+applied one JEPA instantiation to nine backbones on eleven benchmarks. It found consistent
+gains for some backbones and consistent degradation for others, even on the same dataset
+[arXiv:2609.31680, `feng2026joint`]. Our backbone families are designed to probe this puzzle. If
+benefit is backbone-dependent, a useful predictor must have a backbone-aware term, and μ's
+predictor-side factor is one. On a TabPFN-style tabular foundation-model prior, a stabilised
+JEPA term survived training but lost to plain value prediction on 147 datasets
+[arXiv:2609.25541, `jeon2026jepa`]. On longitudinal electronic health records, three JEPA
+formulations trained stably, without collapse, yet underperformed masked language modelling
+[arXiv:2610.29528, `gupta2026joint`]. That is a warning that "no collapse" does not mean
+"benefit", and it is the gap a collapse theory must cross to be useful here. In lung
+ultrasound, V-JEPA won in-distribution but fell to near chance on an independently acquired
+dataset where MoCo was best [arXiv:2609.16551, `heidari2026pretext`]. In CT, JEPA's point
+prediction pulls sporadic pathology toward the conditional mean while preserving predictable
+anatomy [arXiv:2610.13237]. In medical imaging, a matched comparison proposed that the spatial
+organisation of the signal predicts whether JEPA or view-invariant joint embedding wins
+[arXiv:2603.22649]. The strongest recent pro-latent datapoint, EchoJEPA, fits that rule: latent
+prediction wins where the nuisance is high-entropy and irrelevant to the task
+[arXiv:2602.02603].
+
+Two readings of this literature compete, and our design is built to tell them apart. On the
+first, the benefit depends on what the mask leaves predictable in each dataset, which is a
+data-side quantity that a theory could compute. On the second, it depends on uncontrolled
+details of each study, such as probes, budgets, tuning and splits, and no data statistic will
+predict it. Most transplant papers compare one JEPA against one baseline on one domain, under
+the authors' own protocol, so they cannot separate the two readings. Our grid holds the
+protocol fixed across three domains and three backbone families, and it pre-registers the
+prediction. If μ still fails, the second reading gains weight.
+
+### 2.3 Collapse and training-dynamics theory
+
+The theory we test descends from the analysis of non-contrastive self-supervised learning.
+BYOL showed that an online network predicting an EMA target's representation learns strong
+features without negative pairs [arXiv:2006.07733]. SimSiam showed that a stop-gradient alone
+prevents collapse, with no negatives, large batches or momentum encoder [arXiv:2011.10566].
+The linear analysis of these methods, DirectPred, found that the predictor's eigenspace aligns
+with that of the input correlation matrix. It showed that a predictor set in closed form from
+input statistics works as well as a trained one [arXiv:2102.06810]. This is the closest
+ancestor of μ's central move, which is to read collapse off a product of a data-moment spectrum
+and a predictor spectrum. Later work identified dimensional collapse, where embeddings span a
+low-dimensional subspace, in contrastive methods too [arXiv:2110.09348]. It explained how a
+trainable prediction head avoids collapse [arXiv:2205.06226]. It showed that SimSiam collapses
+partially when the model is small relative to the dataset, and that a collapse metric can
+forecast downstream performance without labels [arXiv:2209.15007, `li2022understanding`]. And
+it gave a tractable loss-landscape account in which dimensional collapse can sometimes be
+beneficial [arXiv:2210.00638]. VICReg excluded collapse explicitly with variance and covariance
+penalties [arXiv:2105.04906]. For JEPAs, a deep-linear analysis found self-distillation
+implicitly biased toward high-influence features, where reconstruction favours high-variance
+ones [arXiv:2407.03475]. C-JEPA argued that I-JEPA's EMA does not fully prevent collapse and
+imported VICReg's terms [arXiv:2410.19560]. A spectral regulariser on the backbone, rather
+than after a projector, targets the low effective rank that persists otherwise
+[arXiv:2609.35288, `demirel2026jepa`].
+
+Drive-vs-Decay [arXiv:2610.02344, `costa2026drive`] unifies the anti-collapse heuristics in a
+single early-training account, which our §3 restates. It linearises the coupled JEPA gradient
+flow around the collapsed fixed point. Each mode then has a stability ratio μ, the drive the
+mask leaves across the visible–masked boundary divided by the decay toward the constant
+solution. A mode escapes collapse when μ exceeds 1. Under spectral decoupling, μ factorises
+into a data-side term and a predictor-side term, and predictor scale, mask ratio and EMA are
+presented as mechanisms that shift it. We restate its evidence to mark the edge of its
+validated regime. In-regime, the paper confirms a phase boundary across more than 800
+Tabular-JEPA configurations. On its tabular grid it reports Spearman correlations between the
+eigenvector-paired unstable count and effective rank of +0.766, +0.897 and +0.574 on aloi,
+helena and jannis. It introduces an identity-biased predictor that improves I-JEPA on CIFAR,
+STL-10 and ImageNet, all on one A100. Its own limitations section is explicit that the image
+extension is "an empirical prediction whose mediating variable is measured after predictor
+equilibration, not at initialisation". It states that the initialisation-time quantity is
+"null on images", that no μ estimator is claimed to mediate the accuracy gain, and that "the
+quantitative relation between the initialisation-time budget and the effective rank is claimed
+on tabular data only". The survey's reading adds that the analysis is linearised and
+early-training only, that decoupling is approximate, and that interaction with SIGReg-style
+regularisers is not addressed.
+
+Our study therefore differs from Drive-vs-Decay in three ways, and each one weakens what a
+positive result could claim. First, we evaluate μ at initialisation in every domain, including
+the image anchor and the image-like audio token grid, where the source paper disclaims that
+quantity (Methods §3.4). Second, the target changes from effective rank, a mediator, to
+frozen-probe benefit over matched from-scratch training, an outcome the theory was never
+validated against. Third, our estimator departs from the released code in ten recorded ways,
+listed in Methods §4.2.10. A failure on our grid is therefore not, by itself, a refutation of
+the theory in its own regime. The mediator chain (H4) is our attempt to say which link broke.
+To avoid a confusion of terms, the "unstable modes" of a contemporaneous JEPA world-model paper
+are control-theoretic modes of the observed system, which next-step prediction can collapse
+[arXiv:2610.07540, `toso2026preserving`]. They are unrelated to μ's unstable set.
+
+Two further accounts compete with μ for the data side. The first, mask recoverability, says
+that what forces semantic features is the coarse-scale content the mask leaves unrecoverable
+by a low-level prior. It predicts block-versus-strip-versus-random outcomes on ImageNet-100
+and UCF101, and it shows that the random-versus-block gap nearly closes when the EMA target is frozen
+[arXiv:2609.32481, `xie2026jepa`]. The second, Predictive Closure, characterises feature
+selection at the level of sets: a feature that is unpredictable on its own survives if it is
+predictively useful to others [arXiv:2610.27364]. Neither is a predictor of pretrain-versus-
+scratch benefit, and we do not test them. Both are reasons why a single scalar computed from
+second moments might miss what decides the benefit.
+
+### 2.4 Predicting SSL success: after training, at initialisation, and transferability
+
+Methods for predicting whether self-supervised learning will succeed differ mainly in when they
+run and what they predict. That difference is the axis on which this study is novel.
+
+*After training: label-free quality metrics.* RankMe showed that the effective rank of
+embeddings indicates downstream quality and can select hyperparameters without labels
+[arXiv:2210.02885, `garrido2022rankme`]. LiDAR refined it with a discriminant-based rank
+[arXiv:2312.04000]. Cluster quality and embedding entropy can monitor training, but only for
+some methods [arXiv:2409.06612]. Intrinsic dimension of the last hidden layer predicts test
+accuracy in supervised networks [arXiv:1905.12784†]. Estimated with a minimum spanning tree,
+it correlates strongly with linear-probe accuracy of SSL representations
+[arXiv:2606.03338, `mordacq2026idest`]. This class has met sharp criticism in 2026. Across 260
+vision models, no label-free metric was universally reliable. Intrinsic dimension was the most
+reliable, and spectral metrics were "generally not reliable" [arXiv:2608.23182,
+`arputharaj2026comparative`]. Under degradation of a language model, centred effective rank
+rose while held-out loss worsened, so a one-sided rank monitor can rate the worst checkpoint
+the healthiest [arXiv:2610.09647, `wang2026rank`]. In a Graph-JEPA, linear probes and effective
+rank both read healthy while retrieval recovered none of the instance information
+[arXiv:2608.20516, `rabby2026graph`]. A known-answer test trained LeJEPA encoders on synthetic
+images with known generating factors. In nine of ten seeds, factor readability fell abruptly
+and stayed down, while the loss kept falling and most of eleven label-free signals kept
+improving; checkpoint selection by those signals mostly chose checkpoints after the decline
+[arXiv:2610.35766, `kakati2026improving`]. This literature constrains us in
+two ways. It is why effective rank appears in our design only as a mediator, read in both
+directions and never as an endpoint. And it supplies our strongest trivial baselines. Our
+control C3 is the IdEst estimator, chosen because the comparative study found intrinsic
+dimension the most reliable. C2 is a spectral-decay slope of the raw data, with its fitting
+range pinned in advance. C6, a one-epoch effective-rank slope, is the cheapest
+post-initialisation competitor, and it is the one that tests our "before any training"
+headline.
+
+*At initialisation: pre-training-time and zero-cost scores.* A smaller class scores a
+configuration before training. The direct precedent for our instrument class is mask
+recoverability [arXiv:2609.32481, `xie2026jepa`]. It is computed before training on the CPU,
+it predicts downstream outcomes from the mask and the data, and it was tested in 151
+pretraining runs. Its scope is images and video (ImageNet-100 and UCF101), and its target is
+linear-probe accuracy across mask geometries. Our target is the benefit of pretraining over training from scratch, across three
+non-image domains. We cite it as precedent, not as a competitor. Outside SSL, neural
+architecture search has developed scores computed on untrained networks. One uses the overlap
+of activations between datapoints at initialisation to predict trained accuracy
+[arXiv:2006.04647†]. Another proposes zero-cost proxies from a single minibatch that reach a
+Spearman correlation of 0.82 with final accuracy on NAS-Bench-201 [arXiv:2101.08134†]. They
+share our temporal position and our evaluation style, rank correlation against a trained
+outcome. They differ in what they rank (architectures, for supervised accuracy) and in having
+no mechanistic derivation. μ's claim to be more than a proxy rests on its derivation from the
+gradient flow, and that is also its risk.
+
+*Transferability estimation.* A third class, transferability estimation, predicts which
+already-trained checkpoint will transfer best to a target task. LEEP scores a source
+classifier by passing the target data through it once [arXiv:2002.12462†]. LogME estimates the
+maximum label evidence of features from a pre-trained model, without fine-tuning
+[arXiv:2102.11005†]. Task2Vec embeds tasks through a probe network's Fisher information to
+choose a feature extractor [arXiv:1902.03545†]. Recent work benchmarks transferability metrics
+for 3D medical SSL foundation models [arXiv:2610.17573, `tang2026benchmarking`] and proposes a
+topology-driven estimator for segmentation [arXiv:2602.23916, `tang2026topology`]. Because the
+"this is just transferability estimation" misreading is natural, we state the difference
+plainly. Every method in this class needs a trained model, and LogME and Task2Vec, by their
+abstracts' own description, also use target labels. Each
+answers "which of these checkpoints should I adapt?". None answers "will pretraining this
+recipe on this data beat training it from scratch?", which is a question about a model that
+does not yet exist. Our μ is computed from the raw training inputs, the mask distribution and
+the predictor's initialisation distribution. It uses no labels and no trained weights, and its
+target is the pretrain-versus-scratch difference. The classes are complementary. A
+practitioner could use μ to decide whether to pretrain, then transferability estimation to
+choose among the checkpoints that result.
+
+### 2.5 Small-compute methodology and controlled benefit grids
+
+The study runs on one 4 GB laptop GPU, and a growing literature treats that scale as a
+legitimate place to test claims rather than a compromise. Several of the most informative 2026
+JEPA papers already run there. A 0.7M-parameter study found that I-JEPA with its standard
+half-width predictor reads out a shared factor at about 40% of SimCLR's score. Widening the
+predictor to encoder width reversed the ordering at every seed
+[arXiv:2610.32562, `kakati2026shared`]. This bears directly on our recipes. B1 inherits the
+half-width predictor, while B2 and B3 use encoder-width predictors, so predictor proportion is
+one of the things a "backbone family" bundles. A study of one 15M-parameter world model found
+one-step prediction loss a poor proxy for planning [arXiv:2610.19375, `cheung2026one`]. An
+independent reproduction of LeWorldModel, with all evaluation on one laptop CPU, found that
+the outcome hinged on four undocumented evaluation conventions that appear in no released
+configuration file [arXiv:2608.10145, `singh2026evaluation`]. The mask-recoverability study reported differences of up to four
+points between GPU types for identical configurations [arXiv:2609.32481, `xie2026jepa`]. That
+is one reason our μ pipeline is CPU-only, float64 and bit-reproducible on its own machine.
+
+Small scale also has known traps, which our design guards against explicitly. Below about
+500K parameters, standard SSL can collapse entirely [arXiv:2605.08241, `wilson2026tinyssl`].
+Short pretraining screens can over-promote configurations that only look strong at tiny
+budgets [arXiv:2606.11387, `polania2026small`]. Representation metrics read at a training
+transition can overstate their converged values by 1.3–5× [arXiv:2607.06639,
+`khanh2026grok`]. A method that looks competitive at 32×32 and on synthetic tasks can reverse
+sign on real data [arXiv:2606.06539]. Joint-embedding SSL needs fewer of its "required"
+ingredients than once believed [arXiv:2303.01986]. These results set our floor (encoders of
+4–6M parameters), our endpoint (benefit at a validation-selected plateau, not at a fixed short
+budget), and our habit of reading mediators over a window rather than at a point.
+
+The rigour norms we adopt are borrowed from fields that learned them the hard way. Deep-RL
+gains were often indistinguishable from run-to-run variance [arXiv:1709.06560]. Expected
+validation performance should be reported as a function of tuning budget [arXiv:1909.03004,
+`dodge2019show`]. Randomising more sources of variation gives a better estimate of expected
+performance at lower cost [arXiv:2103.03098, `bouthillier2021accounting`]. Scanning many seeds
+finds outliers well above and below the mean [arXiv:2109.08203,
+`picard2021torchmanualseed3407`]. Under fair methodology, claimed metric-learning progress
+largely evaporated [arXiv:2003.08505, `musgrave2020metric`]. Properly regularised standard
+LSTMs outperformed newer language-model architectures [arXiv:1707.05589†]. Most GANs reached
+similar scores with enough tuning and restarts [arXiv:1711.10337†]. The last two are why our
+benefit is measured between arms matched in architecture, data, budget and tuning protocol.
+Without that matching, a benefit difference could be a tuning difference. Probe protocols are
+themselves sensitive to hyperparameters [arXiv:2304.03456, `lee2023rethinking`]. In-domain
+linear probing ranks methods well but does not predict absolute numbers
+[arXiv:2407.12210, `marks2024closer`]. Our H1 is therefore a rank statistic, and our probe
+layer and protocol are frozen.
+
+The closest precedent for our grid is a controlled evaluation of EEG foundation models
+[arXiv:2610.32067, `jeon2026controlled`]. It evaluated five released EEG foundation models and
+an in-house JEPA-style model under one protocol, on five benchmarks and four added task
+families, with several seeds and three controls: the same encoder untrained, band-power
+features fitted on the same data, and a probed layer picked without looking at test scores.
+With the layer picked on validation, random initialisation matched or beat pretraining for
+half of the models on sleep and emotion, and no model beat a five-band log-power baseline on
+emotion or motor imagery. Picking the probed layer by its test score instead raised the
+layer-wise peak and reversed the peak-versus-output gap in 9 of 36 cells. That is why our
+probe layer is fixed in the pre-registration rather than chosen afterwards. That paper establishes controlled pretrain-versus-random-initialisation
+grids as a genre, published domain by domain. Our subsidiary claim is scoped against it: to
+our knowledge, ours is the first controlled benefit grid that spans several domains and files
+its predictions before any training. We do not claim to be the first controlled benefit grid.
+
+### 2.6 Pre-registration in machine learning
+
+Pre-registration is increasingly common in medicine and psychology and rarely discussed in
+machine learning. Its
+case for ML has been made in general terms. Ideas from psychology's reproducibility reform
+have been translated for an ML audience [arXiv:2104.08878†]. Pre-registration has been argued
+for in NLP, together with registered reports [arXiv:2103.06944†]. It has been adapted to
+predictive modelling, where data-dependent decisions and unintentional reuse of test data
+threaten the integrity of results, with a lightweight template and a qualitative study of its
+effect [arXiv:2311.18807†]. A survey of ML-based science found data leakage affecting 329
+papers across 17 fields, and proposed reporting sheets to catch it before publication
+[arXiv:2207.07048†]. Leakage is the failure our frozen reader is built to prevent for μ: it
+has no path to the validation or test arrays. Within the small-compute JEPA
+literature, two 2026 papers already practise what these papers propose. One runs three
+pre-registered studies of physical structure in a JEPA's latents, each once on sealed
+held-out data, in about 70 logged hours on one consumer GPU
+[arXiv:2611.05577]. Its headline test is negative: on the pre-registered criteria, the JEPA does
+not organise its latents around fluid quantities better than an untrained network. Another
+freezes its promotion rules before running its staged screens [arXiv:2606.11387, `polania2026small`].
+
+Our use of pre-registration differs in one respect that we think matters for a theory test.
+What we register is a computed object as well as a plan: the full set of μ predictions,
+thresholds and controls for every row that could enter the grid. At the gate-1 freeze it will
+be written as canonical files, hashed into a manifest, committed, tagged, and pushed to a
+remote whose receipt time is independent of us (Methods §4.2.11) `[TBD-FREEZE: tag, commit
+and remote receipt time]`. A reader will be able to re-hash the files and re-run the frozen
+pipeline to check that the predictions on record are the ones the code produces. A reader
+who re-implements the estimator from the specification can reproduce the mask distribution
+but not the pinned mask values, which need the hashed module under the locked numpy
+(Methods §4.2.1). A prose
+commitment cannot be checked this way. The mechanism has limits that we state rather than hide.
+A local timestamp proves nothing on its own. The re-run is bit-identical only on the freeze
+machine. And registering a prediction does not make it a good one; it only makes a bad one
+visible.
+
+---
+
+## Positioning summary (for the introduction's contribution paragraph)
+
+Relative to the theory camp, this study tests Drive-vs-Decay outside its validated regime, on
+a target it was not built for, using an initialisation-time estimator that the source paper
+disclaims for images. A positive result would extend the theory; a negative one is evidence
+about that extension and about our estimator, not a refutation in its home regime. Relative to
+the transplant literature, it replaces single-domain, single-protocol comparisons with a matched
+three-domain, three-family grid. Relative to label-free metrics and transferability estimation,
+it moves the prediction before any training and changes its target to the pretrain-versus-
+scratch benefit. Relative to controlled benefit grids, it adds cross-domain scope and
+predictions filed in advance. Relative to pre-registration practice, it registers the
+predictions themselves as hashed, re-computable files. Each of these differences has been
+stated in this section together with the qualification it needs.
