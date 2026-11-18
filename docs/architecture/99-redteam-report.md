@@ -796,7 +796,8 @@ Added 2026-11-18 in the pre-G1 docs sync. These come from Phase 1 Tasks 5 and 7�
 the time-series loaders, the audio loaders, the tabular and CIFAR loaders). Each finding
 was ruled by the controller, or accepted by that task's review, before this round. This
 section records the ruling against the flag that the round wrote into each doc. Line 11
-is the one item that also needs the user (§6.4 line 47).
+is the one item that also needs the user (§6.4 line 47). Line 13 was added later the same
+day by Task 12 (the H5 controls).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -877,6 +878,12 @@ is the one item that also needs the user (§6.4 line 47).
     - *The record.* Oracle numbers are kept and labelled. Appendix A.4's `P_TGT` (0.4353)
       is annotated. §6.2 line 20's "p_tgt is 0.435–0.437 everywhere" is the oracle's
       figure and is left as the record of what was proposed.
+13. *04 Flag 11 — C3 is quoted from arXiv:2606.03338, and its free choices are pinned (04 §6.1,
+    P1–P13; Task 12):* **ACCEPT as the executor's pins, for the Task 12 review to confirm.**
+    The load-bearing pins are P1 (repeated rows count once), P4 (the inclusive endpoint), P8
+    (explicit sparse edges, against scipy's dense zero-as-no-edge rule) and P12 (raise on
+    m ≥ 1). The test tolerances come from 04 §6.1's measured bias table, because the paper
+    reports no numeric accuracy.
 
 ---
 
