@@ -3259,5 +3259,5 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       - The TAB ID rule (§8 item 13, Flag 30) is now user-confirmed at G1 (2026-11-18;
         gate-ledger Entry 5).
     Adjudication: `99-redteam-report.md` §6.5 line 27. The clean-room report, with the
-    readings, the measurements and the exact wording of each fix, is the untracked
-    working file `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/cleanroom-oracle-report.md`.
+    readings, the measurements and the exact wording of each fix, is
+    `docs/audits/cleanroom-mu-estimator-2026-11-18.md`.
