@@ -482,9 +482,12 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     `r[k] * t[l]`, rounded to nearest, compared strictly with `thresh`. That is
     bit-for-bit what `(r[:, None] * t[None, :] > thresh).sum()` computes. The count is
     computed without materializing r ⊗ t, by any algorithm that reproduces that number
-    exactly (§7; built as `aggregate.unstable_count`). It is **not** the same as testing
-    t_ℓ > thresh / r_k, which rounds differently near the boundary (Appendix A's
-    self-check finds 32 adversarial rows where the two disagree).
+    exactly (§7). As built, every count is `aggregate._n_above` on the sorted valid t.
+    The cell counts call it per draw and threshold inside `aggregate.cell_summary`. The
+    public `aggregate.unstable_count`, which `side_ablations` uses for C4 and C5, wraps
+    it. It is **not** the same as testing t_ℓ > thresh / r_k, which rounds differently
+    near the boundary (Appendix A's self-check finds 32 adversarial rows where the two
+    disagree).
   - **Pre-listed secondaries** (experiment-design §2: "max μ, fraction μ > 1"), reported
     and never promoted: `mu_max` = max μ_kℓ, and `frac_unstable` = |U| / (number of
     non-excluded pairs).
@@ -2039,7 +2042,7 @@ estimates. The exact anchor value is 0.428373 (Flag 33).
 | Item | Pinned in |
 |---|---|
 | Linear algebra (frozen core): `scipy.linalg.eigh(S)` with S = (A + Aᵀ)/2 and every other argument at its scipy 1.17.1 default, for Σ₁₁ (vectors) and Σ (`eigvals_only=True`); results re-ordered descending. `scipy.linalg.svd(W_p, compute_uv=False, lapack_driver="gesdd")` for s. Report-only diagnostics: `scipy.linalg.svd(W_p, lapack_driver="gesdd")` for u, y and `scipy.linalg.eigvals(W_p)` for the spectral radius. The prototype (Appendix A) uses `numpy.linalg` and is not bound by this row | D2, D4, D5 |
-| **Evaluation order (bit-exactness; as built, Flag 38, F1).** D1's exact comparison makes a count bit-exact only if r and t are bit-exact too, and these are the expression orders that make them so. Each expression is evaluated as numpy evaluates it as written, `@` and `*` left to right. (i) Σ = `(x.T @ x) / n`, then `(Σ + Σ.T) / 2` (`spectrum.second_moment`). (ii) x̄ = `x.mean(axis=0)`; X_c = `x − x̄`; C = `(X_c.T @ X_c) / n`, then `(C + C.T) / 2` (`spectrum.centred_covariance`). (iii) Σ₁₁ = `Σ * P` and Σ_X1 = `Σ * ρ[None, :]`, with coordinate-level ρ and P (`spectrum.masked_moments`); `eigh` receives `(Σ₁₁ + Σ₁₁.T) / 2`. (iv) M = `v_v.T @ Σ_X1 @ v_v`, that is `(v_v.T @ Σ_X1) @ v_v`, with `v_v = np.ascontiguousarray(V[:, :n_valid])`; c = `np.diagonal(M).copy()`; r = `np.abs(c) / a`; δ_dec = `np.linalg.norm(M − np.diag(c)) / np.linalg.norm(M)` (`spectrum.data_side_from_x`). (v) W_p = `(g * W_out) @ (g * W_in)` per draw (`predictor_side.predictor_side`). (vi) t = `p_tgt / s[valid]` per draw; overlap = `np.abs(np.einsum("il,li->l", U, Vh))` (`predictor_side.pred_side_from_matrices`). (vii) t_eq = `p_tgt / (s / s[:, :1])[valid]`; t^R = `t * overlap` (`aggregate.cell_summary`). (viii) Every D8 mean is `float(np.mean(np.asarray(v, dtype=np.float64)))` and every SD is `np.std(v, ddof=0)`, over the per-draw values in draw order (`aggregate._mean`, `aggregate._sd`). (ix) The per-draw fraction is `count / (n_valid_data * L_valid_i)`, with the integer product formed first (`aggregate.cell_summary`). (x) Every geometric mean is `float(np.exp(np.mean(np.log(v))))` over v in the order D10 and D11 give (`aggregate._geo_mean`). (xi) Counts come from `aggregate.unstable_count` (the D1 counter row below). All of this runs single-threaded on the locked stack (numpy 2.3.5 with its bundled scipy-openblas 0.3.30, scipy 1.17.1): `predict.py` hard-sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 before numpy is imported, and `predict.assert_single_threaded` checks every thread pool. **Why:** a different association or thread count reorders floating-point sums. Computing M as `v_v.T @ (Σ_X1 @ v_v)` moves r by up to 6.9e-15 relative on the fixture, so it is not bit-identical. An implementation that departs from this row agrees to about 1e-14, and its counts can differ only on pairs that close to the threshold (D1) | D1, D2, D3, D5, D8, D10, D11 |
+| **Evaluation order (bit-exactness; as built, Flag 38, F1).** D1's exact comparison makes a count bit-exact only if r and t are bit-exact too, and these are the expression orders that make them so. Each expression is evaluated as numpy evaluates it as written, `@` and `*` left to right. (i) Σ = `(x.T @ x) / n`, then `(Σ + Σ.T) / 2` (`spectrum.second_moment`). (ii) x̄ = `x.mean(axis=0)`; X_c = `x − x̄`; C = `(X_c.T @ X_c) / n`, then `(C + C.T) / 2` (`spectrum.centred_covariance`). (iii) Σ₁₁ = `Σ * P` and Σ_X1 = `Σ * ρ[None, :]`, with coordinate-level ρ and P (`spectrum.masked_moments`); `eigh` receives `(Σ₁₁ + Σ₁₁.T) / 2`. (iv) M = `v_v.T @ Σ_X1 @ v_v`, that is `(v_v.T @ Σ_X1) @ v_v`, with `v_v = np.ascontiguousarray(V[:, :n_valid])`; c = `np.diagonal(M).copy()`; r = `np.abs(c) / a`; δ_dec = `np.linalg.norm(M − np.diag(c)) / np.linalg.norm(M)` (`spectrum.data_side_from_x`). (v) W_p = `(g * W_out) @ (g * W_in)` per draw (`predictor_side.predictor_side`). (vi) t = `p_tgt / s[valid]` per draw; overlap = `np.abs(np.einsum("il,li->l", U, Vh))` (`predictor_side.pred_side_from_matrices`). (vii) t_eq = `p_tgt / (s / s[:, :1])[valid]`; t^R = `t * overlap` (`aggregate.cell_summary`). (viii) Every D8 mean is `float(np.mean(np.asarray(v, dtype=np.float64)))` and every SD is `np.std(v, ddof=0)`, over the per-draw values in draw order (`aggregate._mean`, `aggregate._sd`). (ix) The per-draw fraction is `count / (n_valid_data * L_valid_i)`, with the integer product formed first (`aggregate.cell_summary`). (x) Every geometric mean is `float(np.exp(np.mean(np.log(v))))` over v in the order D10 and D11 give (`aggregate._geo_mean`). (xi) Every count is `aggregate._n_above` on the ascending valid t (the D1 counter row below). `aggregate.cell_summary` calls it per draw at each threshold through `_draw_counts`. `aggregate.unstable_count`, used by `side_ablations` for C4 and C5, drops NaN, sorts and calls the same function. All of this runs single-threaded on the locked stack (numpy 2.3.5 with its bundled scipy-openblas 0.3.30, scipy 1.17.1): `predict.py` hard-sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 before numpy is imported, and `predict.assert_single_threaded` checks every thread pool. **Why:** a different association or thread count reorders floating-point sums. Computing M as `v_v.T @ (Σ_X1 @ v_v)` moves r by up to 6.9e-15 relative on the fixture, so it is not bit-identical. An implementation that departs from this row agrees to about 1e-14, and its counts can differ only on pairs that close to the threshold (D1) | D1, D2, D3, D5, D8, D10, D11 |
 | `DataSide.lam` = eig(Σ) desc (report-only); `DataSide.lam_centred` = eig of the centred covariance C = X_cᵀX_c/n, symmetrized, `scipy.linalg.eigh(eigvals_only=True)`, desc (the only C2 input; `c2_spectral_slope(ds.lam_centred)`); `.a`, `.c` (signed), `.r = \|c\|/a` on non-excluded k; `.a_all` and `.gamma_data` (all N values, for the sorted count); `.n_excluded`; `.decoupling_residual`. Entry point `data_side_from_x(x, m_mean, m_outer)`, which receives the subsample X itself. Exact fields, shapes, dtypes, order and steps: §7.1 | D1, D2, D4, D7, §7.1 |
 | `masked_moments(Σ, ρ, P) → (Σ ⊙ P, Σ·diag(ρ))`, where ρ and P are coordinate-level exact means over 1,024 draws | D3 |
 | `PredSide.s` (64 × d_fam, desc); `.t = p_tgt/s`, NaN where excluded; `.n_excluded` per draw; `.p_tgt`; report-only `.overlap` and `.spectral_radius_over_smax` (§7.1) | D5, D7, §7.1 |
@@ -2143,8 +2146,8 @@ def c2_spectral_slope(lam: np.ndarray) -> float:
 ```
 
 **C1 and C2, as built** (Flag 38, F11). 04 §6 defines both controls. These are the input
-and arithmetic choices 04 leaves open, written here because 07 owns the μ pipeline that
-calls them; 04 §6 should mirror this paragraph.
+and arithmetic choices 04 had left open, written here because 07 owns the μ pipeline that
+calls them. 04 §6 now mirrors this paragraph (04 Flag 14, commit `d3f98e8`).
 
 - **C1's n_train** is the row count of the processed `train.npz` array `x`
   (`n_train = int(arrays["x"].shape[0])` in `predict.load_train`). `reader.load_train`
@@ -3174,11 +3177,35 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     Adjudication: `99-redteam-report.md` §6.5 lines 13, 14 and 23.
 38. **D1, D2, D5, D6, D8, D11, D13, D15, §7, §7.1 — clean-room clarifications F1–F14
     (2026-11-18).**
-    - *What was done.* An independent implementation of μ was written from 07 alone,
-      without reading the μ code, its tests or its goldens. It was run on
-      `tests/fixtures/mu_fixture` and compared field by field with
-      `jepa_mu.mu.predict --fixture`. Every choice 07 left open was recorded as an
-      ambiguity before any production code was read.
+    - *What was done.* An independent implementation of μ (the oracle) was written
+      without reading the μ code (`src/jepa_mu/mu/`), its tests or its goldens. It was run
+      on `tests/fixtures/mu_fixture` and compared field by field with
+      `jepa_mu.mu.predict --fixture`, which was run as a black box. Every choice the
+      documents left open was recorded as an ambiguity before any production code was
+      read.
+      - *What it read.*
+        - 07 in full;
+        - 01 §6, 03 §1b and §5, and 04 §6 (the control table, the C1/C2 notes and the
+          P10 OLS row);
+        - `configs/mu/pipeline.yaml`, `configs/backbones/*.yaml` and the fixture's files;
+        - the public API and docstrings of `tokenizers.py`, `masks.py` and `recipes.py`.
+      - *What it imported from production.* The oracle **imported**, rather than
+        re-implemented:
+        - from `tokenizers`: `spec_for`, `tokenize`, `flatten` and `coord_token_index`;
+        - from `masks`: `MASK_SPECS`, `mu_draws` and `keep_moments`;
+        - from `recipes`: `load_recipe`.
+
+        So the tokenized x, the mask draws and their moments, and the backbone recipes
+        are production's own, and **this review did not check them independently**.
+        Each now has its own clean-room check. The tokenizers check is complete and
+        matches (`docs/audits/cleanroom-tokenizers-2026-11-18.md`).
+      - *Choices steered by docstrings.* Two of the oracle's choices came from docstrings
+        it was allowed to read, not from 07, so agreement on them is weaker evidence that
+        07 suffices.
+        - A2: the subsample hash came from the `tokenizers.py` docstring, which says that
+          `flatten`'s output is the x "that the subsample hash reads". The moments hash was
+          a guess that happened to match.
+        - A4: the pooled p_tgt came from the `masks.mu_draws` docstring.
     - *What it found.*
       - **Production matched the independent implementation on all 49,469 cell values** of
         the 30 fixture cells at `%.12g`, with 0 mismatches. `degeneracy_report.json` (64
@@ -3186,12 +3213,26 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       - Compared in process, before rounding, 34,640 of the 34,670 cell floats are bit
         identical. The other 30 are the report-only `overlap_median`, at most 9.2e-16 apart
         (A12 below).
-      - `aggregate.unstable_count` agreed with the materialized brute force on 900
+      - `aggregate.unstable_count`, which wraps the `_n_above` counter that
+        `cell_summary` uses, agreed with the materialized brute force on 900
         adversarial cases at the rounding boundary. A naive `t > thresh / r` test fails 819
         of them, so the probe really reaches the boundary.
       - No defect in production. But 07 left **18 choices open (A1–A18)**. The independent
         implementation happened to choose as production did on every one the fixture could
         see, and a reader of 07 could not have known which choice was right.
+    - *What the fixture does not exercise* (report §1.4). The agreement says nothing about
+      these paths:
+      - no pair within 1e-6 of the threshold, so `_eps_lo` = `_eps_hi` in every cell, and
+        D1's boundary semantics are covered only by the 900-case counter probe and the
+        unit tests;
+      - no c_k < 0;
+      - no multiblock mask, so no p_tgt that varies from draw to draw;
+      - no mixed smoke setting and no escalation;
+      - no audio domain, so θ\* is never a median over 9 cells;
+      - 8 init draws, not 64.
+
+      The extended fixture that covers the first five (Task 13) is being built. **The
+      re-run of the oracle against production on it is pending.**
     - *What changed.* F1–F14 write production's behaviour into 07, citing the function
       that implements each one, so the paper has a single source. **No code changes, and no
       value filed at G1 changes.** These fixes close the 18 ambiguities.
@@ -3216,7 +3257,8 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       - **F10** (D15, D13, §7). `dataset`, `lo` and `hi` could each be read as the pool
         slug, the data slug, the key or the context ratio.
       - **F11** (§7.1). C1's n_train source and C2's log function and sums were unstated in
-        07 and 04. 04 §6 should mirror the new §7.1 paragraph.
+        07 and 04. 04 §6 now mirrors the new §7.1 paragraph (04 Flag 14, commit
+        `d3f98e8`).
       - **F12** (D6). A fixture's `n_init_draws` override was not tied to the 64-draw
         stream. It is a prefix of it.
       - **F13** (D13). When both escalation reasons apply, which one is filed was unstated.
@@ -3245,11 +3287,14 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       | A18 which escalation reason wins | F13 |
       | (an observation, not an ambiguity) `n_excluded` as filed | F14 |
 
-    - *Left open.* None of A1–A18. A3 closes in full because prep's draw was read and
-      checked, not inferred. One limit remains, and it is not an ambiguity. F1 makes two
-      implementations agree bit for bit on the locked stack. A different numpy, scipy or
-      OpenBLAS build can still change last bits, and that is the determinism contract's
-      scope (01 §6.6), not something 07 can pin.
+    - *Left open.* None of A1–A18, the ambiguities this review found.
+      - That is not a claim that 07 has no other open choice. The review saw only what the
+        fixture exercises and what the oracle did not import (above).
+      - A3 closes in full because prep's draw was read and checked, not inferred.
+      - One limit remains, and it is not an ambiguity. F1 makes two implementations agree
+        bit for bit on the locked stack. A different numpy, scipy or OpenBLAS build can
+        still change last bits, and that is the determinism contract's scope (01 §6.6), not
+        something 07 can pin.
     - *Also in this pass* (not from the clean-room review).
       - The reader path. A grep of 07 for `registry`, `load_arrays` and `load_split` found
         no text naming the registry as μ's read path. D2 now states the frozen, train-only

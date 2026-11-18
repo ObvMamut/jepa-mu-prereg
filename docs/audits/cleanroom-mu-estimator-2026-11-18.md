@@ -1,5 +1,11 @@
 # Clean-room oracle for the μ estimator: report
 
+> **Moved 2026-11-18.** This report was written as an untracked working file under
+> `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/` and moved here, to `docs/audits/`, on
+> 2026-11-18 (commit `b64c91d`). The text below is unchanged except for this note, the
+> source path in §5.4's draft and §5.5. Mentions of `.superpowers/` in the
+> clean-room-discipline list describe where the file was written at the time.
+
 **Date:** 2026-11-18. **Branch:** `phase1-p0` (working tree at HEAD `b68b5e5` plus other agents'
 uncommitted edits to `tests/mu/test_predict.py`, `tests/mu/test_controls.py` and
 `04-evaluation.md`; none of those files was read except 04 §6 C1/C2, as permitted).
@@ -645,10 +651,34 @@ Changes from the §4 wording, all made after reading the code:
         stated (F3).
       - p_tgt is the pooled target fraction (F4).
     - 04 §6 should mirror 07 §7.1's new "C1 and C2, as built" paragraph (F11).
-    - Source: `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/cleanroom-oracle-report.md`
-      (untracked), §2–§5.
+    - Source: `docs/audits/cleanroom-mu-estimator-2026-11-18.md`, §2–§5.
 ```
 
 `oracle.py`, `compare.py` and the other scripts stay in the scratchpad
 (`/tmp/claude-1000/-home-mamut-all-programming-JEPA-RESEARCH/f2209685-d374-4316-a08a-0b70341d1b3f/scratchpad/cleanroom/`)
 for the re-run on the extended fixture.
+
+### 5.5 Review follow-up (2026-11-18)
+
+A review of Flag 38 spot-checked F1–F14 against the code, and all 14 matched. Its findings
+were fixed in 07, in the commit "docs(07): Flag 38 scope and coverage wording (review N3,
+N6)":
+
+- **N3 (Important).** Flag 38 had said the oracle was "written from 07 alone", which
+  overstated its independence. It now lists:
+  - what Phase A read;
+  - what the oracle imported from production (`tokenizers`, `masks`, `recipes`), which
+    this review therefore did not check independently. The tokenizers clean-room check,
+    `docs/audits/cleanroom-tokenizers-2026-11-18.md`, matches.
+  - that A2 and A4 were steered by docstrings;
+  - §1.4's coverage limits, with the extended-fixture re-run pending.
+
+  "Left open: none" now reads "none of A1–A18, the ambiguities this review found".
+- **N6.** The two "04 §6 should mirror" notes now say that 04 §6 mirrors the paragraph
+  (04 Flag 14, commit `d3f98e8`).
+- **D1 and F1 (xi), the counter.** The cell counts come from `aggregate._n_above`, called
+  per draw and threshold inside `cell_summary`. The public `aggregate.unstable_count`
+  wraps the same function and serves C4/C5. The 900-case probe (§3.6) tested
+  `unstable_count`, so it covers `_n_above` through that wrapper.
+- **N11.** §5.4's draft no longer calls this report untracked, and the note at the top
+  records the move.
