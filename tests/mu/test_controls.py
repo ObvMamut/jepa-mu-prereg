@@ -258,27 +258,36 @@ def test_c3_files_the_slope_when_m_reaches_1():
     assert simplex.slope_m > 1.0 and simplex.id_d is None
 
 
-def test_c3_reproduces_the_pinned_procedure():
+@pytest.mark.parametrize(
+    ("n_rows", "sizes"),
+    [
+        (512, [128, 256, 384, 512]),  # 128 divides N: the top size is N, the full set once
+        # 128 does not divide N (as for the small alternates, or N = 2,047 after one repeat):
+        # the grid stops at 512 < N, so every size, the top one included, gets 8 subsamples.
+        (600, [128, 256, 384, 512]),
+    ],
+)
+def test_c3_reproduces_the_pinned_procedure(n_rows, sizes):
     """An independent re-implementation of P2-P10 agrees: the grid, R = 8 averaged subsamples
-    per size with the full set once, the draw order, the seed, Prim's MST and polyfit's OLS."""
-    x = _cube(512, 3, 6, seed=3)
+    per size n < N with the full set once only at n = N, the draw order, the seed, Prim's MST
+    and polyfit's OLS."""
+    x = _cube(n_rows, 3, 6, seed=3)
     rng = np.random.default_rng(0)  # P6: one fresh default_rng(0) per call
-    sizes = [128, 256, 384, 512]  # P2-P4: 128:128:N with N = 512
     mean_logs = []
-    for n in sizes:  # P6: sizes ascending, then repeats 0..7 within a size
-        if n == 512:  # P5: the full set, once, with no draw
+    for n in sizes:  # P2-P4 grid 128:128:N; P6: sizes ascending, then repeats 0..7 within a size
+        if n == n_rows:  # P5: the full set, once, with no draw
             mean_logs.append(math.log(_prim_length(x)))
             continue
         logs = []
         for _ in range(8):  # P5: R = 8, each without replacement and sorted
-            idx = np.sort(rng.choice(512, size=n, replace=False))
+            idx = np.sort(rng.choice(n_rows, size=n, replace=False))
             logs.append(math.log(_prim_length(x[idx])))
         mean_logs.append(np.mean(logs))
     m = np.polyfit(np.log(sizes), mean_logs, 1)[0]  # P10: OLS of mean ln L on ln n
     r = c3_mst(x)
     assert r.slope_m == pytest.approx(m, rel=1e-10)
     assert r.id_d == pytest.approx(1.0 / (1.0 - m), rel=1e-10)
-    assert (r.n_distinct, r.n_sizes) == (512, 4)
+    assert (r.n_distinct, r.n_sizes) == (n_rows, len(sizes))
 
 
 def test_c3_deterministic():

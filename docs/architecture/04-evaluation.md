@@ -431,7 +431,7 @@ subsection N is Algorithm 1's number of points, not the coordinate count that 07
 | # | Free choice | Pin | Why |
 |---|---|---|---|
 | P1 | The point set Z | The **distinct** rows of `x_flat`. Row j is dropped iff its Euclidean distance to some earlier row is exactly 0. The rest keep their order, and N is their count | Algorithm 1's input is "the set of representations", and Definition 3.2 counts \|X\| over subsets, so a repeated row is one point. This is not cosmetic: counting every row twice halves the estimate (table F). Repeats do occur here, since every constant z-normed series maps to the zero row (03 §3.1). Two consequences, both recorded in `C3Result` as `n_distinct` and `n_sizes`: a **single** repeat makes N = 2,047, so the grid loses its n = 2,048 point (15 sizes) and every subsample is redrawn; and the zero row can act as a **hub** (see "Reading the table") |
-| P2 | n_min | 128 | The grid then spans a factor of 16 in n at N = 2,048, a long lever arm for the slope. The smallest tree still has 127 edges. Table B: across five grids the 5-cube's mean moves by ≤ 0.11, so this choice is not load-bearing |
+| P2 | n_min | 128 | The grid then spans a factor of 16 in n at N = 2,048, a long lever arm for the slope. The smallest tree still has 127 edges. Table B: across five grids the 5-cube's mean moves by ≤ 0.03 at R = 8 (≤ 0.11 at R = 1, mostly seed noise), so this choice is not load-bearing |
 | P3 | Δ | 128 (= n_min) | The sizes become the multiples k·128, which end exactly at N = 2,048: 16 sizes |
 | P4 | The grid's endpoint | Sizes n_min:Δ:N in the inclusive colon sense: {128k : k ≥ 1, 128k ≤ N}. At n = N the "subsample" is Z itself | Algorithm 1's loop and its regression vector disagree. We follow the regression vector, because the estimate is computed from it and it keeps E and log n the same length. The n = N point is also the most informative size |
 | P5 | Sampling | *Fix round 2, controller ruling, and the one deviation from Algorithm 1:* **R = 8** independent subsamples for every size n < N (`C3_REPEATS = 8`); at n = N the full set, once. Each draw is without replacement, `rng.choice(N, size=n, replace=False)`, then sorted ascending | Algorithm 1 draws **one** subsample per size. With one draw, the same data give d̂ with a seed CV of up to 16% at high d̂ (table H, R = 1 column). H5 claims that μ beats trivial baselines, and a control handicapped by its own seed noise is a strawman that reviewers would rightly reject. Averaging 8 draws makes the control as strong as we reasonably can, which is the conservative choice against our own hypothesis. It cuts the SD of m by the expected ≈ 1/√8 (table H). At n = N every repeat would be the same tree, so it is computed once. "sample(Z, n)" of a set is a subset: with replacement would create coincident points. Sorting gives each submatrix a canonical order. *Cost:* about 4× the CPU of one draw per call (15 s against about 4 s at 2,048 × 3,072, measured), about 10 minutes in all; reverting is one constant before the freeze |
@@ -629,7 +629,8 @@ the R = 1 values of round 1 in brackets):
 - *One repeat moves the grid (P1, P4).* A single repeated row makes N = 2,047, so the grid
   ends at 1,920 (`n_sizes` = 15) and every subsample is redrawn. The change is resampling
   noise, not a bias. On Gaussian ℝ²⁵⁶ at R = 8, m goes from 0.9886 to 0.9888 (d 87.5 → 89.3),
-  which is 0.6 of table H's R = 8 SD of m. At R = 1, the review measured 109.3 → 87.7 (`dedup.py`).
+  a change of about 0.00023, which is about 0.7 of table H's R = 8 SD of m (0.00032). At
+  R = 1, the review measured 109.3 → 87.7 (`dedup.py`).
 
 **The test tolerances (pinned here, re-derived at R = 8 in fix round 2).**
 - `test_c3_linear_subspace`: 2,048 points uniform in [0,1]⁵, isometrically embedded in ℝ⁶⁴,
@@ -1074,7 +1075,8 @@ adjudication in `99-redteam-report.md` §6.4).**
       same data give d̂ with a coefficient of variation of about 5–16% across C3 seeds,
       growing with d̂. A noisier control has a lower |ρ|, which makes it easier for μ to beat.
       **So this noise favours μ in H5**, and a pass against C3 is the weaker for it.
-      *Superseded in fix round 2 by Flag 12:* P5 now averages 8 subsamples per size.
+      *Superseded in fix round 2 by Flag 12:* P5 was changed to average 8 subsamples per
+      size, which cut this noise by the expected ≈ 1/√8.
     - *The zero-row hub (P1, fix round 1).* After P1, all constant z-normed series are one
       point, and that point is equidistant from every z-normed series. It moves C3 a lot when
       it is closer to the data than the data are to each other, as with white-noise-like
