@@ -110,7 +110,9 @@ be a μ-invisible confound. Exact normalization form transcribed from the EB-JEP
 | Schedule | linear warmup 5% of the epoch cap (min 3 epochs) → cosine to eta_min = base/100, **length = the epoch cap, not the realized stop**. *Formula (A23):* per optimizer step k (0-indexed), with S = steps_per_epoch (spe) × epoch cap and W = max(3 · spe, round_half_up(0.05 · S)): lr_k = base · (k + 1)/W for k < W; otherwise lr_k = η_min + (base − η_min) · ½(1 + cos(π (k − W)/(S − W))), with η_min = base/100. The cosine length excludes warmup. Past S (Arm S only), lr = η_min | tying the schedule to the cap means plateau stopping truncates a *fixed* curve; otherwise the schedule itself would depend on the stopping time and runs would not be comparable across seeds |
 | Batch | 256 (binding, experiment-design §3). *OOM fallback (A21): gradient accumulation.* The 256-sample batch and its one mask draw (§1.3) are split into micro-batches of 128 (or 64), and each micro-batch loss is weighted by its share of the batch. LR and schedule are unchanged. The micro-batch is a per-(cell, arm) value fixed at G3 from the P1 timing pass, applies to the cell's sweep and all its seeds, is logged, and never changes mid-run. It is exact for every family: B1 and B3 use LayerNorm and B2 uses GroupNorm (01-model §4.5), so no statistic depends on the micro-batch | b128 with LR × 0.5 would change the binding batch of 256 and the anchor's filed mask draw. Accumulation keeps both |
 | Gradient clipping | global-norm 1.0 over online encoder + predictor | cheap insurance against early-phase spikes; same value in Arm S so arms stay matched |
-| Epoch caps | per experiment-design §6: TS 300, AudioMNIST 100, SpeechCommands 80, tabular = the time-cap rule below (user decision, Q7, 2026-11-18), anchor 200 | binding, except tabular. *Tabular time-cap:* each tabular dataset's epoch cap = floor(1.6 GPU-h ÷ the mean, over the three backbone families, of its measured full-protocol epoch time, validation included). This is experiment-design row 10's own "~1.6 h" per run, turned into a rule. All families of a dataset get the same epoch count, so the backbones stay comparable. A cap below 50 epochs makes the slot infeasible, and the TAB ID rule then swaps it |
+| Epoch caps | per experiment-design §6: TS 300, AudioMNIST 100, SpeechCommands 80, tabular = the time-cap rule below (user decision, Q7, 2026-11-18), anchor 200 | binding, except tabular. *Tabular time-cap:* each tabular dataset's epoch cap = floor(1.6 GPU-h ÷ the mean, over the three backbone families, of its measured full-protocol epoch time, validation included). This is experiment-design row 10's own "~1.6 h" per run, turned into a rule. The epoch time is the **projected** one G3 uses (measured ÷ the thermal discount D), so
+row 10 projects to ≈ 1.6 h × slots at any D (executor reading — for user confirmation at
+G1). All families of a dataset get the same epoch count, so the backbones stay comparable. A cap below 50 epochs makes the slot infeasible, and the TAB ID rule then swaps it |
 
 ### 1.3 Epoch and dataloading definitions
 
@@ -171,10 +173,13 @@ at the end.
 - Metric: validation JEPA loss, computed with **8 fixed mask draws per validation
   sample**, on the full validation split, every epoch (no subset; user decision, Q7,
   2026-11-18). The 8 draws are **per dataset, not per run** (A22):
-  `np.random.default_rng(2000 + d)`, where d is the dataset's index in
-  `src/jepa_mu/data/registry.py` order, recorded in the header of the file the draws are
-  saved to once, `val_masks/{dataset}.npz`. Every seed and family of a dataset therefore
-  sees identical validation masks. The model is in `eval()` mode, the teacher is the
+  draw d ∈ {0, …, 7} uses `np.random.default_rng(2000 + d)`, over the validation split in
+  index order, in batches of 256 (for the anchor's multiblock, always simulate 256 and use
+  the first n for the final partial batch). They are saved once as
+  `val_masks/{dataset}.npz` and hashed. d is the **draw index**, not a dataset index
+  (controller ruling, 2026-11-18, review r1: the closure register had misread the audit's
+  pin, `audit-02-training.md` item 12). Every seed and family of a dataset therefore sees
+  identical validation masks. The model is in `eval()` mode, the teacher is the
   current EMA teacher, and validation runs under `no_grad` with the training bf16
   autocast. Teacher targets are computed once per sample per evaluation and reused across
   the 8 draws, since the teacher sees the full sequence. The validation loss is the mean
@@ -403,7 +408,7 @@ one Arm-P run × (1 + f), with f ≤ 1 Arm S's share of cap_S actually used): **
 43 or 29 GPU-h at f = 0.8**. These are estimates (closure register §4.2 row 6), and G3
 re-estimates them from measured rates. The earlier figure of 15–20 GPU-h was a
 harmonized guess (99 §2.3 row 23). This line is not in experiment-design §6's matrix rows
-and is charged to the 63 h reserve — Flag 4.
+and is charged to the reserve (240 h − the all-in projection; ≈ 38 h at the closure register's central estimate, an estimate) — Flag 4.
 
 **The 2-point sweep (pre-registered; fixed at gate 3 only).** The sweep runs on the
 2-point grid **{3e-4, 1e-3}** instead, dropping 3e-3, if either of two gate-3 rules
@@ -442,7 +447,7 @@ it and must not drift from it.
 | Training | AdamW, wd 0, batch 1024, cosine to 0, **100 epochs, no early stopping**, no augmentation; LR selected from the pinned symmetric grid **{3e-4, 1e-3, 3e-3}** by validation accuracy, identically for every arm (04-evaluation §2) | a fixed, symmetric protocol with no per-cell adaptation beyond the pinned grid; probe hyperparameter sensitivity is a known fragility channel (slice 07), and a single global LR would bias arms asymmetrically (2501.18452) |
 | Data | train split (excl. the §1.5 val holdout) for fitting; val for the LR-grid pick; test split touched once, for the final number | `03-data.md` §0 leak rules |
 | Seeds | 3 probe seeds (head init + data order) per encoder checkpoint | experiment-design §4 |
-| Cost | sub-minute per fit at our scale (2501.18452) | why we can afford 3 × ~250 fits |
+| Cost | sub-minute per fit at our scale (2501.18452) | why we can afford the eval phase: **2,664 linear fits** (296 probed checkpoints × 9) plus 216 attentive fits (the 296 checkpoints are 72 P primaries, 24 H_fix, 6 anchor primaries, 2 anchor H_fix, 120 S and 72 R) |
 
 Features are extracted once per checkpoint (fp32, full unmasked sequence) and cached to
 disk; probes and kNN run off the cache, so eval never re-runs encoders.
@@ -506,7 +511,7 @@ definitions freeze with the prereg, 04-evaluation §0/§5]
 | Realized unstable-mode count | #{i : s_i(t) > κ·s_i(0)} on the centered spectrum, **κ = 1, t = end of epoch 5, both frozen at gate 1** (pre-listed secondaries κ = 2 and t = epoch 2, reported, never promoted) — canonical per 04-evaluation §5; an earlier draft here calibrated a threshold τ on the smoke test, which the red-team pass rejected as residual post-hoc freedom | the empirical counterpart of μ's unstable-mode count; pre-listed **secondary** trajectory summary for H4 (the primary is the early-rank slope) |
 | Early-rank slope (the L1/L2 trajectory summary) | OLS slope of **centred** RankMe over all snapshots in epochs 0–5 (21 points: step 0 + 20 quarter-epoch snapshots) — 04-evaluation §5, canonical | H4's primary trajectory summary |
 | One-epoch diagnostic | OLS slope of centred RankMe over the epoch-0→1 snapshots (5 points: 0, ¼, ½, ¾, 1) | the H5 **one-epoch diagnostic** (control C6) — read from these same logs, zero extra GPU cost; deliberately a *distinct, cheaper* quantity than the L1 slope |
-| Retrieval-bits-vs-chance | final primary checkpoint only: query = probe-set embeddings under one fresh frozen mask draw, gallery = embeddings under another; cosine retrieval; bits vs log2(2048) chance, per the 2608.20516 audit | the cheap gate that catches probe+rank both reading healthy on an empty representation; degenerate cells are flagged, never silently kept |
+| Retrieval-bits-vs-chance | final primary checkpoint only: query = probe-set embeddings under one fresh frozen mask draw, gallery = embeddings under another; cosine retrieval; MRR against a permutation null (04 §3.4), per the 2608.20516 audit | the cheap gate that catches probe+rank both reading healthy on an empty representation; degenerate cells are flagged, never silently kept |
 
 ---
 
@@ -550,7 +555,10 @@ definitions freeze with the prereg, 04-evaluation §0/§5]
 cell_id, arm_id, seed_index, stream_id])`, where the ids are the integer positions in
 `results/cells.csv` and fixed enums. The streams are: 0 init, 1 data order (one generator
 per run, advanced once per epoch and checkpointed at epoch boundaries), 2 masks, 3 probe
-(with the probe-seed index appended), and 4 sweep. The validation mask draws (§1.6) are a
+(with the probe-seed index appended), and 4 library globals (the python, numpy and torch
+seeds and each dataloader worker's seed, taken from a spawned child of this
+`SeedSequence`, never from stream 1's own state). A sweep run uses seed 0's streams 0 to 2
+(§4.2), so it needs no stream of its own. The validation mask draws (§1.6) are a
 separate dedicated stream pinned there. Arm R reuses Arm P's init stream; S inits are
 independent of P. P1 runs use the same scheme with their own cell ids. The G3 seed table
 is generated *from* this rule, for audit only. Why a rule and not a table: P1 runs happen
@@ -577,9 +585,10 @@ constraints.md: runs last hours to days on a machine that may sleep, crash, or l
 CUDA context mid-step; training must checkpoint/resume cleanly. Checkpoints are written
 **at epoch boundaries only, at the first boundary ≥ 10 minutes after the previous
 checkpoint** — `06-engineering.md` §6.3's deliberate relaxation of experiment-design §3's
-"every 10 min", licensed by every epoch in the study being ≤ ~3 min (gate 3 re-verifies
-this on measured timings; any cell with epochs > ~10 min gets mid-epoch checkpointing
-after all). The design goal: **a power cut at any instant loses at most ~one checkpoint
+"every 10 min", licensed by every epoch in the study being ≤ ~3 min (gate 3
+records the longest measured epoch. An epoch over ~10 min only lengthens the window a
+crash can lose, and 99 §2.3 row 19, epoch boundaries only, stands: no spec designs
+mid-epoch machinery, and the longest planned epoch is about 3 min, SpeechCommands). The design goal: **a power cut at any instant loses at most ~one checkpoint
 interval of compute and zero integrity** — no corrupt checkpoints, no double-counted
 compute, no diverged schedules, no duplicated mediator rows. Epoch-boundary-only writes
 also make resume a clean RNG cut: no dataloader fast-forward or mid-epoch sampler state,
@@ -852,3 +861,10 @@ in `99-redteam-report.md` §6.5 line 33).**
     - *Sweep cost (§4.2).* The stale 15–20 and 10–13 GPU-h now read ≈ 48 / 32 and
       ≈ 29–32 GPU-h (estimates). Flag 4 was already corrected.
     - No hypothesis, threshold or μ byte changes.
+    - *Review r1 fixes (2026-11-18).* (1) The validation draws: d is the **draw index**
+      0 to 7, not a dataset index (controller ruling R-d, restoring the audit's pin). (2) The
+      tabular time-cap uses the projected epoch time, measured ÷ D (R-b, executor reading — for
+      user confirmation at G1). (3) The probe fit count is 2,664 + 216 (A38), the retrieval
+      row says MRR against a permutation null (A43), and the checkpoint text follows A13.
+      (4) The "63 h reserve" is replaced by 240 h minus the all-in projection. (5) Stream 4
+      is "library globals", not "sweep" (A35 hygiene, with 06 Flag 15).

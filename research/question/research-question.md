@@ -602,3 +602,13 @@ realized diagnostics carry it.
 >   If it is undefined on the full data, the domain is dropped for that control only, with
 >   disclosure. The same rule applies to H1 and H4.
 > - Why: a strongly inverse control (ρ = −0.6) is a threat, not a weak predictor.
+
+> **Gloss (pre-freeze closure, 2026-11-18, executor reading of the Q6 bundle (B21) — for user confirmation at G1):** the undefined-Spearman rule for H5
+> (the gloss above, "an undefined Spearman …", stays as written). A full-data undefined
+> Spearman for a (domain, control) pair drops that domain **for both μ and that control**
+> in that comparison (paired, like the replicate rule), with disclosure. A bootstrap
+> replicate in which **no** domain is defined for a comparison is discarded. The CI uses
+> the remaining replicates, and the number discarded is reported. This will fire: the data-only
+> control C4 is constant (1024) in every audio cell. Why a reading and not a user decision:
+> the user chose the paired drop (B21) but not these two consequences. Record: controller
+> ruling R-a, `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/docs-batch5-fix-brief.md`.

@@ -431,7 +431,7 @@ Computed at run end (and every 10 min while running):
   §8) is the honest lever.
 - **Weekly thermal summary** (05 §8.3): median/p95 temperature, total throttle minutes,
   derate trend → `results/gate-ledger.md`. A worsening derate trend across weeks is the
-  early-warning signal that the 63 h reserve will be eaten by slowdown, and feeds the
+  early-warning signal that the reserve (240 h − the all-in projection; ≈ 38 h at the central estimate, an estimate) will be eaten by slowdown, and feeds the
   budget-gate projections.
 
 ---
@@ -461,10 +461,12 @@ determinism outranks speed in a gate-1 artifact.
 Per run, every stream comes from the rule of `02-training.md` §7.3 (`utils/seeding.py`):
 `np.random.SeedSequence([20261118, cell_id, arm_id, seed_index, stream_id])`, where the ids
 are the integer positions in `results/cells.csv` and fixed enums, and the streams are 0
-init, 1 data order, 2 masks, 3 probe (with the probe-seed index appended) and 4 sweep. The
-global python, numpy and torch seeds, and each dataloader worker's seed, are drawn from
-stream 1 (`SeedSequence.generate_state`); they feed only library-internal draws, because
-init, masks and probes have their own streams. This replaces the old table of offsets
+init, 1 data order, 2 masks, 3 probe (with the probe-seed index appended) and 4 library globals. The
+global python, numpy and torch seeds, and each dataloader worker's seed, are drawn from a
+spawned child of the run's `SeedSequence` (stream 4, via `generate_state`), never from
+stream 1's own state; they feed only library-internal draws, because init, masks and
+probes have their own streams. A sweep run uses seed 0's streams 0 to 2 (02 §4.2), so it
+has no stream of its own. This replaces the old table of offsets
 `s … s+6`, which 02 and 06 disagreed about and which P1 runs, which precede G3, could not
 use. Settings, applied identically to every run:
 
@@ -534,7 +536,10 @@ commit hash.
 ### 7.3 Preflight (automated, runs at every launch; `runner/run.py`)
 
 Refuses to start a run unless: git tree clean (else `code_commit` would lie — 05 §6
-col 28); tag `prereg-v1` reachable; config hash matches the gate-3 manifest; disk ≥ the
+col 28); tag `prereg-v1` reachable; the frozen config layer (`configs/runs/*.yaml`, every field except `lr` and
+`compute_cap_gpu_s`) matches the G3 manifest, and each derived file
+(`configs/derived/{run_id}.json`, written by the runner with those two fields) matches its
+ledger record; disk ≥ the
 halt threshold (§8); on AC power; the gate-1 hash check (`jepa_mu.mu.verify`) passes; GPU idle (no other process in `nvidia-smi`); env
 fingerprint matches the one recorded at gate 3. Each check failure is one clear line and
 a nonzero exit — the queue skips nothing silently.
@@ -618,7 +623,7 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
 
 ### 8.4 Run prioritization when behind schedule
 
-The schedule has 63 h of reserve and a measured-rate projection at every QC gate
+The schedule's reserve is 240 h − the all-in projection (≈ 38 h at the central estimate, an estimate), and there is a measured-rate projection at every QC gate
 (05 §5.5). When projections slip:
 
 1. **First lever — utilization, not science:** the GPU should never be idle while the
@@ -629,8 +634,10 @@ The schedule has 63 h of reserve and a measured-rate projection at every QC gate
    order, each activation filed as a prereg amendment.
 3. **Never:** reordering the queue to chase promising-looking cells (that is outcome
    peeking by scheduler), trimming seeds, or relaxing stopping rules.
-4. If the ladder is exhausted and projection still exceeds 240 h → pilot-budget trigger →
-   fallback switch (05 §8.2). The budget ledger (`runner/budget.py`, updated per run)
+4. If the ladder is exhausted and the projection still exceeds 240 h (user decision, Q8,
+   2026-11-18): the grid **finishes if the projection is ≤ 300 h**, and the breach of the
+   240 h working cap is disclosed. Above 300 h the grid stops and the user rules. Every
+   fallback switch is the user's ruling, recorded in the ledger (05 §8.2). The budget ledger (`runner/budget.py`, updated per run)
    makes this decision data-driven: planned vs measured vs projected, per phase, in the
    gate ledger every week.
 
@@ -749,3 +756,8 @@ line 32).**
       wall-clock definition (99 §2.3 row 20). The flag's text is left as written.
     - *The freeze boundary (§2).* A new paragraph says Phase-2 code lives outside the
       frozen paths, because a new file or import in the closure fails `verify --hash-only`.
+    - *Review r1 fixes (2026-11-18).* The late-trigger item in §8.4 now follows the user's Q8
+      decision, the preflight's config check is split into the frozen and derived layers
+      (A05), the "63 h reserve" wording is replaced, and the library-globals seed no longer
+      comes from stream 1's own state (stream 4 is "library globals"; the sweep stream was
+      never needed).

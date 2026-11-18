@@ -664,3 +664,11 @@ instrumentation, probe/kNN eval) carries over at ~no loss.
 > in exactly the cells where μ predicts collapse. Every endpoint reads the online encoder,
 > and the EMA teacher is stored alongside. The plateau-stop metric is unchanged.
 > (`02-training.md` §4.2.)
+
+> **Gloss (pre-freeze closure, 2026-11-18, executor reading — for user confirmation at G1):** two notes.
+> 1. *Row 10 and the thermal discount.* The tabular time-cap (the gloss on row 10 above)
+>    divides 1.6 GPU-h by the **projected** epoch time G3 uses, measured ÷ D, so row 10
+>    projects to ≈ 1.6 h × slots at any D (controller ruling R-b).
+> 2. *Lines 273 and 527 (the retrieval audit).* "Final-checkpoint" and "run on every final
+>    checkpoint" are read as the **primary (plateau) checkpoint**, and "bits vs chance" as
+>    MRR against a permutation null (`04-evaluation.md` §3.4). Record: closure register A43.

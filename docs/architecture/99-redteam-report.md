@@ -810,9 +810,9 @@ Lines 15–24 were added by the pre-G1 docs batch 2 (the Task 10 and Task 11 rul
 frozen-set ruling, C3's CSV fields and the data-helper review). Lines 25–27 were added by
 batch 3 (the user's G1 decisions, the reader path, the clean-room review of 07). Lines
 28–31 were added by batch 4 (the outcome-blind exclusion trigger, the clean-room tokenizer
-review, the user's minimum of 2 scored domains, the clean-room mask review). Lines 32–33
+review, the user's minimum of 2 scored domains, the clean-room mask review). Lines 32–34
 were added by batch 5 (the pre-freeze closure, then the user's answers to its eight
-questions and the P0 saturation decision).
+questions and the P0 saturation decision, then the first review's fixes).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -1178,6 +1178,26 @@ questions and the P0 saturation decision).
       equilibrium readout `frac_unstable_eq` (0.38–0.76) is labelled an **exploratory
       secondary** with no confirmatory status. The GPU plan is unchanged. Source: the
       progress record and the P0 logs (`docs/audits/p0/`). The prereg text is another round's.
+34. *02 Flag 14 / 06 Flag 15 — docs batch 5 review r1 fixes (2026-11-18):* **ACCEPT**
+    (controller rulings R-a to R-g, in `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/docs-batch5-fix-brief.md`;
+    the G1 confirmations are added).
+    - *Rulings.* R-a: a full-data undefined Spearman drops the domain for both μ and the
+      control, and a replicate with no defined domain is discarded and counted (04 and an RQ
+      gloss). R-b: the tabular time-cap divides 1.6 GPU-h by the projected epoch time,
+      measured ÷ D. R-c: an Arm S P1 pilot that hits its ceiling without a plateau is
+      projected at 100% of cap_S. R-d: the validation draw index d is 0 to 7, not a dataset
+      index. R-e: if the user refuses amendment 1 at G3, G3 applies the next ladder level.
+      R-f: P1 spend counts toward test (i). R-g: a swapped-in tabular alternate gets a
+      3-family timing pass before its time-cap.
+    - *Written by this round (docs agent).* R-d and R-b in 02 §1.6 and §1.2; A38's fit
+      count, A43's MRR wording, A13's checkpoint text and the reserve wording in 02; the
+      Q8 late trigger, A05's derived-config preflight, the reserve wording and the stream
+      hygiene in 06; an RQ gloss for R-a, ED glosses (A43, R-b) and a DM correction (§5, not
+      §4.3). R-c, R-e, R-f and R-g are 05's, and R-a's CI wording is 04's.
+    - *G1 confirmations added (executor readings, not user decisions):* R-b, R-c, R-e, R-f,
+      R-g, and R-a's two consequences. They are marked "for user confirmation at G1" where
+      they are written.
+    - No threshold or hypothesis changes.
 
 ---
 

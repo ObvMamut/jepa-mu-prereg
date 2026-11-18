@@ -475,3 +475,7 @@ borders the one 2610.35766 just published in) before any compute is committed.
 > in the `research/constraints.md` gloss (a phase-gate projection over 240 h is finished if
 > it is ≤ 300 h; above 300 h the grid stops and the user rules). Record: closure register
 > A64.
+
+> **Gloss (pre-freeze closure, 2026-11-18, correction to the gloss above):** the line
+> "Switch to the fallback if any of these fires" is in **§5** (Fallback and switch
+> triggers), not §4.3 as the gloss above says. The content of that gloss is unchanged.
