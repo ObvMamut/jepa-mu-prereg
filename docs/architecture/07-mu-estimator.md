@@ -591,7 +591,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
   - x is the tokenizer output, before any learned embedding: the T tokens are
     concatenated in token order into x ∈ ℝᴺ, with N = Σ over tokens of the token width
     (= T·D_raw when every token has width D_raw). The CIFAR anchor has
-    N = 64·48 = 3,072.
+    N = 64·48 = 3,072. `tokenizers.flatten` produces x as a C-contiguous float64 (n, N)
+    array (exact from float16/float32), and `tokenizers.coord_token_index` gives the (N,)
+    int64 token of each coordinate (03 §1b.4, line 425).
   - Samples: the n = min(n_train, 20,000) **train-split** rows listed in the dataset's
     `mu_subsample.json` (01 §6.2, 03 §5.1), in file order. 01 §6.2 calls this sample count
     "N". 07 follows the paper instead: N is the dimension of x and n is the number of
@@ -3306,3 +3308,8 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     Adjudication: `99-redteam-report.md` §6.5 line 27. The clean-room report, with the
     readings, the measurements and the exact wording of each fix, is
     `docs/audits/cleanroom-mu-estimator-2026-11-18.md`.
+39. **D2 — the tokenizer output contract (2026-11-18).** D2 now states what
+    `tokenizers.flatten` and `tokenizers.coord_token_index` return. This is fix 5 of the
+    tokenizer clean-room review, `docs/audits/cleanroom-tokenizers-2026-11-18.md` §4, and it
+    is documentation only. The review's other fixes are in 01 Flag 26 and 03 Flag 39.
+    Adjudication: `99-redteam-report.md` §6.5 line 29.
