@@ -444,3 +444,187 @@ gate that covers its week.
     ruling or a marked gloss before the paper quotes them.
 
 <!-- Next: Entry 6 — G1 (μ freeze + pre-registration), appended by P0 (05 §5.1 step 5). -->
+
+## Entry 6 — G1: μ freeze and pre-registration (2026-11-18)
+
+- **Event:** G1, the gate-1 μ freeze (plan Task 15; 05 §4.3).
+  - The μ pipeline, its inputs and its P0 predictions are hashed into
+    `prereg/MANIFEST-v1.sha256`.
+  - The pre-registration `prereg/preregistration.md` is committed with the manifest in one
+    commit, and the annotated tag `prereg-v1` certifies that commit.
+  - A private GitHub remote recorded when it received them.
+- **Date (UTC):** 2026-11-18.
+  - Local times are laptop clock. It was measured at ≈ 328 s *behind* GitHub's server clock
+    that day: local 18:30:44Z against api.github.com's `Date` header, 18:36:12 GMT.
+  - The order among local times is unaffected. GitHub's times, marked "server", are the
+    external timestamp.
+  - Decision and reading times are from the controlling session's transcript, tabulated in
+    `docs/audits/g1/timeline.md`. The run ledger (`progress.md`) has the write times, a few
+    seconds later.
+- **Decided by:**
+  - **the mechanical G1 checklist** (05 §4.3; plan Task 15 Step 7);
+  - **the user's decisions**, listed under Outcome, item 2. The user had stepped away at
+    17:59:38Z and asked for full autonomy, with no further questions. Every other reading in
+    the freeze is a controller ruling or an executor reading, labelled as such in the prereg
+    (§15, §16.4).
+- **Evidence:**
+  - **P0.** Run at code commit `81a9bec`, 14:25:58Z → 14:42:01Z. `predict` took 16 min 3.51 s
+    wall-clock, max RSS 2.51 GB, single-threaded, CPU only, 0 GPU-h. The bitwise full `verify`
+    took 15 min 51.58 s and exited 0. Outputs are committed in `19459bd`, logs in
+    `docs/audits/p0/`.
+  - **The certified bytes have not changed since P0.**
+    - `git diff --quiet f21e44b 8051120 --` over the manifest's 124 paths exits 0.
+    - No commit since `81a9bec` touches the 21 frozen files, `data/manifests` or `uv.lock`
+      (prereg §15).
+  - **The manifest.** `prereg/MANIFEST-v1.sha256` has 124 lines, built with prereg §19's
+    command, and `required_paths()` = 124 = listed.
+    - sha256 = `dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa`.
+    - `verify --hash-only` exits 0.
+    - The reviewer's independent trial build is byte-identical.
+  - **Full bitwise `verify` with the manifest present** (checks 1–3), before the tag: exit 0,
+    18:30:35–18:48:21Z, 17 min 46 s wall-clock, nothing printed (`docs/audits/g1/verify-full.log`).
+  - **At the freeze tree**, before the commit (`docs/audits/g1/freeze.log`):
+    - `tests/test_prereg.py` 4 passed;
+    - `make check`: ruff clean, 744 passed, 1 deselected;
+    - `verify --hash-only` exit 0.
+  - **arXiv:2610.02344** via the Atom API at 18:30:38Z local. The latest version is **v1**, with
+    published = updated = 2026-10-01T18:16:38Z (arXiv's clock), so there has been no revision
+    since the study cited it (`docs/audits/g1/arxiv-2610.02344-atom.xml`).
+  - **Reviews before the tag:**
+    - **Final whole-branch code review:** no Critical, and "Filed P0 numbers affected: no". Its
+      fixes are `f21e44b` and `0fba623`.
+    - **Prereg review r2:** 1 Critical, 6 Important and 10 Minor, all fixed in round 3
+      (`ea1c74f`). The re-review of round 3 left 1 Important and 6 Minor, fixed in the freeze
+      commit. The final check's verdict was **"Ready to freeze"**, and its 3 nits were fixed
+      before the tag.
+  - **Worktree check at the tag** (plan Step 7): `sha256sum -c prereg/MANIFEST-v1.sha256` in a
+    scratch `git worktree` of `prereg-v1` gave 124 OK.
+  - **Fresh clone *from the GitHub remote* at `prereg-v1`**, 19:22:57–19:43:03Z
+    (`docs/audits/g1/fresh-clone-prereg-v1.log`):
+    - HEAD is `8051120`;
+    - `sha256sum -c` gave 124/124 OK;
+    - sha256(manifest) and sha256(prereg) equal the tag message;
+    - `uv sync --frozen` and `verify --hash-only` exited 0;
+    - `make check` gave 744 passed, 1 deselected;
+    - **the full bitwise `verify` from the clone's code exited 0** in 16 min 18 s, with
+      processed data from `--data-root`;
+    - the clone's tree stayed clean.
+
+    Earlier fresh clones: `82821dc` (698 passed), `a2216a5` (732 passed) and `81a9bec` (739
+    passed). Each reproduced the fixture OUTPUTS digest `87d49e65…` = golden (prereg §2).
+- **Outcome: pass.** G1 is frozen.
+  1. **The μ counts are not degenerate.** `trigger_fires` = false: 10 of 24 grid cells are
+     saturated (frac ≥ 0.99) and 0 are zero.
+  2. **The user's decisions frozen here** (AskUserQuestion, each time the recommended option):
+     - **the G1 checklist, 13:02:43Z** (Entry 5): the TAB ID rule and the absolute 12; a
+       one-sided domain excluded as untestable; the TS span Geometric(1/4); AudioMNIST MIT;
+     - **H2 needs ≥ 2 scored domains, 13:26:23Z.** The run ledger has no time for this one;
+       the transcript has the answer.
+     - **closure Q1–Q4, 14:57:05Z, and Q5–Q8, 14:58:35Z** (closure register §1). Both came
+       after `predict` had written the P0 outputs, and before anyone had read them. The
+       controller's first read was at 14:58:54Z, and the user first saw μ values at
+       15:01:23Z (prereg §15 C1).
+     - **the P0 near-saturation finding, 16:05:06Z:** "Freeze as filed + disclose".
+       `frac_unstable_eq` is an exploratory secondary.
+     - **the private remote `ObvMamut/jepa-mu-prereg`, 17:59:24Z.**
+     - **at 17:59:38Z** the user stepped away and asked for full autonomy.
+  3. **The user has not reviewed the G1 confirmations.** These are prereg §16.4 items 1–18:
+     executor readings, executor pins and controller rulings that the user has not seen. Items
+     19–23 are the records this entry carries.
+     - At the tag they are **frozen as written, labelled, and pending the user's
+       confirmation.**
+     - The user reviews them after this tag and before any GPU run.
+     - A rejection is filed as a dated entry in `prereg/amendment-0-g1-confirmations.md`,
+       tagged `prereg-v1.0.1` (later entries `prereg-v1.0.2`, …), with the user's written
+       approval (A07). Its tag message repeats the manifest hash, so 06 §7.3's check 2 keeps
+       passing.
+     - "The gate-3 grid freeze is amendment 1" is unchanged.
+     - Integrity holds, because before any GPU run no benefit data can exist. A rejection can
+       be informed by P0's μ values and nothing else.
+- **Deviation from prereg §2, the receipt source.**
+  - **What §2 named:** the receipt time as the `created_at` of the tag's CreateEvent in
+    `gh api repos/ObvMamut/jepa-mu-prereg/events`.
+  - **What happened:** that list stayed **empty**. It was polled 40 times, every 30 s, from
+    19:23 to 19:43Z, and once more before this commit.
+  - **Receipt used instead,** GitHub's repository activity API
+    (`gh api repos/ObvMamut/jepa-mu-prereg/activity`):
+    - `branch_creation` of `refs/heads/phase1-p0`, with `after` = `8051120b…` (the freeze
+      commit, which the tag certifies), **timestamp 2026-11-18T19:28:02Z server**;
+    - with the repository's `pushed_at`, **2026-11-18T19:28:05Z server**. That is the last
+      push, the tag push.
+  - **What it costs:** none in substance. It is a server-side time for the exact commit
+    frozen, which the tag names, and it is self-reported like the CreateEvent would have been.
+  - **Archive:** the raw responses are in `docs/audits/g1/github/`.
+  - **If a CreateEvent appears later,** a later entry appends it.
+- **Correction of Entry 5** (Entry 5 is immutable; this replaces nothing in it):
+  1. **Entry 5 item 3's consequences** are the executor's statement of what the edge rule
+     implies, not user decisions (04 §7.3 item 3). They were presented as part of the user's
+     decision. The consequences: an excluded domain has no CI, so it counts toward neither side
+     of "≥ 2 domains", and its resolvable cells still count toward the 12.
+  2. **The one-sided exclusion's trigger** is narrowed by a controller ruling interpreting the
+     user's "exclude". It now reads: the filed predictions over the post-G3 *grid* cells are all
+     one class. Entry 5's "resolvable cells" is replaced, and the resolvable-cell case is
+     scored as filed (04 §7.3 items 2 and 5; 99 line 28).
+  3. **A user decision not in Entry 5:** H2 needs at least 2 scored domains, and fewer is
+     underpowered (13:26:23Z; 04 §7.3; 99 line 30).
+  4. **Entry 5's Records cite "01-model.md Flag 25".** The TS-span confirmation is in the
+     edited Flag 19 bullet (01 §3.2); Flag 25 is the reader path.
+  5. **Entry 5 item 4's "realized mean ≈ 3.11"** is the mean of the *conditioned*
+     distribution. The spans actually placed differ, because of overlap rejection and
+     trimming (01 §3.2).
+- **Correction of this file's header** (closure register A66). The header and comment text
+  stay as they are, because the file is append-only. Read them as follows:
+  - line 27, "the same ordering as 05 §5.1": read "05 §4.3";
+  - line 46, "(05 §5.1 step 5)": read "(05 §4.3 step 5)";
+  - the "Next: Entry 6" comment, "05 §5.1 step 5": read "05 §4.3 step 5".
+- **Correction of a controller record** (final review M1). The run ledger's line "data
+  exclusions 720 on cifar100/ctx/pis rows, 0 elsewhere" was wrong. The filed counts:
+  - 720 on those rows, except `cifar100ctx70` at 768, because token 54 is also never in
+    context at ratio 0.70;
+  - `wafer` 1, `spokenarabicdigits` 296, Adult 6.
+
+  These are properties of the data and masks. Two decisions sit near the D7 floor: wafer's
+  excluded mode at 1.43× below it, and starlightcurves' smallest kept mode at 1.24× above it.
+  Both are TS alternates. No filed number changes (prereg §18).
+- **Records:**
+  - `prereg/preregistration.md`: §2 freeze procedure, §15 deviations and timing, §16
+    decisions and pending confirmations, §18 P0 observed, §19 the manifest inlined;
+  - `prereg/MANIFEST-v1.sha256`;
+  - `docs/audits/g1/`: the timeline, the arXiv feed, the verify and freeze logs, the
+    fresh-clone log, and the raw GitHub JSON in `github/`;
+  - `docs/audits/scripts/g1/`: the freeze scripts, verbatim;
+  - `docs/superpowers/phase2-prep/closure-register.md`;
+  - the run ledger `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/progress.md`, the
+    controller's working record (git-ignored).
+- **Commit / tag:**
+  - **This entry's commit:** subject `ledger: gate 1 passed`.
+  - **The freeze commit:** `8051120b2a9126be18909a6e428120b18c9b2bf3`, subject `prereg: freeze
+    mu pipeline + predictions (gate 1)`, committed 2026-11-18T19:22:05Z (local).
+  - **Tag:** `prereg-v1`, annotated, tag object `21ffbdc6d4aa95b91b6757f3b2abcab91d1509d0`,
+    tagger date 2026-11-18T19:22:05Z (local). Its message carries:
+    - the line "`8051120b…; Wed Nov 18 07:22:05 PM UTC 2026; sha256(MANIFEST-v1)=dcbe8ea4…c99aa`";
+    - sha256(prereg) = `b946e3a800bbcb6a0103f8e1ed631007d403b9d5d2ef0f660e610ff0acb4e0f7`;
+    - the clock note.
+  - **Remote:** `github.com/ObvMamut/jepa-mu-prereg`, private, created 19:27:54Z server.
+    `phase1-p0` was pushed at 19:22:26–30Z local and `prereg-v1` at 19:22:30–33Z local.
+    `refs/tags/prereg-v1` on the remote → `21ffbdc6…`.
+  - **GitHub receipt (server):** freeze commit at **19:28:02Z**; last push, the tag, by
+    **19:28:05Z** (see Deviation above).
+- **Open items carried forward:**
+  1. **The user reviews prereg §16.4 items 1–18** before any GPU run. A rejection goes to
+     amendment-0, as described above.
+  2. **Phase-2 preflight requirements** (06 §2, §7.3; final review I2/M3/M4):
+     - check the installed packages against `uv.lock`;
+     - check sha256(manifest) against the tag message (check 2);
+     - make every μ or `verify` call through `uv run --frozen`, with `env -i` plus the pinned
+       variables;
+     - Phase-2 code never imports `jepa_mu.mu.predict`.
+  3. **G2:** the P1 pilot, the smoke pair `cifar100pis0020` / `cifar100pis0010` and the 1 h
+     thermal re-bench. G2 is where 07 D9's scope risk (μ at init vs after equilibration) first
+     meets data.
+  4. **Still open from earlier entries:**
+     - the sweep estimate, a planning number for test (ii) only;
+     - 07 Flags 19a/19b, now the A57/A58 glosses (prereg §16.4 items 1–2).
+  5. **Phase 2 planning** (the GPU training stack) starts with the user.
+
+<!-- Next: Entry 7 — G2 (pilot P1 + smoke pair + thermal re-bench), 05 §5.1–§5.2. -->

@@ -82,16 +82,17 @@ section; review 1 §4.4 called the un-frozen alternative "a garden of forking pa
 | Question selection (binding decision) | ✅ done | `research/question/decision-memo.md` |
 | Hypotheses + experiment design (~208 runs, ≈177 GPU-h) | ✅ done | `research/question/research-question.md`, `experiment-design.md` |
 | Documentation pass (this file, architecture specs, paper outline, red-team audit) | ✅ done | `docs/` (audit log: `docs/architecture/99-redteam-report.md`) |
-| Implementation (code) | in progress (Phase 1 CPU slice, branch phase1-p0) | `src/`, `configs/` |
-| μ-pipeline freeze (gate 1) | ⬜ not started (the user signed off two pre-freeze design checkpoints on 2026-11-09 and decided the G3 budget test on 2026-11-18; the user confirmed the five G1-checklist items on 2026-11-18, ledger entry 5; the P0 run has not happened) | pre-registration doc, hash, timestamp; `results/gate-ledger.md` entries 1–5; `docs/architecture/07-mu-estimator.md` §8 |
+| Implementation (code) | Phase 1 CPU slice ✅ done (branch `phase1-p0`: data, tokenizers, masks, μ pipeline, H5 controls, recipes; 744 tests). Phase 2 (GPU training stack) ⬜ not started | `src/`, `configs/`, `tests/` |
+| μ-pipeline freeze (gate 1) | ✅ done 2026-11-18. P0 ran μ on all 37 pool rows (77 cells) on CPU, 0 GPU-h; not degenerate (10/24 grid cells saturated, 0 zero). Frozen as commit `8051120`, tag `prereg-v1`, pushed to the private remote `ObvMamut/jepa-mu-prereg` (GitHub receipt in ledger entry 6). **Pending:** the user reviews prereg §16.4's G1 confirmations before any GPU run; a rejection is an amendment-0 entry | `prereg/preregistration.md`, `prereg/MANIFEST-v1.sha256`, `prereg/predictions-v1.csv`; `results/gate-ledger.md` entries 1–6; `docs/audits/p0/`, `docs/audits/g1/` |
 | Pilot (gate 2) + grid freeze (gates 3–4) | ⬜ not started | — |
 | Grid phases P2–P7 | ⬜ not started | `runs/` (does not exist yet) |
 | Analysis, paper, arXiv submission | ⬜ not started | `docs/paper/` |
 
 **GPU-hours spent so far: 0** (only `tools/bench_gpu.py` micro-benchmarks, 2026-11-08).
-Nothing in the experiment matrix has run. The raw trees of all 20 dataset slugs are on disk
-(≈ 5.6 GB raw, plus a ≈ 2.6 GB downloads cache; `docs/architecture/03-data.md` §2). The
-final processed builds are made in the plan's Task 14 data pass.
+Nothing in the experiment matrix has run. The raw trees and processed builds of all 20
+dataset slugs are on disk (`docs/architecture/03-data.md` §2; manifests in `data/manifests/`).
+**Next:** the user's review of prereg §16.4, then Phase 2 planning (GPU training stack) and
+G2, the pilot (M3 below).
 
 ## 4. Roadmap: from here to arXiv
 

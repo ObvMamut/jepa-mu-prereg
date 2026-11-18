@@ -20,3 +20,15 @@ not in the frozen set.
 environment (`uv run --frozen python -I <script> …`); several write their outputs under a
 scratch directory passed on the command line or set at the top of the script, and some
 read `data/processed/` (train split only).
+
+**`g1/`, the G1 freeze scripts** (added 2026-11-18, archived verbatim). These are the two
+scripts the controller ran to freeze the pre-registration. Their output is
+`docs/audits/g1/freeze.log`.
+- `freeze.sh` checks that the certified bytes have not changed since `f21e44b`, then fills the
+  placeholders, runs the tests, makes the one freeze commit and makes the annotated tag. It
+  does not push.
+- `fill_freeze.py` fills the prereg's three `[TBD-FREEZE]` placeholders, and aborts unless each
+  one matches exactly once.
+
+Both contain absolute paths to the controller's scratch directory, which no longer exists.
+Read them as a record of what was run, not as tools to re-run.

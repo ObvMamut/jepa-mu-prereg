@@ -51,3 +51,26 @@ no training and no benefit data existed at any point before the freeze.
 - every docs commit after `19459bd`.
 
 prereg §15 part C lists them.
+
+## Before P0, the G1 checklist (added at Entry 6)
+
+Same source and clock as above. Both answers came before P0 started (14:25:58).
+
+| Laptop clock (UTC) | Event |
+|---|---|
+| 13:02:43 | The user answers the G1-checklist questions: the TAB ID rule and absolute 12 confirmed; a one-sided domain excluded; the TS span Geometric(1/4) kept; AudioMNIST MIT confirmed (ledger Entry 5) |
+| 13:26:23 | The user answers: H2 needs ≥ 2 scored domains (the progress record has no time for this decision; prereg §16.4 item 19) |
+
+## The freeze and the push (added at Entry 6)
+
+| Laptop clock (UTC) | GitHub clock (UTC) | Event |
+|---|---|---|
+| 19:18:32–19:22:05 | | `freeze.sh`: the fill; `test_prereg` 4 passed; `make check` 744 passed; `verify --hash-only` exit 0; the freeze commit `8051120`; the tag `prereg-v1` (`freeze.log`) |
+| 19:22:21 | 19:27:54 (`created_at`) | `gh repo create jepa-mu-prereg --private --source . --remote origin` |
+| 19:22:26–19:22:30 | **19:28:02** (activity `branch_creation`, after = `8051120`) | `git push origin phase1-p0` |
+| 19:22:30–19:22:33 | **19:28:05** (`pushed_at`) | `git push origin prereg-v1` |
+| 19:22:57–19:26:34 | | A fresh clone *from GitHub* at `prereg-v1` passes: 124/124 OK, hashes equal the tag message, `make check` 744 passed (`fresh-clone-prereg-v1.log`) |
+| 19:26:45–19:43:03 | | The full bitwise `verify` from that clone exits 0 |
+
+The laptop-to-GitHub difference here, ≈ 5 min 30 s on each push row, matches the measured
+≈ 328 s clock offset plus the few seconds each push took.

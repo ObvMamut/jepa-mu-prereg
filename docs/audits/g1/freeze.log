@@ -1,0 +1,28 @@
+== 0. preconditions (2026-11-18T19:18:32Z)
+certified bytes unchanged since f21e44b (HEAD and working tree); sha256sum -c OK
+== 1. fill the three placeholders (2026-11-18T19:18:32Z)
+filled 3 placeholders; sha256(manifest) = dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa
+== 2. checks at the freeze tree (2026-11-18T19:18:32Z)
+....                                                                     [100%]
+4 passed in 0.04s
+........................................................................ [ 96%]
+........................                                                 [100%]
+744 passed, 1 deselected in 211.18s (0:03:31)
+verify --hash-only rc 0
+== 3. the freeze commit (2026-11-18T19:22:05Z)
+freeze commit 8051120b2a9126be18909a6e428120b18c9b2bf3; git diff --quiet f21e44b 8051120b2a9126be18909a6e428120b18c9b2bf3 over the 124 certified paths: exit 0
+== 4. the tag (2026-11-18T19:22:05Z)
+object 8051120b2a9126be18909a6e428120b18c9b2bf3
+type commit
+tag prereg-v1
+tagger ObvMamut <obvmamut@proton.me> 1795029725 +0100
+
+8051120b2a9126be18909a6e428120b18c9b2bf3; Wed Nov 18 07:22:05 PM UTC 2026; sha256(MANIFEST-v1)=dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa
+
+Gate-1 freeze of the mu pipeline, its P0 predictions and the pre-registration (05 §4.3).
+
+sha256(prereg/preregistration.md)=b946e3a800bbcb6a0103f8e1ed631007d403b9d5d2ef0f660e610ff0acb4e0f7
+
+Times are the laptop clock, measured about 328 s behind GitHub's server clock on 2026-11-18; the GitHub receipt time is the external timestamp.
+tag object 21ffbdc6d4aa95b91b6757f3b2abcab91d1509d0
+== done (2026-11-18T19:22:05Z)

@@ -1,0 +1,51 @@
+# Fresh clone of prereg-v1 from github.com/ObvMamut/jepa-mu-prereg (private), local clock
+start 2026-11-18T19:22:57Z
+warning: refs/tags/prereg-v1 21ffbdc6d4aa95b91b6757f3b2abcab91d1509d0 is not a commit!
+Note: switching to '8051120b2a9126be18909a6e428120b18c9b2bf3'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+clone rc=0
+HEAD 8051120b2a9126be18909a6e428120b18c9b2bf3 (detached at tag); tag object 21ffbdc6d4aa95b91b6757f3b2abcab91d1509d0
+object 8051120b2a9126be18909a6e428120b18c9b2bf3
+type commit
+tag prereg-v1
+tagger ObvMamut <obvmamut@proton.me> 1795029725 +0100
+
+8051120b2a9126be18909a6e428120b18c9b2bf3; Wed Nov 18 07:22:05 PM UTC 2026; sha256(MANIFEST-v1)=dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa
+
+--- sha256sum -c prereg/MANIFEST-v1.sha256
+rc=0 ; OK lines 124 of 124; non-OK: 0
+sha256(MANIFEST) dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa
+sha256(preregistration.md) b946e3a800bbcb6a0103f8e1ed631007d403b9d5d2ef0f660e610ff0acb4e0f7
+--- uv sync --frozen
+sync rc=0
+--- verify --hash-only
+hash-only rc=0
+--- make check
+make check rc=0
+........................                                                 [100%]
+744 passed, 1 deselected in 209.41s (0:03:29)
+git status --porcelain: []
+end 2026-11-18T19:26:34Z
+# Full bitwise verify (checks 1–3) from the fresh GitHub clone at prereg-v1 (code, configs, manifests, outputs from the clone; processed data read from the main checkout's data/ via --data-root)
+command (in clone): uv run --frozen python -I -m jepa_mu.mu.verify --data-root <main>/data --out prereg/mu-v1
+start 2026-11-18T19:26:45Z end 2026-11-18T19:43:03Z (laptop clock); exit status 0
+Elapsed (wall clock) 16:17.82 s
+Maximum resident set size 2483268 KB
+stdout: []
+stderr: []
+clone git status --porcelain: []
