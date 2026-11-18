@@ -684,14 +684,18 @@ def _check_splits(slug: str, manifest: dict, out: Path, labels: dict) -> dict[st
         absent = np.setdiff1d(classes, labels[s])
         if absent.size:
             raise _fail(slug, check, f"class(es) {absent.tolist()} absent from {s}")
-    for name, k in _SUBSETS.items():
-        sub = read_index_file(out / f"{name}.json")
-        n = sizes["train"]
-        ok = sub.size == min(k, n) and (sub.size == 0 or (sub[0] >= 0 and sub[-1] < n))
-        if not ok or (sub.size > 1 and (np.diff(sub) <= 0).any()):
-            raise _fail(slug, check, f"{name}.json must be min({k}, {n}) = {min(k, n)} sorted "
-                        f"unique indices into the train split")  # fmt: skip
+    for name in _SUBSETS:
+        _check_subset(slug, check, name, read_index_file(out / f"{name}.json"), sizes["train"])
     return sizes
+
+
+def _check_subset(slug: str, check: str, name: str, sub: np.ndarray, n: int) -> None:
+    """``name``.json must hold min(k, n) sorted unique indices into the n-row train split."""
+    k = _SUBSETS[name]
+    ok = sub.size == min(k, n) and (sub.size == 0 or (sub[0] >= 0 and sub[-1] < n))
+    if not ok or (sub.size > 1 and (np.diff(sub) <= 0).any()):
+        raise _fail(slug, check, f"{name}.json must be min({k}, {n}) = {min(k, n)} sorted "
+                    f"unique indices into the train split")  # fmt: skip
 
 
 def _check_tensors(slug: str, arrays: dict, sizes: dict[str, int], manifest: dict) -> None:
@@ -826,6 +830,31 @@ def load_split(
     """Return ``(x, y)`` of one split, after re-hashing its file against the manifest."""
     arrays = load_arrays(slug, split, data_root)
     return arrays["x"], arrays["y"]
+
+
+def load_index(slug: str, name: Literal["medprobe", "mu_subsample"], data_root: Path) -> np.ndarray:
+    """A train-split index file (``medprobe.json`` or ``mu_subsample.json``) as int64 indices
+    into the train split, after checking the file's sha256 against
+    ``manifest["split_sha256"][name]`` (digest 04 G22).
+
+    Why here and not ``mu.reader.load_index``: that one is frozen with the μ pipeline and takes
+    the manifest and train size from its caller. Training and the mediator snapshots read the
+    medprobe set through the same hash-checked path as ``load_arrays``. Past the hash, the
+    contents get check 3b's subset rule (min(k, n_train) sorted unique indices inside the train
+    split), so a hand-edited manifest that re-pins a bad file still fails loudly.
+    """
+    if name not in _SUBSETS:
+        raise ValueError(f"index file must be one of {tuple(_SUBSETS)}, got {name!r}")
+    manifest = read_manifest(slug, data_root)
+    if not manifest or "processed_sha256" not in manifest:
+        raise _fail(slug, "load_index", "not built; run fetch first")
+    _require_keys(slug, manifest)
+    path = processed_dir(slug, manifest["prep_version"], data_root) / f"{name}.json"
+    if not path.is_file() or sha256_file(path) != manifest["split_sha256"][name]:
+        raise _fail(slug, "load_index", f"{name}.json is missing or does not match the manifest")
+    idx = read_index_file(path)
+    _check_subset(slug, "load_index", name, idx, manifest["split_counts"]["train"])
+    return idx
 
 
 # ------------------------------------------------------------------ CLI
