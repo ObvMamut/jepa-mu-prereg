@@ -282,7 +282,7 @@ dataset — ties are handled by average ranks in Spearman):
 |---|---|---|---|
 | C1 | Dataset size | log₁₀(n_train) (train-split sample count, `03-data.md` §4) | dataset |
 | C2 | Spectral-decay slope | OLS slope of log λ_i vs log i over ranks i = 1…min(64, #nonzero), with #nonzero = #{λ_i > 10⁻¹²·λ_max} (implementation pins below the table), computed on **`lam_centred`**, as `c2_spectral_slope(ds.lam_centred)` and never on `ds.lam` (07 §7.1): the eigenvalues of the **centred (not standardized) covariance** of the identical flattened raw-token subsample the μ pipeline used for that cell (`07-mu-estimator.md` D2; `03-data.md` §5.2). "It's just the spectrum" is thus tested on literally the same data μ saw. μ's own data side stays uncentred (Eq. 2); C2 is centred so that the mean's rank-one term does not dominate λ₁ (user ruling 2026-11-09, 07 §8 item 9, glossed in experiment-design §5) | cell (tokenizer-dependent) |
-| C3 | Intrinsic dimension | MST-based ID estimator (arXiv:2606.03338 — the most reliable label-free family per arXiv:2608.23182) on the raw tokenized representations of the 2,048-sample medprobe set (pre-encoder, flattened per sample), CPU. The estimator is quoted verbatim and every free choice pinned (P1–P13) in §6.1 | dataset×tokenizer |
+| C3 | Intrinsic dimension | MST-based ID estimator (arXiv:2606.03338 — the most reliable label-free family per arXiv:2608.23182) on the raw tokenized representations of the 2,048-sample medprobe set (pre-encoder, flattened per sample), CPU. The estimator is quoted verbatim and every free choice pinned (P1–P13) in §6.1. C3 files the log-log slope m **always** (`c3_mst_slope`) and d = 1/(1 − m) only when m < 1 (`c3_mst_id`, empty otherwise); **H5 ranks C3 by m** (§6.1 P12, §7.5) | dataset×tokenizer |
 | C4 | Data-side-only μ | unstable-mode count with the predictor-side factor replaced by its grid-wide geometric mean (exact construction in `01-model.md`; which side does the work?) | cell |
 | C5 | Predictor-side-only μ | the mirror ablation: data-side factor replaced by its grid-wide geometric mean | cell |
 | C6 | One-epoch diagnostic | §5's epoch-1 centred-RankMe slope | cell (requires 1 training epoch) |
@@ -298,8 +298,9 @@ Flag 11).
 - **C1:** `c1_log_size(n_train)` returns `math.log10(n_train)` for an int n_train ≥ 1. A bool
   or a float is rejected, because a count that arrives as a float has been computed
   somewhere it should not have been.
-- **C2, the floor:** "#nonzero" means #{λ_i > 10⁻¹²·λ_max}, with a strict `>`. It is the same
-  relative floor as 07 D7. Why: on the null space, `eigh` returns rounding-level values of
+- **C2, the floor:** "#nonzero" means #{λ_i > 10⁻¹²·λ_max}, with a strict `>`. It is 07 D7's
+  relative floor, imported from the frozen `spectrum.py` as `EXCLUDE_REL` rather than
+  restated, so the two cannot drift apart. Why: on the null space, `eigh` returns rounding-level values of
   about 10⁻¹⁶·λ_max, of either sign. On a log axis those values would be the most extreme
   points of the fit, and they measure nothing.
 - **C2, the input:** one descending float64 spectrum. An ascending one is rejected, not
@@ -429,19 +430,19 @@ subsection N is Algorithm 1's number of points, not the coordinate count that 07
 
 | # | Free choice | Pin | Why |
 |---|---|---|---|
-| P1 | The point set Z | The **distinct** rows of `x_flat`. Row j is dropped iff its Euclidean distance to some earlier row is exactly 0. The rest keep their order, and N is their count | Algorithm 1's input is "the set of representations", and Definition 3.2 counts \|X\| over subsets, so a repeated row is one point. This is not cosmetic: counting every row twice halves the estimate (table F). Repeats do occur here, since every constant z-normed series maps to the zero row (03 §3.1) |
+| P1 | The point set Z | The **distinct** rows of `x_flat`. Row j is dropped iff its Euclidean distance to some earlier row is exactly 0. The rest keep their order, and N is their count | Algorithm 1's input is "the set of representations", and Definition 3.2 counts \|X\| over subsets, so a repeated row is one point. This is not cosmetic: counting every row twice halves the estimate (table F). Repeats do occur here, since every constant z-normed series maps to the zero row (03 §3.1). Two consequences, both recorded in `C3Result` as `n_distinct` and `n_sizes`: a **single** repeat makes N = 2,047, so the grid loses its n = 2,048 point (15 sizes) and every subsample is redrawn; and the zero row can act as a **hub** (see "Reading the table") |
 | P2 | n_min | 128 | The grid then spans a factor of 16 in n at N = 2,048, a long lever arm for the slope. The smallest tree still has 127 edges. Table B: across five grids the 5-cube's mean moves by ≤ 0.11, so this choice is not load-bearing |
 | P3 | Δ | 128 (= n_min) | The sizes become the multiples k·128, which end exactly at N = 2,048: 16 sizes |
 | P4 | The grid's endpoint | Sizes n_min:Δ:N in the inclusive colon sense: {128k : k ≥ 1, 128k ≤ N}. At n = N the "subsample" is Z itself | Algorithm 1's loop and its regression vector disagree. We follow the regression vector, because the estimate is computed from it and it keeps E and log n the same length. The n = N point is also the most informative size |
 | P5 | Sampling | One subsample per size, as the loop says. Without replacement, `rng.choice(N, size=n, replace=False)`, then sorted ascending. Each size is drawn independently | "sample(Z, n)" of a set is a subset: with replacement would create coincident points. Sorting gives each submatrix a canonical order. Independent draws follow the loop as written |
-| P6 | Seeding | A fresh `numpy.random.default_rng(0)` created inside each `c3_mst_id` call and consumed in grid order. The global RNG is never used | `rng(0)` is the project's subsample convention (01 §6.2). A per-call generator makes C3 a pure function of `x_flat`, as the masks' per-row generator does (07 D3), so pool order cannot change any value |
+| P6 | Seeding | A fresh `numpy.random.default_rng(0)` created inside each `c3_mst` call and consumed in grid order. The global RNG is never used | `rng(0)` is the project's subsample convention (01 §6.2). A per-call generator makes C3 a pure function of `x_flat`, as the masks' per-row generator does (07 D3), so pool order cannot change any value |
 | P7 | Computing distances | `scipy.spatial.distance.pdist(x_flat, "euclidean")` once, in float64, then `squareform`. Each subsample reads its submatrix | This is Eq. 2's ‖·‖₂. `pdist` evaluates each pair as √Σ(x − y)² directly, so identical rows give exactly 0, with no ‖x‖² + ‖y‖² − 2x·y cancellation. It calls no BLAS, so the thread count cannot change it. A submatrix is bit-identical to recomputing the subsample's distances (checked) |
 | P8 | Passing the graph to scipy | `scipy.sparse.csgraph.minimum_spanning_tree` on a CSR upper triangle with **every pair stored explicitly**. An exact 0 is stored as the smallest positive float and summed as 0. The tree must have n − 1 edges | scipy's **dense** input path treats every entry within about 10⁻⁸ of 0 as "no edge". Measured on scipy 1.17.1: two coincident points plus a third at distance 1 give a length of 2.0 instead of 1.0, and a pair at 10⁻⁹ is dropped the same way. The sparse path has no such tolerance (a test compares it with an independent Prim's algorithm) |
 | P9 | Ties | No tie-break is needed. L is the `math.fsum` of the tree's edge weights | Every MST of a graph has the same multiset of edge weights, so L is unique even when the tree is not. `fsum` is correctly rounded, so the order in which scipy lists the edges cannot matter. L is the same to the bit whichever tied tree comes back |
 | P10 | The fit | Unweighted OLS with an intercept, of y = ln L_n on x = ln n, in closed form: m = Σ(x − x̄)(y − ȳ) / Σ(x − x̄)², every sum by `math.fsum` | This is the paper's "linear regression of the log-log plot". The slope does not depend on the log base. The closed form needs no BLAS |
-| P11 | The output | d = 1/(1 − m), a float, not rounded | It is the paper's relation. Definition 3.2's d ∈ ℕ is the population quantity, while the regression estimate is real-valued. Rounding would also create artificial ties in H5's Spearman |
-| P12 | m ≥ 1 | Raise `ValueError` | There, d = 1/(1 − m) is negative or infinite, and Eq. 3's exponent (d − 1)/d is below 1 for every finite d. The control raises rather than file an invented number. A failure at P0 is then a logged pre-freeze event, like 03's prep aborts. Table E: even isotropic noise in ℝ³⁰⁷² stays below 1 (m = 0.99897), so the guard is for extreme cases such as a regular simplex, which a test uses |
-| P13 | The input contract | 2-D, float64, finite, and at least 3 grid sizes, i.e. N ≥ 384 distinct rows. Anything else raises `ValueError` | With two sizes any line fits exactly. Every pool row has at least 900 medprobe rows (03 §5.3) |
+| P11 | The output | `C3Result(slope_m, id_d, n_distinct, n_sizes)`: the slope m always; `id_d` = d = 1/(1 − m) as a float, not rounded, when m < 1 | d is the paper's relation. Definition 3.2's d ∈ ℕ is the population quantity, while the regression estimate is real-valued. Rounding would also create artificial ties in H5's Spearman |
+| P12 | m ≥ 1 | *Fix round 1, controller ruling:* **file m; file d only when m < 1.** At m ≥ 1, `id_d` is `None` (JSON null, an empty CSV field) and nothing raises. H5 ranks C3 by m (§7.5) | d = 1/(1 − m) is negative or infinite at m ≥ 1, because Eq. 3's exponent (d − 1)/d is below 1 for every finite d; so d cannot be filed there, but m can. Ranking by m loses nothing: 1/(1 − m) is strictly increasing on m < 1, so the ranks agree wherever d exists, and a cell with m ≥ 1 simply takes the top rank, with no sentinel and no extra rule. **m ≥ 1 is not rare** (table G): a few far outliers produce it, seed-dependently. Each outlier at distance R adds an edge of about R to a size-n subsample with probability about n/N, a term linear in n on top of the bulk's n^((d−1)/d), which steepens the log-log line past 1 when the outliers happen to be drawn at the large sizes. *(The first version raised here and called m ≥ 1 an extreme case. That was false.)* |
+| P13 | The input contract | 2-D, float64, C-contiguous (as `spectrum.data_side_from_x`) and finite; pairwise distances finite; at least 3 grid sizes, i.e. N ≥ 384 distinct rows. Anything else raises `ValueError`, and so does a non-finite m | With two sizes any line fits exactly. Every pool row has at least 900 medprobe rows (03 §5.3). Finite coordinates of order 10²⁰⁰ overflow √Σ(x − y)², and an infinite L would give a NaN m, which must never be filed |
 
 ```mermaid
 flowchart LR
@@ -452,8 +453,10 @@ flowchart LR
   E --> F["L_n = MST length<br/>explicit sparse edges, fsum<br/>P8–P9"]
   F --> G["OLS slope m<br/>of ln L on ln n<br/>P10"]
   G --> H{"m < 1 ?"}
-  H -- yes --> I["d = 1/(1 − m)<br/>P11"]
-  H -- no --> J["ValueError<br/>P12"]
+  H -- yes --> I["id_d = 1/(1 − m)<br/>P11"]
+  H -- no --> J["id_d = None<br/>P12"]
+  I --> K["C3Result: slope_m (always; H5 ranks by it),<br/>id_d, n_distinct, n_sizes"]
+  J --> K
 ```
 
 **Measured accuracy: the basis of the test tolerances.** The paper reports no numeric
@@ -494,6 +497,46 @@ accuracy for dim_MST, so we measured one.
   and counted as 2,048 points (that is, without P1) give 2.445. With P1, the doubled set
   gives exactly the distinct set's value, which a test checks.
 
+*Tables G and H (fix round 1, 2026-11-18, measured with the final `c3_mst`).* The Task 12
+review supplied the constructions (its scripts `p12.py`, `dedup.py` and `adultlike.py`); the
+numbers below were re-run here.
+
+*Table G: m ≥ 1 is reached by plain outliers, seed-dependently.* 2,048 rows; C3 seeds 0–3.
+The 5-cube rows move 3 rows by a Gaussian offset of norm about R.
+
+| Input | seed 0 | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|
+| 5-cube (ℝ⁶⁴) + 3 outliers, R ≈ 10 | m 0.800 (d 4.99) | 0.814 (5.38) | 0.809 (5.24) | 0.750 (3.99) |
+| 5-cube (ℝ⁶⁴) + 3 outliers, R ≈ 100 | **1.031** (null) | **1.042** (null) | **1.019** (null) | 0.664 (2.97) |
+| 5-cube (ℝ⁶⁴) + 3 outliers, R ≈ 1,000 | **1.777** (null) | **1.749** (null) | **1.724** (null) | 0.723 (3.60) |
+| Cauchy coordinates (Student t, 1 df), ℝ⁶⁴ | 0.802 (5.04) | 0.711 (3.46) | **1.090** (null) | **1.104** (null) |
+| Gaussian ℝ²⁵⁶, 5 rows scaled ×50 | **1.027** (null) | **1.022** (null) | 0.995 (210.3) | 0.943 (17.5) |
+
+The pinned test case (`test_c3_files_the_slope_when_m_reaches_1`) is the 5-cube of table A,
+data seed 1000, with 3 rows moved by exactly 100 along random unit directions: m = 1.0665 at
+C3 seed 0, and 1.0665–1.0667 for six different directions.
+
+*Table H: seed variance at high d̂.* The same data, with only the C3 seed changed.
+
+| Input (2,048 rows) | C3 seeds | d̂ mean | d̂ SD | CV | m mean | m SD |
+|---|---|---|---|---|---|---|
+| 5-cube (ℝ⁶⁴), table C | 0–9 | 4.62 | 0.10 | 2.2% | — | — |
+| Adult-like synthetic table (3 draws) | 0–5 | 14.3–15.9 | 0.78–1.41 | 5.4–8.9% | 0.930–0.937 | 0.004–0.006 |
+| Gaussian ℝ²⁵⁶ | 0–4 | 98.5 | 13.4 | 13.6% | 0.98970 | 0.00138 |
+| Gaussian ℝ¹⁰²⁴ | 0–4 | 281.4 | 44.2 | 15.7% | 0.99637 | 0.00064 |
+
+The Adult-like table is the review's synthetic stand-in for Adult's tokenization: 6
+standardized numeric columns with Adult-like marginals plus 8 one-hot blocks of R6 widths.
+It is not the real dataset.
+
+*The zero-row hub (P1).* One row set to 0, against the same data without it (C3 seed 0):
+
+| Input (2,048 rows) | without | with one zero row |
+|---|---|---|
+| Gaussian ℝ²⁵⁶ | m 0.9909 (d 109.3) | m 0.9289 (d 14.1) |
+| z-normed white noise, T = 128 | m 0.9839 (d 62.3) | m 0.9317 (d 14.6) |
+| z-normed random walks, T = 128 | m 0.9213 (d 12.71) | m 0.9214 (d 12.72) |
+
 **Reading the table.**
 - *Accurate at low d, biased low at high d.* The estimator is within 0.15 for d ≤ 3, then
   falls short as d grows: −0.39 at d = 5 and −1.5 at d = 10. That is the expected
@@ -503,13 +546,37 @@ accuracy for dim_MST, so we measured one.
   converging as n grows. We are capped at the medprobe's 2,048 rows.
 - *The order survives.* The bias grows steadily with d, and the dimensions stay ordered
   (2 < 5 < 8, with gaps far larger than the SD). That is what H5 needs, because C3 enters
-  only through ranks (§7.5). It is also why C3 should be read as a rank, never as a
+  only through ranks, the ranks of m (§7.5). It is also why C3 should be read as a rank, never as a
   dimension.
 - *Noise reads as dimension.* Isotropic noise gives a very high estimate that grows with
   the ambient dimension. Raw tokens with a large noise floor will therefore get large C3
   values. That is a property of the estimator, and the analysis should read it that way.
 - *The alternates are biased a little more* (−0.5 at d = 5, against −0.39 at 2,048 rows).
   A C3 comparison that includes a swapped-in alternate carries that offset.
+- *Outliers make m ≥ 1 ordinary (table G).* An outlier at distance R adds an edge of about R
+  whenever it is drawn, which happens to a size-n subsample with probability about n/N. That
+  adds a term linear in n, and whether it lands at the small or the large sizes is luck: the
+  same data give m = 1.04 on one seed and 0.66 on another. This is why d is not filed at
+  m ≥ 1 and why H5 ranks C3 by m (P12, §7.5).
+- *C3 is noisy at high d̂ (table H).* One subsample per size (P5) leaves a seed CV of about
+  2% at d̂ ≈ 5, 5–9% on the Adult-like table and 14–16% at d̂ ≈ 100–300. In m units the SD
+  is small (≤ 0.006), but ranks are what count. A noisy control correlates less with
+  anything, so it is easier for μ to beat by H5's Δρ ≥ 0.10: **the noise favours μ in H5.**
+  The pin stays as the paper's algorithm (one subsample per size), and the paper should
+  report this when it reports H5 against C3.
+- *The zero-row hub (P1).* After P1, every constant z-normed series is the single zero row
+  (03 §3.1). It lies at distance about √T from every other z-normed series (each has mean 0
+  and variance about 1, so its norm is about √T; the +1e-8 in 03's denominator makes it
+  "about"), while two series with correlation ρ lie about √(2T(1 − ρ)) apart. When series are
+  weakly correlated (ρ small, noise-like), the zero row is closer to every point than the
+  points are to each other: a hub that shortens many edges whenever it is drawn, which
+  lowers m. One constant series moves z-normed white noise from d 62.3 to 14.6, but leaves
+  correlated random walks unchanged. `n_distinct` < the row count flags that a repeat
+  exists; whether the pool has constant series is a data question for P0.
+- *One repeat moves the grid (P1, P4).* A single repeated row makes N = 2,047, so the grid
+  ends at 1,920 (`n_sizes` = 15) and every subsample is redrawn. The change is resampling
+  noise, not a bias: on Gaussian ℝ²⁵⁶, 109.3 becomes 87.7, which is 1.6 of table H's SDs
+  (review measurement, `dedup.py`).
 
 **The test tolerances (pinned here).**
 - `test_c3_linear_subspace`: 2,048 points uniform in [0,1]⁵, isometrically embedded in ℝ⁶⁴,
@@ -521,8 +588,11 @@ accuracy for dim_MST, so we measured one.
 - `test_c3_circle`, the second known-dimension manifold (d = 1 in ℝ¹⁰): |d̂ − 1| ≤ 0.05.
   - The band is |bias| + 4 SD from tables A and C, 0.02, widened to 0.05.
   - The realized value is 1.011.
-- `test_c3_orders_dimensions`: d̂(2-cube) < d̂(5-cube) < d̂(8-cube) at the same seed. The
-  realized values are 1.946 < 4.787 < 7.058.
+- `test_c3_orders_dimensions`: d̂(2-cube) < d̂(5-cube) < d̂(8-cube) at the same seed, in m
+  as well as in d. The realized values are 1.946 < 4.787 < 7.058.
+- `test_c3_files_the_slope_when_m_reaches_1` (fix round 1) records P12. The table-G test case
+  gives m = 1.0665 with `id_d` None and no error (asserted: 1.03 < m < 1.10, leaving room for
+  BLAS in the test's QR embedding). The regular simplex `eye(512)` gives m > 1.
 
 **Cost.** At the largest input (2,048 × 3,072), one call takes 3.3 s on the laptop's CPU,
 with a peak RSS of about 300 MB: a 32 MB distance matrix, plus one submatrix of at most
@@ -749,6 +819,10 @@ flowchart TD
   distribution of Δρ = ρ_pooled(μ) − ρ_pooled(control). Pass for a control requires
   **both**: point estimate Δρ ≥ 0.10 **and** one-sided 90% bootstrap CI for Δρ entirely
   above 0. H5 passes only if μ clears *every* control.
+- **C3 enters H5's Spearman ranking through `c3_mst_slope` (m)**, never through
+  `c3_mst_id` (d). Why: 1/(1 − m) is strictly increasing on m < 1, so the two give identical
+  ranks wherever d exists, and m stays defined where d does not (m ≥ 1, §6.1 P12; Task 12
+  fix round 1, controller ruling).
 
 ### 7.6 Pre-registered thresholds, restated verbatim (frozen at gate 1)
 
@@ -926,11 +1000,25 @@ adjudication in `99-redteam-report.md` §6.4).**
     - *A scipy pitfall, recorded so nobody "simplifies" P8 away.* The dense input path to
       `minimum_spanning_tree` drops every entry within about 10⁻⁸ of 0 as a non-edge. That
       silently lengthens the tree whenever rows coincide.
-    - *m ≥ 1 raises (P12) rather than returning ±inf.* The canonical JSON writer rejects
-      non-finite floats anyway (`utils/hashing.py`). Isotropic noise in ℝ³⁰⁷² stays at
-      m = 0.99897, so m ≥ 1 is not expected on the pool. If it does occur at P0, it is a
-      pre-freeze event that needs a ruling.
+    - *m ≥ 1 (P12).* The first version raised there, claiming that only an extreme input
+      such as a regular simplex reaches m ≥ 1. The Task 12 review showed this was false:
+      three outliers at distance ≈ 100 in a 5-cube, Cauchy coordinates and five Gaussian rows
+      scaled ×50 all give m ≥ 1 on some seeds (§6.1 table G).
+      *Fix round 1 (2026-11-18), controller ruling:* C3 files m always and d only when
+      m < 1 (otherwise null), and H5 ranks C3 by m (§7.5). It costs one CSV column:
+      Task 13 adds `c3_mst_slope`, leaves `c3_mst_id` empty when m ≥ 1, and puts
+      `n_distinct` in the cell JSON. The docs batch, not this task, updates 07 §7's column
+      list.
+    - *Seed noise at high d̂ (table H, fix round 1).* With one subsample per size (P5), the
+      same data give d̂ with a coefficient of variation of about 5–16% across C3 seeds,
+      growing with d̂. A noisier control has a lower |ρ|, which makes it easier for μ to beat.
+      **So this noise favours μ in H5**, and a pass against C3 is the weaker for it.
+    - *The zero-row hub (P1, fix round 1).* After P1, all constant z-normed series are one
+      point, and that point is equidistant from every z-normed series. It moves C3 a lot when
+      it is closer to the data than the data are to each other, as with white-noise-like
+      rows, and hardly at all for smooth, correlated series (§6.1). `n_distinct` records
+      whether a repeat occurred.
     - *C2's "#nonzero" is now written out* as #{λ_i > 10⁻¹²·λ_max}, strict, which is 07 D7's
       floor. Plan Task 12 already used it; the §6 table said only "#nonzero".
-    - *Red team:* confirm P1 (set semantics), P4 (the inclusive endpoint) and P12 (raise,
-      not inf) before gate 1.
+    - *Red team:* confirm P1 (set semantics) and P4 (the inclusive endpoint) before gate 1.
+      P12 is now the controller's ruling.

@@ -11,16 +11,21 @@ What it provides
 ----------------
 * ``c1_log_size(n_train)``: C1 = log10 of the train-split sample count (04 §6).
 * ``c2_spectral_slope(lam)``: C2 = OLS slope of log λ_i on log i over ranks
-  i = 1..min(64, #{λ > 1e-12·λ_max}). Task 13 calls it as ``c2_spectral_slope(ds.lam_centred)``,
+  i = 1..min(64, #{λ > 1e-12·λ_max}), the floor being ``spectrum.EXCLUDE_REL`` (07 D7). Task 13 calls it as ``c2_spectral_slope(ds.lam_centred)``,
   **never** on ``ds.lam`` (user ruling 2026-11-09; 07 D2, §7.1). The uncentred spectrum's λ₁ is
   dominated by the mean term x̄x̄ᵀ, which would make the fit measure the mean instead of the
   spectrum's decay. ``test_c2_centred_vs_uncentred_on_a_large_mean`` shows the difference.
-* ``c3_mst_id(x_flat)``: C3 = the MST intrinsic dimension of the raw tokenized medprobe rows,
-  ``x_flat = tokenizers.flatten(tokenize(spec, x_medprobe))``, shape (2048, N) float64 (or the
-  whole train split for the four small alternates, 03 §5.3).
+* ``c3_mst(x_flat) -> C3Result``: C3 = the MST intrinsic-dimension fit of the raw tokenized
+  medprobe rows, ``x_flat = tokenizers.flatten(tokenize(spec, x_medprobe))``, shape (2048, N),
+  C-contiguous float64 (or the whole train split for the four small alternates, 03 §5.3).
+  ``C3Result`` files the log-log slope ``slope_m`` **always** and the dimension
+  ``id_d = 1/(1 − m)`` only when m < 1, else ``None`` (P11, P12; controller ruling, Task 12 fix
+  round 1). **H5 ranks C3 by m** (04 §7.5): 1/(1 − m) is strictly increasing on m < 1, so the
+  ranks agree wherever d exists, and m stays defined where d does not. Plain outliers do push
+  m to 1 or above (04 §6.1 table G), so "d only" would leave cells without a value.
 * ``mst_length(x)``: the Eq. 2 length of the rows' minimum spanning tree. C3 computes the same
   quantity from its precomputed distance matrix; the function is exposed for the tests.
-* The pins as module constants (``C2_*``, ``C3_*``), each explained in 04 §6.1.
+* The pins as module constants (``C2_MAX_RANK``, ``C3_*``), each explained in 04 §6 and §6.1.
 
 Provenance (C3)
 ---------------
@@ -51,20 +56,23 @@ Determinism and the frozen-core rules (01 §6.6)
   ``math.fsum``, which is correctly rounded and therefore independent of order. C2 and C3
   are bit-identical run to run, whatever the thread settings.
 * One explicit generator, ``numpy.random.default_rng(C3_SEED)``, is created fresh inside each
-  ``c3_mst_id`` call. The global RNG is never touched. A C3 value is therefore a pure function
+  ``c3_mst`` call. The global RNG is never touched. A C3 value is therefore a pure function
   of ``x_flat``, and the order in which datasets are processed cannot change it.
 """
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from scipy.sparse import csr_array
 from scipy.sparse.csgraph import minimum_spanning_tree
 from scipy.spatial.distance import pdist, squareform
 
-# C2 (04 §6): the rank cap and the relative "nonzero" floor (the same 1e-12 as 07 D7).
+# The relative "nonzero" floor is 07 D7's, imported rather than restated so the two cannot drift.
+from jepa_mu.mu.spectrum import EXCLUDE_REL
+
+# C2 (04 §6): the rank cap.
 C2_MAX_RANK = 64
-C2_REL_FLOOR = 1e-12
 
 # C3 (04 §6.1): subsample grid n_min:Δ:N (P2-P4), the generator's seed (P6) and the fewest
 # grid sizes a fit may use (P13).
@@ -78,6 +86,16 @@ C3_MIN_SIZES = 3
 # No real distance can equal it: the smallest positive √Σ(x − y)² is about 2.2e-162. C3 drops
 # repeated rows first (P1), so only ``mst_length`` on a multiset ever stores it.
 _ZERO_EDGE = float(np.nextafter(0.0, 1.0))
+
+
+@dataclass(frozen=True)
+class C3Result:
+    """What C3 files per dataset × tokenizer (04 §6.1 P11, P12). H5 ranks by ``slope_m``."""
+
+    slope_m: float  # m: OLS slope of ln L_n on ln n (P10). Always finite and always filed
+    id_d: float | None  # d = 1/(1 − m) when m < 1; None (JSON null) when m >= 1 (P12)
+    n_distinct: int  # N: rows left after P1 (== x_flat.shape[0] when no row repeats)
+    n_sizes: int  # len(n_min:Δ:N): 16 at N = 2,048, but 15 at N = 2,047 (one repeat)
 
 
 # --------------------------------------------------------------------------- C1
@@ -109,9 +127,9 @@ def c2_spectral_slope(lam: np.ndarray) -> float:
     if lam.size == 0 or not lam[0] > 0.0:
         raise ValueError("lam has no positive eigenvalue")
     # In a descending array the values above the floor are a prefix, so ranks 1..k are lam[:k].
-    k = min(C2_MAX_RANK, int(np.count_nonzero(lam > C2_REL_FLOOR * lam[0])))
+    k = min(C2_MAX_RANK, int(np.count_nonzero(lam > EXCLUDE_REL * lam[0])))
     if k < 2:
-        raise ValueError(f"only {k} eigenvalue(s) above {C2_REL_FLOOR:g}·λ_max: no slope")
+        raise ValueError(f"only {k} eigenvalue(s) above {EXCLUDE_REL:g}·λ_max: no slope")
     ranks = np.arange(1, k + 1, dtype=np.float64)
     return _ols_slope(np.log(ranks), np.log(lam[:k]))
 
@@ -127,11 +145,11 @@ def mst_length(x: np.ndarray) -> float:
     _check_points(x, "x")
     if x.shape[0] < 2:
         raise ValueError(f"x needs at least 2 rows, got {x.shape[0]}")
-    return _tree_length(squareform(pdist(x, metric="euclidean")))
+    return _tree_length(_distances(x, "x"))
 
 
-def c3_mst_id(x_flat: np.ndarray) -> float:
-    """C3: dim_MST of the rows of ``x_flat`` by arXiv:2606.03338 Algorithm 1, pinned in 04 §6.1.
+def c3_mst(x_flat: np.ndarray) -> C3Result:
+    """C3: the dim_MST fit of the rows of ``x_flat`` (arXiv:2606.03338 Alg. 1; 04 §6.1).
 
     1. Distances (P7): ``pdist(x_flat, "euclidean")`` once, in float64. Every subsample's
        distances are read from that matrix, which gives the same bits as recomputing them.
@@ -143,13 +161,17 @@ def c3_mst_id(x_flat: np.ndarray) -> float:
        ``rng.choice(N, size=n, replace=False)``, sorted; one subsample per size.
     5. Length (P8, P9): L_n = the Eq. 2 length of that subsample's MST, through
        ``scipy.sparse.csgraph.minimum_spanning_tree``.
-    6. Fit (P10, P11): m = the OLS slope of ln L_n on ln n, with an intercept; d = 1/(1 − m).
+    6. Fit (P10): m = the OLS slope of ln L_n on ln n, with an intercept.
+    7. Output (P11, P12): ``slope_m`` = m always; ``id_d`` = 1/(1 − m) if m < 1, else None.
+       m >= 1 is a value, not an error: a few far outliers produce it (table G), because each
+       one adds a long edge to a size-n subsample with probability about n/N.
 
-    Raises ValueError (P12, P13) on a non-float64, non-2-D or non-finite input, on fewer than
-    3 grid sizes (N < 384 distinct rows) and on m >= 1, where d = 1/(1 − m) is undefined.
+    Raises ValueError (P13) on an input that is not 2-D, float64, C-contiguous and finite, on
+    pairwise distances that overflow float64, on fewer than 3 grid sizes (N < 384 distinct
+    rows) and on a non-finite m.
     """
     _check_points(x_flat, "x_flat")
-    dist = squareform(pdist(x_flat, metric="euclidean"))  # (n, n) float64; 32 MB at n = 2,048
+    dist = _distances(x_flat, "x_flat")  # (n, n) float64; 32 MB at n = 2,048
     repeat = np.triu(dist == 0.0, k=1).any(axis=0)  # row j repeats an earlier row (P1)
     if repeat.any():
         keep = np.flatnonzero(~repeat)
@@ -170,12 +192,14 @@ def c3_mst_id(x_flat: np.ndarray) -> float:
         # Distinct rows have pairwise distances > 0, so every L_n > 0 and its log is defined.
         lengths.append(_tree_length(dist[np.ix_(idx, idx)]))
     m = _ols_slope([math.log(n) for n in sizes], [math.log(v) for v in lengths])
-    if not m < 1.0:
-        raise ValueError(
-            f"log-log slope m = {m!r} >= 1: L(MST) grows at least linearly in n, so "
-            "d = 1/(1 - m) is undefined (04 §6.1 P12)"
-        )
-    return 1.0 / (1.0 - m)
+    if not math.isfinite(m):
+        raise ValueError(f"log-log slope m = {m!r} is not finite")
+    return C3Result(
+        slope_m=m,
+        id_d=1.0 / (1.0 - m) if m < 1.0 else None,
+        n_distinct=n_rows,
+        n_sizes=len(sizes),
+    )
 
 
 # --------------------------------------------------------------------------- helpers
@@ -184,8 +208,18 @@ def _check_points(x: np.ndarray, name: str) -> None:
         raise ValueError(f"{name} must be a 2-D array (n_samples, n_coords)")
     if x.dtype != np.float64:
         raise ValueError(f"{name} must be float64, got {x.dtype}")
+    if not x.flags.c_contiguous:  # as spectrum.data_side_from_x (07 §7.1 step 1)
+        raise ValueError(f"{name} must be C-contiguous")
     if not np.all(np.isfinite(x)):
         raise ValueError(f"{name} must be finite")
+
+
+def _distances(x: np.ndarray, name: str) -> np.ndarray:
+    """(n, n) float64 Euclidean distances by ``pdist`` (P7); raises if any overflows float64."""
+    condensed = pdist(x, metric="euclidean")
+    if not np.all(np.isfinite(condensed)):
+        raise ValueError(f"pairwise distances of {name} are not finite (float64 overflow)")
+    return squareform(condensed)
 
 
 def _tree_length(dist: np.ndarray) -> float:

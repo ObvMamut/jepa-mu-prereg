@@ -1,15 +1,16 @@
 """Tests for the gate-1 FROZEN H5 trivial-baseline controls (``jepa_mu.mu.controls``, Task 12).
 
-Spec: docs/architecture/04-evaluation.md §6 (the C1-C3 table) and §6.1 (C3: arXiv:2606.03338's
+Spec: docs/architecture/04-evaluation.md §6 (the C1-C3 table), §6.1 (C3: arXiv:2606.03338's
 estimator quoted verbatim, every free choice pinned as P1-P13, and the measured bias table the
-tolerances below come from); 07-mu-estimator.md D2 and §7.1 (C2 reads ``lam_centred``, never
-``lam``). Each test checks the code against something it did not compute: a closed form, an
+tolerances below come from) and §7.5 (H5 ranks C3 by its slope m); 07-mu-estimator.md D2 and
+§7.1 (C2 reads ``lam_centred``, never ``lam``). Each test checks the code against something it did not compute: a closed form, an
 independent O(n²) Prim's algorithm, ``numpy.polyfit``, or a manifold of known dimension.
 
 Nothing here reads real data. All inputs are synthetic and seeded with explicit generators.
 """
 
 import math
+import os
 import subprocess
 import sys
 
@@ -17,8 +18,9 @@ import numpy as np
 import pytest
 import scipy.linalg
 
-from jepa_mu.mu import controls
-from jepa_mu.mu.controls import c1_log_size, c2_spectral_slope, c3_mst_id, mst_length
+from jepa_mu.mu import controls, spectrum
+from jepa_mu.mu.controls import C3Result, c1_log_size, c2_spectral_slope, c3_mst, mst_length
+from jepa_mu.mu.spectrum import centred_covariance, second_moment
 
 # 04 §6.1 "Measured accuracy": the 5-cube in R^64 at N = 2,048 has mean 4.611 and SD 0.138 over
 # 10 data draws (bias -0.389). The band is |bias| + 4 SD = 0.94, rounded up to 1.0.
@@ -69,19 +71,26 @@ def _prim_length(x: np.ndarray) -> float:
 
 
 def _eigs_desc(m: np.ndarray) -> np.ndarray:
-    """07 §7 linear algebra: eigh of the symmetrized matrix, eigenvalues only, descending."""
-    return scipy.linalg.eigh((m + m.T) / 2.0, eigvals_only=True)[::-1].copy()
+    """07 §7 linear algebra: eigh (the input is already symmetrized), descending."""
+    return scipy.linalg.eigh(m, eigvals_only=True)[::-1].copy()
 
 
 def _lam_uncentred(x: np.ndarray) -> np.ndarray:
-    """DataSide.lam's recipe (07 D2): eigenvalues of Σ = XᵀX / n."""
-    return _eigs_desc(x.T @ x / x.shape[0])
+    """DataSide.lam's recipe (07 D2): eigenvalues of Σ = XᵀX / n, from the frozen spectrum.py."""
+    return _eigs_desc(second_moment(x))
 
 
 def _lam_centred(x: np.ndarray) -> np.ndarray:
-    """DataSide.lam_centred's recipe (07 D2): X_c = X - mean, C = X_cᵀX_c / n."""
-    xc = x - x.mean(axis=0)
-    return _eigs_desc(xc.T @ xc / x.shape[0])
+    """DataSide.lam_centred's recipe (07 D2): eigenvalues of C = X_cᵀX_c / n (spectrum.py)."""
+    return _eigs_desc(centred_covariance(x))
+
+
+def _with_outliers(x: np.ndarray, k: int, radius: float, seed: int) -> np.ndarray:
+    """x with its first k rows moved by ``radius`` along random unit directions."""
+    u = np.random.default_rng(seed).standard_normal((k, x.shape[1]))
+    out = x.copy()
+    out[:k] += radius * u / np.linalg.norm(u, axis=1, keepdims=True)
+    return out
 
 
 # --------------------------------------------------------------------------- C1
@@ -195,22 +204,41 @@ def test_mst_length_ties_exact():
 # --------------------------------------------------------------------------- C3
 def test_c3_linear_subspace():
     """2,048 points uniform in a 5-D cube, linearly (isometrically) embedded in R^64."""
-    x = _cube(2048, 5, 64, seed=1000)
-    d = c3_mst_id(x)
-    assert abs(d - 5.0) <= TOL_CUBE5, d
+    r = c3_mst(_cube(2048, 5, 64, seed=1000))
+    assert isinstance(r, C3Result) and (r.n_distinct, r.n_sizes) == (2048, 16)
+    assert r.id_d is not None and abs(r.id_d - 5.0) <= TOL_CUBE5, r
+    assert r.id_d == 1.0 / (1.0 - r.slope_m)  # P11: d is exactly the paper's relation of m
 
 
 def test_c3_circle():
     """A second known-dimension manifold: the unit circle (d = 1) in R^10."""
-    x = _circle(2048, 10, seed=1000)
-    d = c3_mst_id(x)
-    assert abs(d - 1.0) <= TOL_CIRCLE, d
+    r = c3_mst(_circle(2048, 10, seed=1000))
+    assert r.id_d is not None and abs(r.id_d - 1.0) <= TOL_CIRCLE, r
 
 
 def test_c3_orders_dimensions():
-    """C3 is used through ranks (Spearman, 04 §7.5): it must order cubes of d = 2 < 5 < 8."""
-    ds = [c3_mst_id(_cube(2048, d, 64, seed=1000)) for d in (2, 5, 8)]
-    assert ds[0] < ds[1] < ds[2], ds
+    """C3 is used through ranks (Spearman, 04 §7.5): cubes of d = 2 < 5 < 8 are ordered, and
+    ranking by m (what H5 uses) gives the same order as ranking by d wherever d exists."""
+    rs = [c3_mst(_cube(2048, d, 64, seed=1000)) for d in (2, 5, 8)]
+    assert rs[0].slope_m < rs[1].slope_m < rs[2].slope_m, rs
+    assert rs[0].id_d < rs[1].id_d < rs[2].id_d, rs
+
+
+def test_c3_files_the_slope_when_m_reaches_1():
+    """P12 (controller ruling, Task 12 fix round 1): m >= 1 is filed, not raised.
+
+    Three outliers at distance 100 from a 5-cube of 2,048 rows. Each one adds a ~100 edge to a
+    size-n subsample with probability about n/N, a term linear in n that steepens the log-log
+    line past 1 (04 §6.1 table G: m = 1.0665 here). d = 1/(1 - m) is undefined there, so
+    ``id_d`` is None, while m still ranks the cell (at the top) in H5.
+    """
+    r = c3_mst(_with_outliers(_cube(2048, 5, 64, seed=1000), k=3, radius=100.0, seed=0))
+    assert r.slope_m >= 1.0 and r.id_d is None, r
+    assert 1.03 < r.slope_m < 1.10, r  # the recorded value, 1.0665, with room for BLAS in QR
+    assert (r.n_distinct, r.n_sizes) == (2048, 16)
+    # The vertices of a regular simplex are the extreme case: L = (n - 1)·√2, so m > 1.
+    simplex = c3_mst(np.eye(512))
+    assert simplex.slope_m > 1.0 and simplex.id_d is None
 
 
 def test_c3_reproduces_the_pinned_procedure():
@@ -223,7 +251,10 @@ def test_c3_reproduces_the_pinned_procedure():
         idx = np.sort(rng.choice(512, size=n, replace=False))  # P5: without replacement
         lengths.append(_prim_length(x[idx]))
     m = np.polyfit(np.log(sizes), np.log(lengths), 1)[0]  # P10: OLS of log L on log n
-    assert c3_mst_id(x) == pytest.approx(1.0 / (1.0 - m), rel=1e-10)
+    r = c3_mst(x)
+    assert r.slope_m == pytest.approx(m, rel=1e-10)
+    assert r.id_d == pytest.approx(1.0 / (1.0 - m), rel=1e-10)
+    assert (r.n_distinct, r.n_sizes) == (512, 4)
 
 
 def test_c3_deterministic():
@@ -231,19 +262,20 @@ def test_c3_deterministic():
     x = _cube(1024, 4, 16, seed=11)
     np.random.seed(123)
     state = np.random.get_state()
-    a = c3_mst_id(x)
+    a = c3_mst(x)
     after = np.random.get_state()
     assert state[0] == after[0] and np.array_equal(state[1], after[1]) and state[2:] == after[2:]
     np.random.seed(999)  # a different global seed cannot matter: the generator is internal
-    b = c3_mst_id(x)
-    assert a == b  # bit for bit
+    b = c3_mst(x)
+    assert a == b  # every field, bit for bit
 
 
 def test_c3_grid_adapts_to_small_alternates():
     """The four small alternates have 900 or 1,075 medprobe rows (03 §5.3): grid 128:128:N."""
-    for n_rows in (900, 1075):
-        d = c3_mst_id(_cube(n_rows, 3, 8, seed=5))
-        assert math.isfinite(d) and 2.0 < d < 3.5
+    for n_rows, n_sizes in ((900, 7), (1075, 8)):  # 128..896 and 128..1024
+        r = c3_mst(_cube(n_rows, 3, 8, seed=5))
+        assert (r.n_distinct, r.n_sizes) == (n_rows, n_sizes)
+        assert r.id_d is not None and 2.0 < r.id_d < 3.5, r
 
 
 def test_c3_drops_repeated_rows():
@@ -253,14 +285,19 @@ def test_c3_drops_repeated_rows():
     series maps to the zero row (03 §3.1)."""
     x = _cube(1024, 3, 8, seed=2)
     with_repeats = np.vstack([x, x[:300], x[5:10]])
-    assert c3_mst_id(with_repeats) == c3_mst_id(x)
+    r = c3_mst(with_repeats)
+    assert r == c3_mst(x) and r.n_distinct == 1024
 
 
-def test_c3_rejects_superlinear_growth():
-    """The vertices of a regular simplex: L = (n - 1)·√2 grows faster than n, so m > 1 and
-    d = 1/(1 - m) is undefined (P12). The control raises rather than file a number."""
-    with pytest.raises(ValueError, match="slope"):
-        c3_mst_id(np.eye(512))
+def test_c3_one_repeat_drops_the_top_grid_point():
+    """P1 with P4: a single repeated row makes N = 2,047, so the grid stops at 1,920 (15 sizes)
+    and every subsample is redrawn from a different population. The result is exactly that of
+    the 2,047 distinct rows; ``n_distinct`` and ``n_sizes`` record it (04 §6.1 P1)."""
+    x = _cube(2048, 5, 64, seed=1000)
+    x[-1] = x[0]
+    r = c3_mst(x)
+    assert (r.n_distinct, r.n_sizes) == (2047, 15)
+    assert r == c3_mst(np.ascontiguousarray(x[:2047]))
 
 
 @pytest.mark.parametrize(
@@ -272,19 +309,24 @@ def test_c3_rejects_superlinear_growth():
         (np.zeros((512, 4)), "1 distinct row"),  # one point, repeated
         (np.ones((512, 3), dtype=np.float32), "float64"),
         (np.ones(512), "2-D"),
+        (np.asfortranarray(np.random.default_rng(1).standard_normal((512, 3))), "C-contiguous"),
         (np.full((512, 3), np.nan), "finite"),
+        # Finite coordinates whose squared differences overflow: no distance, so no m.
+        (np.random.default_rng(1).standard_normal((512, 3)) * 1e200, "pairwise distances"),
     ],
 )
 def test_c3_rejects_bad_input(bad, match):
     with pytest.raises(ValueError, match=match):
-        c3_mst_id(bad)
+        c3_mst(bad)
 
 
 def test_c3_pins_are_the_documented_constants():
-    """04 §6.1's pins as module constants (the gate-1 hash covers this file)."""
+    """04 §6 and §6.1's pins as module constants (the gate-1 hash covers this file)."""
     assert (controls.C3_N_MIN, controls.C3_DELTA, controls.C3_SEED) == (128, 128, 0)
     assert controls.C3_MIN_SIZES == 3
-    assert (controls.C2_MAX_RANK, controls.C2_REL_FLOOR) == (64, 1e-12)
+    assert controls.C2_MAX_RANK == 64
+    # C2's floor is 07 D7's, imported from the frozen spectrum.py rather than restated.
+    assert controls.EXCLUDE_REL is spectrum.EXCLUDE_REL and spectrum.EXCLUDE_REL == 1e-12
 
 
 # --------------------------------------------------------------------------- frozen-core rule
@@ -297,3 +339,41 @@ def test_controls_import_is_torch_free():
         "assert not bad, bad\n"
     )
     subprocess.run([sys.executable, "-I", "-c", code], check=True)
+
+
+_THREAD_PROBE = """
+import numpy as np
+from jepa_mu.mu.controls import c2_spectral_slope, c3_mst
+# Inputs built without BLAS (elementwise ops only), so only the controls could depend on threads.
+rng = np.random.default_rng(4)
+x = np.ascontiguousarray(rng.uniform(size=(1024, 6)) * np.array([1.0, 1.0, 1.0, 0.5, 0.1, 0.01]))
+x[:2] += 50.0  # two far rows, so the outlier path is exercised as well
+lam = np.sort(rng.uniform(size=200))[::-1].copy()
+r = c3_mst(x)
+print(repr(r.slope_m), repr(r.id_d), r.n_distinct, r.n_sizes, repr(c2_spectral_slope(lam)))
+"""
+
+
+def test_controls_thread_invariant_across_subprocesses():
+    """C2 and C3 are bit-identical at 1 and 8 BLAS/OpenMP threads (01 §6.6 item 2).
+
+    It must be a subprocess: this directory's conftest pins in-process BLAS to 1 thread, and a
+    thread pool is sized once, when numpy loads. The environment is scrubbed to PATH plus the
+    thread variables, and ``-I`` drops PYTHONPATH, the user site and the working directory.
+    """
+    outs = []
+    for threads in ("1", "8"):
+        env = {"PATH": os.environ.get("PATH", "")}
+        env.update(
+            dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), threads)
+        )
+        res = subprocess.run(
+            [sys.executable, "-I", "-c", _THREAD_PROBE],
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        outs.append(res.stdout)
+    assert outs[0] == outs[1], outs
+    assert outs[0].split()[2:4] == ["1024", "8"]

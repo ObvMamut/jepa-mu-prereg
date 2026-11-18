@@ -790,7 +790,7 @@ data-layer findings of the same sync are in §6.5.
 
 Both still need a user ruling or a marked gloss before the paper quotes them.
 
-### 6.5 Phase-1 implementation findings (data layer)
+### 6.5 Phase-1 implementation findings (data layer, μ core and controls)
 
 Added 2026-11-18 in the pre-G1 docs sync. These come from Phase 1 Tasks 5 and 7–9 (masks,
 the time-series loaders, the audio loaders, the tabular and CIFAR loaders). Each finding
@@ -879,11 +879,14 @@ day by Task 12 (the H5 controls).
       is annotated. §6.2 line 20's "p_tgt is 0.435–0.437 everywhere" is the oracle's
       figure and is left as the record of what was proposed.
 13. *04 Flag 11 — C3 is quoted from arXiv:2606.03338, and its free choices are pinned (04 §6.1,
-    P1–P13; Task 12):* **ACCEPT as the executor's pins, for the Task 12 review to confirm.**
-    The load-bearing pins are P1 (repeated rows count once), P4 (the inclusive endpoint), P8
-    (explicit sparse edges, against scipy's dense zero-as-no-edge rule) and P12 (raise on
-    m ≥ 1). The test tolerances come from 04 §6.1's measured bias table, because the paper
-    reports no numeric accuracy.
+    P1–P13; Task 12):* **ACCEPT as the executor's pins, with P12 replaced by the controller's
+    ruling (fix round 1).** C3 files the slope m always and d = 1/(1 − m) only when m < 1
+    (otherwise null), and H5 ranks C3 by m (04 §7.5), because the review showed that plain
+    outliers give m ≥ 1 (04 §6.1 table G), which falsified the first version's "extreme case
+    only" rationale for raising. The other load-bearing pins are P1 (repeated rows count once),
+    P4 (the inclusive endpoint) and P8 (explicit sparse edges, against scipy's dense
+    zero-as-no-edge rule). The test tolerances come from 04 §6.1's measured bias table,
+    because the paper reports no numeric accuracy.
 
 ---
 
