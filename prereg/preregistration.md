@@ -1,15 +1,20 @@
 # Pre-registration `prereg-v1`: the μ pre-flight gauge for JEPA pretraining benefit
 
 **Status: DRAFT, not frozen.** Written ahead of the freeze (plan
-`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`, Task 15 Steps 1–2). Every
-value that exists only after the P0 μ run or at the freeze itself is an explicit
-`FILL AT FREEZE` placeholder naming the file or command that produces it. Nothing in this
-draft has been committed under the `prereg-v1` tag.
+`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`, Task 15 Steps 1–2; fix round 1
+after review r1). Every value that exists only after the P0 μ run or at the freeze itself is an
+explicit `FILL AT FREEZE` placeholder naming the file or command that produces it. No version
+of this file has been tagged `prereg-v1` yet.
 
 <!-- FILL AT FREEZE: replace the status paragraph above with "Frozen at gate 1 on <YYYY-MM-DD>
-UTC. The commit that adds this file is tagged prereg-v1; the tag message carries that commit's
-hash and sha256(prereg/MANIFEST-v1.sha256) (05 §4.3 step 4)." The date is `date -u +%F` at the
-freeze commit (plan Task 15 Step 5). -->
+UTC. The freeze commit, which contains this file's final version, is tagged prereg-v1; the tag
+message carries that commit's hash and sha256(prereg/MANIFEST-v1.sha256) (05 §4.3 step 4)."
+Earlier drafts of this file exist in the history and are not the pre-registration. The date is
+`date -u +%F` at the freeze commit (plan Task 15 Step 5). -->
+
+**The user's G1-checklist decisions are made** (2026-11-18, recorded in gate-ledger Entry 5):
+all five items of §16 are decided, and the text below follows them. The G1 freeze itself will
+be gate-ledger Entry 6.
 
 ---
 
@@ -30,10 +35,12 @@ Anyone can then check, mechanically, that nothing moved after the outcomes becam
 
 **What binds.** Where this document quotes a binding file, the binding file is the
 authority, and the quote must match it. The H1–H5 thresholds are checked by a test
-(`tests/test_prereg.py::test_thresholds_verbatim`), which parses
-`research/question/research-question.md` §4 at run time and fails if any paragraph here
-differs from it. Where this document summarizes a spec (`docs/architecture/0*.md`), the
-spec *at the freeze commit* is the full statement, and the pointer names the section.
+(`tests/test_prereg.py::test_thresholds_verbatim`). It parses RQ §4 and this document's §5
+at run time, with HTML comments removed, and fails unless the ten threshold paragraphs (one
+**Quantitative prediction** and one **Falsification** per hypothesis) are equal on both sides,
+after whitespace is normalized. Other quotes in this document are not machine-checked. Where
+this document summarizes a spec (`docs/architecture/0*.md`), the spec *at the freeze commit* is
+the full statement, and the pointer names the section.
 
 **Abbreviations.** "01" … "07" and "99" are `docs/architecture/01-model.md` …
 `07-mu-estimator.md` and `99-redteam-report.md`. "RQ" is
@@ -60,7 +67,7 @@ freeze each is replaced by its value, and none may remain.
 
 The plan's Task 15 Step 2 adds: the SC-A/B/C rule (§11), the alternates swap rule (§12.2),
 the D9 scope risk (§13), the environment (§14), the pre-freeze deviations log (§15), and what
-was observed at freeze time (§18). §16 lists the decisions the user records at G1.
+was observed at freeze time (§18). §16 records the user's G1-checklist decisions.
 
 ---
 
@@ -119,7 +126,7 @@ flowchart LR
     M --> C
     P --> C
     C -->|hash in message| T["annotated tag prereg-v1<br/>+ sha256(MANIFEST)"]
-    T --> L["results/gate-ledger.md<br/>Entry 5 (G1)"]
+    T --> L["results/gate-ledger.md<br/>Entry 6 (G1 freeze)"]
     T --> R["private remote<br/>receipt time"]
 ```
 
@@ -133,24 +140,38 @@ flowchart LR
 4. Tag it: `git tag -a prereg-v1 -m "<commit>; <date -u>; sha256(MANIFEST-v1)=<hash>"`.
 5. Push the tag to a private remote, which records when it received the tag (plan Task 15
    Step 6; the repository name is confirmed with the user first).
-6. Append Entry 5 (G1) to the ledger, with the tag, the commit hash, the UTC timestamp, the
-   remote's receipt time and the G1 checklist (plan Task 15 Step 7).
+6. Append Entry 6 (the G1 freeze) to the ledger, with the tag, the commit hash, the UTC
+   timestamp, the remote's receipt time and the G1 checklist (plan Task 15 Step 7). Entry 5
+   already holds the user's G1-checklist decisions (§16).
 
 **How a skeptic checks it.** `git show prereg-v1` gives the commit and the manifest hash.
 Check out that commit and run `sha256sum -c prereg/MANIFEST-v1.sha256`; it must pass bit for
 bit. Then run `python -I -m jepa_mu.mu.verify`. It re-hashes the frozen set, checks the filed
 outputs against `prereg/mu-v1/OUTPUTS.sha256`, and re-runs the pipeline into scratch space and
-compares every output byte (§3, §14).
+compares every output byte (§3, §14). Two conditions apply to that last step:
+
+- **It needs the data.** The re-run reads `data/processed/`, which is not in git. Rebuild it
+  first with the data registry (`python -m jepa_mu.data.registry fetch --all`, then
+  `verify --all`). On a checkout that carries the committed manifests, the downloads must match
+  the recorded raw hashes, and every rebuilt processed file must match the recorded
+  `processed_sha256`; any difference is an `IntegrityError`, never a re-pin (03 §8.2;
+  `registry.py`'s docstring).
+- **Bit-identity is claimed on this machine only** (06 §6.1; §14). On other hardware or another
+  BLAS build the hashes in the manifest still check, but the re-run may differ in the last bits
+  of a float.
 
 **Honesty note** (05 §4.3). A local git timestamp is good evidence, not proof: a determined
 forger can backdate a commit. The independent evidence is the remote's receipt time for the
 tag. The paper will state exactly what was done and claim no more.
 
 <!-- FILL AT FREEZE: nothing can be written here in the frozen version. The remote's receipt
-time for tag prereg-v1 comes from `gh api repos/<owner>/<name>/git/refs/tags/prereg-v1` and the
-push event (plan Task 15 Step 6). It exists only after the commit that freezes this file, so it
-is recorded in results/gate-ledger.md Entry 5, not here. Replace this comment with the sentence
-"The receipt time is recorded in results/gate-ledger.md Entry 5." -->
+time for tag prereg-v1 is the server-side `created_at` of the push / CreateEvent for that tag,
+from the events API (`gh api repos/<owner>/<name>/events`), captured promptly after the push,
+because the events list is short-lived (plan Task 15 Step 6). `gh api
+repos/<owner>/<name>/git/refs/tags/prereg-v1` confirms the tag's target but carries no
+timestamp. The receipt time exists only after the commit that freezes this file, so it is
+recorded in results/gate-ledger.md Entry 6, not here. Replace this comment with the sentence
+"The receipt time is recorded in results/gate-ledger.md Entry 6." -->
 
 **Amendments are append-only** (05 §4.4). Each is `prereg/amendment-{n}-{reason}.md`, with an
 updated manifest `MANIFEST-v1.{n}.sha256` and a tag `prereg-v1.{n}`, made by the same
@@ -165,10 +186,11 @@ everything it touched as exploratory.
 ## 3. The frozen code set (05 §4.2 item 1)
 
 **Definition.** The frozen code set is the **computed transitive in-repo import closure** of
-`jepa_mu.mu.*` (`predict`, `verify`, `spectrum`, `predictor_side`, `aggregate`, `controls`),
-plus `src/jepa_mu/data/tokenizers.py` and `src/jepa_mu/data/masks.py`, plus every file under
-`configs/mu/` and `configs/backbones/`. It is produced by `jepa_mu.mu.verify.frozen_paths()`,
-not listed by hand.
+`jepa_mu.mu.*` (`predict`, `verify`, `reader`, `spectrum`, `predictor_side`, `aggregate`,
+`controls`), plus `src/jepa_mu/data/tokenizers.py` and `src/jepa_mu/data/masks.py`, plus every
+file under `configs/mu/` and `configs/backbones/`. It is produced by
+`jepa_mu.mu.verify.frozen_paths()`, not listed by hand. Its roots are every module in
+`src/jepa_mu/mu/` plus those two data files.
 
 **How the closure is computed** (`verify.py`'s docstring). Each root file is parsed with
 `ast`, never imported. Every `import jepa_mu…` or `from jepa_mu… import name` anywhere in it,
@@ -188,24 +210,32 @@ unhashed dependency. Third-party code is outside the closure; `uv.lock` pins it 
   reports any closure file the manifest does not list as `UNLISTED`, so a new in-repo import
   added to μ's code after the freeze fails the check. After the freeze, that is a deviation,
   by design.
+- **The data layer is deliberately outside it** (controller ruling, Task 13 fix round 1;
+  99 §6.5 line 26; 03 §7, 06 §2). μ reads its inputs through `jepa_mu.mu.reader`, a small
+  frozen module that uses numpy and the standard library only, and no longer through
+  `jepa_mu.data.registry`. The registry, `splits` and scikit-learn are therefore not in the
+  closure. Why: the bytes μ reads are pinned by the hashes the dataset manifests record, and
+  the manifests are pinned in §19, so the registry's code adds nothing to reproducibility. Had it
+  stayed in the closure, every later data-layer fix would have failed Phase 2's
+  `verify --hash-only`.
 
-**The closure at drafting time (informational).** Computed on 2026-11-18 with
-`uv run --frozen python -I -c "from jepa_mu.mu.verify import frozen_paths; …"` (22 files).
+**The closure at drafting time (informational).** Computed on 2026-11-18 at commit `c5159ab`
+with `uv run --frozen python -I -c "from jepa_mu.mu.verify import frozen_paths; …"` (21 files).
 The manifest in §19 is the record. This list is shown only so that a reader sees what the
-closure contains.
+closure contains. Its third-party imports are numpy, scipy, threadpoolctl and yaml, and nothing
+else.
 
 ```text
-configs/backbones/b1.yaml          src/jepa_mu/models/__init__.py
-configs/backbones/b2.yaml          src/jepa_mu/models/recipes.py
-configs/backbones/b3.yaml          src/jepa_mu/mu/__init__.py
-configs/mu/pipeline.yaml           src/jepa_mu/mu/aggregate.py
-src/jepa_mu/__init__.py            src/jepa_mu/mu/controls.py
-src/jepa_mu/data/__init__.py       src/jepa_mu/mu/predict.py
-src/jepa_mu/data/masks.py          src/jepa_mu/mu/predictor_side.py
-src/jepa_mu/data/registry.py       src/jepa_mu/mu/spectrum.py
-src/jepa_mu/data/splits.py         src/jepa_mu/mu/verify.py
-src/jepa_mu/data/tokenizers.py     src/jepa_mu/utils/__init__.py
-                                   src/jepa_mu/utils/hashing.py
+configs/backbones/b1.yaml          src/jepa_mu/mu/__init__.py
+configs/backbones/b2.yaml          src/jepa_mu/mu/aggregate.py
+configs/backbones/b3.yaml          src/jepa_mu/mu/controls.py
+configs/mu/pipeline.yaml           src/jepa_mu/mu/predict.py
+src/jepa_mu/__init__.py            src/jepa_mu/mu/predictor_side.py
+src/jepa_mu/data/__init__.py       src/jepa_mu/mu/reader.py
+src/jepa_mu/data/masks.py          src/jepa_mu/mu/spectrum.py
+src/jepa_mu/data/tokenizers.py     src/jepa_mu/mu/verify.py
+src/jepa_mu/models/__init__.py     src/jepa_mu/utils/__init__.py
+src/jepa_mu/models/recipes.py      src/jepa_mu/utils/hashing.py
                                    src/jepa_mu/utils/numeric.py
 ```
 
@@ -214,12 +244,29 @@ with its output (`uv run --frozen python -I -c "from jepa_mu.mu.verify import RE
 frozen_paths; print('\n'.join(str(p.relative_to(REPO_ROOT)) for p in frozen_paths()))"`). If
 the list differs from the drafting-time list, say which files joined or left, and why. -->
 
-**What else the manifest covers** (05 §4.2, plan Task 15 Step 3), beyond the code set: the
-dataset manifests `data/manifests/*.json` (03 §8.1, including every raw and processed hash and
-each licence), the μ outputs `prereg/mu-v1/**`, `prereg/predictions-v1.csv`,
-`prereg/recipes-v1.csv`, and `uv.lock`. 03 §8.2 check 6 (the freeze audit) asks for exactly
-this: the sha256 of the full tokenizer, mask and μ-input code path and of all manifests,
-recorded in the pre-registration.
+**What else the manifest covers** (05 §4.2, plan Task 15 Step 3; §19), beyond the code set:
+the dataset manifests `data/manifests/*.json` (03 §8.1, including every raw and processed hash
+and each licence), the μ outputs `prereg/mu-v1/**`, `prereg/predictions-v1.csv`,
+`prereg/recipes-v1.csv`, and `uv.lock`.
+
+**How the preprocessing is pinned, and how 03 §8.2 check 6 is met.** Check 6 (the freeze
+audit) asks for the sha256 of "the full tokenizer + mask + μ-input code path and of all
+manifests". The tokenizer, the masks and the μ code are hashed directly, as files of the
+closure. The preprocessing code (the z-normalization, the log-mel spectrogram, the tabular
+one-hot and level maps) is **not** a file of the closure, since the reader ruling took the data
+layer out. It is pinned **indirectly**, through each dataset manifest:
+
+- `prep_version` is the sha256-12 of the prep function, its module, the shared data-layer
+  helper modules and its config (`registry.py`'s docstring; 03 §7). A change to the
+  preprocessing code produces a new `prep_version` and a new `processed/<slug>/<prep_version>/`
+  directory, which the hashed manifest does not name.
+- `processed_sha256` and `split_sha256` record the exact bytes of `train.npz` and of the two
+  index files, and the reader refuses any file whose hash differs.
+
+So check 6 is met for the code that μ executes, and for the preprocessing through the hashes of
+what it produced. A reviewer who wants the preprocessing source itself must take it from the
+freeze commit, where the registry recomputes the recorded `prep_version` and rebuilds the same
+bytes (§2).
 
 ---
 
@@ -347,15 +394,18 @@ multiblock rows' p_tgt is the mean over the pinned 1,024 draws and is filed at P
 N = 88 is the expectation from the OpenML-declared categories; the realized widths come from
 the train split at prep and are recorded in its manifest.
 
-**The time-series span length** is an executor reading that the user confirms at G1 (§16
-item 4): ED §2's "mean span 4" is the geometric parameter p = 1/4, truncated to [1, 8] by
-conditioning, so the realized mean is ≈ 3.11 (01 §3.2, Flag 19).
+**The time-series span length** was an executor reading, and the user **confirmed** it at the
+G1 checklist (§16 item 4; gate-ledger Entry 5): ED §2's "mean span 4" is the geometric
+parameter p = 1/4, truncated to [1, 8] by conditioning, so the realized mean is ≈ 3.11
+(01 §3.2, Flag 19).
 
 <!-- FILL AT FREEZE: the realized p_tgt of every multiblock row, from the `p_tgt` field of
 prereg/mu-v1/cells/{cell_id}.json (written by `python -I -m jepa_mu.mu.predict --data-root data
 --out prereg/mu-v1`, plan Task 14 Step 5): cifar100 (expected 0.42589 on the pinned stream), the
 seven cifar100ctx* rows, and a statement that the ten cifar100pis* rows equal cifar100's. Also
-Adult's realized N from data/manifests/adult.json. -->
+Adult's realized N, which is not a manifest field: it is `len(lam_centred)` in
+prereg/mu-v1/cells/adult__b1.json (all N eigenvalues of the centred covariance, 07 D15),
+equivalently (n_modes + n_excluded) / d_fam for any adult cell. -->
 
 ### 4.4 What the pipeline writes (07 §7, D9, D13, D15)
 
@@ -381,9 +431,23 @@ unstable_count_eq, mu_max_eq, pred_init_gain, theta_star_domain, h2_predicted_po
 c3_mst_slope`. It is a pure projection of the cell JSONs: every column is a cell-file field with
 the same value, and nothing is computed while writing it.
 
-The pipeline reads only each row's `train.npz`, `mu_subsample.json` and `medprobe.json`, and
-asserts that both index sets lie inside the train split. It never opens a validation or test
-array (03 §0; `tests/mu/test_predict.py::test_reads_train_only` poisons them with NaN).
+**What the pipeline reads, and through what.** Every input goes through the frozen
+`jepa_mu.mu.reader` (§3; 99 §6.5 line 26). For each dataset slug the reader opens:
+
+1. the dataset manifest `data/manifests/<slug>.json`, and only the keys it needs from it;
+2. `data/processed/<slug>/<prep_version>/train.npz`, whose sha256 must equal the manifest's
+   `processed_sha256["train.npz"]`. The hash is taken of the very bytes that are then parsed,
+   with `allow_pickle=False`, and `x` must have the manifest's train count of rows;
+3. the two train-split index files `mu_subsample.json` and `medprobe.json` in the same
+   directory, each checked against the manifest's `split_sha256`.
+
+Any failed hash, count or shape is an `IntegrityError`, a hard abort. The reader has no split
+argument and no path to `val.npz`, `test.npz` or `splits/`: a reader that cannot name them cannot
+read them (03 §0). The reader also refuses an index list that is not sorted, unique and inside
+the train split, and `predict.py` checks each list's pinned seed and size (03 §5.1, §5.3).
+`tests/mu/test_predict.py::test_reads_train_only` poisons the validation and test arrays with
+NaN and checks that nothing changes, and `test_reader_mirrors_registry` checks that the reader
+agrees with the registry's read path on the fixture.
 
 ---
 
@@ -423,10 +487,16 @@ Binding readings, from the marked glosses on RQ H2:
 - The sign predictor is `frac_unstable` ≥ θ\*_dom, with θ\*_dom the median `frac_unstable`
   of the domain's primary cells, frozen here (gloss of 2026-11-09, second checkpoint; §6).
 - After a gate-3 tabular drop the grid has 21 cells, and the clause reads "< 12 of **21**
-  cells are sign-resolvable → underpowered". Keeping the absolute 12 is an executor
-  derivation that the user confirms at G1 (glosses of 2026-11-18; §16 item 2).
-- If a gate-3 choice leaves a domain's prediction one-sided, how it is scored is a user
-  decision at G1 (04 §7.3; §16 item 3).
+  cells are sign-resolvable → underpowered". Keeping the absolute 12 was an executor
+  derivation (glosses of 2026-11-18). The user **confirmed** it at the G1 checklist (§16
+  item 2; gate-ledger Entry 5; RQ H2 gloss "G1 confirmation, 2026-11-18, user decision").
+- If, after a gate-3 drop, swap or SC choice, a domain's **resolvable cells are all predicted
+  the same class**, that domain is **excluded** from H2 scoring and reported as *untestable
+  after G3*, as the edge rule treats a one-signed domain. It has no CI, so it counts toward
+  neither side of "≥ 2 domains"; its resolvable cells still count toward the 12; the pass test
+  reads the scored domains, and the verdict reports how many were scored. This is the user's
+  G1 decision (§16 item 3; gate-ledger Entry 5; the same RQ gloss; 04 §7.3 item 3; 99 §6.5
+  line 25). It replaces the earlier pin "score as filed".
 
 ### H3 — Factorization and the backbone-dependence mechanism (secondary)
 
@@ -505,6 +575,21 @@ at the first checkpoint (07 §8 item 5).*
 - **Frozen here, never recomputed.** Not after G2, not after a gate-3 swap, SC choice or
   tabular drop. Recomputing after gate 3 would make θ\* depend on a later choice, a second
   forking path. A domain's grid cells therefore need not split evenly around θ\* after gate 3.
+- **A domain made one-sided by gate 3 is excluded, not scored** (the user's G1 decision, §16
+  item 3; gate-ledger Entry 5; 04 §7.3 item 3; 99 §6.5 line 25). On the frozen 9 / 6 / 9
+  primary set, `>=` keeps both predicted classes non-empty unless every cell of a domain has
+  the same value. A gate-3 drop, swap or SC choice can still leave a domain's cells all on one
+  side of its frozen θ\*. Example: θ\*_tab = 1.0 because six of nine tabular cells saturate,
+  and the three cells below 1.0 belong to the slot gate 3 drops. A domain whose **resolvable
+  cells** are all predicted the same class is **not scored** (no balanced accuracy, no CI) and
+  is reported as *untestable after G3*, exactly as the edge rule treats a domain whose
+  resolvable cells all have one sign. Why: a constant prediction scores 0.5 by construction
+  and carries no evidence about μ's ordering, so scoring it would let a timing choice push H2
+  toward "falsified" without testing μ. θ\* is not recomputed to rescue the domain. When the
+  case follows from the filed predictions alone (all of the domain's post-G3 cells predicted
+  one class), gate 3 sees it before any grid run and the G3 ledger entry records it. When it
+  arises only among the resolvable cells, it is known after outcomes, decided by this same
+  pre-registered rule.
 - **Outcome-blind.** The rule reads `frac_unstable` only: no benefit, accuracy, timing or
   resolvability. All 9 / 6 / 9 cells enter the median.
 - **What H2 tests under this rule.** Within each domain: do the cells μ places in its upper
@@ -519,8 +604,11 @@ at the first checkpoint (07 §8 item 5).*
 | `audio` | <!-- FILL AT FREEZE: theta_star_domain of any audio row of prereg/predictions-v1.csv --> |
 | `tab` | <!-- FILL AT FREEZE: theta_star_domain of any tab row of prereg/predictions-v1.csv --> |
 
-<!-- FILL AT FREEZE: for each domain, the number of cells predicted positive and negative among
-its primary cells (from h2_predicted_positive), and any exact ties at the median. -->
+<!-- FILL AT FREEZE: all three θ* values and the split below come from prereg/predictions-v1.csv,
+written by `python -I -m jepa_mu.mu.predict --data-root data --out prereg/mu-v1` (plan Task 14
+Step 5; computed by aggregate.h2_theta_star). For each domain, the number of its primary cells
+predicted positive and negative (from h2_predicted_positive), and any exact ties at the
+median. -->
 
 **Superseded, kept for the record: θ\* = 0, two stages.** 05 §4.2 item 4 still describes the
 first checkpoint's rule: θ\* calibrated on the paper's tabular phase boundary (Fig. 4) plus the
@@ -819,9 +907,11 @@ validation is a symmetric, deterministic rule applied identically to every arm.
   Spearman–Brown-corrected (R̂ = 2r̄/(1 + r̄)).
 - **H2.** Per domain, over sign-resolvable cells only: balanced accuracy ½·(TPR + TNR) with
   "benefit > 0" as the positive class and the §6.1 predictor. **Edge rule:** a domain whose
-  resolvable cells are all one sign is excluded and reported as such. CI: a stratified
-  bootstrap over resolvable cells (positives and negatives resampled separately), 95%
-  percentile.
+  resolvable cells are all one sign is excluded and reported as such. After a gate-3 choice,
+  a domain whose resolvable cells are all predicted the same class is likewise excluded and
+  reported as untestable after G3 (§6.1; the user's G1 decision; 04 §7.3 item 3). CI: a
+  stratified bootstrap over resolvable cells (positives and negatives resampled separately),
+  95% percentile.
 - **H3.** Model d_bc = m + α_b + β_c + γ_bc + ε_bc, with each cell's bootstrap variance as the
   known error stratum; method-of-moments two-way decomposition with negative components
   truncated at 0; shares of the non-seed variance; full-pipeline bootstrap, B = 2,000. H3b
@@ -904,22 +994,29 @@ that the swap could never look ad hoc.
 
 **The recorded licence.** At download on 2026-11-18 the licence was **MIT**: the `LICENSE`
 file of the fetched repository, © 2018 soerenab (03 Flag 35). MIT is not research-restrictive,
-so **the swap rule does not trigger**. The dataset manifest records the licence file, its
-sha256 and the source commit. The user confirms this at G1 (§16 item 5).
+so **the swap rule does not trigger**. The user **confirmed** the recorded licence at the G1
+checklist (§16 item 5; gate-ledger Entry 5). The dataset manifest `data/manifests/audiomnist.json`
+(committed in `01973e7`) records:
 
-<!-- FILL AT FREEZE: the AudioMNIST source URL, the pinned commit hash, and the sha256 of its
-LICENSE file, from data/manifests/audiomnist.json. -->
+| Field | Value |
+|---|---|
+| `source_repo` | `https://github.com/soerenab/AudioMNIST` |
+| `source_commit` | `630d7dab4c040882834de6fa21baf9a60372accd` |
+| `license_file` | `LICENSE` |
+| `license_sha256` | `35b1c571b8ddbbe2887fecbc7169956f38e36d0da2863b812f8a2fda62d77583` |
+| `retrieval_date` | 2026-11-18 |
 
 **A tension between two rules, recorded and not resolved.** Flag 6's candidates conflict with
 03 §1b.2's later analysis of audio replacements, which concludes that every audio replacement
 is ill-posed. `sc11` is a view of SpeechCommands, so it would give the domain two views of one
 dataset, and `spokenarabicdigits` is a time-series row. Under §1b.2, losing an audio dataset
 leaves the domain with one dataset and fires the pilot-budget trigger. Because the licence is
-MIT, neither rule applies.
+MIT and the user confirmed it, neither rule applies.
 
 ### 12.2 The alternates swap rule (03 §1b.2; 05 G2, G3)
 
-*Fix round 2, 2026-11-18: an executor pin, confirmed by the user at G1 (§16 item 1).*
+*Fix round 2, 2026-11-18: an executor pin. The user **confirmed** the TAB ID rule at the G1
+checklist on 2026-11-18 (§16 item 1; gate-ledger Entry 5).*
 
 - **The replacement order.** The row order of §4.2 is the replacement order within a domain.
   A primary is replaced only in the two cases below, and only by the next alternate of its
@@ -941,12 +1038,31 @@ MIT, neither rule applies.
   row the rule can select already has its μ, its controls and its H2 prediction filed here,
   and its θ\* is the frozen value of its domain (§6.1).
 
-**The degradation rule** that the budget test feeds (05 G3; user decisions of 2026-11-18,
-ledger Entry 3). G3 passes iff (i) the projected training matrix ≤ 180 h **and** (ii) the
-all-in projection ≤ 240 h. Otherwise the levels are walked in order, with SC nested inside
-each: L0-A, L0-B, L0-C (3 tabular slots), then L1-A … L1-C (the costliest tabular slot
-dropped; ties by byte order), then L2-A … L2-C (also the 2-point LR sweep {3e-4, 1e-3}). The
-rule reads pilot timing only, and its outcome is frozen at gate 3 as part of amendment 1.
+**The degradation rule** that the budget test feeds (05 G3; ledger Entry 3). Who ruled what is
+stated per part, because the parts have different provenance:
+
+- **The budget test** (the user, 2026-11-18). G3 passes iff (i) the projected training matrix
+  (ED §6 rows 1–14) ≤ 180 h **and** (ii) the all-in projection (the matrix plus the LR sweeps
+  and the fixed-horizon continuations) ≤ 240 h.
+- **The levels** (the user, 2026-11-09; L2 approved 2026-11-18). L0: as planned, 3 tabular
+  slots and the 3-point sweep {3e-4, 1e-3, 3e-3}. L1: one tabular slot dropped, leaving 2.
+  L2: L1 plus the 2-point sweep {3e-4, 1e-3} for every cell and both arms.
+- **Which slot L1 drops** (an executor pin, accepted by the controller; not a user ruling;
+  05 G3, RQ §1 gloss of 2026-11-18). The tabular slot with the **highest slot cost**: the sum of
+  the projected GPU-h of every run it would add (its P5 pretrain and scratch runs, its sweep
+  runs, its continuations). Ties go to the slug first in byte order. Why the costliest: it
+  frees the most budget per lost cell, and its cost comes from timing alone.
+- **The order** (the user, 2026-11-18). SC nests inside each level: L0-A, L0-B, L0-C, L1-A,
+  L1-B, L1-C, L2-A, L2-B, L2-C, and G3 takes the first combination that passes both tests.
+  Subsampling SC keeps every cell, while dropping a slot loses three.
+- **The sweep cut, independent of the level** (05 §5.3, 05 G3 step 3). If the measured
+  3-point sweep estimate exceeds 25 h, the 2-point sweep applies at every level. L2 can
+  therefore change G3's choice only if the sweep is ≤ 25 h and the continuations exceed about
+  35 h, and then it saves at most 8.3 h (ledger Entry 4).
+- **If no combination passes both tests**, the pilot-budget trigger fires (DM §5 trigger 2).
+
+The rule reads pilot timing (and VRAM, for the TAB ID rule) only, and its outcome is frozen at
+gate 3 as part of amendment 1.
 
 ---
 
@@ -1004,70 +1120,116 @@ risk 2 then applies to them). -->
 
 ## 14. Environment
 
-- **Machine.** One laptop; the μ pipeline runs on its CPU only. The GPU (RTX 3050, 4 GB) is
-  not used by anything this document freezes.
+- **Machine.** One laptop: a 12th Gen Intel Core i7-12700H CPU, running Linux 6.18.63_1 on
+  x86_64 (`lscpu`, `uname -srm`, 2026-11-18). The μ pipeline runs on the CPU only. The GPU
+  (RTX 3050, 4 GB) is not used by anything this document freezes.
 - **Python** 3.12.12 (`requires-python = "==3.12.*"`), in the project's `uv` virtual
   environment, built with `uv sync --frozen`.
 - **The libraries the μ pipeline imports** (versions as locked and as reported by the
   interpreter on 2026-11-18): numpy 2.3.5, scipy 1.17.1, pyyaml 6.0.3, threadpoolctl 3.8.0.
-  threadpoolctl reports one BLAS, OpenBLAS 0.3.30, which `predict.py` limits to one thread. No
-  file of the frozen closure imports torch (checked on 2026-11-18), so no GPU library is on
+  These four are the closure's only third-party imports (an `ast` walk of the 21 files, §3,
+  2026-11-18). threadpoolctl reports one BLAS, OpenBLAS 0.3.30, which `predict.py` limits to
+  one thread. No file of the closure imports torch or scikit-learn, so no GPU library is on
   μ's numerical path (06 §6.1).
 - **Everything else** in the environment (torch 2.15.0+cu132, torchaudio, torchvision,
   scikit-learn, aeon, pandas and the rest) is pinned by `uv.lock` and used by the data loaders
-  and the training code, not by μ.
+  and the training code, not by μ. The data loaders' output is pinned by its hashes (§3).
 - **The scope of the determinism claim** (06 §6.1): bit-identical across invocations and
   across `uv sync --frozen` rebuilds **on this machine**. Another BLAS build or CPU may differ
   in the last bits.
 
-<!-- FILL AT FREEZE: `sha256sum uv.lock` at the freeze commit; `uv run --frozen python -I -c
-"import sys, numpy, scipy; print(sys.version, numpy.__version__, scipy.__version__)"` output;
-the OS and CPU model (`uname -srm`, `lscpu | grep 'Model name'`). If any version differs from
-the list above, the list is corrected and the difference logged in §15. -->
+<!-- FILL AT FREEZE: `sha256sum uv.lock` at the freeze commit, and the output of `uv run
+--frozen python -I -c "import sys, numpy, scipy, yaml, threadpoolctl; print(sys.version,
+numpy.__version__, scipy.__version__, yaml.__version__, threadpoolctl.__version__)"` run then.
+If any version, or the machine above, differs from what is written here, correct the text and
+log the difference in §15. -->
 
 ---
 
 ## 15. Pre-freeze deviations log
 
 **What belongs here.** Every place where the frozen pipeline, its inputs or its rules differ
-from what a binding file, a spec or the plan said earlier, and every rule a user decision
-changed before the freeze. Each entry gives a one-line reason and a pointer to the full
-record. None of these was made after a μ value on real data was seen, except where an entry
-says so; part C exists for exactly that case.
+from what a binding file, a spec, the upstream code or the plan said earlier, and every rule a
+user decision changed before the freeze. Each entry gives a one-line reason and a pointer to the
+full record ("99 §6.5 line n" is the adjudication). None of these was made after a μ value on
+real data had been seen; part C exists for any change made after that point.
 
-### A. Found while implementing the data layer and the μ core (before P0)
+### A. Found while implementing the data layer, the μ core and its tooling (before P0)
 
 | # | What changed | Why (one line) | Record | Effect on filed μ |
 |---|---|---|---|---|
 | A1 | The anchor's p_tgt: the specs quoted the oracle's ≈ 0.4353. The exact expectation is **0.428373**, and P0 files the pinned 1,024-draw stream's **0.42589** | The Task 5 review derived it analytically; the oracle's 40-batch estimate was +1.4 SD high | 07 Flag 33; 03 Flag 36; 99 §6.5 line 12 | Quoted numbers only; p_tgt stays "realized, computed at P0". 07 D13's band edges move 1.6–2.2% |
-| A2 | The time-series span length: "mean span 4" is Geometric(p = 1/4) truncated to [1, 8] **by conditioning**; realized mean ≈ 3.11 | The binding text was ambiguous; the controller's reading of Task 5's flag | 01 §3.2, Flag 19; ED §2 gloss; 99 §6.5 line 11 | Defines every TS row's mask; for user confirmation (§16 item 4) |
+| A2 | The time-series span length: "mean span 4" is Geometric(p = 1/4) truncated to [1, 8] **by conditioning**; realized mean ≈ 3.11 | The binding text was ambiguous; the controller's reading of Task 5's flag, **confirmed by the user at G1** | 01 §3.2, Flag 19; ED §2 gloss; 99 §6.5 line 11; gate-ledger Entry 5 | Defines every TS row's mask |
 | A3 | CIFAR-100 and SpeechCommands are downloaded by stdlib `fetch_url` + `tarfile`, not by torchvision or the `SPEECHCOMMANDS` class | Resumable downloads on a slow link; the bytes are the same, against pinned sha256s | 03 Flag 29; 06 Flag 10; 99 §6.5 line 2 | None: same bytes |
 | A4 | ALOI's target is re-read from the cached ARFF and cross-checked against sklearn's `y` | sklearn 1.9.1 leaves class-0 targets uninitialised on the sparse ARFF path | 03 §2.3, Flag 28; 99 §6.5 line 1 | None: labels only, and μ reads no labels |
 | A5 | R6: tabular category codes follow the **declared** OpenML order, not pandas' sorted observed order | The observed order depends on which rows are present, so it could renumber a μ input | 03 R6, Flag 30; 99 §6.5 line 3 | Fixes Adult's one-hot slot assignment; fixed before any manifest was committed |
 | A6 | The raw-hash scope for OpenML rows: the decompressed ARFF plus a canonical projection of the data-defining metadata; qualities excluded | Publisher-editable metadata must not force an alternate-slot event on a fresh checkout | 03 Flag 31; 06 Flag 11; 99 §6.5 line 4 | None: integrity-check scope only |
-| A7 | The time-series fetch path: Zenodo record → `fetch_url` → size and md5 → parse both splits; aeon parses only | aeon 1.6.0's downloader truncated 5 of 9 datasets without an error | 03 Flag 33; 06 Flag 12; 99 §6.5 line 7 | None on correct bytes; prevented truncated inputs |
-| A8 | MelbournePedestrian's two ragged test series are NaN-padded and filled by R4a; the z-norm is pinned as (x − mean)/(std + 1e-8), ddof 0 | Found at the first fetch; the controller's rulings | 03 R4a step 5, Flag 34; 99 §6.5 line 8 | None: test rows only; the z-norm pin is a μ input fixed before P0 |
-| A9 | Tabular token order: numeric columns, then categorical, each in manifest order | 01's "dataset-manifest column order" needed an exact reading | 01 Flag 18; 99 §6.5 line 6 | None: μ is invariant to a consistent token permutation |
-| A10 | C3: the estimator is quoted from arXiv:2606.03338 with every free choice pinned (P1–P13); **R = 8** subsamples per size (the one deviation from Algorithm 1); **m filed always, d only when m < 1; H5 ranks C3 by m**; the CSV gains its 31st column `c3_mst_slope` | Outliers give m ≥ 1 seed-dependently, so raising there was wrong; one draw per size left a seed CV up to 16% | 04 §6.1, §7.5, Flag 11; 07 Flag 37; 99 §6.5 line 13 | Control values only; no μ value |
-| A11 | The frozen set is the **computed import closure** (§3), not "`mu/` plus the tokenizer and mask files" | `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and std | 01 §6.6 item 7, Flag 24; 05 §4.2 item 1 | None on values; the hashed set grows, and plan Task 15 Step 3's hand list is superseded (§19) |
-| A12 | Recipe pins outside μ: learned tables `trunc_normal_(0.02, ±2)`; a channel embedding for every multichannel TS row; the tabular per-token Linear keeps its bias; built parameter counts; `recipes-v1.csv` has no Arm-S head column | Executor pins and controller rulings after Task 10 | 01 §4.2, Flags 20–22; 02 §1.8 | None: μ reads only `init.pred_proj` |
-| A13 | The predictor dims and depths are binding; ED §3's approximate predictor parameter counts were wrong | The counts did not match the stated depth and dim | 01 Flag 1 | Defines μ's predictor side as stated |
-| A14 | The GPU benchmark's network differed from the pinned B1 (ReLU, no final LayerNorm) | Found when building the models | 01 §4.4, Flag 23 | None on μ; the compute envelope is not re-derived |
+| A7 | That metadata projection gains `format` and `is_row_identifier` | Both fields define the data; found in the data-helper review (`89b2ad3`) | 03 §8.2 check 1, Flag 37; 99 §6.5 line 24 | None on arrays. `metadata_projection_sha256` changed for **every OpenML row**; the committed manifests (`01973e7`) carry the new values |
+| A8 | The time-series fetch path: Zenodo record → `fetch_url` → size and md5 → parse both splits; aeon parses only | aeon 1.6.0's downloader truncated 5 of 9 datasets without an error | 03 Flag 33; 06 Flag 12; 99 §6.5 line 7 | None on correct bytes; prevented truncated inputs |
+| A9 | MelbournePedestrian's two ragged test series are NaN-padded and filled by R4a; the z-norm is pinned as (x − mean)/(std + 1e-8), ddof 0 | Found at the first fetch; the controller's rulings | 03 R4a step 5, Flag 34; 99 §6.5 line 8 | None: test rows only; the z-norm pin is a μ input fixed before P0 |
+| A10 | Tabular token order: numeric columns, then categorical, each in manifest order | 01's "dataset-manifest column order" needed an exact reading | 01 Flag 18; 99 §6.5 line 6 | None: μ is invariant to a consistent token permutation |
+| A11 | C3: the estimator is quoted from arXiv:2606.03338 with every free choice pinned (P1–P13); **m filed always, d only when m < 1; H5 ranks C3 by m**; the CSV gains its 31st column `c3_mst_slope` | Outliers give m ≥ 1 seed-dependently, so the first version's "raise at m ≥ 1" was wrong | 04 §6.1, §7.5, Flag 11; 07 Flag 37; 99 §6.5 lines 13, 23 | Control values only; no μ value |
+| A12 | C3 averages **R = 8** subsamples per size n < N (the full set once at n = N), fitting the per-size mean of ln L: the one deliberate deviation from the paper's Algorithm 1 (controller ruling; commit `18c5eda`) | One draw per size left C3 with a seed CV of up to 16%, a strawman control for H5 | 04 §6.1 P5, Flag 12; 99 §6.5 line 14 | Control values only; about 4× C3's CPU, 0 GPU-h |
+| A13 | The frozen set is the **computed import closure** (§3), not "`mu/` plus the tokenizer and mask files" | `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and std | 01 §6.6 item 7, Flag 24; 05 §4.2 item 1; 99 §6.5 line 19 | None on values; plan Task 15 Step 3's hand list is superseded (§19) |
+| A14 | **The reader ruling.** μ reads its inputs through the frozen `jepa_mu.mu.reader` (numpy and the standard library only), not through `jepa_mu.data.registry`. The registry, `splits` and scikit-learn leave the frozen set (22 → 21 files); the preprocessing is pinned through the manifests' `prep_version` and `processed_sha256` (§3) (controller ruling, Task 13 fix round 1; commit `71d63f4`) | With the registry frozen, every later data-layer fix would fail Phase 2's `verify --hash-only`, and its code adds nothing the manifest hashes do not already pin | 99 §6.5 line 26; 03 §7; 06 §2 | None on values: the reader mirrors the registry's read path, checked by `test_reader_mirrors_registry` |
+| A15 | **`verify.py`'s manifest check is extended** (controller ruling, Task 13 fix round 2). MANIFEST-v1 must list every `frozen_paths()` file **and** `data/manifests/*.json`, `uv.lock`, `prereg/predictions-v1.csv`, `prereg/recipes-v1.csv` and every file under `prereg/mu-v1/`; a file in that set that the manifest omits is `UNLISTED` (§19) | Review r1 found that `--hash-only` never checked that the outputs, the dataset manifests or `uv.lock` were listed | §19; review r1 (controller ruling) | None on values. `verify.py` is frozen, so the change must land before the freeze |
+| A16 | n_modes and n_excluded count (k, ℓ) pairs; `side_ablations` takes the grid explicitly, with a pinned geometric-mean order that raises on non-positive input; `degeneracy_report`'s `n_expected` is fixture-only | Readings the specs left loose, pinned by the controller after the Task 11 review | 07 Flags 34–36; 99 §6.5 lines 20–22 | Defines two report-only columns and C4, C5 and T_b's evaluation order; no other value |
+| A17 | Input-stage pins outside μ: learned tables `trunc_normal_(0.02, ±2)`; a channel embedding for every multichannel TS row; the tabular per-token Linear keeps its bias; built parameter counts; `recipes-v1.csv` has no Arm-S head column | Executor pins and controller rulings after Task 10 | 01 §4.2, §8, Flags 20–21; 02 §1.8; 99 §6.5 lines 15–16 | None: μ reads only `init.pred_proj` |
+| A18 | B2's 1D convolution runs over the flat token sequence, across a channel boundary (PenDigits tokens 7 → 8 share a kernel window) | Every family consumes the same tokenizer output, and dilation 8 over 16 tokens spans the channels anyway | 01 §4.5, Flag 22; 99 §6.5 line 17 | None: μ does not see the trunk |
+| A19 | The predictor's final LayerNorm before `out_proj` is pinned in all three families (the I-JEPA and upstream convention) | The predictor tables left it unstated | 01 §4.4–§4.6, Flag 17; 99 §6.4 line 29 | None: μ reads W_out·W_in. It is why a smoke run's realized output scale is ≈ g, not g² (07 D6) |
+| A20 | The init gain g multiplies `in_proj` and `out_proj` only, a stated deviation from upstream's tabular code | Keeps the trained init equal to the μ record | 07 D6, D13, Flag 22; 99 §6.4 line 13 | Defines the ten init-gain rows |
+| A21 | The predictor dims and depths are binding; ED §3's approximate predictor parameter counts were wrong | The counts did not match the stated depth and dim | 01 Flag 1 | Defines μ's predictor side as stated |
+| A22 | The GPU benchmark's network differed from the pinned B1 (ReLU, no final LayerNorm) | Found when building the models | 01 §4.4, Flag 23; 99 §6.5 line 18 | None on μ; the compute envelope is not re-derived |
 
-### B. User and controller rulings that changed the reading of a binding text (before P0)
+### A′. The estimator's deviation register (07 §5), summarized
 
-| # | Ruling | Record |
-|---|---|---|
-| B1 | μ is specified from the paper's equations; upstream code is a test oracle, never copied | ED §2 gloss; 07 D14, §8 item 6 |
-| B2 | The paired count stays primary; upstream's sorted count is filed report-only on the anchor row | 07 D1, §8 items 3, 14 |
-| B3 | The pipeline trigger's reading: saturated iff `frac_unstable` ≥ 0.99, zero iff the count is 0, fires only if all 24 cells are one or the other | 07 D9, §8 item 2; DM §5 gloss |
-| B4 | The G2 smoke pair varies the predictor init gain (option B); the mask-ratio grid is report-only | 07 D13, §8 item 1; 99 §6.4 line 1 |
-| B5 | θ\* is in `frac_unstable` units, then the per-domain median with `>=`, single-stage, replacing θ\* = 0 (§6.1). 05 §4.2 item 4 still carries the superseded two-stage text, marked superseded | 07 D13, §8 items 5, 12; RQ H2 glosses; 04 §7.3 |
-| B6 | C2 is computed on `lam_centred`; μ's own data side stays uncentred | 07 §8 item 9; ED §5 gloss |
-| B7 | "Cheap-end tabular (≤ 0.5 A100-h)" is replaced by the pilot-timing rule | 07 §8 item 10; RQ §1 gloss |
-| B8 | The pool stands as listed: MNIST out; `spokenarabicdigits`, `aloi` and `sc11` in; the anchor's μ with all three backbones | 07 §8 item 11; 03 §1b.6 |
-| B9 | The grid may shrink from 8 to 7 datasets, only by the degradation rule; the two-threshold budget test; SC shrinks first | Ledger Entries 2–3; 05 G3; RQ §1 glosses; 03 §6 amendment (§11) |
-| B10 | The EMA schedule is a frozen recipe pin, not a μ input. RQ:57's "equivalent knobs on μ" is still open (07 Flag 19a; §17) | 07 D12 |
+07 §5 records where the estimator departs from upstream's `compute_mu_at_init`
+(`image/src/mu_utils.py` at `3176215b2d16`) and from the plan's recommended defaults. The full
+table, with the oracle check of each item, is 07 §5.
+
+| # | Upstream or plan default | The frozen estimator | Why |
+|---|---|---|---|
+| V1 | γ and σ product lists sorted independently, then divided | eigenvector pairing, μ_kℓ = r_k·t_ℓ (D1) | the paper's validated form (Eq. 51); A.4 says sorting miscounts |
+| V2 | embedded tokens with positional embedding, pooled over positions | raw tokens flattened over positions (D2) | Eq. 1–2; a family-independent data side |
+| V3 | a scalar Bernoulli mask, p = mean(enc_mask_scale) | the exact moments of the real mask distribution (D3) | Eq. 2's definition |
+| V4 | singular values of Σ_X1, sorted | Rayleigh quotients c_k on Σ₁₁'s eigenvectors (D4) | pairing (A.4) |
+| V5 | p_tgt = 1 − context_ratio | the realized mean target fraction (D5) | M̄₂ = E[M₂] under our token convention |
+| V6 | an absolute 1e-12 cut on the product | a relative 1e-12 cut per factor (D7) | scale invariance |
+| V7 | a single model init | the mean over a 64-draw ensemble (D8) | 01 §6.3 |
+| V8 | batch 128, 30 batches of the train loader | n = min(n_train, 20,000) with `rng(0)`; the anchor's masks from 1,024 independent batches of 256 (D3) | Monte-Carlo error |
+| V9 | float32 moments, float64 solvers | float64 throughout | determinism |
+| V10 | `n_learning`, `frac_learning`, μ quantiles | `unstable_count` and the pre-listed secondaries (D1, D8) | the binding statistic |
+| P-a | anchor enc mask scale (0.85, 1.0) | (0.8, 0.9) | the paper's runs (`run.sh:35`); identical at 8×8 |
+| P-b | round 0's 1,024 draws as 4 consecutive anchor batches | 1,024 independent batches, first sample of each; a fresh `rng(12345)` per row (confirmed by the user, 2026-11-09) | batch-level Monte-Carlo error; 07 Flag 16, §8 item 8 |
+| P-c | the anchor's p_tgt by upstream's convention (0.15) | the realized target-union fraction ≈ 0.428 (A1) | consistency with D3; 07 §8 item 4 |
+| P-d | `r_tight_tilde` as a secondary (round 0) | report-only | ED §2 pre-lists only max μ and fraction μ > 1 |
+| P-e | c_k = v_kᵀΣ_X1v_k | the same, plus the absolute value and a filed `n_negative_c` | Eq. 51 |
+
+07 §5.2's other rows (upstream's sorted count filed report-only, the init-gain smoke pair, the
+trigger's reading, C2 on `lam_centred`) are user rulings and appear in part B as B2, B4, B3 and
+B6. None of the A′ rows is new: each was fixed in 07 before any μ value on real data existed.
+07 §5.1's last column says on which oracle fixture each V row vanishes, so that the oracle
+comparison isolates it (07 §6).
+
+### B. Rulings that changed the reading of a binding text (before P0)
+
+The "Ruled by" column separates the user's rulings from the controller's and from decisions the
+specs derived. Only the user's rulings change a binding file, and they do so through marked
+glosses.
+
+| # | Ruling | Ruled by | Record |
+|---|---|---|---|
+| B1 | μ is specified from the paper's equations; upstream code is a test oracle, never copied | the user, 2026-11-09 | ED §2 gloss; 07 D14, §8 item 6 |
+| B2 | The paired count stays primary; upstream's sorted count is filed report-only on the anchor row | the user, 2026-11-09 | 07 D1, §8 items 3, 14 |
+| B3 | The pipeline trigger's reading: saturated iff `frac_unstable` ≥ 0.99, zero iff the count is 0, fires only if all 24 cells are one or the other | the user, 2026-11-09 | 07 D9, §8 item 2; DM §5 gloss |
+| B4 | The G2 smoke pair varies the predictor init gain (option B); the mask-ratio grid is report-only | the user, 2026-11-09 | 07 D13, §8 item 1; 99 §6.4 line 1 |
+| B5 | θ\* is in `frac_unstable` units, then the per-domain median with `>=`, single-stage, replacing θ\* = 0 (§6.1). 05 §4.2 item 4 still carries the superseded two-stage text, marked superseded | the user, 2026-11-09 (two checkpoints) | 07 D13, §8 items 5, 12; RQ H2 glosses; 04 §7.3 |
+| B6 | C2 is computed on `lam_centred`; μ's own data side stays uncentred | the user, 2026-11-09 | 07 §8 item 9; ED §5 gloss |
+| B7 | "Cheap-end tabular (≤ 0.5 A100-h)" is replaced by the pilot-timing rule | the user, 2026-11-09 | 07 §8 item 10; RQ §1 gloss |
+| B8 | The pool stands as listed: MNIST out; `spokenarabicdigits`, `aloi` and `sc11` in; the anchor's μ with all three backbones | the user, 2026-11-09 | 07 §8 item 11; 03 §1b.6 |
+| B9 | The grid may shrink from 8 to 7 datasets, only by the degradation rule; the two-threshold budget test; SC shrinks first; L2 | the user (2026-11-09; the test, the order and L2 on 2026-11-18). **The slot cost and its byte-order tie-break are an executor pin accepted by the controller**, not a user ruling | ledger Entries 2–3; 05 G3; RQ §1 glosses; 03 §6 amendment (§11) |
+| B10 | The EMA schedule is a frozen recipe pin, not a μ input | the spec (07 D12, from the paper's Mechanism 3 and upstream's code); **no user ruling**. RQ:57's "equivalent knobs on μ" is still open (07 Flag 19a; §17) | 07 D12 |
+| B11 | The G1-checklist decisions: the TAB ID rule confirmed; H2's absolute 12 after a drop confirmed; a domain made one-sided by gate 3 **excluded** and reported untestable after G3 (replacing the pin "score as filed"); the TS span reading confirmed; the AudioMNIST MIT licence confirmed | the user, 2026-11-18 | §16; gate-ledger Entry 5; 04 §7.3; 99 §6.5 line 25 |
 
 ### C. Changes after P0's first contact with real data (plan Task 14 Step 4)
 
@@ -1077,49 +1239,55 @@ reason, and superseded outputs move to `prereg/superseded/<n>/`, never deleted.
 <!-- FILL AT FREEZE: one row per change to any frozen-set file after the first real-data run
 of `python -I -m jepa_mu.mu.predict --data-root data --out prereg/mu-v1` (plan Task 14 Step 5):
 what changed, why, what had been observed when it was made, and the superseded/<n> directory.
-If there was none, write "None. The filed outputs are those of the first real-data run." Source:
-`git log --follow` on the frozen paths since that run, and the prereg/superseded/ tree. -->
+If there was none, write "None. The filed outputs are those of the first real-data run."
+Source: `git log --format='%h %cI %s' <p0-run-commit>..HEAD -- <every frozen_paths() file>
+data/manifests uv.lock` (no `--follow`, which accepts exactly one path; to trace a rename, run
+`git log --follow` once per path), and the prereg/superseded/ tree. -->
 
 ---
 
-## 16. Decisions the user records at G1
+## 16. The user's G1-checklist decisions (gate-ledger Entry 5)
 
-Each item below is an executor pin or reading, not a user ruling. The user confirms it or
-changes it at the G1 checklist, before the freeze, and the decision is written here and into
-ledger Entry 5. A change to item 4 would change every time-series row's mask and μ, so it must
-be made before the P0 run whose outputs are filed.
+Each item below was an executor pin or reading, not a user ruling, until the user decided it at
+the G1 checklist on **2026-11-18**, before the freeze and before the P0 run whose outputs are
+filed. The decisions are recorded in gate-ledger Entry 5. Items 1–4 are ledger Entry 4's
+G1-checklist confirmations (99 §6.4 line 47). Item 5 was added to the checklist by this
+document's drafter, from 03 Flag 35's "the licence goes into the pre-registration"; it is not on
+Entry 4's list.
 
 1. **The TAB ID rule** (05 G3; 03 §1b.2; ledger Entry 4 item 1). The tabular primaries stand.
    A primary that is infeasible even at L2-C is replaced by the next feasible alternate
    (`higgs`, then `aloi`), each with its own timing run. If none remains, the primary is
    dropped as L1's drop. If fewer than two feasible tabular rows remain, the trigger fires.
-   *Options:* confirm, or change the rule.
 
-   <!-- FILL AT FREEZE: the user's decision on item 1, its date, and where it is recorded. -->
+   **Decision: confirmed** (the user, 2026-11-18; gate-ledger Entry 5). §12.2 states the rule.
 2. **H2's absolute 12 after a tabular drop** (RQ H2 glosses; Entry 4 item 2). After a drop the
-   clause reads "< 12 of 21 cells sign-resolvable → underpowered". *Options:* keep the absolute
-   12 (the executor's derivation from ED §1's "never … thresholds"), or rescale it.
+   clause reads "< 12 of 21 cells sign-resolvable → underpowered". The alternative was to
+   rescale the 12.
 
-   <!-- FILL AT FREEZE: the user's decision on item 2, its date, and where it is recorded. -->
+   **Decision: confirmed, the absolute 12 is kept** (the user, 2026-11-18; gate-ledger Entry
+   5). The executor's derivation from ED §1's "never … thresholds" is now a user ruling.
 3. **Scoring a domain whose prediction a gate-3 choice made one-sided** (04 §7.3; Entry 4 item
-   3). *Options:* (a) the current pin, **score as filed**: balanced accuracy 0.5 and the CI is
-   {0.5}, so the domain cannot pass and counts toward falsification; or (b) the round-2
-   re-review's recommendation, **exclusion**: the domain is not scored and is reported as
-   untestable after G3, like the edge rule (99 §6.4 line 47 recommends exclusion). Either way
-   θ\* is not recomputed, and gate 3 records the case before any grid run.
+   3). The two options were (a) the then-current pin, **score as filed**: balanced accuracy 0.5
+   and the CI {0.5}, so the domain cannot pass and counts toward falsification; or (b) the
+   round-2 re-review's recommendation, **exclusion** (99 §6.4 line 47).
 
-   <!-- FILL AT FREEZE: the user's choice, (a) or (b), its date, and where it is recorded. -->
+   **Decision: (b), exclude** (the user, 2026-11-18; gate-ledger Entry 5; 04 §7.3; 99 §6.5
+   line 25). Such a domain is not scored and is reported as *untestable after G3*, like the edge
+   rule. This replaces "score as filed". θ\* is not recomputed, and gate 3 records the case
+   before any grid run (§6.1, §10.6).
 4. **The time-series span length** (01 §3.2; ED §2 gloss; Entry 4 item 4). "Mean span 4" read
-   as p = 1/4, truncated to [1, 8] by conditioning, realized mean ≈ 3.11. *Options:* confirm,
-   or change p or the truncation (before the filed P0 run).
+   as p = 1/4, truncated to [1, 8] by conditioning, realized mean ≈ 3.11. The alternative was to
+   change p or the truncation, which would have changed every time-series row's mask and μ.
 
-   <!-- FILL AT FREEZE: the user's decision on item 4, its date, and where it is recorded. -->
+   **Decision: confirmed** (the user, 2026-11-18; gate-ledger Entry 5). The masks P0 files are
+   those of this reading (§4.3).
 5. **The AudioMNIST licence** (03 §2.2, Flag 35; §12.1). Recorded as MIT (© 2018 soerenab), so
-   the licence swap rule does not trigger. *Options:* confirm the recorded licence and its
-   reading, or rule it restrictive (then §12.1's tension between 03 Flag 6 and 03 §1b.2 must be
-   settled first).
+   the licence swap rule does not trigger. The alternative was to rule it restrictive, which
+   would first have required settling §12.1's tension between 03 Flag 6 and 03 §1b.2.
 
-   <!-- FILL AT FREEZE: the user's decision on item 5, its date, and where it is recorded. -->
+   **Decision: confirmed, MIT** (the user, 2026-11-18; gate-ledger Entry 5). The swap rule does
+   not trigger.
 
 ---
 
@@ -1135,11 +1303,11 @@ These are not on the G1 confirmation list, and none of them changes a filed valu
 - **The 15–20 h LR-sweep estimate** is a planning number. It enters only the all-in budget
   test (ii), and gate 3 replaces it with a measured value.
 - **P0 CPU time.** Estimated at about 2.5 h single-threaded, pessimistically (07 Flag 21),
-  against the plan's "under 1 h"; 0 GPU-h either way.
+  against the plan's "under 1 h"; 0 GPU-h either way. It is an estimate, not a bound.
 - **The arXiv version of 2610.02344** (plan Task 15 Step 4).
 
   <!-- FILL AT FREEZE: the version of arXiv:2610.02344 returned by the arXiv Atom API at the
-  freeze (expected v1), and the query date. It is also recorded in ledger Entry 5. -->
+  freeze (expected v1), and the query date. It is also recorded in gate-ledger Entry 6. -->
 
 ---
 
@@ -1152,14 +1320,32 @@ predictions.
 
 - Public metadata of every pool dataset: counts, lengths, channel numbers, feature types and
   licences (03 §1b, §2).
-- The raw data of all 20 dataset rows, downloaded on 2026-11-18, and the processed train,
-  validation and test arrays built from them, each hash-pinned in `data/manifests/` (03 §8).
-  The loaders assert the published counts.
-- The μ pipeline's outputs on real data, for all 77 cells: the unstable-mode counts, their
-  secondaries, the controls C1–C5, θ\* and the smoke pair (§7). They were computed from **train
-  splits only**; μ never opened a validation or test array (§4.4).
+- The raw data of all 20 dataset rows and the processed train, validation and test arrays built
+  from them, each hash-pinned in `data/manifests/` (03 §8). The loaders assert the published
+  counts. The manifests record these retrieval dates (`retrieval_date`):
+  - **2026-11-09**: `cifar100`, `elecdev`, `pendigits`, `sc11`, `sc35`, `sc35b`, `sc35c`,
+    `spokenarabicdigits`, `twopatterns` (9 rows);
+  - **2026-11-18**: `adult`, `aloi`, `audiomnist`, `crop`, `forda`, `helena`, `higgs`,
+    `jannis`, `melbournepedestrian`, `starlightcurves`, `wafer` (11 rows).
+
+  The 20 manifests were committed in `01973e7` (2026-11-18) after `registry fetch --all`,
+  `verify --all` and `rebuild --check --all` all reported 20 of 20 ok, so the processed bytes
+  were rebuilt from `raw/` and reproduced exactly (03 §8.2 check 5).
+- An independent clean-room implementation of the estimator, written from 07 alone without
+  reading the μ code, matched production on all 49,469 cell values of the 30 synthetic fixture
+  cells at `%.12g`, with 0 mismatches and no production defect. The 07 wording it showed to be
+  open is clarified in 07 Flag 38 (F1–F14; 99 §6.5 line 27), which changes no code. It used
+  the synthetic fixture only, not real data.
 - A hardware benchmark of the GPU on synthetic random tensors (`tools/bench_gpu.py`,
   2026-11-08; `research/constraints.md`). It used no study data.
+- **At the freeze, also the μ pipeline's outputs on real data** for all 77 cells, from train
+  splits only (§4.4): the unstable-mode counts, their secondaries, the controls C1–C5, θ\* and
+  the init-gain classification, with the smoke pair or its escalation (§6.2, §7).
+
+  <!-- FILL AT FREEZE: confirm this bullet against the filed run: the date of the P0 run whose
+  outputs are filed, that it covered all 77 cells, and whether smoke_pair.json names a pair or
+  records `"pair": null` with an escalation (then name the escalation and point to its ledger
+  entry). -->
 
 **Not seen before the freeze.**
 
@@ -1168,20 +1354,41 @@ predictions.
 - No mediator trajectory, no retrieval audit, no pilot timing.
 - **GPU-hours spent on the study: 0** of the 300 GPU-h budget.
 
-**Compute.** P0 is CPU only: 0 GPU-h, 0 VRAM, about 2.5 h of single-threaded CPU at most
-(07 Flag 21). The grid this freeze makes possible is planned at a 176.9 h training matrix and
-196.9–204.9 h all-in (L0-A at planning rates, ledger Entry 3), against the 240 h working cap
-and the 300 GPU-h budget of `research/constraints.md`. Gate 3 replaces these with measured
-numbers before any grid run.
+**Compute.** P0 is CPU only: 0 GPU-h and 0 VRAM. Its CPU time is estimated at about 2.5 h
+single-threaded, a pessimistic estimate and not a bound (07 Flag 21). The grid this freeze makes
+possible is planned at a 176.9 h training matrix and 196.9–204.9 h all-in (L0-A at planning
+rates, ledger Entry 3), against the 240 h working cap and the 300 GPU-h budget of
+`research/constraints.md`. Gate 3 replaces these with measured numbers before any grid run.
 
-<!-- FILL AT FREEZE: the date and wall-clock of the P0 run (plan Task 14 Step 5); `verify`'s exit
-status; the determinism test's result (`tests/mu/test_predict.py::test_determinism_two_subprocesses`);
-the date of the dataset manifests' last change; and a statement that no other μ run on real data
-preceded the filed one, or a pointer to §15 part C if one did. -->
+<!-- FILL AT FREEZE: the P0 run's date and wall-clock (plan Task 14 Step 5); `uv run --frozen
+python -I -m jepa_mu.mu.verify`'s exit status; the result of `uv run --frozen pytest -q
+tests/mu/test_predict.py::test_determinism_two_subprocesses`; the dataset manifests' last change,
+from `git log -1 --format='%h %cI %s' -- data/manifests`; and a statement that no other μ run on
+real data preceded the filed one, or a pointer to §15 part C if one did. -->
 
 ---
 
 ## 19. The freeze manifest, inlined (05 §4.3 steps 1–2)
+
+**What the manifest must list** (05 §4.2; controller ruling, Task 13 fix round 2; §15 A15).
+`verify`'s manifest check (`--hash-only`, and the first step of the full check) re-hashes every
+listed file, **and** reports as `UNLISTED` any file of the following set that the manifest
+omits:
+
+- every file of `frozen_paths()` (§3);
+- every dataset manifest `data/manifests/*.json`;
+- `uv.lock`;
+- `prereg/predictions-v1.csv` and `prereg/recipes-v1.csv`;
+- every file under `prereg/mu-v1/` (the cell files, `degeneracy_report.json`,
+  `smoke_pair.json`, `OUTPUTS.sha256`).
+
+So the manifest cannot silently lose an output, a dataset manifest or the lock file, and a new
+in-repo import of μ's code fails the check until the manifest is regenerated, which after the
+freeze is a logged deviation.
+
+<!-- FILL AT FREEZE: the commit that lands this verify.py check (Task 13 fix round 2), and
+confirmation that `verify --hash-only` reports UNLISTED for each of the five kinds of file above
+when it is removed from a scratch copy of the manifest. -->
 
 **How it is built.** 05 §4.2 item 1 makes `frozen_paths()` the source of the code list. Plan
 Task 15 Step 3's command lists `src/jepa_mu/mu`, `tokenizers.py` and `masks.py` by hand, which
