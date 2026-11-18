@@ -1,20 +1,27 @@
 # Pre-registration `prereg-v1`: the μ pre-flight gauge for JEPA pretraining benefit
 
-**Status: DRAFT, not frozen.** Written ahead of the freeze (plan
-`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`, Task 15 Steps 1–2; fix round 1
-after review r1). Every value that exists only after the P0 μ run or at the freeze itself is an
-explicit `FILL AT FREEZE` placeholder naming the file or command that produces it. No version
-of this file has been tagged `prereg-v1` yet.
+**Status: DRAFT, not frozen.** Fix round 2 (2026-11-18). It is written after the P0 μ run whose
+outputs it files, and before the freeze (plan
+`docs/superpowers/plans/2026-11-09-phase1-p0-mu-freeze.md`, Task 15 Steps 1–2). Every value
+that exists only at the freeze itself is an explicit `[TBD-FREEZE: …]` placeholder that names
+the file or command producing it. No version of this file has been tagged `prereg-v1` yet.
 
-<!-- FILL AT FREEZE: replace the status paragraph above with "Frozen at gate 1 on <YYYY-MM-DD>
-UTC. The freeze commit, which contains this file's final version, is tagged prereg-v1; the tag
-message carries that commit's hash and sha256(prereg/MANIFEST-v1.sha256) (05 §4.3 step 4)."
-Earlier drafts of this file exist in the history and are not the pre-registration. The date is
-`date -u +%F` at the freeze commit (plan Task 15 Step 5). -->
+[TBD-FREEZE: replace the status paragraph above with "Frozen at gate 1 on <YYYY-MM-DD> UTC. The
+freeze commit, which contains this file's final version, is tagged prereg-v1; the tag message
+carries that commit's hash and sha256(prereg/MANIFEST-v1.sha256) (05 §4.3 step 4). Earlier
+drafts of this file exist in the history and are not the pre-registration." The date is
+`date -u +%F` at the freeze commit (plan Task 15 Step 5). Then delete this placeholder.]
 
-**The user's G1-checklist decisions are made** (2026-11-18, recorded in gate-ledger Entry 5):
-all five items of §16 are decided, and the text below follows them. The G1 freeze itself will
-be gate-ledger Entry 6.
+**Decisions made before the freeze**, all on 2026-11-18:
+
+- the user's five G1-checklist decisions (gate-ledger Entry 5; §16.1);
+- the user's answers to the eight pre-freeze closure questions Q1–Q8, each the closure
+  register's recommended option 1 (§16.2);
+- the user's decision on the P0 saturation finding: **freeze as filed and disclose**, with
+  `frac_unstable_eq` an exploratory secondary (§16.3, §18).
+
+The text below follows all of them. What the user still has to confirm at the G1 checklist is
+listed in §16.4. The G1 freeze itself will be gate-ledger Entry 6.
 
 ---
 
@@ -34,13 +41,36 @@ Anyone can then check, mechanically, that nothing moved after the outcomes becam
 (§2).
 
 **What binds.** Where this document quotes a binding file, the binding file is the
-authority, and the quote must match it. The H1–H5 thresholds are checked by a test
-(`tests/test_prereg.py::test_thresholds_verbatim`). It parses RQ §4 and this document's §5
-at run time, with HTML comments removed, and fails unless the ten threshold paragraphs (one
-**Quantitative prediction** and one **Falsification** per hypothesis) are equal on both sides,
-after whitespace is normalized. Other quotes in this document are not machine-checked. Where
-this document summarizes a spec (`docs/architecture/0*.md`), the spec *at the freeze commit* is
-the full statement, and the pointer names the section.
+authority, and the quote must match it. Three tests in `tests/test_prereg.py` check the quotes
+that matter most. Each parses the files at run time, with HTML comments removed, and compares
+after whitespace is normalized:
+
+- `test_thresholds_verbatim`: the ten threshold paragraphs of RQ §4 (one **Quantitative
+  prediction** and one **Falsification** per hypothesis) must equal those of §5 here.
+- `test_glosses_verbatim`: every marked gloss of RQ (a blockquote that opens `**Gloss (`) must
+  appear in this document, and every gloss copied here must equal a gloss of a binding file
+  (RQ, ED, DM or `research/constraints.md`). The glosses are how the user's readings of the
+  binding text are recorded, so a reading cannot drift between the binding file and this copy.
+- `test_predictions_inlined`: the CSV inlined in §7 must equal `prereg/predictions-v1.csv`
+  byte for byte.
+
+Other quotes in this document are not machine-checked. Where this document summarizes a spec
+(`docs/architecture/0*.md`), the spec *at the freeze commit* is the full statement, and the
+pointer names the section.
+
+**Who decided what: the status markers.** A rule here carries one of four markers, because
+the rules have different authority and a reader must be able to tell them apart:
+
+- **User decision** (older glosses say "user-approved"): the user ruled, on the date given,
+  usually by AskUserQuestion at a checkpoint. Only these change the reading of a binding file.
+- **Controller ruling**: the agent that runs the project ruled, interpreting a binding text or
+  a user decision. The user has not ruled on it unless the text says so.
+- **Executor pin** or **executor reading**: written by an implementing or documenting agent
+  where the binding files leave a choice open, and accepted by the controller. The user sees
+  these at the G1 checklist (closure register §0, class A), and §16.4 lists the ones still
+  marked for the user's confirmation.
+- **Spec**: a choice the specs derived from the binding files or the source paper, with no
+  ruling.
 
 **Abbreviations.** "01" … "07" and "99" are `docs/architecture/01-model.md` …
 `07-mu-estimator.md` and `99-redteam-report.md`. "RQ" is
@@ -48,9 +78,11 @@ the full statement, and the pointer names the section.
 "DM" is `research/question/decision-memo.md`. "Ledger" is `results/gate-ledger.md`. "Dn" is
 decision n of 07 §4.
 
-**Placeholders.** `<!-- FILL AT FREEZE: … -->` comments mark every value that does not
-exist yet. Each one says what goes there and which file or command produces it. At the
-freeze each is replaced by its value, and none may remain.
+**Placeholders.** `[TBD-FREEZE: …]` marks every value that exists only at the freeze: the
+freeze commit and date, the manifest and its hash, the remote's name, the arXiv version of
+2610.02344 re-checked then, and the re-runs of the environment and closure checks. Each says
+what goes there and which file or command produces it. At the freeze each is replaced by its
+value, and none may remain. Every value that P0 produced is already filled in.
 
 **Where 05 §4.2's frozen-artifact list is covered.**
 
@@ -64,10 +96,12 @@ freeze each is replaced by its value, and none may remain.
 | 6 | Recipe parametrization | §9 |
 | 7 | Measurement protocol | §10 |
 | 8 | AudioMNIST licence-contingent swap rule | §12.1 |
+| 9 | Training protocol (the [PIN:G1] rules of 02) | §10.7 |
 
 The plan's Task 15 Step 2 adds: the SC-A/B/C rule (§11), the alternates swap rule (§12.2),
 the D9 scope risk (§13), the environment (§14), the pre-freeze deviations log (§15), and what
-was observed at freeze time (§18). §16 records the user's G1-checklist decisions.
+was observed at freeze time (§18). §16 records the user's decisions and lists what is still
+pending for the G1 checklist.
 
 ---
 
@@ -91,11 +125,53 @@ The binding question (RQ §1, from DM §4.1), quoted:
 > against a pre-registered variance decomposition of the benefit grid (backbone main +
 > dataset main + interaction)?**
 
-Three marked glosses in RQ §1 bind its reading. "Cheap-end tabular (≤0.5 A100-h-class)"
-is replaced by the pilot-timing rule, because every candidate tabular set exceeds 0.5 A100-h
-(T-JEPA's Table 11, arXiv:2410.05016). The grid may shrink from 8 datasets to 7, and only by
-the outcome-blind degradation rule of 05 G3. The thresholds of RQ §4 stay unchanged in either
-case.
+Three marked glosses in RQ §1 bind its reading, copied verbatim below with their markers. In
+short: "cheap-end tabular (≤0.5 A100-h-class)" is replaced by the pilot-timing rule, because
+every candidate tabular set exceeds 0.5 A100-h (T-JEPA's Table 11, arXiv:2410.05016); the grid
+may shrink from 8 datasets to 7, only by the outcome-blind degradation rule of 05 G3 (§12.2);
+and the thresholds of RQ §4 stay unchanged in either case. *Why copy them in full:* a gloss is
+how a binding sentence that cannot be met as written gets a recorded reading without being
+edited. The frozen copy must carry the reading exactly, or the freeze would certify a question
+whose meaning could still move.
+
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** "cheap-end tabular (≤0.5
+> A100-h-class)" cannot be met as written. T-JEPA's Table 11 (arXiv:2410.05016) gives every
+> candidate classification set more than 0.5 A100-h: Adult 0.84, Helena 1.03, Jannis 1.27.
+> "Cheap-end" is therefore fixed by the pilot-timing rule. The three tabular IDs are
+> chosen at gate 3 from measured pilot timing, among rows whose μ prediction was filed at
+> gate 1. Record: `docs/architecture/07-mu-estimator.md` §8 item 10; experiment-design §1
+> and §6 row 10 (budget risk for P5).
+
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of the same
+> day. The grid may shrink from **8 datasets to 7** (3 time series + 2 audio + 2 tabular,
+> 21 cells), and only by one route.
+> - *The route.* If the gate-3 pilot projects total spend above 180 h, a pre-registered,
+>   outcome-blind rule drops the tabular slot with the highest pilot-projected cost. Only
+>   if that is not enough is the LR sweep cut to 2 points (experiment-design §1, §4 and §6
+>   glosses).
+> - *What stays.* Every domain keeps ≥ 2 datasets, and the three domains, the backbones
+>   and the arms are unchanged.
+> - *The thresholds in §4 are unchanged,* including H2's absolute "< 12 sign-resolvable
+>   cells → underpowered", which then counts out of 21 cells. Each per-domain statistic
+>   runs on that domain's actual cells (`docs/architecture/04-evaluation.md` §7.1).
+> - Record: `docs/architecture/07-mu-estimator.md` §8 item 13;
+>   `docs/architecture/05-experiments.md` G3.
+
+> **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the user's decisions of 2026-11-18. This
+> supersedes the route in the 2026-11-09 gloss above, which said "projects total spend
+> above 180 h".
+> - *The user's words* (2026-11-09) were: "If the gate-3 pilot projects over 180 h, drop
+>   to 2 tabular slots first (still ≥ 2 datasets per domain), then cut LR-sweep breadth."
+> - *The test* (2026-11-18). The route is taken only if the gate-3 budget test fails.
+>   That test needs both (i) the projected training matrix ≤ 180 h and (ii) the all-in
+>   projection (the matrix plus the reserve-funded LR sweeps and fixed-horizon
+>   continuations) ≤ 240 h.
+> - *The order* (2026-11-18). SpeechCommands is subsampled first. Only then is a tabular
+>   slot dropped, and only then is the LR sweep cut. Which tabular slot (the costliest,
+>   ties by byte order) is an executor pin accepted by the controller, not a user ruling.
+> - The 8 → 7 datasets, 21 cells, and unchanged thresholds of the gloss above stand. At
+>   planning rates no slot is dropped (experiment-design §6, 2026-11-18 gloss).
+> - Record: `docs/architecture/05-experiments.md` G3.
 
 **Two freeze stages** (05 §4.2):
 
@@ -134,22 +210,37 @@ flowchart LR
 
 1. Hash every file of the frozen set and every filed output into
    `prereg/MANIFEST-v1.sha256` (sorted, relative paths; the exact command is in §19).
-2. Inline the manifest's full contents in §19 of this document, and fill every placeholder.
+2. Inline the manifest's full contents in §19 of this document, and replace every
+   `[TBD-FREEZE: …]` placeholder.
 3. Make **one commit** containing the frozen set, the manifest and this document, with the
    message `prereg: freeze mu pipeline + predictions (gate 1)`.
 4. Tag it: `git tag -a prereg-v1 -m "<commit>; <date -u>; sha256(MANIFEST-v1)=<hash>"`.
-5. Push the tag to a private remote, which records when it received the tag (plan Task 15
-   Step 6; the repository name is confirmed with the user first).
+5. Push the tag to a private remote, which records when it received the tag. This is a freeze
+   step, not an option, and the user names the remote at freeze time (05 §4.3 honesty note;
+   plan Task 15 Step 6).
 6. Append Entry 6 (the G1 freeze) to the ledger, with the tag, the commit hash, the UTC
    timestamp, the remote's receipt time and the G1 checklist (plan Task 15 Step 7). Entry 5
-   already holds the user's G1-checklist decisions (§16).
+   already holds the user's G1-checklist decisions (§16.1). Entry 6 also carries the
+   "Correction of Entry 5" (99 §6.5 line 28; §16.4) and the corrected section references of
+   the ledger's header, which are not edited in place because the ledger is append-only
+   (controller ruling, 2026-11-18: closure register A66 is not applied as an edit).
+
+[TBD-FREEZE: the remote, as `<owner>/<repo>`, named by the user at the freeze.]
 
 **How a skeptic checks it.** `git show prereg-v1` gives the commit and the manifest hash.
 Check out that commit and run `sha256sum -c prereg/MANIFEST-v1.sha256`; it must pass bit for
 bit. Then run `python -I -m jepa_mu.mu.verify`. It re-hashes the frozen set, checks the filed
 outputs against `prereg/mu-v1/OUTPUTS.sha256`, and re-runs the pipeline into scratch space and
-compares every output byte (§3, §14). Two conditions apply to that last step:
+compares every output byte (§3, §14). Four conditions apply to that last step:
 
+- **Run every command from the repository root.** `predict`'s `--out` and `--fixture` are
+  relative paths that resolve against the working directory. (`verify` resolves its own path
+  flags against `--repo-root`, which defaults to the checkout, so it is safe anywhere; `predict`
+  is not.) The fresh-clone checks of the pre-P0 commits found this (below).
+- **A cold `uv` cache needs the network.** `uv sync --frozen` on a machine that has never
+  built this environment downloads about 3.5 GB of wheels from `download.pytorch.org` (torch
+  and its CUDA libraries, used by training, not by μ). On this machine that took 10 min 51 s.
+  No key or account is needed.
 - **It needs the data.** The re-run reads `data/processed/`, which is not in git. Rebuild it
   first with the data registry (`python -m jepa_mu.data.registry fetch --all`, then
   `verify --all`). On a checkout that carries the committed manifests, the downloads must match
@@ -160,18 +251,28 @@ compares every output byte (§3, §14). Two conditions apply to that last step:
   BLAS build the hashes in the manifest still check, but the re-run may differ in the last bits
   of a float.
 
+**Fresh-clone checks before P0.** Three times, a scratch `git clone` was built with
+`uv sync --frozen` and checked with `make check`, the fixture run against its golden CSV and
+`OUTPUTS.sha256` digest, and `verify` on the fixture. Each was reproducible: at `82821dc` (698
+tests passed, 1 network test deselected; cold cache), at `a2216a5` (732 passed) and at
+`81a9bec` (739 passed), the commit P0 ran at. Source: the controller's progress record, a
+working file outside git (§16.4 item 21 asks that Entry 6 carry such facts into the repository).
+The same check runs again at the freeze commit as part of the G1 checklist.
+
+[TBD-FREEZE: the result of the fresh-clone check at the freeze commit (sync exit status,
+`make check` counts, fixture CSV and `OUTPUTS.sha256` digest against the golden, `verify` on
+the fixture).]
+
 **Honesty note** (05 §4.3). A local git timestamp is good evidence, not proof: a determined
 forger can backdate a commit. The independent evidence is the remote's receipt time for the
 tag. The paper will state exactly what was done and claim no more.
 
-<!-- FILL AT FREEZE: nothing can be written here in the frozen version. The remote's receipt
-time for tag prereg-v1 is the server-side `created_at` of the push / CreateEvent for that tag,
-from the events API (`gh api repos/<owner>/<name>/events`), captured promptly after the push,
-because the events list is short-lived (plan Task 15 Step 6). `gh api
-repos/<owner>/<name>/git/refs/tags/prereg-v1` confirms the tag's target but carries no
-timestamp. The receipt time exists only after the commit that freezes this file, so it is
-recorded in results/gate-ledger.md Entry 6, not here. Replace this comment with the sentence
-"The receipt time is recorded in results/gate-ledger.md Entry 6." -->
+**Where the receipt time is recorded.** In gate-ledger Entry 6, not here, because it exists
+only after the commit that freezes this file. It is the server-side `created_at` of the push
+(CreateEvent) for tag `prereg-v1` in `gh api repos/<owner>/<repo>/events`, read promptly
+after the push, because that events list is short-lived (plan Task 15 Step 6).
+`gh api repos/<owner>/<repo>/git/refs/tags/prereg-v1` confirms the tag's target but carries
+no timestamp.
 
 **Amendments are append-only** (05 §4.4). Each is `prereg/amendment-{n}-{reason}.md`, with an
 updated manifest `MANIFEST-v1.{n}.sha256` and a tag `prereg-v1.{n}`, made by the same
@@ -197,7 +298,15 @@ file under `configs/mu/` and `configs/backbones/`. It is produced by
 including inside functions, is resolved to a file under `src/`. Every package `__init__.py`
 on the way is included, because importing a module runs its parents. An in-repo name that
 resolves to no file raises an error, because an import the walk cannot see would be an
-unhashed dependency. Third-party code is outside the closure; `uv.lock` pins it (§14).
+unhashed dependency. For the same reason the walk raises, by syntax, on every way of loading
+code it cannot read: the names `__import__`, `exec`, `eval`, `compile` and `__builtins__`, any
+attribute named `__import__` or `import_module`, and any import of `importlib`, `runpy` or
+`builtins` (controller rulings, Task 13 fix rounds 2–3, commits `a2216a5` and `81a9bec`; no
+closure file needs one). Edits of `sys.modules`, `getattr` with a computed name, unpickling and
+file reads are out of a syntactic walk's reach and are stated as such. For file reads,
+`verify.py`'s docstring records that the only files μ reads are `pipeline.yaml`, the backbone
+YAMLs and the data root, whose manifests are hashed. Third-party code is outside the closure;
+`uv.lock` pins it (§14).
 
 **Why computed, and why it is larger than "the μ directory".**
 
@@ -219,11 +328,12 @@ unhashed dependency. Third-party code is outside the closure; `uv.lock` pins it 
   stayed in the closure, every later data-layer fix would have failed Phase 2's
   `verify --hash-only`.
 
-**The closure at drafting time (informational).** Computed on 2026-11-18 at commit `c5159ab`
-with `uv run --frozen python -I -c "from jepa_mu.mu.verify import frozen_paths; …"` (21 files).
-The manifest in §19 is the record. This list is shown only so that a reader sees what the
-closure contains. Its third-party imports are numpy, scipy, threadpoolctl and yaml, and nothing
-else.
+**The closure at drafting time (informational).** Computed on 2026-11-18 at commit `e078d6e`
+(this round's base) with `uv run --frozen python -I -c "from jepa_mu.mu.verify import
+REPO_ROOT, frozen_paths; …"`: 21 files, the same list that P0's run script printed at
+`81a9bec` ("frozen set clean (21 files)", `docs/audits/p0/p0-run-2026-11-18.log`). The
+manifest in §19 is the record. This list is shown only so that a reader sees what the closure
+contains. Its third-party imports are numpy, scipy, threadpoolctl and yaml, and nothing else.
 
 ```text
 configs/backbones/b1.yaml          src/jepa_mu/mu/__init__.py
@@ -239,10 +349,18 @@ src/jepa_mu/models/recipes.py      src/jepa_mu/utils/hashing.py
                                    src/jepa_mu/utils/numeric.py
 ```
 
-<!-- FILL AT FREEZE: re-run frozen_paths() at the freeze commit and replace the list above
-with its output (`uv run --frozen python -I -c "from jepa_mu.mu.verify import REPO_ROOT,
-frozen_paths; print('\n'.join(str(p.relative_to(REPO_ROOT)) for p in frozen_paths()))"`). If
-the list differs from the drafting-time list, say which files joined or left, and why. -->
+**Unchanged since P0.** `git diff 81a9bec 664a3cf --` over these 21 files, `data/manifests`
+and `uv.lock` is empty, and so is `git log 81a9bec..664a3cf` over the same paths (checked on
+2026-11-18 at the last docs commit of this round, `664a3cf`, after the batch-5 review fixes;
+the list was recomputed there and is the same 21 files; §15 part C). P0's outputs
+(`prereg/predictions-v1.csv`, `prereg/recipes-v1.csv`, `prereg/mu-v1/`) are unchanged since
+the commit that filed them, `19459bd`. The outputs filed here were therefore produced by
+exactly the code this section lists.
+
+[TBD-FREEZE: re-run `frozen_paths()` at the freeze commit (`uv run --frozen python -I -c "from
+jepa_mu.mu.verify import REPO_ROOT, frozen_paths; print('\n'.join(str(p.relative_to(REPO_ROOT))
+for p in frozen_paths()))"`) and the empty-diff check against `81a9bec`. If the list differs
+from the one above, say which files joined or left, and why, and log it in §15 part C.]
 
 **What else the manifest covers** (05 §4.2, plan Task 15 Step 3; §19), beyond the code set:
 the dataset manifests `data/manifests/*.json` (03 §8.1, including every raw and processed hash
@@ -395,17 +513,36 @@ N = 88 is the expectation from the OpenML-declared categories; the realized widt
 the train split at prep and are recorded in its manifest.
 
 **The time-series span length** was an executor reading, and the user **confirmed** it at the
-G1 checklist (§16 item 4; gate-ledger Entry 5): ED §2's "mean span 4" is the geometric
+G1 checklist (§16.1 item 4; gate-ledger Entry 5): ED §2's "mean span 4" is the geometric
 parameter p = 1/4, truncated to [1, 8] by conditioning, so the realized mean is ≈ 3.11
 (01 §3.2, Flag 19).
 
-<!-- FILL AT FREEZE: the realized p_tgt of every multiblock row, from the `p_tgt` field of
-prereg/mu-v1/cells/{cell_id}.json (written by `python -I -m jepa_mu.mu.predict --data-root data
---out prereg/mu-v1`, plan Task 14 Step 5): cifar100 (expected 0.42589 on the pinned stream), the
-seven cifar100ctx* rows, and a statement that the ten cifar100pis* rows equal cifar100's. Also
-Adult's realized N, which is not a manifest field: it is `len(lam_centred)` in
-prereg/mu-v1/cells/adult__b1.json (all N eigenvalues of the centred covariance, 07 D15),
-equivalently (n_modes + n_excluded) / d_fam for any adult cell. -->
+**Filed at P0: the realized p_tgt of the multiblock rows** (the `p_tgt` field of
+`prereg/mu-v1/cells/{cell_id}.json`, shown at `%.12g`):
+
+| Row(s) | Context scale | p_tgt filed |
+|---|---|---|
+| `cifar100` (b1, b2, b3) | (0.8, 0.9), the anchor | 0.425888061523 |
+| `cifar100ctx20` | 0.2 | 0.431991577148 |
+| `cifar100ctx30` | 0.3 | 0.429718017578 |
+| `cifar100ctx40` | 0.4 | **0.425552368164**, the smallest in the pool |
+| `cifar100ctx50` | 0.5 | 0.426605224609 |
+| `cifar100ctx60` | 0.6 | 0.427993774414 |
+| `cifar100ctx70` | 0.7 | 0.428573608398 |
+| `cifar100ctx85` | 0.85 (= the anchor) | 0.425888061523 |
+| `cifar100pis0002` … `pis1000` (all ten) | the anchor's | 0.425888061523, identical to `cifar100`'s |
+
+The anchor's value is the pinned-stream 0.42589 that 07 D13 and Flag 33 predicted, and that
+the masks' clean-room check reproduced (0.4258880615; 99 §6.5 line 31). It lies 0.0025 below
+the exact expectation 0.428373, about one Monte-Carlo SD of the 1,024-draw stream (0.0023,
+07 D3), which is what one draw of the stream should look like. μ uses the stream's value, not
+the expectation, because its data-side mask moments come from the same 1,024 draws (07 D5), so
+both factors describe one and the same mask sample.
+
+**Adult's realized N is 88**, the expected value: `len(lam_centred)` in
+`prereg/mu-v1/cells/adult__b1.json` is 88, and (n_modes + n_excluded) / d_fam = 16,896 / 192 =
+88 for `adult__b1`. Six of the 88 data modes are excluded by D7 (82 valid), which the P0 run
+checked as expected (§18).
 
 ### 4.4 What the pipeline writes (07 §7, D9, D13, D15)
 
@@ -454,11 +591,31 @@ agrees with the registry's read path on the fixture.
 ## 5. Thresholds, verbatim (05 §4.2 item 4; RQ §4)
 
 Each hypothesis below is RQ §4's **Quantitative prediction** and **Falsification**,
-copied verbatim. They are the pre-registered values. The mechanism paragraphs and the glosses
-stay in RQ §4, and the glosses that bind a threshold's reading are pointed to under each
-hypothesis. **The confirmatory family is exactly {H1, H2}**; H3–H5 are first-class but
-secondary for multiplicity control (RQ §4; 04 §7.7). 04 §7.6 restates these thresholds as
+copied verbatim. They are the pre-registered values. The mechanism paragraphs stay in RQ §4.
+Under each hypothesis, every RQ gloss that reads its thresholds is then copied verbatim, with
+its marker, in RQ's order, and a short list says in plain words what is computed. That list is
+this document's summary of the glosses and of 04 §7: where it and a gloss seem to differ, the
+gloss is the authority. **The confirmatory family is exactly {H1, H2}**; H3–H5 are first-class
+but secondary for multiplicity control (RQ §4; 04 §7.7). 04 §7.6 restates these thresholds as
 an operational table, and that table must never drift from the text here.
+
+**Why readings are glosses, not edits.** A threshold sentence is never edited, not even to
+clarify it, because an edited threshold could not be told apart from a moved one. Where a
+sentence did not say exactly what to compute, a marked gloss was appended to the binding file
+instead. Each gloss names the sentence it reads, its date, and who decided it (§0, status
+markers). Several glosses below correct earlier ones. The earlier ones are kept and copied too,
+so that a reader can see what changed, when, and on whose authority.
+
+The scope note that opens the user's answers to the closure questions applies to every
+hypothesis below:
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q1 to Q3, Q5, Q6; scope note):**
+> the user answered the pre-freeze closure questions Q1 to Q8 with their recommended
+> option 1 (`docs/superpowers/phase2-prep/closure-register.md` §1). The glosses below record
+> the five that read this document's hypotheses. **No threshold paragraph above changes.**
+> These are readings of text that was unclear about what to compute, and each says which
+> sentence it reads. The decisions on training (Q4) and budget and gates (Q7, Q8) are in
+> the experiment-design and decision-memo glosses and in `research/constraints.md`.
 
 ### H1 — Off-domain rank transport (confirmatory)
 
@@ -469,7 +626,39 @@ an operational table, and that table must never drift from the text here.
   domains. (Secondary, not falsifying: the global cross-domain Spearman and its ≥ 0.7 gate,
   reported with a disattenuated companion estimate.)
 
-The pooled estimator and its bootstrap are §10.6.
+The pooled estimator and its bootstrap are §10.6. The Q2 gloss reads H1's falsification
+clause (and H2's):
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q2):** **H1 and H2: a wrong-signed result is falsification.** Reads "pooled estimate's CI
+> includes 0" (H1) and "balanced accuracy's 95% CI includes 0.5" (H2).
+> - "CI includes v" is read as "**CI lower bound ≤ v**": the interval does not lie entirely
+>   above the null. H1 is falsified iff the pooled CI's lower bound is ≤ 0, or ρ ≤ 0 in ≥ 2
+>   of 3 domains. H2 counts a scored domain toward falsification iff its BA CI's lower
+>   bound is ≤ 0.5.
+> - H1 gets the same third verdict as H2: **not supported**, when neither the pass nor the
+>   falsification clause is met.
+> - Why: a significantly backwards μ (a CI wholly below the null) does not literally
+>   "include" it, so it would escape falsification. The pass rule is untouched, so the
+>   pass clause's error rate is unchanged.
+
+**What is computed for H1** (summary; mechanics in §10.6):
+
+- **Pass**: ρ_dom ≥ +0.5 in at least 2 of the 3 domains, **and** the pooled estimate is > 0
+  with its 95% CI excluding 0, that is, a lower bound > 0. The pass clause is read as written.
+  That a pass and a falsification can then never both hold is an executor reading, marked in
+  04 §7.2 for user confirmation at G1 (§16.4).
+- **Falsified**: the pooled CI's lower bound is ≤ 0, **or** ρ_dom ≤ 0 in at least 2 of the 3
+  domains (user decision, closure Q2).
+- **Not supported**: neither of the above (user decision, closure Q2). It is reported as no
+  support, never as a partial pass.
+- **An undefined Spearman.** Inside a bootstrap replicate, a domain whose ρ is undefined (a
+  constant μ count or a constant d over its cells) is dropped from that replicate and the
+  domain weights are renormalized (user decision, closure Q6; the Q6 gloss under H5 says "the
+  same rule applies to H1 and H4"). On the full data, such a domain "is reported as 'undefined'
+  and meets neither that hypothesis's pass clause nor its falsification clause, and the
+  scorecard discloses it" (controller ruling, 2026-11-18, 04 §7.5; made after P0's outputs had
+  been read, §15 part C). At P0 all 24 primary counts are distinct (§7), so only a constant d
+  could trigger it.
 
 ### H2 — Phase-boundary sign prediction (confirmatory)
 
@@ -482,21 +671,233 @@ The pooled estimator and its bootstrap are §10.6.
   resolvable cells; **or** < 12 of 24 cells are sign-resolvable, in which case H2 is declared
   *underpowered* (reported as such, never spun as support).
 
-Binding readings, from the marked glosses on RQ H2:
+**The H2 glosses, verbatim, in RQ's order.** Six sit on H2 in RQ §4, two on its Mechanism
+bullet and four on its Falsification bullet. Three more were appended at the end of RQ, which
+keeps the line numbers other documents cite stable (99 §6.5 line 32). Read in order, they
+first set θ\*'s units and rule, then the cell count after a drop, then the user's G1 decisions,
+then the outcome-blind trigger and its authorship, and last the user's closure answers Q1 and
+Q3. "Above" in a gloss means earlier in this sequence, as it does in RQ.
 
-- The sign predictor is `frac_unstable` ≥ θ\*_dom, with θ\*_dom the median `frac_unstable`
-  of the domain's primary cells, frozen here (gloss of 2026-11-09, second checkpoint; §6).
-- After a gate-3 tabular drop the grid has 21 cells, and the clause reads "< 12 of **21**
-  cells are sign-resolvable → underpowered". Keeping the absolute 12 was an executor
-  derivation (glosses of 2026-11-18). The user **confirmed** it at the G1 checklist (§16
-  item 2; gate-ledger Entry 5; RQ H2 gloss "G1 confirmation, 2026-11-18, user decision").
-- If, after a gate-3 drop, swap or SC choice, a domain's **resolvable cells are all predicted
-  the same class**, that domain is **excluded** from H2 scoring and reported as *untestable
-  after G3*, as the edge rule treats a one-signed domain. It has no CI, so it counts toward
-  neither side of "≥ 2 domains"; its resolvable cells still count toward the 12; the pass test
-  reads the scored domains, and the verdict reports how many were scored. This is the user's
-  G1 decision (§16 item 3; gate-ledger Entry 5; the same RQ gloss; 04 §7.3 item 3; 99 §6.5
-  line 25). It replaces the earlier pin "score as filed".
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** the threshold θ\* on "the
+> unstable-mode count" is expressed as the **fraction of unstable pairs**
+> (`frac_unstable`, the pre-listed secondary "fraction μ > 1"). A cell is predicted
+> positive iff its fraction exceeds θ\*.
+> - *Why a fraction.* Raw pair counts differ across cells by orders of magnitude (N from
+>   tens of tabular features to 3,072 CIFAR coordinates), so a CIFAR-unit count would
+>   decide small-N domains in advance.
+> - *What "the published home-regime boundary plus our CIFAR anchor cell" means.* The
+>   paper's tabular phase boundary (Fig. 4, μ = 1) plus the P1 CIFAR smoke pair. That
+>   pair is selected from a pre-listed predictor init-gain grid, the closest settings
+>   with |U| = 0 and with |U| > 0.
+> - *Two-stage calibration.* The rule is frozen at gate 1 and gives θ\* = 0 ("any
+>   unstable mode"). The value is recorded at gate 3, before any grid run, only if the
+>   smoke test passes.
+> - The Quantitative prediction and Falsification below are unchanged.
+>
+> Record: `docs/architecture/07-mu-estimator.md` D13, §8 items 1, 5 and 7;
+> `docs/architecture/04-evaluation.md` §7.3.
+
+> **Gloss (gate-1 checkpoint, 2026-11-09, user-approved):** second checkpoint, user ruling of
+> the same day. It **replaces the calibration** in the gloss above. The fraction units
+> stand.
+> - *The threshold.* θ\*_dom is the **median `frac_unstable` of the domain's primary
+>   cells**, computed from μ alone (no outcome data) and frozen in the pre-registration
+>   at gate 1:
+>   - time series: 3 datasets × 3 backbones = 9 cells, median = the 5th value;
+>   - audio: 2 × 3 = 6 cells, median = the mean of the 3rd and 4th values;
+>   - tabular: 3 × 3 = 9 cells, median = the 5th value.
+>
+>   Each cell's value is the unrounded mean over the 64 predictor-init draws. θ\* is
+>   never recomputed, including after a gate-3 swap or a dropped slot.
+> - *The prediction.* A cell is predicted positive iff its fraction is **≥** θ\*_dom.
+>   This replaces "exceeds" above. A saturated cell has a fraction of exactly 1.0, and if
+>   more than half a domain saturates the median is 1.0, so "exceeds" would predict no
+>   positive cell at all.
+> - *What H2 now tests.* Within each domain: do the cells μ places in its upper half
+>   benefit, and those in its lower half not? It is a relative, within-domain sign test
+>   ("do higher-μ cells benefit more?"). It no longer tests the absolute μ = 1 boundary,
+>   which every primary cell exceeds at the pre-registered init.
+> - *Why the calibration was replaced (kept for the record).* Under θ\* = 0 every
+>   primary cell was predicted positive, because at the pre-registered init every cell
+>   has unstable modes. Such a constant classifier has balanced accuracy exactly 0.5, and
+>   its bootstrap CI is the single point 0.5. So H2 failed in every domain where it could
+>   be scored, and the outcome was fixed before any GPU run.
+> - *The smoke pair* no longer sets θ\*. It stays as the μ-collapse sanity check. The
+>   two-stage calibration in the gloss above is withdrawn.
+> - The Quantitative prediction and Falsification below are unchanged, including the
+>   absolute "< 12 of 24 cells".
+>
+> Record: `docs/architecture/07-mu-estimator.md` D13, §8 item 12;
+> `docs/architecture/04-evaluation.md` §7.3.
+
+> **Gloss (gate-1 checkpoint, 2026-11-18, user-approved):** the cell count after a gate-3
+> tabular drop. If gate 3 drops one tabular slot (§1 glosses), the grid has **21**
+> cells, and the clause reads "< 12 of **21** cells are sign-resolvable → underpowered".
+> The 12 is an absolute count and is unchanged. Each domain is still scored on its own
+> cells, so the tabular domain has 6. "≥ 6 resolvable cells" then needs all 6 of them
+> resolvable.
+> - *Why the threshold is not rescaled.* Scaling 12/24 to 10.5/21 would change a
+>   pre-registered number. Keeping 12 is the stricter choice.
+> - *Scope of this gloss.* The drop rule and the 21-cell count follow from the user's
+>   rulings of 2026-11-09 and 2026-11-18. Keeping 12 follows from experiment-design §1's
+>   binding text, which lets the pilot change "never the count, domains, or thresholds".
+>   The 2026-11-09 §1 gloss above records it the same way.
+> - Record: `docs/architecture/04-evaluation.md` §7.1 and §7.3.
+
+> **Gloss (gate-1 checkpoint, 2026-11-18, executor reading — for user confirmation at G1):** a correction
+> of the gloss above and a statement of its status.
+> - *The quote.* Its "Scope" bullet garbles experiment-design §1. It says that text "lets
+>   the pilot change 'never the count, domains, or thresholds'". The binding text actually
+>   reads: "the only thing the pilot may change is which named candidate fills a slot —
+>   never the count, domains, or thresholds". The pilot may change *which candidate*
+>   fills a slot, and never a threshold. The one exception to "never the count" is the
+>   2026-11-09 slot-drop ruling.
+> - *The status.* Keeping the absolute 12 after a drop ("< 12 of 21") is the executor's
+>   derivation from that sentence. The user has not ruled on it, although the gloss
+>   above carries the "user-approved" marker. It is therefore on the G1 checklist for
+>   the user's confirmation. The alternative is to rescale the 12.
+> - Record: `docs/architecture/99-redteam-report.md` §6.4 lines 46–47; ledger entry 4.
+
+> **Gloss (G1 confirmation, 2026-11-18, user decision):** two decisions on H2's Falsification
+> bullet, made by the user at the G1 checklist.
+> - *The absolute 12 after a drop: confirmed.* After a gate-3 tabular drop the clause reads
+>   "< 12 of 21 cells sign-resolvable → underpowered", and the 12 is not rescaled.
+> - *A domain left one-sided by gate 3: excluded.* If a gate-3 drop, swap or SC choice leaves
+>   a domain whose resolvable cells are all predicted the same class, that domain is **not
+>   scored** and is reported as untestable after G3, exactly as a domain whose resolvable cells
+>   are all one sign is excluded. It has no CI, so it counts toward neither side of "≥ 2
+>   domains". Its resolvable cells still count toward the 12. θ\* is not recomputed. This
+>   replaces the executor's earlier pin, "score as filed" (BA = 0.5, cannot pass, counts toward
+>   falsification), which is recorded in `docs/architecture/04-evaluation.md` §7.3 as the
+>   rejected alternative.
+> - Record: `docs/architecture/04-evaluation.md` §7.3 and Flag 13;
+>   `docs/architecture/99-redteam-report.md` §6.4 line 47 and §6.5 line 25; ledger entry 5.
+
+> **Gloss (G1 checklist, 2026-11-18; user decision on the minimum, controller ruling on the trigger, executor statement of consequences):** three records on H2's Falsification
+> bullet, each with its author. They qualify the G1 confirmation gloss above, which is left
+> as written.
+> 1. *The minimum (user decision).* H2 needs at least 2 scored domains. If fewer than 2
+>    domains are scored after the edge rule and the one-sided exclusion, H2 is declared
+>    **underpowered**: it is reported as underpowered, never as support. This mirrors "≥ 2
+>    domains" in the falsification clause above, and it stops H2 passing on one scored
+>    domain or on none.
+> 2. *The trigger (controller ruling, interpreting the user's decision to exclude).* The
+>    one-sided exclusion applies when the domain's **filed predictions over its post-G3
+>    scored cells** are all one class (`h2_predicted_positive` all true or all false), which
+>    gate 3 can see before any grid run. It does **not** apply when the predictions are
+>    two-sided but the *resolvable* cells happen to carry one predicted class: that domain is
+>    scored as filed (balanced accuracy 0.5, CI {0.5}, cannot pass, counts toward
+>    falsification with ≥ 6 resolvable cells). Why: balanced accuracy is defined when the
+>    predicted class is empty among resolvable cells, unlike the edge rule, and a trigger
+>    that fires after outcomes could only remove a domain that would fail.
+> 3. *The consequences (the executor's statement of what the edge rule implies; not user
+>    decisions).* An excluded domain has no CI, so it counts toward neither side of "≥ 2
+>    domains" in the falsification clause. Its resolvable cells still count toward the 12 of
+>    "< 12 of 24 (or 21) cells are sign-resolvable". The gloss above lists these under the
+>    user's decision. They are the executor's reading, and this gloss corrects the
+>    authorship.
+> - Record: `docs/architecture/04-evaluation.md` §7.3 items 2, 3 and 5 and Flag 13;
+>   `docs/architecture/99-redteam-report.md` §6.5 lines 28 and 30.
+
+> **Gloss (batch 4 review, 2026-11-18, executor):** item 2 of the G1 checklist gloss above
+> (the trigger) **supersedes** the trigger wording of the G1 confirmation gloss before it,
+> which wrote "a domain whose resolvable cells are all predicted the same class", that is,
+> a trigger over the *resolvable* cells. The trigger is outcome-blind: the filed predictions over the post-G3 scored cells.
+> Nothing else in the earlier gloss changes, and the user's decisions (exclusion, minimum
+> of 2 scored domains) are as recorded.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q1):** **H2: what a "scored" domain is, and which verdict wins.** Reads "in each domain
+> with ≥ 6 resolvable cells" and "in ≥ 2 domains with enough resolvable cells; or < 12 of 24
+> cells are sign-resolvable".
+> - A **scored** domain is one that is **not excluded and has ≥ 6 resolvable cells**.
+>   "Enough resolvable cells" means the same, ≥ 6. The edge rule and the outcome-blind
+>   one-sided exclusion (gloss above) are applied first.
+> - The verdicts are checked in this order, and the first that applies is reported:
+>   (1) **underpowered** if fewer than 12 (of 24, or 21) cells are resolvable, or fewer than
+>   2 domains are scored; (2) **falsified** if the BA CI includes 0.5 (read under Q2) in at
+>   least 2 scored domains; (3) **pass** if every scored domain has BA ≥ 0.75; (4)
+>   otherwise **not supported**, which is reported as no support.
+> - A cell without a complete seed set at analysis time is *not resolvable* and stays in
+>   the 24 (or 21) denominator.
+> - Why: read literally, a domain with 2 resolvable cells is "scored", and a null study
+>   could pass 5–25% of the time. Under this reading the chance of a false pass is ≤ 2%
+>   (the closure register's simulation). The price is that H2 will often be reported as
+>   underpowered.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q3):** **H2: the interval that makes a cell's sign "resolvable".** Reads "sign-resolvable
+> (benefit CI excluding 0)" and the ED statement of a 95% cluster bootstrap CI.
+> - The two-stage cluster bootstrap stays exactly as specified, but it supplies only the
+>   **standard error**. Per arm, the variance of the bootstrap arm means is rescaled by
+>   n/(n − 1). The interval is Δ̂ ± t₀.₉₇₅,df · SE, with df from Welch–Satterthwaite on the
+>   per-run means. "Excludes 0" is strict.
+> - Why: with 3 P runs and 5 S runs the plain percentile interval is too narrow. A cell
+>   whose true benefit is 0 was called resolvable about 14–16% of the time (register
+>   simulation), against the intended 5%. The hybrid gives about 4%.
+> - **Correction to the sentence at RQ:446 ("cells with true |benefit| ≲ 1 pt are
+>   sign-unresolvable by design"):** under this interval the unresolvable band is wider than
+>   1 pt. At a per-run SD of 1.5 pts, only about half of the cells with a true 3-pt benefit
+>   resolve. H2's underpowered verdict is the honest outcome when benefits are small.
+>   (`04-evaluation.md` §4 carries the same correction as body text.)
+
+The Q2 gloss under H1 also reads H2's "CI includes 0.5".
+
+**What is computed for H2** (summary; mechanics in §6.1 and §10.6):
+
+1. **The predictor** (user decision, 2026-11-09): a cell is predicted positive iff its
+   `frac_unstable` ≥ θ\*_dom, the median `frac_unstable` of its domain's primary cells,
+   filed in §6.1 and never recomputed.
+2. **Resolvable cells** (user decision, closure Q3): a cell is sign-resolvable iff the hybrid
+   95% interval for Δ, Δ̂ ± t₀.₉₇₅,df · SE, excludes 0 strictly (§10.4). A cell without a
+   complete seed set at analysis time is not resolvable and stays in the denominator (user
+   decision, closure Q1).
+3. **The edge rule** (spec, 04 §7.3): a domain whose resolvable cells are all one *true* sign
+   has an undefined balanced accuracy and is excluded.
+4. **The one-sided exclusion** (user decision at the G1 checklist to exclude; **controller
+   ruling** on the trigger): a domain is excluded as *untestable after G3* iff its **filed
+   predictions over its post-G3 grid cells** (all of its cells in the post-G3 grid, resolvable
+   or not) are all one class. Gate 3 can see that before any grid run, and the G3 ledger entry
+   records it. The batch-4 gloss above calls this set the "post-G3 scored cells"; 04 §7.3
+   renamed it "post-G3 grid cells", so that "scored" keeps the single meaning rule 5 gives it.
+   The set is the same. A domain whose filed predictions are two-sided but
+   whose resolvable cells happen to carry one predicted class is **scored as filed**: balanced
+   accuracy 0.5, CI {0.5}; it cannot pass, and with ≥ 6 resolvable cells it counts toward
+   falsification. θ\* is never recomputed to rescue a domain.
+5. **Scored domains** (user decision, closure Q1): a domain is *scored* iff it is not
+   excluded (3 or 4) and has ≥ 6 resolvable cells.
+6. **The verdict**, checked in this order, the first that applies being reported (user
+   decisions: the minimum of 2 scored domains at the G1 checklist, the order in closure Q1):
+   1. **underpowered** if fewer than 12 of the 24 (or 21) cells are resolvable, or fewer than
+      2 domains are scored;
+   2. **falsified** if the balanced-accuracy CI's lower bound is ≤ 0.5 in at least 2 scored
+      domains (closure Q2);
+   3. **pass** if every scored domain has balanced accuracy ≥ 0.75;
+   4. otherwise **not supported**, reported as no support.
+7. **After a gate-3 tabular drop** the clause reads "< 12 of **21**": the 12 is absolute
+   (user decision at the G1 checklist, confirming the executor's derivation).
+8. **What an excluded domain still counts toward** (executor statement of what the edge rule
+   implies, not a user decision; the G1 checklist gloss above corrects the authorship): it
+   has no CI, so it counts toward neither side of "≥ 2 domains"; its resolvable cells still
+   count toward the 12.
+
+*Why this many rules for one hypothesis.* Read literally, the H2 text lets a domain with two
+resolvable cells count as "scored", and a null study could then pass 5–25% of the time; under
+Q1's reading the closure register's simulation puts a false pass at ≤ 2% (the Q1 gloss). Each
+rule above closes one such gap, and each was fixed before any benefit was measured. The price,
+stated in the Q3 gloss and in §10.6's power statements, is that H2 will often be reported as
+underpowered.
+
+**What the filed predictions already imply for rule 4** (read from `predictions-v1.csv`
+only, so it is outcome-blind; §6.1 gives the per-cell classes).
+
+- *Tabular.* The only one-sided set that gate 3 can build is the pair {`adult`, `higgs`}, all
+  six of whose cells are predicted positive. It arises only if both `helena` and `jannis`
+  leave the grid, one as the L1 drop and the other replaced by `higgs` under the TAB ID rule.
+  Every three-slot set, and every pair that keeps `helena`, `jannis` or `aloi`, is two-sided.
+- *Audio.* Every choice is two-sided: `sc35`, `sc35b` and `sc35c` each have b1 and b2
+  predicted positive and b3 negative.
+- *Time series.* `forda` and `pendigits` are each two-sided on their own, so any set that
+  keeps either one is two-sided. Losing both would take two G2 download or parse failures, and
+  every time-series row is already downloaded and hash-pinned (§18).
 
 ### H3 — Factorization and the backbone-dependence mechanism (secondary)
 
@@ -511,7 +912,40 @@ Binding readings, from the marked glosses on RQ H2:
   mismatch in ≥ 2 domains while H1 holds (μ predicts, but not through its claimed
   factorization).
 
-μ's predictor-side ordering for (b) is the filed T_b (§7).
+μ's predictor-side ordering for (b) is the filed T_b (§7). The Q5 gloss reads H3 and H4:
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q5):** **H3 and H4: when a link fails, and how H3 is estimated.** Reads H4's "L1 fails in
+> a domain (ρ < 0.4 or CI includes 0)", its mediation inequality, and H3's decomposition.
+> - **L2 fails** iff ρ(trajectory, d) < 0.4 or its CI's lower bound ≤ 0 (the mirror of L1).
+>   **L1** is checked for failure first, and holds iff ρ ≥ 0.7 and it has not failed;
+>   otherwise it is "indeterminate".
+> - The **mediation inequality** is reported as *uninformative* in a domain where
+>   |ρ(μ, d)| < 0.1, because it then holds automatically. "μ consistently beats the
+>   trajectory" means it does so in every informative domain, with at least 2 informative
+>   domains. Sign agreement is reported alongside.
+> - **"Anchor OK"** means both anchor cells' early-rank-slope CIs lie above 0. If the
+>   ladder drops `b3`, the one remaining cell decides.
+> - **H3** uses the expected-mean-squares random-effects estimator: σ²_B = (MS_B −
+>   MS_BC)/n_D, σ²_D = (MS_D − MS_BC)/n_B, σ²_BC = MS_BC − v̄, with v̄ the mean within-cell
+>   seed variance of d. A negative component is set to 0 and reported. Shares are over
+>   σ²_B + σ²_D + σ²_BC. If all three are ≤ 0, H3 is "not estimable". Inference is
+>   conditional on the grid's 8 (or 7) datasets.
+> - **H3b** is a match iff the descending order of T_b equals the descending order of α̂_b.
+>   Exact float ties count as a mismatch. "While H1 holds" means H1's pass verdict.
+> - Why: without these, several H3 and H4 verdicts cannot be computed from the frozen
+>   outputs, and L2's "mechanism-level null" could not be reached.
+
+**What is computed for H3** (summary; user decision, closure Q5; 04 §7.4):
+
+- **(a)** The expected-mean-squares random-effects estimator: σ²_B = (MS_B − MS_BC)/n_D,
+  σ²_D = (MS_D − MS_BC)/n_B, σ²_BC = MS_BC − v̄, with v̄ the mean within-cell seed variance of
+  d. A negative component is set to 0 and reported. The main-effect share is
+  (σ²_B + σ²_D)/(σ²_B + σ²_D + σ²_BC); it passes at ≥ 0.60, and the falsifying
+  "interaction-dominated grid" is σ²_BC > σ²_B + σ²_D. If all three components are ≤ 0, H3 is
+  "not estimable". Inference is conditional on the grid's 8 (or 7) datasets.
+- **(b)** Per domain, a match iff the descending order of T_b equals the descending order of
+  the fitted backbone effects α̂_b; an exact float tie counts as a mismatch. "While H1 holds"
+  in the falsification clause means H1's **pass** verdict.
 
 ### H4 — The three-link mediator chain (secondary, localizing)
 
@@ -526,7 +960,27 @@ Binding readings, from the marked glosses on RQ H2:
   repo-cited papers name as open). μ consistently beating the realized trajectory by > 0.1
   would contradict the mediation account itself — flagged exploratory and reported.
 
-The trajectory summary is the centred early-rank slope over epochs 0–5 (§10.5).
+The trajectory summary is the centred early-rank slope over epochs 0–5 (§10.5). The Q5 gloss
+copied under H3 reads H4 as well.
+
+**What is computed for H4** (summary; user decision, closure Q5; 04 §7.5):
+
+- **L1, per domain**, failure checked first: L1 **fails** iff ρ(μ, slope) < 0.4 or its CI's
+  lower bound is ≤ 0; it **holds** iff ρ ≥ 0.7 and it has not failed; otherwise it is
+  **indeterminate**.
+- **L2, per domain**: L2 **fails** iff ρ(slope, d) < 0.4 or its CI's lower bound is ≤ 0, the
+  mirror of L1. "L1 holds and L2 fails" is the mechanism-level null.
+- **Mediation**: the inequality |ρ(trajectory, d)| ≥ |ρ(μ, d)| − 0.1 is reported as
+  *uninformative* in a domain where |ρ(μ, d)| < 0.1, because it then holds automatically. "μ
+  consistently beating the realized trajectory" means in every informative domain, with at
+  least 2 informative domains. Sign agreement is reported alongside.
+- **"Anchor OK"** (05 §8.1) means both anchor cells' early-rank-slope CIs lie above 0; if the
+  ladder drops `b3`, the remaining cell decides.
+- **An undefined Spearman**: as for H1. Inside a replicate it is dropped, and the percentile is
+  taken over the replicates in which the correlation is defined, with the number dropped
+  reported (04 §7.5; how the Q6 rule carries to H4's unweighted per-domain CIs is an executor
+  reading for user confirmation at G1, §16.4). On the full data the domain is "undefined" and
+  meets neither clause (controller ruling, 2026-11-18).
 
 ### H5 — Incremental value over trivial baselines (secondary)
 
@@ -539,7 +993,50 @@ The trajectory summary is the centred early-rank slope over epochs 0–5 (§10.5
   theory scoping (decision-memo change 8 already pre-commits this reframe), and reports
   honestly that collapse diagnostics, not the a-priori theory, carry the predictive power.
 
-The controls' exact definitions are §8.
+The controls' exact definitions are §8. The Q6 gloss reads the H5 clauses, and the gloss
+after it, an executor reading of the same answer, fixes two consequences the user did not
+rule on:
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q6):** **H5: how "μ beats every trivial control" is scored.** Reads "μ's pooled
+> within-domain rank correlation exceeds that of *each* control … by ≥ 0.10" and "any control
+> ties or beats μ".
+> - **Δρ = ρ_μ − |ρ_control|**, because a practitioner can flip a control's sign for free.
+> - **Falsified** iff, for at least one control, the one-sided 90% CI's lower bound of Δρ
+>   is ≤ 0 (μ is not shown to beat it). **Pass** iff, for every control, Δρ̂ ≥ 0.10 and the
+>   lower bound is > 0. Otherwise **not supported**.
+> - An **undefined Spearman** inside a bootstrap replicate drops that domain for both μ and
+>   that control in that replicate (a paired drop), with the domain weights renormalized.
+>   If it is undefined on the full data, the domain is dropped for that control only, with
+>   disclosure. The same rule applies to H1 and H4.
+> - Why: a strongly inverse control (ρ = −0.6) is a threat, not a weak predictor.
+
+> **Gloss (pre-freeze closure, 2026-11-18, executor reading of the Q6 bundle (B21) — for user confirmation at G1):** the undefined-Spearman rule for H5
+> (the gloss above, "an undefined Spearman …", stays as written). A full-data undefined
+> Spearman for a (domain, control) pair drops that domain **for both μ and that control**
+> in that comparison (paired, like the replicate rule), with disclosure. A bootstrap
+> replicate in which **no** domain is defined for a comparison is discarded. The CI uses
+> the remaining replicates, and the number discarded is reported. This will fire: the data-only
+> control C4 is constant (1024) in every audio cell. Why a reading and not a user decision:
+> the user chose the paired drop (B21) but not these two consequences. Record: controller
+> ruling R-a, `.superpowers/sdd/2026-11-09-phase1-p0-mu-freeze/docs-batch5-fix-brief.md`.
+
+The second gloss does **not** edit the first. The Q6 gloss's own sentence "if it is undefined
+on the full data, the domain is dropped for that control only" stands as the user wrote it;
+the reading says what "dropped" means for the comparison of μ with that control, namely that
+the domain leaves both sides of that one comparison, and that μ's comparisons with the other
+controls keep it.
+
+**What is computed for H5** (summary; user decision, closure Q6; 04 §7.5): for each control
+c, Δρ_c = ρ_pooled(μ) − |ρ_pooled(c)|, from a paired cluster bootstrap. **Falsified** iff,
+for at least one control, the one-sided 90% lower bound of Δρ_c (the 10th percentile of the
+paired-bootstrap Δρ_c) is ≤ 0. **Pass** iff, for every control, Δρ̂_c ≥ 0.10 and the lower
+bound is > 0. Otherwise **not supported**. The first two cannot both hold. §8 gives the
+mechanics and the one fact P0 already fixes: the control C4 is constant within the audio
+domain, so its Spearman there is undefined on the full data, and the audio domain is dropped
+from the μ-versus-C4 comparison, for both μ and C4, with disclosure (controller ruling R-a,
+2026-11-18, the executor reading above; for user confirmation at G1, §16.4). A bootstrap
+replicate in which no domain is defined for a comparison is discarded, and the number
+discarded is reported (same ruling).
 
 ---
 
@@ -552,8 +1049,13 @@ at the first checkpoint (07 §8 item 5).*
 
 - **Units.** θ\* is a threshold on a cell's `frac_unstable`, the fraction of non-excluded
   (k, ℓ) pairs with μ > 1. A fraction is comparable across cells whose pair counts differ by
-  orders of magnitude (N from tens of tabular features to 3,072 CIFAR coordinates). A raw
-  count is not, and a CIFAR-unit count would decide the small-N domains in advance.
+  orders of magnitude (within a domain N differs by up to 31×: time series 16–496
+  coordinates, one value for audio, tens of tabular features. The CIFAR anchor does not
+  enter θ\*, which is computed per domain from that domain's primary cells). A raw count is
+  not comparable: the number of pairs is the number of valid data modes times the number of
+  valid predictor modes, 96, 128 or 256 for B1, B2 and B3 (§7), so a count threshold would
+  mostly sort cells by size. (Wording corrected in this round, closure register A52: the first
+  version justified the units by the 3,072 CIFAR coordinates, which never enter θ\*.)
 - **The rule.** θ\*_dom is the **median `frac_unstable` of the domain's primary cells**:
 
   | Domain | Primary datasets | Cells | Median |
@@ -575,40 +1077,73 @@ at the first checkpoint (07 §8 item 5).*
 - **Frozen here, never recomputed.** Not after G2, not after a gate-3 swap, SC choice or
   tabular drop. Recomputing after gate 3 would make θ\* depend on a later choice, a second
   forking path. A domain's grid cells therefore need not split evenly around θ\* after gate 3.
-- **A domain made one-sided by gate 3 is excluded, not scored** (the user's G1 decision, §16
-  item 3; gate-ledger Entry 5; 04 §7.3 item 3; 99 §6.5 line 25). On the frozen 9 / 6 / 9
-  primary set, `>=` keeps both predicted classes non-empty unless every cell of a domain has
-  the same value. A gate-3 drop, swap or SC choice can still leave a domain's cells all on one
-  side of its frozen θ\*. Example: θ\*_tab = 1.0 because six of nine tabular cells saturate,
-  and the three cells below 1.0 belong to the slot gate 3 drops. A domain whose **resolvable
-  cells** are all predicted the same class is **not scored** (no balanced accuracy, no CI) and
-  is reported as *untestable after G3*, exactly as the edge rule treats a domain whose
-  resolvable cells all have one sign. Why: a constant prediction scores 0.5 by construction
-  and carries no evidence about μ's ordering, so scoring it would let a timing choice push H2
-  toward "falsified" without testing μ. θ\* is not recomputed to rescue the domain. When the
-  case follows from the filed predictions alone (all of the domain's post-G3 cells predicted
-  one class), gate 3 sees it before any grid run and the G3 ledger entry records it. When it
-  arises only among the resolvable cells, it is known after outcomes, decided by this same
-  pre-registered rule.
+- **A domain made one-sided by gate 3 is excluded, not scored.** *Who decided:* exclusion is
+  the user's G1 decision (§16.1 item 3; gate-ledger Entry 5; 99 §6.5 line 25); the trigger
+  is a **controller ruling** interpreting it (99 §6.5 line 28; 04 §7.3 items 2 and 5; the G1
+  checklist gloss in §5). On the frozen 9 / 6 / 9 primary set, `>=` keeps both predicted
+  classes non-empty unless every cell of a domain has the same value. A gate-3 drop, swap or
+  SC choice can still leave a domain's grid cells all on one side of its frozen θ\*.
+  - *The trigger, outcome-blind.* A domain is excluded iff its **filed predictions over its
+    post-G3 grid cells** (all its cells in the post-G3 grid, resolvable or not;
+    `h2_predicted_positive`) are all true or all false. Gate 3 sees that
+    before any grid run, and the G3 ledger entry records it. The domain is then not scored
+    (no balanced accuracy, no CI) and is reported as *untestable after G3*, worded like the
+    edge rule. θ\* is not recomputed to rescue it.
+  - *Not a trigger: one-sidedness among the resolvable cells only.* If the filed predictions
+    are two-sided but the cells that turn out resolvable all carry one predicted class, the
+    domain is **scored as filed**: balanced accuracy 0.5, CI {0.5}. It cannot pass, and with
+    ≥ 6 resolvable cells it counts toward falsification.
+  - *Why the two cases differ.* The two rules are not symmetric. In the edge rule a *true*
+    class is empty, so balanced accuracy is undefined. An empty *predicted* class leaves it
+    defined at 0.5, and a constant prediction carries no evidence about μ's ordering. A
+    trigger that fired after the outcomes were seen could only ever remove a domain that
+    would fail, which would be a one-directional rescue (99 §6.5 line 28).
+  - *Correction, recorded.* The first wording of this rule (the G1 confirmation gloss, ledger
+    Entry 5 and the first version of 99 §6.5 line 25, and fix round 1 of this document) put
+    the trigger on the *resolvable* cells. The later glosses copied in §5 correct it, and
+    Entry 6 carries a "Correction of Entry 5" (§16.4).
+  - *What the filed predictions imply.* The only one-sided post-G3 set that gate 3 can build
+    is the tabular pair {`adult`, `higgs`} (§5, after H2's summary).
 - **Outcome-blind.** The rule reads `frac_unstable` only: no benefit, accuracy, timing or
   resolvability. All 9 / 6 / 9 cells enter the median.
 - **What H2 tests under this rule.** Within each domain: do the cells μ places in its upper
   half benefit, and those in its lower half not? It is a relative, within-domain sign test. It
   does not test the absolute μ = 1 boundary, which every primary cell exceeds at the D6 init.
 
-**The filed values.**
+**The filed values** (`theta_star_domain` and `h2_predicted_positive` of
+`prereg/predictions-v1.csv`, written at P0 by `python -I -m jepa_mu.mu.predict --data-root data
+--out prereg/mu-v1`, computed by `aggregate.h2_theta_star`; every row of a domain carries the
+same θ\*):
 
-| Domain | θ\*_dom |
-|---|---|
-| `ts` | <!-- FILL AT FREEZE: theta_star_domain of any ts row of prereg/predictions-v1.csv, `%.12g` --> |
-| `audio` | <!-- FILL AT FREEZE: theta_star_domain of any audio row of prereg/predictions-v1.csv --> |
-| `tab` | <!-- FILL AT FREEZE: theta_star_domain of any tab row of prereg/predictions-v1.csv --> |
+| Domain | θ\*_dom (`%.12g`) | Primary cells predicted positive / negative | Primary cell equal to θ\* |
+|---|---|---|---|
+| `ts` | **0.984649658203** | 5 / 4 | `pendigits__b2` (the 5th of 9), predicted positive |
+| `audio` | **0.999226768812** | 3 / 3 | none: the mean of the 3rd and 4th values lies strictly between them |
+| `tab` | **0.874209933811** | 5 / 4 | `jannis__b3` (the 5th of 9), predicted positive |
 
-<!-- FILL AT FREEZE: all three θ* values and the split below come from prereg/predictions-v1.csv,
-written by `python -I -m jepa_mu.mu.predict --data-root data --out prereg/mu-v1` (plan Task 14
-Step 5; computed by aggregate.h2_theta_star). For each domain, the number of its primary cells
-predicted positive and negative (from h2_predicted_positive), and any exact ties at the
-median. -->
+*Why 5 / 4 and 3 / 3.* With 9 distinct values the median is one of them, and `>=` puts that
+cell on the positive side, so 5 are positive and 4 negative. With 6 values the median falls
+strictly between the 3rd and 4th, so the split is exactly 3 / 3. The tie at the median is
+therefore built into the rule, not a coincidence of the data.
+
+The per-cell classes of the **primary** cells:
+
+| Domain | Predicted positive | Predicted negative |
+|---|---|---|
+| `ts` | `elecdev` b1, b2, b3; `forda__b2`; `pendigits__b2` | `forda` b1, b3; `pendigits` b1, b3 |
+| `audio` | `audiomnist__b2`; `sc35` b1, b2 | `audiomnist` b1, b3; `sc35__b3` |
+| `tab` | `adult` b1, b2, b3; `jannis` b2, b3 | `helena` b1, b2, b3; `jannis__b1` |
+
+And of the **alternates**, filed so that a gate-3 swap needs no new prediction:
+
+| Domain | Predicted positive | Predicted negative |
+|---|---|---|
+| `ts` | `twopatterns` b1, b2, b3; `spokenarabicdigits` b1, b2, b3; `crop` b1, b2; `wafer__b2` | `starlightcurves` b1, b2, b3; `melbournepedestrian` b1, b2, b3; `crop__b3`; `wafer` b1, b3 |
+| `audio` | `sc35b`, `sc35c`, `sc11`: b1, b2 each | `sc35b`, `sc35c`, `sc11`: b3 each |
+| `tab` | `higgs` b1, b2, b3; `aloi__b2` | `aloi` b1, b3 |
+
+Rows of domain `anchor` (the 3 anchor cells and the 17 smoke cells) carry an empty
+`theta_star_domain` and `h2_predicted_positive`, as specified.
 
 **Superseded, kept for the record: θ\* = 0, two stages.** 05 §4.2 item 4 still describes the
 first checkpoint's rule: θ\* calibrated on the paper's tabular phase boundary (Fig. 4) plus the
@@ -626,9 +1161,13 @@ checks that the code's μ separates a configuration that should collapse from on
 not.
 
 - **Why not the mask ratio.** On the anchor's data side max_k r_k ≥ 1 for any mask (the trace
-  identity, 07 D13 proof), and B1's t_min ≥ 2.57 at the D6 init. So every draw of every
+  identity, 07 D13 proof), and B1's t_min ≥ 0.4255/0.166 = 2.56 > 1 at the D6 init, in every
+  draw. The 0.4255 is the lowest pinned-stream p_tgt over the anchor and the seven mask
+  settings, 0.425552 at context ratio 0.4 (the anchor's own is 0.42589; §4.3; 07 D13 proof
+  step 4, Flag 40), and 0.166 is the largest s_max over B1's 64 draws. So every draw of every
   mask-ratio setting has |U| ≥ L_valid = 96, and no zero setting can exist on that grid.
-  |U| = 0 needs s_min ≥ p_tgt·r_max, which only a larger predictor init can give.
+  |U| = 0 needs s_min ≥ p_tgt·r_max, which only a larger predictor init can give. (Fix round 1
+  of this document said 2.57; 2.56 is the value 07 and 04 §7.3 state.)
 - **The init-gain grid** (pre-listed; upstream's own tabular phase-grid scales ≥ 0.02,
   `MASTER_SCALES`): the anchor's data side exactly, and the D6 draws times g on both maps.
 
@@ -662,23 +1201,44 @@ not.
   decides before any GPU run. The rule is not loosened afterwards, and the grid is not
   extended after r_max has been seen.
 - **What G2 then reads** (05 P1): the `-muhi` run shows rank growth and the `-mulo` run
-  collapse-side behaviour in the mediator logs. Caveats recorded in 07 D13: the predictor
-  re-equilibrates during training (I.8), so collapse is not guaranteed even at |U| = 0; the
-  init-time quantity is null on images (K.2); and each smoke run logs its own step-0 |U| from
-  its one torch draw, and is never re-seeded on it.
+  collapse-side behaviour in the mediator logs.
+  - *The pass statistic* (user decision, 2026-11-18, closure Q8). G2 passes iff both smoke
+    runs finish 75 epochs with finite losses, **and** `-muhi`'s early-rank slope (epochs 0–5)
+    is greater than `-mulo`'s, **and** `-muhi`'s realized unstable count at epoch 5 is
+    greater than `-mulo`'s.
+  - *The escalation* (user decision, closure Q8). After 10 GPU-h of reserve spent on the
+    smoke test, the user chooses between the fallback (as the pipeline trigger) and
+    proceeding with G2 recorded as failed under the source paper's K.2 caveat.
+  - *If P0 had filed no pair* (`"pair": null`), the user would have picked at G1 between
+    running G2 without the smoke test, recorded as a gap, and the fallback (user decision,
+    closure Q8; 05 P0). P0 did file a pair (below), so this branch is closed.
+  - *Caveats* recorded in 07 D13: the predictor re-equilibrates during training (I.8), so
+    collapse is not guaranteed even at |U| = 0; the init-time quantity is null on images
+    (K.2); and each smoke run logs its own step-0 |U| from its one torch draw, and is never
+    re-seeded on it.
 
 **The mask-ratio grid (report-only).** Seven `enc_mask_scale` settings, context ratios 0.2,
 0.3, 0.4, 0.5, 0.6, 0.7 and 0.85 (= the anchor), each with a full μ record and a replicate
 mask stream `rng(12346)`. Its separation readout is filed in `smoke_pair.json`, and it never
 selects a pair and never enters θ\*.
 
-**The filed pair.**
+**The filed pair** (`prereg/mu-v1/smoke_pair.json`):
 
-<!-- FILL AT FREEZE: from prereg/mu-v1/smoke_pair.json: r_max; the class of each of the ten
-settings; `pair` ({mulo, muhi, mulo_gain, muhi_gain}) or null with `escalation`; and the
-mask_grid_readout's `separated`. Cross-check the pair against 07 D13's data-free table "The pair
-as a function of r_max" and state whether they agree (they can differ only within about 2.5% of
-a band edge). -->
+- **r_max = 1.89281629198**, the largest data-side ratio of the anchor.
+- **Classes of the ten settings.** Positive: g = 1, 2.5 and 5 (`frac_unstable` 0.99959,
+  0.42934 and 0.0055557; per-draw counts 225,678–225,718, 94,110–100,685 and 133–3,177). Zero:
+  every g ≥ 10 (|U| = 0 in all 64 draws). No setting is mixed.
+- **`pair`**: `-mulo` = `cifar100pis0020` (g = 10, nominal std 0.2) and `-muhi` =
+  `cifar100pis0010` (g = 5, std 0.1). **`escalation` = null**: no escalation.
+- **Cross-check against 07 D13's data-free table** "The pair as a function of r_max": r_max in
+  [1, 2.8366] gives `-muhi` g = 5, `-mulo` g = 10 and no mixed setting, which is what P0 filed.
+  The band edge nearest r_max is 2.8366 (2.88–2.90 after Flag 33's 1.6–2.2% shift), about 1.5
+  times r_max, so the filed pair does not depend on the p_tgt correction.
+- **The mask-grid readout** (report-only): `lo` = `cifar100ctx40`, `hi` = `cifar100ctx85`,
+  mean difference 0.00201824 in `frac_unstable` with SE 7.44e-6, **`separated` = true**. The
+  grid's `frac_unstable` spans 0.997572 (ctx40) to 0.999590 (ctx85): the mask ratio barely
+  moves the init-time count, which is the reason, proved in advance, that G2 varies the init
+  gain instead.
 
 ---
 
@@ -693,34 +1253,146 @@ a report-only readout.
 
 **Its hash.**
 
-<!-- FILL AT FREEZE: `sha256sum prereg/predictions-v1.csv`, after `uv run python -I -m
-jepa_mu.mu.predict --data-root data --out prereg/mu-v1` (plan Task 14 Step 5) and `uv run python
--I -m jepa_mu.mu.verify` exits 0. The same hash must appear in prereg/mu-v1/OUTPUTS.sha256 and
-in the manifest (§19). -->
+```text
+527a2e591cc18810545402918b1e2ab100c9f171f8bbe967c28bbce1b0d99337  prereg/predictions-v1.csv
+```
 
-**Its contents, inlined.**
+It is `sha256sum prereg/predictions-v1.csv` of the file P0 wrote and committed (`19459bd`).
+The same hash is the `../predictions-v1.csv` line of `prereg/mu-v1/OUTPUTS.sha256`, and P0's
+full `verify` (a bitwise re-run of the pipeline) reproduced it (§18). The manifest (§19) must
+list the same value.
 
-<!-- FILL AT FREEZE: the full contents of prereg/predictions-v1.csv (`cat
-prereg/predictions-v1.csv`), 78 lines (header + 77) × 31 columns, inside a ```csv fenced block,
-byte for byte. -->
+**Its contents, inlined**, byte for byte: 78 lines (a header and 77 cells) × 31 columns. A test
+(`test_predictions_inlined`) checks that the block below equals the file.
+
+```csv
+cell_id,dataset,backbone,domain,role,unstable_count,unstable_count_sd,unstable_count_min,unstable_count_max,unstable_count_eps_lo,unstable_count_eps_hi,mu_max,frac_unstable,data_side_only,pred_side_only,pred_factor_scalar,c1_log_size,c2_spectral_slope,c3_mst_id,n_modes,n_excluded,decoupling_residual,mu_subsample_sha256,mask_moments_sha256,frac_unstable_eq,unstable_count_eq,mu_max_eq,pred_init_gain,theta_star_domain,h2_predicted_positive,c3_mst_slope
+adult__b1,adult,b1,tab,primary,7731.765625,1.56865973346,7729,7735,7731.765625,7731.765625,65.639531807,0.982185673908,81,96,8.87983741426,4.54613532143,-1.74631795421,7.29181961932,7872,9024,0.16147438597,08673eddcc240735eed5094193509292ad9d36969838598b9e0d2fe67d897442,be1e97fd519dc2204cdbe2573136dd5af7e2215dca55aa838a567c7d743eaa4a,0.561174098069,4417.5625,10.2601491691,1,0.874209933811,true,0.862860019555
+adult__b2,adult,b2,tab,primary,10388.34375,1.33719330596,10384,10391,10388.34375,10388.34375,445358.46978,0.989743116425,81,128,27.0868267037,4.54613532143,-1.74631795421,7.29181961932,10496,768,0.16147438597,08673eddcc240735eed5094193509292ad9d36969838598b9e0d2fe67d897442,be1e97fd519dc2204cdbe2573136dd5af7e2215dca55aa838a567c7d743eaa4a,0.714845238662,7503.015625,58355.1358994,1,0.874209933811,true,0.862860019555
+adult__b3,adult,b3,tab,primary,20602.890625,1.9773497691,20599,20607,20602.890625,20602.890625,1915997.26989,0.981463920779,81,256,13.416195077,4.54613532143,-1.74631795421,7.29181961932,20992,1536,0.16147438597,08673eddcc240735eed5094193509292ad9d36969838598b9e0d2fe67d897442,be1e97fd519dc2204cdbe2573136dd5af7e2215dca55aa838a567c7d743eaa4a,0.716205131717,15034.578125,497625.518623,1,0.874209933811,true,0.862860019555
+aloi__b1,aloi,b1,tab,alternate,10311.1875,35.2463983089,10244,10410,10311.203125,10311.171875,71.8561633659,0.839126586914,128,96,8.87983741426,4.89075625192,-1.25276967906,7.49737613741,12288,12288,0.0363552241697,2a902b5e169db39f32a2771b5e36526aff8832ca2115ec1aabc9285b80b208bc,14fd7d1d266169f2a2c0aa169c1d2099ad0b739d148746f45311783a0a117a84,0.242669423421,2981.921875,11.2318740637,1,0.874209933811,false,0.866620003896
+aloi__b2,aloi,b2,tab,alternate,15278.328125,26.2333606117,15224,15337,15278.328125,15278.328125,487537.769998,0.932515144348,128,128,27.0868267037,4.89075625192,-1.25276967906,7.49737613741,16384,0,0.0363552241697,2a902b5e169db39f32a2771b5e36526aff8832ca2115ec1aabc9285b80b208bc,14fd7d1d266169f2a2c0aa169c1d2099ad0b739d148746f45311783a0a117a84,0.468048095703,7668.5,63881.872143,1,0.874209933811,true,0.866620003896
+aloi__b3,aloi,b3,tab,alternate,25905.28125,35.9128583997,25845,26006,25905.3125,25905.28125,2097458.78808,0.790566444397,128,256,13.416195077,4.89075625192,-1.25276967906,7.49737613741,32768,0,0.0363552241697,2a902b5e169db39f32a2771b5e36526aff8832ca2115ec1aabc9285b80b208bc,14fd7d1d266169f2a2c0aa169c1d2099ad0b739d148746f45311783a0a117a84,0.46825504303,15343.78125,544754.960568,1,0.874209933811,false,0.866620003896
+audiomnist__b1,audiomnist,b1,audio,primary,98201.921875,2.18163275653,98198,98208,98201.921875,98201.921875,63.2033652008,0.998961607615,1024,96,8.87983741426,4.30102999566,-1.46064485986,8.9746738668,98304,98304,0.305883638052,6da7e62c550df608bd7c114a9ab0ca371474935e9d472c03489c37581050ff00,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.525872548421,51695.375,9.87935070676,1,0.999226768812,false,0.888575338242
+audiomnist__b2,audiomnist,b2,audio,primary,131005.40625,1.39998604904,131002,131009,131005.40625,131005.40625,428829.292895,0.999491930008,1024,128,27.0868267037,4.30102999566,-1.46064485986,8.9746738668,131072,0,0.305883638052,6da7e62c550df608bd7c114a9ab0ca371474935e9d472c03489c37581050ff00,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.69632434845,91268.625,56189.3246958,1,0.999226768812,true,0.888575338242
+audiomnist__b3,audiomnist,b3,audio,primary,261599.96875,6.3343526455,261581,261614,261599.96875,261599.96875,1844886.33357,0.997924685478,1024,256,13.416195077,4.30102999566,-1.46064485986,8.9746738668,262144,0,0.305883638052,6da7e62c550df608bd7c114a9ab0ca371474935e9d472c03489c37581050ff00,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.69743347168,182828,479156.485747,1,0.999226768812,false,0.888575338242
+cifar100__b1,cifar100,b1,anchor,anchor,225699.421875,8.69411562405,225678,225718,225699.421875,225699.421875,58.9205901458,0.99958998492,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,1,,,0.951005285368
+cifar100__b2,cifar100,b2,anchor,anchor,301039,2.11394181566,301034,301043,301039,301039,399771.039547,0.9999435321,2352,128,27.0868267037,4.65321251378,-1.32115442001,20.4103648221,301056,92160,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.623591987454,187736.109375,52381.8337909,1,,,0.951005285368
+cifar100__b3,cifar100,b3,anchor,anchor,600134.59375,47.2882512992,600011,600220,600134.59375,600134.578125,1719873.47794,0.996715883008,2352,256,13.416195077,4.65321251378,-1.32115442001,20.4103648221,602112,184320,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.624032649864,375737.546875,446687.970217,1,,,0.951005285368
+cifar100ctx20__b1,cifar100ctx20,b1,anchor,smoke,225361.84375,22.0498148731,225314,225423,225361.84375,225361.84375,116.442342297,0.998094900395,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.62319079303,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,3e61ba70c5ab32da553ee20359bef6f49a1982d52dac4ee712355c453157fad3,0.442886594742,100000.25,18.2011627547,1,,,0.951005285368
+cifar100ctx30__b1,cifar100ctx30,b1,anchor,smoke,225318.453125,22.0155695528,225269,225378,225318.453125,225318.453125,153.830355488,0.997902729614,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.664718228964,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,65623dcdb69acc31f4ee1af1f53244fdca2d1ead4f071c82a77a64e35e4d40fd,0.441954805197,99789.859375,24.0453024358,1,,,0.951005285368
+cifar100ctx40__b1,cifar100ctx40,b1,anchor,smoke,225243.71875,20.7443281028,225191,225301,225243.71875,225243.703125,107.379100137,0.997571741913,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.727035447237,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,32a22fac343b519f6eb603039eaa04b8a91139b3471a211fdfaf509995ef78fa,0.443254604902,100083.34375,16.7844826847,1,,,0.951005285368
+cifar100ctx50__b1,cifar100ctx50,b1,anchor,smoke,225367.765625,16.4902833014,225330,225416,225367.765625,225367.765625,81.7374060788,0.99812112752,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.675410256393,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,84a5d93d1acd4c478338f80a03c833d3169e6db7607305460dacdd5976bc6ab4,0.445187523251,100519.78125,12.7764162232,1,,,0.951005285368
+cifar100ctx60__b1,cifar100ctx60,b1,anchor,smoke,225449.546875,12.9396793907,225420,225488,225449.546875,225449.546875,75.4024082425,0.998483324808,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.674229533131,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,0114304b63adaacc7115ca0ac39dd1f894af29b313c3d646b9009f3a657f1a48,0.444577171689,100381.96875,11.7861894346,1,,,0.951005285368
+cifar100ctx70__b1,cifar100ctx70,b1,anchor,smoke,221079.59375,7.21699112771,221066,221098,221079.609375,221079.59375,55.366339888,0.999527966535,2304,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,221184,368640,0.469578956677,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,a37e869bd7af3081583ecaf6712ca5947b0d3a82fbbee28ae88d5d22fb30aa22,0.425257294266,94060.109375,8.65434122638,1,,,0.951005285368
+cifar100ctx85__b1,cifar100ctx85,b1,anchor,smoke,225699.421875,8.69411562405,225678,225718,225699.421875,225699.421875,58.9205901458,0.99958998492,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,1,,,0.951005285368
+cifar100pis0002__b1,cifar100pis0002,b1,anchor,smoke,225699.421875,8.69411562405,225678,225718,225699.421875,225699.421875,58.9205901458,0.99958998492,2352,96,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,1,,,0.951005285368
+cifar100pis0005__b1,cifar100pis0005,b1,anchor,smoke,96941.40625,1430.15117993,94110,100685,96941.5,96941.328125,9.42729442333,0.429339419687,2352,41.921875,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,2.5,,,0.951005285368
+cifar100pis0010__b1,cifar100pis0010,b1,anchor,smoke,1254.421875,638.276776874,133,3177,1254.421875,1254.390625,2.35682360583,0.00555565243676,2352,0.328125,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,5,,,0.951005285368
+cifar100pis0020__b1,cifar100pis0020,b1,anchor,smoke,0,0,0,0,0,0,0.589205901458,0,2352,0,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,10,,,0.951005285368
+cifar100pis0050__b1,cifar100pis0050,b1,anchor,smoke,0,0,0,0,0,0,0.0942729442333,0,2352,0,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,25,,,0.951005285368
+cifar100pis0080__b1,cifar100pis0080,b1,anchor,smoke,0,0,0,0,0,0,0.0368253688411,0,2352,0,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,40,,,0.951005285368
+cifar100pis0100__b1,cifar100pis0100,b1,anchor,smoke,0,0,0,0,0,0,0.0235682360583,0,2352,0,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,50,,,0.951005285368
+cifar100pis0200__b1,cifar100pis0200,b1,anchor,smoke,0,0,0,0,0,0,0.00589205901458,0,2352,0,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,100,,,0.951005285368
+cifar100pis0500__b1,cifar100pis0500,b1,anchor,smoke,0,0,0,0,0,0,0.000942729442333,0,2352,0,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,250,,,0.951005285368
+cifar100pis1000__b1,cifar100pis1000,b1,anchor,smoke,0,0,0,0,0,0,0.000235682360583,0,2352,0,8.87983741426,4.65321251378,-1.32115442001,20.4103648221,225792,364032,0.474858117456,bdc90004a2ccd8fa5cfc62a83074b5a190faddc064eec2d8c5e860a4bd4f9ce6,56d36a4dcaf41f82bc2738f7fbeab0e5594a1aa5162f6d7de67348ed9d5aa1fb,0.417644543983,94300.796875,9.20990792263,500,,,0.951005285368
+crop__b1,crop,b1,ts,alternate,4377.25,2.57997093007,4371,4385,4377.25,4377.25,60.575818337,0.99122509058,46,96,8.87983741426,3.81157500587,-2.67798664,8.26928521172,4416,4416,0.277943487047,ddd6ec1ae9dfa69fc92baa9d1a83568cd635f53a1005ef841c15084730349346,6e147700947bf6a2b79f56b68428d91f0ad9c0352f407bc2faea526d8df7a6da,0.384691321332,1698.796875,9.46863749738,1,0.984649658203,true,0.87907056361
+crop__b2,crop,b2,ts,alternate,5881.484375,0.935283838936,5880,5884,5881.484375,5881.484375,411001.617738,0.99889340608,46,128,27.0868267037,3.81157500587,-2.67798664,8.26928521172,5888,0,0.277943487047,ddd6ec1ae9dfa69fc92baa9d1a83568cd635f53a1005ef841c15084730349346,6e147700947bf6a2b79f56b68428d91f0ad9c0352f407bc2faea526d8df7a6da,0.595673934273,3507.328125,53853.3718014,1,0.984649658203,true,0.87907056361
+crop__b3,crop,b3,ts,alternate,11238.59375,8.0888015761,11219,11255,11238.59375,11238.59375,1768189.06777,0.954364279042,46,256,13.416195077,3.81157500587,-2.67798664,8.26928521172,11776,0,0.277943487047,ddd6ec1ae9dfa69fc92baa9d1a83568cd635f53a1005ef841c15084730349346,6e147700947bf6a2b79f56b68428d91f0ad9c0352f407bc2faea526d8df7a6da,0.5965164848,7024.578125,459236.563487,1,0.984649658203,false,0.87907056361
+elecdev__b1,elecdev,b1,ts,primary,9216,0,9216,9216,9216,9216,42.1231849008,1,96,96,8.87983741426,3.90487776696,-0.635007022565,7.86826336497,9216,9216,0.215327437077,2e41d69dbeae83d905f02802e1d5c1c52cd79af2208be7441c71b8bc0e0f4a1e,a085e12ae689103911a7ecbba167bd9c96230bd0f4f242b8eaba7b79761aeb3e,0.624013264974,5750.90625,6.58429682026,1,0.984649658203,true,0.872907151983
+elecdev__b2,elecdev,b2,ts,primary,12288,0,12288,12288,12288,12288,285802.11731,1,96,128,27.0868267037,3.90487776696,-0.635007022565,7.86826336497,12288,0,0.215327437077,2e41d69dbeae83d905f02802e1d5c1c52cd79af2208be7441c71b8bc0e0f4a1e,a085e12ae689103911a7ecbba167bd9c96230bd0f4f242b8eaba7b79761aeb3e,0.761015574137,9351.359375,37448.5330978,1,0.984649658203,true,0.872907151983
+elecdev__b3,elecdev,b3,ts,primary,24576,0,24576,24576,24576,24576,1229562.50673,1,96,256,13.416195077,3.90487776696,-0.635007022565,7.86826336497,24576,0,0.215327437077,2e41d69dbeae83d905f02802e1d5c1c52cd79af2208be7441c71b8bc0e0f4a1e,a085e12ae689103911a7ecbba167bd9c96230bd0f4f242b8eaba7b79761aeb3e,0.762591679891,18741.453125,319343.711865,1,0.984649658203,true,0.872907151983
+forda__b1,forda,b1,ts,primary,46714.0625,21.6129843786,46667,46775,46714.0625,46714.0625,59.7131221991,0.981058100218,496,96,8.87983741426,3.51067903103,-1.05953998109,20.7255318317,47616,47616,0.179788313222,3c09db78c529eb66486975fb8cda0013564ceb4b8e786ea9289de60116bb1386,26a3f766c42ec3622823c682fb3b35565199b3aa0b97b97c5c0d242a14a023a0,0.458136117587,21814.609375,9.33378901783,1,0.984649658203,false,0.951750333448
+forda__b2,forda,b2,ts,primary,63029,13.688498822,63005,63059,63029,63029,405148.30006,0.992770287298,496,128,27.0868267037,3.51067903103,-1.05953998109,20.7255318317,63488,0,0.179788313222,3c09db78c529eb66486975fb8cda0013564ceb4b8e786ea9289de60116bb1386,26a3f766c42ec3622823c682fb3b35565199b3aa0b97b97c5c0d242a14a023a0,0.645328890893,40970.640625,53086.4140096,1,0.984649658203,true,0.951750333448
+forda__b3,forda,b3,ts,primary,122650.625,38.5537368487,122561,122735,122650.625,122650.609375,1743007.23909,0.965935491746,496,256,13.416195077,3.51067903103,-1.05953998109,20.7255318317,126976,0,0.179788313222,3c09db78c529eb66486975fb8cda0013564ceb4b8e786ea9289de60116bb1386,26a3f766c42ec3622823c682fb3b35565199b3aa0b97b97c5c0d242a14a023a0,0.646309021981,82065.734375,452696.303354,1,0.984649658203,false,0.951750333448
+helena__b1,helena,b1,tab,primary,1831.375,5.12195031214,1820,1842,1831.375,1831.375,71.0420083962,0.706548996914,21,96,8.87983741426,4.67155233728,-2.18604594499,8.55407943296,2592,2592,0.0426774655211,202e78b703d917f07037aa1a3db2733512d118180477cf888781375808c0dcfb,b038b9467cc29fe0bb62b57172edaea3316763ee9d98342467ed8fae67961c81,0.376832561728,976.75,11.1046130792,1,0.874209933811,false,0.883096713347
+helena__b2,helena,b2,tab,primary,2869.359375,5.01051141196,2858,2879,2869.359375,2869.359375,482013.799892,0.830254448785,21,128,27.0868267037,4.67155233728,-2.18604594499,8.55407943296,3456,0,0.0426774655211,202e78b703d917f07037aa1a3db2733512d118180477cf888781375808c0dcfb,b038b9467cc29fe0bb62b57172edaea3316763ee9d98342467ed8fae67961c81,0.523139105903,1807.96875,63158.0686272,1,0.874209933811,false,0.883096713347
+helena__b3,helena,b3,tab,primary,5131.640625,4.93826635667,5119,5143,5131.640625,5131.640625,2073693.86081,0.742424858941,21,256,13.416195077,4.67155233728,-2.18604594499,8.55407943296,6912,0,0.0426774655211,202e78b703d917f07037aa1a3db2733512d118180477cf888781375808c0dcfb,b038b9467cc29fe0bb62b57172edaea3316763ee9d98342467ed8fae67961c81,0.523435239439,3617.984375,538582.700073,1,0.874209933811,false,0.883096713347
+higgs__b1,higgs,b1,tab,alternate,2649.671875,1.36993028449,2647,2653,2649.671875,2649.671875,60.8157882408,0.985741024926,28,96,8.87983741426,4.84878009444,-0.792569306456,14.0748930184,2688,2688,0.0310757951935,f2f71fdeef93f5ed7375903a5eb3a12653f728775f0672c0565e67a8784b5515,a55b25dab0b53dec3819c98f8293cc854e7eede5056c469160c7c48ac6f548f7,0.553879510789,1488.828125,9.50614731716,1,0.874209933811,true,0.928951502601
+higgs__b2,higgs,b2,tab,alternate,3561.75,0.883883476483,3560,3564,3561.75,3561.75,412629.7925,0.993791852679,28,128,27.0868267037,4.84878009444,-0.792569306456,14.0748930184,3584,0,0.0310757951935,f2f71fdeef93f5ed7375903a5eb3a12653f728775f0672c0565e67a8784b5515,a55b25dab0b53dec3819c98f8293cc854e7eede5056c469160c7c48ac6f548f7,0.709202357701,2541.78125,54066.7108664,1,0.874209933811,true,0.928951502601
+higgs__b3,higgs,b3,tab,alternate,6970.671875,2.12907467797,6966,6975,6970.671875,6970.671875,1775193.71372,0.972470964704,28,256,13.416195077,4.84878009444,-0.792569306456,14.0748930184,7168,0,0.0310757951935,f2f71fdeef93f5ed7375903a5eb3a12653f728775f0672c0565e67a8784b5515,a55b25dab0b53dec3819c98f8293cc854e7eede5056c469160c7c48ac6f548f7,0.710375104632,5091.96875,461055.820032,1,0.874209933811,true,0.928951502601
+jannis__b1,jannis,b1,tab,primary,4454.671875,4.63699352861,4442,4466,4454.671875,4454.671875,65.3075959953,0.859311704282,49,96,8.87983741426,4.78022367305,-1.20905351323,20.7777560409,5184,5184,0.0313530996688,c642282bcdd03575233e9b5009f31ca2e9e89b04ce4ec63cad19bee0d62765f0,a4c989ce68a24cb4d58c63e6c5a828a06f634d1253d64b5a3498ae786bfe2497,0.503969545718,2612.578125,10.2082641107,1,0.874209933811,false,0.951871607404
+jannis__b2,jannis,b2,tab,primary,6349.765625,5.20138859915,6338,6360,6349.765625,6349.765625,443106.314392,0.918658221209,49,128,27.0868267037,4.78022367305,-1.20905351323,20.7777560409,6912,0,0.0313530996688,c642282bcdd03575233e9b5009f31ca2e9e89b04ce4ec63cad19bee0d62765f0,a4c989ce68a24cb4d58c63e6c5a828a06f634d1253d64b5a3498ae786bfe2497,0.645815248843,4463.875,58060.0369114,1,0.874209933811,true,0.951871607404
+jannis__b3,jannis,b3,tab,primary,12085.078125,4.61757744758,12075,12100,12085.078125,12085.078125,1906308.16804,0.874209933811,49,256,13.416195077,4.78022367305,-1.20905351323,20.7777560409,13824,0,0.0313530996688,c642282bcdd03575233e9b5009f31ca2e9e89b04ce4ec63cad19bee0d62765f0,a4c989ce68a24cb4d58c63e6c5a828a06f634d1253d64b5a3498ae786bfe2497,0.646835892289,8941.859375,495109.051398,1,0.874209933811,true,0.951871607404
+melbournepedestrian__b1,melbournepedestrian,b1,ts,alternate,2082.890625,3.00061028949,2077,2091,2082.890625,2082.890625,66.8132375409,0.904032389323,24,96,8.87983741426,3.03140846425,-1.98238185155,6.64237872461,2304,2304,0.25195000835,d53503115e3faf3cf2e1a8ae859cc95cc3767d1238cbb94e11899a7bf7356585,a085e12ae689103911a7ecbba167bd9c96230bd0f4f242b8eaba7b79761aeb3e,0.35637749566,821.09375,10.4436117195,1,0.984649658203,false,0.849451523097
+melbournepedestrian__b2,melbournepedestrian,b2,ts,alternate,2925.46875,2.77808809031,2920,2934,2925.46875,2925.46875,453321.960305,0.952301025391,24,128,27.0868267037,3.03140846425,-1.98238185155,6.64237872461,3072,0,0.25195000835,d53503115e3faf3cf2e1a8ae859cc95cc3767d1238cbb94e11899a7bf7356585,a085e12ae689103911a7ecbba167bd9c96230bd0f4f242b8eaba7b79761aeb3e,0.558949788411,1717.09375,59398.5887656,1,0.984649658203,false,0.849451523097
+melbournepedestrian__b3,melbournepedestrian,b3,ts,alternate,5485.53125,3.83637503869,5478,5497,5485.546875,5485.53125,1950257.37077,0.892827351888,24,256,13.416195077,3.03140846425,-1.98238185155,6.64237872461,6144,0,0.25195000835,d53503115e3faf3cf2e1a8ae859cc95cc3767d1238cbb94e11899a7bf7356585,a085e12ae689103911a7ecbba167bd9c96230bd0f4f242b8eaba7b79761aeb3e,0.559443155924,3437.21875,506523.600441,1,0.984649658203,false,0.849451523097
+pendigits__b1,pendigits,b1,ts,primary,1470.1875,2.66267605052,1465,1477,1470.1875,1470.1875,48.727505691,0.957153320312,16,96,8.87983741426,3.82898195401,-2.07371082848,4.13227576044,1536,1536,0.35991827679,57a95c3eeac4eac031e0fbf5e428cde601377f8f9531ef063ece529e0331aa7b,a72ce621672672391fcc391634db40f09d5c3bdc22304f0fe6e656fa23670ffd,0.387115478516,594.609375,7.61662161908,1,0.984649658203,false,0.758002597607
+pendigits__b2,pendigits,b2,ts,primary,2016.5625,1.23585749583,2014,2019,2016.5625,2016.5625,330611.85498,0.984649658203,16,128,27.0868267037,3.82898195401,-2.07371082848,4.13227576044,2048,0,0.35991827679,57a95c3eeac4eac031e0fbf5e428cde601377f8f9531ef063ece529e0331aa7b,a72ce621672672391fcc391634db40f09d5c3bdc22304f0fe6e656fa23670ffd,0.589302062988,1206.890625,43319.9344717,1,0.984649658203,true,0.758002597607
+pendigits__b3,pendigits,b3,ts,primary,3734.078125,3.31805989765,3728,3741,3734.09375,3734.078125,1422340.55153,0.911640167236,16,256,13.416195077,3.82898195401,-2.07371082848,4.13227576044,4096,0,0.35991827679,57a95c3eeac4eac031e0fbf5e428cde601377f8f9531ef063ece529e0331aa7b,a72ce621672672391fcc391634db40f09d5c3bdc22304f0fe6e656fa23670ffd,0.590320587158,2417.953125,369412.298094,1,0.984649658203,false,0.758002597607
+sc11__b1,sc11,b1,audio,alternate,98299,1.01550480058,98297,98301,98299,98299,61.4114198804,0.99994913737,1024,96,8.87983741426,4.92861601652,-1.54600065598,14.4166456708,98304,98304,0.264502283427,1dd0983c294e6952df3ec83a91edab31930e4279dad15874cb2034c88c984559,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.547068119049,53778.984375,9.59925080684,1,0.999226768812,true,0.930635737131
+sc11__b2,sc11,b2,audio,alternate,131072,0,131072,131072,131072,131072,416671.100966,1,1024,128,27.0868267037,4.92861601652,-1.54600065598,14.4166456708,131072,0,0.264502283427,1dd0983c294e6952df3ec83a91edab31930e4279dad15874cb2034c88c984559,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.710643410683,93145.453125,54596.2418414,1,0.999226768812,true,0.930635737131
+sc11__b3,sc11,b3,audio,alternate,261797.90625,9.43351530117,261771,261816,261797.90625,261797.90625,1792580.01377,0.998679757118,1024,256,13.416195077,4.92861601652,-1.54600065598,14.4166456708,262144,0,0.264502283427,1dd0983c294e6952df3ec83a91edab31930e4279dad15874cb2034c88c984559,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.711883664131,186616.03125,465571.414452,1,0.999226768812,false,0.930635737131
+sc35__b1,sc35,b1,audio,primary,98299,1.01550480058,98297,98301,98299,98299,61.4114198804,0.99994913737,1024,96,8.87983741426,4.92861601652,-1.54600065598,14.4166456708,98304,98304,0.264502283427,1dd0983c294e6952df3ec83a91edab31930e4279dad15874cb2034c88c984559,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.547068119049,53778.984375,9.59925080684,1,0.999226768812,true,0.930635737131
+sc35__b2,sc35,b2,audio,primary,131072,0,131072,131072,131072,131072,416671.100966,1,1024,128,27.0868267037,4.92861601652,-1.54600065598,14.4166456708,131072,0,0.264502283427,1dd0983c294e6952df3ec83a91edab31930e4279dad15874cb2034c88c984559,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.710643410683,93145.453125,54596.2418414,1,0.999226768812,true,0.930635737131
+sc35__b3,sc35,b3,audio,primary,261797.90625,9.43351530117,261771,261816,261797.90625,261797.90625,1792580.01377,0.998679757118,1024,256,13.416195077,4.92861601652,-1.54600065598,14.4166456708,262144,0,0.264502283427,1dd0983c294e6952df3ec83a91edab31930e4279dad15874cb2034c88c984559,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.711883664131,186616.03125,465571.414452,1,0.999226768812,false,0.930635737131
+sc35b__b1,sc35b,b1,audio,alternate,98298.890625,1.09140373344,98297,98301,98298.890625,98298.890625,61.4285395769,0.99994802475,1024,96,8.87983741426,4.62759113963,-1.54768649714,14.2306123153,98304,98304,0.26638222563,55dd9204a2b1d83f22ded0f4cd8772bf131495d6827998e464c409e9622788c7,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.54717652003,53789.640625,9.60192679546,1,0.999226768812,true,0.929728954887
+sc35b__b2,sc35b,b2,audio,alternate,131072,0,131072,131072,131072,131072,416787.256606,1,1024,128,27.0868267037,4.62759113963,-1.54768649714,14.2306123153,131072,0,0.26638222563,55dd9204a2b1d83f22ded0f4cd8772bf131495d6827998e464c409e9622788c7,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.710690736771,93151.65625,54611.4616669,1,0.999226768812,true,0.929728954887
+sc35b__b3,sc35b,b3,audio,alternate,261794.03125,8.72848918413,261770,261812,261794.03125,261794.03125,1793079.73233,0.998664975166,1024,256,13.416195077,4.62759113963,-1.54768649714,14.2306123153,262144,0,0.26638222563,55dd9204a2b1d83f22ded0f4cd8772bf131495d6827998e464c409e9622788c7,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.711982488632,186641.9375,465701.202061,1,0.999226768812,false,0.929728954887
+sc35c__b1,sc35c,b1,audio,alternate,98300.96875,1.13149168689,98298,98303,98300.96875,98300.96875,61.4020378158,0.99996916453,1024,96,8.87983741426,4.32656114396,-1.5476683851,14.5354705238,98304,98304,0.26685315439,4d0b87bf152b68f4379a518fc3b66e63b0242c347e7cb08d36ad6bdb2edff334,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.547063668569,53778.546875,9.59778429146,1,0.999226768812,true,0.931202777484
+sc35c__b2,sc35c,b2,audio,alternate,131072,0,131072,131072,131072,131072,416607.44448,1,1024,128,27.0868267037,4.32656114396,-1.5476683851,14.5354705238,131072,0,0.26685315439,4d0b87bf152b68f4379a518fc3b66e63b0242c347e7cb08d36ad6bdb2edff334,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.710630774498,93143.796875,54587.9009584,1,0.999226768812,true,0.931202777484
+sc35c__b3,sc35c,b3,audio,alternate,261815.53125,9.64845964066,261788,261834,261815.546875,261815.53125,1792306.15426,0.998746991158,1024,256,13.416195077,4.32656114396,-1.5476683851,14.5354705238,262144,0,0.26685315439,4d0b87bf152b68f4379a518fc3b66e63b0242c347e7cb08d36ad6bdb2edff334,67e2eb105a034f759f039fcb7ec2158e2f758f0915db68b9b17e04c2d80a4352,0.711883425713,186615.96875,465500.287272,1,0.999226768812,false,0.931202777484
+spokenarabicdigits__b1,spokenarabicdigits,b1,ts,alternate,86166.859375,11.0054917932,86138,86198,86166.859375,86166.859375,54.4419278799,0.997301613137,900,96,8.87983741426,3.77371332528,-0.905889776956,15.3683075257,86400,143232,0.283984347626,a3843704b8d13f83fd8c4e65769e606174fb75b9de85e7c803ac594fc974df53,55a0155140486595b3a44731e1acab9246c13e1b9029eeacd83f00fefef07f32,0.545405996817,47123.078125,8.50984590725,1,0.984649658203,true,0.934931026183
+spokenarabicdigits__b2,spokenarabicdigits,b2,ts,alternate,115129.96875,5.24990699322,115118,115142,115129.96875,115129.96875,369383.708643,0.999392089844,900,128,27.0868267037,3.77371332528,-0.905889776956,15.3683075257,115200,37888,0.283984347626,a3843704b8d13f83fd8c4e65769e606174fb75b9de85e7c803ac594fc974df53,55a0155140486595b3a44731e1acab9246c13e1b9029eeacd83f00fefef07f32,0.708097466363,81572.828125,48400.1944041,1,0.984649658203,true,0.934931026183
+spokenarabicdigits__b3,spokenarabicdigits,b3,ts,alternate,228115.46875,28.982197526,228040,228177,228115.46875,228115.46875,1589142.7363,0.990084499783,900,256,13.416195077,3.77371332528,-0.905889776956,15.3683075257,230400,75776,0.283984347626,a3843704b8d13f83fd8c4e65769e606174fb75b9de85e7c803ac594fc974df53,55a0155140486595b3a44731e1acab9246c13e1b9029eeacd83f00fefef07f32,0.709366115994,163437.953125,412734.397249,1,0.984649658203,true,0.934931026183
+starlightcurves__b1,starlightcurves,b1,ts,alternate,87636.359375,112.418771674,87423,87956,87636.359375,87636.34375,69.1445883293,0.891483147939,972,96,8.87983741426,2.95424250944,-4.12531221849,7.50433748549,98304,98304,0.132519734081,1541644a2b578b97945f4f7f3093d497f39475f8d40d85076351b36b629835e6,f1226ffe1e8887aea034bec9a2137cc87157798db6a4382bac4fb3caf55e375e,0.360666275024,35454.9375,10.8080263671,1,0.984649658203,false,0.86674373295
+starlightcurves__b2,starlightcurves,b2,ts,alternate,123284.390625,86.8825747035,123129,123483,123284.421875,123284.375,469139.971053,0.940585255623,972,128,27.0868267037,2.95424250944,-4.12531221849,7.50433748549,131072,0,0.132519734081,1541644a2b578b97945f4f7f3093d497f39475f8d40d85076351b36b629835e6,f1226ffe1e8887aea034bec9a2137cc87157798db6a4382bac4fb3caf55e375e,0.556241750717,72907.71875,61471.2161648,1,0.984649658203,false,0.86674373295
+starlightcurves__b3,starlightcurves,b3,ts,alternate,227401.796875,156.378864829,227054,227759,227401.84375,227401.75,2018308.76637,0.867469012737,972,256,13.416195077,2.95424250944,-4.12531221849,7.50433748549,262144,0,0.132519734081,1541644a2b578b97945f4f7f3093d497f39475f8d40d85076351b36b629835e6,f1226ffe1e8887aea034bec9a2137cc87157798db6a4382bac4fb3caf55e375e,0.556807935238,145963.859375,524198.005076,1,0.984649658203,false,0.86674373295
+twopatterns__b1,twopatterns,b1,ts,alternate,12288,0,12288,12288,12288,12288,48.6600438242,1,128,96,8.87983741426,2.95424250944,-1.39505935519,9.65990213177,12288,12288,0.202612096666,2fe11d47685e2762b8106fc456a63c45530858e391970a2515c47a1b86c4323b,8db453d02d137ae1466848fe6c181ec66cfe37f37c487d217564094498b912ed,0.575909932454,7076.78125,7.60607661979,1,0.984649658203,true,0.896479282465
+twopatterns__b2,twopatterns,b2,ts,alternate,16384,0,16384,16384,16384,16384,330154.132127,1,128,128,27.0868267037,2.95424250944,-1.39505935519,9.65990213177,16384,0,0.202612096666,2fe11d47685e2762b8106fc456a63c45530858e391970a2515c47a1b86c4323b,8db453d02d137ae1466848fe6c181ec66cfe37f37c487d217564094498b912ed,0.728850364685,11941.484375,43259.9592358,1,0.984649658203,true,0.896479282465
+twopatterns__b3,twopatterns,b3,ts,alternate,32736.671875,2.05437557043,32731,32741,32736.671875,32736.671875,1420371.36087,0.999043941498,128,256,13.416195077,2.95424250944,-1.39505935519,9.65990213177,32768,0,0.202612096666,2fe11d47685e2762b8106fc456a63c45530858e391970a2515c47a1b86c4323b,8db453d02d137ae1466848fe6c181ec66cfe37f37c487d217564094498b912ed,0.730273723602,23929.609375,368900.857115,1,0.984649658203,true,0.896479282465
+wafer__b1,wafer,b1,ts,alternate,14250.109375,4.87697776388,14240,14264,14250.109375,14250.109375,67.2412652358,0.983037346509,150,96,8.87983741426,2.95424250944,-1.80098772119,3.66287313939,14496,14688,0.277119889157,eaafc3e78cf2a1bfa74e34abc4cbd99be5b04f1c302aa08268daa11543323e06,85d38725fa4a8f6df52cffb725c96204c3bda2d8af0eba42fc48efadbc95b025,0.533390676738,7732.03125,10.5105169499,1,0.984649658203,false,0.726990271859
+wafer__b2,wafer,b2,ts,alternate,19186.375,3.09989919191,19180,19194,19186.375,19186.375,456226.090697,0.992672547599,150,128,27.0868267037,2.95424250944,-1.80098772119,3.66287313939,19328,128,0.277119889157,eaafc3e78cf2a1bfa74e34abc4cbd99be5b04f1c302aa08268daa11543323e06,85d38725fa4a8f6df52cffb725c96204c3bda2d8af0eba42fc48efadbc95b025,0.69617992679,13455.765625,59779.1157685,1,0.984649658203,true,0.726990271859
+wafer__b3,wafer,b3,ts,alternate,37628.109375,7.14824538676,37609,37643,37628.109375,37628.109375,1962751.36444,0.973409286398,150,256,13.416195077,2.95424250944,-1.80098772119,3.66287313939,38656,256,0.277119889157,eaafc3e78cf2a1bfa74e34abc4cbd99be5b04f1c302aa08268daa11543323e06,85d38725fa4a8f6df52cffb725c96204c3bda2d8af0eba42fc48efadbc95b025,0.697315342379,26955.421875,509768.558134,1,0.984649658203,false,0.726990271859
+```
 
 **The distribution of the primary statistic over the 24 primary cells** (plan Task 14
-Step 7 requires that it be reported before the freeze).
+Step 7 requires that it be reported before the freeze; `prereg/mu-v1/degeneracy_report.json`
+and the 24 primary rows of the CSV):
 
-<!-- FILL AT FREEZE: from prereg/mu-v1/degeneracy_report.json and the 24 primary rows of the
-CSV: per domain, unstable_count and frac_unstable of each cell (min, median, max); n_saturated
-and n_zero; trigger_fires; n_distinct of unstable_count, frac_unstable and mu_max; and the
-frac_unstable_range and frac_unstable_eq_range. State plainly whether the count measures
-dimensions rather than stability in any domain (frac_unstable ≥ 0.99; D9 scope risk 2). -->
+| Domain | `unstable_count` min / median / max | `frac_unstable` min / median / max | Spearman(`unstable_count`, `n_modes`) |
+|---|---|---|---|
+| `ts` (9 cells) | 1,470.19 / 12,288 / 122,650.63 | 0.911640 / 0.984650 / 1.0 | 1.000 |
+| `audio` (6) | 98,201.92 / 131,038.70 / 261,797.91 | 0.997925 / 0.999227 / 1.0 | 0.956 |
+| `tab` (9) | 1,831.38 / 6,349.77 / 20,602.89 | 0.706549 / 0.874210 / 0.989743 | 0.996 |
+
+- `trigger_fires` = **false**: `all_saturated` and `all_zero` are both false.
+- `n_saturated` = **10** of 24 (`frac_unstable` ≥ 0.99): `audiomnist` b1–b3, `elecdev` b1–b3,
+  `forda__b2` and `sc35` b1–b3. `n_zero` = **0**. Four cells are at exactly 1.0: `elecdev`
+  b1–b3 and `sc35__b2`.
+- `n_distinct`: `unstable_count` 24, `frac_unstable` 21 (the four cells at 1.0 tie), `mu_max`
+  24.
+- `frac_unstable_range` = [0.706548996914, 1]; `frac_unstable_eq_range` = [0.376832561728,
+  0.762591679891].
+- `n_modes`, the number of valid (k, ℓ) pairs, is the number of valid data modes times the
+  predictor's valid modes, 96 for B1 (whose W_p has rank pred_dim = 96 of 192), 128 for B2 and
+  256 for B3. For example `elecdev` (96 data modes, none excluded) has 9,216, 12,288 and
+  24,576.
+
+**Does the count measure dimensions rather than stability?** In large part, yes, and this is
+stated plainly because the freeze must say what was seen. Near saturation the count is
+essentially `n_modes` (07 D9 scope risk 2), and within each domain it ranks the primary cells
+almost exactly as `n_modes` does (the last column above). Ten cells are saturated, all of the
+audio domain among them. So, at the D6 init, H1's μ-count is close to "the number of data modes
+times the predictor width". This is what P0 observed; it predicts no benefit value, and the
+hypotheses and their statistics stay exactly as filed (user decision, §16.3). §13 states the
+scope risk and §18 the decision.
+
+**The I.8 equilibrium readout** (`frac_unstable_eq`, report-only in 07 D9; an **exploratory
+secondary** by the user's P0 decision, 04 §7.5) spans 0.376833–0.762592 over the primary cells
+(ts 0.387–0.763, audio 0.526–0.712, tab 0.377–0.716). It removes the init scale from the
+predictor side, so it is the one filed readout that is far from saturation. It has no
+confirmatory status and no threshold (§10.6).
 
 **H3b's predictor-side ordering** (07 D11). T_b is the geometric mean of t_ℓ = 0.5/s_ℓ over
 the non-excluded modes and the 64 D6 draws, filed as `pred_factor_scalar`. The data-free value
 from 07 Appendix A.1 is T_B1 = 8.88, T_B2 = 27.1, T_B3 = 13.4, so the predicted ordering is
 **B2 > B3 > B1**.
 
-<!-- FILL AT FREEZE: the filed pred_factor_scalar for b1, b2 and b3 (any grid row of each
-backbone in prereg/predictions-v1.csv), and confirmation that the filed ordering is B2 > B3 > B1
-or, if it is not, the filed ordering, which is the one H3b uses. -->
+**Filed at P0** (`pred_factor_scalar`, the same on every row of a backbone): **T_B1 =
+8.87983741426, T_B2 = 27.0868267037, T_B3 = 13.416195077**. The filed ordering is **B2 > B3 >
+B1**, the same as the data-free value, and it is the one H3b uses. T_b does not depend on the
+data, which is why the two agree to the printed digits (07 D11).
 
 ---
 
@@ -735,7 +1407,7 @@ can be re-tuned after the outcomes are visible. C6 needs one epoch of training, 
 | C1 | Dataset size | log₁₀(n_train), the train-split sample count | `c1_log_size` |
 | C2 | Spectral-decay slope | OLS slope of log λᵢ on log i over ranks i = 1…min(64, #nonzero), #nonzero = #{λᵢ > 10⁻¹²·λ_max} (strict), on **`lam_centred`**: the eigenvalues of the centred (not standardized) covariance of the same flattened raw-token subsample μ used. Centred so that the mean's rank-one term does not dominate λ₁ (07 §8 item 9) | `c2_spectral_slope` |
 | C3 | Intrinsic dimension | MST estimator of arXiv:2606.03338 on the raw tokenized 2,048-sample medprobe set, quoted verbatim in 04 §6.1 with every free choice pinned (P1–P13). The log-log slope m is filed always; d = 1/(1 − m) only when m < 1. **H5 ranks C3 by m** | `c3_mst_slope`, `c3_mst_id` (empty when m ≥ 1) |
-| C4 | Data-side-only μ | #{k : r_k·t̄ > 1}, with t̄ the geometric mean of t over all valid predictor modes, all 64 draws, all three backbones and the 24 grid cells; one number per dataset | `data_side_only` |
+| C4 | Data-side-only μ | #{k : r_k·t̄ > 1}, with t̄ the geometric mean of t over all valid predictor modes, all 64 draws, all three backbones and the 24 grid cells. **Dataset-level**: one number per dataset, the same for its three backbones (07 D10: the predictor-side factor is one grid-wide constant, so the count varies only with the data side) | `data_side_only` |
 | C5 | Predictor-side-only μ | the mean over draws of #{ℓ : r̄·t_ℓ > 1}, with r̄ the geometric mean of r over the valid data modes of the 24 grid cells; per backbone and p_tgt | `pred_side_only` |
 | C6 | One-epoch diagnostic | OLS slope of centred RankMe over the epoch-0→1 snapshots (0, ¼, ½, ¾, 1) per pretraining run; per-cell value = mean over the cell's 3 pretrain seeds | from training logs (§10.5) |
 
@@ -755,12 +1427,49 @@ grid cells concatenated in sorted `cell_id` order, values in (draw, mode) row-ma
 The anchor and every non-grid row are excluded from both means and take their backbone's grid
 values. Each non-grid row still gets C4, C5 and T_b.
 
-**The H5 test** (04 §7.5). For each control, ρ_pooled(control) is computed by H1's estimator
-(§10.6). A **paired** cluster bootstrap evaluates μ and the control on the same resampled
-datasets and seeds, giving Δρ = ρ_pooled(μ) − ρ_pooled(control). A control is beaten only if
-the point estimate Δρ ≥ 0.10 **and** the one-sided 90% CI lies entirely above 0. H5 passes
-only if μ beats every control. Dataset-level controls tie across a dataset's three backbones;
-ties take average ranks.
+**The H5 test** (04 §7.5; user decision, closure Q6, copied under H5 in §5). For each control
+c, ρ_pooled(c) is computed by H1's estimator (§10.6). A **paired** cluster bootstrap evaluates
+μ and the control on the same resampled datasets and seeds, giving
+**Δρ_c = ρ_pooled(μ) − |ρ_pooled(c)|**. The absolute value is there because a practitioner can
+flip a control's sign for free: a strongly *inverse* control is a threat, not a weak
+predictor.
+
+- The one-sided 90% lower bound is the 10th percentile of the paired-bootstrap Δρ_c (closure
+  register A50). C6 is recomputed inside each replicate from the same resampled Arm P seeds
+  as d, so the pairing holds for it too.
+- **Falsified** iff some control's lower bound is ≤ 0. **Pass** iff every control has
+  Δρ̂_c ≥ 0.10 and a lower bound > 0. Otherwise **not supported**.
+- **An undefined Spearman.** Inside a replicate, a domain whose Spearman is undefined for a
+  control (the control is constant over the domain's cells) is dropped for both μ and that
+  control in that replicate, and the domain weights are renormalized (a paired drop; user
+  decision, closure Q6). If it is undefined on the full data, the domain is dropped **for both
+  μ and that control in that comparison**, as in a replicate, and the report says so; μ's
+  comparisons with the other controls keep the domain. A replicate in which no domain is
+  defined for a comparison is discarded, the CI uses the remaining replicates, and the number
+  discarded is reported (controller ruling R-a, 2026-11-18, a reading of the user's Q6 bundle
+  B21; for user confirmation at G1, §16.4).
+- Dataset-level controls (C1–C4) tie across a dataset's three backbones; ties take average
+  ranks. C3 enters through m (`c3_mst_slope`), never through d.
+
+**What P0 already fixes about the controls** (read from the filed CSV; a fact about the
+controls, not about benefit):
+
+- **C4 is constant in the audio domain**: `data_side_only` = 1,024 for all six audio primary
+  cells, because every one of the 1,024 data modes of both audio datasets is unstable against
+  t̄. Its Spearman with d is therefore undefined on the full audio data, and under the rule
+  above **the audio domain is dropped from the μ-versus-C4 comparison**, for both μ and C4,
+  with disclosure. That comparison runs on the time-series and tabular domains, with the
+  weights renormalized as in a replicate, (9·ρ_TS + 9·ρ_TAB)/18, or (9·ρ_TS + 6·ρ_TAB)/15 after a tabular drop; μ's comparisons with
+  C1–C3, C5 and C6 keep all three domains. Filed C4 values: `ts` 16 (`pendigits`), 96
+  (`elecdev`), 496 (`forda`); `tab` 21 (`helena`), 49 (`jannis`), 81 (`adult`).
+- **C5** (`pred_side_only`) takes one value per backbone, 96 / 128 / 256 for B1 / B2 / B3, so
+  it varies within every domain. C1, C2 and C3 vary within every domain.
+- **How closely μ already tracks the controls** (within-domain Spearman over the primary
+  cells, μ against the control, not against benefit): ρ(`unstable_count`, C4) = 0.949 (ts) and
+  0.791 (tab), undefined in audio. H5 is decided by each quantity's correlation with **d**,
+  which no one has seen, so these numbers do not decide H5. They do say that μ and its
+  data-side ablation will rank cells similarly, and that is why H5 compares μ against each of
+  C1–C6 separately.
 
 ---
 
@@ -795,16 +1504,29 @@ Notes:
   no Arm-S head column, because the head is not part of the JEPA recipe and depends only on the
   class count (01 §8, Flag 21).
 
-<!-- FILL AT FREEZE: `sha256sum prereg/recipes-v1.csv`, after `uv run python -m
-jepa_mu.models.param_report --out prereg/recipes-v1.csv` (plan Task 14 Step 6); and the sha256 of
-each of configs/backbones/b1.yaml, b2.yaml and b3.yaml, copied from the manifest (§19). -->
+**The hashes** (`sha256sum` at `664a3cf`, 2026-11-18; the frozen set is unchanged since
+P0, §3). `prereg/recipes-v1.csv` was written at P0 by `uv run --frozen python -m
+jepa_mu.models.param_report --out prereg/recipes-v1.csv` (3 s, exit 0;
+`docs/audits/p0/p0-run-2026-11-18.log`) and committed in `19459bd`.
+
+```text
+f3808f7d6ebb40e3444837fefa0f041f80a080f44384bdd259989abf105fb1c7  prereg/recipes-v1.csv
+2b674acdc3c92db9c8c62aad6204a520e680b7924c514e5cc03892274347863b  configs/backbones/b1.yaml
+76dad495f5f7d38524146fc7d177ec84a74fe52aa1fc02385d3daa934927dae6  configs/backbones/b2.yaml
+bb034347586f902146e4e65e3986523d07782da0676233ac238a5b0dab444af3  configs/backbones/b3.yaml
+```
+
+The manifest in §19 is the record, and these four lines must appear in it unchanged.
 
 ---
 
 ## 10. Measurement protocol (05 §4.2 item 7; 04 §1–§5, §7)
 
 These are the instruments H1–H5 are scored on. They freeze with the thresholds, because an
-instrument chosen after the outcomes could move them.
+instrument chosen after the outcomes could move them. "A*n*" below is work order *n* of the
+pre-freeze closure register (`docs/superpowers/phase2-prep/closure-register.md` §3): an
+executor pin, accepted by the controller, that fixes a detail two careful implementers could
+otherwise write differently. The canonical text of each is in 04 (or 02), cited per item.
 
 ### 10.1 The fixed layer (04 §1)
 
@@ -815,8 +1537,16 @@ stage, global average pool; B3: final block, mean over tokens). The attentive pr
 same layer un-pooled. There is no layer search and no pooling search, in any arm. Why: a
 validation-selected layer can reverse readings (arXiv:2610.32067), and the quantity under
 study is a contrast at the same layer of the same architecture, so the layer's suboptimality
-largely cancels. Features are extracted once per retained checkpoint, in eval mode, float32,
-cached, and every endpoint reads the same bytes.
+largely cancels. Features are extracted once per retained checkpoint (the primary,
+plateau-stopped checkpoint of every run and, for seed 0, the fixed-horizon H_fix checkpoint),
+in eval mode, float32, cached, and every endpoint reads the same bytes.
+
+**Which encoder** (user decision, 2026-11-18, closure Q4; 04 §1). Every endpoint, probe,
+snapshot and mediator reads the **online** encoder. For Arm P the EMA teacher is stored
+alongside it at every retained checkpoint, and it is used only for the training targets and
+the validation loss. *Why:* the mediators already read the online encoder, so one encoder for
+every instrument keeps the chain μ → realized rank → benefit a statement about a single
+network.
 
 ### 10.2 Primary endpoint: frozen linear probe (04 §2)
 
@@ -825,10 +1555,14 @@ cached, and every endpoint reads the same bytes.
 | Probe | `BatchNorm1d(d, affine=False)` → `Linear(d, C)`; no dropout, no hidden layer |
 | Input | cached mean-pooled terminal features (§10.1), train split |
 | Optimizer | AdamW, weight decay 0, cosine decay to 0, 100 epochs, batch 1024 |
-| LR | from the symmetric grid **{3e-4, 1e-3, 3e-3}**, chosen by validation accuracy, independently per (cell, arm, training seed); the same grid and rule everywhere |
+| LR | from the symmetric grid **{3e-4, 1e-3, 3e-3}**, chosen by validation accuracy, independently per (cell, arm, training seed); the same grid and rule everywhere. G3's cut of the *pretraining* sweep to two points never touches this probe grid (closure register A41) |
+| Fits and LR selection | each (run, checkpoint) gets **9 fits** (3 LRs × 3 probe seeds). The LR is chosen by the mean over the 3 probe seeds of val top-1 at epoch 100; ties go to the smaller LR. The endpoint is the mean over the 3 seeds of test top-1 at the chosen LR (A38). *Why:* one LR per run, shared by its probe seeds, keeps the rule a single deterministic function of validation data, so no seed can pick a lucky LR for itself |
+| Fit mechanics | `drop_last=False`; a reshuffle every epoch from the probe seed's generator; cosine stepped per step to 0 with no warmup; BN in train mode while fitting and in eval mode (running stats, momentum 0.1) at val and test (A38) |
+| Device | linear probes and kNN on **CPU** in float32, with a thread count fixed at G3 and recorded in the environment fingerprint; the attentive probe on the GPU (A37). *Why:* floating-point results differ by device, and CPU probes cost 0 GPU-h |
 | Loss, endpoint | cross-entropy; **top-1 test accuracy**, evaluated once, at the end |
 | Probe seeds | 3 per training run (probe init and data order); per-run endpoint = mean over probe seeds |
-| Checkpoint | primary: the **plateau-stopped** checkpoint; sensitivity: the capped-horizon checkpoint, same protocol, reported as a re-read |
+| Checkpoint | primary: the **plateau-stopped** checkpoint; sensitivity: the capped-horizon checkpoint (seed 0 only, H_fix = the epoch cap), same protocol, reported as a re-read through Δ_fix = (Arm P seed 0 at H_fix) − (the mean of the 5 Arm S primaries), a point estimate with no seed CI (04 §2, A27) |
+| Count | **2,664 linear fits** (296 probed checkpoints × 9: 72 Arm P primaries, 24 H_fix, 6 anchor primaries, 2 anchor H_fix, 120 Arm S, 72 Arm R) plus 216 attentive fits (04 §2) |
 
 Why a 3-point grid is not tuning: the optimal probe LR shifts with the pretraining setup
 (arXiv:2501.18452), so one global LR would favour whichever arm it suits. A grid chosen on
@@ -836,22 +1570,36 @@ validation is a symmetric, deterministic rule applied identically to every arm.
 
 ### 10.3 Secondary endpoints and audits (04 §3)
 
-- **kNN.** Cosine similarity on L2-normalized features; gallery = train, queries = test;
-  k ∈ {10, 20, 200}; similarity-weighted vote at temperature 0.07. Used for ranks only.
-- **Attentive-probe delta.** One cross-attention block, 4 learned queries, 4 heads, width =
-  encoder dim, then a linear classifier, trained with §10.2's recipe; on the seed-0 primary
-  checkpoint of every cell, 3 probe seeds; reported as the domain mean of (attentive − linear)
-  test accuracy, with its parameter count. Context only; never an input to H1–H5.
-- **Arm R floor.** A random-init encoder, 3 init seeds, the same probe protocol, reported per
-  cell.
-- **Retrieval-bits audit** (every pretraining run's primary checkpoint). The cell's 2,048-sample
-  medprobe set is embedded twice under two independent masks from the cell's pinned mask
-  distribution, **mask seeds 1001 and 1002**, mean-pooled and L2-normalized. Each view-1
-  embedding ranks all view-2 embeddings by cosine; top-1 and MRR are recorded. The null is
-  1,000 random permutations of the correspondence. A cell is **flagged degenerate** iff its MRR
-  is below the null's 99.9th percentile. A flagged cell is **never excluded**: a collapsed
-  representation is what low μ predicts, and excluding it would amputate the prediction's
-  range. The flag is for interpretation only.
+- **kNN** (04 §3.1). Cosine similarity on L2-normalized features; gallery = the train split
+  minus val, queries = test; k ∈ {10, 20, 200}. The vote weights are exp(s/τ), with s the
+  cosine similarity and τ = 0.07; each class scores the sum of its neighbours' weights, and
+  ties go to the smallest class index (A42). Computed on every probed checkpoint of every arm.
+  "Ranks only" means it feeds only the within-domain Spearman of a kNN-based benefit column,
+  which is secondary.
+- **Attentive-probe delta** (04 §3.2). On **Arm P's** seed-0 primary checkpoint of each of the
+  24 grid cells: LayerNorm on keys and values, then cross-attention from 4 learned queries
+  (init N(0, 0.02)) with 4 heads at width d_fam; no MLP and no residual; the concatenated query
+  outputs go through `BatchNorm1d(affine=False)`, then Linear (A44). Trained with §10.2's
+  recipe (3 LRs × 3 seeds), on the GPU, ≈ 1.5–3.5 GPU-h in all (an estimate). Reported as the
+  domain mean of (attentive − linear) test accuracy, with its parameter count. Context only;
+  never an input to H1–H5.
+- **Arm R floor** (04 §3.3). A random-init encoder, seed-matched to Arm P's 3 inits (02 §3),
+  the same probe protocol, reported per cell. The encoder is evaluated in eval mode at init,
+  with BatchNorm running statistics at their init values and no recalibration; **the anchor has
+  no Arm R** (A45). *Why no recalibration:* recalibrating on data would give the floor a small
+  piece of training, and it would no longer mean "any features at all".
+- **Retrieval-vs-chance audit** (04 §3.4; renamed from "retrieval-bits", closure register
+  A43). On the **primary checkpoint** of every Arm P run and of the anchor, read with the
+  **online** encoder. The cell's 2,048-sample medprobe set is embedded twice under two
+  independent masks from the cell's pinned mask distribution, drawn through the cell's own
+  sampler with **mask seeds 1001 and 1002**, mean-pooled and L2-normalized. Each view-1
+  embedding ranks all 2,048 view-2 embeddings by cosine, ties broken by index; top-1 and MRR
+  are recorded. The null is 1,000 random permutations of the correspondence. A cell is
+  **flagged degenerate** iff its MRR is below the null's 99.9th percentile. Nothing is
+  expressed in bits: MRR against a permutation null is what is computed, and a "bits" label
+  would imply an information estimate that is never made. A flagged cell is **never
+  excluded**: a collapsed representation is what low μ predicts, and excluding it would
+  amputate the prediction's range. The flag is for interpretation only.
 
 ### 10.4 The benefit metric (04 §4)
 
@@ -860,10 +1608,35 @@ validation is a symmetric, deterministic rule applied identically to every arm.
   (percentage points). No seed is ever dropped.
 - d_cell = Δ_cell / s_pooled, with
   s_pooled = sqrt(((n_P − 1)·s_P² + (n_S − 1)·s_S²) / (n_P + n_S − 2)), n_P = 3, n_S = 5.
-  A Hedges-corrected d is reported as a sensitivity column.
+  A Hedges-corrected d, J(m)·d with the exact gamma form
+  J(m) = Γ(m/2) / (√(m/2) · Γ((m − 1)/2)) and m = n_P + n_S − 2 = 6, so **J = 0.8686** (the
+  usual approximation would give 0.8696), is reported as a sensitivity column (A46).
 - CI: a two-stage cluster bootstrap, B = 10,000 (resample training seeds per arm, then each
-  resampled run's probe seeds), percentile 95% CIs for Δ and d.
-- A cell is **sign-resolvable** iff the 95% CI of Δ excludes 0.
+  resampled run's probe seeds), percentile 95% CIs for Δ and d. These are reported for every
+  cell.
+- **Sign-resolvability** (user decision, 2026-11-18, closure Q3; the Q3 gloss is copied in §5).
+  A cell is sign-resolvable iff its 95% **hybrid interval** for Δ excludes 0, strictly (0 on
+  the boundary is not resolvable). Only this call uses the hybrid:
+  - the two-stage bootstrap above supplies the **standard error** only: per arm, the variance
+    of the bootstrap arm means is rescaled by n/(n − 1) (n_P = 3, n_S = 5), and SE(Δ̂) is the
+    square root of the two rescaled variances' sum;
+  - the interval is Δ̂ ± t₀.₉₇₅,df · SE, with df from Welch–Satterthwaite on the per-run means:
+    df = (s_P²/n_P + s_S²/n_S)² / [(s_P²/n_P)²/(n_P − 1) + (s_S²/n_S)²/(n_S − 1)];
+  - the SE, the df and both bounds are columns of `results/benefit.csv` (`delta_se`,
+    `delta_df`, `delta_hybrid_lo`, `delta_hybrid_hi`; 04 §7.8), so anyone can re-check a
+    cell's call.
+
+  *Why.* A percentile bootstrap over 3 and 5 runs treats the observed runs as the whole
+  population and uses normal quantiles where a t with about 4 degrees of freedom is honest. In
+  the closure register's simulation it called a true-zero cell resolvable 13.5–15.9% of the
+  time, against the nominal 5%; the hybrid does so 2.9–4.5% of the time (04 §4).
+  *What it costs* (A59; the Q3 gloss's correction of RQ:446): the unresolvable band is wider
+  than the "≲ 1 pt by design" RQ §6 states. At a per-run SD of 1.5 pts, only about half of the
+  cells with a true 3-pt benefit resolve, so H2's underpowered verdict is the honest outcome
+  when benefits are small.
+- A cell without a complete seed set at analysis time (a run that reached `failed` and could
+  not be completed, 05 §5.5 item 1) is **not resolvable** and stays in the 24 (or 21)
+  denominator (user decision, closure Q1).
 
 ### 10.5 Mediator instruments (04 §5)
 
@@ -871,16 +1644,26 @@ validation is a symmetric, deterministic rule applied identically to every arm.
   split drawn with `rng(0)`, indices hashed; the whole train split for the four alternates with
   fewer than 2,048 train samples), embedded by the online encoder (eval mode, terminal layer,
   mean-pooled, float32): at step 0, **every ¼ epoch for epochs 1–5**, every 5 epochs after
-  that, and at the plateau checkpoint. Snapshots are appended to the run's log and never
-  recomputed.
-- **Effective rank.** RankMe (arXiv:2210.02885), uncentred and centred; both are logged, and
-  H4's trajectory summary uses the **centred** one. No analysis treats higher rank as better
-  per se.
+  that, at the primary (plateau) checkpoint and at the final step. Quarter-epoch snapshot k
+  (k = 1…20) is taken at step round_half_up(k · spe/4), with spe the fixed steps per epoch;
+  later ones at every 5th epoch boundary; the x-axis is step/spe. When spe < 4 (the 900-row
+  train splits), duplicate steps collapse to one snapshot, and the slope uses the distinct
+  points, with their count logged (02 §6.2, A28–A30). The full singular-value vectors are
+  logged (float64 CPU `svdvals`), so any aggregate can be recomputed without retraining.
+  Snapshots are appended to the run's log and never recomputed.
+- **Effective rank.** RankMe (arXiv:2210.02885) = **exp**(−Σ p_i log p_i), with
+  p_i = s_i / Σ_j s_j over all min(2048, d_fam) singular values of the 2,048 × d embedding
+  matrix; 0·log 0 = 0 and no ε is added; **not** normalized by d_fam (A47). Uncentred and
+  centred (after subtracting the column mean) are both logged, and H4's trajectory summary
+  uses the **centred** one. No analysis treats higher rank as better per se.
 - **Realized unstable-mode count.** #{i : s_i(t) > κ·s_i(0)} on the centred spectrum, with
-  **κ = 1** at **t = the end of epoch 5**. Pre-listed secondaries κ = 2 and t = epoch 2 are
-  reported and never promoted.
+  **κ = 1** at **t = the end of epoch 5**. The count is strict (>), and i indexes the
+  descending-sorted singular values at both times; the per-cell value is the mean over the
+  3 seeds, a float (A48). Pre-listed secondaries κ = 2 and t = epoch 2 are reported and never
+  promoted.
 - **Early-rank slope (H4's L1 quantity).** The OLS slope of centred RankMe over all snapshots
-  in **epochs 0–5**, per run; per-cell value = the mean over the cell's 3 pretrain seeds.
+  in **epochs 0–5** (21 points: step 0 and the 20 quarter-epoch snapshots), per run; per-cell
+  value = the mean over the cell's 3 pretrain seeds.
 - **One-epoch diagnostic (C6).** The OLS slope of centred RankMe over the epoch 0 → 1
   snapshots (0, ¼, ½, ¾, 1), per run; per-cell value = the mean over 3 pretrain seeds.
 - **H4's links.** L1 = within-domain Spearman(μ unstable-mode count, early-rank slope);
@@ -894,33 +1677,251 @@ validation is a symmetric, deterministic rule applied identically to every arm.
   actual cells. Spearman ties take average ranks. Between-cell inference resamples datasets
   as clusters (a dataset's three backbone cells together); within-cell inference resamples
   training seeds, with probe seeds nested. B = 10,000, except B = 2,000 for H3.
+- **Bootstrap mechanics** (04 §7 opening; A39). Every analysis draws from its own
+  `np.random.SeedSequence([20261118, 900, analysis_id])`: `SeedSequence` accepts integers only,
+  so 900 is the fixed namespace tag for analysis streams, and `analysis_id` is fixed here, so
+  that scoring code written after the freeze cannot choose it (04 §7, the review r1 table;
+  an executor pin, listed for user confirmation at G1, §16.4):
+
+  | `analysis_id` | Analysis that draws randomness |
+  |---|---|
+  | 1 | the per-cell two-stage bootstrap of §10.4 (Δ, d, the SE behind the hybrid interval) |
+  | 2 | H1's nested cluster bootstrap (ρ_dom and ρ_pooled) |
+  | 3 | H2's stratified bootstrap of balanced accuracy |
+  | 4 | H3's full-pipeline bootstrap (B = 2,000), including the H3b refits |
+  | 5 | H4's links (L1, L2 and the mediation inequality share one set of replicates) |
+  | 6 | H5's paired bootstrap (μ and C1–C6 share one set of replicates) |
+  | 7 | the exploratory `frac_unstable_eq` CI |
+  | 8 | the retrieval audit's permutation null (§10.3) |
+
+  Analyses 1 and 8 run once per cell and append the cell's integer position in
+  `results/cells.csv` as a fourth element. Every other analysis draws one stream, in a fixed
+  order: domains TS, audio, tabular, then replicates 0…B − 1. The disattenuation splits and
+  the leave-one-out ranges draw nothing. Percentiles use
+  `np.percentile(…, method="linear")`. In a nested replicate, a dataset drawn twice gets
+  independent seed resamples. **Every CI is conditional on the fixed test sets**: no test
+  example is resampled, so the estimand is "benefit on these pinned test sets". *Why:* a CI
+  that silently depended on a shared stream or on numpy's default percentile rule would change
+  when someone reordered the analyses.
+- **Spearman** (A40) = the Pearson correlation of average ranks (ties averaged), never the
+  1 − 6Σd² shortcut, which is wrong under ties. μ is read from `predictions-v1.csv` as filed.
 - **H1.** ρ_dom = Spearman(μ unstable-mode count, d) per domain.
   ρ_pooled = (9·ρ_TS + 6·ρ_AU + 9·ρ_TAB)/24, or (9·ρ_TS + 6·ρ_AU + 6·ρ_TAB)/21 after a drop.
   Its CI comes from a nested cluster bootstrap (datasets within domain, training seeds within
-  cell), percentile 95%.
+  cell), percentile 95%. The verdicts and the undefined-Spearman rules are those of §5 (pass,
+  falsified, not supported; closure Q2 and Q6; the controller's full-data ruling).
 - **H1 leverage diagnostic (report-only).** Each ρ_dom is also reported as its
   leave-one-dataset-out range (min and max over dropping each dataset's backbone triplet). It
-  never enters a pass/fail decision; it makes a leverage-driven correlation visible.
+  never enters a pass/fail decision; it makes a leverage-driven correlation visible. In a
+  two-dataset domain (audio), dropping one dataset leaves 3 cells, so the leave-one-out
+  Spearman takes only values in {−1, −½, ½, 1} when no ties occur; it is reported, not
+  interpreted (A51).
 - **The global gate (secondary, demoted).** The global Spearman over all cells, reported with
   a disattenuated companion ρ_obs/√R̂. R̂ comes from the 30 pinned disjoint seed splits (3 P
   splits 1-vs-2 × 10 S splits 2-vs-3), the mean of their split-grid Spearman correlations,
-  Spearman–Brown-corrected (R̂ = 2r̄/(1 + r̄)).
-- **H2.** Per domain, over sign-resolvable cells only: balanced accuracy ½·(TPR + TNR) with
-  "benefit > 0" as the positive class and the §6.1 predictor. **Edge rule:** a domain whose
-  resolvable cells are all one sign is excluded and reported as such. After a gate-3 choice,
-  a domain whose resolvable cells are all predicted the same class is likewise excluded and
-  reported as untestable after G3 (§6.1; the user's G1 decision; 04 §7.3 item 3). CI: a
+  Spearman–Brown-corrected (R̂ = 2r̄/(1 + r̄)). Each split pairs the 1-P half with the 3-S
+  half, 1P+3S | 2P+2S (4 runs each), for example A = {P0; S0, S1, S2} and B = {P1, P2; S3, S4}.
+  R̂ ≤ 0 means "not estimable", and |ρ_disatt| > 1 is reported as is and flagged (04 §7.6;
+  A49).
+- **H2.** Per domain, over sign-resolvable cells only (the hybrid interval, §10.4): balanced
+  accuracy ½·(TPR + TNR) with "benefit > 0" as the positive class and the §6.1 predictor. CI: a
   stratified bootstrap over resolvable cells (positives and negatives resampled separately),
-  95% percentile.
+  95% percentile. The edge rule, the outcome-blind one-sided exclusion, the definition of a
+  scored domain, the minimum of 2 scored domains and the verdict order are §5's list under H2
+  (04 §7.3).
 - **H3.** Model d_bc = m + α_b + β_c + γ_bc + ε_bc, with each cell's bootstrap variance as the
-  known error stratum; method-of-moments two-way decomposition with negative components
-  truncated at 0; shares of the non-seed variance; full-pipeline bootstrap, B = 2,000. H3b
-  refits per domain and compares the rank order of α̂_b with T_b's (§7).
-- **H4 and H5.** As §10.5 and §8.
+  known error stratum, estimated by the expected-mean-squares random-effects estimator of §5
+  (user decision, closure Q5; it replaces fix round 1's unnamed "method-of-moments
+  decomposition"): negative components set to 0 and reported, shares over the component sum,
+  "not estimable" when all are ≤ 0, inference conditional on the grid's datasets;
+  full-pipeline bootstrap, B = 2,000, percentile 95% CIs on the three shares. H3b refits per
+  domain and compares the descending order of α̂_b with T_b's (§7); a float tie is a mismatch.
+- **H4.** As §10.5, with the verdict rules of §5 (closure Q5).
+- **H5.** As §8 (closure Q6).
+- **Exploratory secondary: `frac_unstable_eq`** (user decision, 2026-11-18, after P0; 04
+  §7.5). The I.8 readout of 07 D9 is reported as its within-domain Spearman with d, with a
+  bootstrap CI alongside (`analysis_id` 7). The user decided that the readout is reported;
+  the statistic and its CI are an executor reading, for user confirmation at G1 (04 §7.5,
+  §16.4). It has **no confirmatory status and no threshold**, enters no
+  H1–H5 verdict and is never promoted. *Why it exists:* at the D6 init μ is near-saturated on
+  real data (§7), so the readout that removes the init scale is the one place where the grid
+  could show a different ordering. It was added after P0's μ values were seen and before any
+  benefit existed, so it is labelled exploratory wherever it appears (§15 part C).
 - **Multiplicity.** The confirmatory family is exactly {H1, H2}, and both results are stated
   pass or fail in the abstract. Decisions are threshold-based, so no alpha spending is applied;
   the protection is this freeze plus fixed decision rules. Anything not enumerated in 04 is
   exploratory and labelled so.
+- **Power, and what the abstract may claim** (04 §7.7; A53; user decisions, closure Q1 and
+  Q3). These are planning statements from the closure register's simulations, not results:
+  - H1 power at σ = 1.5 pts: 0.44 at a true within-domain ρ ≈ 0.6, 0.80–0.93 at 0.66–0.81,
+    and ≥ 0.995 above 0.86. H1 is weak below about 0.6.
+  - H2, under the Q1 and Q3 readings, is most likely declared underpowered unless benefits are
+    ≳ 3 pts in most cells of at least two domains.
+  - The abstract claims a positive result only if H1 **and** H2 both pass, the positive branch
+    of the ED §9 tree. Everything else is reported as mixed.
+
+### 10.7 Training protocol (05 §4.2 item 9; 02)
+
+**Why training rules are frozen with the thresholds.** The question itself promises
+"plateau-stopped, total-compute-matched, equal-tuning-budget arms" (RQ §1). Benefit is a
+difference between two trained networks, so every rule that shapes either network can move it:
+a different stopping rule, LR pick or compute cap would give a different d in every cell. These
+rules are therefore as frozen as the thresholds. 02 at the freeze commit is the canonical text,
+and this section copies every [PIN:G1] rule of it (closure register A01). Values that only gate
+3 can fill are frozen here as *rules* and instantiated in amendment 1: the tabular epoch caps,
+the per-(cell, arm) micro-batch, the sweep grid size and the SC variant.
+
+**Arm P: objective, optimizer and schedule** (02 §1.1–§1.4, §1.8, §9).
+
+| Item | Pin |
+|---|---|
+| Loss (A17) | **L = (1/B) Σ_i (1/\|M_i\|) Σ_{t∈M_i} (1/d_fam) ‖ĝ_t − LN(z_t)‖²**, in fp32: an elementwise mean over feature dimensions and masked tokens per sample, then a mean over the batch. No auxiliary loss, no regularizer beyond weight decay. *Why a mean, not a sum over d_fam:* a sum would scale the gradient by 128–256, differently per family |
+| Target (A18) | `F.layer_norm(z.float(), (d_fam,), eps=1e-5)`, no affine parameters, on the EMA teacher trunk's returned latents (after the trunk's own final norm), under `no_grad` |
+| Anchor targets (A19) | the predictor runs **once per target block**, 4 passes per sample, each given the context features and that block's mask queries; L is the mean over the 4 blocks; the ragged union of the blocks is never formed; block order is `simulate_multiblock_batch`'s sampling order |
+| Optimizer | AdamW, β = (0.9, 0.999), eps 1e-8 |
+| Weight decay (A24) | 0.05 on the `weight` of every `nn.Linear` and `nn.Conv1d/2d`, including the patch and frame projections; **0** on every bias, every parameter of a norm layer, `nn.Embedding` tables, learned positional and channel embeddings, mask tokens and predictor queries, and TokenwiseLinear's 3-D weight. By module type, never by `ndim` |
+| Base LR | the single tuned hyperparameter (the sweep below). Runs that are not swept, the P1 timing runs, the two G2 smoke runs and the P6 anchor, use **1e-3** (A25: upstream's `lr: 0.001`, also the middle grid point) |
+| Schedule (A23) | per optimizer step k (0-indexed), with S = spe × epoch cap (spe = steps per epoch) and W = max(3·spe, round_half_up(0.05·S)): lr_k = base·(k + 1)/W for k < W; otherwise lr_k = η_min + (base − η_min)·½(1 + cos(π(k − W)/(S − W))), η_min = base/100. The length is the **epoch cap, not the realized stop**; past S (Arm S only), lr = η_min. *Why:* plateau stopping then truncates one fixed curve, so the schedule does not depend on the stopping time |
+| Batch (A21) | **256** (binding, ED §3). OOM fallback: gradient accumulation. The 256-sample batch and its one mask draw are split into micro-batches of 128 (or 64), each micro-batch loss weighted by its share of the batch; LR and schedule unchanged. The micro-batch is a per-(cell, arm) value fixed at G3 from P1's timing pass, used for the cell's sweep and all its seeds, logged, and never changed mid-run. It is exact, because B1 and B3 use LayerNorm and B2 GroupNorm, so no statistic depends on it |
+| Gradient clipping | global norm 1.0 over online encoder + predictor; the same value in Arm S |
+| Epoch caps | TS 300, AudioMNIST 100, SpeechCommands 80, anchor 200; **tabular = the time-cap rule** (§12.2): floor(1.6 GPU-h ÷ the mean, over the three families, of the dataset's projected full-protocol epoch time, validation included), the same for all families of a dataset, infeasible below 50 epochs (user decision, closure Q7; the divisor's reading is executor reading R-b, for user confirmation at G1, §16.4) |
+| Epochs and masks (A20) | an epoch is one seeded pass over the train split minus its validation holdout; `drop_last=True`; 4 workers. Each optimizer step's masks are drawn **in the main process** by one call per step, `sample(spec, rng_mask, 256)` (`simulate_multiblock_batch` for the anchor), before any micro-batch split, from the run's mask stream; workers never draw masks. *Why:* the anchor's μ was filed for a 256-sample collated multiblock draw, and any other granularity changes the mask distribution μ describes |
+| EMA (A34; not a μ input, 07 D12) | θ̄ ← θ exactly at step 0; after **every** optimizer step θ̄ ← m·θ̄ + (1 − m)·θ, in fp32; the k-th update uses m_k = m₀ + (1 − m₀)·k/S with m₀ = 0.996 and S = spe × epoch cap, so m stays below 1.0 inside the cap. Identical to the source paper's released schedule (02 §1.4) |
+| Predictor init | 07 D6 for every run but the two smoke runs: `in_proj`/`out_proj` weights `trunc_normal_(std 0.02, a = −2, b = 2)`, biases 0, the predictor's positional table and mask query by the same rule, everything else torch's default. The two smoke runs multiply `in_proj.weight` and `out_proj.weight` by their g once, on a fresh start only, never on resume; each logs its own step-0 \|U\| to `runs/{run_id}/step0_mu.json` and is never re-seeded on it (§6.2) |
+
+**Validation and plateau stopping** (02 §1.5–§1.6).
+
+- **The validation split** is 03 §4's: a stratified 10% of the published train split with
+  `rng(0)` for time series and the anchor; the official list files for SpeechCommands; the
+  speaker-disjoint 8-speaker block for AudioMNIST; the stratified 90/10 split of the 80% train
+  pool for tabular. Both arms hold out the *same indices*; pretraining never sees them; the
+  probe fits on train minus val, picks its LR on val, and touches test once.
+- **The metric**: validation JEPA loss, computed every epoch on the full validation split
+  (user decision, closure Q7: no subset), with **8 fixed mask draws per validation sample**.
+  The draws are per dataset, not per run: draw d ∈ {0, …, 7} uses
+  `np.random.default_rng(2000 + d)`, over the validation split in index order, in batches of
+  256; for the multiblock, 256 are always simulated and the first n kept for the final partial
+  batch. They are stored once as `val_masks/{dataset}.npz` and hashed (controller ruling R-d,
+  2026-11-18, restoring the closure audit's pin, `audit-02-training.md` item 12; an
+  intermediate wording made d the dataset's registry index). The model is in `eval()` mode
+  with the current EMA teacher, under `no_grad` and the training bf16 autocast; teacher
+  targets are computed once per sample per evaluation and reused across the 8 draws; the
+  validation loss is the mean over draws of the training loss. *Why fixed draws:* mask
+  resampling noise would otherwise dominate the plateau signal; frozen draws make the metric a
+  deterministic function of the weights.
+- **The rule** (A15). Improvement at epoch e iff v_e < best · (1 − 1e-3), strictly. On
+  improvement best ← v_e and e\* ← e; otherwise nothing moves, so a sub-threshold gain does not
+  reset the count. best starts at epoch 1's value. Stop at the end of epoch e iff
+  e − e\* ≥ patience **and** e ≥ W_ep + patience, with W_ep the warmup epochs and
+  **patience = max(8, ceil(0.1 × epoch cap))** (TS 30, AudioMNIST 10, SpeechCommands 8,
+  anchor 20). The **primary checkpoint** is the one at e\*. Arm S uses the mirror rule on
+  validation top-1: improvement iff a_e > best · (1 + 1e-3). *Why relative:* JEPA loss scales
+  differ across domains, so an absolute min-delta would be a different rule per domain.
+- **The fixed-horizon re-read** (02 §1.6, A27, with closure Q7). Seed 0 only continues past
+  the plateau to **H_fix = the epoch cap**, and the H_fix checkpoint is probed as a sensitivity
+  row. The primary checkpoint stays at e\*, and cap_S uses the GPU-s accumulated at the plateau
+  decision. Arm S has no continuation. The comparator is Δ_fix = (Arm P seed 0 at H_fix) −
+  (the mean of the 5 Arm S primaries), reported as a point estimate, since n_P = 1 gives no
+  seed CI.
+- **Divergence** (A32). A run whose training or validation loss becomes non-finite stops at
+  once with `stopped_by=diverged`. Its primary checkpoint is the best finite-validation
+  checkpoint so far, or step 0, and it is probed like any other. It is never re-seeded,
+  re-tuned or dropped, and the cell keeps its seed count.
+
+**Arm S and the compute cap** (02 §2.1–§2.2).
+
+- Arm S is the identical embedding and trunk with a linear head on the mean-pooled
+  final-block feature, plain cross-entropy, no label smoothing, and §1.2's optimizer, weight
+  decay, clipping, batch and warmup/cosine. Its cosine length is the cell's Arm-P epoch cap;
+  if the compute cap ever lets it run past that, the LR holds at η_min. The only intended
+  differences from Arm P are the objective and the data each step consumes.
+- **Augmentation: none, in either arm.** Applied to S only it would unmatch the arms; applied
+  to both it would change the JEPA objective mid-study. The cost, stated in 02 §2.1, is a
+  weaker scratch baseline on audio and images than a community recipe.
+- **cap_S(cell)** = the mean over Arm P's 3 seeds of (pretrain GPU-seconds at the plateau stop
+  + the GPU-seconds of the 9 probe fits of the primary checkpoint when probes run on the GPU,
+  and 0 when they run on the CPU, as linear probes do) (A26). The unit is accumulated
+  CUDA-event GPU-seconds bracketing forward, backward, optimizer step and EMA update;
+  validation, snapshots, extraction and checkpoint writes are outside the bracket. *Why not
+  wall clock:* this laptop sleeps. The cap is checked at epoch boundaries, and S stops at the
+  boundary whose cumulative GPU-s is nearest cap_S, at min(plateau stop, cap, 3 × the Arm-P
+  epoch cap). The stop reason is logged, and a cell where every S seed hits the cap is flagged
+  as budget-censored.
+
+**The equal-tuning-budget sweep** (02 §4.2; one hyperparameter, the base LR, is tunable).
+
+| Element | Pin |
+|---|---|
+| Grid | base LR ∈ {3e-4, 1e-3, 3e-3} at batch 256; the 2-point {3e-4, 1e-3} only if G3 selects it (the 25 h rule, computed once for L0-A, or level L2; §12.2), then for every cell and both arms |
+| Who, horizon | each arm × each cell independently, **seed 0 only**; Arm P truncated at ceil(cap/4) epochs of the full-cap schedule, Arm S at the first epoch boundary ≥ 25% of cap_S GPU-s |
+| Selection (user decision, closure Q4) | **Arm P: validation linear-probe top-1 at truncation**: features from the online encoder at each point's truncation checkpoint, the endpoint probe (§10.2, its own 3-LR grid) with probe seed 0 only; the highest val top-1 wins, ties to the lower LR. **Arm S: val top-1 of its own head.** The plateau-stop metric is unchanged |
+| Rules | seed 0's init, data-order and mask streams; no plateau stop inside a sweep run; the value *at truncation* counts; a point with a non-finite loss is ineligible, and if all diverge the lowest LR is used and logged; a sweep run is never reused as a final run's prefix; the winning LR is reused for all seeds of that arm × cell |
+| Order | Arm P sweep → Arm P finals (3 seeds) → cap_S → Arm S sweep → Arm S finals (5 seeds) (A02) |
+| Accounting | excluded from cap_S (both arms get the same number of 25%-horizon runs, so parity holds by construction), counted against the project budget and logged |
+
+The user's Q4 decision, as glossed on ED's tuning-parity sentence:
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q4):** **tuning parity, lines 234–236 ("a 3-point LR sweep on seed 0, winner reused
+> for all seeds").** The sweep's selection metric is the same *kind* of number for both
+> arms. Arm P picks the LR by validation linear-probe top-1 at the truncation checkpoint
+> (probe seed 0, ties to the lower LR), and Arm S by its validation top-1. A collapsed
+> encoder can reach a low JEPA loss, so selecting by JEPA loss could pick a collapsed run
+> in exactly the cells where μ predicts collapse. Every endpoint reads the online encoder,
+> and the EMA teacher is stored alongside. The plateau-stop metric is unchanged.
+> (`02-training.md` §4.2.)
+
+**Precision and seeds** (02 §7.1, §7.3).
+
+- **Precision** (A31): `torch.autocast("cuda", dtype=torch.bfloat16)` around forward and loss
+  in training, including the teacher forward; feature extraction, snapshots and the retrieval
+  audit in fp32 without autocast; `torch.backends.cuda.matmul.allow_tf32 = False` and
+  `torch.backends.cudnn.allow_tf32 = False` at process start; no GradScaler. Master weights,
+  gradients, optimizer states, the EMA update and loss accumulation are fp32; μ and the
+  mediator SVDs are float64 on the CPU.
+- **Seeds** (A35): every stream is `np.random.SeedSequence([20261118, cell_id, arm_id,
+  seed_index, stream_id])`, the ids being integer positions in `results/cells.csv` and fixed
+  enums; streams 0 init, 1 data order (one generator per run, checkpointed at epoch
+  boundaries), 2 masks, 3 probe (probe-seed index appended) and 4 library globals (the python,
+  numpy and torch seeds and each dataloader worker's seed, from a spawned child of the run's
+  `SeedSequence`, never from stream 1's own state; 02 §7.3 and 06 §6.2 after the review r1
+  fixes). A sweep run uses seed 0's streams 0–2, so it has no stream of its own. The
+  validation draws are their own stream (above). A cell's integer position is its 0-based row
+  index in `results/cells.csv`, sorted by `cell_id` in byte order like
+  `predictions-v1.csv`, assigned over the full 26-row list before any gate-3 drop, so a drop
+  never renumbers the survivors (controller pin, 2026-11-18; 05 §2). *Why:* the training
+  streams and the analysis streams both key on that integer. Arm R reuses Arm P's init stream, Arm S inits are independent,
+  and P1 runs use the same scheme with their own cell ids. Seed indices: P ∈ {0, 1, 2},
+  S ∈ {0, …, 4}. No seed is ever re-rolled: a crashed run resumes and is never restarted under
+  a new seed. The G3 seed table is generated from this rule, for audit only. *Why a rule and
+  not a table:* P1 runs happen before G3, so a G3 table could not seed them.
+
+**Configs, amendments and failures** (05 §3, §4.4, §5.5).
+
+- **Two config layers** (A05). G3 freezes `configs/runs/*.yaml` with every field except `lr`
+  and `compute_cap_gpu_s`. Those two are written by the runner to
+  `configs/derived/{run_id}.json` (the sweep winner; cap_S) when they become known, and each
+  derived file's sha256 is recorded in the ledger when written. The preflight checks the
+  frozen layer against the G3 manifest and each derived file against its ledger record. *Why:*
+  the two values exist only mid-grid, so without the second layer every Arm S run would fail
+  the preflight.
+- **Amendment approval** (A07). Every amendment is drafted by the executor and takes effect
+  only after the user approves it in writing, as its own ledger line (date, approver,
+  amendment number). This covers amendment 1 (G3) and every ladder activation.
+- **A training-code bug found mid-grid** (A08) is fixed on a new commit and filed as an
+  amendment that lists the affected runs (those whose code path the fix touches) and what had
+  been observed. The affected runs are re-executed from step 0 with their original seeds,
+  funded from the reserve; unaffected completed runs stand. The preflight accepts a new
+  `code_commit` only for a run config that carries the amendment number.
+- **Failed runs** (A09; 05 §5.5 item 1). A run that reaches `failed` (3 attempts) blocks only
+  its dependents (its cell's cap_S and S configs), never other cells. An environmental cause is
+  re-executed under the same seed and config, keeping `.failed.{n}`; a code cause goes through
+  the mid-grid fix rule. A run that still cannot complete is reported as missing, and its cell
+  is scored under the Q1 reading (§10.4: not resolvable, kept in the denominator).
+- **Checkpoints** are written at epoch boundaries only, at the first boundary at least 10 min
+  after the previous checkpoint (99 §2.3 row 19; 06 §6.3), and there is no mid-epoch
+  checkpointing (A13: an epoch over about 10 min only lengthens the window a crash can lose).
+  A resumed run must reproduce the data stream, schedule and mask draws of an uninterrupted
+  one (02 §8.4).
 
 ---
 
@@ -938,8 +1939,12 @@ that are all enumerated, μ-scored and filed here.
 | SC-C (`sc35c`) | same tokenization; stratified 25% train subsample, `rng(0)` | ~1.0 h/run |
 
 **The measurement (P1, gate 2).** One B1 pretrain run on SC-A, ≤ 30 epochs, measuring
-steady-state seconds per epoch after warm-up, and peak VRAM. Projected full-run cost = the
-80-epoch cap × the measured s/epoch + probe overhead; subsample candidates scale by their
+steady-state seconds per epoch after warm-up, and peak VRAM; since the user's closure Q7
+decision it measures the **full protocol** (validation every epoch on the full val split,
+snapshots and checkpoint writes inside the timed loop; no plateau stop), and the other two
+families and Arm S get their own timed runs (05 P1; §12.2). Projected full-run cost = the
+80-epoch cap × the measured s/epoch ÷ the thermal discount D, plus probe overhead: Arm P is
+projected at its epoch cap, not at a plateau (closure Q7). Subsample candidates scale by their
 sample fraction.
 
 **The frozen selection rule, verbatim from 03 §6** (gate-1 text, applied verbatim at gate 3):
@@ -995,7 +2000,7 @@ that the swap could never look ad hoc.
 **The recorded licence.** At download on 2026-11-18 the licence was **MIT**: the `LICENSE`
 file of the fetched repository, © 2018 soerenab (03 Flag 35). MIT is not research-restrictive,
 so **the swap rule does not trigger**. The user **confirmed** the recorded licence at the G1
-checklist (§16 item 5; gate-ledger Entry 5). The dataset manifest `data/manifests/audiomnist.json`
+checklist (§16.1 item 5; gate-ledger Entry 5). The dataset manifest `data/manifests/audiomnist.json`
 (committed in `01973e7`) records:
 
 | Field | Value |
@@ -1016,7 +2021,7 @@ MIT and the user confirmed it, neither rule applies.
 ### 12.2 The alternates swap rule (03 §1b.2; 05 G2, G3)
 
 *Fix round 2, 2026-11-18: an executor pin. The user **confirmed** the TAB ID rule at the G1
-checklist on 2026-11-18 (§16 item 1; gate-ledger Entry 5).*
+checklist on 2026-11-18 (§16.1 item 1; gate-ledger Entry 5).*
 
 - **The replacement order.** The row order of §4.2 is the replacement order within a domain.
   A primary is replaced only in the two cases below, and only by the next alternate of its
@@ -1030,20 +2035,85 @@ checklist on 2026-11-18 (§16 item 1; gate-ledger Entry 5).*
   `helena`, `jannis`) stand unless one is **infeasible**: the gate-3 budget test fails even
   in the cheapest grid that can contain it (L2-C, with that slot and the cheapest other
   tabular primary). Its replacement is `higgs`, then `aloi`, each with its own P1-style timing
-  run (b1, `jepa`, seed 0, ≤ 30 epochs, charged to the reserve). An alternate that is itself
-  infeasible, or exceeds the VRAM envelope (01 §7), is skipped. If none remains, the primary
+  run (b1, `jepa`, seed 0, ≤ 30 epochs, charged to the reserve). A tabular alternate swapped
+  in also gets a timing pass over all three families before its time-cap is computed, because
+  the cap averages the three families' epoch times (executor reading R-g, for user
+  confirmation at G1, §16.4). An alternate that is itself infeasible, or exceeds the VRAM
+  envelope (below), is skipped. If none remains, the primary
   is dropped, and that drop counts as the degradation rule's L1 drop. If fewer than two
-  feasible tabular rows remain, the pilot-budget trigger fires.
+  feasible tabular rows remain, the pilot-budget trigger fires. Three precisions, all from 05
+  G3:
+  - *The VRAM envelope* is the **measured peak allocated memory ≤ 3.3 GiB at the micro-batch
+    fixed at G3** (`research/constraints.md`; 02 §1.2), not a token count (A12).
+  - *A timing run that fails* for a reason other than download or parse is handled by cause:
+    OOM even at micro-batch 64, or a crash that recurs on one re-run, makes the slot
+    infeasible; a non-finite loss does not, because the s/epoch measured before it stands
+    (A12).
+  - *A tabular slot whose time-capped epoch count is below 50* is infeasible (user decision,
+    closure Q7).
 - **Every swap is an amendment** (§2) and is logged as a deviation, as ED §1 requires. Every
   row the rule can select already has its μ, its controls and its H2 prediction filed here,
   and its θ\* is the frozen value of its domain (§6.1).
+
+**How G3 projects** (05 G3; user decision, closure Q7, unless marked). Every figure G3 tests
+is projected from P1's measured rates, never from planning rates:
+
+- **What P1 measures** (05 P1; ≈ 10.4 GPU-h plus ≈ 5.2 GPU-h for the full-protocol pass, all
+  estimates). The 8 B1/`jepa` timing runs measure the full protocol (validation, snapshots and
+  checkpoint writes inside the timed loop; no plateau stop). Every other (backbone × slot ×
+  arm) combination gets one short timed run, the **shape pass**: 40 runs of 200 optimizer
+  steps, each followed by one validation, one snapshot and one checkpoint write, ≈ 1.8 GPU-h.
+  Each slot gets one **Arm S plateau pilot** (`b1`, `sup`, seed 0, its planned epoch cap or
+  time-cap as the ceiling), ≈ 2.2 GPU-h for the 8. The +5.2 GPU-h is 1.2 (validation in the
+  timing runs) + 1.8 + 2.2. The shape pass and the pilots are **controller pins** written from
+  the closure register's budget assumptions (§16.4 item 17); the full-protocol pass itself is
+  the user's Q7 decision.
+
+- **Arm P is projected at its epoch cap**, not at a plateau. That is also the horizon of seed
+  0's fixed-horizon run, so the continuation adds no separate cost. Arm S, B2 and B3 are
+  projected from P1's full-protocol pass, and Arm S from its measured plateau epoch.
+- **An Arm S pilot that reaches its ceiling without a plateau stop** is projected at **100% of
+  cap_S** for that slot, and tabular Arm S pilots use the time-cap computed first (executor
+  reading R-c, for user confirmation at G1, §16.4). *Why:* a censored pilot says only that S
+  would use at least its ceiling, so the conservative projection is the whole cap.
+- **The thermal discount** D = (median throughput over minutes 40–60 of P1's 1 h re-bench) ÷
+  (median over minutes 0–5), capped at 1; projected time = measured per-epoch time ÷ D (A14).
+  A family whose full-protocol timing pass runs ≥ 40 min uses its own late-window throughput
+  instead (A14; a controller pin from the closure register, not a user decision).
+- **The tabular time-cap** divides 1.6 GPU-h by the **same projected epoch time G3 uses**
+  (measured ÷ D), so row 10 projects to about 1.6 h per run at any D (executor reading R-b,
+  for user confirmation at G1, §16.4).
+- **Validation runs as written**: every epoch, on the full validation split. Its cost, about
+  16–26% of an Arm P epoch (29–46% on AudioMNIST; an estimate), is inside the projected rows.
+
+The user's Q7 decision, as glossed on ED's budget rows:
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q7):** three readings of budget text.
+> 1. *Row 10 (line 329), "pilot-fixed … ~1.6 h".* The tabular epoch cap is a rule:
+>    floor(1.6 GPU-h ÷ the mean, over the three backbone families, of the dataset's measured
+>    full-protocol epoch time, validation included). All families of a dataset get the same
+>    epoch count. A cap below 50 epochs makes the slot infeasible, and the TAB ID rule then
+>    swaps it. This is the row's own "~1.6 h" per run, turned into a rule, and the row's
+>    43.0 h holds in every case. (`02-training.md` §1.2.)
+> 2. *Reserve item (b) (line 379), the fixed-horizon continuations.* Rows are projected at
+>    the epoch cap, so seed 0's run to H_fix = cap is already in the row, and the
+>    continuations add 0 GPU-h. (The 5–8 GPU-h in the paragraph above is superseded.)
+> 3. *The projection.* The gate-3 projection counts Arm P at its epoch cap, test (ii) counts
+>    every GPU-h spent including reserve spent before G3, and validation runs as written
+>    (every epoch, full validation split, no subset). The closure register's estimate
+>    puts the plan at about 175 h matrix and 202 h all-in with SpeechCommands at 50%. That
+>    is an estimate, and G3 decides from measured rates.
 
 **The degradation rule** that the budget test feeds (05 G3; ledger Entry 3). Who ruled what is
 stated per part, because the parts have different provenance:
 
 - **The budget test** (the user, 2026-11-18). G3 passes iff (i) the projected training matrix
   (ED §6 rows 1–14) ≤ 180 h **and** (ii) the all-in projection (the matrix plus the LR sweeps
-  and the fixed-horizon continuations) ≤ 240 h.
+  and the fixed-horizon continuations) ≤ 240 h. Test (ii) counts **every GPU-h spent**, the
+  reserve spent before G3 included (smoke-test debugging, alternate timing runs, the P1
+  additions) (user decision, closure Q7), and P1's spend also counts toward test (i), as the
+  closure register's `budget.py` computes it (executor reading R-f, for user confirmation at
+  G1, §16.4).
 - **The levels** (the user, 2026-11-09; L2 approved 2026-11-18). L0: as planned, 3 tabular
   slots and the 3-point sweep {3e-4, 1e-3, 3e-3}. L1: one tabular slot dropped, leaving 2.
   L2: L1 plus the 2-point sweep {3e-4, 1e-3} for every cell and both arms.
@@ -1056,13 +2126,89 @@ stated per part, because the parts have different provenance:
   L1-B, L1-C, L2-A, L2-B, L2-C, and G3 takes the first combination that passes both tests.
   Subsampling SC keeps every cell, while dropping a slot loses three.
 - **The sweep cut, independent of the level** (05 §5.3, 05 G3 step 3). If the measured
-  3-point sweep estimate exceeds 25 h, the 2-point sweep applies at every level. L2 can
-  therefore change G3's choice only if the sweep is ≤ 25 h and the continuations exceed about
-  35 h, and then it saves at most 8.3 h (ledger Entry 4).
-- **If no combination passes both tests**, the pilot-budget trigger fires (DM §5 trigger 2).
+  3-point sweep estimate **for L0-A (the full grid, before any cut), computed once at G3**,
+  exceeds 25 h, the 2-point sweep applies at every level (A04: each combination has a different
+  sweep cost, so a per-combination comparison could give different answers). L2 can therefore
+  change G3's choice only if the sweep is ≤ 25 h and the continuations exceed about 35 h, and
+  then it saves at most 8.3 h (ledger Entry 4). By 02 §4.2's own formula the 3-point sweep is
+  ≈ 29–48 GPU-h at planning rates (an estimate; closure register A03), so the 2-point grid is
+  the one that applies at planning rates.
+- **If no combination passes both tests**, the pilot-budget trigger fires (DM §5 trigger 2),
+  and the switch to the fallback is the user's ruling (user decision, closure Q8, below).
+- **If the user refuses amendment 1** at G3, G3 applies the next combination of the rule
+  instead, and nothing else changes (executor reading R-e, for user confirmation at G1,
+  §16.4).
 
 The rule reads pilot timing (and VRAM, for the TAB ID rule) only, and its outcome is frozen at
-gate 3 as part of amendment 1.
+gate 3 as part of amendment 1. The G3 record lists (i) and (ii) for every combination tried,
+the slot costs, any TAB swap, the chosen combination, the dropped slug if any, the sweep grid,
+and every domain whose filed predictions over its post-G3 grid cells are all one class (05 G3
+step 6).
+
+**The current estimate** (05 G3 "The corrected estimate"; closure register §4, `budget.py`
+scenario H; every figure a planning estimate, not a measurement). Counting what the training
+spec already requires (Arm P validation ≈ +28 h, range +23 to +36; Arm S validation ≈ +1.3 h;
+the P1 additions ≈ +5.2 h; eval ≈ 3.6 h with linear and kNN fits on the CPU; the tabular
+time-cap fixing row 10 at ≈ 43.0 h; the sweep at the 2-point grid, ≈ 32 h for L0-A, whose
+3-point estimate of ≈ 48 h is what triggers the 25 h rule, and ≈ 26.7 h at L0-B; continuations
+0 h):
+
+| Combination | matrix (i), ≤ 180 h | all-in (ii), ≤ 240 h |
+|---|---|---|
+| L0-A | ≈ 201.3 ✗ | ≈ 233.5 ✓ |
+| L0-B | ≈ 175.1 ✓ | ≈ 201.8 ✓ |
+| L0-C | ≈ 162.0 ✓ | ≈ 185.9 ✓ |
+| L1-A | ≈ 183.2 ✗ | ≈ 210.6 ✓ |
+| L1-B | ≈ 157.0 ✓ | ≈ 178.9 ✓ |
+| L1-C | ≈ 143.9 ✓ | ≈ 163.0 ✓ |
+| L2-A, L2-B, L2-C | = L1-A, L1-B, L1-C | = L1-A, L1-B, L1-C |
+
+The rule picks **L0-B** (SC at 50%, 3 tabular slots, 2-point sweep): ≈ 4.9 h of headroom to
+180, ≈ 38 h to 240 and ≈ 98 h to 300. Test (i) binds. The ≈ 38 h is also the reserve:
+05 now states it as "240 h − the all-in projection" instead of the older fixed "63 h". If B2
+and B3 cost about 1.25× B1 the choice moves to L0-C; at about 1.5×, or if Arm S uses half its
+cap_S, to L1-C (drop `jannis`, SC-C); if Arm S trains to its full cap_S, no combination passes
+(the closest, L2-C, is ≈ 223.3 / 242.4 h) and the pilot-budget trigger fires. That last case is why P1 measures the full protocol and
+runs one Arm S plateau pilot per slot. The planning-rate table of fix round 1 (L0-A at 176.9 h
+matrix, 196.9–204.9 h all-in) predates the closure register and is superseded.
+
+**After G3: the phase gates and the late trigger** (05 §5.5 item 4, §8.2; user decision,
+closure Q8). At each later phase gate, a projection above 240 h activates the degradation
+ladder (05 §5.6). If the projection still exceeds 240 h after the full ladder, the grid
+**finishes if the projection is ≤ 300 h**, and the breach of the 240 h working cap is
+disclosed in the ledger and the paper. Above 300 h the grid stops and the user rules. **Every
+fallback switch is the user's ruling**: the triggers fire on their own conditions, but the
+switch is never automatic. The two user-decision glosses follow, the DM one with the later
+one-line gloss that corrects its section reference:
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q8):** on §4.3 "Switch to the fallback if any of these fires" (line 363). Every
+> fallback switch is the **user's ruling**, recorded in the gate ledger. The triggers fire
+> automatically, but the switch does not. This resolves the disagreement with
+> `05-experiments.md`, which already called it the user's call. The late-trigger reading is
+> in the `research/constraints.md` gloss (a phase-gate projection over 240 h is finished if
+> it is ≤ 300 h; above 300 h the grid stops and the user rules). Record: closure register
+> A64.
+
+> **Gloss (pre-freeze closure, 2026-11-18, correction to the gloss above):** the line
+> "Switch to the fallback if any of these fires" is in **§5** (Fallback and switch
+> triggers), not §4.3 as the gloss above says. The content of that gloss is unchanged.
+
+> **Gloss (pre-freeze closure, 2026-11-18, user decision — Q8):** on the "≤ 300 GPU-hours …
+> leave ≥ 20% margin" line (line 30). A late phase-gate projection above the 240 h working
+> cap, made after the full degradation ladder has been applied, **finishes the grid if it
+> is ≤ 300 h**, and the breach of the 240 h cap is disclosed. That spends the 20% margin
+> only in that case. Above 300 h the grid stops and the user rules. Up to about 60 GPU-h
+> beyond 240 can be spent this way (estimate). This is a user decision, not an executor
+> reading. The 300 h budget itself is unchanged.
+
+**The ladder at later phase gates** (05 §5.6, frozen at G3), in order: (1) drop the P6 anchor's
+`b3` cell (about −15 h); (2) drop the attentive-probe deltas (≈ −1.5–3.5 GPU-h, an estimate);
+(3) drop the fixed-horizon re-reads, so seed 0 stops at its plateau like seeds 1–2 (saves its
+continuation and 26 probe sets); (4) skip the optional held-out confirmation. Never cuttable:
+seeds (3/5/3 floors), arms, any of the 3 domains, ≥ 2 datasets per domain, mediator logging,
+the retrieval audit. The ladder carries **no SC item**: an earlier item 4, "switch SC to the
+pre-listed subsample variant", was deleted, because re-subsampling SC after gate 3 is
+prohibited (§11) (A06, an executor pin; the user sees it at G1, §16.4).
 
 ---
 
@@ -1112,9 +2258,23 @@ each draw's s to s_max = 1. It is report-only and never enters the trigger, the 
   every draw), and the saturation branch is reachable: 58 of 07 Appendix A's 108 synthetic
   cells are at `frac_unstable` ≥ 0.99.
 
-<!-- FILL AT FREEZE: trigger_fires, n_saturated, n_zero and saturated_cells from
-prereg/mu-v1/degeneracy_report.json; and, if any domain has saturated cells, which ones (scope
-risk 2 then applies to them). -->
+**What P0 found** (`prereg/mu-v1/degeneracy_report.json`; 07 D9 "P0 observed"):
+
+- `trigger_fires` = **false**. `n_saturated` = 10 of 24, `n_zero` = 0.
+- `saturated_cells`: `audiomnist__b1`, `audiomnist__b2`, `audiomnist__b3`, `elecdev__b1`,
+  `elecdev__b2`, `elecdev__b3`, `forda__b2`, `sc35__b1`, `sc35__b2`, `sc35__b3`. Scope risk 2
+  applies to them: their counts are essentially `n_modes` (§7). It touches every audio cell,
+  one time-series dataset in full and one cell of another, and no tabular cell (the tabular
+  maximum is 0.9897).
+- The trigger does not fire, so P0 went on to file, and the freeze proceeds.
+
+**The user's P0 decision** (2026-11-18, after reading P0's outputs; 07 D9; §16.3). Freeze as
+filed, and disclose. No hypothesis, threshold, θ\*, control or prediction changes, and
+`frac_unstable_eq` is an exploratory secondary (§10.6). *Why freeze rather than change μ:*
+any change made after seeing the counts would be a μ chosen with knowledge of how it ranks the
+cells, which is exactly what a pre-registration exists to prevent. The honest course is to
+freeze the quantity the question named and to report, as here, that at the D6 init it is
+close to a dimension count.
 
 ---
 
@@ -1138,11 +2298,24 @@ risk 2 then applies to them). -->
   across `uv sync --frozen` rebuilds **on this machine**. Another BLAS build or CPU may differ
   in the last bits.
 
-<!-- FILL AT FREEZE: `sha256sum uv.lock` at the freeze commit, and the output of `uv run
---frozen python -I -c "import sys, numpy, scipy, yaml, threadpoolctl; print(sys.version,
-numpy.__version__, scipy.__version__, yaml.__version__, threadpoolctl.__version__)"` run then.
-If any version, or the machine above, differs from what is written here, correct the text and
-log the difference in §15. -->
+**The lock file and the BLAS, as recorded** (2026-11-18, at this round's base; the same at
+P0, whose log `docs/audits/p0/p0-run-2026-11-18.log` prints the BLAS line):
+
+```text
+34a206935d75dadcb8759427d6e91991b23a50318d822fbd2f407967374133ee  uv.lock
+```
+
+- `uv run --frozen python -I -c "import sys, numpy, scipy, yaml, threadpoolctl; …"` prints
+  `3.12.12 … 2.3.5 1.17.1 6.0.3 3.8.0`.
+- threadpoolctl finds one BLAS: OpenBLAS 0.3.30, the file
+  `numpy.libs/libscipy_openblas64_-fdde5778.so` (numpy's bundled scipy-openblas build), with
+  20 threads available before `predict.py` limits it to one.
+- `uv.lock` has not changed since P0 (`git diff 81a9bec HEAD -- uv.lock` is empty; §15
+  part C).
+
+[TBD-FREEZE: re-run `sha256sum uv.lock` and the version command above at the freeze commit. If
+any value, or the machine above, differs from what is written here, correct the text and log
+the difference in §15 part C.]
 
 ---
 
@@ -1180,6 +2353,9 @@ real data had been seen; part C exists for any change made after that point.
 | A20 | The init gain g multiplies `in_proj` and `out_proj` only, a stated deviation from upstream's tabular code | Keeps the trained init equal to the μ record | 07 D6, D13, Flag 22; 99 §6.4 line 13 | Defines the ten init-gain rows |
 | A21 | The predictor dims and depths are binding; ED §3's approximate predictor parameter counts were wrong | The counts did not match the stated depth and dim | 01 Flag 1 | Defines μ's predictor side as stated |
 | A22 | The GPU benchmark's network differed from the pinned B1 (ReLU, no final LayerNorm) | Found when building the models | 01 §4.4, Flag 23; 99 §6.5 line 18 | None on μ; the compute envelope is not re-derived |
+| A23 | `verify.py`'s dynamic-import guard is widened to the names `__import__`, `exec`, `eval`, `compile` and `__builtins__`, the attributes `__import__` and `import_module`, and the modules `importlib`, `runpy` and `builtins`; a missing manifest is one `MISSING` line (controller rulings, Task 13 fix rounds 2–3; commits `a2216a5`, `81a9bec`) | The scoped re-review found that the first guard missed attribute `__import__` and `compile`, so a dynamic import could escape the computed closure | §3; progress record (Task 13 rounds 2–3) | None on values; the fixture's golden outputs are unchanged |
+| A24 | The 66 class A pins of the pre-freeze closure register (A01–A66) are written into the specs, by owner (register §3): 05 (A01–A14), 02 (A15–A36), 04 (A37–A53), 06 (A54), 07 (A55), 99 (A56), the marked glosses on RQ, ED and DM (A57–A64), this document (A65) and the ledger (A66, applied through Entry 6 instead) | The register's audits found places where two careful implementers would write different code; each pin fixes one before the freeze | closure register §3; 99 §6.5 lines 32–34; §10.7 here | None on μ: no pin touches the frozen set. They fix how benefit will be measured and scored |
+| A25 | Clean-room re-implementations checked the estimator, the tokenizers and the masks against production, from the specs alone (§18) | Independent evidence that the frozen code computes what the specs say | `docs/audits/cleanroom-*.md`; 99 §6.5 lines 27, 29, 31 | None: no production defect; only spec wording was clarified (07 Flag 38; 01 Flags 26–27; 03 Flags 39–40; 04 Flag 15) |
 
 ### A′. The estimator's deviation register (07 §5), summarized
 
@@ -1228,32 +2404,73 @@ glosses.
 | B7 | "Cheap-end tabular (≤ 0.5 A100-h)" is replaced by the pilot-timing rule | the user, 2026-11-09 | 07 §8 item 10; RQ §1 gloss |
 | B8 | The pool stands as listed: MNIST out; `spokenarabicdigits`, `aloi` and `sc11` in; the anchor's μ with all three backbones | the user, 2026-11-09 | 07 §8 item 11; 03 §1b.6 |
 | B9 | The grid may shrink from 8 to 7 datasets, only by the degradation rule; the two-threshold budget test; SC shrinks first; L2 | the user (2026-11-09; the test, the order and L2 on 2026-11-18). **The slot cost and its byte-order tie-break are an executor pin accepted by the controller**, not a user ruling | ledger Entries 2–3; 05 G3; RQ §1 glosses; 03 §6 amendment (§11) |
-| B10 | The EMA schedule is a frozen recipe pin, not a μ input | the spec (07 D12, from the paper's Mechanism 3 and upstream's code); **no user ruling**. RQ:57's "equivalent knobs on μ" is still open (07 Flag 19a; §17) | 07 D12 |
-| B11 | The G1-checklist decisions: the TAB ID rule confirmed; H2's absolute 12 after a drop confirmed; a domain made one-sided by gate 3 **excluded** and reported untestable after G3 (replacing the pin "score as filed"); the TS span reading confirmed; the AudioMNIST MIT licence confirmed | the user, 2026-11-18 | §16; gate-ledger Entry 5; 04 §7.3; 99 §6.5 line 25 |
+| B10 | The EMA schedule is a frozen recipe pin, not a μ input | the spec (07 D12, from the paper's Mechanism 3 and upstream's code); **no user ruling**. RQ:96's "equivalent knobs on μ" carries an executor-reading gloss (A57) awaiting the user's confirmation at G1 (07 Flag 19a; §16.4 item 1; §17) | 07 D12 |
+| B11 | The G1-checklist decisions: the TAB ID rule confirmed; H2's absolute 12 after a drop confirmed; a domain made one-sided by gate 3 **excluded** and reported untestable after G3 (replacing the pin "score as filed"); the TS span reading confirmed; the AudioMNIST MIT licence confirmed | the user, 2026-11-18 | §16.1; gate-ledger Entry 5; 04 §7.3; 99 §6.5 line 25 |
+| B12 | The one-sided exclusion's trigger is outcome-blind: the filed predictions over the post-G3 grid cells, not the resolvable cells | **the controller**, 2026-11-18, interpreting B11's exclusion | 04 §7.3; RQ H2 glosses; 99 §6.5 line 28; §5 H2 rule 4 |
+| B13 | H2 needs at least 2 scored domains; fewer is *underpowered* | the user, 2026-11-18 | RQ H2 gloss "three records"; 04 §7.3; 99 §6.5 line 30 |
+| B14 | The closure answers Q1–Q8, each option 1 (§16.2) | the user, 2026-11-18T14:57:22Z (Q1–Q4) and 14:58:45Z (Q5–Q8) | closure register §1; RQ, ED, DM and constraints glosses; 02, 04, 05, 06 |
+| B15 | A57 and A58: the RQ:96 and RQ:101 background sentences are glossed as executor readings, for user confirmation at G1 | **executor readings** accepted by the controller | RQ glosses; 07 §8 item 19; §16.4 items 1–2 |
 
 ### C. Changes after P0's first contact with real data (plan Task 14 Step 4)
 
 From the first real-data μ run on, any change to the frozen set is logged here with its
 reason, and superseded outputs move to `prereg/superseded/<n>/`, never deleted.
 
-<!-- FILL AT FREEZE: one row per change to any frozen-set file after the first real-data run
-of `python -I -m jepa_mu.mu.predict --data-root data --out prereg/mu-v1` (plan Task 14 Step 5):
-what changed, why, what had been observed when it was made, and the superseded/<n> directory.
-If there was none, write "None. The filed outputs are those of the first real-data run."
-Source: `git log --format='%h %cI %s' <p0-run-commit>..HEAD -- <every frozen_paths() file>
-data/manifests uv.lock` (no `--follow`, which accepts exactly one path; to trace a rename, run
-`git log --follow` once per path), and the prereg/superseded/ tree. -->
+**Changes to the frozen set after P0: none.** P0's real-data run started at
+2026-11-18T14:25:58Z at `81a9bec`. `git log --format='%h %cI %s' 81a9bec..664a3cf` over the 21
+files of §3, `data/manifests` and `uv.lock` is empty, and so is the `git diff` (§3). Nothing
+was moved to `prereg/superseded/`, which does not exist. The filed outputs are those of the
+first real-data run: an earlier attempt, the same minute, aborted before `predict` started
+(`/usr/bin/time` is absent on this system, exit 127; nothing was written, `prereg/`
+unchanged; progress record), and no other μ run on real data preceded it.
+
+**Rule changes made after P0's outputs were written**, outside the frozen set. None reads
+benefit, because no benefit exists yet, but each was made by people who could see, or had
+seen, the μ values, so each is disclosed here with its timing:
+
+| # | What | Who, when | What had been observed | Effect |
+|---|---|---|---|---|
+| C1 | The user's answers to Q1–Q8 (§16.2) | the user, 14:57:22Z and 14:58:45Z | The questions were drafted before P0 (the closure register was committed at 14:34:18Z, during P0's `predict`, which had started at 14:25:58Z). `predict` finished writing at 14:42:01Z; the full `verify` ran 14:42:04Z–14:57:56Z. In the progress record the answers come **before** the controller's entries that read P0's outputs. The user chose the recommended option every time | Scoring rules for H1–H5 and budget/gate rules (§5, §10, §12.2); no μ value |
+| C2 | Freeze as filed and disclose; `frac_unstable_eq` an exploratory secondary (§16.3) | the user, 16:05:28Z, after reading the outputs | The near-saturation finding (§7, §13) | Adds one exploratory, threshold-free readout; nothing confirmatory changes |
+| C3 | A full-data undefined Spearman in H1 or H4 is "undefined" and meets neither clause | the controller, after P0 | All 24 primary counts are distinct (§7), so for H1 the rule can bite only through a constant d | Moot for μ's side of H1 |
+| C4 | R-a: the full-data undefined Spearman of a control drops the domain from that comparison for both μ and the control; a replicate with no defined domain is discarded and counted | the controller, after P0, reading the user's Q6 bundle (B21); for user confirmation at G1 | C4 is constant (1,024) in every audio primary cell, so the rule will fire for (audio, C4) | Decides how H5 compares μ with C4: on time series and tabular only (§8) |
+| C5 | R-b…R-g, the `analysis_id` table, the `results/cells.csv` row order and the other batch-5 review fixes (§16.4) | the controller and the executors, after P0 | P0's outputs; no timing and no benefit | Budget projection, seeding and bookkeeping rules; no threshold, hypothesis or μ value |
+
+*Why this is not a forking path.* A forking path needs an outcome to fork on. Every change
+above was made with μ visible and benefit nonexistent, and none moves a threshold, a filed
+prediction or θ\*. The one change that μ's values motivated (C2) adds a readout that is
+labelled exploratory and can never decide a hypothesis. C4 was written knowing which domain
+it would affect; its alternative (drop the domain for C4 only, keep it for μ) would compare
+μ on three domains with C4 on two, which is not a paired comparison.
+
+[TBD-FREEZE: re-run `git log --format='%h %cI %s' 81a9bec..<freeze commit> --` over the 21
+frozen files, `data/manifests` and `uv.lock` (no `--follow`, which accepts one path only). If
+it is not empty, add one row per change: what changed, why, what had been observed, and the
+`prereg/superseded/<n>/` directory. Add a row for any rule change after this round.]
 
 ---
 
-## 16. The user's G1-checklist decisions (gate-ledger Entry 5)
+## 16. Decisions made before the freeze, and what the user still has to confirm
+
+Four groups, by who decided and when. 16.1–16.3 are **user decisions**, each recorded by
+AskUserQuestion with its UTC time in the controller's progress record (a working file outside
+git) and, for 16.1, in gate-ledger Entry 5. 16.4 lists every rule that is **not** a user
+decision yet but is marked in a binding file or a spec "for user confirmation at G1", plus the
+other items the G1 checklist must show the user. *Why list them here:* the G1 checklist is the
+user's last chance to overturn a reading before it is frozen, and a reading that is not listed
+would be frozen without the user having seen it.
+
+### 16.1 The user's G1-checklist decisions (gate-ledger Entry 5)
 
 Each item below was an executor pin or reading, not a user ruling, until the user decided it at
 the G1 checklist on **2026-11-18**, before the freeze and before the P0 run whose outputs are
 filed. The decisions are recorded in gate-ledger Entry 5. Items 1–4 are ledger Entry 4's
 G1-checklist confirmations (99 §6.4 line 47). Item 5 was added to the checklist by this
 document's drafter, from 03 Flag 35's "the licence goes into the pre-registration"; it is not on
-Entry 4's list.
+Entry 4's list. A sixth decision of the same checklist, **H2 needs at least 2 scored domains**,
+was made by the user after Entry 5 was written; it is recorded in the RQ gloss "three records
+on H2's Falsification bullet" (copied in §5) and in 99 §6.5 line 30, and Entry 6 records it in
+the ledger.
 
 1. **The TAB ID rule** (05 G3; 03 §1b.2; ledger Entry 4 item 1). The tabular primaries stand.
    A primary that is infeasible even at L2-C is replaced by the next feasible alternate
@@ -1276,6 +2493,13 @@ Entry 4's list.
    line 25). Such a domain is not scored and is reported as *untestable after G3*, like the edge
    rule. This replaces "score as filed". θ\* is not recomputed, and gate 3 records the case
    before any grid run (§6.1, §10.6).
+
+   *How the trigger was later narrowed.* Entry 5 and the RQ gloss of the same day worded the
+   trigger as "a domain whose resolvable cells are all predicted the same class", which reads
+   outcomes. A controller ruling the same day made it outcome-blind: the domain's filed
+   predictions over its post-G3 grid cells (04 §7.3; the RQ glosses copied in §5; 99 §6.5
+   line 28). The ledger is append-only, so Entry 5 is not edited; Entry 6 carries a
+   "Correction of Entry 5" (§16.4 item 19).
 4. **The time-series span length** (01 §3.2; ED §2 gloss; Entry 4 item 4). "Mean span 4" read
    as p = 1/4, truncated to [1, 8] by conditioning, realized mean ≈ 3.11. The alternative was to
    change p or the truncation, which would have changed every time-series row's mask and μ.
@@ -1289,25 +2513,206 @@ Entry 4's list.
    **Decision: confirmed, MIT** (the user, 2026-11-18; gate-ledger Entry 5). The swap rule does
    not trigger.
 
+### 16.2 The user's answers to the pre-freeze closure questions (Q1–Q8)
+
+The closure register (`docs/superpowers/phase2-prep/closure-register.md` §1) put eight
+questions to the user in two rounds; the user chose the recommended option 1 every time (Q1–Q4
+at 2026-11-18T14:57:22Z, Q5–Q8 at 14:58:45Z; §15 part C says where these fall relative to P0).
+Each answer is a marked "user decision" gloss in a binding file, copied in this document, and
+each spec carries it.
+
+| Q | What it settles | Where it is copied or applied here |
+|---|---|---|
+| Q1 | H2: "scored" = not excluded and ≥ 6 resolvable; the verdict order underpowered → falsified → pass → not supported; an incomplete cell is not resolvable and stays in the denominator (B02–B05) | §5 H2 (gloss and list), §10.4, §10.7 failed runs |
+| Q2 | "CI includes v" = "lower bound ≤ v", for H1 and H2; H1 gets a third verdict, *not supported* (B08) | §5 H1 (gloss and list), H2 |
+| Q3 | Sign-resolvability by the hybrid interval Δ̂ ± t₀.₉₇₅,df·SE, strict (B10; A59's cost) | §5 H2 (gloss), §10.4 |
+| Q4 | The sweep picks Arm P by validation linear-probe top-1 at truncation, Arm S by its head's val top-1; the online encoder everywhere (B12) | §10.1, §10.7 (ED gloss) |
+| Q5 | H3's EMS estimator and H3b's descending match; H4's L1/L2 failure rules, mediation and "anchor OK" (B13–B18) | §5 H3, H4 (gloss and lists) |
+| Q6 | H5: Δρ = ρ_μ − \|ρ_c\|, the one-sided 90% bound, the verdicts, the paired drop for an undefined Spearman (B19–B21) | §5 H5 (gloss), §8 |
+| Q7 | Budget: the tabular time-cap with its 50-epoch floor; P1's full-protocol pass and Arm S pilots; Arm P projected at its cap; test (ii) counts every GPU-h; validation as written (C01–C05) | §10.7, §11, §12.2 (ED gloss) |
+| Q8 | Gates: G2's pass statistic and its escalation; the late trigger (finish if ≤ 300 h, disclose); every fallback switch is the user's; `pair: null` → the user; scoop hits ruled by the user (C06–C11) | §6.2, §12.2 (DM and constraints glosses) |
+
+### 16.3 The user's decision on the P0 finding
+
+At 2026-11-18T16:05:28Z, after P0's outputs had been read and the near-saturation finding (§7,
+§13) put to the user, the user chose **"Freeze as filed + disclose"**: every hypothesis and
+statistic stays exactly as pre-registered, the observation is recorded in this document (§7,
+§13, §18), and `frac_unstable_eq` is an **exploratory secondary** with no confirmatory status
+(§10.6; 04 §7.5; 07 D9). The GPU plan is unchanged. The alternatives put to the user, not
+chosen, were to change the primary statistic before the freeze, as a logged deviation made
+without any outcome, or to take the fallback question (the progress record's "substantive
+finding" entry).
+
+### 16.4 G1 confirmations pending
+
+The user sees each item below at the G1 checklist and confirms or rejects it. A rejection is
+one edit before the tag (the controller's ruling on R-a…R-g, in its progress record: "one G1
+checklist item rejected → one-line edit before the tag"). None of them is a user decision
+yet, and each is marked as an executor reading, an executor pin or a controller ruling where it
+is written.
+
+*Executor readings glossed on binding files* (each gloss says "for user confirmation at G1"):
+
+1. **A57, RQ:96** ("equivalent knobs on μ"): read as knobs on the dynamics μ governs; only
+   mask ratio and predictor scale move the init-time count. Copied below.
+2. **A58, RQ:101** ("confirmed … plus CIFAR/STL/ImageNet I-JEPA"): the init-time boundary is
+   confirmed on tabular data only; for images it is null (K.2). Copied below.
+3. **A60, A61, A62(a)** (ED gloss "three clarifications of budget and operations text"): the
+   checkpoint cadence, row 13's fit count and GPU-h, reserve item (a)'s sweep cost.
+4. **A21** (ED gloss on "Fallback at any OOM: b128"): a micro-batch of 128 inside the binding
+   batch of 256 (§10.7).
+5. **A63** (DM gloss on "≥ 60 h true reserve"): superseded by 240 h minus the all-in
+   projection, ≈ 38 h at the central estimate (§12.2).
+6. **R-b and A43** (ED gloss "two notes", review r1): the time-cap divides by the projected
+   epoch time (§12.2); the retrieval audit runs on the primary checkpoint and reports MRR
+   against a permutation null (§10.3).
+7. **R-a** (RQ gloss "executor reading of the Q6 bundle (B21)"): a full-data undefined
+   Spearman drops the domain for both μ and that control; a replicate with no defined domain
+   is discarded and counted (§5 H5, §8). It fires: C4 is constant in audio.
+
+*Executor readings and pins in the specs, not glossed on a binding file:*
+
+8. **A06** (05 §5.6): the ladder's former item 4, "switch SC to the pre-listed subsample
+   variant", is removed, and items 2–3 are re-costed (§12.2).
+9. **A04, A07, A12** (05 §5.3, §4.4, G3): the 25 h sweep comparison is made once, for L0-A;
+   every amendment needs the user's written approval; the VRAM envelope is measured peak
+   allocated memory ≤ 3.3 GiB, and a failed timing run is handled by cause (§10.7, §12.2).
+10. **R-c, R-e, R-f, R-g** (05 P1, §4.4, G3): a censored Arm S pilot is projected at 100% of
+    cap_S; a refused amendment 1 applies the next combination; P1's spend counts toward test
+    (i); a swapped-in tabular alternate gets a 3-family timing pass (§12.2).
+11. **04's executor readings** (04 §7.2, §7.5, §7): that H1's pass and falsification clauses
+    cannot both hold; how the Q6 replicate rule carries to H4's per-domain CIs; the statistic
+    and CI of the `frac_unstable_eq` readout; and the `analysis_id` table (§5, §10.6).
+12. **The L1 slot-cost rule** (05 G3): drop the tabular slot with the highest slot cost, ties
+    by byte order. An executor pin accepted by the controller, never put to the user (§12.2;
+    §15 B9).
+13. **The other class A pins of the closure register** (A01–A66, less those listed above):
+    "the executor writes the value; the user sees it at the G1 checklist" (register, "How to
+    read this"). The checklist shows them by owner document (register §3). One of them sits
+    close to an interpretation and deserves the user's attention: A15, the plateau rule's
+    exact semantics, including its warmup clause "e ≥ W_ep + patience" (§10.7), because
+    "every clause changes the stop epoch, and so changes cap_S and Δ" (register A15).
+
+*Controller rulings that the user has not ruled on:*
+
+14. The **outcome-blind one-sided trigger** (§5 H2 rule 4; 04 §7.3), which narrowed the user's
+    G1 decision to exclude.
+15. The **full-data undefined Spearman for H1 and H4** → "undefined", meeting neither clause
+    (§5; 04 §7.5). Made after P0's outputs were read (§15 part C).
+16. **R-d** (the validation draws, d = the draw index 0…7; §10.7), restoring the closure audit's
+    pin; and the **`results/cells.csv` row order** (sorted by `cell_id`, positions fixed over
+    the full 26-row list; §10.7; 05 §2).
+17. The **P1 shape-pass and Arm S plateau-pilot pins** (05 P1: 40 short timed runs ≈ 1.8 GPU-h
+    and 8 plateau runs ≈ 2.2 GPU-h, estimates; §11), written from the register's budget-script
+    assumptions; and **A14**'s ≥ 40-min late-window clause (§12.2).
+18. **A66 not applied as an edit**: the ledger header's two stale section references are
+    corrected in Entry 6, because the ledger is append-only (§2).
+
+*Records Entry 6 must carry* (the ledger is the repository's audit trail, and these facts now
+live only in the controller's working file):
+
+19. The **Correction of Entry 5** (the trigger wording, 16.1 item 3) and the user's minimum of
+    2 scored domains, which Entry 5 predates.
+20. The **UTC times of the decisions** in 16.2 and 16.3, and the times of P0 (§18).
+21. The **fresh-clone results** at `82821dc`, `a2216a5` and `81a9bec` (§2), and the one at the
+    freeze commit.
+
+The binding-file glosses of items 1–6, verbatim, in that order (item 7's is copied under H5 in
+§5):
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on item 3 of the
+> source theory's "equivalent knobs" list ("EMA rate, mask ratio, and predictor scale are
+> equivalent knobs on μ", the paragraph at RQ:96). "Equivalent knobs on μ" is the source
+> paper's abstract phrasing. Read it as *knobs on the dynamics μ governs*. Only mask ratio
+> and predictor scale move the init-time unstable-mode count this study files. The EMA rate
+> changes how fast a mode escapes or collapses, not whether it does
+> (`docs/architecture/07-mu-estimator.md` D12; the source's Mechanism 3). No hypothesis,
+> threshold or prediction changes. Record: closure register A57 (07 Flag 19a, K2).
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on the sentence
+> "Its validation is strictly in-regime: … configs plus CIFAR/STL/ImageNet I-JEPA" (RQ:101).
+> The quantitative init-time boundary is confirmed on tabular data only. For images the
+> source states that the init-time quantity is null (its Appendix K.2), and its
+> CIFAR/STL/ImageNet evidence is equilibrium-time. This study's "published boundary" is the
+> tabular boundary plus the 07 D13 smoke pair (07 §8 item 7). No hypothesis changes.
+> Record: closure register A58 (07 Flag 19b, K2). Both glosses restate 07's own adjudicated
+> background wording, which is why they are class A and not B.
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** three
+> clarifications of budget and operations text, none of which changes a design choice.
+> 1. *Line 204, "checkpoint/resume every 10 min".* Read as "at the first epoch boundary at
+>    least 10 min after the previous checkpoint", per `docs/architecture/99-redteam-report.md`
+>    §2.3 row 19 (06 §6.3, 02 §8).
+> 2. *Row 13 (line 332), "~250 fits … 5.0".* The row is 2,664 linear fits plus 216
+>    attentive fits (04 §2–§3). Its GPU-h is ≈ 2.6–4.6: extraction ≈ 1 h, attentive
+>    1.5–3.5 h, retrieval ≈ 0.05 h, and linear/kNN on CPU, 0 GPU-h. This is an estimate,
+>    and G3 projects it.
+> 3. *Reserve item (a) (line 376), "≈ 15–20 GPU-h".* The LR sweeps cost ≈ 29–48 GPU-h at
+>    planning rates by 02 §4.2's formula, and the 25 h rule makes the sweep 2-point
+>    (≈ 29–32 h). Item (b)'s continuation cost waits for the user's budget answer (Q7).
+> Record: closure register A60, A61 and A62(a).
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on
+> "Fallback at any OOM: b128" (line 214). Read as a *micro*-batch of 128 inside the binding
+> effective batch of 256 (gradient accumulation; `docs/architecture/02-training.md` §1.2),
+> with LR and schedule unchanged. A literal batch of 128 would change the binding batch and
+> the anchor's filed 256-sample mask draw. Record: closure register A21.
+
+> **Gloss (G1 checklist, 2026-11-18, executor reading — for user confirmation at G1):** on §4.3's
+> "≥ 60 h true reserve" (line 339). This is superseded by the 2026-11-18 budget test
+> (`research-question.md` §1 gloss, lines 55–69). After G3, the reserve is 240 h minus the
+> all-in projection. At the closure register's central estimate that is ≈ 38 h, and ≈ 98 h
+> to the 300 h budget. Both figures are estimates. Record: closure register A63.
+
+> **Gloss (pre-freeze closure, 2026-11-18, executor reading — for user confirmation at G1):** two notes.
+> 1. *Row 10 and the thermal discount.* The tabular time-cap (the gloss on row 10 above)
+>    divides 1.6 GPU-h by the **projected** epoch time G3 uses, measured ÷ D, so row 10
+>    projects to ≈ 1.6 h × slots at any D (controller ruling R-b).
+> 2. *Lines 273 and 527 (the retrieval audit).* "Final-checkpoint" and "run on every final
+>    checkpoint" are read as the **primary (plateau) checkpoint**, and "bits vs chance" as
+>    MRR against a permutation null (`04-evaluation.md` §3.4). Record: closure register A43.
+
 ---
 
 ## 17. Other open items carried to the freeze
 
-These are not on the G1 confirmation list, and none of them changes a filed value.
+None of these changes a filed value.
 
-- **07 Flag 19a.** RQ:57 says "EMA rate, mask ratio, and predictor scale are equivalent knobs
-  on μ"; under D12 the EMA is not a knob on the init-time count. It needs a user ruling or a
-  marked gloss before the paper quotes it.
-- **07 Flag 19b.** RQ:62 says the boundary was "confirmed … plus CIFAR/STL/ImageNet I-JEPA";
-  the paper's K.2 says the init-time quantity is null on images. Same status as 19a.
-- **The 15–20 h LR-sweep estimate** is a planning number. It enters only the all-in budget
-  test (ii), and gate 3 replaces it with a measured value.
-- **P0 CPU time.** Estimated at about 2.5 h single-threaded, pessimistically (07 Flag 21),
-  against the plan's "under 1 h"; 0 GPU-h either way. It is an estimate, not a bound.
+- **07 Flags 19a and 19b** (RQ:96, RQ:101). Since 2026-11-18 each sentence carries an executor
+  reading gloss (A57, A58; §16.4 items 1–2; 07 §8 item 19). They close only when the user
+  confirms the glosses at G1. Until then the paper must not quote either sentence as the
+  study's own claim. (Fix round 1 of this document cited them as RQ:57 and RQ:62, line numbers
+  that moved when RQ grew; closure register A55.)
+- **The LR-sweep estimate.** Fix round 1 carried "15–20 h", a harmonized guess. By 02 §4.2's
+  own formula the 3-point sweep is ≈ 29–48 GPU-h at planning rates, so the 25 h rule selects
+  the 2-point grid, at ≈ 29–32 GPU-h (≈ 26.7 h at L0-B) (closure register A03; 02 §4.2; 05
+  §5.3). These are estimates; gate 3 replaces them with measured values. The sweep enters
+  test (ii) only.
+- **P0's CPU time, measured.** 07 Flag 21 estimated about 2.5 h single-threaded,
+  pessimistically. The real run took **16 min 3.51 s** for `predict` and **15 min 51.58 s**
+  for the full `verify` re-run, both single-threaded (§18). 0 GPU-h.
+- **Stale wording in the specs**, none of which changes a rule, all superseded by the text
+  here and by the review r1 fixes where they were found. Listed so that a reader who meets
+  them knows which wins:
+  - 02 §6.3's mediator table still heads its retrieval row "Retrieval-bits-vs-chance" and says
+    "final primary checkpoint only"; the content is A43's (MRR against a permutation null, the
+    primary checkpoint; §10.3).
+  - 05 P1 (b)'s "mask-ratio knob" wording is annotated by a later ruling bullet in the same
+    item; the init-gain pair of §6.2 is what G2 uses.
+  - 06's Flag 3 (§9) still says a cell with epochs over about 10 min "needs mid-epoch
+    checkpointing after all"; A13, now in 02 §8.1, rules that no mid-epoch machinery is
+    built and that such an epoch only lengthens the window a crash can lose (§10.7).
+  - Flags of 02 and 05 written before the closure keep the older "63 h reserve" and
+    "~15–20 h" sweep wording as history; the body text and the later flag bullets are current
+    (§12.2).
+
+  [TBD-FREEZE: re-check this list against `docs/` at the freeze commit, and drop any item the
+  specs have since fixed.]
 - **The arXiv version of 2610.02344** (plan Task 15 Step 4).
 
-  <!-- FILL AT FREEZE: the version of arXiv:2610.02344 returned by the arXiv Atom API at the
-  freeze (expected v1), and the query date. It is also recorded in gate-ledger Entry 6. -->
+  [TBD-FREEZE: the version of arXiv:2610.02344 returned by the arXiv Atom API
+  (`http://export.arxiv.org/api/query?id_list=2610.02344`) at the freeze, expected v1, and the
+  query date. It is also recorded in gate-ledger Entry 6.]
 
 ---
 
@@ -1331,21 +2736,37 @@ predictions.
   The 20 manifests were committed in `01973e7` (2026-11-18) after `registry fetch --all`,
   `verify --all` and `rebuild --check --all` all reported 20 of 20 ok, so the processed bytes
   were rebuilt from `raw/` and reproduced exactly (03 §8.2 check 5).
-- An independent clean-room implementation of the estimator, written from 07 alone without
-  reading the μ code, matched production on all 49,469 cell values of the 30 synthetic fixture
-  cells at `%.12g`, with 0 mismatches and no production defect. The 07 wording it showed to be
-  open is clarified in 07 Flag 38 (F1–F14; 99 §6.5 line 27), which changes no code. It used
-  the synthetic fixture only, not real data.
+- **Three clean-room checks** (`docs/audits/cleanroom-*.md`; scripts archived verbatim in
+  `docs/audits/scripts/`), each by an agent that wrote its own implementation from the specs
+  before reading production:
+  - *The estimator*, from 07 alone: matched production on all 49,469 cell values of the 30
+    synthetic fixture cells at `%.12g`, 0 mismatches, no production defect; re-run on the
+    extended fixture at `a2216a5`, 75,176 values, 0 mismatches. The 07 wording it showed to be
+    open is clarified in 07 Flag 38 (F1–F14; 99 §6.5 line 27), which changes no code. It used
+    synthetic fixtures only.
+  - *The tokenizers*: byte-identical to production on all 37 pool slugs plus 8 synthetic
+    tabular manifests (geometry, index map, tokens, flattening). To do so it **opened real
+    train arrays read-only** (`mmap_mode='r'`), and computed no μ, spectrum or control (99
+    §6.5 line 29).
+  - *The masks*: all 37 mask rows match; 32 are bit-exact with the spec-natural numpy call,
+    and the 5 tabular rows are bit-exact once the oracle uses production's documented
+    `rng.permutation(F)[:k]` instead of `rng.choice(F, k, replace=False)`. 321 distributional
+    tests and 459 exact invariant checks found no defect. It used no data (99 §6.5 line 31).
+
+  **What this shows, in two tiers.** The estimator, the tokenizers and the mask
+  *distributions* can be re-implemented from the specs. The pinned *values* (the mask moments,
+  `mask_moments_sha256`, p_tgt 0.42589 for the anchor and 0.425552 at context ratio 0.4) depend
+  on the exact random stream, which the specs describe as distributions, so reproducing them
+  needs the hashed `masks.py` under the `uv.lock` numpy (cleanroom-masks §6).
 - A hardware benchmark of the GPU on synthetic random tensors (`tools/bench_gpu.py`,
   2026-11-08; `research/constraints.md`). It used no study data.
 - **At the freeze, also the μ pipeline's outputs on real data** for all 77 cells, from train
   splits only (§4.4): the unstable-mode counts, their secondaries, the controls C1–C5, θ\* and
   the init-gain classification, with the smoke pair or its escalation (§6.2, §7).
 
-  <!-- FILL AT FREEZE: confirm this bullet against the filed run: the date of the P0 run whose
-  outputs are filed, that it covered all 77 cells, and whether smoke_pair.json names a pair or
-  records `"pair": null` with an escalation (then name the escalation and point to its ledger
-  entry). -->
+  Confirmed against the filed run: P0 ran on 2026-11-18 and filed all 77 cells (the CSV has
+  77 rows, `prereg/mu-v1/cells/` has 77 files); `smoke_pair.json` names a pair, `-mulo` =
+  `cifar100pis0020` and `-muhi` = `cifar100pis0010`, with `escalation` null (§6.2).
 
 **Not seen before the freeze.**
 
@@ -1354,17 +2775,45 @@ predictions.
 - No mediator trajectory, no retrieval audit, no pilot timing.
 - **GPU-hours spent on the study: 0** of the 300 GPU-h budget.
 
-**Compute.** P0 is CPU only: 0 GPU-h and 0 VRAM. Its CPU time is estimated at about 2.5 h
-single-threaded, a pessimistic estimate and not a bound (07 Flag 21). The grid this freeze makes
-possible is planned at a 176.9 h training matrix and 196.9–204.9 h all-in (L0-A at planning
-rates, ledger Entry 3), against the 240 h working cap and the 300 GPU-h budget of
-`research/constraints.md`. Gate 3 replaces these with measured numbers before any grid run.
+**The P0 run** (`docs/audits/p0/p0-run-2026-11-18.log` and the logs beside it; committed in
+`19459bd`, "p0: mu predictions for full candidate pool (pre-freeze)"):
 
-<!-- FILL AT FREEZE: the P0 run's date and wall-clock (plan Task 14 Step 5); `uv run --frozen
-python -I -m jepa_mu.mu.verify`'s exit status; the result of `uv run --frozen pytest -q
-tests/mu/test_predict.py::test_determinism_two_subprocesses`; the dataset manifests' last change,
-from `git log -1 --format='%h %cI %s' -- data/manifests`; and a statement that no other μ run on
-real data preceded the filed one, or a pointer to §15 part C if one did. -->
+| Step | Start (UTC) | End (UTC) | Wall clock | Max RSS | Exit |
+|---|---|---|---|---|---|
+| P0 at HEAD `81a9becbc2c18c3df71e8b067c4d5ca18cee1b15`; frozen set clean (21 files) | 2026-11-18T14:25:58Z | | | | |
+| `predict --data-root data --out prereg/mu-v1` | 14:25:58Z | 14:42:01Z | 16 min 3.51 s | 2,510,652 KB | 0 |
+| `param_report --out prereg/recipes-v1.csv` | 14:42:01Z | 14:42:04Z | 3 s | | 0 |
+| `verify` (full: hash check of the outputs, then a bitwise re-run) | 14:42:04Z | 14:57:56Z | 15 min 51.58 s | 2,496,868 KB | 0 |
+
+`verify` printed one note, as expected before the freeze: "MANIFEST-v1.sha256 does not exist
+(pre-freeze); code hashes not checked". The code hashes are checked at the freeze (§19).
+
+**Sanity checks on the filed outputs** (each re-derived for this round from the cell files):
+the data side excludes 720 modes on every `cifar100*` row (the anchor mask's 15 never-context
+tokens × 48 coordinates have zero rows in Σ₁₁, 07 D7), 6 on `adult` (82 of 88 modes valid, §4.3) and none elsewhere;
+the predictor side excludes 96 modes per draw on B1 (its W_p has rank 96 of 192) and none on
+B2 or B3.
+
+**Checks run for this round** (2026-11-18, at `664a3cf`): `uv run --frozen pytest -q
+tests/mu/test_predict.py -k "manifest_must_list or full_mode_requires or
+determinism_two_subprocesses or hash_only"` → `12 passed, 97 deselected in 38.09s`, which
+includes
+`test_determinism_two_subprocesses`. The dataset manifests last changed in `01973e7`
+(2026-11-18T13:42:37+01:00), before P0.
+
+**Compute.** P0 is CPU only: 0 GPU-h and 0 VRAM, about 32 min of single-threaded CPU in all,
+against 07 Flag 21's pessimistic 2.5 h estimate. The grid this freeze makes possible is
+estimated, at the closure register's central planning rates, at L0-B: ≈ 175.1 h training
+matrix and ≈ 201.8 h all-in, against the 180 h and 240 h tests, the 240 h working cap and the
+300 GPU-h budget of `research/constraints.md` (§12.2; 05 G3). These are estimates. Gate 3
+replaces them with measured numbers before any grid run, and the GPU-hours spent on the study
+so far are 0.
+
+No other μ run on real data preceded the filed one (§15 part C).
+
+[TBD-FREEZE: at the freeze commit, re-run `git log -1 --format='%h %cI %s' -- data/manifests`
+and `uv run --frozen pytest -q tests/mu/test_predict.py::test_determinism_two_subprocesses`,
+and state the results here.]
 
 ---
 
@@ -1386,9 +2835,50 @@ So the manifest cannot silently lose an output, a dataset manifest or the lock f
 in-repo import of μ's code fails the check until the manifest is regenerated, which after the
 freeze is a logged deviation.
 
-<!-- FILL AT FREEZE: the commit that lands this verify.py check (Task 13 fix round 2), and
-confirmation that `verify --hash-only` reports UNLISTED for each of the five kinds of file above
-when it is removed from a scratch copy of the manifest. -->
+**How the check works** (`verify.py`'s docstring and `required_paths`). The set the manifest
+must list is `required_paths()`: the union of `frozen_paths()`, the three named files (required
+**whether or not they exist**, because an absent file cannot be listed either), and every
+*existing* file matching `data/manifests/*.json` or lying under `prereg/mu-v1/`. At this round's
+last docs commit that set has **124 paths**: 21 code files, 20 dataset manifests, 3 named files
+and 80 output files (77 cells, `degeneracy_report.json`, `smoke_pair.json`, `OUTPUTS.sha256`).
+Each problem is one line on stdout, and any line makes the exit status 1:
+
+| Line | Meaning | Mode |
+|---|---|---|
+| `MISMATCH <path>` | a listed file's sha256 differs from the manifest | both |
+| `MISSING <path>` | a listed file does not exist, or the manifest itself is missing | both; before the freeze, full mode skips check 1 with a note on stderr instead |
+| `UNLISTED <path>` | a file of `required_paths()` (or of the output directory, check 2) is not listed | both |
+| `RERUN-DIFFERS <path>` | the bitwise re-run produced different bytes | full only |
+
+`--hash-only` runs check 1 alone and imports none of the code it certifies, so a post-freeze
+edit that breaks an import shows as `MISMATCH`, not as a traceback. It is the preflight of
+every Phase-2 run (06 §7.3).
+
+**The blind spot, and how it is closed.** For the globs and the tree, only files that exist
+are required. A dataset manifest or an output file that is **both deleted from the disk and
+deleted from the manifest** therefore passes check 1: nothing on disk asks for it, and nothing
+in the manifest lists it. The three named files and the code closure are not exposed, because
+they are required by name or computed from the code. The manifest's own hash closes the gap:
+`sha256(prereg/MANIFEST-v1.sha256)` is written into the `prereg-v1` tag message (§2 step 4),
+and the manifest's full text is inlined below, in a commit the tag certifies. A manifest edited
+to drop a line no longer has that hash. *Why not make the check itself stricter:* the set of
+outputs is what P0 produced, so `verify` could only learn it from a list, and the manifest is
+that list; certifying the list is the honest fix.
+
+**Where it landed, and what was tested.** The completeness check landed in `a2216a5`
+("verify requires outputs listed", Task 13 fix round 2), and the missing-manifest line in
+`81a9bec` (fix round 3), both before P0 and both inside the frozen set. Run for this round
+(2026-11-18), `test_manifest_must_list_what_the_freeze_certifies` (seven cases: a dataset
+manifest, `uv.lock` listed-but-dropped and absent, each prereg CSV, a cell file and
+`OUTPUTS.sha256`, each dropped from a scratch copy's manifest and each reported as exactly one
+`UNLISTED` line under `--hash-only`) and `test_full_mode_requires_the_certified_files_too`
+(the same rule in full mode) passed, within the `12 passed, 97 deselected` run of §18.
+
+**A practical note for the builder.** The command below lists the outputs with `git ls-files`,
+while `required_paths()` reads the disk. A stray untracked file under `prereg/mu-v1/` or
+`data/manifests/` would therefore be required but not listed, and `--hash-only` would report it
+as `UNLISTED`. That failure is the intended one: remove the stray file, never add it to the
+manifest.
 
 **How it is built.** 05 §4.2 item 1 makes `frozen_paths()` the source of the code list. Plan
 Task 15 Step 3's command lists `src/jepa_mu/mu`, `tokenizers.py` and `masks.py` by hand, which
@@ -1408,7 +2898,8 @@ uv run --frozen python -I -m jepa_mu.mu.verify --hash-only   # must exit 0
 This document is not in the manifest, because it contains the manifest; the commit and the tag
 certify it (§2).
 
-<!-- FILL AT FREEZE: the full contents of prereg/MANIFEST-v1.sha256 (`cat
-prereg/MANIFEST-v1.sha256`), byte for byte, inside a ```text fenced block, and below it
-`sha256sum prereg/MANIFEST-v1.sha256`. Plan Task 15 Step 3 adds tests/test_prereg.py::
-test_manifest_inlined, which checks that the manifest's contents appear here. -->
+[TBD-FREEZE: the full contents of `prereg/MANIFEST-v1.sha256` (`cat
+prereg/MANIFEST-v1.sha256`), byte for byte, inside a ```text fenced block; it should have 124
+lines (above). Below it, the output of `sha256sum prereg/MANIFEST-v1.sha256`, the same value as
+in the tag message. Plan Task 15 Step 3 adds `tests/test_prereg.py::test_manifest_inlined`,
+which checks that the manifest's contents appear here.]

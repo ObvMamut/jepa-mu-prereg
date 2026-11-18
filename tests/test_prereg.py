@@ -1,4 +1,13 @@
-"""The pre-registration quotes every H1-H5 threshold verbatim (plan Task 15 Step 1; 05 §4.2 item 4).
+"""The pre-registration quotes its binding text verbatim (plan Task 15 Steps 1-2; 05 §4.2 item 4).
+
+Three checks, each parsing the files at run time:
+
+- `test_thresholds_verbatim`: every H1-H5 threshold paragraph (below);
+- `test_glosses_verbatim`: the marked glosses, the user's and the executors' recorded
+  readings of the binding text (see "Glosses" at the end);
+- `test_predictions_inlined`: the filed predictions CSV, inlined in the prereg's §7.
+
+Thresholds.
 
 `research/question/research-question.md` §4 is the binding source of the thresholds. The
 pre-registration (`prereg/preregistration.md`) is the frozen, timestamped copy a reviewer
@@ -34,6 +43,25 @@ not a `>` gloss after a blank line is a second paragraph of the same item: markd
 as part of the threshold, but the paragraph rule above would silently drop it. The parser raises
 instead, on either file, so the threshold can never extend past what is compared.
 
+Glosses. A gloss is a blockquote whose first line opens `> **Gloss (` (possibly indented,
+when it sits inside a list item) and which continues over every following line that starts with
+`>` after its indentation, up to the next non-`>` line or the next gloss. It is compared with its
+`>` markers removed and whitespace collapsed, so the prereg may de-indent a copy. Two directions
+are checked, because each catches a different failure:
+
+- every gloss of `research-question.md` must appear in the prereg, so a reading the user made
+  on a threshold cannot be left out of the frozen copy;
+- every gloss in the prereg must equal a gloss of a binding file (`research-question.md`,
+  `experiment-design.md`, `decision-memo.md` or `research/constraints.md`), so a copy cannot
+  drift from its source, be truncated, or be invented.
+
+ED, DM and constraints glosses are copied selectively (only those a prereg section relies on),
+so only the second direction applies to them.
+
+Predictions. The CSV is compared byte for byte, not whitespace-normalized, because it is data:
+§7 must hold exactly one fenced `csv` block, equal to `prereg/predictions-v1.csv`, and must state
+that file's sha256.
+
 Not here yet: `test_manifest_inlined` (the manifest's contents appear in the prereg) belongs to
 plan Task 15 Step 3, when `prereg/MANIFEST-v1.sha256` first exists. It is deliberately absent
 rather than skipped, so a missing check cannot hide behind a skip marker.
@@ -41,15 +69,23 @@ rather than skipped, so a missing check cannot hide behind a skip marker.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RESEARCH_QUESTION = REPO_ROOT / "research" / "question" / "research-question.md"
+EXPERIMENT_DESIGN = REPO_ROOT / "research" / "question" / "experiment-design.md"
+DECISION_MEMO = REPO_ROOT / "research" / "question" / "decision-memo.md"
+CONSTRAINTS = REPO_ROOT / "research" / "constraints.md"
 PREREG = REPO_ROOT / "prereg" / "preregistration.md"
+PREDICTIONS = REPO_ROOT / "prereg" / "predictions-v1.csv"
 
 RQ_SECTION = "## 4. Hypotheses"
 PREREG_SECTION = "## 5. Thresholds, verbatim"
+PREDICTIONS_SECTION = "## 7. Predictions"
+GLOSS_START = re.compile(r"^\s*> \*\*Gloss \(")
+CSV_FENCE = re.compile(r"^```csv\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 HYPOTHESIS_HEADING = re.compile(r"^### (H[1-5]) ")
 THRESHOLD_BULLET = re.compile(r"^- \*\*(Quantitative prediction|Falsification)\b[^*]*\*\*")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -135,3 +171,48 @@ def test_thresholds_verbatim() -> None:
         if source[(h, kind)] != copy[(h, kind)]
     ]
     assert not differ, "prereg §5 differs from RQ §4:\n" + "\n".join(differ)
+
+
+def _glosses(text: str) -> list[str]:
+    """Every marked gloss of a file, `>` markers removed and normalized, comments removed."""
+    blocks: list[list[str]] = []
+    current: list[str] | None = None
+    for line in HTML_COMMENT.sub("", text).splitlines():
+        if GLOSS_START.match(line):
+            current = [line]
+            blocks.append(current)
+        elif current is not None and line.lstrip().startswith(">"):
+            current.append(line)
+        else:
+            current = None
+    return [_normalize(" ".join(line.lstrip()[1:] for line in block)) for block in blocks]
+
+
+def test_glosses_verbatim() -> None:
+    rq = _glosses(RESEARCH_QUESTION.read_text(encoding="utf-8"))
+    assert rq, "research-question.md: no gloss found; the parser no longer sees its markers"
+    binding = set(rq)
+    for path in (EXPERIMENT_DESIGN, DECISION_MEMO, CONSTRAINTS):
+        binding.update(_glosses(path.read_text(encoding="utf-8")))
+    copies = _glosses(PREREG.read_text(encoding="utf-8"))
+
+    left_out = [g[:100] for g in rq if g not in copies]
+    assert not left_out, "RQ glosses missing from the prereg:\n" + "\n".join(left_out)
+    unsourced = [g[:100] for g in copies if g not in binding]
+    assert not unsourced, "prereg glosses that equal no binding-file gloss:\n" + "\n".join(
+        unsourced
+    )
+
+
+def test_predictions_inlined() -> None:
+    csv = PREDICTIONS.read_bytes()
+    section = "\n".join(
+        _section(PREREG.read_bytes().decode("utf-8"), PREDICTIONS_SECTION, "prereg §7")
+    )
+    blocks = CSV_FENCE.findall(section + "\n")
+    assert len(blocks) == 1, f"prereg §7: expected one ```csv block, found {len(blocks)}"
+    assert blocks[0] == csv.decode("utf-8"), "prereg §7's CSV differs from predictions-v1.csv"
+    digest = hashlib.sha256(csv).hexdigest()
+    assert f"{digest}  prereg/predictions-v1.csv" in section, (
+        f"prereg §7 does not state the CSV's sha256 {digest}"
+    )
