@@ -1093,11 +1093,11 @@ the grid and selection are in D13).
      That is about 12× (B3) to 65× (B2) our init s_max², so a post-equilibration μ would
      be far less saturated.
 - **The pipeline trigger (ruled by the user 2026-11-09, §8 item 2).**
-  decision-memo §5 (lines 312–315) fires the pipeline trigger when "the unstable-mode
+  decision-memo §5 (trigger 3) fires the pipeline trigger when "the unstable-mode
   count is degenerate — all-zero or all-saturated — across the grid under every
-  pre-listed secondary". experiment-design (lines 236–238) and plan Task 14 Step 7 say
-  the same. The user ruled what those words mean, and both binding files carry a marked
-  gloss saying so:
+  pre-listed secondary". experiment-design §6 (the "P0 before everything" bullet) and
+  plan Task 14 Step 7 say the same. The user ruled what those words mean, and both
+  binding files carry a marked gloss saying so:
   - A primary grid cell is **saturated** iff its filed `frac_unstable` ≥ 0.99. The
     comparison is `>=`, on the float64 mean over the 64 draws (D8), evaluated before
     serialization.
@@ -1156,6 +1156,27 @@ the grid and selection are in D13).
   switch to the fallback remains the user's call. That rule comes from plan Task 14 Step
   7; decision-memo §5 itself says "Switch to the fallback if any of these fires". The
   report-only fields never change `trigger_fires`.
+- **P0 observed (2026-11-18).** These are facts only, read from the committed
+  `prereg/predictions-v1.csv` and `prereg/mu-v1/degeneracy_report.json` (commit
+  `19459bd`).
+  - `trigger_fires` = false. 10 of the 24 primary grid cells are saturated
+    (`frac_unstable` ≥ 0.99): audiomnist × 3, elecdev × 3, sc35 × 3 and `forda__b2`. None
+    is zero.
+  - Primary `frac_unstable` spans 0.7065–1.0.
+  - Within each domain, Spearman(`unstable_count`, `n_modes`) over the primary cells is
+    1.000 (ts, 9 cells), 0.956 (audio, 6) and 0.996 (tab, 9). The count ranks cells
+    almost exactly as the number of (k, ℓ) pairs does, which is scope risk 2's
+    "dimensions" regime.
+  - The mask grid, `cifar100ctx20`–`ctx85`, spans `frac_unstable` 0.9976–0.9996. The
+    init-gain grid falls from 0.9996 at g = 1 to 0 at every g ≥ 10.
+  - The smoke pair is selected without escalation: `-mulo` = `cifar100pis0020` (g = 10)
+    and `-muhi` = `cifar100pis0010` (g = 5).
+  - The I.8 readout's `frac_unstable_eq` (below) spans 0.377–0.763 over the primary
+    cells.
+  - **User decision (2026-11-18).** Freeze as filed, and disclose this observation.
+    `frac_unstable_eq` is treated as an exploratory secondary, labelled exploratory
+    wherever it is reported (04 §7.7). It does not enter `trigger_fires` or any
+    pre-registered test.
 - **The I.8 readout (report-only; ruled by the user 2026-11-09, §8 item 2).** μ with the
   predictor factor moved to the theory's equilibrium scale: I.8 reports that
   λ_max(W_pᵀW_p) re-equilibrates to 0.80–1.10 during training (§1.8), and the readout
@@ -2955,18 +2976,21 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     - c. research-question.md H2, the Mechanism bullet — θ\* "calibrated once on the
       theory's published home-regime boundary plus our CIFAR anchor cell" against D13
       Case 2, which drops the published-boundary half. §8 item 5.
-    - d. experiment-design.md:204 and :242 — "straddle the published μ boundary" and
-      "reproduce the published boundary on CIFAR" against D13 (there is no published
-      CIFAR boundary, and mask ratio cannot reach |U| = 0). §8 items 1, 7.
-    - e. experiment-design.md:86–87 — the pre-listed secondaries are max μ and fraction
-      μ > 1. Resolved by demoting `r_tight_tilde` to report-only (Flag 2); no gloss
-      needed.
-    - f. experiment-design.md:179 — C2 uses the "token-correlation eigenspectrum", but
-      `DataSide.lam` is the uncentred second moment's spectrum (D2). §8 item 9.
+    - d. experiment-design.md §6 (the run matrix): row 2's "straddle the published μ
+      boundary" and the "P1 before the grid" bullet's "reproduce the published boundary
+      on CIFAR", against D13 (there is no published CIFAR boundary, and mask ratio
+      cannot reach |U| = 0). §8 items 1, 7.
+    - e. experiment-design.md §2, the "μ computation" paragraph — the pre-listed
+      secondaries are max μ and fraction μ > 1. Resolved by demoting `r_tight_tilde` to
+      report-only (Flag 2); no gloss needed.
+    - f. experiment-design.md §5 (baselines), the "Spectral-decay slope" row — C2 uses
+      the "token-correlation eigenspectrum", but `DataSide.lam` is the uncentred second
+      moment's spectrum (D2). §8 item 9.
 
     *Status after the 2026-11-09 rulings:* c, d and f are ruled (§8 items 5, 7, 1 and 9),
-    and their binding sentences now carry marked glosses. **a and b remain open**: they
-    were not part of the checkpoint and still need a user ruling or a gloss.
+    and their binding sentences now carry marked glosses. a and b were not part of the
+    checkpoint. They are glossed as of 2026-11-18 (executor reading, for user
+    confirmation at G1).
 20. **§6.3 — Task 5's mask tests change.** The fixed ±0.02 tolerance becomes
     4·√(SE_golden² + SE_ours²) (about ±0.039 on the anchor's context fraction), and exact
     checks are added: the size map, the strict `> min_keep`, the crop, and the relaxation
