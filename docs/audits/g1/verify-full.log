@@ -1,0 +1,10 @@
+# Full bitwise verify (checks 1–3) with prereg/MANIFEST-v1.sha256 present, before the prereg-v1 tag
+command: uv run --frozen python -I -m jepa_mu.mu.verify --data-root data --out prereg/mu-v1
+tree: HEAD f21e44b7a0c0e99db556eb8198b2490b2a05dc20 + uncommitted MANIFEST-v1.sha256 (sha256 dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa) + prereg doc edits (not certified by the manifest)
+start (local clock) 2026-11-18T18:30:35Z
+exit status 0; end (local clock) 2026-11-18T18:48:21Z
+Elapsed (wall clock) 17:46.05 s
+Maximum resident set size 2489276 KB
+stdout: (empty)
+stderr: (empty)
+note: wall time > P0's 15:52 because make check ran concurrently on the same CPU
