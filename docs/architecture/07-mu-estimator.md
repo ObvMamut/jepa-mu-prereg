@@ -1273,12 +1273,13 @@ the grid and selection are in D13).
 - **Mirrors.** §5 Mechanism 3.
 - **Deviation.** None from upstream. This corrects 01 §5.2, 01 §6.2, 02 §1.4 and
   05 §4.2 item 6, which called the EMA "a μ knob" or "μ's predictor-side input".
-  - **Binding conflict, named not edited.** research-question.md:57 lists "EMA rate, mask
+  - **Binding conflict, named not edited.** research-question.md:96 lists "EMA rate, mask
     ratio, and predictor scale" as "equivalent knobs on μ". Under D12 the EMA is not a
     knob on the unstable-mode count. That sentence is the theory's claim as the abstract
     phrases it, and it needs a marked gloss ("knobs on the dynamics μ governs; only mask
     ratio and predictor scale move the init-time count"). It was not on the 2026-11-09
-    checkpoint's list and is still **open**.
+    checkpoint's list. It is **glossed** there as of 2026-11-18 (executor reading, for
+    user confirmation at G1; Flag 19a).
   - Flags 10, 19a.
 
 ### D13 — Anchor mask and the smoke-pair rule
@@ -2367,8 +2368,9 @@ oracle" (D14).
 CIFAR)" means the paper's tabular boundary (Fig. 4, the phase diagram over predictor scale
 and context ratio with μ = 1 drawn on it), plus the 07 D13 smoke pair.** Glossed in
 experiment-design §6 (row 2 and the P1 bullet) and in research-question H2. Applied in
-04 §7.3, 05 P1 and G2, and 02 §9. research-question.md:62 (Flag 19b) was not part of this
-ruling and stays open (below).
+04 §7.3, 05 P1 and G2, and 02 §9. research-question.md:101 (Flag 19b) was not part of
+this ruling. It is glossed there as of 2026-11-18 (executor reading, for user confirmation
+at G1; below).
 
 **8. Independent-batch masks and the replicate** (Flags 4, 16, 17, 27). *Ruled:*
 **confirmed.** The deferred minors are fixed:
@@ -2517,10 +2519,13 @@ consistent with ruling 11 (D1).
     sequence before `out_proj` (01 §4.4, as in I-JEPA and upstream). So the realized
     output scale is ≈ g, not "roughly"; without that norm it would lie between g and g²
     (D6).
-- **Still open, not ruled at this checkpoint:** Flag 19a (research-question.md:57, "EMA
-  rate … equivalent knobs on μ", against D12) and Flag 19b (research-question.md:62,
-  "plus CIFAR/STL/ImageNet I-JEPA", against K.2). Both still need a user ruling or a
-  marked gloss.
+- **Glossed 2026-11-18 at RQ:96 and RQ:101 (executor reading, for user confirmation at
+  G1):**
+  - Flag 19a: research-question.md:96, "EMA rate … equivalent knobs on μ", against D12.
+  - Flag 19b: research-question.md:101, "plus CIFAR/STL/ImageNet I-JEPA", against K.2.
+
+  Neither was ruled at this checkpoint. The glosses are marked as executor readings, and
+  they change no hypothesis, threshold or prediction.
 
 ## Appendix A — Data-free sanity check (plan Task 2 Step 5)
 
@@ -2898,7 +2903,7 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
 9. **D10 — pooled-over-modes geometric means;** C4/C5 count modes, not pairs.
 10. **D12 — EMA is not a μ input.** This corrects 01 §5.2/§6.2, 02 §1.4 and 05 §4.2 item 6.
     Upstream's EMA matches our pin, which closes 99 §5 unresolved #1. It conflicts with
-    research-question.md:57 (Flag 19a), and it depends on R5 (Flag 6).
+    research-question.md:96 (Flag 19a), and it depends on R5 (Flag 6).
 11. **D13 — anchor enc scale (0.8, 0.9), not (0.85, 1.0).** The distribution is identical
     at 8×8. The source changes from EB-JEPA to DvD `multiblock.py`, quirks included. The
     sampler description is corrected in round 1: two separate size draws (target first),
@@ -2940,14 +2945,16 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     the trigger fires when all 24 cells are saturated or all are zero (Flag 24).
 19. **Binding-document conflicts, named and not edited** (`research/question/*` is
     binding; 07 is lower in the hierarchy, so each needs a user ruling or a marked gloss):
-    - a. research-question.md:57 — "EMA rate, mask ratio, and predictor scale are
-      equivalent knobs on μ" against D12. Gloss needed.
-    - b. research-question.md:62 — the boundary "confirmed across 800+ Tabular-JEPA
+    - a. research-question.md:96 — "EMA rate, mask ratio, and predictor scale are
+      equivalent knobs on μ" against D12. Glossed 2026-11-18 (executor reading, for
+      user confirmation at G1).
+    - b. research-question.md:101 — the boundary "confirmed across 800+ Tabular-JEPA
       configs plus CIFAR/STL/ImageNet I-JEPA" against 01 flag 12 and K.2 (the image
-      init-time quantity is "null"). Gloss needed; §8 item 7.
-    - c. research-question.md:178 — θ\* "calibrated once on the theory's published
-      home-regime boundary plus our CIFAR anchor cell" against D13 Case 2, which drops
-      the published-boundary half. §8 item 5.
+      init-time quantity is "null"). Glossed 2026-11-18 (executor reading, for user
+      confirmation at G1); §8 item 7.
+    - c. research-question.md H2, the Mechanism bullet — θ\* "calibrated once on the
+      theory's published home-regime boundary plus our CIFAR anchor cell" against D13
+      Case 2, which drops the published-boundary half. §8 item 5.
     - d. experiment-design.md:204 and :242 — "straddle the published μ boundary" and
       "reproduce the published boundary on CIFAR" against D13 (there is no published
       CIFAR boundary, and mask ratio cannot reach |U| = 0). §8 items 1, 7.
