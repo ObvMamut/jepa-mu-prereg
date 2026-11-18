@@ -1,0 +1,4 @@
+wrote 77 cells to prereg/mu-v1 and prereg/predictions-v1.csv
+theta_star: {'ts': 0.984649658203125, 'audio': 0.9992267688115438, 'tab': 0.8742099338107638}
+trigger_fires: False
+smoke pair: {'mulo': 'cifar100pis0020', 'muhi': 'cifar100pis0010', 'mulo_gain': 10.0, 'muhi_gain': 5.0} escalation: None

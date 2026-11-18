@@ -1,0 +1,24 @@
+== P0 start 2026-11-18T14:25:58Z  HEAD=81a9becbc2c18c3df71e8b067c4d5ca18cee1b15
+== frozen set clean (21 files)
+== env
+python 3.12.12
+numpy 2.3.5
+scipy 1.17.1
+threadpoolctl 3.8.0 pyyaml 6.0.3
+platform Linux-6.18.63_1-x86_64-with-glibc2.41
+pool openblas 0.3.30 20 /home/mamut/all/programming/JEPA-RESEARCH/.venv/lib/python3.12/site-packages/numpy.libs/libscipy_openblas64_-fdde5778.so
+Model name:                              12th Gen Intel(R) Core(TM) i7-12700H
+34a206935d75dadcb8759427d6e91991b23a50318d822fbd2f407967374133ee  uv.lock
+== predict start 2026-11-18T14:25:58Z
+== predict rc=0 2026-11-18T14:42:01Z
+Elapsed (wall clock) 16:03.51 s
+Maximum resident set size 2510652 KB
+== param_report start 2026-11-18T14:42:01Z
+== param_report rc=0 2026-11-18T14:42:04Z
+== verify (full: bitwise re-run) start 2026-11-18T14:42:04Z
+== verify rc=0 2026-11-18T14:57:56Z
+Elapsed (wall clock) 15:51.58 s
+Maximum resident set size 2496868 KB
+note: /home/mamut/all/programming/JEPA-RESEARCH/prereg/MANIFEST-v1.sha256 does not exist (pre-freeze); code hashes not checked
+
+[exited with code 0]
