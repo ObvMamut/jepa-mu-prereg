@@ -98,3 +98,55 @@ def test_lockedcsv_concurrent(tmp_path):
     rows = LockedCsv(path, COLS, key=["row_id"]).read()
     assert len(rows) == 100 and len({r["row_id"] for r in rows}) == 100
     assert all(len(ln.split(b",")) == 4 for ln in lines)
+
+
+_OVERLAP_CHILD = """
+import sys
+from jepa_mu.utils.store import DuplicateKeyError, LockedCsv
+path, tag, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+s = LockedCsv(path, ["row_id", "category", "gpu_h", "timestamp_utc"], key=["row_id"])
+rows = [
+    {
+        "row_id": f"k{i}",
+        "category": "c",
+        "gpu_h": i / 8 if mode == "same" or tag == "p" else i / 8 + 1,
+        "timestamp_utc": f"ts-{tag}",
+    }
+    for i in range(50)
+]
+try:
+    s.append(rows)
+except DuplicateKeyError:
+    sys.exit(7)
+"""
+
+
+def _run_overlap(path, mode):
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-I", "-c", _OVERLAP_CHILD, str(path), tag, mode],
+            stderr=subprocess.PIPE,
+        )
+        for tag in ("p", "q")
+    ]
+    codes = []
+    for p in procs:
+        _, err = p.communicate(timeout=120)
+        assert p.returncode in (0, 7), err.decode()
+        codes.append(p.returncode)
+    return codes
+
+
+def test_lockedcsv_concurrent_overlapping_identical(tmp_path):
+    path = tmp_path / "budget.csv"
+    assert _run_overlap(path, "same") == [0, 0]  # identical except timestamp: both succeed
+    rows = LockedCsv(path, COLS, key=["row_id"]).read()
+    assert len(rows) == 50 and len({r["row_id"] for r in rows}) == 50
+
+
+def test_lockedcsv_concurrent_overlapping_conflict(tmp_path):
+    path = tmp_path / "budget.csv"
+    assert sorted(_run_overlap(path, "differ")) == [0, 7]  # exactly one side loses the race
+    rows = LockedCsv(path, COLS, key=["row_id"]).read()
+    assert len(rows) == 50  # the loser's batch wrote nothing
+    assert len({r["gpu_h"] for r in rows}) == 50

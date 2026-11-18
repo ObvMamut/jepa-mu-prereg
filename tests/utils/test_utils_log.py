@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -199,3 +201,53 @@ def test_event_unknown_kind(tmp_path):
 
 def test_event_kinds_closed_set():
     assert len(EVENT_KINDS) == 22 and {"heartbeat_gap", "gc", "note"} <= EVENT_KINDS
+
+
+def test_event_cuts_torn_tail(tmp_path):
+    p = tmp_path / "events.jsonl"
+    event(tmp_path, "note", "a", n=1)
+    with open(p, "ab") as f:
+        f.write(b'{"kind":"note","sou')  # a writer crashed mid-line
+    event(tmp_path, "oom", "b", n=2)
+    rows = JsonlLog(p).rows()  # parses cleanly: no garbage line
+    assert [r["n"] for r in rows] == [1, 2]
+    assert rows[-1]["kind"] == "oom"
+    assert b'"note","sou' not in p.read_bytes()  # the partial line is gone
+    assert p.read_bytes().endswith(b"\n")
+
+
+def test_jsonl_append_cuts_torn_tail_itself(tmp_path):
+    p = tmp_path / "m.jsonl"
+    p.write_bytes(b'{"a":')  # torn, no newline anywhere
+    log = JsonlLog(p)
+    log.append({"a": 1})
+    with open(p, "ab") as f:
+        f.write(b'{"a":2')  # torn after the constructor ran: append itself must repair
+    log.append({"a": 3})
+    assert p.read_bytes() == b'{"a":1}\n{"a":3}\n'
+
+
+_EVENT_CHILD = """
+import sys
+from pathlib import Path
+from jepa_mu.utils.log import event
+d, tag = Path(sys.argv[1]), sys.argv[2]
+for i in range(50):
+    event(d, "note", tag, i=i)
+"""
+
+
+def test_event_concurrent_writers(tmp_path):
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-I", "-c", _EVENT_CHILD, str(tmp_path), tag], stderr=subprocess.PIPE
+        )
+        for tag in ("p", "q")
+    ]
+    for p in procs:
+        _, err = p.communicate(timeout=120)
+        assert p.returncode == 0, err.decode()
+    rows = JsonlLog(tmp_path / "events.jsonl").rows()
+    assert len(rows) == 100
+    for tag in ("p", "q"):
+        assert [r["i"] for r in rows if r["source"] == tag] == list(range(50))

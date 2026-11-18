@@ -20,6 +20,7 @@ safe to import before BLAS threads are pinned.
 from __future__ import annotations
 
 import csv
+import fcntl
 import io
 import json
 import math
@@ -123,36 +124,61 @@ def atomic_write_json(path: Path, obj: Mapping) -> None:
     atomic_write_bytes(path, canonical_json(jsonable(obj)).encode("utf-8"))
 
 
+def _cut_torn_tail(fd: int) -> int:
+    """On an open fd: truncate to just after the last ``b"\\n"`` (0 if none); return bytes cut."""
+    size = os.fstat(fd).st_size
+    pos = size
+    keep = 0  # bytes to keep: offset just after the last newline
+    chunk = 1 << 16
+    while pos > 0:
+        start = max(0, pos - chunk)
+        buf = os.pread(fd, pos - start, start)
+        i = buf.rfind(_NL)
+        if i >= 0:
+            keep = start + i + 1
+            break
+        pos = start
+    cut = size - keep
+    if cut:
+        os.ftruncate(fd, keep)
+        os.fsync(fd)
+    return cut
+
+
 def repair_tail(path: Path) -> int:
     """Truncate the bytes after the last ``b"\\n"`` (a torn final line); return bytes cut.
 
     A file with no newline at all is cut to empty. A missing file is a no-op (returns 0).
+    Not safe against concurrent appenders; multi-writer files use :func:`append_line_guarded`.
     """
-    path = Path(path)
     try:
-        fd = os.open(path, os.O_RDWR)
+        fd = os.open(Path(path), os.O_RDWR)
     except FileNotFoundError:
         return 0
     try:
-        size = os.fstat(fd).st_size
-        pos = size
-        keep = 0  # bytes to keep: offset just after the last newline
-        chunk = 1 << 16
-        while pos > 0:
-            start = max(0, pos - chunk)
-            buf = os.pread(fd, pos - start, start)
-            i = buf.rfind(_NL)
-            if i >= 0:
-                keep = start + i + 1
-                break
-            pos = start
-        cut = size - keep
-        if cut:
-            os.ftruncate(fd, keep)
-            os.fsync(fd)
-        return cut
+        return _cut_torn_tail(fd)
     finally:
         os.close(fd)
+
+
+def append_line_guarded(path: Path, line: bytes) -> None:
+    """Append one whole line to a file that several processes write (``events.jsonl``).
+
+    Under ``flock(LOCK_EX)`` on the ``O_APPEND`` fd: if the file does not end in a newline (a
+    previous writer crashed mid-line) cut that torn tail first, then ``os.write`` the line once
+    and ``fsync``. Doing the repair inside the same lock as the write means it can never cut a
+    line another writer is still writing, and a torn line can never get glued to a good one.
+    """
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        size = os.fstat(fd).st_size
+        if size > 0 and os.pread(fd, 1, size - 1) != _NL:
+            _cut_torn_tail(fd)
+        write_all(fd, line)
+        os.fsync(fd)
+    finally:
+        os.close(fd)  # closing releases the flock
 
 
 # --------------------------------------------------------------------------- jsonable
@@ -292,7 +318,10 @@ class CsvLog:
 
     def rewind(self, keep: Callable[[dict[str, str]], bool]) -> int:
         """Atomically rewrite the file keeping only rows with ``keep(row)``; header preserved.
-        Returns the number of rows dropped (0 means the file was not touched)."""
+        Returns the number of rows dropped (0 means the file was not touched).
+
+        Assumes a single writer (the trainer, at resume, before any append): a concurrent append
+        during the rewrite would be lost. Never use it on a multi-writer file."""
         lines = complete_lines(self.path.read_bytes())
         header, body = lines[0], lines[1:]
         kept = []
@@ -307,14 +336,17 @@ class CsvLog:
 
 
 class JsonlLog:
-    """Append-only JSON Lines; each line is ``canonical_json(jsonable(obj))``."""
+    """Append-only JSON Lines; each line is ``canonical_json(jsonable(obj))``.
+
+    ``append`` is safe for several writers (see :func:`append_line_guarded`). ``rewind`` is not:
+    it assumes a single writer and must never be used on ``events.jsonl``."""
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         repair_tail(self.path)
 
     def append(self, obj: Mapping) -> None:
-        append_bytes(self.path, canonical_json(jsonable(obj)).encode("utf-8"))
+        append_line_guarded(self.path, canonical_json(jsonable(obj)).encode("utf-8"))
 
     def rows(self) -> list[dict]:
         if not self.path.exists():
@@ -322,6 +354,9 @@ class JsonlLog:
         return [json.loads(ln) for ln in complete_lines(self.path.read_bytes())]
 
     def rewind(self, keep: Callable[[dict], bool]) -> int:
+        """Atomically drop rows with ``not keep(row)``; returns rows dropped.
+
+        Single-writer only (the trainer at resume, before any append); never for events.jsonl."""
         if not self.path.exists():
             return 0
         lines = complete_lines(self.path.read_bytes())
@@ -335,14 +370,14 @@ class JsonlLog:
 def event(run_dir: Path, kind: str, source: str, **fields: Any) -> None:
     """Append one event to ``run_dir/events.jsonl`` (never rewound: it is the audit trail).
 
-    The line is ``{"ts_utc", "kind", "source", **fields}`` in one ``os.write`` on an ``O_APPEND``
-    fd, so the trainer, sidecar and queue can all write concurrently. This function does *not*
-    call :func:`repair_tail` (cutting while another process writes would be racy); the attempt
-    that owns the run dir repairs it once at start-up via ``JsonlLog(path)``.
+    The line is ``{"ts_utc", "kind", "source", **fields}``, written with one ``os.write`` under
+    an exclusive ``flock`` (trainer, sidecar and queue all write this file). A torn tail left by
+    a crashed writer is cut inside that same lock, just before the write.
     """
     if kind not in EVENT_KINDS:
         raise ValueError(f"unknown event kind {kind!r}; allowed: {sorted(EVENT_KINDS)}")
     if "ts_utc" in fields:
         raise ValueError("'ts_utc' is set by event()")
     rec = {"ts_utc": utc_now(), "kind": kind, "source": source, **fields}
-    append_bytes(Path(run_dir) / "events.jsonl", canonical_json(jsonable(rec)).encode("utf-8"))
+    line = canonical_json(jsonable(rec)).encode("utf-8")
+    append_line_guarded(Path(run_dir) / "events.jsonl", line)

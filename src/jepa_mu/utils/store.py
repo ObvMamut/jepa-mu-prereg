@@ -58,7 +58,11 @@ class LockedCsv:
 
     def _locked(self, op: int) -> int:
         fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, op)
+        try:
+            fcntl.flock(fd, op)
+        except BaseException:
+            os.close(fd)
+            raise
         return fd
 
     def _masked(self, cells: Sequence[str]) -> tuple[str, ...]:
