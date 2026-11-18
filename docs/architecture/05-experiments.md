@@ -1017,4 +1017,4 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
     manifest in §4.3 step 1 is therefore generated, and `verify` fails when the closure
     holds a file the manifest does not list. For the user: the number of frozen files is a
     computed fact, and `prereg/MANIFEST-v1.sha256` is its record. Adjudication:
-    `99-redteam-report.md` §6.5 line 18.
+    `99-redteam-report.md` §6.5 line 19.

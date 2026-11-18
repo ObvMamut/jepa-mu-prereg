@@ -797,7 +797,9 @@ the time-series loaders, the audio loaders, the tabular and CIFAR loaders). Each
 was ruled by the controller, or accepted by that task's review, before this round. This
 section records the ruling against the flag that the round wrote into each doc. Line 11
 is the one item that also needs the user (§6.4 line 47). Lines 13 and 14 were added later
-the same day by Task 12 (the H5 controls).
+the same day by Task 12 (the H5 controls). Lines 15–24 were added by the pre-G1 docs batch 2
+(the Task 10 and Task 11 rulings, the frozen-set ruling, C3's CSV fields and the data-helper
+review).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -899,6 +901,77 @@ the same day by Task 12 (the H5 controls).
     re-derived from the new table A, and the P12 test moved to 3 outliers at 1,000 (table
     G′). Cost: about 4× the CPU per call (about 15 s at 2,048 × 3,072), 0 GPU-h. Revert by
     `C3_REPEATS = 1` before the freeze if overruled.
+15. *01 Flag 20 / 02 Flag 12 — the input stage's pins: the learned tables' init, the channel
+    embedding, the tabular bias (01 §4.2, 02 §1.8):* **ACCEPT** (executor pins; the controller
+    ruled on the init).
+    - The positional, channel and mask vectors and the mask query use `trunc_normal_(std 0.02,
+      a = −2, b = 2)`. Every other module keeps torch's default init. This follows the I-JEPA
+      convention.
+    - μ reads only `init.pred_proj`, so none of it can move a filed prediction.
+    - The channel embedding covers every multichannel TS row (PenDigits 2 × d_fam, alternate
+      SpokenArabicDigits 13 × d_fam). "PenDigits only" predated the alternates.
+    - The tabular per-token `Linear(width_t → d_fam)` keeps its bias, FT-Transformer style.
+16. *01 Flag 21 — embedding-stage figures, §8 totals, the parameter report (01 §4.4, §4.5, §8):*
+    **ACCEPT** (controller ruling; the built models are the evidence).
+    - "Embedding stage ≤ 0.03 M" was a derived estimate. Jannis has 31,104 (B1) and 41,728
+      (B3). The component rows are the spec, and the figure is corrected at §4.4 and in the §8
+      table.
+    - The 64-token totals are B2 4.20 M and B3 6.10 M (built 4,199,168 and 6,103,296), not
+      4.21 M and 6.11 M.
+    - `prereg/recipes-v1.csv` has no Arm-S head column, unlike the §8 table. The code is
+      unchanged and §8 says so.
+17. *01 Flag 22 — B2's 1D convolution crosses the channel boundary (01 §4.5):* **ACCEPT**
+    (controller ruling).
+    - The convolution runs over the flat token sequence, so PenDigits tokens 7 → 8 share a
+      kernel window.
+    - Why: every family consumes the same tokenizer output (§4.2), and dilation 8 over 16
+      tokens spans the channels anyway.
+    - No effect on μ. It falls under 01 Flag 6's limitation sentence.
+18. *01 Flag 23 — the benchmark network differs from the pinned one (01 §4.4):* **ACCEPT as a
+    recorded difference** (controller ruling).
+    - `bench_gpu.py` used ReLU and no final LayerNorm. §4.4 pins GELU and a final LayerNorm.
+    - The difference is negligible: 384 LayerNorm parameters and one elementwise activation.
+    - The benchmark script is not changed.
+19. *01 Flag 24 / 05 Flag 15 / 06 Flag 13 — the frozen set is the computed import closure
+    (01 §6.6 item 7, 05 §4.2 item 1):* **ACCEPT** (controller ruling).
+    - The set is the transitive in-repo import closure of `jepa_mu.mu.*`, plus `configs/mu/**`,
+      `configs/backbones/**`, `data/tokenizers.py` and `data/masks.py`. It is computed by
+      `jepa_mu.mu.verify.frozen_paths()` (Task 13), not hand-listed.
+    - Why: `models/recipes.py` turns the hashed YAML into μ's d_fam, pred_dim and std. Left
+      out, the hostile-re-run claim fails.
+    - `verify` reports a closure file the manifest omits as UNLISTED.
+20. *07 Flag 34 — `n_modes` and `n_excluded` (D8, D15, §7):* **ACCEPT** (controller ruling
+    after the Task 11 review).
+    - Both count (k, ℓ) pairs. `n_modes` = mean_i(n_valid_data · L_valid,i), which is
+      `frac_unstable`'s denominator, and `n_excluded` = N · d_fam − `n_modes`.
+    - Both are in the cell JSON, so the CSV is a pure projection of the cell files. D15 gains
+      rows for them and for the CSV's identity, C1, C2 and hash fields.
+21. *07 Flag 35 — `side_ablations(cells, grid_cells)`, the geometric mean's order, and what
+    raises (D10, D11, D8):* **ACCEPT** (controller ruling).
+    - The grid is passed explicitly, so the anchor and every non-grid row stay out of t̄ and r̄.
+      Non-grid rows file their backbone's grid T_b, whose s is asserted bit-identical.
+    - exp(mean(log v)) over grid cells in sorted `cell_id` order, (draw, mode) row-major within
+      a cell. r̄ concatenates per grid cell, so each data side enters three times. It is
+      value-equivalent to once, and the per-cell form is the one built and filed.
+    - The geometric mean raises on any value ≤ 0 or non-finite (a silent r̄ = 0 would file
+      every C5 as 0).
+22. *07 Flag 36 — `degeneracy_report(…, n_expected=24)` (D9, §7):* **ACCEPT** (controller
+    ruling).
+    - `n_expected` is a fixture-only keyword. The real run uses 24, as the θ\* 9 / 6 / 9 check
+      is skipped only under `--fixture`.
+23. *07 Flag 37 — the predictions CSV has 31 columns; C3's fields (D15, §7; Task 12 fix round
+    1):* **ACCEPT** (controller ruling; the C3 rule itself is lines 13 and 14).
+    - `c3_mst_slope` (m) is appended after `h2_predicted_positive`. `c3_mst_id` keeps its place
+      and holds d = 1/(1 − m) when m < 1, and is empty (JSON `null`) otherwise.
+    - D15's cell JSON gains `c3_mst_slope`, `c3_mst_id` (nullable) and `c3_n_distinct`.
+    - H5 ranks C3 by m (04 §7.5). Flag 28's "30 columns" is superseded.
+24. *03 Flag 37 — the OpenML metadata projection gains `format` and `is_row_identifier`
+    (03 §8.2 check 1; the data-helper review, commit `89b2ad3`):* **ACCEPT** (controller ruling;
+    documentation now matches the code).
+    - Both fields define the data: `format` from the description, `is_row_identifier` per
+      feature. The qualities, tags and status stay out of the hash.
+    - `metadata_projection_sha256` takes a new value for every OpenML row, so a manifest written
+      under the narrower projection must be regenerated. No array-side rule changes.
 
 ---
 

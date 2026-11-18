@@ -1183,9 +1183,10 @@ prove its own identity. The manifest is the contract; the check suite enforces i
        compressor's bytes do not matter;
      - `metadata_projection_sha256`: the sha256 of the canonical JSON of the
        data-defining metadata only. From the description that is `name`, `version`,
-       `file_id`, `md5_checksum`, `default_target_attribute`, `ignore_attribute` and
-       `row_id_attribute`. From each feature it is `index`, `name`, `data_type`,
-       `is_target`, `is_ignore` and `nominal_value`. `nominal_value` carries R6's
+       `format`, `file_id`, `md5_checksum`, `default_target_attribute`,
+       `ignore_attribute` and `row_id_attribute`. From each feature it is `index`,
+       `name`, `data_type`, `is_target`, `is_ignore`, `is_row_identifier` and
+       `nominal_value`. `nominal_value` carries R6's
        declared category order.
 
      The qualities are **not** hashed. `(file_id, md5_checksum)` are pinned per row in
@@ -1539,3 +1540,16 @@ lines 43–44 (flag 27) and §6.5 (flags 28–36).**
       The mask-grid range "0.4353–0.4365" is that same size mix seen seven times.
     - *What changes.* Only the quoted numbers change. p_tgt stays "realized, computed at
       P0", and no rule moves. 07 Flag 33 has the derivation and its knock-ons.
+
+37. **§8.2 check 1 — the OpenML metadata projection gains `format` and `is_row_identifier`
+    (pre-G1 docs batch 2; the data-helper review, commit `89b2ad3`).** The field list above
+    was missing two fields that `tabular.py` now hashes: `format` (from the description) and
+    `is_row_identifier` (per feature).
+    - *Why they belong.* Both define the data. `format` says how the file is encoded
+      (ARFF, sparse or dense), and `is_row_identifier` marks a column that is an ID and not
+      a feature. A change to either changes which columns the loader keeps or how it reads
+      them, so a publisher edit to either is a real data change, not noise. The projection
+      stays "data-defining metadata only", and the qualities, tags and status are still out.
+    - *Consequence.* `metadata_projection_sha256` takes a new value for every OpenML row. A manifest written under the narrower projection will not match the code and
+      must be regenerated. The array-side rules (R6, the splits) do not change.
+    Adjudication: `99-redteam-report.md` §6.5 line 24.

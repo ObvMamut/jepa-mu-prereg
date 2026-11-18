@@ -3062,4 +3062,4 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       `c3_n_distinct` is report-only, and it is not a CSV column.
     - *Nothing in μ changes.* C3 is a control computed on the medprobe rows, not an input
       of the unstable-mode count.
-    Adjudication: `99-redteam-report.md` §6.5 lines 13 and 22.
+    Adjudication: `99-redteam-report.md` §6.5 lines 13, 14 and 23.
