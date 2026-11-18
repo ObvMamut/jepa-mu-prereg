@@ -567,7 +567,7 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
       time, validation included). 1.6 h is experiment-design §6 row 10's own "~1.6 h"
       per run, turned into a rule. All families of a dataset get the same epoch count,
       so the backbones stay comparable. The epoch time is the **same projected epoch
-      time G3 uses (measured ÷ D)**, so row 10 projects to ≈ 1.6 h × slots at any D
+      time G3 uses (measured ÷ D)**, so row 10 projects to ≈ 1.6 h **per run** (× the slot's runs) at any D
       (executor reading — for user confirmation at G1).
     - A cap below 50 epochs makes the slot infeasible, and the TAB ID rule swaps it.
     - Under the cap, row 10 stays ≈ 43.0 h in every case, so the Table 11 risk
@@ -590,8 +590,11 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
       seed 0 × both arms × every grid cell, each at 25% of the arm's budget) and the
       seed-0 fixed-horizon continuations (02 §1.6; 0 h when rows are projected at the
       epoch cap). Test (ii) counts **every GPU-h spent**, the reserve spent before G3
-      included (smoke-test debugging, alternate timing runs, the P1 additions) (user
-      decision, 2026-11-18, closure Q7). 240 h is the working cap that keeps
+      included (user decision, 2026-11-18, closure Q7). P1 spend (the P1 additions,
+      smoke-test debugging and alternate timing runs, all inside rows 1–3 at their spent
+      values) is counted once, inside test (i): test (ii) adds only the sweeps and the
+      continuations on top of (i)'s total (executor reading — for user confirmation at
+      G1). 240 h is the working cap that keeps
       constraints.md's ≥ 20% margin on the 300 h budget.
 
     *Where this came from.* The user's words at the 2026-11-09 checkpoint were: "If the
