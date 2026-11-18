@@ -35,15 +35,16 @@ tokenizer and mask the fixture row borrows:
     fxauc      (n, 32, 32) f16  sc35 / sc35 (spec_block)          audio end to end: float16 x,
                                                                   spec tokenizer, spec_block mask
 
-The three ``fxau*`` rows are the ``audio`` primaries (3 x 3 backbones = 9 cells, so θ* is an
-n = 9 median, as the real pool's ts and tab have). ``fxauc`` is a real audio row: float16
-log-mel-like arrays, as 03 §7 stores audio, read and tokenized as ``sc35`` (N = 1,024). It is the
-largest dataset (0.9 MB), so the other two audio rows are cheap stand-ins, each there for one
-path. A 64-token multiblock mask needs a 64-token tokenizer; the tabular tokenizer takes its
-token count from the manifest's own schema, so 64 numeric columns give 64 tokens at N = 64,
-where an image spec would cost N = 3,072. The three audio rows cannot all be 0.9 MB spectrograms
-(the fixture stays under 2 MB), and every spec_block mask in ``MASK_SPECS`` has the same
-parameters, so three rows sharing one spectrogram dataset would be three copies of one cell.
+The three ``fxau*`` rows are the ``audio`` primaries (3 x 3 backbones = 9 cells, so θ* is an n = 9
+median; the real pool is ts 9 / audio 6 / tab 9, the fixture ts 6 / audio 9 / tab 3). ``fxauc`` is
+a real audio row: float16 log-mel-like arrays, as 03 §7 stores audio, read and tokenized as
+``sc35`` (N = 1,024). It is the largest dataset (0.9 MB), so the other two audio rows are cheap
+stand-ins, each there for one path. A 64-token multiblock mask needs a 64-token tokenizer; the
+tabular tokenizer takes its token count from the manifest's own schema, so 64 numeric columns give
+64 tokens at N = 64, where an image spec would cost N = 3,072. The three audio rows cannot all be
+0.9 MB spectrograms (the fixture stays under 2 MB), and every spec_block mask in ``MASK_SPECS`` has
+the same parameters, so three rows sharing one spectrogram dataset would be three copies of one
+cell.
 
 The time series are sums of three sinusoids with random amplitude, integer frequency and phase,
 plus AR(1) noise and a per-channel offset (so Σ is far from isotropic and uncentred). Tabular
@@ -239,10 +240,11 @@ POOL_HEADER = """\
 # thresholds still come from configs/mu/pipeline.yaml. Every role of the real pool is present,
 # and every path P0 can reach: primaries in three domains (ts: 2 datasets x 3 backbones = 6
 # cells, an even median; tab: 1 x 3 = 3, an odd median that IS a cell's value, so `>=` vs `>`
-# matters; audio: 3 x 3 = 9, the real pool's n), an alternate per ts/tab, the anchor
-# (upstream_sorted_*), a 2-setting mask-ratio grid with its replicate, and the init-gain grid:
-# 07 D13's ten gains plus two calibrated ones (fxpisbnd: a pair just above the threshold, inside
-# the eps band; fxpismix: the mixed class).
+# matters; audio: 3 x 3 = 9, an odd n = 9 median. The real pool is ts 9 / audio 6 / tab 9, this
+# fixture ts 6 / audio 9 / tab 3), an alternate per ts/tab, the anchor (upstream_sorted_*), a
+# 2-setting mask-ratio grid with its replicate, and the init-gain grid: 07 D13's ten gains plus
+# two calibrated ones (fxpisbnd: a pair just above the threshold, inside the eps band;
+# fxpismix: the mixed class).
 # All four mask kinds run: ts_span, tab_subset, spec_block (fxauc) and multiblock (fxaua).
 #
 # Fixture rows borrow a real slug's tokenizer and mask (`tokenizer:` / `mask:`); the real pool

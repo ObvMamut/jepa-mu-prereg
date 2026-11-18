@@ -51,6 +51,8 @@ SRC = Path(jepa_mu.__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "mu_fixture"
 GOLDEN = ROOT / "tests" / "golden" / "mu_fixture_predictions.csv"
 PIPELINE = ROOT / "configs" / "mu" / "pipeline.yaml"
+# a2216a5 (fxaua/b/c added as primaries) changed pred_side_only on 16 of the 30 older rows and
+# nothing else: r̄ in side_ablations is grid-wide over the primary cells, so it moved with them.
 GOLDEN_OUTPUTS_SHA256 = "87d49e65e4cb663f03b6db0d1a88f839bdf3bc7fe63903a7621d16a11957f415"
 
 # 07 §7, copied literally: the 30 columns, then the controller's 31st (Task 12 review ruling).
@@ -490,8 +492,9 @@ def test_h2_fields(run):
             theta = res["theta_star"][v["domain"]]
             assert v["theta_star_domain"] == theta
             assert v["h2_predicted_positive"] is (v["frac_unstable"] >= theta)
-    # An odd median (tab n = 3, audio n = 9, the real pool's n) IS a cell's value; `>=` (not `>`)
-    # predicts that cell positive (07 D13). The even ts median (n = 6) is a midpoint.
+    # The fixture is ts 6 / audio 9 / tab 3 (the real pool: ts 9 / audio 6 / tab 9). An odd median
+    # IS a cell's value; `>=` (not `>`) predicts that cell positive (07 D13). The even ts median
+    # (n = 6) is a midpoint.
     for d in ("tab", "audio"):
         tied = [c for c in prim[d] if recs[c]["frac_unstable"] == res["theta_star"][d]]
         assert len(tied) == 1 and recs[tied[0]]["h2_predicted_positive"] is True, d
@@ -1327,6 +1330,11 @@ def test_frozen_paths_rejects_an_unresolvable_import(tmp_path):
         "__import__('jepa_mu.data.io')",
         "exec('import jepa_mu.data.io')",
         "eval('1')",
+        "builtins.__import__('jepa_mu.data.io')",  # the attribute form (fix round 3)
+        "compile('import jepa_mu.data.io', 'x', 'exec')",
+        "__builtins__['__import__']('jepa_mu.data.io')",
+        "import builtins",
+        "from builtins import __import__ as load",
     ],
 )
 def test_frozen_paths_rejects_a_dynamic_import(tmp_path, line):
@@ -1336,6 +1344,23 @@ def test_frozen_paths_rejects_a_dynamic_import(tmp_path, line):
     (repo / "src" / "jepa_mu" / "mu" / "probe.py").write_text(f"def f():\n    {line}\n")
     with pytest.raises(ImportError, match="dynamic import"):
         verify.frozen_paths(repo)
+
+
+def test_frozen_paths_allows_ordinary_attributes(tmp_path):
+    """The guard is syntactic but not a text search: ``re.compile`` and a docstring naming
+    ``__import__`` are ordinary code, and the walk accepts them."""
+    repo = _repo_copy(tmp_path)
+    probe = repo / "src" / "jepa_mu" / "mu" / "probe.py"
+    probe.write_text('"""Never uses __import__ or exec."""\nimport re\n\nPAT = re.compile("x")\n')
+    assert probe in verify.frozen_paths(repo)
+
+
+def test_hash_only_reports_a_manifest_outside_the_repo(tmp_path, capsys):
+    """A --manifest outside the repo root that does not exist is one MISSING line and exit 1,
+    not a traceback (re-review, fix round 3)."""
+    manifest = tmp_path / "elsewhere" / "MANIFEST-v1.sha256"
+    assert verify.main(["--hash-only", "--manifest", str(manifest)]) == 1
+    assert capsys.readouterr().out.splitlines() == [f"MISSING {manifest.resolve()}"]
 
 
 def test_frozen_paths_resolves_relative_imports(tmp_path):

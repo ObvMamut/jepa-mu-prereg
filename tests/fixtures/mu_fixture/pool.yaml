@@ -5,10 +5,11 @@
 # thresholds still come from configs/mu/pipeline.yaml. Every role of the real pool is present,
 # and every path P0 can reach: primaries in three domains (ts: 2 datasets x 3 backbones = 6
 # cells, an even median; tab: 1 x 3 = 3, an odd median that IS a cell's value, so `>=` vs `>`
-# matters; audio: 3 x 3 = 9, the real pool's n), an alternate per ts/tab, the anchor
-# (upstream_sorted_*), a 2-setting mask-ratio grid with its replicate, and the init-gain grid:
-# 07 D13's ten gains plus two calibrated ones (fxpisbnd: a pair just above the threshold, inside
-# the eps band; fxpismix: the mixed class).
+# matters; audio: 3 x 3 = 9, an odd n = 9 median. The real pool is ts 9 / audio 6 / tab 9, this
+# fixture ts 6 / audio 9 / tab 3), an alternate per ts/tab, the anchor (upstream_sorted_*), a
+# 2-setting mask-ratio grid with its replicate, and the init-gain grid: 07 D13's ten gains plus
+# two calibrated ones (fxpisbnd: a pair just above the threshold, inside the eps band;
+# fxpismix: the mixed class).
 # All four mask kinds run: ts_span, tab_subset, spec_block (fxauc) and multiblock (fxaua).
 #
 # Fixture rows borrow a real slug's tokenizer and mask (`tokenizer:` / `mask:`); the real pool

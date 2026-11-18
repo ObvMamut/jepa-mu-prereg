@@ -63,10 +63,14 @@ Each file is parsed with ``ast`` (never imported), and every ``import jepa_mu...
 to a file under ``src/``; ``from package import name`` counts ``package.name`` when that is a
 module. Every package ``__init__.py`` on the way is included, because importing a module runs its
 parents. An in-repo name that resolves to no file raises: an import the walk cannot see would be
-an unhashed dependency. For the same reason a closure file may not import code the walk cannot
-read: any use of ``__import__``, ``exec`` or ``eval``, any import of ``importlib`` or ``runpy``,
-and any ``.import_module(...)`` call raises (pre-run review, fix round 2; no closure file needs
-one, so there is no allowlist). Then every file under ``configs/mu/`` and ``configs/backbones/``.
+an unhashed dependency. For the same reason the walk raises on the ways of loading code it
+cannot read, by syntax: the names ``__import__``, ``exec``, ``eval``, ``compile`` and
+``__builtins__`` (called or not), any attribute named ``__import__`` or ``import_module`` (so
+``builtins.__import__(...)`` and ``importlib.import_module(...)``), and any import of
+``importlib``, ``runpy`` or ``builtins`` (pre-run review, fix rounds 2-3; no closure file needs
+one, so there is no allowlist). Out of scope, as a syntactic walk cannot judge them: edits of
+``sys.modules``, ``getattr`` with a computed name, unpickling, and file reads (below). Then every
+file under ``configs/mu/`` and ``configs/backbones/``.
 Third-party code is outside the closure; ``uv.lock`` pins it (check 1 requires it). The walk sees
 imports, not file reads: a closure module that opened some other in-repo file would read an
 unhashed input. None does; the only files μ reads are pipeline.yaml, the backbone YAMLs and the
@@ -101,8 +105,9 @@ CERTIFIED_FILES = ("uv.lock", "prereg/predictions-v1.csv", "prereg/recipes-v1.cs
 CERTIFIED_GLOBS = ("data/manifests/*.json",)
 CERTIFIED_TREES = ("prereg/mu-v1",)
 # Code the ast walk cannot follow: a closure file using any of these raises (module docstring).
-DYNAMIC_CALLS = ("__import__", "exec", "eval")
-DYNAMIC_MODULES = ("importlib", "runpy")
+DYNAMIC_NAMES = ("__import__", "exec", "eval", "compile", "__builtins__")
+DYNAMIC_ATTRS = ("__import__", "import_module")
+DYNAMIC_MODULES = ("importlib", "runpy", "builtins")
 
 
 # --------------------------------------------------------------------------- the frozen set
@@ -125,10 +130,10 @@ def _module_name(src: Path, path: Path) -> str:
 
 def _dynamic_import(node: ast.AST) -> str | None:
     """What makes ``node`` an import the walk cannot see, or None."""
-    if isinstance(node, ast.Name) and node.id in DYNAMIC_CALLS:
+    if isinstance(node, ast.Name) and node.id in DYNAMIC_NAMES:
         return node.id
-    if isinstance(node, ast.Attribute) and node.attr == "import_module":
-        return "import_module"
+    if isinstance(node, ast.Attribute) and node.attr in DYNAMIC_ATTRS:
+        return f".{node.attr}"
     if isinstance(node, ast.Import):
         hit = [a.name for a in node.names if a.name.split(".")[0] in DYNAMIC_MODULES]
         return f"import {hit[0]}" if hit else None
@@ -259,11 +264,15 @@ def required_paths(repo_root: Path = REPO_ROOT) -> list[str]:
 
 
 def check_manifest(repo_root: Path, manifest: Path) -> list[str]:
-    """Check 1: every listed file re-hashed; every ``required_paths`` path listed."""
+    """Check 1: every listed file re-hashed; every ``required_paths`` path listed. A missing
+    manifest is one ``MISSING`` line, relative to the repo root when it lies inside it and
+    absolute otherwise."""
     repo_root = Path(repo_root).resolve()
     manifest = manifest if manifest.is_absolute() else repo_root / manifest
     if not manifest.is_file():
-        return [f"MISSING {manifest.relative_to(repo_root).as_posix()}"]
+        shown = manifest.resolve()
+        inside = shown.is_relative_to(repo_root)
+        return [f"MISSING {shown.relative_to(repo_root).as_posix() if inside else shown}"]
     listing = read_sha256_file(manifest)
     problems = _check_listing(repo_root, listing)
     problems += [f"UNLISTED {rel}" for rel in required_paths(repo_root) if rel not in listing]
