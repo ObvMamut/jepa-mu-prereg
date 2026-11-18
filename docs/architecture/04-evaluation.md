@@ -91,7 +91,8 @@ the theory-relevant readout, not a convenience.
 
 Features are extracted once per retained checkpoint — the **primary (plateau-stopped)
 checkpoint** of every run and, for seed 0, the fixed-horizon H_fix checkpoint
-(`02-training.md` §1.6) — encoder in eval mode, float32, over train/val/test splits as
+(`02-training.md` §1.6; H_fix = the epoch cap, and Arm S has no continuation) — encoder in
+eval mode, float32, over train/val/test splits as
 defined in `03-data.md` §4, cached to disk, and consumed by all endpoints — so every
 endpoint sees byte-identical features.
 
@@ -142,7 +143,9 @@ confirmation.)
 (stopping rule in `02-training.md`; plateau is primary because a fixed horizon masked the
 tabular negative, arXiv:2609.25541). Sensitivity: the capped-horizon checkpoint is probed
 with the identical protocol and reported as a sensitivity re-read; training must retain
-both checkpoints (requirement on `02-training.md`).
+both checkpoints (requirement on `02-training.md`). The sensitivity comparator is
+Δ_fix = (P seed 0 at H_fix) − (the mean of the 5 S primaries). With n_P = 1, Δ_fix has no
+seed CI and is reported as a point estimate.
 
 ---
 
@@ -733,8 +736,25 @@ claims (arXiv:1909.03004); variance accounting per arXiv:2103.03098.
 **Bootstrap mechanics (frozen).** Every analysis draws from its own
 `np.random.SeedSequence([20261118, 900, analysis_id])`: `SeedSequence` accepts integers
 only, so 900 is the fixed namespace tag for analysis streams and `analysis_id` is the
-analysis's fixed integer in the scoring code's table, frozen with that code. Percentiles
-use `np.percentile(…, method="linear")`. B = 10,000 everywhere, except the H3
+integer below, fixed here so that scoring code written after the freeze cannot choose it:
+
+| analysis_id | Analysis that draws randomness |
+|---|---|
+| 1 | §4 per-cell two-stage bootstrap (Δ, d, the SE behind the hybrid interval) |
+| 2 | §7.2 H1 nested cluster bootstrap (ρ_dom and ρ_pooled) |
+| 3 | §7.3 H2 stratified bootstrap of balanced accuracy |
+| 4 | §7.4 H3 full-pipeline bootstrap (B = 2,000), including the H3b refits |
+| 5 | §7.5 H4 links (L1, L2 and the mediation inequality share one set of replicates) |
+| 6 | §7.5 H5 paired bootstrap (μ and C1–C6 share one set of replicates) |
+| 7 | §7.5 exploratory `frac_unstable_eq` CI |
+| 8 | §3.4 retrieval-audit permutation null |
+
+Analyses 1 and 8 run once per cell and append the cell's integer position in
+`results/cells.csv` as a fourth element. Every other analysis draws one stream, in a fixed
+order: domains TS, audio, tabular, then replicates 0…B − 1. The disattenuation splits
+(§7.6) and the leave-one-out ranges (§7.2) draw nothing.
+
+Percentiles use `np.percentile(…, method="linear")`. B = 10,000 everywhere, except the H3
 re-decomposition (B = 2,000, §7.1 and §7.4). In a nested replicate, a dataset drawn twice
 gets independent seed resamples. **Every CI is conditional on the fixed test sets**: no
 test example is resampled, so the estimand is "benefit on these pinned test sets". *Why:*
@@ -825,10 +845,11 @@ flowchart TD
   - "CI includes 0" is read as "CI lower bound ≤ 0", so a pooled CI lying entirely below 0
     (μ significantly backwards) falsifies H1. H1 is **falsified** iff the pooled CI's lower
     bound ≤ 0 **or** ρ_dom ≤ 0 in ≥ 2 of 3 domains. It **passes** as §7.6 states. Otherwise
-    it is **not supported** (neither clause met), the same third verdict H2 has. The pass
-    and falsification clauses cannot both hold: pass needs ρ_dom ≥ 0.5 in ≥ 2 of 3 domains
-    and a pooled CI above 0, falsification needs ρ_dom ≤ 0 in ≥ 2 of 3 or a lower bound
-    ≤ 0.
+    it is **not supported** (neither clause met), the same third verdict H2 has.
+  - *The pass and falsification clauses cannot both hold (executor reading — for user
+    confirmation at G1).* Pass needs ρ_dom ≥ 0.5 in ≥ 2 of 3 domains and a pooled CI
+    excluding 0 (ρ_pooled > 0, so its lower bound is > 0). Falsification needs ρ_dom ≤ 0 in
+    ≥ 2 of 3 or a pooled lower bound ≤ 0.
   - An undefined ρ_dom inside a bootstrap replicate (for example a constant μ count in the
     resampled datasets) drops that domain from that replicate's pooled estimate, with the
     weights renormalized over the remaining domains (the paired drop of §7.5).
@@ -894,10 +915,10 @@ flowchart TD
        all one sign is excluded (edge rule). Fewer than 12 resolvable cells in all makes
        H2 underpowered.
     2. Otherwise, a domain is **excluded** iff **its filed predictions over its post-G3
-       scored cells are all one class**: `h2_predicted_positive` is true on every cell the
-       domain scores after gate 3's drop, swap or SC choice, or false on every one. ("Its
-       post-G3 scored cells" are all the domain's cells in the post-G3 grid, resolvable or
-       not.) The domain is not scored, it gets no balanced accuracy and no CI, and it is
+       grid cells are all one class**: `h2_predicted_positive` is true on every cell the
+       domain has after gate 3's drop, swap or SC choice, or false on every one. ("Its
+       post-G3 grid cells" are all the domain's cells in the post-G3 grid, resolvable or
+       not. This set is not Q1's "scored" domains, which is a different thing.) The domain is not scored, it gets no balanced accuracy and no CI, and it is
        reported as **untestable after G3**, as the edge rule treats a one-signed domain. The
        trigger reads only filed predictions and the gate-3 cell set, never an outcome, so
        gate 3 can evaluate it, and **the G3 ledger entry records it before any grid run**.
@@ -925,7 +946,7 @@ flowchart TD
        make the threshold depend on a gate-3 choice.
     5. **The other case is scored as filed.** A domain whose post-G3 predictions are
        two-sided, but whose *resolvable* cells all happen to carry one predicted class, is
-       scored. Its prediction is one-sided there, so TPR = 1 and TNR = 0 (or the reverse),
+       scored (not excluded, ≥ 6 resolvable). Its prediction is one-sided there, so TPR = 1 and TNR = 0 (or the reverse),
        balanced accuracy is exactly 0.5 and the stratified bootstrap CI is the single point
        0.5. It cannot pass, and with ≥ 6 resolvable cells it counts toward the falsification
        clause like any scored domain.
@@ -1079,14 +1100,21 @@ flowchart TD
     least one control, the one-sided 90% CI's lower bound of Δρ is ≤ 0, meaning μ is not
     shown to beat it ("ties or beats"). **Pass** iff, for every control, Δρ̂ ≥ 0.10 and the
     lower bound is > 0. Otherwise **not supported**. The first two cannot both hold.
-  - **An undefined Spearman (user decision, 2026-11-18, closure Q6).** Inside a bootstrap
-    replicate, a domain whose Spearman is undefined for a control (a control constant
-    within the domain) is dropped for both μ and that control in that replicate (a paired
-    drop), with the domain weights renormalized. If it is undefined on the full data, the
-    domain is dropped for that control only, and the report says so. The same paired drop
-    applies to H1's pooled estimate (§7.2). For H4's per-domain CIs there are no weights to
-    renormalize: the percentile is taken over the replicates in which the correlation is
-    defined, and the number dropped is reported.
+  - **An undefined Spearman.**
+    - *In a replicate (user decision, 2026-11-18, closure Q6, bundle B21).* A domain whose
+      Spearman is undefined for a control (a control constant within the domain) is dropped
+      for both μ and that control in that replicate (a paired drop), with the domain
+      weights renormalized. The same paired drop applies to H1's pooled estimate (§7.2).
+    - *On the full data (controller ruling, 2026-11-18, a reading of B21).* A domain whose
+      Spearman is undefined for a control is dropped **for both μ and that control** in
+      that comparison, as in a replicate, and the report says so. This will fire: C4 is
+      constant (1024) in every audio cell.
+    - *A replicate with no defined domain (controller ruling, 2026-11-18).* A bootstrap
+      replicate in which no domain is defined for a comparison is discarded. The CI uses
+      the remaining replicates, and the number discarded is reported.
+    - *H4 (executor reading — for user confirmation at G1).* For H4's per-domain CIs there
+      are no weights to renormalize: the percentile is taken over the replicates in which
+      the correlation is defined, and the number dropped is reported.
   - **A full-data undefined Spearman in H1 or H4 (controller ruling, 2026-11-18).** That
     domain is reported as "undefined" and meets neither that hypothesis's pass clause nor
     its falsification clause, and the scorecard discloses it.
@@ -1097,7 +1125,8 @@ flowchart TD
 - **Exploratory secondary: `frac_unstable_eq` (user decision, 2026-11-18, after P0).** The
   I.8 readout of 07 D9 (μ with the predictor factor at the theory's equilibrium scale,
   s_max = 1 in every draw) is reported as its within-domain Spearman with benefit d, with
-  the §7.1 bootstrap CI alongside. It has **no confirmatory status and no threshold**: it
+  the §7.1 bootstrap CI alongside (the statistic and its CI are an executor reading — for
+  user confirmation at G1; the user decided only that the readout is reported). It has **no confirmatory status and no threshold**: it
   enters no H1–H5 verdict and is never promoted. *Why:* at the D6 init μ is near-saturated
   on real data. At P0 the primary `frac_unstable` ran 0.71–1.0, and the count tracked
   n_modes with ρ 0.96–1.00 (disclosed in the prereg), so the readout that removes the init
@@ -1170,8 +1199,10 @@ true ρ ≈ 0.8 cannot masquerade as a theory failure (experiment-design §8).
 
 1. `results/grid.csv` — one row per (cell, arm, training seed, probe seed): accuracies,
    checkpoint ids, probe LR chosen, degeneracy flag. All seeds, no exclusions.
-2. `results/benefit.csv` — per cell: Δ, d, CIs, resolvability, all endpoint variants
-   (LP primary, kNN ranks, attentive delta, Arm R floor, fixed-horizon sensitivity).
+2. `results/benefit.csv` — per cell: Δ, d, percentile CIs, the hybrid interval's SE, df and
+   bounds (`delta_se`, `delta_df`, `delta_hybrid_lo`, `delta_hybrid_hi`, §4), resolvability,
+   all endpoint variants (LP primary, kNN ranks, attentive delta, Arm R floor,
+   fixed-horizon sensitivity with the point estimate `delta_fix`).
 3. `results/mediators/` — per run: snapshot-level rank trajectories + audit outputs.
 4. `results/predictors.csv` — per cell: μ-count, secondaries (including `frac_unstable_eq`,
    §7.5), C1–C6.
@@ -1391,7 +1422,7 @@ adjudication in `99-redteam-report.md` §6.4).**
       arithmetic, and the absolute 12 (user-confirmed at the same checklist).
     - *Narrowed by controller ruling, 2026-11-18, interpreting the user's G1 decision.* The
       exclusion trigger is outcome-blind: the domain's **filed predictions over its post-G3
-      scored cells** are all one class, recorded in the G3 ledger entry before any grid run.
+      grid cells** are all one class, recorded in the G3 ledger entry before any grid run.
       A domain that is two-sided post-G3 but one-class only among its resolvable cells is
       scored as filed (BA = 0.5, CI {0.5}, cannot pass, counts toward falsification with
       ≥ 6 resolvable cells). Why: the user's question was "if a gate-3 choice leaves the
@@ -1453,5 +1484,15 @@ adjudication in `99-redteam-report.md` §6.4).**
       the paired drop for an undefined Spearman, also for H1 and H4; §7.2, §7.5; B19–B21).
       Q7 and Q8 are budget and gate questions and change nothing in 04. The threshold rows
       of §7.6 are not rewritten: the readings sit beside them as marked clauses.
+    - **Review r1 fixes (2026-11-18, docs batch 5).** R-a: a full-data undefined Spearman
+      drops the domain for both μ and that control, and a replicate with no defined domain
+      is discarded and counted (controller ruling, §7.5). Relabelled as executor readings
+      for G1 confirmation: H1's pass/falsification exclusivity argument (§7.2), H4's
+      replicate rule (§7.5) and the statistic chosen for the `frac_unstable_eq` readout
+      (§7.5). §7.3 item 5 now says what "scored" means, and "post-G3 scored cells" is
+      renamed "post-G3 grid cells" so Q1's term has one meaning. A27's Δ_fix comparator is
+      added to §2 and §1. The eight `analysis_id` values are enumerated (§7). The hybrid
+      interval's bounds are columns of `benefit.csv` (§7.8). G1 confirmations from this
+      file: the three executor readings above and the `analysis_id` table.
     - *New, user decision after P0:* `frac_unstable_eq`, the 07 D9 I.8 readout, is an
       exploratory secondary with no threshold (§7.5, §7.8).
