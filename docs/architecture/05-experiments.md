@@ -179,6 +179,13 @@ configs/
   file-by-file with SHA-256 in the gate-3 pre-registration amendment (§4.4). After that
   commit, editing a run config requires a new amendment — there is no such thing as a
   quiet config tweak.
+  - **Two layers (pre-freeze closure).** G3 freezes `configs/runs/*.yaml` with every
+    field except `lr` and `compute_cap_gpu_s`. Those two are written by the runner to
+    `configs/derived/{run_id}.json` (sweep winner; cap_S) when they become known. Each
+    derived file's sha256 is recorded in the ledger when written. The preflight checks
+    the frozen layer against the G3 manifest and each derived file against its ledger
+    record. *Why:* the preflight demands a G3 hash, but these two values only exist
+    mid-grid, so every Arm S run would otherwise be refused.
 - At launch, the runner copies the resolved config into `runs/{run_id}/config.yaml` and
   records its hash in `runs/{run_id}/meta.json`; the copy is what the run actually reads.
   **Why the copy:** if a bug is ever found in `gen_configs.py`, we can prove which runs
@@ -271,6 +278,26 @@ skeptic a commit hash and a set of content hashes and say: *check them yourself*
    license recorded at download; if it proves research-restrictive, AU-2 swaps to a
    pre-listed alternate under the standard logged-deviation procedure (`03-data.md`
    §2.2 + Flags) — the rule itself is prereg text so the swap can never look ad hoc.
+9. **Training protocol** (closure register, 2026-11-18). The [PIN:G1] rules of
+   `02-training.md` are copied into prereg §10.7. That covers:
+   - the loss and target normalization (§1.1);
+   - the optimizer, weight-decay groups, LR schedule formula, batch and the
+     gradient-accumulation fallback (§1.2);
+   - the epoch and mask-draw definitions (§1.3);
+   - the EMA schedule and its index (§1.4);
+   - the validation split and its mechanics (§1.5);
+   - the plateau rule and the fixed-horizon re-read (§1.6);
+   - the Arm S recipe, augmentation = none, and cap_S accounting (§2.1–§2.2);
+   - the LR-sweep protocol (§4.2);
+   - snapshot cadence and step rule (§6.2), precision (§7.1), the divergence policy and
+     the seed scheme (§7.3).
+
+   Values only gate 3 can fill are frozen here as *rules* and instantiated in amendment
+   1: the tabular epoch caps, the per-(cell, arm) micro-batch, the sweep grid size and
+   the SC variant. *Why:* the question itself promises "plateau-stopped,
+   total-compute-matched, equal-tuning-budget arms" (research-question, the
+   question statement), so the rules that implement those words must be as frozen as the
+   thresholds. Without this item nothing carried them into the freeze.
 
 **Stage B — gate 3 (the grid-freeze, after the pilot, still before any grid run).**
 Frozen: final slot membership (which named candidates fill TAB-1..3, the SC variant),
@@ -301,10 +328,11 @@ infrastructure); `git show prereg-v1`, then `sha256sum -c prereg/MANIFEST-v1.sha
 that commit must pass bit-for-bit.
 
 **Honesty note (also in §9):** a local git timestamp is good evidence, not proof — a
-determined forger can backdate commits. Two free strengtheners, left to the user's choice:
-push the tag to any existing free remote (an independent server records receipt time), or
-run OpenTimestamps on the manifest (free, but an external service — not assumed here). The
-paper will describe exactly what was done and claim no more.
+determined forger can backdate commits. Pushing the tag to a private free remote is a
+freeze step (prereg §2, step 5): an independent server records the receipt time, and the
+user names the remote at freeze time. OpenTimestamps on the manifest stays optional (free,
+but an external service) and is not assumed. The paper will describe exactly what was done
+and claim no more.
 
 ### 4.4 Amendments
 
@@ -315,6 +343,16 @@ alternates rule, a degradation-ladder activation) is its own numbered amendment 
 *what changed, why, which pre-listed rule authorized it, and what was already observed at
 the time*. The last clause is the anti-fooling device: an amendment filed after seeing
 partial results must say so, and the analysis treats anything it touched as exploratory.
+
+Every amendment is drafted by the executor and takes effect only after the user approves
+it in writing. The approval is its own ledger line (date, approver, amendment number).
+This covers amendment 1 (G3) and every ladder activation.
+
+A training-code bug found mid-grid is fixed on a new commit and filed as an amendment.
+The amendment lists the affected runs (those whose code path the fix touches) and what
+had been observed. The affected runs are re-executed from step 0 with their original
+seeds, funded from the reserve, and unaffected completed runs stand. The preflight
+accepts a new `code_commit` only for a run config that carries the amendment number.
 
 ---
 
@@ -403,11 +441,10 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   P5 budget risk: scaling row 10 by Table 11 gives ≈ 90 GPU-h instead of 43, so the plan
   rises to ≈ 224 h, or ≈ 236 h if the scratch row scales too. That is above the 180 h
   target, within the 240 h cap and the 300 GPU-h budget. The pilot-budget trigger below
-  decides) and the SC variant; verify from the measured timings that **no cell's
-  epoch exceeds ~10 min** (else that cell gets mid-epoch checkpointing — 06 §6.3's
-  epoch-boundary relaxation is licensed by this check); regenerate `configs/runs/`,
-  `cells.csv`, `queue.csv`; freeze the degradation ladder (§5.6); file amendment 1.
-  **Go only if** planned total
+  decides) and the SC variant; record the longest measured epoch. An epoch over ~10 min
+  lengthens only the window a crash can lose, and 99 §2.3 row 19 (checkpoints at epoch
+  boundaries only) stands; regenerate `configs/runs/`, `cells.csv`, `queue.csv`; freeze
+  the degradation ladder (§5.6); file amendment 1. **Go only if** planned total
   ≤ 180 h with ≥ 2 datasets per domain and all power requirements intact (decision-memo
   §4.2 change 4); otherwise **pilot-budget trigger → fallback**. *As decided by the user
   on 2026-11-18:* "planned total ≤ 180 h" is the two-threshold budget test below, (i)
@@ -437,9 +474,16 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
        - An alternate has no P1 timing run. It gets one, of the same shape (b1, `jepa`,
          seed 0, ≤ 30 epochs, ≈ 0.75 GPU-h at row 1's planning rate), charged to the
          reserve.
-       - An alternate whose timing run exceeds the VRAM envelope of 01 §7 is
-         infeasible. ALOI's 128 tokens are outside the 64-token envelope that §7
+       - The VRAM envelope is the **measured peak allocated memory ≤ 3.3 GiB at the
+         micro-batch fixed at G3** (constraints.md; 02 §1.2's gradient-accumulation
+         fallback), not a token count. An alternate whose timing run exceeds it is
+         infeasible. ALOI's 128 tokens are outside the 64-token envelope that 01 §7
          assumes (01 Flag 14).
+       - A P1 timing run that fails for a reason other than download or parse is
+         handled by cause. OOM even at micro-batch 64, or a crash that recurs on one
+         re-run, makes the slot infeasible, and the TAB ID rule or the alternates swap
+         applies. A non-finite loss does not, because the s/epoch measured before it
+         stands.
        - The primaries are checked in §1b order, each against the slot costs measured
          at P1.
     3. **If no feasible alternate remains**, the infeasible primary is dropped. That
@@ -501,8 +545,11 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
        *Status:* user-approved 2026-11-18. *Why:* subsampling SC keeps every cell,
        while dropping a slot loses three. 03 §6's gate-1 rule is applied unchanged
        inside L0.
-    3. **Independent of the level:** if the measured 3-point sweep estimate exceeds
-       25 h, §5.3's 2-point sweep applies at every level, as before.
+    3. **Independent of the level:** if the measured 3-point sweep estimate **for L0-A
+       (the full grid, before any cut), computed once at G3**, exceeds 25 h, §5.3's
+       2-point sweep applies at every level, as before. *Why once:* each combination
+       has a different sweep cost, and without this the comparison could be made per
+       combination and give different answers.
     4. **If no combination passes both tests**, the pilot-budget trigger fires →
        fallback (decision-memo §5 trigger 2; §8.2).
     5. **Outcome-blind.** Every input is pilot timing (and VRAM, for the TAB ID rule).
@@ -582,16 +629,21 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
 ### P2 — time series grid (~14 h: 27 `jepa` + 45 `sup` runs + probes)
 
 - **Order within the phase (and every grid phase):**
-  1. LR sweeps (§5.3) for all cells, both arms;
+  1. Arm P LR sweep (§5.3) for every cell;
   2. all `jepa` runs (3 seeds × 9 cells), each followed immediately by its feature-cache +
      probe/kNN fits (so `results.csv` rows exist before scratch runs start);
   3. per-cell compute caps derived (§5.4);
-  4. all `sup` runs (5 seeds × 9 cells), each followed by its own feature-cache +
+  4. Arm S LR sweep for every cell (each point at 25% of the cell's cap_S);
+  5. all `sup` runs (5 seeds × 9 cells), each followed by its own feature-cache +
      probe/kNN fits — the **uniform endpoint rule** (02-training §0, 04-evaluation §2):
      Arm S's supervised head is discarded at eval and the identical frozen probe is refit
      on its frozen trunk, so Δ never mixes readout effects; the head's own test accuracy
      is logged as a secondary sanity number only — endpoint rows written;
-  5. `rand` floors (probe-only, minutes).
+  6. `rand` floors (probe-only, minutes).
+
+  *Why the sweeps are split (pre-freeze closure):* the Arm S sweep horizon is 25% of
+  cap_S, and cap_S exists only after the cell's Arm P finals (§5.4; 02 §4.2), so one
+  up-front sweep for both arms could not be executed.
 - **QC gate (standard checklist §5.5)** + first **read-only interim**: within-domain
   Spearman and sign table computed and written to the gate ledger. *Read-only* means: the
   numbers are recorded, nothing downstream (thresholds, slots, caps) may change in
@@ -687,13 +739,22 @@ append entries in that format.
 
 1. **Completeness:** every planned run of the phase has `status=done` and all its
    endpoint rows exist (dedupe-key count check against the queue).
+   A run that reaches `failed` (3 attempts, 06 §8.1) blocks only its dependents (its
+   cell's cap_S and S configs), never other cells.
+   - If the cause is environmental, it is re-executed under the same seed and config,
+     keeping `.failed.{n}`.
+   - If the cause is code, the mid-grid fix rule of §4.4 applies.
+   - A run that still cannot complete is reported as missing, and completeness counts
+     it as resolved for gating.
 2. **Audit flags:** retrieval-bits audit run on the phase's final checkpoints; degenerate
    cells flagged with `status=flagged_degenerate` in `results.csv` (kept, flagged — never
    deleted).
 3. **Variance sanity:** per-cell seed SDs within the planning envelope (~1–2 pts,
    experiment-design §8). SDs wildly larger → power assumptions broken → pause and review
    before the next phase (this is a *review* trigger, not a threshold change — thresholds
-   are frozen).
+   are frozen). "Wildly larger" = a cell's seed SD above 4 pts (twice the planning
+   envelope's upper 2 pts). The review may only look for a bug (§4.4) or record the
+   fact. It never changes thresholds, seeds or arms.
 4. **Budget:** cumulative measured GPU-h vs plan; projected total =
    spent + Σ(remaining planned × measured-rate/planned-rate). Projected > 240 h →
    activate degradation ladder (§5.6). Projected > 240 h even after the full ladder →
@@ -703,7 +764,10 @@ append entries in that format.
    as G3's test (ii), and it is tested against the same 240 h cap (P1 → G3). G3's test
    (i), matrix ≤ 180 h, is a gate-3 planning test and is not re-run at phase gates.
 5. **Thermal/throughput:** weekly thermal summary from the monitor (06 §5); sustained
-   throughput < 75% of pilot rate → investigate before continuing.
+   throughput < 75% of pilot rate → investigate before continuing. 06's 60% alert is a
+   logged alert only. A run whose mean throughput is < 75% of the pilot rate stops the
+   queue at the next run boundary. The investigation may fix the environment (thermal,
+   background load), never the protocol.
 6. **Scoop watch:** weekly during P2–P6 (and at every gate): re-run the q1–q8 sweep;
    log "clean" or escalate the scoop trigger.
 7. **Read-only interim** (P2, P3 only): within-domain tables appended to the ledger.
@@ -715,11 +779,12 @@ never from improvisation — cutting *after seeing results* is otherwise a selec
 machine:
 
 1. Drop the P6 anchor `b3` cell (keep `b1`): −~15 h. L1-home-regime tie-in survives on b1.
-2. Drop attentive-probe deltas (secondary endpoint): −~1 h.
-3. Drop fixed-horizon sensitivity re-reads (analysis-only; costs re-eval time).
-4. SC: switch to the pre-listed subsample variant (if not already chosen at G3): size
-   measured at G3.
-5. Skip the optional held-out confirmation (it was always reserve-conditional).
+2. Drop attentive-probe deltas (secondary endpoint): −~1.5–3.5 GPU-h (estimate; 216 GPU
+   fits, closure register A44).
+3. Drop fixed-horizon sensitivity re-reads: seed 0 then stops at its plateau like seeds
+   1–2. This saves seed 0's continuation (≈ 5–8 GPU-h at planning rates, 02 §1.6) and 26
+   probe sets, so it saves training compute, not only re-eval time.
+4. Skip the optional held-out confirmation (it was always reserve-conditional).
 
 **Never cuttable:** seeds (3/5/3 floors), arms, any of the 3 domains, ≥2 datasets per
 domain, mediator logging, the retrieval audit. If the ladder cannot save the plan, the
@@ -732,8 +797,9 @@ drop one tabular slot and cut the sweep to 2 points. This ladder acts
 **at later phase gates**, against the 240 h cap, on whatever grid G3 froze. The two never
 re-decide each other's choices. A slot G3 dropped is not restored, and this ladder never
 drops a second dataset: "≥ 2 datasets per domain" is never cuttable, and after a G3 drop
-the tabular domain has exactly 2. If G3 already chose a subsampled SC variant, item 4
-here is spent.
+the tabular domain has exactly 2. SC is subsampled only at G3: re-subsampling or
+re-tokenizing after gate 3 is prohibited (03 §6; prereg §11), so the ladder carries no SC
+item.
 
 ---
 
@@ -1040,3 +1106,25 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
       needs at least 2 scored domains (user decision, 04 §7.3 item 3). G3 therefore
       records at most the count of scored domains, never the exact count. Wording only.
     Adjudication: `99-redteam-report.md` §6.4 line 47 and §6.5 line 26 (the narrowing: line 28; the minimum: line 30).
+
+17. **Pre-freeze closure, 2026-11-18.** Class A work orders from
+    `docs/superpowers/phase2-prep/closure-register.md` §3.1, applied to this document:
+    - A01: §4.2 Stage A item 9, the freeze vehicle for 02's training pins.
+    - A02: P2's order within the phase, with the Arm S sweep after the caps.
+    - A04: G3's 25 h sweep comparison is made once, for L0-A.
+    - A05: the two-layer config freeze (§3, generated set).
+    - A06: ladder items 2 and 3 re-costed and item 4 deleted (03 §6 and prereg §11 already
+      forbid re-subsampling SC after G3); the stale "item 4 is spent" sentence follows it.
+    - A07, A08: amendment approval and the mid-grid code-fix rule (§4.4).
+    - A09: failed runs (§5.5 item 1). The clause that scores the cell is held back until
+      Q1 is answered.
+    - A10: the variance and throughput reviews (§5.5 items 3 and 5).
+    - A11: the tag push is a freeze step (§4.3).
+    - A12: the VRAM envelope and timing-run failures (G3, TAB ID rule).
+    - A13: no mid-epoch checkpointing (G3).
+
+    Not applied, because they wait on Q7: A03 (sweep run count and cost, which also covers
+    the 15–20 h figures in §5.3, the G3 table and this Flag 1) and A14 (thermal discount D).
+    Those figures therefore still read as they did, and they are planning numbers that the
+    register's §4 estimates supersede once Q7 is answered. The ≈ 1.5–3.5 and ≈ 5–8 GPU-h
+    figures in ladder items 2 and 3 are estimates, not measurements.
