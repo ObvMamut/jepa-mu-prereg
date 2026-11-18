@@ -595,7 +595,7 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     (= T·D_raw when every token has width D_raw). The CIFAR anchor has
     N = 64·48 = 3,072. `tokenizers.flatten` produces x as a C-contiguous float64 (n, N)
     array (exact from float16/float32), and `tokenizers.coord_token_index` gives the (N,)
-    int64 token of each coordinate (03 §1b.4, line 425).
+    int64 token of each coordinate (03 §1b.4, the paragraph that defines N).
   - Samples: the n = min(n_train, 20,000) **train-split** rows listed in the dataset's
     `mu_subsample.json` (01 §6.2, 03 §5.1), in file order. 01 §6.2 calls this sample count
     "N". 07 follows the paper instead: N is the dimension of x and n is the number of
@@ -3212,11 +3212,16 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
 
         So the tokenized x, the mask draws and their moments, and the backbone recipes
         are production's own, and **this review did not check them independently**.
-        Each now has its own clean-room check. The tokenizers check is complete and
-        matches (`docs/audits/cleanroom-tokenizers-2026-11-18.md`). The masks check is
-        complete and faithful (`docs/audits/cleanroom-masks-2026-11-18.md`), but it shows
-        that the mask moments and p_tgt the fixture feeds into μ come from the hashed
-        `masks.py` stream, not from 07's text (Flag 40).
+        - `tokenizers` and `masks` have since had their own clean-room checks.
+          - The tokenizers check matches
+            (`docs/audits/cleanroom-tokenizers-2026-11-18.md`).
+          - The masks check is faithful (`docs/audits/cleanroom-masks-2026-11-18.md`).
+            It shows that the mask moments and p_tgt the fixture feeds into μ come from
+            the hashed `masks.py` stream, not from 07's text (Flag 40).
+        - `recipes` has **no** clean-room check. It is a 192-line loader of the frozen
+          backbone YAMLs. It is covered instead by `tests/models/test_models.py`, which
+          checks the recipe values against 01's spec, and by `test_init_parity_with_torch`
+          in `tests/mu/test_core.py`, which checks the D6 draws it parametrizes.
       - *Choices steered by docstrings.* Two of the oracle's choices came from docstrings
         it was allowed to read, not from 07, so agreement on them is weaker evidence that
         07 suffices.
@@ -3246,11 +3251,17 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
       - no c_k < 0;
       - no multiblock mask, so no p_tgt that varies from draw to draw;
       - no mixed smoke setting and no escalation;
-      - no audio domain, so θ\* is never a median over 9 cells;
+      - data-side exclusion only at exact zeros (the 8 empty one-hot slots of the
+        fixture's tabular row), with no a_k near the 1e-12 relative floor;
+      - no audio rows on the fixture, and its θ\* medians are over 6 cells (ts, even) and
+        3 cells (tab, odd). It never takes a median over 9 cells, which the real pool's ts
+        and tab domains use (the real audio domain has 6);
       - 8 init draws, not 64.
 
-      The extended fixture that covers the first five (Task 13) is being built. **The
-      re-run of the oracle against production on it is pending.**
+      The extended fixture (Task 13) is being built. It adds a boundary pair, c_k < 0, a
+      multiblock row, a mixed smoke setting and a 9-cell audio domain. It does not add a
+      near-floor a_k or 64 draws. **The re-run of the oracle against production on it is
+      pending.**
     - *What changed.* F1–F14 write production's behaviour into 07, citing the function
       that implements each one, so the paper has a single source. **No code changes, and no
       value filed at G1 changes.** These fixes close the 18 ambiguities.
