@@ -298,6 +298,10 @@ Flag 11).
 - **C1:** `c1_log_size(n_train)` returns `math.log10(n_train)` for an int n_train ≥ 1. A bool
   or a float is rejected, because a count that arrives as a float has been computed
   somewhere it should not have been.
+  *n_train as built (07 §7.1, "C1 and C2, as built"):* the caller passes the row count of the
+  processed `train.npz` array `x` (`int(arrays["x"].shape[0])` in `predict.load_train`).
+  `mu/reader.py` has already checked that it equals the manifest's `split_counts.train`,
+  so the two sources cannot disagree.
 - **C2, the floor:** "#nonzero" means #{λ_i > 10⁻¹²·λ_max}, with a strict `>`. It is 07 D7's
   relative floor, imported from the frozen `spectrum.py` as `EXCLUDE_REL` rather than
   restated, so the two cannot drift apart. Why: on the null space, `eigh` returns rounding-level values of
@@ -306,6 +310,13 @@ Flag 11).
 - **C2, the input:** one descending float64 spectrum. An ascending one is rejected, not
   sorted, because it most likely means `eigh`'s output was passed without the reversal.
   Fewer than 2 ranks above the floor raise an error. The OLS is the closed form of §6.1 P10.
+- **C2, the arithmetic (07 §7.1, "C1 and C2, as built"):** the logs are natural
+  (`np.log(np.arange(1, k + 1, dtype=np.float64))` for the ranks and `np.log(lam[:k])` for
+  the eigenvalues). The OLS is P10's closed form with every sum taken by `math.fsum`:
+  ū = fsum(u)/k, v̄ = fsum(v)/k, slope = fsum((u_i − ū)(v_i − v̄)) / fsum((u_i − ū)²).
+  Why pin the base and the function: the slope does not depend on the log base in exact
+  arithmetic, but it does in float64, and `math.log` and `np.log` can differ in the last
+  bit.
 - **Why the argument is `lam_centred`, shown by a test:** X has covariance eigenvalues
   ∝ i⁻². C2 on `lam_centred` is −2.009, and adding a mean of 10³ to every coordinate leaves
   it unchanged to 2·10⁻¹⁵. C2 on `lam` of the shifted X is −4.16: the mean's rank-one term
@@ -1149,3 +1160,11 @@ adjudication in `99-redteam-report.md` §6.4).**
       paper must not present such a pass as H2 holding across domains.
     - *What does not change.* The frozen θ\*, `>=`, the 9 / 6 / 9 set, the 21-cell
       arithmetic, and the absolute 12 (user-confirmed at the same checklist).
+
+**Added 2026-11-18 (the clean-room review of 07; adjudication in `99-redteam-report.md`
+§6.5 line 27).**
+
+14. **§6, C1 and C2 as implemented — the input and arithmetic are now mirrored from 07
+    §7.1 (07 Flag 38, F11).** C1's `n_train` is the row count of `train.npz`'s `x`, and C2
+    uses natural logs and the `math.fsum` closed-form OLS. These were implemented that way
+    already, so no value and no rule changes. This is documentation only.

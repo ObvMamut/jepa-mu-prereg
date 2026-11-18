@@ -1008,6 +1008,29 @@ path, the clean-room review).
       later data-layer fix fail Phase 2's `verify --hash-only`. The bytes stay pinned,
       because the manifests carry the sha256 values and the manifests are frozen.
     - Training and evaluation still use `registry.load_arrays`. Only μ's path changed.
+27. *07 Flag 38 — clean-room clarifications F1–F14 (D1, D2, D5, D6, D8, D11, D13, D15, §7,
+    §7.1; the clean-room review, commit `f837ea6`):* **ACCEPT** (controller ruling;
+    documentation now matches the code).
+    - An implementation of μ written from 07 alone, without the μ code, its tests or its
+      goldens, matched production on all 49,469 cell values of the 30 fixture cells at
+      `%.12g`. It also matched on `degeneracy_report.json`, `smoke_pair.json` and the CSV.
+      - In process, 34,640 of the 34,670 cell floats are bit-identical. The other 30 are
+        the report-only `overlap_median`, at most 9.2e-16 apart.
+      - `aggregate.unstable_count` matched the brute force on 900 adversarial boundary
+        cases.
+    - No production defect was found. But 07 left 18 choices open (A1–A18). F1–F14 write
+      production's choice into 07, citing the function that implements each one, and they
+      close all 18. No code changes, and no G1 value changes.
+    - The material fixes:
+      - D1's bit-exactness across implementations now rests on a §7 "Evaluation order"
+        row (F1).
+      - The bytes behind the two gate-1 hash columns are pinned (F2).
+      - The μ subsample's draw (`splits.subset`) and its read path (`mu/reader.py`) are
+        stated (F3).
+      - p_tgt is the pooled target fraction (F4).
+    - 04 §6 should mirror 07 §7.1's new "C1 and C2, as built" paragraph (F11). It now does
+      (04 Flag 14).
+    - Source: `docs/audits/cleanroom-mu-estimator-2026-11-18.md`, §2–§5.
 
 ---
 
