@@ -26,8 +26,7 @@ Into ``--out`` (nothing is overwritten; the directory appears atomically, comple
                               the escalation, and the mask-grid readout
     OUTPUTS.sha256            sha256sum lines for all of the above and ../predictions-v1.csv,
                               sorted by path, written last
-    ../predictions-v1.csv     07 §7's 30 columns + ``c3_mst_slope`` (controller ruling,
-                              2026-11-18), one line per cell, sorted by cell_id
+    ../predictions-v1.csv     the 31 columns of 07 §7, one line per cell, sorted by cell_id
 
 How a pool row is computed (07 D2-D8, D13)
 ------------------------------------------
@@ -61,8 +60,8 @@ Readings (07 is silent or loose; each is the choice most consistent with D1-D15)
   identity fields ``cell_id, dataset, backbone, domain, role``, ``c1_log_size``,
   ``c2_spectral_slope``, ``c3_mst_id``, ``c3_mst_slope``, ``c3_n_distinct``,
   ``mu_subsample_sha256``, ``mask_moments_sha256``, ``n_modes``, ``n_excluded``. The CSV is a
-  pure projection of the cell files. Its 31st column ``c3_mst_slope`` follows 07 §7's 30 and
-  ``c3_mst_id`` is an empty field when d is undefined (controller ruling, Task 12 review).
+  pure projection of the cell files. Its last column is ``c3_mst_slope`` (07 §7 lists all 31),
+  and ``c3_mst_id`` is an empty field when d is undefined (controller ruling, Task 12 review).
 * ``dataset`` is the pool row's slug (so ``cell_id == f"{dataset}__{backbone}"``); the
   registry slug whose files a smoke row reads (``cifar100``) is configuration, not output.
 * ``mu_subsample_sha256`` = sha256 of ``x.tobytes()``: the exact (n, N) C-contiguous float64
@@ -95,6 +94,11 @@ Readings (07 is silent or loose; each is the choice most consistent with D1-D15)
   are keyed by pool slug, and the fixture must stay small).
 * An existing ``--out`` or CSV is never overwritten: superseded outputs are moved by hand
   (plan Task 14 Step 4), not clobbered.
+* ``--data-root`` defaults to ``<repo>/data``, anchored on ``REPO_ROOT`` as the config paths
+  are, so the default does not depend on the working directory.
+* Threads are checked three times: ``main`` asserts one thread per pool *before*
+  ``threadpool_limits`` (the only point where a failed import-time pin is still visible), and
+  ``run`` asserts again inside it, before and after the computation.
 """
 
 # Thread pinning comes first (06 §6.1, 07 §7). BLAS and OpenMP size their thread pools once,
@@ -141,11 +145,11 @@ from jepa_mu.utils.hashing import canonical_json, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PIPELINE_YAML = REPO_ROOT / "configs" / "mu" / "pipeline.yaml"
+DATA_ROOT = REPO_ROOT / "data"  # the --data-root default: anchored like the config, not on cwd
 FIXTURE_POOL = "pool.yaml"
 OUTPUTS_FILE = "OUTPUTS.sha256"
 
-# 07 §7: the predictions CSV, column for column: plan Task 13's 24 + six appended = 30 (07 §7),
-# then ``c3_mst_slope`` (controller ruling from the Task 12 review, 2026-11-18) = 31.
+# 07 §7: the predictions CSV, column for column: the 31 columns of 07 §7, in its order.
 CSV_COLUMNS = (
     "cell_id", "dataset", "backbone", "domain", "role",
     "unstable_count", "unstable_count_sd", "unstable_count_min", "unstable_count_max",
@@ -810,8 +814,11 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def write_outputs(out: Path, csv_name: str, result: Mapping[str, Any]) -> None:
-    """Stage everything, write ``OUTPUTS.sha256`` last, then move the CSV and the directory into
-    place. A crash leaves no half-written ``out``; nothing existing is overwritten."""
+    """Stage everything, write ``OUTPUTS.sha256`` last, then move the directory and only then the
+    CSV into place. A crash leaves no half-written ``out``; nothing existing is overwritten. The
+    one non-atomic step is between the two moves: a crash there leaves ``out`` without the CSV,
+    which ``verify`` reports (``MISSING ../predictions-v1.csv``), never a lone CSV that would
+    read as a finished run. Recovery: move ``out`` aside and run again."""
     out = Path(out)
     csv_path = out.parent / csv_name
     for p in (out, csv_path):
@@ -832,8 +839,8 @@ def write_outputs(out: Path, csv_name: str, result: Mapping[str, Any]) -> None:
                for p in stage.rglob("*") if p.is_file()}  # fmt: skip
     listing[f"../{csv_name}"] = sha256_file(stage_csv)
     _write_text(stage / OUTPUTS_FILE, "".join(f"{listing[k]}  {k}\n" for k in sorted(listing)))
-    os.replace(stage_csv, csv_path)
     os.replace(stage, out)
+    os.replace(stage_csv, csv_path)
 
 
 def run(cfg: Config, data_root: Path, out: Path, log=None) -> dict[str, Any]:
@@ -853,14 +860,17 @@ def run(cfg: Config, data_root: Path, out: Path, log=None) -> dict[str, Any]:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -I -m jepa_mu.mu.predict", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
-    ap.add_argument("--data-root", type=Path, default=None, help="default: data")
+    ap.add_argument("--data-root", type=Path, default=None, help="default: <repo>/data")
     ap.add_argument("--out", type=Path, required=True, help="e.g. prereg/mu-v1")
     ap.add_argument("--fixture", type=Path, default=None,
                     help="a fixture data root holding pool.yaml (replaces --data-root)")  # fmt: skip
     args = ap.parse_args(argv)
     if args.fixture is not None and args.data_root is not None:
         ap.error("--fixture DIR is the data root; do not also pass --data-root")
-    data_root = args.fixture if args.fixture is not None else (args.data_root or Path("data"))
+    # Before threadpool_limits: inside it every pool reads 1 thread, so only this call can see
+    # that the import-time pin above failed (numpy loaded first, by a wrapper or a sitecustomize).
+    assert_single_threaded()
+    data_root = args.fixture if args.fixture is not None else (args.data_root or DATA_ROOT)
     cfg = load_config(args.fixture)
     result = run(cfg, data_root, args.out)
     sp = result["smoke_pair"]

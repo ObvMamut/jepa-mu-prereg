@@ -23,6 +23,7 @@ not carry (``frac_unstable_replicate``, ``t_modes_per_draw``, the reports).
 
 import ast
 import copy
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -40,7 +41,8 @@ import yaml
 
 import jepa_mu
 from jepa_mu.data import registry, splits  # test-only: the frozen code may not import them
-from jepa_mu.data.masks import MASK_SPECS
+from jepa_mu.data.masks import MASK_SPECS, keep_moments, mu_draws
+from jepa_mu.data.tokenizers import coord_token_index, flatten, spec_for, tokenize
 from jepa_mu.mu import aggregate, predict, reader, verify
 from jepa_mu.utils.hashing import canonical_json, write_sha256_manifest
 
@@ -49,7 +51,7 @@ SRC = Path(jepa_mu.__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "mu_fixture"
 GOLDEN = ROOT / "tests" / "golden" / "mu_fixture_predictions.csv"
 PIPELINE = ROOT / "configs" / "mu" / "pipeline.yaml"
-GOLDEN_OUTPUTS_SHA256 = "af08ca7173c782bc515facefaca02134e33951905ea71737787a4d878e14124b"
+GOLDEN_OUTPUTS_SHA256 = "87d49e65e4cb663f03b6db0d1a88f839bdf3bc7fe63903a7621d16a11957f415"
 
 # 07 §7, copied literally: the 30 columns, then the controller's 31st (Task 12 review ruling).
 SPEC_COLUMNS = [
@@ -293,7 +295,7 @@ def test_csv_header_rows_and_serialization(run):
     assert rows[0] == SPEC_COLUMNS and len(SPEC_COLUMNS) == 31
     body = rows[1:]
     cfg = predict.load_config(FIXTURE)
-    assert len(body) == sum(len(r.backbones) for r in cfg.pool) == 30
+    assert len(body) == sum(len(r.backbones) for r in cfg.pool) == 41
     assert [r[0] for r in body] == sorted(r[0] for r in body)
     assert all(len(r) == 31 for r in body)
     col = {name: i for i, name in enumerate(SPEC_COLUMNS)}
@@ -370,12 +372,115 @@ def test_cell_json_fields(run):
     assert by["fxtab__b1"]["n_excluded_data"] > 0  # R6's empty pooled slots (D7)
 
 
+def test_boundary_pair_reaches_the_eps_audits(run):
+    """07 D1's boundary audit end to end. make_mu_fixture calibrates fxpisbnd's gain so one pair
+    of one draw sits at r·t = 1 + 0.3 eps: inside (1, 1 + eps], so ``unstable_count`` and
+    ``_eps_lo`` count it and ``_eps_hi`` does not. Recounted from the stored factors."""
+    cells = _cells(run)
+    split = {cid for cid, c in cells.items()
+             if c["unstable_count_eps_lo"] != c["unstable_count_eps_hi"]}  # fmt: skip
+    assert "fxpisbnd__b1" in split
+    c = cells["fxpisbnd__b1"]
+    n_draws = len(c["counts_per_draw"])
+    assert c["unstable_count"] == c["unstable_count_eps_lo"]
+    assert c["unstable_count_eps_lo"] - c["unstable_count_eps_hi"] == 1 / n_draws
+    r = np.array(c["r_modes"])
+    products = [r[:, None] * np.array([v for v in t if v is not None])[None, :]
+                for t in c["t_modes_per_draw"]]  # fmt: skip
+    for thresh, field in ((aggregate.THRESH_LO, "unstable_count_eps_lo"),
+                          (aggregate.THRESH_HI, "unstable_count_eps_hi")):  # fmt: skip
+        assert np.mean([int((m > thresh).sum()) for m in products]) == c[field]
+    near = [float(m.flat[np.argmin(np.abs(m - 1.0))]) for m in products]
+    assert sum(abs(v - 1.0) < aggregate.EPS for v in near) == 1  # one pair, in one draw
+    assert min(near, key=lambda v: abs(v - 1.0)) == pytest.approx(
+        1.0 + 0.3 * aggregate.EPS, abs=1e-9
+    )
+
+
+def test_negative_c_takes_the_abs_branch(run):
+    """07 D2: r_k = |c_k| / a_k. fxaub's two strong sparse factors make two c_k negative; an
+    independent numpy recomputation of c from the fixture's train rows agrees with the filed
+    ``n_negative_c`` and ``r_modes``, so the |c| branch is reached and taken."""
+    cfg = predict.load_config(FIXTURE)
+    row = next(r for r in cfg.pool if r.slug == "fxaub")
+    manifest = reader.read_manifest(row.data, FIXTURE)
+    x_all = reader.load_train(row.data, FIXTURE, manifest)["x"]
+    idx, _ = reader.load_index(row.data, "mu_subsample", FIXTURE, manifest, x_all.shape[0])
+    spec = spec_for(row.tokenizer, manifest)
+    x = flatten(tokenize(spec, x_all[idx]))
+    draws = mu_draws(MASK_SPECS[row.mask], np.random.default_rng(cfg.seed_mask), cfg.n_mask_draws)
+    rho, p_outer = keep_moments(draws.context)
+    tok = coord_token_index(spec)
+    sigma = x.T @ x / x.shape[0]
+    s11 = sigma * np.asarray(p_outer)[np.ix_(tok, tok)]
+    sx1 = sigma * np.asarray(rho)[tok][None, :]
+    a, v = np.linalg.eigh((s11 + s11.T) / 2)
+    a, v = a[::-1], v[:, ::-1]
+    c = np.einsum("ik,ij,jk->k", v, sx1, v)
+    assert int((c < 0).sum()) == 2
+    for b in row.backbones:
+        cell = _cells(run)[f"fxaub__{b}"]
+        assert cell["n_negative_c"] == 2 and cell["n_valid_data"] == a.size
+        np.testing.assert_allclose(cell["r_modes"], np.abs(c) / a, rtol=1e-7)
+        assert min(cell["r_modes"]) > 0
+    assert {cid for cid, c in _cells(run).items() if c["n_negative_c"]} == {
+        f"fxaub__{b}" for b in row.backbones
+    }
+
+
+def test_multiblock_row_reaches_the_output(run):
+    """D13's multiblock masks on a primary row (fxaua: 64 tab tokens, the cifar100 mask): each
+    draw is sample 0 of its own 256-sample collated batch (``mu_draws``), the target union's size
+    varies from draw to draw, and the cell's p_tgt and mask-moment hash are those draws' (D3, D5),
+    so p_tgt is not k/64 for any fixed k."""
+    cfg = predict.load_config(FIXTURE)
+    row = next(r for r in cfg.pool if r.slug == "fxaua")
+    assert MASK_SPECS[row.mask].kind == "multiblock" and MASK_SPECS[row.mask].n_tokens == 64
+    draws = mu_draws(MASK_SPECS[row.mask], np.random.default_rng(cfg.seed_mask), cfg.n_mask_draws)
+    sizes = np.asarray(draws.target).sum(axis=1)
+    assert len(np.unique(sizes)) > 1  # a variable-size target union
+    rho, p_outer = keep_moments(draws.context)
+    rho = np.ascontiguousarray(rho, dtype=np.float64)
+    p_outer = np.ascontiguousarray(p_outer, dtype=np.float64)
+    sha = hashlib.sha256(rho.tobytes() + p_outer.tobytes()).hexdigest()
+    recs = run["result"]["records"]
+    for b in row.backbones:
+        rec = recs[f"fxaua__{b}"]
+        assert rec["p_tgt"] == float(np.asarray(draws.target).mean())
+        assert rec["mask_moments_sha256"] == sha
+    p_tgt = recs["fxaua__b1"]["p_tgt"]
+    assert p_tgt * 64 != round(p_tgt * 64)
+    assert {MASK_SPECS[r.mask].kind for r in cfg.pool} == {
+        "ts_span", "tab_subset", "spec_block", "multiblock"
+    }  # fmt: skip
+
+
+def test_audio_row_runs_end_to_end(run):
+    """An audio primary on audio's real path: float16 x (03 §7) read through the reader,
+    tokenized by the ``spec`` tokenizer and masked by ``spec_block`` (pre-run review, Minor 7)."""
+    cfg = predict.load_config(FIXTURE)
+    row = next(r for r in cfg.pool if r.slug == "fxauc")
+    manifest = reader.read_manifest(row.data, FIXTURE)
+    x = reader.load_train(row.data, FIXTURE, manifest)["x"]
+    assert row.domain == "audio" and row.role == "primary" and x.dtype == np.float16
+    assert spec_for(row.tokenizer, manifest).kind == "spec"
+    assert MASK_SPECS[row.mask].kind == "spec_block"
+    recs = run["result"]["records"]
+    for b in row.backbones:
+        rec = recs[f"fxauc__{b}"]
+        assert rec["n_valid_data"] + rec["n_excluded_data"] == x[0].size  # N = 32 x 32
+        assert rec["h2_predicted_positive"] is (
+            rec["frac_unstable"] >= run["result"]["theta_star"]["audio"]
+        )
+
+
 def test_h2_fields(run):
     res = run["result"]
     recs = res["records"]
     prim = {d: [c for c, v in recs.items() if v["role"] == "primary" and v["domain"] == d]
-            for d in ("ts", "tab")}  # fmt: skip
-    assert {d: len(cs) for d, cs in prim.items()} == {"ts": 6, "tab": 3}
+            for d in ("ts", "audio", "tab")}  # fmt: skip
+    assert {d: len(cs) for d, cs in prim.items()} == {"ts": 6, "audio": 9, "tab": 3}
+    assert set(res["theta_star"]) == {"ts", "audio", "tab"}
     for d, cs in prim.items():
         assert res["theta_star"][d] == float(np.median([recs[c]["frac_unstable"] for c in cs]))
     for v in recs.values():
@@ -385,16 +490,20 @@ def test_h2_fields(run):
             theta = res["theta_star"][v["domain"]]
             assert v["theta_star_domain"] == theta
             assert v["h2_predicted_positive"] is (v["frac_unstable"] >= theta)
-    # The odd tab median IS a cell's value; `>=` (not `>`) predicts that cell positive (07 D13).
-    tied = [c for c in prim["tab"] if recs[c]["frac_unstable"] == res["theta_star"]["tab"]]
-    assert len(tied) == 1 and recs[tied[0]]["h2_predicted_positive"] is True
+    # An odd median (tab n = 3, audio n = 9, the real pool's n) IS a cell's value; `>=` (not `>`)
+    # predicts that cell positive (07 D13). The even ts median (n = 6) is a midpoint.
+    for d in ("tab", "audio"):
+        tied = [c for c in prim[d] if recs[c]["frac_unstable"] == res["theta_star"][d]]
+        assert len(tied) == 1 and recs[tied[0]]["h2_predicted_positive"] is True, d
+        below = [c for c in prim[d] if recs[c]["frac_unstable"] < res["theta_star"][d]]
+        assert len(below) == len(prim[d]) // 2, d
 
 
 def test_degeneracy_report(run):
     rep = json.loads((run["out"] / "degeneracy_report.json").read_text())
     recs = run["result"]["records"]
     grid = sorted(c for c, v in recs.items() if v["role"] == "primary")
-    assert rep["n_cells"] == len(grid) == 9  # n_expected follows the fixture's grid
+    assert rep["n_cells"] == len(grid) == 18  # n_expected follows the fixture's grid
     assert [row["cell_id"] for row in rep["cells"]] == grid
     expected = aggregate.degeneracy_report(recs, grid, n_expected=len(grid))
     assert canonical_json(rep) == canonical_json(expected)
@@ -405,7 +514,7 @@ def test_smoke_pair(run):
     sp = json.loads((run["out"] / "smoke_pair.json").read_text())
     assert set(sp) == {"grid", "r_max", "pair", "escalation", "mask_grid_readout"}
     grid = sp["grid"]
-    assert [g["gain"] for g in grid] == sorted(g["gain"] for g in grid) and len(grid) == 10
+    assert [g["gain"] for g in grid] == sorted(g["gain"] for g in grid) and len(grid) == 12
     for g in grid:
         assert g["class"] == ("zero" if g["unstable_count_max"] == 0 else
                               "positive" if g["unstable_count_min"] >= 1 else "mixed")  # fmt: skip
@@ -414,6 +523,14 @@ def test_smoke_pair(run):
     assert sp["escalation"] is None
     assert sp["pair"] == {"mulo": zero[0]["slug"], "muhi": pos[-1]["slug"],
                           "mulo_gain": zero[0]["gain"], "muhi_gain": pos[-1]["gain"]}  # fmt: skip
+    # The calibrated fxpismix (make_mu_fixture) is the one mixed setting, and it lies strictly
+    # between -muhi and -mulo, so D13's order check 3 passes on a real mixed class.
+    slugs = [g["slug"] for g in grid]
+    mixed = [g for g in grid if g["class"] == "mixed"]
+    assert [g["slug"] for g in mixed] == ["fxpismix"]
+    assert slugs.index(sp["pair"]["muhi"]) + 1 == slugs.index("fxpismix")
+    assert slugs.index("fxpismix") + 1 == slugs.index(sp["pair"]["mulo"])
+    assert mixed[0]["unstable_count_min"] == 0 < mixed[0]["unstable_count_max"]
     anchor = json.loads((run["out"] / "cells" / "fxanchor__b1.json").read_text())
     assert sp["r_max"] == max(anchor["r_modes"])
     ro = sp["mask_grid_readout"]
@@ -422,6 +539,26 @@ def test_smoke_pair(run):
     cells = _cells(run)
     assert ro["frac_rep_lo"] == cells[f"{ro['lo']}__b1"]["frac_unstable_replicate"]
     assert ro["frac_rep_hi"] == cells[f"{ro['hi']}__b1"]["frac_unstable_replicate"]
+
+
+def test_smoke_pair_escalates_on_the_fixtures_summaries(run):
+    """D13's escalation path on real summaries. One pool has one gain grid, so a passing pair
+    (above) and an escalation cannot both come from one run; ``smoke_pair`` is run on the
+    fixture's own records with the gain grid cut down instead."""
+    cfg = predict.load_config(FIXTURE)
+    recs = run["result"]["records"]
+    r_max = max(recs["fxanchor__b1"]["r_modes"])
+
+    def escalation(keep):
+        pool = tuple(r for r in cfg.pool if r.grid != "gain" or keep(r.gain))
+        sp = predict.smoke_pair(dataclasses.replace(cfg, pool=pool), recs, r_max)
+        assert sp["pair"] is None
+        return sp["escalation"], [g["class"] for g in sp["grid"]]
+
+    reason, classes = escalation(lambda g: g < 10.0)  # every zero setting dropped
+    assert reason == "no_zero_setting" and "mixed" in classes and "zero" not in classes
+    reason, classes = escalation(lambda g: g != 1.0)  # g = 1 dropped: check 1 cannot pass
+    assert reason == "order_check_failed:1" and classes[0] == "positive"
 
 
 def test_equal_rows_hold_and_are_enforced(run):
@@ -466,6 +603,10 @@ P, Z, M = "positive", "zero", "mixed"
         ([P, P, P, Z, Z], ("r_modes", 4, [2.0, 1.25]), None, "order_check_failed:5"),
         ([P, P, P, Z, Z], ("p_tgt", 1, 0.44), None, "order_check_failed:5"),
         ([P, P, P, P, P], ("p_tgt", 1, 0.44), None, "order_check_failed:5"),  # wins over no_zero
+        # 07 D13 F13 (f837ea6) pins it: checks 2 and 3 run only with both a zero and a positive
+        # setting, so a mixed setting below -muhi, or three mixed, give no_zero_setting.
+        ([P, M, P, P, M], None, None, "no_zero_setting"),
+        ([P, P, M, M, M], None, None, "no_zero_setting"),
     ],
 )
 def test_select_pair(classes, edit, pair, reason):
@@ -648,7 +789,7 @@ def test_reader_mirrors_registry():
     fixture dataset: same manifest path, manifest, processed dir, train arrays (bytes, dtype,
     shape) and index files."""
     slugs = _fixture_slugs()
-    assert len(slugs) == 6
+    assert len(slugs) == 9
     for slug in slugs:
         assert reader.manifest_path(slug, FIXTURE) == registry.manifest_path(slug, FIXTURE)
         manifest = reader.read_manifest(slug, FIXTURE)
@@ -758,6 +899,104 @@ def test_never_overwrites(tmp_path):
         _run_fixture(out)
 
 
+def test_never_overwrites_the_csv(run, tmp_path, monkeypatch):
+    """The pre-registered CSV is never replaced: a CSV next to a fresh ``--out`` stops ``run``
+    before any compute, and ``write_outputs`` refuses on its own as well."""
+    csv = tmp_path / "predictions-v1.csv"
+    csv.write_text("filed\n")
+
+    def no_compute(*a, **k):
+        raise AssertionError("computed before refusing")
+
+    monkeypatch.setattr(predict, "compute", no_compute)
+    with pytest.raises(FileExistsError, match="predictions-v1.csv"):
+        _run_fixture(tmp_path / "mu-v1")
+    with pytest.raises(FileExistsError, match="predictions-v1.csv"):
+        predict.write_outputs(tmp_path / "mu-v1", "predictions-v1.csv", run["result"])
+    assert csv.read_text() == "filed\n" and not (tmp_path / "mu-v1").exists()
+
+
+def test_directory_lands_before_the_csv(run, tmp_path, monkeypatch):
+    """A crash between the two moves leaves ``mu-v1/`` without its CSV, which verify reports,
+    never a lone CSV that reads as a finished P0 (review Minor 6)."""
+    real, moved = os.replace, []
+
+    def crash_second(src, dst):
+        moved.append(Path(dst).name)
+        if len(moved) == 2:
+            raise OSError("crash between the two moves")
+        return real(src, dst)
+
+    monkeypatch.setattr(predict.os, "replace", crash_second)
+    out = tmp_path / "mu-v1"
+    with pytest.raises(OSError, match="crash"):
+        predict.write_outputs(out, "predictions-v1.csv", run["result"])
+    monkeypatch.undo()
+    assert moved == ["mu-v1", "predictions-v1.csv"]
+    assert out.is_dir() and not (tmp_path / "predictions-v1.csv").exists()
+    assert verify.check_outputs(out) == ["MISSING ../predictions-v1.csv"]
+
+
+def _stub_compute(monkeypatch, seen: list[int]) -> None:
+    """``compute`` with the per-row work and the two reports stubbed: only its own bookkeeping
+    (domain cells, the 07 §7.1 count assertion, D9's n_expected) runs."""
+    ds = type("DS", (), {"r": np.ones(1), "a_all": np.ones(1)})()
+
+    def row(r, cfg, data_root, recipes):
+        cells = {f"{r.slug}__{b}": (None, {"frac_unstable": 0.5}) for b in r.backbones}
+        return predict.RowResult(ds, {}, cells)
+
+    monkeypatch.setattr(predict, "load_recipe", lambda b, root: None)
+    monkeypatch.setattr(predict, "compute_row", row)
+    monkeypatch.setattr(predict, "side_ablations", lambda cells, primary: {c: {} for c in cells})
+    monkeypatch.setattr(predict, "smoke_pair", lambda cfg, summaries, r_max: {})
+
+    def report(summaries, grid, n_expected):
+        seen.append(n_expected)
+        return {}
+
+    monkeypatch.setattr(predict, "degeneracy_report", report)
+
+
+def _primaries(cfg, counts: dict[str, int]) -> tuple:
+    """The fixture pool with its primaries replaced by ``counts[d] / 3`` stand-ins per domain."""
+    template = next(r for r in cfg.pool if r.role == "primary")
+    fake = tuple(dataclasses.replace(template, slug=f"{d}{i}", domain=d, data=f"{d}{i}")
+                 for d, n in counts.items() for i in range(n // 3))  # fmt: skip
+    return fake + tuple(r for r in cfg.pool if r.role != "primary")
+
+
+@pytest.mark.parametrize(
+    ("counts", "grid", "error"),
+    [
+        (None, None, "primary cells per domain"),  # the fixture's 6/9/3 is not 07 §7.1's 9/6/9
+        ({"ts": 9, "audio": 6, "tab": 9}, 24, None),  # the real counts pass
+        ({"ts": 12, "audio": 6, "tab": 9}, 24, "primary cells per domain"),
+        ({"ts": 12, "audio": 6, "tab": 9}, 27, None),  # passes; n_expected stays 24 (D9)
+    ],
+)
+def test_real_pool_counts_are_asserted(monkeypatch, counts, grid, error):
+    """The branch only P0 executes (``cfg.fixture`` False): 07 §7.1's per-domain primary cells
+    and D9's 24 grid cells are asserted, and D9's n_expected is the constant 24, not the count."""
+    cfg = predict.load_config(FIXTURE)
+    expected = copy.deepcopy(yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))["pipeline"])
+    expected = expected["expected"]
+    if grid is not None:
+        expected["grid_cells"] = grid
+        expected["domain_cells"] = {"ts": 9, "audio": 6, "tab": 9} if grid == 24 else counts
+    pool = cfg.pool if counts is None else _primaries(cfg, counts)
+    real = dataclasses.replace(cfg, fixture=False, expected=expected, pool=pool)
+    seen: list[int] = []
+    _stub_compute(monkeypatch, seen)
+    if error:
+        with pytest.raises(predict.PipelineError, match=error):
+            predict.compute(real, FIXTURE, log=lambda msg: None)
+        assert seen == []
+    else:
+        predict.compute(real, FIXTURE, log=lambda msg: None)
+        assert seen == [aggregate.N_GRID_CELLS] == [24]
+
+
 def test_fixture_regenerates(tmp_path):
     spec = importlib.util.spec_from_file_location(
         "make_mu_fixture", FIXTURE.parent / "make_mu_fixture.py"
@@ -767,11 +1006,12 @@ def test_fixture_regenerates(tmp_path):
     gen.generate(tmp_path)
 
     def tree(root):
-        return {p.relative_to(root).as_posix(): p.read_bytes()
-                for sub in ("manifests", "processed") for p in (root / sub).rglob("*")
-                if p.is_file()}  # fmt: skip
+        files = {p.relative_to(root).as_posix(): p.read_bytes()
+                 for sub in ("manifests", "processed") for p in (root / sub).rglob("*")
+                 if p.is_file()}  # fmt: skip
+        return {**files, "pool.yaml": (root / "pool.yaml").read_bytes()}
 
-    assert tree(tmp_path) == tree(FIXTURE)
+    assert tree(tmp_path) == tree(FIXTURE)  # pool.yaml too: its two gains are calibrated
 
 
 # --------------------------------------------------------------------------- fresh processes
@@ -805,6 +1045,20 @@ def test_assert_single_threaded_rejects():
         predict.assert_single_threaded([])
 
 
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: BLAS cannot run 8 threads")
+def test_main_checks_threads_before_limiting_them(tmp_path):
+    """numpy imported before predict (a wrapper, a sitecustomize) defeats the import-time pin.
+    Inside ``threadpool_limits(1)`` every pool then reads 1 thread, so only ``main``'s first
+    check can see it, and it refuses to run (pre-run review, Minor 1)."""
+    out = tmp_path / "mu-v1"
+    args = ["--fixture", str(FIXTURE), "--out", str(out)]
+    code = f"import numpy\nimport jepa_mu.mu.predict as M\nsys.exit(M.main({args!r}))\n"
+    r = _isolated(code, env=_scrubbed_env(**HOSTILE_THREADS))
+    assert r.returncode != 0 and "thread pools not pinned to 1 thread" in r.stderr, r.stderr
+    assert "[predict]" not in r.stderr  # refused before the first row
+    assert not out.exists() and not (tmp_path / "predictions-v1.csv").exists()
+
+
 def test_determinism_two_subprocesses(run, tmp_path):
     """Two fresh `python -I` runs, scrubbed env, one of them asking for 8 threads: identical
     OUTPUTS.sha256 (every output byte), equal to the in-process run's (06 §6.1, §7.1)."""
@@ -831,11 +1085,16 @@ def test_verify_detects_tamper(run, tmp_path, capsys):
     cell = out / "cells" / "fxtsa__b1.json"
     original = cell.read_bytes()
     cell.write_bytes(original.replace(b"fxtsa", b"fxtsA", 1))  # flip one byte
+    gone = out / "cells" / "fxtsb__b1.json"
+    kept = gone.read_bytes()
+    gone.unlink()  # deleted; its OUTPUTS.sha256 line stays
     (out / "cells" / "stray.json").write_text("{}\n")
     assert verify.main(args) == 1
     assert capsys.readouterr().out.splitlines() == ["MISMATCH cells/fxtsa__b1.json",
+                                                    "MISSING cells/fxtsb__b1.json",
                                                     "UNLISTED cells/stray.json"]  # fmt: skip
     cell.write_bytes(original)
+    gone.write_bytes(kept)
     (out / "cells" / "stray.json").unlink()
 
     # A forged CSV whose listing line is forged too passes check 2 but not the bitwise re-run.
@@ -852,27 +1111,43 @@ def test_verify_detects_tamper(run, tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == ["RERUN-DIFFERS ../predictions-v1.csv"]
 
 
-def _repo_copy(tmp_path: Path) -> Path:
+def _repo_copy(tmp_path: Path, run=None) -> Path:
+    """The frozen code in a scratch repo; with ``run``, also what check 1 certifies besides the
+    code (``_certify``)."""
     repo = tmp_path / "repo"
     for p in verify.frozen_paths(ROOT):
         dst = repo / p.relative_to(ROOT)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(p, dst)
+    if run is not None:
+        _certify(repo, run)
     return repo
 
 
-def _freeze(repo: Path) -> Path:
+def _certify(repo: Path, run) -> None:
+    """Dataset manifests (the fixture's stand in for data/), uv.lock, the two prereg CSVs and a
+    complete output directory: the controller's fix-round-2 list."""
+    shutil.copy(ROOT / "uv.lock", repo / "uv.lock")
+    shutil.copytree(FIXTURE / "manifests", repo / "data" / "manifests")
+    shutil.copytree(run["out"], repo / "prereg" / "mu-v1")
+    shutil.copy(run["csv"], repo / "prereg" / "predictions-v1.csv")
+    (repo / "prereg" / "recipes-v1.csv").write_text("slug,backbone\n", encoding="utf-8")
+
+
+def _freeze(repo: Path, drop: set[str] = frozenset()) -> Path:
+    """MANIFEST-v1 over ``verify.required_paths`` (minus ``drop``), as plan Task 15 writes it."""
     manifest = repo / "prereg" / "MANIFEST-v1.sha256"
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    write_sha256_manifest(verify.frozen_paths(repo), repo, manifest)
+    paths = [repo / rel for rel in verify.required_paths(repo) if rel not in drop]
+    write_sha256_manifest([p for p in paths if p.is_file()], repo, manifest)
     return manifest
 
 
-def test_hash_only_detects_code_change(tmp_path, capsys):
-    repo = _repo_copy(tmp_path)
+def test_hash_only_detects_code_change(run, tmp_path, capsys):
+    repo = _repo_copy(tmp_path, run)
     _freeze(repo)
     args = ["--hash-only", "--repo-root", str(repo)]
-    r = _cli("jepa_mu.mu.verify", args)  # the real CLI
+    r = _cli("jepa_mu.mu.verify", args)  # the real CLI; a complete manifest passes
     assert r.returncode == 0 and r.stdout == "", r.stdout + r.stderr
 
     spectrum = repo / "src" / "jepa_mu" / "mu" / "spectrum.py"
@@ -888,9 +1163,116 @@ def test_hash_only_detects_code_change(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == ["MISMATCH src/jepa_mu/mu/aggregate.py",
                                                     "UNLISTED src/jepa_mu/data/io.py"]  # fmt: skip
 
+    _freeze(repo)  # a listed file that nothing imports, deleted: MISSING, not silently dropped
+    (repo / "configs" / "backbones" / "b3.yaml").unlink()
+    (repo / "data" / "manifests" / "fxnew.json").write_text("{}\n")  # new after the freeze
+    (repo / "prereg" / "mu-v1" / "cells" / "extra.json").write_text("{}\n")
+    assert verify.main(args) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "MISSING configs/backbones/b3.yaml",
+        "UNLISTED data/manifests/fxnew.json",
+        "UNLISTED prereg/mu-v1/cells/extra.json",
+    ]
+
     (repo / "prereg" / "MANIFEST-v1.sha256").unlink()
     assert verify.main(args) == 1
     assert capsys.readouterr().out.splitlines() == ["MISSING prereg/MANIFEST-v1.sha256"]
+
+
+@pytest.mark.parametrize(
+    ("rel", "absent"),
+    [
+        ("data/manifests/fxtsa.json", False),
+        ("uv.lock", False),
+        ("uv.lock", True),  # required by name: an absent uv.lock cannot be listed either
+        ("prereg/predictions-v1.csv", False),
+        ("prereg/recipes-v1.csv", False),
+        ("prereg/mu-v1/cells/fxtsa__b1.json", False),
+        ("prereg/mu-v1/OUTPUTS.sha256", False),
+    ],
+)
+def test_manifest_must_list_what_the_freeze_certifies(run, tmp_path, capsys, rel, absent):
+    """Controller ruling (fix round 2): MANIFEST-v1 lists every data/manifests/*.json, uv.lock,
+    both prereg CSVs and every file under prereg/mu-v1/; one left out is UNLISTED, exit 1."""
+    repo = _repo_copy(tmp_path, run)
+    if absent:
+        (repo / rel).unlink()
+    _freeze(repo, drop={rel})
+    assert verify.main(["--hash-only", "--repo-root", str(repo)]) == 1
+    assert capsys.readouterr().out.splitlines() == [f"UNLISTED {rel}"]
+
+
+def _own_verify(repo: Path, argv: list[str], after: str = "") -> str:
+    """Code for ``_isolated`` that runs the repo copy's own verify (so its REPO_ROOT is the copy
+    and every default path resolves there), then ``after``, then exits with main's code."""
+    return (
+        f"sys.path.insert(0, {str(repo / 'src')!r})\nfrom pathlib import Path\n"
+        f"import jepa_mu.mu.verify as V\nassert V.REPO_ROOT == Path({str(repo)!r}).resolve()\n"
+        f"rc = V.main({argv!r})\n{after}sys.exit(rc)\n"
+    )
+
+
+def test_full_mode_requires_the_certified_files_too(run, tmp_path):
+    """The completeness rule in full mode: a manifest without uv.lock is UNLISTED uv.lock and
+    nothing else; checks 2 and 3 pass on the copied outputs, found at the default --out of the
+    copy although the working directory is elsewhere (Minor 3)."""
+    repo = _repo_copy(tmp_path, run)
+    _freeze(repo, drop={"uv.lock"})
+    r = _isolated(_own_verify(repo, ["--fixture", str(FIXTURE)]), cwd=tmp_path)
+    assert r.returncode == 1 and r.stdout.splitlines() == ["UNLISTED uv.lock"], r.stdout + r.stderr
+
+
+def test_hash_only_imports_nothing_it_certifies(run, tmp_path):
+    """--hash-only never imports predict (nor numpy): a post-freeze edit that breaks predict's
+    imports is a MISMATCH line and exit 1, not a traceback (review Minor 4)."""
+    repo = _repo_copy(tmp_path, run)
+    _freeze(repo)
+    predict_py = repo / "src" / "jepa_mu" / "mu" / "predict.py"
+    predict_py.write_text("import a_module_that_does_not_exist\n" + predict_py.read_text())
+    loaded = (
+        "print(sorted(m for m in ('numpy', 'scipy', 'jepa_mu.mu.predict') if m in sys.modules))\n"
+    )
+    r = _isolated(_own_verify(repo, ["--hash-only"], after=loaded), cwd=tmp_path)
+    assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
+    assert r.stdout.splitlines() == ["MISMATCH src/jepa_mu/mu/predict.py", "[]"]
+
+
+def test_full_mode_rejects_a_foreign_repo_root(tmp_path, capsys):
+    """Checks 2 and 3 re-run the running code with its own config, so a full check against
+    another tree would mix bases; it is refused (review Minor 5)."""
+    with pytest.raises(SystemExit) as exc:
+        verify.main(["--repo-root", str(tmp_path)])
+    assert exc.value.code == 2 and "only --hash-only may point elsewhere" in capsys.readouterr().err
+
+
+def test_default_paths_are_anchored_on_the_repo(tmp_path, monkeypatch):
+    """predict's --data-root and verify's --out / --data-root default under REPO_ROOT, not the
+    working directory (pre-run review, Minor 3). Nothing is computed or read."""
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def fake_run(cfg, data_root, out, log=None):
+        seen["predict"] = data_root
+        return {"records": {}, "theta_star": {}, "degeneracy": {"trigger_fires": False},
+                "smoke_pair": {"pair": None, "escalation": None}}  # fmt: skip
+
+    def fake_outputs(out):
+        seen["out"] = out
+        return []
+
+    def fake_rerun(cfg, data_root, out):
+        seen["verify"] = data_root
+        return []
+
+    monkeypatch.setattr(predict, "run", fake_run)
+    assert predict.main(["--out", str(tmp_path / "mu-v1")]) == 0
+    monkeypatch.setattr(verify, "check_outputs", fake_outputs)
+    monkeypatch.setattr(verify, "check_rerun", fake_rerun)
+    assert verify.main(["--manifest", str(tmp_path / "none")]) == 0
+    assert seen == {"predict": ROOT / "data", "verify": ROOT / "data",
+                    "out": ROOT / "prereg" / "mu-v1"}  # fmt: skip
+    assert verify.REPO_ROOT == predict.REPO_ROOT == ROOT
+    assert verify.OUTPUTS_FILE == predict.OUTPUTS_FILE
 
 
 def test_frozen_set_covers_imports():
@@ -932,6 +1314,59 @@ def test_frozen_paths_rejects_an_unresolvable_import(tmp_path):
     mod.write_text(mod.read_text() + "\nimport jepa_mu.nowhere  # noqa\n")
     with pytest.raises(ImportError, match="jepa_mu.nowhere"):
         verify.frozen_paths(repo)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "importlib.import_module('jepa_mu.data.io')",
+        "import importlib",
+        "import importlib.util",
+        "from importlib import import_module",
+        "import runpy",
+        "__import__('jepa_mu.data.io')",
+        "exec('import jepa_mu.data.io')",
+        "eval('1')",
+    ],
+)
+def test_frozen_paths_rejects_a_dynamic_import(tmp_path, line):
+    """A string-named import would escape the AST walk, so the walk refuses it (pre-run review,
+    Minor 2): in a temp module of the μ directory, every file there being a closure root."""
+    repo = _repo_copy(tmp_path)
+    (repo / "src" / "jepa_mu" / "mu" / "probe.py").write_text(f"def f():\n    {line}\n")
+    with pytest.raises(ImportError, match="dynamic import"):
+        verify.frozen_paths(repo)
+
+
+def test_frozen_paths_resolves_relative_imports(tmp_path):
+    """The relative-import arithmetic, one style per line, from a scratch package a closure
+    root imports: exactly the imported files join the frozen set (task review, Minor 1)."""
+    repo = _repo_copy(tmp_path)
+    before = {p.relative_to(repo).as_posix() for p in verify.frozen_paths(repo)}
+    pkg = "src/jepa_mu/probe"
+    entry = (
+        "from typing import TYPE_CHECKING\n"
+        "from . import sib\n"  # level 1, no module
+        "from .. import top\n"  # level 2, no module: jepa_mu.top
+        "from ..probe.deep import f\n"  # level 2 with a module, importing a function
+        "from .sub import leaf\n"  # level 1 into a subpackage
+        "def g():\n    from .lazy import h\n"  # function level
+        "if TYPE_CHECKING:\n    from . import typed\n"  # conditional
+    )
+    files = {
+        f"{pkg}/__init__.py": "", f"{pkg}/entry.py": entry, f"{pkg}/sib.py": "",
+        "src/jepa_mu/top.py": "", f"{pkg}/deep.py": "def f():\n    pass\n",
+        f"{pkg}/sub/__init__.py": "", f"{pkg}/sub/leaf.py": "",
+        f"{pkg}/lazy.py": "def h():\n    pass\n", f"{pkg}/typed.py": "",
+        f"{pkg}/unused.py": "",  # imported by nothing: stays out
+    }  # fmt: skip
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    root = repo / "src" / "jepa_mu" / "mu" / "aggregate.py"
+    root.write_text(root.read_text() + "\nimport jepa_mu.probe.entry  # noqa\n")
+    after = {p.relative_to(repo).as_posix() for p in verify.frozen_paths(repo)}
+    assert after - before == set(files) - {f"{pkg}/unused.py"}
 
 
 def test_read_sha256_file_rejects_garbage(tmp_path):
