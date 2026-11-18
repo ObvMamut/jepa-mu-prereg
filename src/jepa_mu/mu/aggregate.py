@@ -67,7 +67,8 @@ Readings (07 is silent; each choice is the one most consistent with D1-D15)
 * Means are ``np.mean`` and SDs ``np.std(ddof=0)`` of the float64 per-draw values, in draw order;
   medians are ``np.median`` / ``np.nanmedian``. Geometric means are exp(np.mean(log v)) over the
   concatenation of the grid cells' values in sorted ``cell_id`` order, each cell's values in
-  row-major (draw, mode) order. A zero factor gives log 0 = −inf and a geometric mean of 0.
+  row-major (draw, mode) order. A factor <= 0 or non-finite (e.g. r_k = 0 from c_k = 0.0) raises:
+  it has no logarithm, and a silent r̄ = 0 would file every C5 as 0.
 * ``n_modes`` (CSV column, defined nowhere in 07) is the mean over draws of the number of
   non-excluded pairs, n_valid_data·L_valid,i, i.e. ``frac_unstable``'s denominator; ``n_excluded``
   is the mean over draws of the excluded pairs, N·d_fam − n_valid_data·L_valid,i. Both count
@@ -83,7 +84,8 @@ Readings (07 is silent; each choice is the one most consistent with D1-D15)
   domain has a θ* gets it and ``frac >= θ*``; an ``anchor`` row gets ``None`` twice; any other
   domain raises rather than silently filing ``null``.
 * Degenerate inputs raise instead of filing NaN: a cell with no valid data mode or a draw with no
-  valid predictor mode, an empty or unknown θ* domain, a sorted count with no valid product.
+  valid predictor mode, an empty or unknown θ* domain, a sorted count with no valid product, a
+  geometric mean (t̄, r̄, T_b) over a value <= 0 or non-finite.
 
 numpy only, float64 throughout, no randomness (01 §6.6).
 """
@@ -322,8 +324,14 @@ def upstream_sorted_count(ds: DataSide, ps: PredSide) -> dict[str, float]:
 
 
 def _geo_mean(values: np.ndarray) -> float:
-    with np.errstate(divide="ignore"):  # a zero factor: log 0 = -inf, geometric mean 0
-        return float(np.exp(np.mean(np.log(values))))
+    """exp(mean(log v)) over a non-empty array of finite values > 0, else ValueError."""
+    if values.size == 0:
+        raise ValueError("geometric mean of no values")
+    if not np.all(np.isfinite(values)) or np.any(values <= 0.0):
+        raise ValueError(
+            "geometric mean needs finite values > 0 (a zero r_k, i.e. c_k = 0.0, has no log)"
+        )
+    return float(np.exp(np.mean(np.log(values))))
 
 
 def pred_factor_scalar(ps: PredSide) -> float:

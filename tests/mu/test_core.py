@@ -687,9 +687,22 @@ def test_pred_side_readouts_closed_form():
         pred_side_from_matrices(w[None], 0.0)
 
 
+def _assert_init_moments(w: np.ndarray, std: float, z: float = 3.5) -> None:
+    """Sample mean 0 and sample std ``std`` within z standard errors of n = w.size entries.
+
+    For n i.i.d. N(0, σ²) entries, SE(mean) = σ/√n and SE(std)/σ ≈ 1/√(2n). The KS test above
+    only notices a std mismatch of ≳ 8 % at n ≈ 18k; this check, at z = 3.5, notices 1.0-1.9 %
+    (b3's 65,536 entries to b2's 16,384), and a correct draw fails it with probability ≈ 5e-4
+    per check. The truncation at ±2 = ±100σ (D6) changes neither moment measurably."""
+    n = w.size
+    assert abs(float(np.mean(w))) < z * std / math.sqrt(n)
+    assert abs(float(np.std(w, ddof=1)) / std - 1.0) < z / math.sqrt(2 * n)
+
+
 def test_init_parity_with_torch():
     """07 D6: the torch predictor's two linear maps are drawn from the same distribution as the
-    μ core's numpy draws (two-sample KS, p > 0.001), and its linear path feeds the μ core."""
+    μ core's numpy draws (two-sample KS, p > 0.001), both have the spec's moments (mean 0, std
+    0.02, ``_assert_init_moments``), and the torch linear path feeds the μ core."""
     import torch
 
     from jepa_mu.models.predictors import build_predictor, predictor_linear_path
@@ -705,6 +718,8 @@ def test_init_parity_with_torch():
         assert t_in.shape == w_in.shape and t_out.shape == w_out.shape
         assert scipy.stats.ks_2samp(w_in.ravel(), t_in.ravel()).pvalue > 0.001
         assert scipy.stats.ks_2samp(w_out.ravel(), t_out.ravel()).pvalue > 0.001
+        for w in (t_in, t_out, w_in, w_out):  # moments against the spec, not just each other
+            _assert_init_moments(w, float(rec.init["pred_proj"]["std"]))
         ps = pred_side_from_matrices(predictor_linear_path(pred)[None], 0.5)
         assert int(ps.n_excluded[0]) == rec.d_fam - min(rec.d_fam, rec.pred_dim)
 
@@ -772,6 +787,32 @@ def test_cell_summary_matches_bruteforce():
     for row, t_row in zip(s["t_modes_per_draw"], ps.t, strict=True):
         assert row == [None if math.isnan(v) else v for v in t_row.tolist()]
     canonical_json(s)  # JSON-ready: no NaN, no numpy arrays
+
+
+def _r_side(r: list[float]) -> DataSide:
+    """A hand-built DataSide with the given r (a = 1, c = r), for aggregation-only tests."""
+    rv, ones = np.array(r), np.ones(len(r))
+    return DataSide(ones, ones, ones, rv.copy(), rv, ones, ones, 0, 0.0)
+
+
+def test_r_tight_projections_bind():
+    """07 Eq. 52: r̃_tight = min(|π_ℓU|, |π_kU|, d_fam, N), each projection binding in one draw.
+    Dyadic factors, so every product is exact: r = (8, 1/2, 1/4, 1/8), N = 4, d_fam = 3.
+    Draw 0, s = (4, 2, 1): t = (1/8, 1/4, 1/2); only r = 8 passes, with 2 and 4 (8·1/8 = 1 exactly
+    is not > 1): |π_ℓU| = 2, |π_kU| = 1, so π_k binds and r̃ = 1.
+    Draw 1, s = (4, 4 − 2⁻²⁰, 1/16): t = (1/8, ≈(1 + 2⁻²²)/8, 8); t = 8 passes for r = 8, 1/2, 1/4
+    and fl(8·t₂) is in (1, 1 + 1e-6]: |π_ℓU| = 2, |π_kU| = 3, so π_ℓ binds and r̃ = 2. The
+    exact-1 product pins π_ℓ's strictness from below, the 1 + 2.4e-7 one from above."""
+    ds = _r_side([8.0, 0.5, 0.25, 0.125])
+    w_p = np.stack([np.diag([4.0, 2.0, 1.0]), np.diag([4.0, 4.0 - 2.0**-20, 1.0 / 16])])
+    ps = pred_side_from_matrices(w_p, 0.5)
+    assert np.array_equal(ps.s, np.array([[4.0, 2.0, 1.0], [4.0, 4.0 - 2.0**-20, 1.0 / 16]]))
+    assert 8.0 * ps.t[0, 0] == 1.0 and 1.0 < 8.0 * ps.t[1, 1] <= 1.0 + 1e-6
+    s = cell_summary(ds, ps)
+    ref = [_brute_stats(ds.r, row, 1.0, 3, 4) for row in ps.t]
+    assert [d["r_tight"] for d in ref] == [1, 2]
+    assert s["counts_per_draw"] == [d["count"] for d in ref] == [2, 4]
+    assert (s["r_tight_tilde"], s["r_tight_tilde_min"], s["r_tight_tilde_max"]) == (1.5, 1, 2)
 
 
 def test_cell_summary_eq_readout_is_gain_invariant():
@@ -864,6 +905,24 @@ def test_side_ablations():
         side_ablations({**cells, "b__b1": (ds_b, pred_side_from_matrices(2 * wp1, 0.42))}, grid)
     with pytest.raises(ValueError):
         side_ablations(cells, ["a__b1", "missing__b1"])
+
+
+def test_geo_mean_rejects_non_positive_and_non_finite():
+    """The core's stance (aggregate Readings): degenerate inputs raise. A zero r_k (c_k = 0.0) has
+    no logarithm; silently returning r̄ = 0 would file every C5 as 0. So r̄, t̄ and T_b raise on
+    any value <= 0 or non-finite, and on no values at all."""
+    from jepa_mu.mu.aggregate import _geo_mean
+
+    assert math.isclose(_geo_mean(np.array([2.0, 8.0])), 4.0, rel_tol=1e-15)
+    for bad in ([1.0, 0.0], [1.0, -2.0], [1.0, np.inf], [1.0, np.nan], []):
+        with pytest.raises(ValueError, match="geometric mean"):
+            _geo_mean(np.array(bad, dtype=np.float64))
+    ps = pred_side_from_matrices(np.diag([2.0, 1.0])[None], 0.5)
+    grid = ["z__b1", "ok__b1"]
+    cells = {"z__b1": (_r_side([2.0, 0.0]), ps), "ok__b1": (_r_side([2.0, 0.5]), ps)}
+    with pytest.raises(ValueError, match="geometric mean"):
+        side_ablations(cells, grid)
+    assert side_ablations({"ok__b1": cells["ok__b1"]}, ["ok__b1"])["ok__b1"]["r_bar"] == 1.0
 
 
 def _summ(frac: float, count: float, mu: float = 2.0, frac_eq: float = 0.1) -> dict:
