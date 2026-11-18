@@ -1175,7 +1175,7 @@ the grid and selection are in D13).
     cells.
   - **User decision (2026-11-18).** Freeze as filed, and disclose this observation.
     `frac_unstable_eq` is treated as an exploratory secondary, labelled exploratory
-    wherever it is reported (04 §7.7). It does not enter `trigger_fires` or any
+    wherever it is reported (04 §7.5 / §7.8). It does not enter `trigger_fires` or any
     pre-registered test.
 - **The I.8 readout (report-only; ruled by the user 2026-11-09, §8 item 2).** μ with the
   predictor factor moved to the theory's equilibrium scale: I.8 reports that
@@ -1702,9 +1702,12 @@ fixes to it are pinned here so that the readout is well defined:
   (02 §1.8, `runs/{run_id}/step0_mu.json`). A disagreement is recorded and read at G2.
   The run is never re-seeded on it, because picking a seed after seeing its |U| would
   select on μ.
-- *If G2 fails*, 05's path applies unchanged: debug the μ and training code, re-run from
-  the reserve, and escalate to the pipeline trigger if failure persists after about 10 h
-  of reserve spent on the smoke test. Because of caveats 1 and 2, a failure is
+- *If G2 fails*, 05's path applies (05 G2, the user's closure decision Q8 of 2026-11-18).
+  Debug the μ and training code and re-run from the reserve. After 10 GPU-h of reserve
+  spent on the smoke test, **the user** chooses between two options: the fallback, as the
+  pipeline trigger; or proceed, with G2 recorded as failed under the source paper's K.2
+  caveat. Every fallback switch is the user's ruling, recorded in the gate ledger; the
+  executor never switches on its own. Because of caveats 1 and 2, a failure is
   consistent both with 05's reading ("our code is wrong, not the theory") and with the
   theory's own scope on images. The ledger record must say which reading the debugging
   supports.
