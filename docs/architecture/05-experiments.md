@@ -398,7 +398,7 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   measured thermal discount); fix TAB-1..3 (≤ 0.5 A100-h class only — the load-bearing
   restriction; *as ruled 2026-11-09, replaced by the pilot-timing rule:* the three IDs
   are fixed at G3 from the measured pilot timing among the filed tabular rows, by the
-  TAB ID rule below (fix round 2; executor pin, for user confirmation at G1). T-JEPA's
+  TAB ID rule below (fix round 2; executor pin, confirmed by the user at G1, 2026-11-18). T-JEPA's
   Table 11 puts every candidate above 0.5 A100-h: Adult 0.84, Helena 1.03, Jannis 1.27.
   P5 budget risk: scaling row 10 by Table 11 gives ≈ 90 GPU-h instead of 43, so the plan
   rises to ≈ 224 h, or ≈ 236 h if the scratch row scales too. That is above the 180 h
@@ -422,8 +422,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     240 h cap, which is what holds constraints.md's ≥ 20% margin, though under the 300 h
     budget. At those rates "go only if ≤ 180 h" fails as planned, and without the rule
     below the pilot-budget trigger would fire.
-  - **The TAB ID rule: which 3 tabular rows enter G3** (fix round 2; **executor pin —
-    for user confirmation at the G1 checklist**). experiment-design §1 says only that
+  - **The TAB ID rule: which 3 tabular rows enter G3** (fix round 2; **executor pin,
+    confirmed by the user at the G1 checklist, 2026-11-18**). experiment-design §1 says only that
     "the exact 3 IDs [are] fixed at gate 3 from pilot timing". Without a pinned rule
     that would be a free choice made after seeing timing. The rule:
     1. **The three pre-listed primaries stand**: `adult`, `helena`, `jannis`.
@@ -994,8 +994,8 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
     - The named items stay held at planning values in the table.
     - The budget table now gives (i) and (ii) with a pass or fail for each. The rule
       picks L0-A at planning rates and L1-B (Jannis dropped, SC-B) at Table 11's rates.
-    - The **TAB ID rule** is now pinned in G3 and 03 §1b. It is an executor pin, for
-      user confirmation at the G1 checklist.
+    - The **TAB ID rule** is now pinned in G3 and 03 §1b. It is an executor pin,
+      confirmed by the user at the G1 checklist (2026-11-18).
 14. **Pre-G1 docs sync (2026-11-18): two corrections to the round-2 text.** Both came
     from the scoped re-review of round 2, and both are wording fixes inside rules
     already ruled.
@@ -1018,3 +1018,15 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
     holds a file the manifest does not list. For the user: the number of frozen files is a
     computed fact, and `prereg/MANIFEST-v1.sha256` is its record. Adjudication:
     `99-redteam-report.md` §6.5 line 19.
+
+16. **User confirmation of the TAB ID rule, and the reader (pre-G1 docs batch 3,
+    2026-11-18).**
+    - *The TAB ID rule (§3 G3 text above and 03 §1b.2)* was an executor pin. The user
+      **confirmed** it at the G1 checklist. Nothing in the rule changed. The user also
+      confirmed H2's absolute 12 after a drop, and decided that a domain left one-sided by
+      a gate-3 drop, swap or SC choice is excluded, not scored (04 §7.3, Flag 13).
+    - *§4.2 item 1.* The computed closure now excludes `data/registry.py`, `data/splits.py`
+      and sklearn, because μ reads its training data through the frozen `mu/reader.py`
+      (01 Flag 25; 03 Flag 38). The closure is 21 files, and §4.3 step 1 still takes its
+      list from `frozen_paths()`.
+    Adjudication: `99-redteam-report.md` §6.4 line 47 and §6.5 line 26.

@@ -305,6 +305,21 @@ secondary for multiplicity control.
   >   the user's confirmation. The alternative is to rescale the 12.
   > - Record: `docs/architecture/99-redteam-report.md` §6.4 lines 46–47; ledger entry 4.
 
+> **Gloss (G1 confirmation, 2026-11-18, user decision):** two decisions on H2's Falsification
+> bullet, made by the user at the G1 checklist.
+> - *The absolute 12 after a drop: confirmed.* After a gate-3 tabular drop the clause reads
+>   "< 12 of 21 cells sign-resolvable → underpowered", and the 12 is not rescaled.
+> - *A domain left one-sided by gate 3: excluded.* If a gate-3 drop, swap or SC choice leaves
+>   a domain whose resolvable cells are all predicted the same class, that domain is **not
+>   scored** and is reported as untestable after G3, exactly as a domain whose resolvable cells
+>   are all one sign is excluded. It has no CI, so it counts toward neither side of "≥ 2
+>   domains". Its resolvable cells still count toward the 12. θ\* is not recomputed. This
+>   replaces the executor's earlier pin, "score as filed" (BA = 0.5, cannot pass, counts toward
+>   falsification), which is recorded in `docs/architecture/04-evaluation.md` §7.3 as the
+>   rejected alternative.
+> - Record: `docs/architecture/04-evaluation.md` §7.3 and Flag 13;
+>   `docs/architecture/99-redteam-report.md` §6.4 line 47 and §6.5 line 25; ledger entry 5.
+
 ### H3 — Factorization ↔ the backbone-dependence mechanism (the sharpest theory-native test)
 
 - **Mechanism.** μ factorizes into data-side × predictor-side terms, so log μ is additive in

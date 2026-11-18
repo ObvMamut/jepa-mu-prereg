@@ -721,6 +721,8 @@ data-layer findings of the same sync are in §6.5.
     now scopes "both classes non-empty" to the frozen 9 / 6 / 9 set. It pins the
     one-sided case after a drop, swap or SC choice: scored as filed, balanced accuracy
     exactly 0.5, cannot pass, counts toward falsification, and θ\* is not recomputed.
+    *Superseded 2026-11-18 (the user's G1 decision, line 47 item 3; §6.5 line 25):* the
+    domain is excluded, not scored as filed.
 41. *The TAB ID rule (re-review, out of scope, pin before G1):* **PINNED as an executor
     pin, for user confirmation at the G1 checklist** (05 G3; 03 §1b.2).
     - The primaries stand.
@@ -728,6 +730,7 @@ data-layer findings of the same sync are in §6.5.
       next feasible alternate in §1b order (`higgs`, then `aloi`), each with its own
       timing run.
     - If none remains, the primary is dropped, and that drop counts as L1's.
+    - *Confirmed by the user at the G1 checklist, 2026-11-18 (line 47 item 1).*
 42. *Re-review Minors 2, 4 and 5:* **FIXED.**
     - Minor 2: the pin status is now worded the same way in every file (line 34's final
       status).
@@ -768,19 +771,21 @@ data-layer findings of the same sync are in §6.5.
       written and recorded here. The paraphrase was the controller's, as 05 G3 and
       ledger entry 3 say.
 47. *The G1-checklist confirmations (for the user, at plan Task 14 Step 7; ledger
-    entry 4):* **OPEN — the user decides.**
-    1. *The TAB ID rule* (line 41, as corrected by line 43): an executor pin.
-    2. *H2's absolute 12 after a drop* ("< 12 of 21"; research-question H2 glosses): an
-       executor derivation, not a user ruling, although its gloss carries the
-       user-approved marker.
+    entries 4 and 5):* **DECIDED by the user, 2026-11-18** (AskUserQuestion, at the G1
+    checklist). Five answers:
+    1. *The TAB ID rule* (line 41, as corrected by line 43): **confirmed.** It stands as
+       written in 05 G3 and 03 §1b.2.
+    2. *H2's absolute 12 after a drop* ("< 12 of 21"; research-question H2 glosses):
+       **confirmed.** The 12 is not rescaled.
     3. *One-sided-domain scoring after a gate-3 drop, swap or SC choice* (04 §7.3; line
-       40). The current pin is "score as filed": BA = 0.5, the domain cannot pass and it
-       counts toward falsification. The reviewer's recommendation is "not scored,
-       reported untestable after G3, like the edge rule". **Recommendation: exclusion.**
-       Both options are written out in 04 §7.3.
-    4. *The time-series span length* (§6.5 line 11). "Mean span 4" is read as p = 1/4,
-       with a nominal mean of 4 and a realized mean of ≈ 3.11. This is an executor
-       reading.
+       40): **EXCLUDE.** The domain is not scored and is reported as untestable after G3,
+       like the edge rule. This **replaces** the "score as filed" pin (§6.5 line 25).
+    4. *The time-series span length* (§6.5 line 11): **confirmed.** ℓ ~ Geometric(1/4)
+       conditioned to [1, 8], realized mean ≈ 3.11.
+    5. *The AudioMNIST licence, recorded as MIT* (§6.5 line 10): **confirmed.** The
+       licence swap rule does not trigger.
+    The decisions are written into 04 §7.3 and Flag 13, 03 Flags 35 and 38, 05 Flag 16, 01
+    Flag 25, two marked research-question and experiment-design glosses, and ledger entry 5.
 
 **Still open after the checkpoint** (not on its list):
 - 07 Flag 19a: research-question.md:57, "EMA rate, mask ratio, and predictor scale are
@@ -796,10 +801,12 @@ Added 2026-11-18 in the pre-G1 docs sync. These come from Phase 1 Tasks 5 and 7�
 the time-series loaders, the audio loaders, the tabular and CIFAR loaders). Each finding
 was ruled by the controller, or accepted by that task's review, before this round. This
 section records the ruling against the flag that the round wrote into each doc. Line 11
-is the one item that also needs the user (§6.4 line 47). Lines 13 and 14 were added later
+was the one item that also needed the user (§6.4 line 47); the user confirmed it on
+2026-11-18. Lines 13 and 14 were added later
 the same day by Task 12 (the H5 controls). Lines 15–24 were added by the pre-G1 docs batch 2
 (the Task 10 and Task 11 rulings, the frozen-set ruling, C3's CSV fields and the data-helper
-review).
+review). Lines 25–27 were added by batch 3 (the user's G1 decisions, the reader
+path, the clean-room review).
 
 1. *03 Flag 28 — ALOI target repair (03 §2.3):* **ACCEPT** (review-verified in sklearn
    1.9.1's source). The sparse path's `np.empty` target leaves class 0 uninitialised.
@@ -855,10 +862,10 @@ review).
 9. *06 Flag 9 — the "Adding a dataset" paragraph (06 §2.1):* **ACCEPT.** It documents the
    registry contract and adds no rule. It was pending since Task 6.
 10. *03 Flag 35 — the AudioMNIST licence is MIT* (`LICENSE` in the fetched repository,
-    © 2018 soerenab): **RECORDED.** The licence swap rule does not trigger. This closes
-    03 Flag 6 and §7's 03 resolution 6.
+    © 2018 soerenab): **RECORDED**, and **confirmed by the user at G1, 2026-11-18** (§6.4 line 47, item 5).
+    The licence swap rule does not trigger. This closes 03 Flag 6 and §7's 03 resolution 6.
 11. *01 Flag 19 — the time-series span length (01 §3.2):* **ACCEPT as the controller's
-    reading; for user confirmation at G1** (§6.4 line 47, item 4).
+    reading; confirmed by the user at G1, 2026-11-18** (§6.4 line 47, item 4).
     - "Truncated to [1, 8]" means conditioned. The nominal mean is 1/p = 4, and the
       realized mean is ≈ 3.11.
     - 01 §3.2 now spells out the trim and redraw rules as `masks.py` implements them.
@@ -972,6 +979,35 @@ review).
       feature. The qualities, tags and status stay out of the hash.
     - `metadata_projection_sha256` takes a new value for every OpenML row, so a manifest written
       under the narrower projection must be regenerated. No array-side rule changes.
+25. *04 Flag 13 — a domain whose resolvable cells are all predicted one class after a gate-3
+    drop, swap or SC choice is excluded (04 §7.3, Flag 10's pin replaced; the user's G1
+    decision, line 47 item 3):* **DECIDED by the user, 2026-11-18.**
+    - The domain is not scored, gets no balanced accuracy or CI, and is reported as
+      untestable after G3, worded like the edge rule. θ\* is not recomputed.
+    - The edge rule left three consequences implicit, and 04 §7.3 item 3 now states them. An
+      excluded domain has no CI, so it counts toward neither side of "≥ 2 domains" in the
+      falsification clause. Its resolvable cells still count toward the absolute 12 of
+      "underpowered". The pass test runs over the scored domains, and the verdict reports
+      their number. These are the executor's statement of what the edge rule already
+      implies, so they change no past reading.
+    - Why exclusion: a constant prediction scores 0.5 by construction and carries no
+      evidence about μ, and the rule is fixed before any outcome. The rejected alternative,
+      "score as filed" (BA = 0.5, point CI, cannot pass, counts toward falsification), is
+      recorded in §7.3.
+    - Worth seeing: no rule sets a minimum number of scored domains, so a pass on one scored
+      domain is possible in principle. The report states the number and the paper must not
+      present it as H2 holding across domains.
+26. *01 Flag 25 / 03 Flag 38 / 05 Flag 16 / 06 Flag 14 — μ reads training data through the
+    frozen `mu/reader.py` (01 §6.6 item 7, 03 §7, 05 §4.2 item 1, 06 §2):* **ACCEPT**
+    (controller ruling, Task 13 fix round 1; commit `71d63f4`).
+    - The reader is train-only (no path to val, test or the split files), needs only numpy and
+      the standard library, and checks every file's sha256 against the dataset manifest before
+      using it.
+    - `data/registry.py`, `data/splits.py` and sklearn are no longer in the frozen closure,
+      which `frozen_paths()` computes as 21 files. Why: the registry route would have made any
+      later data-layer fix fail Phase 2's `verify --hash-only`. The bytes stay pinned,
+      because the manifests carry the sha256 values and the manifests are frozen.
+    - Training and evaluation still use `registry.load_arrays`. Only μ's path changed.
 
 ---
 

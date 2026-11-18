@@ -137,6 +137,14 @@ science is explicitly out of scope (that is gap 6/9's paper, not this one):
 >   the freeze. Every time-series row's mask, and hence its μ, would then change.
 > - Record: `docs/architecture/01-model.md` §3.2 and Flag 19; ledger entry 4.
 
+> **Gloss (G1 confirmation, 2026-11-18, user decision):** the user **confirmed** the
+> time-series span reading of the gloss above at the G1 checklist. "Mean span 4 tokens" is
+> honoured as the geometric parameter p = 1/4 (nominal mean 4), the span length is
+> ℓ ~ Geometric(1/4) conditioned to [1, 8], and the realized mean is ≈ 3.11. p and the
+> truncation stay as written and are frozen at gate 1.
+> - Record: `docs/architecture/01-model.md` §3.2 and Flag 19; `docs/architecture/99-redteam-report.md`
+>   §6.4 line 47 (item 4); ledger entry 5.
+
 **μ computation:** transcribed from the Drive-vs-Decay released code (`jose-melo/
 drive-vs-decay`, slice 04), adapted only for our tokenizers; per-cell data-side spectra ×
 predictor-side term; **primary aggregation = unstable-mode count**; pre-listed secondaries

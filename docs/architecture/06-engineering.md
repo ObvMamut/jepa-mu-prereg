@@ -168,6 +168,7 @@ src/jepa_mu/
     predictor_side.py  # predictor-parametrization term at init
     aggregate.py       # unstable-mode count (primary), max μ, fraction μ>1, side ablations
     controls.py        # H5 trivial baselines: size, spectral slope, intrinsic dim (MST, arXiv:2606.03338)
+    reader.py          # μ's train-only data reader: manifest + train.npz + index files, sha256-checked (03 §7)
     predict.py         # writes prereg/predictions-v1.csv for the candidate pool
     verify.py          # `python -I -m jepa_mu.mu.verify`: full re-run + bitwise diff vs committed outputs (01 §6.6)
   models/      # three backbone families (experiment-design §3)
@@ -264,7 +265,8 @@ edit without changing the data. Hashing it would force an alternate-slot event o
 checkout.
 (5) *Arrays and the loader API.* A processed split holds `x` and `y`, plus `cat` for
 tabular rows. `registry.load_arrays` returns all of them after re-hashing the file, and
-`load_split` returns `(x, y)` (03 §7).
+`load_split` returns `(x, y)` (03 §7). That is the path of training and evaluation. μ does
+**not** use it: it reads the train split through the frozen `mu/reader.py` (Flag 14).
 
 ### 2.2 Mapping to the other architecture docs
 
@@ -712,3 +714,10 @@ executed, and flag 8 is new; both await adjudication.**
     plus the tokenizer and mask files and the `configs/mu/` and `configs/backbones/` files,
     computed by `jepa_mu.mu.verify.frozen_paths()` (Task 13; 05 §4.2 item 1, 01 Flag 24).
     Only the comment changed, and no rule is new here.
+14. **μ's data path is `mu/reader.py`, not the registry (§2 tree, §2.1 note (5); pre-G1 docs
+    batch 3).** The §2 tree gains `mu/reader.py`, and note (5) no longer implies that
+    `registry.load_arrays` feeds μ. The reader is train-only, needs only numpy and the
+    standard library, and checks each file's sha256 against the manifest (03 §7, Flag 38).
+    Why it is outside the registry: the registry's code and sklearn would otherwise sit in
+    the frozen closure (01 Flag 25). `data/registry.py` and `splits.py` are outside the frozen set,
+    so a later fix to them does not fail `verify`. `tokenizers.py` and `masks.py` stay in it.

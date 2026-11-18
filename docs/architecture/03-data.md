@@ -337,8 +337,8 @@ assert the equality, which is a free integrity check on the determinism contract
 fields are excluded: `upstream_sorted_*` exists on the anchor row only, and
 `frac_unstable_replicate` on the mask-ratio rows only (07 D15).
 
-**How an alternate replaces a primary (fix round 2, 2026-11-18; executor pin, for user
-confirmation at the G1 checklist).** The row order of this table is the replacement order
+**How an alternate replaces a primary (fix round 2, 2026-11-18; executor pin, **confirmed by
+the user at the G1 checklist, 2026-11-18**).** The row order of this table is the replacement order
 within a domain. A primary is replaced only in two cases, and only by the next alternate
 of its domain, in this table's order, that is not itself excluded:
 
@@ -945,7 +945,9 @@ is gate-1 frozen: part of the code hash, computed at P0 on CPU, before any GPU r
   work (CPU; RAM is ample: the largest token tensor, SC at 84,843 × 64 tokens × 16 dims,
   is ~700 MB in float64).
 - **Sample cap:** min(n_train, 20,000) samples, drawn uniformly with `rng(0)` and the index
-  list hashed (only SC exceeds the cap). Why a cap: μ needs covariance-level statistics;
+  list hashed. Ten of the 20 datasets exceed the cap (`cifar100`, `sc35`, `sc11`, `sc35b`,
+  `sc35c`, `adult`, `helena`, `jannis`, `higgs`, `aloi`); the rest keep all their train rows
+  (`audiomnist` has exactly 20,000). Why a cap: μ needs covariance-level statistics;
   20k samples estimate a ≤ 64-token correlation spectrum to far better precision than any
   downstream quantity we compare μ against.
 - **Mask draws:** the pinned per-domain mask distribution (§3), sampled with a dedicated
@@ -1122,8 +1124,15 @@ data/
   Jannis, Higgs and ALOI, in which case `cat` has shape `(n, 0)`.
 - The column orders of `x` and `cat` are `manifest["tabular"]["numeric_columns"]` and
   `["categorical_columns"]`.
-- Code reads all arrays of a split with `registry.load_arrays(slug, split, data_root)`,
-  which re-hashes the file against the manifest. `load_split` returns only `(x, y)`.
+- Training and evaluation code read all arrays of a split with
+  `registry.load_arrays(slug, split, data_root)`, which re-hashes the file against the
+  manifest. `load_split` returns only `(x, y)`.
+- **μ does not read through the registry.** It uses the frozen `src/jepa_mu/mu/reader.py`
+  (Flag 38). The reader reads the train split only, with no path to `val.npz`, `test.npz`
+  or the split files, and it needs only numpy and the standard library. It checks the
+  sha256 of `train.npz` and of the two train-split index files (`mu_subsample.json`,
+  `medprobe.json`) against the manifest before it uses a byte, and it parses the very
+  bytes it hashed. A test checks that it agrees with `registry.load_arrays` on the fixture.
 - There is no array called `num`. The Phase-1 plan's Task 9 interface used that name,
   and the implementation uses `x`.
 
@@ -1443,12 +1452,13 @@ The flags below keep their original text.
       the all-in projection ≤ 180 h.
     - The SC nesting is user-approved and no longer an executor pin.
     - §1b.2 now pins how an alternate replaces a primary, including gate 3's TAB ID rule.
-      That rule is an executor pin, for user confirmation at the G1 checklist.
+      That rule is an executor pin, for user confirmation at the G1 checklist
+      (**confirmed by the user, 2026-11-18**; Flag 38).
 
 **Added 2026-11-18 (pre-G1 docs sync: the data-layer findings of Phase 1 Tasks 7–9 and
 the round-2 re-review's Minors). Every item below was already ruled by the user or the
 controller; this round writes it in. Adjudications: `99-redteam-report.md` §6.4
-lines 43–44 (flag 27) and §6.5 (flags 28–36).**
+lines 43–44 (flag 27) and §6.5 (flags 28–37).**
 
 27. **§1b.2 — two corrections to the replacement rule.**
     - *TAB ID trigger.* The trigger now fires when fewer than two feasible tabular rows
@@ -1523,12 +1533,12 @@ lines 43–44 (flag 27) and §6.5 (flags 28–36).**
       L = 24 and filled by R4a. These are test rows only, so no frozen μ value moves.
     - All three are controller rulings deferred from Task 7.
     - §3.1's "mean span 4" now points to 01 §3.2, where it is the nominal 1/p, with a
-      realized mean of ≈ 3.11 (01 Flag 19; an executor reading for user confirmation at
-      G1).
+      realized mean of ≈ 3.11 (01 Flag 19; an executor reading, **confirmed by the user at
+      G1, 2026-11-18**; Flag 38).
 35. **§2.2 — the AudioMNIST licence is MIT** (the `LICENSE` file in the fetched
     repository, © 2018 soerenab). Flag 6's licence swap rule does not trigger, which
     closes Flag 6's open question. The licence goes into the pre-registration (plan
-    Task 15).
+    Task 15). **User-confirmed at the G1 checklist (2026-11-18); Flag 38.**
 36. **§1b.4 — the anchor's p_tgt is ≈ 0.428, not ≈ 0.435** (added with item F of the same
     sync, after the Task 5 review's derivation).
     - *The exact value.* The exact expectation is 0.428373. The target-block size is 4×3
@@ -1550,6 +1560,34 @@ lines 43–44 (flag 27) and §6.5 (flags 28–36).**
       a feature. A change to either changes which columns the loader keeps or how it reads
       them, so a publisher edit to either is a real data change, not noise. The projection
       stays "data-defining metadata only", and the qualities, tags and status are still out.
-    - *Consequence.* `metadata_projection_sha256` takes a new value for every OpenML row. A manifest written under the narrower projection will not match the code and
+    - *Consequence.* `metadata_projection_sha256` takes a new value for every OpenML row.
+      A manifest written under the narrower projection will not match the code and
       must be regenerated. The array-side rules (R6, the splits) do not change.
     Adjudication: `99-redteam-report.md` §6.5 line 24.
+
+**Added 2026-11-18 (pre-G1 docs batch 3: the user's G1-checklist decisions, the reader
+path and two corrections; adjudication in `99-redteam-report.md` §6.4 line 47 and §6.5
+lines 25–26).**
+
+38. **User confirmations, the reader path, and the sample-cap sentence.**
+    - *User confirmations (G1 checklist, 2026-11-18; ledger entry 5).* The user
+      **confirmed** the TAB ID rule (§1b.2; 05 G3) and the AudioMNIST licence recorded as
+      MIT (§2.2, Flag 35), so the licence swap rule does not trigger. The user also
+      confirmed the time-series span, which §3.1 points to (01 §3.2, Flag 19). The marks
+      "executor pin, for user confirmation" in §1b.2, Flag 26 and Flag 34 now say so. No
+      rule changed.
+    - *§7: μ reads through the frozen reader.* μ's training data comes through
+      `src/jepa_mu/mu/reader.py`, not `registry.load_arrays` (controller ruling, Task 13
+      fix round 1; commit `71d63f4`). Why: the registry route had put `registry.py`,
+      `splits.py` and sklearn into the gate-1 frozen closure, and any later data-layer fix
+      would then have failed Phase 2's `verify --hash-only`. The reader checks every file's
+      sha256 against the manifest, and the manifests are themselves frozen, so the bytes μ
+      reads stay pinned. The registry is still what training and evaluation use.
+    - *§5.1: "only SC exceeds the cap" was wrong (the pre-run reviewer).* Ten of the 20
+      datasets have more than 20,000 train rows: `cifar100` (45,000), `sc35` and `sc11`
+      (84,843), `sc35b` (42,422), `sc35c` (21,211), `adult` (35,167), `helena` (46,941),
+      `jannis` (60,287), `higgs` (70,596) and `aloi` (77,760). The numbers are the
+      manifests' `split_counts`. The code was right all along: it takes `min(cap, n_train)`.
+      No other doc repeated the claim.
+    - *Polish.* Flag 26's "flags 28–36" now reads "28–37", and one hand-wrapped line of
+      Flag 37 was re-wrapped.
