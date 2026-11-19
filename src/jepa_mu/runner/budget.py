@@ -546,7 +546,7 @@ def phase_projection(
             b3_started = b3_started or (is_b3 and not fresh)
             hfix = att = False
             if run.arm == "jepa" and run.seed == 0:  # ladder items 3 and 2 leave their activation
-                config = _runs_beside(queue) / f"{row.run_id}.yaml"  # in the config (R-X12d)
+                config = runs_beside(queue) / f"{row.run_id}.yaml"  # in the config (R-X12d)
                 hfix, attentive = read_ladder_bits(config, row.run_id)
                 att = cell["in_grid"] and attentive  # RD-C6: grid finals only
             eval_h = probed_checkpoints(run, hfix=hfix) * cell["planned_eval_ckpt_h"]
@@ -622,7 +622,7 @@ def phase_projection(
     )
 
 
-def _runs_beside(queue: Path) -> Path:
+def runs_beside(queue: Path) -> Path:
     """The run configs of the queue file ``queue``: ``configs/runs/`` beside ``configs/queues/``
     (genset's layout)."""
     return Path(queue).parent.parent / "runs"
@@ -651,7 +651,7 @@ def anchor_dropped(queue: Path) -> bool:
 
     if any(b3(row.run_id) for row in read_queue(queue) if row.kind == "train"):
         return False
-    return not any(b3(p.stem) for p in _runs_beside(queue).glob(f"{ANCHOR_PHASE}-*.yaml"))
+    return not any(b3(p.stem) for p in runs_beside(queue).glob(f"{ANCHOR_PHASE}-*.yaml"))
 
 
 def ladder_savings(proj: Projection) -> tuple[float, ...]:

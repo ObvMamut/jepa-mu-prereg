@@ -38,7 +38,7 @@ number on this page names its source. All budget figures are **projections at pl
 | **Before amendment 1 is tagged** | §5–§8 (RD-B5, RD-B6, RD-B7, RD-B8, RD-A8, RD-C2, RD-C3, RD-C4, RD-C5, RD-C6, RD-A2, RD-A3, RD-A4, RD-A7, RD-A9, RD-B10): secondary, values, bookkeeping, interpretation | ≈ 30 min | amendment 1 (`prereg-v1.1`) |
 | **Before G3** | §9.1 the attentive cost; §9.2 X8's D < 0.85 rule | ≈ 5 min | G3's inputs |
 | **Before the first GPU run on the merged code** | §9.3: the environment baseline is recorded, or re-recorded with `--replace` | 2 min, one command | every launch (PF11) |
-| **Before P2 and P3** | §9.4–§9.7: ladder drops block the GPU until filed; halts and the stage timeout; the smoke's load window; `--root` | ≈ 10 min | P2, then P3 |
+| **Before P2 and P3** | §9.4–§9.8: ladder drops block the GPU until filed; halts and the stage timeout; **deleting finished grid runs' checkpoints (your call: the grid likely crosses the disk halt without it)**; the smoke's load window; `--root` | ≈ 15 min | P2, then P3 |
 | Optional | §10: implementation notes (row vocabulary, two wrong spec texts, the scoop windows) | ≈ 5 min skim | nothing unless you overturn one |
 | After this page | G2, then G3, then amendment 1, then the P2 smoke and P2 | P2 ≈ 21.9 GPU-h projected (§1.5) | the grid |
 
@@ -1633,7 +1633,62 @@ short a bound halts healthy stages, and too long a bound wastes days.
 
 **Cost to change.** A one-constant code change with its test, before P3.
 
-### 9.6 The smoke's evaluation-load window is 192 s
+### 9.6 Disk: delete finished grid runs' checkpoints at `gc` (your call, before P2)
+
+**Question.** Should a grid run's `ckpt/last.pt` and `ckpt/best.pt` be deleted once it reaches
+the `gc` state, keeping `init.pt`, `primary.pt` and `hfix.pt`?
+
+**Recommendation.** **Approve it before P2.** Without it the grid is likely to stop on the disk
+halt around P5–P6. Nothing implements the deletion yet: it waits for your answer, because it
+contradicts a written rule (below).
+
+**The measured numbers** (final whole-branch review, I2; 06 §8.3 and Flag 25).
+
+- Task 26's CPU rehearsal (forda b1) listed its finished runs' checkpoint files. A P final keeps
+  `ckpt/last.pt` 140.2 MB and `ckpt/best.pt` 45.7 MB, and an S final 85.8 MB and 21.4 MB. A P
+  sweep point keeps `last.pt` 94.4 MB, and an S sweep point 64.4 MB. A b1 cell's `ckpt/` is
+  1.41 GB.
+- `init.pt`, `primary.pt` and `hfix.pt` have the same writer as `best.pt`, and hold the same
+  modules, so each is `best.pt`'s size.
+- Scaled by parameter count (b2 ≈ 0.69 of b1, b3 ≈ 1.0), the 24 grid cells and 2 anchors give
+  **≈ 31 GB of `ckpt/`** and ≈ 20 GB of weights files. With `data/` at 11.4 GB, the total is
+  **≈ 62 GB, against the 58 GB halt and the 60 GB cap**. These are estimates: the direction is
+  robust, the exact figure is not.
+- Deleting `last.pt` and `best.pt` at `gc` frees ≈ 30 GB, which brings the estimate to ≈ 32 GB.
+- Every phase gate now prints a disk projection from the sizes actually measured on `runs/`
+  (`tools/gate_block.py phase`). Until a class of run has finished, it uses the numbers above
+  and says "estimated".
+
+**Why nothing reads `ckpt/` after `gc`.** A run reaches `gc` only once its rows are committed
+to `results.csv` and its pooled feature arrays are deleted.
+
+- It never resumes: `gc` is a done state, and the queue looks at `ckpt/` only for a dead
+  running or evaluating run.
+- Re-evaluation (the CPU stage and P7) reads the feature cache, or re-extracts from
+  `primary.pt` / `hfix.pt`, never from `ckpt/last.pt` (`eval.stage`, G-A14).
+- No code reads `ckpt/best.pt`. It is written for readers, and `primary.pt` holds the same
+  best weights.
+- The scorecard reads the summaries and `mediators.jsonl`; `lrsel` and `cap` read the point
+  records and the summaries.
+
+**It contradicts 06 §8.3's "finished runs keep `last.pt` + `best.pt`".** That rule was written
+when a finished run was thought to keep O(100 MB) (06 §8.3, corrected). Approving the deletion
+replaces it. It also loses the ability to continue a finished run's training past its stop,
+which no planned step needs.
+
+**What already exists.** `tools/gc.py` prunes P1's pilot checkpoints after G3, as 06 §8.3
+specified: `ckpt/last.pt` of every done P1 run, once `results/g3/g3.json` exists. It keeps
+P1's `ckpt/best.pt`, because every GC rule keeps weights files; your approval here could extend
+to it. The tool is a dry run unless given `--apply`, and lists every file and its bytes.
+
+**Cost if wrong.** If you decline, the queue halts on the disk (PF08 refuses every launch above
+58 GB) and you free space mid-grid, under time pressure. If you approve, a finished run's
+training state is gone; its weights, rows and logs stay.
+
+**Cost to change.** Before P2: one small task, a rule in the queue's `GC` (or in `tools/gc.py`)
+with its test. Mid-grid: the same task, run on the runs already collected.
+
+### 9.7 The smoke's evaluation-load window is 192 s
 
 **Question.** The evaluation stage loads a whole eval split in one silent call, while the queue
 kills a child that has not sent a heartbeat for 300 s (`HANG_S`). Does a full SpeechCommands or
@@ -1649,7 +1704,7 @@ charged GPU time.
 
 **Cost to change.** None until the smoke reports.
 
-### 9.7 `--root` is for CPU rehearsals only
+### 9.8 `--root` is for CPU rehearsals only
 
 `runner.run` and `tools/runqueue.py` both refuse `--root DIR` with `--device cuda` (ruling R21,
 commits `b95fcc1` and `495a520`). A rehearsal tree can never charge the real ledger or write the

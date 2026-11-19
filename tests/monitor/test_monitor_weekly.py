@@ -455,6 +455,24 @@ def test_grid_projection_smoke_term_per_phase(tmp_path):
         weekly.grid_projection(root, runs)
 
 
+def test_gate_block_phase_prints_the_disk_projection(tmp_path, capsys):
+    """Review I2 (F2a): ``tools/gate_block.py phase`` adds the disk projection to the gate,
+    over every grid queue under the root. Nothing has finished here, so every class is T26's
+    estimate, scaled by the repository's param report, and the line says so."""
+    root = _grid_root(tmp_path)
+    interim = tmp_path / "interim.md"
+    interim.write_text("READ-ONLY INTERIM\n")
+    spec = importlib.util.spec_from_file_location("tool_gate", REPO / "tools" / "gate_block.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    argv = ["phase", "p2", "--interim", str(interim), "--root", str(root)]
+    assert tool.main([*argv, "--runs-root", str(root / "runs")]) == 0
+    out = capsys.readouterr().out
+    assert "disk projection (estimated): usage " in out
+    assert f"for {len(P2_IDS) + len(P6_IDS)} remaining runs" in out
+    assert "`b3` P final continuing: 1 remaining" in out  # the b3 anchor, seed 0
+
+
 def test_only_a_cuda_smoke_counts_as_smoked(tmp_path):
     """R-T24g: a CPU smoke charges nothing (the smoke ledgers only its CUDA attempts), so a
     passed CPU smoke leaves the phase's share of smoke_h still to run; a device that is neither

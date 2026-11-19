@@ -1988,3 +1988,16 @@ its review item.
     `hfix: true`)" and "the non-continuing ratio", before amendment 1 files it. The figures are
     identical until item 3 runs, so no pinned G3 figure moved
     (`test_rd_d8_measured_ratios_bucket_by_continuation`).
+36. *The grid's disk footprint* (review I2; 06 Flag 25). **ACCEPT, with one decision for the
+    user.** 06 §8.3's "O(100 MB) per finished run, comfortably inside budget" was wrong: Task
+    26 measured a finished b1 training run at 0.11–0.32 GB, and the grid at ≈ 62 GB with
+    `data/`, above the 58 GB halt. Three changes:
+    - Every phase gate prints a disk projection (`analysis.gate_blocks.disk_projection`): the
+      usage now plus each unfinished run at the median size of its class's finished runs, or,
+      while a class has none, at T26's b1 sizes scaled by parameter count, labelled
+      "estimated". With neither, it prints "not available" and the reason, never a number.
+    - `tools/gc.py` prunes the pilot checkpoints after gate 3, as 06 §8.3 specified: P1's
+      `ckpt/last.pt` once `results/g3/g3.json` exists. Dry run by default.
+    - Deleting a finished grid run's `ckpt/last.pt` and `best.pt` at `gc` (≈ 30 GB) contradicts
+      06 §8.3's "keep `last.pt` + `best.pt`". It is on the user page (§9.6), recommended before
+      P2, and not implemented.

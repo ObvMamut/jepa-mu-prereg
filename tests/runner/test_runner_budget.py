@@ -669,7 +669,9 @@ def test_r_x12b_bases_count_only_what_an_executor_can_drop(tmp_path):
     assert savings[0] == 0.0
     plan = budget.ladder_plan(p1.total, savings)
     assert plan.items == (1, 2) and plan.action == "propose"
-    block = gate_blocks.phase_block("p6", p1, plan, {"runs": {}, "flagged": {}, "seed_sd": {}}, "")
+    none = {"runs": {}, "flagged": {}, "seed_sd": {}}
+    disk = gate_blocks.DiskProjection(0, (), None)
+    block = gate_blocks.phase_block("p6", p1, plan, none, "", disk=disk)
     assert "propose ladder item(s) 2, projected" in block
     assert "item(s) 1 of the prefix save 0 h" in block
     assert "item(s) 1, 2" not in block

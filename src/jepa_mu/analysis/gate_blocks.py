@@ -45,11 +45,14 @@ statuses and ``results.csv`` (``results_io.expected_rows`` / ``missing_rows``, R
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import math
+import statistics
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -489,7 +492,13 @@ def _ladder_line(proj: Projection, plan: LadderPlan) -> str:
 
 
 def phase_block(
-    phase: str, proj: Projection, plan: LadderPlan, completeness: Mapping, interim_md: str
+    phase: str,
+    proj: Projection,
+    plan: LadderPlan,
+    completeness: Mapping,
+    interim_md: str,
+    *,
+    disk: DiskProjection,
 ) -> str:
     """A phase gate's entry and its 05 §5.5 checklist, items 1-7 (module docstring).
 
@@ -498,7 +507,8 @@ def phase_block(
     arm -> the seed SD in points, NaN with one run). ``proj`` is
     ``runner.budget.phase_projection``'s and ``plan`` its ``ladder_plan``. ``interim_md`` is the
     stamped read-only interim (``analysis.scorecard --interim``), required at P2 and P3 and refused
-    elsewhere."""
+    elsewhere. ``disk`` is ``disk_projection``'s, rendered after item 7 (not a 05 §5.5 item;
+    review I2)."""
     _check_phase_inputs(phase, completeness, interim_md)
     runs = completeness["runs"]
     done = sum(1 for v in runs.values() if v == "done")
@@ -602,6 +612,7 @@ def phase_block(
             else "not applicable (P2 and P3 only)."
         ),
     ]
+    check += disk_lines(disk)
     if phase in INTERIM_PHASES:
         check += ["", f"#### Read-only interim ({up})", "", interim_md.rstrip("\n")]
 
@@ -690,6 +701,221 @@ def phase_completeness(queue_csv: Path, runs_root: Path, *, root: Path = REPO_RO
         "flagged": {c: cell_flagged_k(results, c) for c in cells},
         "seed_sd": {c: arm_seed_sd(results, c) for c in cells},
     }
+
+
+# --------------------------------------------------------------------------- the disk projection
+# Review I2 (F2a): the watchdog (``monitor.disk``) sees only today's usage, and on T26's measured
+# checkpoint sizes the grid's finished runs likely cross the 58 GB halt before P6. So each phase
+# gate projects the usage at the grid's end: the usage now, plus every run not yet finished times
+# the bytes a finished run of its class keeps.
+
+RECIPES_CSV = REPO_ROOT / "prereg/recipes-v1.csv"  # the param report (``models.param_report``)
+# T26's measured b1 sizes. Task 26's CPU rehearsal ran forda b1 to the end and listed its finished
+# runs' checkpoint files before pruning them (``ckpt-sizes-pruned.txt``, its report's item 6;
+# quoted on the user page §9.6 and in 06 §8.3). Bytes, the median over the runs it listed.
+T26_CELL = "forda__b1"
+T26_LAST_B = {  # ckpt/last.pt
+    ("jepa", "final"): 140_167_923,
+    ("sup", "final"): 85_801_047,
+    ("jepa", "sweep"): 94_421_805,
+    ("sup", "sweep"): 64_362_053,
+}
+T26_WEIGHTS_B = {"jepa": 45_745_227, "sup": 21_438_865}  # ckpt/best.pt
+_ARM_LABEL = {"jepa": "P", "sup": "S", "rand": "R"}
+
+
+@dataclass(frozen=True)
+class DiskClass:
+    """The runs of one (backbone, arm, kind, continuing) class still to finish. ``kind`` is
+    ``final`` (anchors included: they keep the same files), ``sweep`` or ``rand``; ``hfix`` is a
+    P seed-0 final's ``horizon.hfix`` (it keeps one more weights file, ``hfix.pt``).
+    ``remaining_b`` is their projected bytes; ``measured_n`` the finished runs it was measured on,
+    0 when it is T26's estimate."""
+
+    backbone: str
+    arm: str
+    kind: str
+    hfix: bool
+    remaining: int
+    remaining_b: int
+    measured_n: int
+
+    @property
+    def label(self) -> str:
+        what = "eval-only" if self.arm == "rand" else self.kind
+        return f"`{self.backbone}` {_ARM_LABEL[self.arm]} {what}" + (
+            " continuing" if self.hfix else ""
+        )
+
+
+@dataclass(frozen=True)
+class DiskProjection:
+    """``disk_projection``'s result: ``usage_b`` now (``monitor.disk.usage_bytes``) and the
+    classes with runs remaining, or ``unavailable``, the reason no projection can be made (then
+    ``classes`` is empty)."""
+
+    usage_b: int
+    classes: tuple[DiskClass, ...]
+    unavailable: str | None
+
+    @property
+    def remaining_b(self) -> int:
+        return sum(c.remaining_b for c in self.classes)
+
+    @property
+    def projected_b(self) -> int:
+        return self.usage_b + self.remaining_b
+
+    @property
+    def estimated(self) -> bool:
+        return any(c.measured_n == 0 for c in self.classes)
+
+
+def _t26_kept_b(arm: str, kind: str, hfix: bool) -> int:
+    """T26's bytes, at forda b1, for the files a finished run of this class keeps.
+
+    T26 listed ``ckpt/last.pt`` and ``ckpt/best.pt``. The other weights files, ``init.pt``,
+    ``primary.pt`` and ``hfix.pt``, have one writer with ``best.pt`` (``train.checkpoint.
+    write_weights``, of the same ``arm.modules()``), so each is priced at ``best.pt``'s size.
+    A final or anchor keeps ``ckpt/last.pt`` and ``best.pt``, ``init.pt``, ``primary.pt`` and,
+    while it continues, ``hfix.pt``. A sweep point keeps ``ckpt/last.pt``, ``init.pt`` and
+    ``primary.pt``: it never writes ``best.pt`` (``train.loop``). Arm R keeps ``primary.pt``, the
+    encoder alone (``eval.stage.build_rand_primary``), priced at Arm S's weights (the encoder
+    plus a head), an upper bound. Logs, eval records and a sweep point's feature cache (kept,
+    ≤ 1.56 GB over the grid, 06 §8.3) are left out."""
+    if arm == "rand":
+        return T26_WEIGHTS_B["sup"]
+    if kind == "sweep":
+        return T26_LAST_B[(arm, "sweep")] + 2 * T26_WEIGHTS_B[arm]
+    return T26_LAST_B[(arm, "final")] + (4 if hfix else 3) * T26_WEIGHTS_B[arm]
+
+
+def _recipe_params(recipes_csv: Path) -> dict[str, int]:
+    with Path(recipes_csv).open(newline="", encoding="utf-8") as f:
+        return {r["cell_id"]: int(r["total_params"]) for r in csv.DictReader(f)}
+
+
+def disk_projection(
+    queues: Iterable[Path], runs_root: Path, *, usage_b: int, recipes_csv: Path = RECIPES_CSV
+) -> DiskProjection:
+    """The grid's projected disk usage at its end (module comment above; review I2, F2a).
+
+    Every train row of ``queues`` (the grid queues) falls in one class, by its run id and, for
+    an Arm P seed-0 final, its config's ``horizon.hfix`` (beside the queue, as
+    ``runner.budget.phase_projection`` reads it, R-X12d).
+
+    * **Finished, and measured:** a final, anchor or rand run in state ``gc`` (collected), or a
+      sweep point in state ``done`` (never collected, M4). Its bytes are the allocated bytes of
+      its run directory (``monitor.disk.usage_bytes``), the watchdog's own count.
+    * **Remaining:** every run whose state is not ``done`` or ``gc``: not started, running,
+      interrupted, failed. A run with files on disk already is projected in full, so it is
+      counted twice, the conservative side. A final in state ``done`` and not yet collected is
+      neither: its files are in ``usage_b``, and collection only frees its features.
+    * **A class's size per run** is the median over its finished runs. With none, it is T26's
+      measured b1 forda bytes for the files that class keeps (``_t26_kept_b``), scaled by each
+      remaining cell's ``total_params`` over ``forda__b1``'s, from the param report
+      ``recipes_csv``: an estimate, and the line says so. With neither a finished run nor a
+      recipe row, the result is ``unavailable``, with its reason: never a made-up number.
+
+    Reads only; it writes nothing."""
+    from jepa_mu.monitor.disk import usage_bytes
+    from jepa_mu.runner.budget import runs_beside
+    from jepa_mu.runner.queue import DONE_STATES, ROW_KINDS, read_queue
+    from jepa_mu.runner.resolve import read_ladder_bits
+    from jepa_mu.runner.run import read_status
+
+    runs_root = Path(runs_root)
+    finished: dict[tuple[str, str, str, bool], list[int]] = defaultdict(list)
+    remaining: dict[tuple[str, str, str, bool], list[str]] = defaultdict(list)
+    for queue in queues:
+        for row in read_queue(queue):
+            if row.kind != "train":
+                continue
+            run = parse_run_id(row.run_id)
+            kind = "sweep" if run.suffix is not None else "rand" if run.arm == "rand" else "final"
+            hfix = False
+            if run.arm == "jepa" and run.seed == 0 and kind == "final":
+                config = runs_beside(queue) / f"{row.run_id}.yaml"
+                hfix = read_ladder_bits(config, row.run_id).hfix
+            key = (run.backbone, run.arm, kind, hfix)
+            status = read_status(runs_root / row.run_id)
+            state = None if status is None else status["state"]
+            if state not in DONE_STATES:
+                remaining[key].append(run.cell_id)
+            elif state == "gc" or kind not in ROW_KINDS:
+                finished[key].append(usage_bytes(runs_root, (row.run_id,)))
+    params: dict[str, int] | None = None
+    classes = []
+    for key, cells in sorted(remaining.items()):
+        sizes = finished.get(key, [])
+        if sizes:
+            per_run = round(statistics.median(sizes))
+            classes.append(DiskClass(*key, len(cells), per_run * len(cells), len(sizes)))
+            continue
+        label = DiskClass(*key, 0, 0, 0).label
+        if params is None:
+            try:
+                params = _recipe_params(recipes_csv)
+            except FileNotFoundError:
+                return DiskProjection(
+                    usage_b, (), f"no finished {label} run, and {recipes_csv} not found"
+                )
+        lacking = sorted({c for c in (*cells, T26_CELL) if c not in params})
+        if lacking:
+            reason = f"no finished {label} run, and {recipes_csv} has no row for {lacking[0]}"
+            return DiskProjection(usage_b, (), reason)
+        t26 = _t26_kept_b(*key[1:])
+        est = sum(round(t26 * params[c] / params[T26_CELL]) for c in cells)
+        classes.append(DiskClass(*key, len(cells), est, 0))
+    return DiskProjection(usage_b, tuple(classes), None)
+
+
+def disk_lines(d: DiskProjection) -> list[str]:
+    """The phase gate's disk lines (``disk_projection``): the projected usage against the
+    watchdog's warn and halt (``monitor.disk``) and the 60 GB cap, and one line per class."""
+    from jepa_mu.monitor.disk import USAGE_CAP_B, USAGE_HALT_B, USAGE_WARN_B
+
+    head = "**Disk** (06 §8.3, review I2; not one of 05 §5.5's items):"
+    if d.unavailable is not None:
+        return ["", head, *_list([f"disk projection: not available ({d.unavailable})"])]
+
+    def gb(b: int) -> str:
+        return f"{b / 10**9:.3f} GB"
+
+    p = d.projected_b
+    if p > USAGE_CAP_B:
+        verdict = f"above the {USAGE_CAP_B / 10**9:g} GB cap"
+    elif p > USAGE_HALT_B:
+        verdict = f"above the {USAGE_HALT_B / 10**9:g} GB halt: PF08 refuses launches from there"
+    elif p > USAGE_WARN_B:
+        verdict = f"above the {USAGE_WARN_B / 10**9:g} GB warn"
+    else:
+        verdict = f"within the {USAGE_WARN_B / 10**9:g} GB warn"
+    n = sum(c.remaining for c in d.classes)
+    lines = [
+        (
+            f"disk projection{' (estimated)' if d.estimated else ''}: usage {gb(d.usage_b)} now "
+            f"+ {gb(d.remaining_b)} for {n} remaining runs = {gb(p)} projected; {verdict} "
+            f"(warn > {USAGE_WARN_B / 10**9:g} GB, halt > {USAGE_HALT_B / 10**9:g} GB, cap "
+            f"{USAGE_CAP_B / 10**9:g} GB of `data/` + `runs/` + `results/`)"
+        ),
+        *(
+            f"{c.label}: {c.remaining} remaining, {gb(c.remaining_b)} ("
+            + (
+                f"measured: median of {c.measured_n} finished runs"
+                if c.measured_n
+                else "estimated: T26's forda b1 bytes x each cell's parameter count"
+            )
+            + ")"
+            for c in d.classes
+        ),
+    ]
+    if p > USAGE_HALT_B:
+        lines.append(
+            f"{TODO}: free disk before the halt stops the grid (user page §9.6's checkpoint "
+            "decision; `tools/gc.py`)"
+        )
+    return ["", head, *_list(lines)]
 
 
 # --------------------------------------------------------------------------- the weekly summary

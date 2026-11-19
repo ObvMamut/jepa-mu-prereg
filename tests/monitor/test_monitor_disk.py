@@ -23,6 +23,7 @@ from jepa_mu.monitor.disk import (
     free_bytes,
     gc_apply,
     gc_plan,
+    pilot_plan,
     usage_bytes,
 )
 
@@ -206,17 +207,61 @@ def _load_gc_tool():
 def test_gc_tool_dry_run_then_apply(tmp_path, capsys):
     tool = _load_gc_tool()
     runs = tmp_path / "runs"
+    root = ["--root", str(tmp_path / "root")]  # no results/g3/g3.json: gate 3 has not run
     done = _run(runs, "p1-forda-b1-jepa-s0", "done")
     running = _run(runs, "p1-forda-b1-sup-s0", "running")
 
-    assert tool.main(["--runs-root", str(runs)]) == 0  # --dry-run is the default
+    assert tool.main([*root, "--runs-root", str(runs)]) == 0  # --dry-run is the default
     out = capsys.readouterr().out
     assert "would delete" in out and str(done / "ckpt" / "prev.pt") in out
+    assert "pilot checkpoints: kept until gate 3" in out
     assert (done / "ckpt" / "prev.pt").exists()
 
-    assert tool.main(["--runs-root", str(runs), "--apply"]) == 0
+    assert tool.main([*root, "--runs-root", str(runs), "--apply"]) == 0
     assert not (done / "ckpt" / "prev.pt").exists()
     assert (running / "ckpt" / "prev.pt").exists()
-    assert tool.main(["--runs-root", str(tmp_path / "absent")]) == 0
+    assert (done / "ckpt" / "last.pt").exists()  # a pilot checkpoint, kept before gate 3
+    assert tool.main([*root, "--runs-root", str(tmp_path / "absent")]) == 0
     with pytest.raises(SystemExit):
         tool.main(["--dry-run", "--apply"])
+
+
+def test_pilot_plan(tmp_path):
+    """06 §8.3's "pilot checkpoints pruned after gate 3" (review I2, F2c): ``ckpt/last.pt`` of a
+    done P1 run. Never a grid run's, an unfinished run's or a failed attempt's (evidence), and
+    never a weights file: ``ckpt/best.pt`` stays, as every GC rule keeps it."""
+    done = _run(tmp_path, "p1-forda-b1-jepa-s0", "done")
+    assert pilot_plan(done) == [done / "ckpt" / "last.pt"]
+    assert pilot_plan(_run(tmp_path, "p1-adult-b1-sup-s0-shape", "running")) == []
+    assert pilot_plan(_run(tmp_path, "p2-forda-b1-jepa-s0", "done")) == []  # a grid run
+    assert pilot_plan(_run(tmp_path, "p1-forda-b1-jepa-s1.failed.1", "done")) == []
+    assert pilot_plan(_run(tmp_path, "p1-elecdev-b1-jepa-s0", "done", files=("best.pt",))) == []
+    assert pilot_plan(_run(tmp_path, "p1-wafer-b1-jepa-s0", None)) == []
+
+
+def test_gc_tool_prunes_pilot_checkpoints_after_gate_3(tmp_path, capsys):
+    """F2(c): the pilot rule is keyed on ``ROOT/results/g3/g3.json`` existing. The dry run (the
+    default) lists the files and bytes and deletes nothing; ``--apply`` deletes them, one ``gc``
+    event per run, and leaves the weights and the grid runs alone."""
+    tool = _load_gc_tool()
+    runs, root = tmp_path / "runs", tmp_path / "root"
+    (root / "results" / "g3").mkdir(parents=True)
+    (root / "results" / "g3" / "g3.json").write_text("{}\n")
+    pilot = _run(runs, "p1-forda-b1-jepa-s0", "done")
+    grid = _run(runs, "p2-forda-b1-jepa-s0", "done", files=("last.pt", "best.pt"))
+    argv = ["--root", str(root), "--runs-root", str(runs)]
+
+    assert tool.main(argv) == 0
+    out = capsys.readouterr().out
+    assert f"would delete {pilot / 'ckpt' / 'last.pt'} (64 B)" in out
+    assert f"would delete {pilot / 'ckpt' / 'prev.pt'} (64 B)" in out
+    assert "pilot checkpoints: gate 3 has run" in out and "would free 128 B" in out
+    assert str(grid) not in out
+    assert (pilot / "ckpt" / "last.pt").exists() and (pilot / "ckpt" / "prev.pt").exists()
+
+    assert tool.main([*argv, "--apply"]) == 0
+    assert "freed 128 B" in capsys.readouterr().out
+    assert sorted(p.name for p in (pilot / "ckpt").iterdir()) == ["best.pt"]
+    assert sorted(p.name for p in (grid / "ckpt").iterdir()) == ["best.pt", "last.pt"]
+    (ev,) = [json.loads(ln) for ln in (pilot / "events.jsonl").read_text().splitlines()]
+    assert ev["kind"] == "gc" and sorted(ev["paths"]) == ["ckpt/last.pt", "ckpt/prev.pt"]

@@ -24,6 +24,15 @@ Only one thing is collected: ``ckpt/prev.pt`` of a run whose ``status.json`` say
 ``runs/{run_id}.failed.{n}`` directory, which is kept as evidence (05:134-136). ``features/``
 caches and pilot checkpoints are Phase 3 (they depend on verified ``results.csv`` rows).
 
+GC in Phase 3
+-------------
+The queue's ``GC`` action collects a grid run's pooled feature arrays once its rows are committed
+(``eval.cache_gc.gc_run``); a sweep point keeps its cache (06 §8.3). Here, :func:`pilot_plan`
+prunes the pilot checkpoints after gate 3 (06 §8.3): ``ckpt/last.pt`` of a done P1 run, once
+``results/g3/g3.json`` exists. ``tools/gc.py`` applies both of this module's rules, as a dry run
+unless given ``--apply``. Deleting a finished grid run's ``ckpt/last.pt`` and ``best.pt`` is the
+user's decision (user page §9.6), not a rule here.
+
 Stdlib only (plus ``utils.log`` for the ``gc`` event), so the queue can import it cheaply.
 """
 
@@ -43,10 +52,13 @@ FREE_WARN_B = 20 * 10**9
 FREE_HALT_B = 10 * 10**9
 USAGE_WARN_B = 50 * 10**9
 USAGE_HALT_B = 58 * 10**9
+USAGE_CAP_B = 60 * 10**9  # "everything ≤ 60 GB" (constraints.md:16); the gates' disk projection
 USAGE_DIRS = ("data", "runs", "results")
 
 WEIGHTS_FILES = frozenset({"best.pt", "primary.pt", "hfix.pt", "init.pt"})
 FAILED_MARK = ".failed."
+PILOT_PREFIX = "p1-"  # P1's pilot runs: phase p1 of the run-id grammar (05 §2.3)
+G3_RECORD = Path("results/g3/g3.json")  # ``analysis.g3.write_g3``'s record: gate 3 has run
 
 
 @dataclass(frozen=True)
@@ -140,27 +152,46 @@ def check(
     return DiskState(level, free_b, usage_b, detail)
 
 
-def gc_plan(run_dir: Path) -> list[Path]:
-    """Files GC may delete from one run directory (Phase 2: ``ckpt/prev.pt`` of a ``done`` run).
-
-    Pure: reads ``status.json`` and lists files, deletes nothing. A missing ``status.json`` means
-    "not finished" (empty plan); a corrupt one raises ``ValueError``, because a run whose state
-    cannot be read is a problem to look at, not something to collect.
-    """
-    run_dir = Path(run_dir)
+def _done(run_dir: Path) -> bool:
+    """The run's ``status.json`` says ``done``, and it is not a failed attempt's directory. A
+    missing ``status.json`` means "not finished"; a corrupt one raises ``ValueError``, because a
+    run whose state cannot be read is a problem to look at, not something to collect."""
     if FAILED_MARK in run_dir.name:
-        return []
+        return False
     status = run_dir / "status.json"
     if not status.is_file():
-        return []
+        return False
     try:
         state = json.loads(status.read_text(encoding="utf-8")).get("state")
     except (json.JSONDecodeError, AttributeError) as e:
         raise ValueError(f"{status}: unreadable status ({e})") from e
-    if state != "done":
-        return []
+    return state == "done"
+
+
+def gc_plan(run_dir: Path) -> list[Path]:
+    """Files GC may delete from one run directory (Phase 2: ``ckpt/prev.pt`` of a ``done`` run).
+
+    Pure: reads ``status.json`` and lists files, deletes nothing (:func:`_done` reads the state).
+    """
+    run_dir = Path(run_dir)
     prev = run_dir / "ckpt" / "prev.pt"
-    return [prev] if prev.is_file() else []
+    return [prev] if _done(run_dir) and prev.is_file() else []
+
+
+def pilot_plan(run_dir: Path) -> list[Path]:
+    """06 §8.3's "pilot checkpoints pruned after gate 3" (review I2, F2c): ``ckpt/last.pt`` of a
+    P1 run (``p1-…``) whose status is ``done``.
+
+    The caller applies it only once gate 3 has run (``G3_RECORD`` exists under the root). A done
+    run never resumes, and ``last.pt`` is resume state only: nothing reads it after the run
+    (the queue looks at ``ckpt/`` only for a dead running or evaluating run). The weights files
+    stay, ``ckpt/best.pt`` included, as every GC rule here keeps them (``gc_apply`` refuses
+    them); a ``.failed.{n}`` directory is evidence. Pure: deletes nothing."""
+    run_dir = Path(run_dir)
+    last = run_dir / "ckpt" / "last.pt"
+    if not run_dir.name.startswith(PILOT_PREFIX) or not _done(run_dir):
+        return []
+    return [last] if last.is_file() else []
 
 
 def gc_apply(plan: Sequence[Path], run_dir: Path) -> None:

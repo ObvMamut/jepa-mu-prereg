@@ -22,7 +22,9 @@ Inputs under ``ROOT`` (default: the repository; ``--runs-root`` defaults to ``RO
   .csv``, the run statuses; ``--interim`` is the stamped P2/P3 interim
   (``python -I -m jepa_mu.analysis.scorecard --interim PHASE``). The smoke term is G3's
   ``smoke_h`` for the P2-P6 smokes not yet passed (``results/smoke/{phase}.json``; R-T24a), with
-  no hand override.
+  no hand override. The disk projection measures the finished runs under the runs root and the
+  usage of ``ROOT/{data,runs,results}`` (``monitor.disk.usage_bytes``), and scales T26's sizes by
+  the repository's ``prereg/recipes-v1.csv`` (review I2).
 * ``weekly``: as ``tools/weekly.py`` without ``--scoop`` (a sweep already recorded this week is
   included).
 
@@ -41,6 +43,7 @@ from jepa_mu.analysis import gate_blocks, scoop
 from jepa_mu.analysis.g3 import G3Refused, g3_json_bytes, read_g3
 from jepa_mu.analysis.p1 import g2_verdict
 from jepa_mu.monitor import weekly
+from jepa_mu.monitor.disk import usage_bytes
 from jepa_mu.runner.budget import ladder_plan, ladder_savings
 from jepa_mu.runner.p1 import SMOKE_RUN_IDS
 from jepa_mu.runner.resolve import REPO_ROOT
@@ -86,7 +89,11 @@ def render(args: argparse.Namespace) -> str:
         interim = args.interim.read_text(encoding="utf-8") if args.interim is not None else ""
         completeness = gate_blocks.phase_completeness(queue, runs_root, root=root)
         plan = ladder_plan(proj.total, ladder_savings(proj))
-        return gate_blocks.phase_block(args.phase, proj, plan, completeness, interim)
+        queues = sorted((root / weekly.QUEUES).glob(weekly.GRID_QUEUE_GLOB))
+        disk_proj = gate_blocks.disk_projection(queues, runs_root, usage_b=usage_bytes(root))
+        return gate_blocks.phase_block(
+            args.phase, proj, plan, completeness, interim, disk=disk_proj
+        )
     now = args.now if args.now is not None else datetime.now(UTC)
     report = weekly.report_at(root, now=now, runs_root=runs_root)
     return gate_blocks.weekly_block(report)

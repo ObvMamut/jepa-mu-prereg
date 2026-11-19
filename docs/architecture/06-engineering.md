@@ -1344,11 +1344,32 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
 - GC rules (`tools/gc.py`, also run by the watchdog in warn state): `features/` caches
   deleted only after their probe rows are verified present in `results.csv` (the state
   machine's `gc` transition); finished runs keep `last.pt` + `best.pt` only (`prev.pt`
-  pruned); pilot checkpoints pruned after gate 3. Expected steady-state: ~7 GB data + ~2 GB
-  spectrogram cache + O(100 MB) per finished run — comfortably inside budget. The
-  watchdog exists because "comfortably inside budget" is what everyone says before the
-  disk fills at 3 a.m. on day 16. *(Phase 2: the clause on TensorBoard event files is
-  removed, since there are none, §4.)*
+  pruned); pilot checkpoints pruned after gate 3. Expected steady-state, as measured: `data/`
+  ≈ 11.4 GB, and **0.11–0.32 GB per finished b1 training run, not O(100 MB)**. Over the grid
+  that is **≈ 62 GB, above the 58 GB halt, not "comfortably inside budget"** (Flag 25; the
+  figures are below). The watchdog exists because "comfortably inside budget" is what everyone
+  says before the disk fills at 3 a.m. on day 16, and here the measured sizes say it would.
+  *(Phase 2: the clause on TensorBoard event files is removed, since there are none, §4.)*
+- *The measured sizes (Phase 3's final fix round; Flag 25).* Task 26's CPU rehearsal ran forda
+  b1 to the end and listed its finished runs' checkpoint files:
+  - a P final keeps `ckpt/last.pt` 140.2 MB and `ckpt/best.pt` 45.7 MB; an S final 85.8 MB and
+    21.4 MB;
+  - a P sweep point keeps `ckpt/last.pt` 94.4 MB, an S sweep point 64.4 MB.
+
+  `init.pt`, `primary.pt` and `hfix.pt` were not listed, but they have one writer with
+  `best.pt` (`train.checkpoint.write_weights`, of the same modules), so each is `best.pt`'s
+  size. A b1 P final therefore keeps ≈ 0.28 GB (≈ 0.32 GB with seed 0's `hfix.pt`), an S final
+  ≈ 0.15 GB, a sweep point ≈ 0.11–0.19 GB plus its feature cache. b2 is ≈ 0.69 of b1 by
+  parameter count, b3 ≈ 0.99–1.00 (`prereg/recipes-v1.csv`). Over the 24 grid cells and 2
+  anchors that is ≈ 31 GB of `ckpt/` and ≈ 20 GB of weights files (final whole-branch review,
+  I2; the gate's estimator gives 31.5 + 19.3 GB on the pre-G3 cell list with 2 sweep points):
+  with `data/`, ≈ 62 GB. These are estimates; the direction is robust, the exact figure is not.
+  - *What follows.* Every phase gate prints a disk projection: the usage now plus each run still
+    to finish at the median size of its class's finished runs, or at T26's sizes scaled by
+    parameter count, labelled "estimated", while its class has none
+    (`analysis.gate_blocks.disk_projection`). Deleting a finished grid run's `ckpt/last.pt` and
+    `best.pt` once it reaches `gc` would free ≈ 30 GB, but it contradicts "finished runs keep
+    `last.pt` + `best.pt`" above, so it is the user's decision (user page §9.6), not a rule.
 - *As built in Phase 2 (`monitor/disk.py`, `tools/gc.py`; digest 06 D12; Flag 21).* Two
   limits, because the "95 GB free" above is stale. About 450 GB are free on this disk (digest
   06 §0, measured 2026-11-18), so the free-space rule cannot fire before the project's own
@@ -1361,6 +1382,12 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
   directory, which is kept as evidence. `tools/gc.py` is a dry run unless given `--apply`.
   The `features/` and pilot-checkpoint rules wait for Phase 3, because they depend on verified
   `results.csv` rows.
+- *As built in Phase 3 (the queue's `GC`; `tools/gc.py`; Flag 25).* The queue collects a grid
+  run's pooled feature arrays once its rows are committed (`eval.cache_gc.gc_run`, state `gc`).
+  `tools/gc.py` prunes the pilot checkpoints after gate 3: once `results/g3/g3.json` exists,
+  `ckpt/last.pt` of every done P1 run goes. That is resume state, and a done run never
+  resumes. The weights files stay, `ckpt/best.pt` included, as every GC rule keeps them. The
+  tool lists every file and its bytes, and deletes only with `--apply`.
 
 ### 8.4 Run prioritization when behind schedule
 
@@ -1654,3 +1681,21 @@ Nothing has run on the GPU.
         stage runs. That idle time is uncharged, but it is wall-clock time the schedule pays.
       - The CPU stage's SGEMM is the path that the open risk in flag 23 concerns. The same
         mitigation applies: keep `/tmp` well below full.
+
+**Added 2026-11-20 (Phase 3, the final whole-branch review's fix round; adjudication in
+`99-redteam-report.md` §10.4).** Nothing has run on the GPU.
+
+25. **The grid's disk footprint at the measured sizes (§8.3; review I2).** §8.3's "O(100 MB) per
+    finished run, comfortably inside budget" was wrong. Task 26 measured a finished b1 training
+    run at 0.11–0.32 GB, and over the grid that is ≈ 62 GB with `data/`, above the 58 GB halt.
+    The halt is a safe failure, since PF08 refuses launches, but it would stop an unattended
+    grid mid-phase, around P5–P6, with its remedy improvised under time pressure.
+    - *What changed:* every phase gate prints a disk projection from the measured sizes,
+      labelled "estimated" while a class has no finished run
+      (`analysis.gate_blocks.disk_projection`). It prints "not available", with the reason,
+      when it has neither a finished run nor a recipe size to scale by. `tools/gc.py` now
+      prunes the pilot checkpoints after gate 3, as §8.3 specified (P1's `ckpt/last.pt`, once
+      `results/g3/g3.json` exists).
+    - *Red-team:* deleting a finished grid run's `ckpt/last.pt` and `best.pt` at `gc` would free
+      ≈ 30 GB. Nothing downstream reads `ckpt/` after `gc`, but it contradicts §8.3's "keep
+      `last.pt` + `best.pt`", so it is put to the user (user page §9.6) and not implemented.

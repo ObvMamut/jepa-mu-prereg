@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import statistics
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -22,14 +23,16 @@ from jepa_mu.analysis import benefit, frozen, g3, gate_blocks, scoop, stats
 from jepa_mu.analysis.g3 import G3Cell, G3Result, G3Row, ScRecord, TabCheck
 from jepa_mu.analysis.p1 import G2Verdict, g2_verdict
 from jepa_mu.monitor import weekly
-from jepa_mu.monitor.disk import DiskState
+from jepa_mu.monitor.disk import DiskState, usage_bytes
 from jepa_mu.runner.budget import (
     CATEGORIES,
     Projection,
+    category_for,
     charge,
     ladder_plan,
     ladder_savings,
 )
+from jepa_mu.runner.plan import parse_run_id
 
 REPO = Path(__file__).resolve().parents[2]
 LEDGER = REPO / "results" / "gate-ledger.md"
@@ -134,6 +137,12 @@ def _proj(total: float = 245.0) -> Projection:
     )
 
 
+def _disk(usage_gb: float = 20.0, remaining_gb: float = 5.0) -> gate_blocks.DiskProjection:
+    """A disk projection of one measured class (the renderer's input, ``disk_projection``'s)."""
+    b1 = gate_blocks.DiskClass("b1", "jepa", "final", False, 4, int(remaining_gb * 10**9), 3)
+    return gate_blocks.DiskProjection(int(usage_gb * 10**9), (b1,), None)
+
+
 def _completeness() -> dict:
     return {
         "runs": {
@@ -194,7 +203,12 @@ def test_blocks_todo_user_never_write_ledger(tmp_path, capsys):
         "g3": gate_blocks.g3_block(_g3()),
         "g4": gate_blocks.g4_block(sweep),
         "phase": gate_blocks.phase_block(
-            "p2", _proj(), ladder_plan(245.0, ladder_savings(_proj())), _completeness(), "interim"
+            "p2",
+            _proj(),
+            ladder_plan(245.0, ladder_savings(_proj())),
+            _completeness(),
+            "interim",
+            disk=_disk(),
         ),
         "weekly": gate_blocks.weekly_block(_weekly_report(sweep)),
     }
@@ -450,7 +464,9 @@ def test_phase_block_fields():
     proj = _proj()
     plan = ladder_plan(proj.total, ladder_savings(proj))
     assert plan.action == "propose" and plan.items == (1,)  # D T-17: 245.0 -> 231.5, item 1
-    text = gate_blocks.phase_block("p2", proj, plan, _completeness(), "READ-ONLY INTERIM table")
+    text = gate_blocks.phase_block(
+        "p2", proj, plan, _completeness(), "READ-ONLY INTERIM table", disk=_disk()
+    )
     assert "- **Event:** phase gate (P2)" in text
     for k in range(1, 8):
         assert f"\n{k}. **" in text
@@ -467,28 +483,159 @@ def test_phase_block_fields():
     assert "READ-ONLY INTERIM table" in text
     assert "tools/gate_block.py weekly" in text and "tools/gate_block.py g4" in text
     # P4 has no interim; P2/P3 must have one; only P2-P6 have phase gates
-    p4 = gate_blocks.phase_block("p4", proj, plan, _completeness(), "")
+    p4 = gate_blocks.phase_block("p4", proj, plan, _completeness(), "", disk=_disk())
     assert "not applicable (P2 and P3 only)" in p4
     with pytest.raises(ValueError, match="interim"):
-        gate_blocks.phase_block("p3", proj, plan, _completeness(), "")
+        gate_blocks.phase_block("p3", proj, plan, _completeness(), "", disk=_disk())
     with pytest.raises(ValueError, match="interim"):
-        gate_blocks.phase_block("p4", proj, plan, _completeness(), "a table")
+        gate_blocks.phase_block("p4", proj, plan, _completeness(), "a table", disk=_disk())
     with pytest.raises(ValueError, match="phase"):
-        gate_blocks.phase_block("p7", proj, plan, _completeness(), "")
+        gate_blocks.phase_block("p7", proj, plan, _completeness(), "", disk=_disk())
     with pytest.raises(ValueError, match="completeness"):
-        gate_blocks.phase_block("p4", proj, plan, {"runs": {}}, "")
+        gate_blocks.phase_block("p4", proj, plan, {"runs": {}}, "", disk=_disk())
 
 
 def test_phase_block_within_cap_and_breach():
     proj = _proj(total=202.0)
     text = gate_blocks.phase_block(
-        "p5", proj, ladder_plan(202.0, ladder_savings(proj)), _completeness(), ""
+        "p5", proj, ladder_plan(202.0, ladder_savings(proj)), _completeness(), "", disk=_disk()
     )
     assert "202.000 h <= 240 h: no action" in text
     proj = _proj(total=332.0)
     plan = ladder_plan(332.0, ladder_savings(proj))
-    text = gate_blocks.phase_block("p5", proj, plan, _completeness(), "")
+    text = gate_blocks.phase_block("p5", proj, plan, _completeness(), "", disk=_disk())
     assert plan.action == "stop_user_rules" and "the grid stops; the user rules" in text
+
+
+# The param report's total_params (prereg/recipes-v1.csv), quoted: forda__b1 is T26's cell.
+PARAMS = {"forda__b1": 6059424, "forda__b2": 4186624}
+# T26's measured b1 forda bytes (its ckpt listing, the median per file kind; review I2)
+T26 = {
+    "P last": 140_167_923,
+    "P best": 45_745_227,
+    "S sweep last": 64_362_053,
+    "S best": 21_438_865,
+}
+_DOMAIN = {"forda": "ts", "elecdev": "ts", "adult": "tab"}
+_COLLECTED = ("p2-forda-b1-jepa-s1", "p2-forda-b1-jepa-s2", "p2-elecdev-b1-jepa-s1")
+
+
+def _rows(ids) -> list[tuple[str, str]]:
+    out = []
+    for rid in ids:
+        r = parse_run_id(rid)
+        kind = "sweep" if r.suffix else "rand" if r.arm == "rand" else "final"
+        out.append((rid, category_for(kind, r.arm, _DOMAIN[r.dataset], r.dataset)))
+    return out
+
+
+def _disk_world(tmp_path: Path) -> tuple[Path, Path, dict[str, int]]:
+    """A phase queue whose runs cover each way a run enters the disk projection; returns the
+    queue, the runs root and the measured sizes of the collected finals (``du``'s bytes)."""
+    root = make_root(tmp_path / "root")
+    runs = tmp_path / "runs"
+    (root / "configs" / "queues").mkdir()
+    ids = {
+        _COLLECTED[0]: ("gc", 2),  # collected: measured
+        _COLLECTED[1]: ("gc", 4),  # collected: measured
+        _COLLECTED[2]: ("gc", 9),  # collected: measured (the class spans datasets)
+        "p2-adult-b1-jepa-s1": (None, 0),  # not started: remaining, at the class median
+        "p2-forda-b1-jepa-s0": ("done", 1),  # done, not collected: in the usage, neither side
+        "p2-forda-b2-jepa-s0": (None, 0),  # remaining, no finished run of its class: estimated
+        "p2-forda-b2-sup-s0-lrA": (None, 0),  # a remaining sweep point, estimated
+        "p2-forda-b1-sup-s0-lrA": ("done", 3),  # a finished sweep point (never collected)
+        "p2-forda-b1-rand-s0": ("running", 1),  # remaining: a running run is projected in full
+    }
+    for rid in ids:
+        r = parse_run_id(rid)
+        if r.arm == "jepa" and r.seed == 0 and r.suffix is None:
+            grid_config(root, rid)  # genset's layout: horizon.hfix true (amendment 1)
+    queue = write_queue_file(root / "configs" / "queues" / "p2a.csv", _rows(ids))
+    for rid, (state, mib) in ids.items():
+        if state is None:
+            continue
+        d = set_state(runs, rid, state)
+        (d / "ckpt").mkdir()
+        (d / "ckpt" / "last.pt").write_bytes(b"\0" * (mib * 2**20))
+    return queue, runs, {rid: usage_bytes(runs, (rid,)) for rid in _COLLECTED}
+
+
+def test_disk_projection_measured_median_and_t26_estimate(tmp_path):
+    """Review I2, F2(a): runs remaining by (backbone, kind) x a per-run size, plus the usage now.
+    A class with finished runs is priced at the median ``du`` of its finished runs (a final once
+    collected, a sweep point once done); a class with none at T26's measured b1 forda bytes for
+    the files its runs keep, scaled by the cell's parameter count (the param report), and the
+    line says "estimated". A done final not yet collected is in the usage, not remaining."""
+    queue, runs, measured = _disk_world(tmp_path)
+    d = gate_blocks.disk_projection([queue], runs, usage_b=10**10)
+    assert d.unavailable is None and d.estimated
+    by = {(c.backbone, c.arm, c.kind, c.hfix): c for c in d.classes}
+    p_b1 = by[("b1", "jepa", "final", False)]
+    assert (p_b1.remaining, p_b1.measured_n) == (1, 3)
+    assert p_b1.remaining_b == round(statistics.median(measured.values()))
+    ratio = PARAMS["forda__b2"] / PARAMS["forda__b1"]
+    # a continuing P final keeps ckpt/last.pt + best.pt, init.pt, primary.pt and hfix.pt
+    p_b2 = by[("b2", "jepa", "final", True)]
+    assert (p_b2.remaining, p_b2.measured_n) == (1, 0)
+    assert p_b2.remaining_b == round((T26["P last"] + 4 * T26["P best"]) * ratio)
+    # a sweep point keeps ckpt/last.pt, init.pt and primary.pt (it never writes best.pt)
+    s_b2 = by[("b2", "sup", "sweep", False)]
+    assert s_b2.remaining_b == round((T26["S sweep last"] + 2 * T26["S best"]) * ratio)
+    # Arm R keeps primary.pt, the encoder alone, priced at Arm S's weights (encoder + head)
+    assert by[("b1", "rand", "rand", False)].remaining_b == T26["S best"]
+    assert ("b1", "sup", "sweep", False) not in by  # finished; nothing of it remains
+    assert sum(c.remaining for c in d.classes) == 4
+    assert d.projected_b == 10**10 + sum(c.remaining_b for c in d.classes)
+    text = "\n".join(gate_blocks.disk_lines(d))
+    assert "disk projection (estimated): usage 10.000 GB now" in text
+    assert "for 4 remaining runs" in text
+    assert "`b1` P final: 1 remaining" in text and "measured: median of 3 finished runs" in text
+    assert "`b2` P final continuing: 1 remaining" in text
+    assert "estimated: T26's forda b1 bytes x each cell's parameter count" in text
+
+
+def test_disk_projection_not_available_without_runs_or_recipe(tmp_path):
+    """F2(a)'s ruling: with no finished run of a class and no recipe size to scale T26's by, the
+    gate prints "disk projection: not available (reason)", never a made-up number. A class with
+    finished runs needs no recipe."""
+    queue, runs, _ = _disk_world(tmp_path)
+    missing = tmp_path / "no-recipes.csv"
+    d = gate_blocks.disk_projection([queue], runs, usage_b=10**10, recipes_csv=missing)
+    assert d.classes == () and "no finished `b1` R eval-only run" in d.unavailable
+    assert str(missing) in d.unavailable
+    text = "\n".join(gate_blocks.disk_lines(d))
+    assert f"disk projection: not available ({d.unavailable})" in text and "GB" not in text
+    partial = tmp_path / "recipes.csv"
+    partial.write_text("cell_id,total_params\nforda__b1,6059424\n")
+    d = gate_blocks.disk_projection([queue], runs, usage_b=10**10, recipes_csv=partial)
+    assert "has no row for forda__b2" in d.unavailable
+    # only measured classes remain: no recipe is read, and nothing is estimated
+    only = write_queue_file(queue.with_name("p3a.csv"), _rows((*_COLLECTED, "p2-adult-b1-jepa-s1")))
+    d = gate_blocks.disk_projection([only], runs, usage_b=0, recipes_csv=missing)
+    assert d.unavailable is None and not d.estimated
+    assert d.projected_b == round(statistics.median(usage_bytes(runs, (r,)) for r in _COLLECTED))
+
+
+@pytest.mark.parametrize(
+    ("usage_gb", "remaining_gb", "verdict", "todo"),
+    [
+        (20.0, 5.0, "within the 50 GB warn", False),
+        (40.0, 10.5, "above the 50 GB warn", False),
+        (40.0, 18.5, "above the 58 GB halt", True),
+        (40.0, 20.5, "above the 60 GB cap", True),
+    ],
+)
+def test_disk_projection_against_warn_halt_cap(usage_gb, remaining_gb, verdict, todo):
+    """The projected total against the watchdog's thresholds (``monitor.disk``: warn above 50 GB,
+    halt above 58 GB) and the 60 GB cap (constraints.md); above the halt the gate asks the user."""
+    proj = _proj()
+    plan = ladder_plan(proj.total, ladder_savings(proj))
+    text = gate_blocks.phase_block(
+        "p4", proj, plan, _completeness(), "", disk=_disk(usage_gb, remaining_gb)
+    )
+    assert f"{usage_gb + remaining_gb:.3f} GB projected; {verdict}" in text
+    assert "(warn > 50 GB, halt > 58 GB, cap 60 GB" in text
+    assert ("TODO(user): free disk before the halt" in text) is todo
 
 
 def _lin(run_id: str, probe_seed: int, value: float) -> dict[str, str]:
@@ -570,7 +717,8 @@ def test_phase_completeness(tmp_path, monkeypatch):
     }
     assert calls == ["forda__b1"]
     proj = _proj()
-    text = gate_blocks.phase_block("p4", proj, ladder_plan(proj.total, ladder_savings(proj)), c, "")
+    plan = ladder_plan(proj.total, ladder_savings(proj))
+    text = gate_blocks.phase_block("p4", proj, plan, c, "", disk=_disk())
     assert "0 of 4 runs complete" in text
     # Minor 1 (RD-C6): seed 0 as ladder item 2 re-emits it (its run's own config.yaml) expects
     # its 44 slots less the 12 attentive ones
