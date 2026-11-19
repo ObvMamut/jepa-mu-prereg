@@ -53,6 +53,8 @@ REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "configs" / "runs"
 MULO, MUHI = "p1-cifar100-b1-jepa-s0-mulo", "p1-cifar100-b1-jepa-s0-muhi"
 TIMING = "p1-pendigits-b1-jepa-s0"  # the cheapest timing config (8 tokens) for the CPU run
+SUP_SHAPE = "p1-pendigits-b1-sup-s0-shape"  # the cheapest Arm S config: 1 epoch, <= 26 steps
+SUP_FIELDS = ("plateau_epoch", "share_of_ceiling")  # train.supervised.sup_summary_fields
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 PF_BEFORE_POWER = ("PF01", "PF02", "PF03", "PF04", "PF04b", "PF05", "PF06", "PF07", "PF08")
 
@@ -408,6 +410,17 @@ def test_attempt_gpu_s(tmp_path):
     assert run.attempt_gpu_s(tmp_path, resumed) == 15.0
 
 
+def test_attempt_gpu_s_of_a_replay_is_exactly_zero(tmp_path):
+    """events.jsonl keeps floats to 12 significant digits (``canonical_json``), so a replayed
+    stop, which trains nothing, must compare like with like: 0.0, not a 1e-12 residue (found as
+    an intermittent failure of the CPU end-to-end test, ``2.58992827185e-12 == 0.0``)."""
+    gpu_s = 3.5899282718512345  # does not survive %.12g
+    assert float(f"{gpu_s:.12g}") != gpu_s
+    event(tmp_path, "resume", "trainer", gpu_s=gpu_s)
+    replay = _outcome(tmp_path, gpu_s=gpu_s, resumed=True)
+    assert run.attempt_gpu_s(tmp_path, replay) == 0.0
+
+
 def test_gpu_sidecar_only_on_cuda(tmp_path):
     with run.gpu_sidecar(tmp_path, MULO, torch.device("cpu"), repo_root=tmp_path,
                          popen=_must_not_run) as proc:  # fmt: skip
@@ -561,6 +574,7 @@ def test_run_cpu_end_to_end(tmp_path):
     )
     assert (summary["spe"], summary["kind"], summary["resumed"]) == (1, "timing", False)
     assert summary["peak_vram_bytes"] is None and summary["primary_path"] == "primary.pt"
+    assert not set(SUP_FIELDS) & set(summary)  # Arm S's fields only on an Arm S run
     with (run_dir / "train_log.csv").open(newline="", encoding="utf-8") as f:
         assert [row["epoch"] for row in csv.DictReader(f)] == ["1", "2"]
     meta = json.loads((run_dir / "meta.json").read_text())
@@ -579,3 +593,32 @@ def test_run_cpu_end_to_end(tmp_path):
     assert read_status(run_dir)["cuda_gpu_s"] == 0.0  # the replay trained nothing
     meta2 = json.loads((run_dir / "meta.json").read_text())
     assert [s["fresh"] for s in meta2["starts"]] == [True, False]
+
+
+@pytest.mark.slow
+def test_run_cpu_end_to_end_sup(tmp_path):
+    """An Arm S run through the same entry point: ``arm.name: sup`` dispatches to ``SupArm``, and
+    ``train_summary.json`` carries ``sup_summary_fields``. The committed shape config is used as
+    it is (1 epoch), so the child makes the run directory's config copy itself."""
+    from jepa_mu.train.supervised import sup_summary_fields
+
+    data_root, runs = tmp_path / "data", tmp_path / "runs"
+    _fake_processed(data_root, "pendigits", (2, 8), 10, {"train": 300, "val": 40, "test": 20})
+    r = _cpu_child(SUP_SHAPE, runs, data_root)
+    assert r.returncode == 0, r.stdout + r.stderr
+    run_dir = runs / SUP_SHAPE
+    for name in ("config.yaml", "meta.json", "train_summary.json", "train_log.csv", "primary.pt"):
+        assert (run_dir / name).is_file(), name
+    assert (run_dir / "config.yaml").read_bytes() == (RUNS / f"{SUP_SHAPE}.yaml").read_bytes()
+    assert not (run_dir / "step0_mu.json").exists()  # an Arm P file
+    summary = json.loads((run_dir / "train_summary.json").read_text())
+    cfg = read_run_config(run_dir / "config.yaml")
+    outcome = RunOutcome(**{f.name: summary[f.name] for f in dataclasses.fields(RunOutcome)})
+    assert {k: summary[k] for k in SUP_FIELDS} == sup_summary_fields(outcome, cfg)
+    assert (summary["plateau_epoch"], summary["share_of_ceiling"]) == (None, 1.0)
+    assert (summary["kind"], summary["spe"], summary["epochs_trained"]) == ("shape", 1, 1)
+    st = read_status(run_dir)
+    assert (st["state"], st["exit_code"]) == ("done", 0)
+    assert st["exit_cause"] == f"finished: stopped_by={summary['stopped_by']}"
+    meta = json.loads((run_dir / "meta.json").read_text())
+    assert meta["config_hash"] == config_hash(run_dir / "config.yaml")

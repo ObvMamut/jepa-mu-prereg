@@ -164,7 +164,7 @@ from typing import TYPE_CHECKING, Any
 
 from jepa_mu.runner.plan import RUN_ID_RE
 from jepa_mu.runner.preflight import PreflightContext, preflight
-from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.hashing import canonical_json, sha256_file
 from jepa_mu.utils.log import (
     atomic_write_bytes,
     atomic_write_json,
@@ -705,7 +705,11 @@ def attempt_gpu_s(run_dir: Path, outcome: Any) -> float | None:
     """This attempt's metered seconds: the run's cumulative ``outcome.gpu_s`` minus what the
     checkpoint it resumed from had counted (the loop's ``resume`` event; one per process, and
     ``events.jsonl`` is never rewound, so the last one is this attempt's). ``None`` if a resumed
-    run has no ``resume`` event, which leaves the last beat's value in ``status.json``."""
+    run has no ``resume`` event, which leaves the last beat's value in ``status.json``.
+
+    The event's ``gpu_s`` went through ``canonical_json``, i.e. 12 significant digits, so the
+    outcome's is rounded the same way before the subtraction: a replayed stop, which trained
+    nothing, is then exactly 0.0 rather than a 1e-12 residue of the rounding."""
     from jepa_mu.train.loop import EVENTS
     from jepa_mu.train.loop import SOURCE as TRAINER
 
@@ -716,7 +720,8 @@ def attempt_gpu_s(run_dir: Path, outcome: Any) -> float | None:
     resumes = [r for r in rows if r.get("kind") == "resume" and r.get("source") == TRAINER]
     if not resumes:
         return None
-    return max(0.0, float(outcome.gpu_s) - float(resumes[-1]["gpu_s"]))
+    as_logged = float(json.loads(canonical_json(float(outcome.gpu_s))))
+    return max(0.0, as_logged - float(resumes[-1]["gpu_s"]))
 
 
 def write_meta(
@@ -802,16 +807,15 @@ def train_arm(
         from jepa_mu.train.jepa import JepaArm
 
         arm = JepaArm(cfg, data, device=device, fresh=fresh)
-        val_masks_sha256 = arm.val_masks_sha256
     elif cfg.arm.name == "sup":
         from jepa_mu.train.supervised import SupArm
 
         arm = SupArm(cfg, data, device=device, fresh=fresh)
-        val_masks_sha256 = None  # Arm S validates top-1 on unmasked inputs: no masks
     else:
         raise ValueError(f"arm {cfg.arm.name!r} has no trainer (main refuses it, exit 2)")
+    # Arm P's hash of its fixed validation masks; None for Arm S, which validates unmasked.
     identity = make_identity(
-        cfg, config_path, val_masks_sha256=val_masks_sha256, code_commit=code_commit
+        cfg, config_path, val_masks_sha256=arm.val_masks_sha256, code_commit=code_commit
     )
     outcome = run_training(cfg, run_dir, arm, data, device=device, identity=identity, beat=beat)
     extra: dict[str, Any] = {}

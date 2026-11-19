@@ -87,6 +87,7 @@ def test_refuses_the_gpu_without_confirmation(tool, capsys):
     assert not torch.cuda.is_initialized()
 
 
+@pytest.mark.slow  # 6-13 s here: a torch-importing subprocess, 2 extractions and 18 probe fits
 def test_eval_timing_on_cpu(tmp_path):
     """The tool as the queue starts it (``python -I tools/eval_timing.py``, in its own process,
     so its process-wide torch flags stay there), on the CPU and with the ledger path passed."""
