@@ -417,6 +417,13 @@ def test_readings_keep_their_pinned_detail():
             "row 6 iff H3 is interaction-dominated",
             "Rows are not exclusive and are listed in the table's order.",
             "Engineering reading; disclosed in the scorecard.",
+            # Fix round 2 (N1, N2): the anchor rule.
+            "the b3 anchor with no rows counts as dropped (ladder item 1, 05:1183)",
+            (
+                "an anchor with rows but missing its 3 slopes makes anchor OK not evaluable, so "
+                "row 1 does not hold"
+            ),
+            "a final scorecard without b1 rows is refused",
         ],
         "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],
         # D G-4, with R-T18c-e: every charged row-13 term is stated.

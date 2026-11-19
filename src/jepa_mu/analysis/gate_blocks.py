@@ -65,6 +65,7 @@ from jepa_mu.analysis.g3 import (
 )
 from jepa_mu.analysis.p1 import G2Verdict
 from jepa_mu.analysis.scoop import WATCHED_ID, ScoopSweep
+from jepa_mu.analysis.scorecard import INTERIM_PHASES  # 05 §5.5 item 7: P2 and P3 only (one home)
 from jepa_mu.monitor.weekly import WeeklyReport, spent_by_category
 from jepa_mu.runner.budget import (
     G2_ESCALATION_GPU_H,
@@ -82,7 +83,6 @@ from jepa_mu.runner.plan import BACKBONES, GRID_ANCHORS, REPO_ROOT, parse_run_id
 TODO = "TODO(user)"
 G2_ROWS = ("row1/", "row2/", "row3/")  # the ED rows spent before G2 (D's table, entry 7)
 GATE_PHASES = ("p2", "p3", "p4", "p5", "p6")  # the ledger's "phase gate (P2...P6)"
-INTERIM_PHASES = ("p2", "p3")  # 05 §5.5 item 7: read-only interim, P2 and P3 only
 SD_REVIEW_PTS = 4.0  # 05 §5.5 item 3: a cell's seed SD above 4 pts triggers a review
 COMPLETENESS_KEYS = frozenset({"runs", "flagged", "seed_sd"})
 TRAINED_ARMS = ("jepa", "sup")

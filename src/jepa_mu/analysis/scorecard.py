@@ -61,11 +61,11 @@ the table's order. RD-B10 reads each row's condition off the owners' verdict fie
 6. *H3 interaction-dominated*: ``H3Result.interaction_dominated`` (σ²_BC > σ²_B + σ²_D, H3's own
    first falsifier). It is not "H3 falsified": an ordering mismatch also falsifies H3.
 
-Which anchors anchor OK reads: an anchor cell with no rows at all is read as dropped by ladder
-item 1, which drops only the b3 anchor (05:1183), and the scorecard says so; a b1 anchor with no
-rows while b3 has rows is refused (no ladder item drops it). An anchor with rows but without its
-3 Arm P slopes makes anchor OK not evaluable (``None``): row 1 cannot hold, and the scorecard
-prints why. With no anchor rows at all, anchor OK is not evaluable either.
+Which anchors anchor OK reads (RD-B10): an anchor cell with no rows at all is read as dropped
+by ladder item 1, which drops only the b3 anchor (05:1183), and the scorecard says so; a final
+scorecard without b1 rows is refused, whatever b3 does (no ladder item drops b1). An anchor with
+rows but without its 3 Arm P slopes makes anchor OK not evaluable (``None``): row 1 cannot hold,
+and the scorecard prints why.
 
 ``--interim`` (B G14)
 ---------------------
@@ -136,7 +136,8 @@ CONFIG, SUMMARY, MEDIATORS = "config.yaml", "train_summary.json", "mediators.jso
 SIDECAR = Path("eval") / "primary.json"  # G-A15: the attentive probe's n_params lives here
 _ARM_SEEDS = {"jepa": P_SEEDS, "sup": S_SEEDS, "rand": R_SEEDS}  # a cell's 11 runs (05 §5)
 _ARM_R_FULL = len(R_SEEDS)
-# 05:1042: the interim peeks are P2's and P3's; the gate ledger (Task 24) reads this tuple too.
+# 05:1042 (05 §5.5 item 7): the read-only interim peeks are P2's and P3's. The one home:
+# ``analysis.gate_blocks`` imports it for the phase-gate blocks.
 INTERIM_PHASES = ("p2", "p3")
 ANCHOR_B1, ANCHOR_B3 = GRID_ANCHORS  # ladder item 1 can drop only the b3 anchor (05:1183)
 ANCHOR_B3_DROPPED = "b3 anchor: no rows (read as dropped by ladder item 1; 05:1183)"
@@ -470,18 +471,16 @@ def _require_complete_runs(inputs: Inputs) -> None:
 def anchor_selection(inputs: Inputs) -> tuple[AnchorResult | None, tuple[str, ...]]:
     """Anchor OK over the anchors in the study, and the notes that say which those are.
 
-    An anchor cell with no rows at all is read as dropped, which only ladder item 1 does, and
-    only to the b3 anchor (05:1183): a missing b1 anchor beside a present b3 is refused. An anchor
-    with rows but without its 3 Arm P slopes leaves anchor OK not evaluable (``None``), and so
-    does having no anchor rows at all."""
+    RD-B10: an anchor cell with no rows at all is read as dropped, which only ladder item 1
+    does, and only to the b3 anchor (05:1183); without b1 rows the final scorecard is refused,
+    whatever b3 does. An anchor with rows but without its 3 Arm P slopes leaves anchor OK not
+    evaluable (``None``), so tree row 1 cannot hold."""
     with_rows = {r.cell_id for r in inputs.runs.values()} & set(GRID_ANCHORS)
-    if ANCHOR_B3 in with_rows and ANCHOR_B1 not in with_rows:
+    if ANCHOR_B1 not in with_rows:
         raise ValueError(
-            f"{ANCHOR_B1}: no rows while {ANCHOR_B3} has rows; no ladder item drops the b1 "
-            "anchor (05:1183)"
+            f"{ANCHOR_B1}: no rows; no ladder item drops the b1 anchor (05:1183), so a final "
+            "scorecard needs it (RD-B10)"
         )
-    if not with_rows:
-        return None, ("No anchor cell has rows: anchor OK is not evaluable.",)
     notes = () if ANCHOR_B3 in with_rows else (ANCHOR_B3_DROPPED,)
     lacking = sorted(c for c in with_rows if c not in inputs.slopes)
     if lacking:
@@ -1185,7 +1184,12 @@ def _seed_mean(by_cell: Mapping[str, Sequence[float]], cell_id: str) -> float | 
 
 def exports(inputs: Inputs, out_dir: Path) -> list[Path]:
     """Write ``grid.csv``, ``benefit.csv`` and ``predictors.csv`` into ``out_dir`` atomically and
-    return their paths (B C9: derived, regenerated every run, never read back)."""
+    return their paths (B C9: derived, regenerated every run, never read back).
+
+    It refuses a run with missing expected rows (parked ruling 1). A cell's slope means go through
+    ``secondary.seed_mean``, which refuses a non-finite slope: that stops the exports on purpose
+    (N3), since a NaN or infinite slope means a broken ``mediators.jsonl`` record to investigate,
+    not a value to export as blank."""
     _require_complete_runs(inputs)  # parked ruling 1, before Δ_fix is exported
     out_dir = Path(out_dir)
     ben = [

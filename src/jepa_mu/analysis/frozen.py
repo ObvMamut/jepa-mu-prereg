@@ -404,7 +404,11 @@ READINGS: Mapping[str, Reading] = _readings(
         "and H2 pass and H5 passes; row 4 iff H1 and H2 pass and H5 does not pass (falsified or "
         "not supported), naming the control(s) that decided it; row 5 iff not both H1 and H2 "
         "pass (pr:1944); row 6 iff H3 is interaction-dominated. Rows are not exclusive and are "
-        "listed in the table's order. Engineering reading; disclosed in the scorecard.",
+        "listed in the table's order. Engineering reading; disclosed in the scorecard. "
+        # Task 20 fix round 2 (N1, N2): which anchors anchor OK reads.
+        "Anchor OK reads the anchors in the study: the b3 anchor with no rows counts as dropped "
+        "(ladder item 1, 05:1183); an anchor with rows but missing its 3 slopes makes anchor OK "
+        "not evaluable, so row 1 does not hold; a final scorecard without b1 rows is refused.",
         "interpretation",
     ),
     # ----- C: grid training (digest C) -----

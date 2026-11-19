@@ -287,9 +287,10 @@ def test_rd_b10_row4_names_the_deciding_controls(small):
 
 
 def test_rd_b10_anchor_selection(small):
-    """R-T20c: an anchor with no rows is read as dropped only for b3 (ladder item 1, 05:1183);
-    b1 missing beside b3 is refused; an anchor with rows but without its 3 slopes leaves anchor
-    OK not evaluable, row 1 then cannot hold, and the scorecard says why."""
+    """R-T20c / RD-B10: an anchor with no rows is read as dropped only for b3 (ladder item 1,
+    05:1183); a final scorecard without b1 rows is refused, whatever b3 does; an anchor with rows
+    but without its 3 slopes leaves anchor OK not evaluable, row 1 then cannot hold, and the
+    scorecard says why."""
     inputs, v = small
 
     def without(*cells, slopes_only=False):
@@ -309,15 +310,13 @@ def test_rd_b10_anchor_selection(small):
     anchor, notes = scorecard.anchor_selection(without(B3))
     assert set(anchor.ci) == {B1} and anchor.ok
     assert notes == ("b3 anchor: no rows (read as dropped by ladder item 1; 05:1183)",)
-    # b1 missing while b3 has rows: no ladder item does that.
-    with pytest.raises(ValueError, match=rf"{B1}: no rows while {B3} has rows"):
-        scorecard.anchor_selection(without(B1))
+    # b1 without rows is refused, with b3 or without it: no ladder item drops b1.
+    for cells in ((B1,), (B1, B3)):
+        with pytest.raises(ValueError, match=rf"{B1}: no rows; no ladder item drops the b1"):
+            scorecard.anchor_selection(without(*cells))
     # Rows but no 3 slopes: not evaluable, and why.
     anchor, notes = scorecard.anchor_selection(without(B3, slopes_only=True))
     assert anchor is None and len(notes) == 1 and notes[0].startswith(f"{B3}: rows, but not")
-    # No anchor rows at all (P6 never ran): not evaluable either.
-    anchor, notes = scorecard.anchor_selection(without(B1, B3))
-    assert anchor is None and notes == ("No anchor cell has rows: anchor OK is not evaluable.",)
     # In the report: a scoping null with anchor OK not evaluable gets no row 1, and a reason.
     nv = dataclasses.replace(
         _with(v, l1={"tab": "fails"}, loc={"tab": "scoping_null"}, anchor=None),
@@ -326,7 +325,7 @@ def test_rd_b10_anchor_selection(small):
     assert scorecard.tree_paths(nv) == [ROWS[2]]
     md = scorecard.render(nv, inputs, interim=None)
     assert "L1 fails in tab, but anchor OK is not evaluable" in md
-    assert "No anchor cell has rows: anchor OK is not evaluable." in md
+    assert f"{B3}: rows, but not the 3 Arm P early-rank slopes" in md
     dropped = dataclasses.replace(v, anchor_notes=(scorecard.ANCHOR_B3_DROPPED,))
     assert scorecard.ANCHOR_B3_DROPPED in scorecard.render(dropped, inputs, interim=None)
 
