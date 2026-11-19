@@ -14,7 +14,7 @@ from torch import nn
 
 from jepa_mu.data.tokenizers import TOKENIZER_SPECS
 from jepa_mu.eval import protocol
-from jepa_mu.eval.features import encode_pooled, encoder_sha256
+from jepa_mu.eval.features import encode_pooled, encode_tokens, encoder_sha256
 from jepa_mu.models.encoders import build_encoder
 from jepa_mu.models.recipes import load_recipe
 
@@ -137,3 +137,34 @@ def test_encode_pooled_requires_tf32_off(flag):
         torch.backends.cudnn.allow_tf32 = True
     with pytest.raises(RuntimeError, match="encode_pooled: TF32 must be off"):
         encode_pooled(enc, x, device=CPU)
+
+
+@pytest.mark.parametrize("name", ["b1", "b2", "b3"])
+def test_encode_tokens_pooled_bitwise(name):
+    """A T15 / G-A5: one forward gives pooled and tokens, and the pooled half is exactly
+    ``encode_pooled``'s bytes (also across batch sizes, which only split rows)."""
+    enc = _encoder(name)
+    values = _values(16)
+    pooled, tokens = encode_tokens(enc, values, device=CPU)
+    assert pooled.dtype == np.float32 and pooled.flags.c_contiguous
+    assert tokens.dtype == np.float32 and tokens.flags.c_contiguous
+    assert pooled.shape == (16, D_FAM[name])
+    assert tokens.shape[0] == 16 and tokens.shape[2] == D_FAM[name] and tokens.shape[1] >= 1
+    assert pooled.tobytes() == encode_pooled(enc, values, device=CPU).tobytes()
+    p5, t5 = encode_tokens(enc, values, device=CPU, batch_size=5)
+    assert p5.tobytes() == encode_pooled(enc, values, device=CPU, batch_size=5).tobytes()
+    np.testing.assert_allclose(t5, tokens, rtol=1e-5, atol=1e-5)
+
+
+def test_encode_tokens_restores_modes_and_guards():
+    enc = _encoder("b1")
+    enc.train()
+    encode_tokens(enc, _values(4), device=CPU)
+    assert all(m.training for m in enc.modules())
+    with pytest.raises(ValueError, match="encode_tokens: no rows"):
+        encode_tokens(enc, _values(0), device=CPU)
+    with pytest.raises(ValueError, match="batch_size"):
+        encode_tokens(enc, _values(2), device=CPU, batch_size=0)
+    torch.backends.cuda.matmul.allow_tf32 = True
+    with pytest.raises(RuntimeError, match="encode_tokens: TF32 must be off"):
+        encode_tokens(enc, _values(2), device=CPU)

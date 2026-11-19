@@ -20,10 +20,13 @@ family has a BatchNorm or dropout today, so eval mode changes no number yet; it 
 """
 
 import hashlib
+from collections.abc import Callable
 
 import numpy as np
 import torch
 from torch import nn
+
+from jepa_mu.eval.protocol import EXTRACT_BATCH
 
 
 def require_tf32_off(where: str) -> None:
@@ -38,6 +41,45 @@ def require_tf32_off(where: str) -> None:
             f"{where}: TF32 must be off: torch.backends.cuda.matmul.allow_tf32 = {matmul}, "
             f"torch.backends.cudnn.allow_tf32 = {cudnn}"
         )
+
+
+def _forward_batches[T](
+    where: str,
+    encoder: nn.Module,
+    values: torch.Tensor,
+    *,
+    device: torch.device,
+    batch_size: int,
+    visible_idx: torch.Tensor | None,
+    per_batch: Callable[[torch.Tensor], T],
+) -> list[T]:
+    """The one extraction forward (G-A5: ``encode_pooled`` and ``encode_tokens`` share it, so the
+    two cannot drift): validate, eval mode, fp32 with autocast off, ``batch_size`` row chunks.
+
+    ``per_batch`` gets each chunk's ``(b, T, d)`` float32 encoder output on ``device`` and returns
+    what to keep (already moved to the CPU); results come back in row order. Modes are restored.
+    """
+    require_tf32_off(where)
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+    n = values.shape[0]
+    if n == 0:
+        raise ValueError(f"{where}: no rows")
+    if visible_idx is not None and visible_idx.shape[0] != n:
+        raise ValueError(f"visible_idx has {visible_idx.shape[0]} rows, values has {n}")
+    modes = [(m, m.training) for m in encoder.modules()]
+    encoder.eval()
+    try:
+        out = []
+        with torch.autocast(device.type, enabled=False):
+            for i in range(0, n, batch_size):
+                v = values[i : i + batch_size].to(device=device, dtype=torch.float32)
+                idx = None if visible_idx is None else visible_idx[i : i + batch_size].to(device)
+                out.append(per_batch(encoder(v, idx).float()))
+    finally:
+        for m, training in modes:
+            m.training = training
+    return out
 
 
 @torch.no_grad()
@@ -56,27 +98,49 @@ def encode_pooled(
     The encoder must already be on ``device``. Rows are processed in ``batch_size`` chunks and
     returned in row order. Batch size 512 is pinned for extraction (digest 04 §1.1, audit F-A9).
     """
-    require_tf32_off("encode_pooled")
-    if batch_size < 1:
-        raise ValueError(f"batch_size must be >= 1, got {batch_size}")
-    n = values.shape[0]
-    if n == 0:
-        raise ValueError("encode_pooled: no rows")
-    if visible_idx is not None and visible_idx.shape[0] != n:
-        raise ValueError(f"visible_idx has {visible_idx.shape[0]} rows, values has {n}")
-    modes = [(m, m.training) for m in encoder.modules()]
-    encoder.eval()
-    try:
-        out = []
-        with torch.autocast(device.type, enabled=False):
-            for i in range(0, n, batch_size):
-                v = values[i : i + batch_size].to(device=device, dtype=torch.float32)
-                idx = None if visible_idx is None else visible_idx[i : i + batch_size].to(device)
-                out.append(encoder(v, idx).float().mean(dim=1).cpu())
-    finally:
-        for m, training in modes:
-            m.training = training
-    return np.ascontiguousarray(torch.cat(out).numpy(), dtype=np.float32)
+    pooled = _forward_batches(
+        "encode_pooled",
+        encoder,
+        values,
+        device=device,
+        batch_size=batch_size,
+        visible_idx=visible_idx,
+        per_batch=lambda tok: tok.mean(dim=1).cpu(),
+    )
+    return np.ascontiguousarray(torch.cat(pooled).numpy(), dtype=np.float32)
+
+
+@torch.no_grad()
+def encode_tokens(
+    encoder: nn.Module,
+    values: torch.Tensor,
+    *,
+    device: torch.device,
+    batch_size: int = EXTRACT_BATCH,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(pooled (n, d), tokens (n, T, d))`` float32, C-order, from ONE forward per chunk.
+
+    ``pooled`` is the mean of the same token tensor over the token axis, taken on ``device`` just
+    as ``encode_pooled`` does, so it is bitwise ``encode_pooled(...)`` (digest A G-A5, T15): the
+    linear probe, kNN and attentive endpoints read one extraction pass. Tokens are the full
+    un-pooled terminal feature map for the attentive probe; they live in RAM only and are never
+    written to the cache. No ``visible_idx``: masked views belong to the audit, which pools.
+    """
+    pairs = _forward_batches(
+        "encode_tokens",
+        encoder,
+        values,
+        device=device,
+        batch_size=batch_size,
+        visible_idx=None,
+        per_batch=lambda tok: (tok.mean(dim=1).cpu(), tok.cpu()),
+    )
+    pooled = torch.cat([p for p, _ in pairs]).numpy()
+    tokens = torch.cat([t for _, t in pairs]).numpy()
+    return (
+        np.ascontiguousarray(pooled, dtype=np.float32),
+        np.ascontiguousarray(tokens, dtype=np.float32),
+    )
 
 
 def encoder_sha256(encoder: nn.Module) -> str:

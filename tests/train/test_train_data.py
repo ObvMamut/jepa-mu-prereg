@@ -8,8 +8,10 @@ with the same writers the preps use (``write_npz``, ``write_index_file``, ``cano
 No CUDA anywhere: the loader runs with ``pin_memory=False``.
 """
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -26,6 +28,7 @@ from jepa_mu.train.data import (
     MaskIdx,
     SplitTensors,
     build_val_masks,
+    load_eval_split,
     load_train_data,
     make_loader,
     mask_indices,
@@ -521,3 +524,54 @@ def test_loader_pins_only_for_a_cuda_target():
     assert loader(True, "cuda").pin_memory is True
     assert loader(False, "cuda").pin_memory is False
     assert not torch.cuda.is_initialized()
+
+
+# --------------------------------------------------------------------------- load_eval_split
+
+
+def _cfg(pool: str, data: str):
+    """The two fields ``load_eval_split`` reads from a ``RunConfig``."""
+    return SimpleNamespace(run=SimpleNamespace(pool_slug=pool, dataset=data))
+
+
+def test_load_eval_split_same_bytes(data_root):
+    arrays = _fake(data_root, "forda", (1, 500), np.float32, 2)
+    td = load_train_data("forda", "forda", data_root)
+    ev = load_eval_split(_cfg("forda", "forda"), data_root)
+    for name in ("train", "val"):
+        got, want = getattr(ev, name), getattr(td, name)
+        assert got.values.numpy().tobytes() == want.values.numpy().tobytes()
+        assert got.y.numpy().tobytes() == want.y.numpy().tobytes()
+    # The test split is its own rows: tokenized the same way, and disjoint from train and val.
+    assert len(ev.test) == SIZES["test"]
+    want_test = tdata._split_tensors(td.spec, arrays["test"])
+    assert ev.test.values.numpy().tobytes() == want_test.values.numpy().tobytes()
+    assert ev.test.y.numpy().tobytes() == want_test.y.numpy().tobytes()
+    rows = lambda st: {r.numpy().tobytes() for r in st.values}
+    assert not rows(ev.test) & (rows(ev.train) | rows(ev.val))
+    np.testing.assert_array_equal(ev.medprobe_idx, td.medprobe_idx)
+    assert ev.n_classes == td.n_classes == 2
+    manifest = registry.read_manifest("forda", data_root)
+    assert (
+        ev.split_sha256
+        == hashlib.sha256(canonical_json(manifest["split_sha256"]).encode()).hexdigest()
+    )
+
+
+def test_load_eval_split_pool_and_data_slugs_and_checks(data_root):
+    _fake(data_root, "cifar100", (3, 32, 32), np.float32, 2)
+    ev = load_eval_split(_cfg("cifar100pis0020", "cifar100"), data_root)
+    assert ev.train.values.shape[1:] == (64, 48)
+    with pytest.raises(KeyError, match="pool row"):
+        load_eval_split(_cfg("nope", "cifar100"), data_root)
+    # A test label outside the manifest's classes is refused, like train and val.
+    out = registry.processed_dir("cifar100", PV, data_root)
+    with np.load(out / "test.npz") as z:
+        bad = {k: z[k] for k in z.files}
+    bad["y"] = bad["y"] + 5
+    write_npz(out / "test.npz", **bad)
+    manifest = registry.read_manifest("cifar100", data_root)
+    manifest["processed_sha256"]["test.npz"] = sha256_file(out / "test.npz")
+    registry.manifest_path("cifar100", data_root).write_text(canonical_json(manifest), "utf-8")
+    with pytest.raises(ValueError, match="test labels outside"):
+        load_eval_split(_cfg("cifar100pis0020", "cifar100"), data_root)

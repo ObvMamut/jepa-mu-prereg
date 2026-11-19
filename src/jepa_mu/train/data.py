@@ -12,9 +12,10 @@ encoders take float32, so the cast happens here. It is exact: float32 holds ever
 which a test checks by casting back. The largest train split (CIFAR-100, 45,000 × 64 × 48) is
 553 MB, which a 16 GB laptop holds easily, so nothing is re-read or re-tokenized per epoch.
 
-Only the train and validation splits are read. ``load_train_data`` never opens the test split
+Training reads only the train and validation splits. ``load_train_data`` never opens the test split
 (R15: the test split is touched exactly once, by the final probe, 03 §0), and a test replaces
-``test.npz`` with garbage to prove it.
+``test.npz`` with garbage to prove it. The evaluation stage alone reads the test split, through
+``load_eval_split``.
 
 ``pool_slug`` and ``data_slug`` are separate on purpose (digest 04 G23). The pool slug picks the
 tokenizer and the mask distribution (``MASK_SPECS``); the data slug picks the files. They differ
@@ -73,7 +74,7 @@ import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 import torch
@@ -81,7 +82,11 @@ import torch
 from jepa_mu.data import masks, registry
 from jepa_mu.data.masks import MASK_SPECS, MaskSpec
 from jepa_mu.data.tokenizers import TokenizerSpec, spec_for, tokenize
+from jepa_mu.utils.hashing import canonical_json
 from jepa_mu.utils.seeding import worker_init_fn
+
+if TYPE_CHECKING:
+    from jepa_mu.runner.resolve import RunConfig
 
 BATCH = 256  # 02:111 (batch 256, drop_last), [PIN:G1]
 VAL_DRAWS = 8  # 02:173-186, A22
@@ -186,6 +191,45 @@ def load_train_data(pool_slug: str, data_slug: str, data_root: Path) -> TrainDat
         medprobe_idx=registry.load_index(data_slug, "medprobe", data_root),
         n_classes=n_classes,
         medprobe_sha256=manifest["split_sha256"]["medprobe"],
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class EvalSplits:
+    """All three splits for the evaluation stage, tokenized exactly as training tokenized them."""
+
+    train: SplitTensors
+    val: SplitTensors
+    test: SplitTensors
+    medprobe_idx: np.ndarray  # int64 indices into the train split
+    n_classes: int
+    # sha256 of canonical_json(manifest["split_sha256"]): one id for every split-index file
+    # (train, val, test, medprobe, mu_subsample) the features were extracted under.
+    split_sha256: str
+
+
+def load_eval_split(cfg: RunConfig, data_root: Path) -> EvalSplits:
+    """Train, val and test of the run's dataset for the evaluation stage (digest A G-A3, T15).
+
+    Train and val are ``load_train_data``'s own tensors (the very call, so the bytes are the
+    training loader's); test is tokenized by the same ``_split_tensors`` with the same tokenizer
+    spec and range-checked like the other two. **Only the evaluation stage may call this**: it
+    is the one place the test split is read (R15); ``load_train_data`` still never opens it.
+    """
+    td = load_train_data(cfg.run.pool_slug, cfg.run.dataset, data_root)
+    test = _split_tensors(td.spec, registry.load_arrays(td.data_slug, "test", data_root))
+    if len(test) and (test.y.min() < 0 or test.y.max() >= td.n_classes):
+        raise ValueError(f"{td.data_slug}: test labels outside [0, {td.n_classes})")
+    manifest = registry.read_manifest(td.data_slug, data_root)
+    return EvalSplits(
+        train=td.train,
+        val=td.val,
+        test=test,
+        medprobe_idx=td.medprobe_idx,
+        n_classes=td.n_classes,
+        split_sha256=hashlib.sha256(
+            canonical_json(manifest["split_sha256"]).encode("utf-8")
+        ).hexdigest(),
     )
 
 
