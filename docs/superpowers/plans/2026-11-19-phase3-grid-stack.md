@@ -1398,8 +1398,8 @@ TRAIN_FLAGS = frozenset({"--device", "--data-root", "--runs-root", "--root"})
 class BenchCommand: argv: tuple[str, ...]; flags: frozenset[str]; charged: bool = True   # P1 entries unchanged
 BENCH_PATTERNS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], BenchCommand]], ...]
     # flags={"--root","--runs-root"}, charged=False for all three:
-    # ^p[2-6]-lrsel-([a-z0-9]+)-(b[123])-(jepa|sup)$ -> python -I -m jepa_mu.runner.sweep lrsel ID
-    # ^p[2-6]-cap-([a-z0-9]+)-(b[123])$             -> python -I -m jepa_mu.runner.sweep cap ID
+    # ^p[2-5]-lrsel-([a-z0-9]+)-(b[123])-(jepa|sup)$ -> python -I -m jepa_mu.runner.sweep lrsel ID
+    # ^p[2-5]-cap-([a-z0-9]+)-(b[123])$             -> python -I -m jepa_mu.runner.sweep cap ID
     # ^p7-reeval$                                   -> python -I -m jepa_mu.eval.stage reeval --phase p7
 def bench_command(run_id: str) -> BenchCommand | None   # BENCH_COMMANDS dict first (P1 rows unchanged), then patterns
 def rows_state(run_dir: Path, row: QueueRow, *, root: Path) -> Literal["staged", "missing", "committed", "none"]
