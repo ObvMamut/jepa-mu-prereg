@@ -208,12 +208,12 @@ RESULTS_CSV = REPO_ROOT / "results/results.csv"
 STAGED = "rows.csv"  # runs/{run_id}/rows.csv, written by the CPU stage, read by COMMIT_STAGED
 
 HFIX_FILE = "hfix.pt"  # train_summary.json "hfix_path" when the continuation finished (C G-7)
-_KNN = ("knn10", "knn20", "knn200")
+KNN_ENDPOINTS = ("knn10", "knn20", "knn200")
 _PROBED = ("linear", "attentive")  # endpoints fit at 3 LRs x 3 probe seeds
-_NO_PROBE_SEED = (*_KNN, "retrieval")
+_NO_PROBE_SEED = (*KNN_ENDPOINTS, "retrieval")
 _LR_CELLS = tuple(repr(lr) for lr in PROBE_LRS)  # "0.0003", "0.001", "0.003"
 _SEED_CELLS = tuple(str(s) for s in PROBE_SEEDS)
-_MEDIATOR_COLS = ("rank_slope_e1", "rankme_final", "rankme_c_final", "realized_unstable_count")
+MEDIATOR_COLUMNS = ("rank_slope_e1", "rankme_final", "rankme_c_final", "realized_unstable_count")
 _GRID_PHASES = PHASES[2:]  # p2-p7
 _ROW_SEEDS = {"jepa": (0, 1, 2), "sup": (0, 1, 2, 3, 4), "rand": (0, 1, 2)}  # 05 §5; X2
 _CELL_ROLES = ("primary", "alternate")  # predictions roles a grid run may train (plus anchors)
@@ -385,7 +385,7 @@ def validate_row(row: Mapping[str, str]) -> None:
 def _check_slot(row: Mapping[str, str], arm: str, seed: int, fail: Callable) -> None:
     endpoint, metric, ckpt, note = row["endpoint"], row["metric"], row["checkpoint"], row["note"]
     # Which endpoint writes which metric (B G11-G12; A §5).
-    metrics = {"retrieval": ("mrr", "top1_acc"), **dict.fromkeys(_KNN, ("top1_acc",))}
+    metrics = {"retrieval": ("mrr", "top1_acc"), **dict.fromkeys(KNN_ENDPOINTS, ("top1_acc",))}
     if metric not in metrics.get(endpoint, ("top1_acc", "val_top1_acc")):
         raise fail(f"metric {metric!r} is not written by endpoint {endpoint!r}")
     # Probe seed -1 exactly for the endpoints without one (05 col 12).
@@ -411,7 +411,7 @@ def _check_slot(row: Mapping[str, str], arm: str, seed: int, fail: Callable) -> 
     if ckpt == "hfix":
         if arm != "jepa" or seed != 0:
             raise fail(f"checkpoint 'hfix' is Arm P seed 0's only (arm {arm}, seed {seed})")
-        if endpoint not in ("linear", *_KNN):
+        if endpoint not in ("linear", *KNN_ENDPOINTS):
             raise fail(f"checkpoint 'hfix' is probed by linear and kNN only, not {endpoint}")
 
 
@@ -469,7 +469,7 @@ def _check_facts(row: Mapping[str, str], arm: str, fail: Callable) -> None:
     if arm == "rand" and row["epochs_trained"] != "0":
         raise fail(f"epochs_trained {row['epochs_trained']!r}: Arm R trains 0 epochs")
     if arm != "jepa":
-        filled = [c for c in _MEDIATOR_COLS if row[c] != ""]
+        filled = [c for c in MEDIATOR_COLUMNS if row[c] != ""]
         if filled:
             raise fail(f"{filled[0]} is set, but {arm} runs have no mediators (cols 23-26)")
 
@@ -702,7 +702,7 @@ def _probe_slots(run_id: str, endpoint: str, checkpoint: str) -> list[tuple[str,
 
 
 def _knn_slots(run_id: str, checkpoint: str) -> list[tuple[str, ...]]:
-    return [(run_id, k, "-1", LAYER, checkpoint, "top1_acc", "") for k in _KNN]
+    return [(run_id, k, "-1", LAYER, checkpoint, "top1_acc", "") for k in KNN_ENDPOINTS]
 
 
 def expected_rows(

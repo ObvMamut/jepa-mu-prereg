@@ -33,16 +33,39 @@ The run facts (05 cols 17-29), one set per (run, checkpoint)
 at launch", and ``results_io`` keeps these columns constant per (run, checkpoint), so a P7
 re-evaluation at a later commit must write the same cells to fill a missing row.
 
-* ``stopped_by`` (C G-7): an Arm P primary reads ``primary_stopped_by`` (how the primary was
-  chosen, so seed 0's primary reads like seeds 1-2's); an hfix row reads ``stopped_by`` (how the
-  run ended: the hfix weights are the cap's); Arm S is ``stopped_by`` verbatim, ``hard_ceiling``
-  included (X4); Arm R is ``""`` (R2: it trains nothing).
-* ``train_gpu_h`` = ``gpu_s / 3600``, the trainer's own clock on every row of the run. The GPU
-  eval stage's time is charged through the attempt's ``wall_s`` and reported from
-  ``eval/gpu_stage.json`` (R5); it never reaches this column. ``epochs_trained`` is the run's.
-* ``peak_vram_gib`` = ``peak_vram_bytes / 2**30``; ``throttle_pct`` and ``median_sm_clock_mhz``
-  from the summary's ``thermal`` block. On the CPU there is no GPU and they are empty; **a CUDA
-  run's rows must carry all three** (controller ruling): a missing one is refused, not left empty.
+**An Arm P primary's facts are the primary's own** (R-T17a; C G-7 "seed 0's primary row then
+reads exactly like seeds 1-2's", C G-3 ``primary_gpu_s`` = "the compute that produced the
+primary", 05 col 17 "actual, not cap"). Seed 0 continues past its plateau decision e_p to the cap
+(H_fix), so its *run* trained longer than the weights its primary rows describe. Every Arm P
+primary, final or anchor and any seed, therefore reads Task 12's primary fields; the hfix rows,
+Arm S and Arm R read the whole run's:
+
+==================  ==========================================  =============================
+column              Arm P primary                               hfix, Arm S, Arm R
+==================  ==========================================  =============================
+``stopped_by``      ``primary_stopped_by``                      ``stopped_by`` (R: ``""``)
+``epochs_trained``  ``plateau_epoch`` (e_p) if that is          ``epochs_trained``
+                    ``plateau``, else ``epochs_trained``
+``train_gpu_h``     ``primary_gpu_s / 3600``                    ``gpu_s / 3600``
+==================  ==========================================  =============================
+
+* ``stopped_by``: the hfix rows read how the run ended (the hfix weights are the cap's); Arm S
+  is verbatim, ``hard_ceiling`` included (X4); Arm R trains nothing (R2).
+* ``plateau_epoch`` is the epoch at whose end the plateau rule fired, which is what a seed-1
+  plateau run trains (``epochs_trained == plateau_epoch``), so seed 0's primary row equals seed
+  1's at the same e_p and the same primary compute. Without a plateau (``epoch_cap``, or a
+  divergence before e_p) the primary stopped where the run's primary decision did.
+* Both GPU-second fields are the trainer's own clock. The GPU eval stage's time is charged
+  through the attempt's ``wall_s`` and reported from ``eval/gpu_stage.json`` (R5); it never
+  reaches this column.
+* Thermal context (R-T17b), 05 cols 20-22: ``peak_vram_gib`` = ``peak_vram_bytes / 2**30``;
+  ``throttle_pct`` and ``median_sm_clock_mhz`` from the summary's ``thermal`` block.
+  * **Arm R** has no training window, so its three cells are empty on any device.
+  * **A trained run's summary must carry both keys**. Their absence is a producer bug and is
+    refused.
+  * A ``None`` value gives an empty cell and the row is accepted: the CPU has no GPU, and a CUDA
+    run with no busy (>= 50% utilization) sample has no throttle or clock to report. That cannot
+    be recovered once ``train_summary.json`` is final.
 * Mediator columns 23-26 (G-A16) come from the caller as cells (``mediators``): all four for Arm
   P, the snapshot at the evaluated checkpoint's step; empty for sup and rand.
 
@@ -82,7 +105,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from jepa_mu.analysis.results_io import COLUMNS, DEDUPE_KEY, expected_rows, hfix_diverged, row_id
+from jepa_mu.analysis.results_io import (
+    CHECKPOINTS,
+    COLUMNS,
+    DEDUPE_KEY,
+    KNN_ENDPOINTS,
+    MEDIATOR_COLUMNS,
+    expected_rows,
+    hfix_diverged,
+    row_id,
+)
 from jepa_mu.eval.lr_select import select_lr
 from jepa_mu.eval.protocol import KNN_KS, LAYER, PROBE_LRS, PROBE_SEEDS
 from jepa_mu.runner.plan import RunId, parse_run_id
@@ -92,14 +124,11 @@ if TYPE_CHECKING:
     from jepa_mu.eval.linear_probe import ProbeResult
     from jepa_mu.runner.resolve import RunConfig
 
-CHECKPOINTS = ("primary", "hfix")
-MEDIATOR_COLUMNS = ("rank_slope_e1", "rankme_final", "rankme_c_final", "realized_unstable_count")
 # The fields of eval.retrieval_audit.AuditResult: Task 27 passes dataclasses.asdict of it. Only
 # mrr, top1, flagged and n reach the rows; null_p999 and null_degenerate are the sidecar's (X5).
 AUDIT_KEYS = ("mrr", "top1", "null_p999", "flagged", "null_degenerate", "n")
 LAUNCH_KEYS = ("config_hash", "code_commit", "env_fingerprint")  # 05 cols 27-29, at launch
 GIB = 2**30
-_KNN = tuple(f"knn{k}" for k in KNN_KS)
 _ENDPOINT = DEDUPE_KEY.index("endpoint")
 _CHECKPOINT = DEDUPE_KEY.index("checkpoint")
 
@@ -216,15 +245,60 @@ def _int_or_empty(v: object, what: str) -> str:
     return str(int(v))
 
 
-def _stopped_by(run: RunId, summary: Mapping, checkpoint: str, where: str) -> str:
-    """C G-7's column 18 (module docstring)."""
+def _training(run: RunId, summary: Mapping, checkpoint: str, where: str) -> dict[str, str]:
+    """05 cols 17-19 (the module docstring's table): an Arm P primary's own, else the run's."""
+    # R-T17a: every Arm P primary (final or anchor, any seed) describes the primary's weights,
+    # so seed 0's primary reads like seed 1's although seed 0 trained on to the cap.
+    primary = run.arm == "jepa" and checkpoint == "primary"
     if run.arm == "rand":
-        return ""  # R2: Arm R trains nothing
-    field = "primary_stopped_by" if run.arm == "jepa" and checkpoint == "primary" else "stopped_by"
-    v = summary.get(field)
-    if not isinstance(v, str) or not v:
-        raise ValueError(f"{where}: train_summary {field} is {v!r}; the {checkpoint} rows need it")
-    return v  # verbatim: hard_ceiling is never relabelled epoch_cap (X4)
+        stopped = ""  # R2: Arm R trains nothing
+    else:
+        field = "primary_stopped_by" if primary else "stopped_by"
+        stopped = summary.get(field)
+        if not isinstance(stopped, str) or not stopped:
+            raise ValueError(
+                f"{where}: train_summary {field} is {stopped!r}; the {checkpoint} rows need it"
+            )
+    epochs_field = "plateau_epoch" if primary and stopped == "plateau" else "epochs_trained"
+    gpu_field = "primary_gpu_s" if primary else "gpu_s"
+    epochs, gpu_s = summary.get(epochs_field), summary.get(gpu_field)
+    if (
+        isinstance(gpu_s, bool)
+        or not isinstance(gpu_s, numbers.Real)
+        or not (math.isfinite(gpu_s) and gpu_s >= 0)
+    ):
+        raise ValueError(f"{where}: train_summary {gpu_field} {gpu_s!r} is not seconds >= 0")
+    return {
+        "epochs_trained": str(
+            _count(epochs, 0, math.inf, f"{where}: train_summary {epochs_field}")
+        ),
+        "stopped_by": stopped,  # verbatim: hard_ceiling is never relabelled epoch_cap (X4)
+        "train_gpu_h": format_cell(float(gpu_s) / 3600.0),  # the trainer's clock only (R5)
+    }
+
+
+def _thermal(run: RunId, summary: Mapping, where: str) -> dict[str, str]:
+    """05 cols 20-22 (R-T17b): Arm R's are empty; a trained run's come from its summary."""
+    if run.arm == "rand":  # no training window, on any device
+        return {"peak_vram_gib": "", "throttle_pct": "", "median_sm_clock_mhz": ""}
+    missing = [k for k in ("peak_vram_bytes", "thermal") if k not in summary]
+    if missing:
+        raise ValueError(
+            f"{where}: train_summary.json lacks {missing} (a trained run carries them)"
+        )
+    peak, thermal = summary["peak_vram_bytes"], summary["thermal"]
+    if thermal is None:  # no GPU log (the CPU): gpu_log.summarize never ran
+        thermal = {"throttle_pct": None, "median_sm_clock_mhz": None}
+    absent = [k for k in ("throttle_pct", "median_sm_clock_mhz") if k not in thermal]
+    if absent:
+        raise ValueError(f"{where}: the train_summary thermal block lacks {absent}")
+    # A None value (no >= 50%-busy sample) is an empty cell: unrecoverable once the summary is
+    # final, so the row is accepted.
+    return {
+        "peak_vram_gib": _float_or_empty(None if peak is None else peak / GIB, "peak_vram_bytes"),
+        "throttle_pct": _float_or_empty(thermal["throttle_pct"], "throttle_pct"),
+        "median_sm_clock_mhz": _int_or_empty(thermal["median_sm_clock_mhz"], "median_sm_clock_mhz"),
+    }
 
 
 def _facts(
@@ -237,24 +311,6 @@ def _facts(
             f"{where}: the summary lacks the run's launch provenance {missing} (meta.json / the "
             "ledger at launch; never the evaluation's own HEAD)"
         )
-    device = summary.get("device")
-    if device not in ("cuda", "cpu"):
-        raise ValueError(f"{where}: train_summary device {device!r} is neither cuda nor cpu")
-    gpu_s = summary["gpu_s"]
-    if isinstance(gpu_s, bool) or not isinstance(gpu_s, numbers.Real) or not gpu_s >= 0:
-        raise ValueError(f"{where}: train_summary gpu_s {gpu_s!r} is not seconds >= 0")
-    peak = summary.get("peak_vram_bytes")
-    thermal = summary.get("thermal") or {}
-    context = {
-        "peak_vram_gib": _float_or_empty(None if peak is None else peak / GIB, "peak_vram_bytes"),
-        "throttle_pct": _float_or_empty(thermal.get("throttle_pct"), "throttle_pct"),
-        "median_sm_clock_mhz": _int_or_empty(
-            thermal.get("median_sm_clock_mhz"), "median_sm_clock_mhz"
-        ),
-    }
-    empty = [c for c, v in context.items() if v == ""]
-    if device == "cuda" and empty:  # controller ruling: a CUDA run's rows carry its context
-        raise ValueError(f"{where}: a CUDA run's rows need {empty} (train_summary.json)")
     unknown = sorted(set(mediators) - set(MEDIATOR_COLUMNS))
     if unknown:
         raise ValueError(f"{where}: mediators {unknown} are not columns {MEDIATOR_COLUMNS}")
@@ -264,10 +320,8 @@ def _facts(
     elif any(v != "" for v in mediators.values()):
         raise ValueError(f"{where}: {run.arm} runs have no mediator columns (05 cols 23-26)")
     return {
-        "epochs_trained": str(_count(summary["epochs_trained"], 0, math.inf, "epochs_trained")),
-        "stopped_by": _stopped_by(run, summary, checkpoint, where),
-        "train_gpu_h": format_cell(float(gpu_s) / 3600.0),  # the trainer's clock only (R5)
-        **context,
+        **_training(run, summary, checkpoint, where),
+        **_thermal(run, summary, where),
         **{c: mediators.get(c, "") for c in MEDIATOR_COLUMNS},
         **{k: summary[k] for k in LAUNCH_KEYS},
     }
@@ -330,7 +384,7 @@ def _check_inputs(inputs: EndpointInputs, endpoints: frozenset[str], where: str)
     """Exactly the results this checkpoint's endpoints need (RD-A8's missing probes aside)."""
     parts = {
         "linear": "linear" in endpoints,
-        "knn": bool(endpoints & set(_KNN)),
+        "knn": bool(endpoints & set(KNN_ENDPOINTS)),
         "attentive": "attentive" in endpoints,
         "audit": "retrieval" in endpoints,
     }
@@ -453,7 +507,7 @@ def endpoint_rows(
                 out.add(endpoint, ps, "val_top1_acc", repr(lr), frac(val[lr][i], n_val), str(n_val))
         for i, ps in enumerate(PROBE_SEEDS):
             out.add(endpoint, ps, "top1_acc", repr(chosen), frac(test[i], n_test), str(n_test))
-    for k, name in zip(KNN_KS, _KNN, strict=True):
+    for k, name in zip(KNN_KS, KNN_ENDPOINTS, strict=True):
         out.add(name, -1, "top1_acc", "", frac(knn[k], n_test), str(n_test))
     if "retrieval" in endpoints:
         if inputs.nonfinite:  # RD-A8: retrieval files NaN: no value, hence no n behind it
@@ -495,6 +549,6 @@ def hfix_diverged_rows(cfg: RunConfig, summary: Mapping) -> list[dict[str, str]]
     )
     for ps in PROBE_SEEDS:
         out.add("linear", ps, "top1_acc", "", "", "")
-    for name in _KNN:
+    for name in KNN_ENDPOINTS:
         out.add(name, -1, "top1_acc", "", "", "")
     return out.rows

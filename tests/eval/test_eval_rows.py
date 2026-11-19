@@ -13,6 +13,7 @@ against it with no row missing and none extra.
 """
 
 import dataclasses
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -118,6 +119,15 @@ CFG = {
         hfix=True,
         lr=1e-3,
     ),
+    "anchor_s1": lambda: cfg_of(
+        "p6-cifar100-b1-jepa-s1",
+        "anchor",
+        schedule=200,
+        max_epochs=200,
+        plateau=True,
+        hfix=False,
+        lr=1e-3,
+    ),
     "p_sweep": lambda: cfg_of(
         "p2-forda-b1-jepa-s0-lrB",
         "sweep",
@@ -142,7 +152,11 @@ def summary(
     thermal=None,
     **over,
 ):
-    """A ``train_summary.json`` (C G-7's fields) plus the run's launch provenance."""
+    """A ``train_summary.json`` (Task 12's ``RunOutcome`` fields) plus the launch provenance.
+
+    The defaults are a run whose primary is its own stop (seeds 1-2, Arm S): Task 12 then sets
+    ``primary_gpu_s = gpu_s`` and, at a plateau, ``plateau_epoch = epochs_trained``. A seed-0
+    continuation overrides both with its e_p values."""
     s = {
         "stopped_by": stopped_by,
         "epochs_trained": epochs,
@@ -160,19 +174,36 @@ def summary(
     return s
 
 
+def seed0_summary(*, e_p=87, primary_gpu_s=1555.25, cap=300, gpu_s=5400.0, **over):
+    """Seed 0 continued past its plateau decision e_p to the cap (H_fix): the run ended at the
+    cap, its primary at e_p (C G-7; ``primary_gpu_s`` is ``gpu_s_cum`` of log row e_p)."""
+    kw = {
+        "stopped_by": "epoch_cap",
+        "primary_stopped_by": "plateau",
+        "epochs": cap,
+        "gpu_s": gpu_s,
+        "plateau_epoch": e_p,
+        "primary_gpu_s": primary_gpu_s,
+        "hfix_path": "hfix.pt",
+    }
+    return summary(**{**kw, **over})
+
+
 SUMMARY = {
-    # seed 0 continued past its plateau (e_p) to the cap: the run ended at the cap
-    "p_s0": lambda: summary(
-        stopped_by="epoch_cap", primary_stopped_by="plateau", epochs=300, hfix_path="hfix.pt"
-    ),
+    "p_s0": lambda: seed0_summary(),
     "p_s0_ladder3": lambda: summary(),
     "p_s1": lambda: summary(),
     "s": lambda: summary(stopped_by="hard_ceiling", primary_stopped_by="hard_ceiling", epochs=900),
-    # R2 / Task 21: an eval-only child; stopped_by None, 0 epochs, gpu_s 0.0
-    "rand": lambda: summary(stopped_by=None, primary_stopped_by=None, epochs=0, gpu_s=0.0),
-    "anchor_s0": lambda: summary(
-        stopped_by="epoch_cap", primary_stopped_by="plateau", epochs=200, hfix_path="hfix.pt"
+    # Task 21's eval-only child: stopped_by None, 0 epochs, gpu_s 0.0, the 4 C G-7 fields None
+    "rand": lambda: summary(
+        stopped_by=None,
+        primary_stopped_by=None,
+        epochs=0,
+        gpu_s=0.0,
+        primary_gpu_s=None,
+        plateau_epoch=None,
     ),
+    "anchor_s0": lambda: seed0_summary(e_p=61, primary_gpu_s=2000.5, cap=200, gpu_s=6000.0),
 }
 
 
@@ -306,9 +337,17 @@ def test_rows_equal_expected_rows(tmp_path, case, checkpoints):
     want = expected(cfg, s)
     assert rio.missing_rows(rows, want) == frozenset()
     assert len(rows) == len(want) and {key(r) for r in rows} == want  # no extras
-    stage(tmp_path, rows)  # valid rows, and the batch rules hold over the run's whole batch
+    staged = stage(tmp_path, rows)  # valid rows; the batch rules hold over the run's batch
     for r in rows:
         assert (r["status"], r["note"]) == ("ok", "")
+    # The whole path: one append into results.csv, read back bit for bit; a re-commit adds 0.
+    (tmp_path / "results").mkdir()
+    results_csv = tmp_path / "results" / "results.csv"
+    assert rio.commit_staged(staged.parent, results_csv) == len(rows)
+    back = rio.read_results(results_csv)
+    assert sorted(back, key=key) == sorted(rows, key=key)
+    assert rio.missing_rows(back, want) == frozenset()
+    assert rio.commit_staged(staged.parent, results_csv) == 0
 
 
 def test_rows_carry_the_measurements(tmp_path):
@@ -329,6 +368,7 @@ def test_rows_carry_the_measurements(tmp_path):
             assert t["n_test"] == str(N_TEST)
     assert {r["probe_lr"] for r in by(rows, endpoint="linear", metric="top1_acc")} == {"0.001"}
     assert {r["probe_lr"] for r in by(rows, endpoint="attentive", metric="top1_acc")} == {"0.0003"}
+    assert tuple(f"knn{k}" for k in KNN_KS) == rio.KNN_ENDPOINTS  # rows.py zips the two
     for k in KNN_KS:
         (r,) = by(rows, endpoint=f"knn{k}")
         assert (r["value"], r["n_test"], r["probe_seed"], r["probe_lr"]) == (
@@ -511,13 +551,27 @@ def test_note_precedence(tmp_path):
 # --------------------------------------------------------------------------- RD-C2
 
 
-@pytest.mark.parametrize("primary_stop", ["plateau", "diverged"])  # after e_p / before e_p
-def test_rd_c2_rows(tmp_path, primary_stop):
+@pytest.mark.parametrize(
+    ("primary_stop", "e_p", "primary_gpu_s", "primary_epochs"),
+    [
+        ("plateau", 13, 455.0, "13"),  # diverged after e_p: the primary stopped at e_p
+        ("diverged", None, 700.0, "20"),  # before e_p: Task 12's primary fields are the run's
+    ],
+)
+def test_rd_c2_rows(tmp_path, primary_stop, e_p, primary_gpu_s, primary_epochs):
     # RD-C2, R15: seed 0 diverged and left no hfix.pt: exactly 6 empty hfix rows (linear test
     # rows of probe seeds 0-2 with probe_lr "", knn10/20/200), stopped_by diverged, note
     # hfix_diverged, no val rows. The primary is unaffected.
     cfg = CFG["p_s0"]()
-    s = summary(stopped_by="diverged", primary_stopped_by=primary_stop, epochs=20, hfix_path=None)
+    s = summary(
+        stopped_by="diverged",
+        primary_stopped_by=primary_stop,
+        epochs=20,
+        gpu_s=700.0,
+        plateau_epoch=e_p,
+        primary_gpu_s=primary_gpu_s,
+        hfix_path=None,
+    )
     rows = er.hfix_diverged_rows(cfg, s)
     assert len(rows) == 6
     for r in rows:
@@ -529,11 +583,14 @@ def test_rd_c2_rows(tmp_path, primary_stop):
             "",
         )
         assert (r["stopped_by"], r["status"], r["note"]) == ("diverged", "ok", "hfix_diverged")
+        assert (r["epochs_trained"], r["train_gpu_h"]) == ("20", repr(700.0 / 3600))  # the run's
     assert sorted((r["endpoint"], r["probe_seed"]) for r in rows) == sorted(
         [("linear", str(ps)) for ps in PROBE_SEEDS] + [(f"knn{k}", "-1") for k in KNN_KS]
     )
     primary = er.endpoint_rows(cfg, s, inputs(attentive=True, aud=audit()), MEDIATORS)
-    assert {r["stopped_by"] for r in primary} == {primary_stop}
+    assert {(r["stopped_by"], r["epochs_trained"], r["train_gpu_h"]) for r in primary} == {
+        (primary_stop, primary_epochs, repr(primary_gpu_s / 3600))
+    }
     batch = primary + rows
     want = expected(cfg, s)
     assert rio.missing_rows(batch, want) == frozenset() and {key(r) for r in batch} == want
@@ -578,56 +635,110 @@ def test_stopped_by_mapping(tmp_path):
         )
 
 
+FACTS = ("stopped_by", "epochs_trained", "train_gpu_h")
+
+
+def facts(rows, cols=FACTS):
+    return {tuple(r[c] for c in cols) for r in rows}
+
+
+@pytest.mark.parametrize(
+    ("s0", "s1", "attentive"),
+    [("p_s0", "p_s1", True), ("anchor_s0", "anchor_s1", False)],  # anchors fit no attentive
+)
+@pytest.mark.parametrize(("e_p", "primary_gpu_s"), [(87, 1555.25), (31, 600.0)])
+def test_seed0_primary_reads_like_seed1(tmp_path, s0, s1, attentive, e_p, primary_gpu_s):
+    # R-T17a, C G-7: seed 0 trained on past e_p to the cap (H_fix), but its primary rows
+    # describe the primary's weights, so they equal a seed-1 run that plateaued at the same e_p
+    # with the same primary compute (Task 12: such a run has epochs_trained == plateau_epoch
+    # and primary_gpu_s == gpu_s). Finals and anchors alike.
+    cfg0, cfg1 = CFG[s0](), CFG[s1]()
+    cap = cfg0.horizon.max_epochs
+    seed0 = seed0_summary(e_p=e_p, primary_gpu_s=primary_gpu_s, cap=cap, gpu_s=9000.0)
+    seed1 = summary(epochs=e_p, gpu_s=primary_gpu_s)
+    p0 = er.endpoint_rows(cfg0, seed0, inputs(attentive=attentive, aud=audit()), MEDIATORS)
+    p1 = er.endpoint_rows(cfg1, seed1, inputs(aud=audit()), MEDIATORS)
+    assert facts(p0) == facts(p1) == {("plateau", str(e_p), repr(primary_gpu_s / 3600))}
+    hfix = er.endpoint_rows(cfg0, seed0, inputs("hfix"), MEDIATORS)  # the whole run's
+    assert facts(hfix) == {("epoch_cap", str(cap), "2.5")}
+    stage(tmp_path, p0 + hfix)  # constant per (run, checkpoint), distinct across checkpoints
+
+
 def test_train_gpu_h_training_only(tmp_path):
-    # train_gpu_h is the trainer's clock, summary gpu_s / 3600, on every row of the run (the
-    # GPU stage's wall_s is reported from eval/gpu_stage.json, never here: R5). The seed-0
-    # primary is no exception: primary_gpu_s is cap_S's number, not this column's.
-    cfg = CFG["p_s0"]()
-    s = summary(
-        stopped_by="epoch_cap",
-        primary_stopped_by="plateau",
-        epochs=300,
-        hfix_path="hfix.pt",
-        gpu_s=5400.0,
-        primary_gpu_s=1800.0,
-    )
-    primary = er.endpoint_rows(cfg, s, inputs(attentive=True, aud=audit()), MEDIATORS)
-    hfix = er.endpoint_rows(cfg, s, inputs("hfix"), MEDIATORS)
-    assert {r["train_gpu_h"] for r in primary + hfix} == {"1.5"}
-    assert {r["epochs_trained"] for r in primary + hfix} == {"300"}
-    rows_s = er.endpoint_rows(CFG["s"](), summary(gpu_s=1234.5), inputs(), NO_MEDIATORS)
-    assert {r["train_gpu_h"] for r in rows_s} == {repr(1234.5 / 3600)}
+    # train_gpu_h is the trainer's clock (the GPU stage's wall_s is reported from
+    # eval/gpu_stage.json, never here: R5). R-T17a: an Arm P primary reads primary_gpu_s (the
+    # GPU-s at its stop decision, gpu_s_cum of log row e_p), every other row gpu_s.
+    s = seed0_summary(e_p=87, primary_gpu_s=1800.0, gpu_s=5400.0)
+    primary = er.endpoint_rows(CFG["p_s0"](), s, inputs(attentive=True, aud=audit()), MEDIATORS)
+    hfix = er.endpoint_rows(CFG["p_s0"](), s, inputs("hfix"), MEDIATORS)
+    assert facts(primary) == {("plateau", "87", "0.5")}
+    assert facts(hfix) == {("epoch_cap", "300", "1.5")}
+    # A primary that never plateaued stopped where the run did: epochs_trained is the run's.
+    capped = summary(stopped_by="epoch_cap", primary_stopped_by="epoch_cap", epochs=300)
+    p1 = er.endpoint_rows(CFG["p_s1"](), capped, inputs(aud=audit()), MEDIATORS)
+    assert facts(p1) == {("epoch_cap", "300", repr(1555.25 / 3600))}
+    # Arm S reads the run's own fields even where primary_* would differ (no continuation).
+    sup = summary(stopped_by="hard_ceiling", epochs=900, gpu_s=1234.5, primary_gpu_s=1.0)
+    rows_s = er.endpoint_rows(CFG["s"](), sup, inputs(), NO_MEDIATORS)
+    assert facts(rows_s) == {("hard_ceiling", "900", repr(1234.5 / 3600))}
     # a JSON integer 0 is still spelled as a float (format_cell): "0.0", never "0"
-    rand = summary(stopped_by=None, epochs=0, gpu_s=0)
+    rand = summary(stopped_by=None, epochs=0, gpu_s=0, primary_gpu_s=None, plateau_epoch=None)
     rows_r = er.endpoint_rows(CFG["rand"](), rand, inputs(), NO_MEDIATORS)
-    assert {r["train_gpu_h"] for r in rows_r} == {"0.0"}
+    assert facts(rows_r) == {("", "0", "0.0")}
     stage(tmp_path, rows_r)
+    for bad, match in (
+        ({"primary_gpu_s": None}, "primary_gpu_s"),
+        ({"primary_gpu_s": math.nan}, "primary_gpu_s"),
+        ({"primary_gpu_s": math.inf}, "primary_gpu_s"),
+        ({"plateau_epoch": None}, "plateau_epoch"),
+        ({"plateau_epoch": -1}, "plateau_epoch"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            er.endpoint_rows(
+                CFG["p_s0"](), {**s, **bad}, inputs(attentive=True, aud=audit()), MEDIATORS
+            )
 
 
-def test_thermal_required_on_cuda(tmp_path):
-    # Controller ruling: a CUDA run's rows carry its thermal context (05 cols 20-22).
+THERMAL_COLS = ("peak_vram_gib", "throttle_pct", "median_sm_clock_mhz")
+
+
+def test_thermal_cells(tmp_path):
+    # R-T17b, 05 cols 20-22. A trained run's summary carries peak_vram_bytes and thermal;
+    # present values fill the cells.
     cfg = CFG["s"]()
     cuda = summary(device="cuda", peak=3 * 2**29, thermal=THERMAL)
     rows = er.endpoint_rows(cfg, cuda, inputs(), NO_MEDIATORS)
-    assert {(r["peak_vram_gib"], r["throttle_pct"], r["median_sm_clock_mhz"]) for r in rows} == {
-        ("1.5", "2.5", "1740")
-    }
+    assert facts(rows, THERMAL_COLS) == {("1.5", "2.5", "1740")}
     stage(tmp_path, rows)
-    for bad in (
-        summary(device="cuda", peak=None, thermal=THERMAL),
-        summary(device="cuda", peak=2**30, thermal=None),
-        summary(device="cuda", peak=2**30, thermal={**THERMAL, "throttle_pct": None}),
-        summary(device="cuda", peak=2**30, thermal={**THERMAL, "median_sm_clock_mhz": None}),
+    # A None value is an empty cell, accepted: the CPU (no GPU), or a CUDA run with no busy
+    # sample (gpu_log.summarize gives thermal None, or None fields).
+    for s, want in (
+        (summary(), ("", "", "")),
+        (summary(device="cuda", peak=2**30, thermal=None), ("1.0", "", "")),
+        (summary(device="cuda", peak=2**30, thermal={**THERMAL, "throttle_pct": None}),
+         ("1.0", "", "1740")),
+    ):  # fmt: skip
+        assert facts(er.endpoint_rows(cfg, s, inputs(), NO_MEDIATORS), THERMAL_COLS) == {want}
+    # The keys' absence is a producer bug, refused.
+    for drop in ("thermal", "peak_vram_bytes"):
+        s = summary(device="cuda", peak=2**30, thermal=THERMAL)
+        del s[drop]
+        with pytest.raises(ValueError, match=drop):
+            er.endpoint_rows(cfg, s, inputs(), NO_MEDIATORS)
+    with pytest.raises(ValueError, match="median_sm_clock_mhz"):  # a malformed thermal block
+        er.endpoint_rows(
+            cfg, summary(device="cuda", thermal={"throttle_pct": 2.5}), inputs(), NO_MEDIATORS
+        )
+    # Arm R has no training window: empty cells on any device, whatever the summary holds.
+    for s in (
+        summary(device="cuda", peak=2**30, thermal=THERMAL),
+        {k: v for k, v in SUMMARY["rand"]().items() if k not in ("thermal", "peak_vram_bytes")},
     ):
-        with pytest.raises(ValueError, match="CUDA"):
-            er.endpoint_rows(cfg, bad, inputs(), NO_MEDIATORS)
-    cpu = er.endpoint_rows(cfg, summary(), inputs(), NO_MEDIATORS)  # no GPU, no context
-    assert {(r["peak_vram_gib"], r["throttle_pct"], r["median_sm_clock_mhz"]) for r in cpu} == {
-        ("", "", "")
-    }
+        rows_r = er.endpoint_rows(CFG["rand"](), {**s, "device": "cuda"}, inputs(), NO_MEDIATORS)
+        assert facts(rows_r, THERMAL_COLS) == {("", "", "")}
 
 
-def test_launch_provenance(tmp_path):
+def test_launch_provenance():
     # 05 col 28 "HEAD at launch": code_commit and env_fingerprint are the run's launch values,
     # handed in with the summary; rows.py never asks git, so a P7 re-evaluation at a later HEAD
     # writes the same cells and results_io's per-checkpoint constancy holds.
@@ -643,7 +754,7 @@ def test_launch_provenance(tmp_path):
             er.endpoint_rows(cfg, s, inputs(), NO_MEDIATORS)
 
 
-def test_mediator_columns(tmp_path):
+def test_mediator_columns():
     # G-A16: cols 23-26 are the caller's strings for Arm P, empty for sup and rand.
     cfg, s = CFG["p_s1"](), SUMMARY["p_s1"]()
     rows = er.endpoint_rows(cfg, s, inputs(aud=audit()), MEDIATORS)
