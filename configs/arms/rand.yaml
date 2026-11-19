@@ -1,0 +1,6 @@
+# Arm R: the random-init floor (02 §3). Arm layer of the run-config merge (05 §3; see
+# configs/base.yaml). An eval-only child (kind rand): the encoder at its seed-matched init, frozen,
+# then probed; it trains 0 epochs. mediators: false = no snapshots, there is no training to take.
+arm:
+  name: rand
+  mediators: false

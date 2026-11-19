@@ -1,4 +1,5 @@
-"""Stopping rules (02 §1.6, §2.2, §2.3; prereg §10.7). Pure python, no torch."""
+"""Stopping rules (02 §1.6, §2.2, §2.3; prereg §10.7) and the grid horizon helpers (digest C
+G-8, §6 items 1, 5, 9, 10; plan R3; D T-3). Pure python, no torch."""
 
 import json
 import math
@@ -8,10 +9,14 @@ import pytest
 from jepa_mu.train.stopping import (
     REL,
     PlateauStopper,
+    cap_s,
     compute_cap_stop,
     hard_ceiling_epochs,
+    p_sweep_epochs,
     patience_for,
+    plateau_decision_epoch,
     s_stop_reason,
+    s_sweep_truncated,
 )
 
 
@@ -147,3 +152,82 @@ def test_s_stop_priority():
     assert s_stop_reason(plateau=False, compute_cap=True, at_ceiling=True) == "compute_cap"
     assert s_stop_reason(plateau=False, compute_cap=False, at_ceiling=True) == "hard_ceiling"
     assert s_stop_reason(plateau=False, compute_cap=False, at_ceiling=False) is None
+
+
+# --------------------------------------------------------------------------- grid horizons
+
+
+@pytest.mark.parametrize(
+    ("cap", "want"), [(300, 75), (100, 25), (80, 20), (163, 41), (53, 14), (50, 13)]
+)
+def test_p_sweep_epochs(cap, want):
+    # D T-3 (TS 75, AudioMNIST 25, SC 20, tabular 163 -> 41) and C §6 item 1 (53 -> 14, 50 -> 13)
+    assert p_sweep_epochs(cap) == want
+
+
+def test_p_sweep_epochs_is_integer_ceil():
+    for cap in range(1, 1000):
+        assert p_sweep_epochs(cap) == math.ceil(cap / 4)
+    assert type(p_sweep_epochs(300)) is int
+
+
+def test_s_sweep_truncated():
+    # R3: the first boundary at or past a quarter of cap_S (C G-8 item 4); the equality counts
+    assert s_sweep_truncated(250.0, 1000.0) is True
+    assert s_sweep_truncated(249.99, 1000.0) is False
+    # C §6 item 9 at 30 GPU-s per epoch: cap 1000 stops at epoch 9 (270), cap 960 at 8 (240)
+    first = {
+        c: next(e for e in range(1, 99) if s_sweep_truncated(30.0 * e, c)) for c in (1000.0, 960.0)
+    }
+    assert first == {1000.0: 9, 960.0: 8}
+
+
+@pytest.mark.parametrize(
+    ("best", "w_ep", "p", "want"),
+    [(3, 15, 30, 45), (50, 15, 30, 80), (271, 15, 30, 301), (2, 4, 8, 12), (40, 10, 20, 60)],
+)
+def test_plateau_decision_epoch(best, w_ep, p, want):
+    assert plateau_decision_epoch(best, w_ep, p) == want
+
+
+def test_plateau_decision_epoch_matches_the_stopper():
+    # The frozen rule itself: a run whose last improvement is at `best` fires at this epoch.
+    for best in range(1, 41, 3):
+        for w_ep in range(0, 17, 4):
+            for p in (8, 10, 20, 30):
+                s = PlateauStopper(mode="min", patience=p, warmup_epochs=w_ep)
+                first = None
+                for e in range(1, best + w_ep + 2 * p + 2):
+                    s.update(e, 0.5 ** min(e, best))  # halves until `best`, then flat
+                    if s.should_stop(e):
+                        first = e
+                        break
+                assert first == plateau_decision_epoch(best, w_ep, p), (best, w_ep, p)
+
+
+def test_cap_s():
+    # C §6 item 10, exact
+    assert cap_s([1200.0, 1100.0, 1300.0]) == 1200.0
+    assert cap_s([1200.5, 1100.25, 1300.125]) == 1200.2916666666667
+    assert type(cap_s((1, 2, 3))) is float
+
+
+@pytest.mark.parametrize(
+    "xs",
+    [
+        [1200.0, 1100.0],  # two seeds
+        [1200.0, 1100.0, 1300.0, 1000.0],
+        [],
+        [1200.0, float("nan"), 1300.0],
+        [1200.0, float("inf"), 1300.0],
+    ],
+)
+def test_cap_s_refuses(xs):
+    with pytest.raises(ValueError):
+        cap_s(xs)
+
+
+def test_compute_cap_stop_pins():
+    # C §6 item 9: 900 + 100/2 = 950 >= 950; 899 + 99.9/2 < 950
+    assert compute_cap_stop(900.0, 9, 950.0) is True
+    assert compute_cap_stop(899.0, 9, 950.0) is False

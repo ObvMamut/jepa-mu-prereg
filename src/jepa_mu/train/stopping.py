@@ -1,4 +1,5 @@
-"""Stopping rules: plateau (both arms), Arm S compute cap, hard ceiling, stop-reason priority.
+"""Stopping rules: plateau (both arms), Arm S compute cap, hard ceiling, stop-reason priority, and
+the grid's horizon helpers (sweep truncation, the plateau-decision epoch, cap_S).
 
 Pure python, no torch: the training loop and Arm S import this module, and the rules must be
 testable (and auditable) without a model.
@@ -27,6 +28,8 @@ different scales per dataset and backbone, and the rule must be one number acros
 from __future__ import annotations
 
 import math
+import statistics
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -131,3 +134,54 @@ def s_stop_reason(*, plateau: bool, compute_cap: bool, at_ceiling: bool) -> Stop
     if at_ceiling:
         return "hard_ceiling"
     return None
+
+
+# --------------------------------------------------------------------------- grid horizons
+#
+# A sweep point trains on the full-cap schedule (schedule_epochs = cap, so its LR at step k is
+# the final's) and is read at its truncation: plateau off, primary = the truncation weights
+# (digest C G-8). The truncation is a quarter of the cap, rounded up to a whole epoch.
+
+N_CAP_S_SEEDS = 3
+"""cap_S is the mean over Arm P's 3 seeds (02 §2.2, 02:419)."""
+
+
+def p_sweep_epochs(cap: int) -> int:
+    """Arm P sweep truncation, ``ceil(cap / 4)``: TS 300 -> 75, AU 100 -> 25, SC 80 -> 20,
+    tabular 163 -> 41 (D T-3). The run's ``max_epochs``; it stops as ``epoch_cap`` there.
+
+    Integer arithmetic, as ``patience_for``: ``-(-cap // 4)`` is an exact ceiling division.
+    """
+    return -(-cap // 4)
+
+
+def s_sweep_truncated(cum_gpu_s: float, cap_gpu_s: float) -> bool:
+    """Arm S sweep truncation at an epoch boundary: ``cum >= cap / 4`` (plan R3).
+
+    "the first epoch boundary >= 25% of cap_S GPU-s" (02:511), mirroring Arm P's
+    ``ceil(cap / 4)``.
+    It replaces ``compute_cap_stop``'s nearest-boundary rule, which would stop one epoch early
+    (C §6 item 9: 30 GPU-s per epoch and cap 1000 stop at epoch 9, not 8). ``cap / 4`` is exact
+    in binary floating point, so the equality case is decided exactly.
+    """
+    return cum_gpu_s >= cap_gpu_s / 4.0
+
+
+def plateau_decision_epoch(best_epoch: int, w_ep: int, p: int) -> int:
+    """The epoch at whose end the plateau rule fires when ``best_epoch`` is the last
+    improvement: ``max(best + p, w_ep + p)``, the first epoch where both of
+    ``PlateauStopper.should_stop``'s clauses hold. (271, 15, 30) -> 301, past a cap of 300: the
+    plateau never fires and the primary stops as ``epoch_cap`` (C §6 item 5)."""
+    return max(best_epoch + p, w_ep + p)
+
+
+def cap_s(xs: Sequence[float]) -> float:
+    """cap_S: ``statistics.fmean`` of exactly 3 finite Arm P GPU-second values, one per seed
+    0-2 (C §6 item 10). Two values, or a non-finite one, is a ``ValueError``: a cap from fewer
+    seeds would be a different estimator, silently."""
+    xs = [float(x) for x in xs]
+    if len(xs) != N_CAP_S_SEEDS:
+        raise ValueError(f"cap_S takes exactly {N_CAP_S_SEEDS} values (P seeds 0-2), got {xs}")
+    if not all(math.isfinite(x) for x in xs):
+        raise ValueError(f"cap_S needs finite GPU-seconds, got {xs}")
+    return statistics.fmean(xs)

@@ -24,10 +24,27 @@ does not excuse it: the file states every value) and a wrong type. Two traps it 
   for a float and converted (YAML ``600`` for 600 s), so the emitted file says ``600.0``.
 * ``True`` is an ``int`` in Python; here a bool is never an int and an int never a bool.
 
+The one exception to "every key present" is ``_ABSENT_OK``: ``run.amendment`` is absent when it
+is None, and ``to_dict`` omits it then (plan R1). P1 configs predate the field, so this keeps
+every committed P1 file byte-identical (X0.4).
+
 It also checks the run's identity, because a wrong value there silently changes seeds or data:
 the ``run`` fields agree with the run id, ``cell_int`` is ``plan.seed_cell_int``, the kind
 matches the suffix, only the smoke pair carries a predictor gain (every other run states 1.0,
-05:185), and the dataset / backbone / arm blocks are the ones the run id names.
+05:185), the dataset / backbone / arm blocks are the ones the run id names, and
+``trainer.micro_batch`` is an ``-mb`` id's value (256 for every other p1 id).
+
+Grid kinds (``_check_kind``). ``sweep``, ``final``, ``anchor`` and ``rand`` carry their horizon
+rules (digest C G-11; plan R2), stated relative to E = ``dataset.epoch_cap`` so a scratch
+datasets layer with a short cap stays checkable (R22). Tabular has E null; its schedule is a
+G3 time-cap, so the checkable predicate is ``>= TABULAR_CAP_FLOOR``. P1's kinds keep their
+Phase-2 rules, plus ``hfix: false``.
+
+Two layers (C G-11, D G-11; R20). A grid final's LR and Arm S's cap_S are known only mid-grid,
+so the committed (frozen) config carries them as null, and ``configs/derived/{run_id}.json``
+supplies them before the run starts. ``required_derived`` says which keys a kind takes;
+``read_run_config(path, derived=...)`` types the frozen file (``_check`` applies to that layer),
+then merges the derived values and types the result again. ``identity_hash`` covers both files.
 
 One emitter. ``dump_yaml`` (sorted keys, block style, ASCII) writes every generated file, and
 ``python -m jepa_mu.runner.resolve --print PATH`` re-emits a config through the same path, so a
@@ -41,6 +58,8 @@ import argparse
 import copy
 import dataclasses
 import functools
+import hashlib
+import json
 import math
 import re
 import sys
@@ -54,7 +73,17 @@ import yaml
 
 from jepa_mu.models.recipes import RECIPE_NAMES, load_recipe, strict_yaml_load
 from jepa_mu.models.recipes import _freeze as freeze_recipe
-from jepa_mu.runner.plan import ARMS, parse_run_id, prediction_rows, seed_cell_int
+from jepa_mu.runner.plan import (
+    ARMS,
+    CELLS_CSV,
+    GRID_ANCHORS,
+    PHASES,
+    RunId,
+    parse_run_id,
+    prediction_rows,
+    seed_cell_int,
+)
+from jepa_mu.train.stopping import p_sweep_epochs
 from jepa_mu.utils.hashing import sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -66,6 +95,24 @@ _SLUG_RE = re.compile(r"[a-z0-9]+")
 _KIND_SUFFIXES = {"smoke": ("mulo", "muhi"), "shape": ("shape",), "sweep": ("lrA", "lrB", "lrC")}
 # An unsuffixed P1 run is a timing run (Arm P) or an Arm S plateau pilot (runner.p1).
 _P1_UNSUFFIXED_KIND = {"jepa": "timing", "sup": "s_pilot"}
+# Dotted keys a config file may leave out; absent means None, and ``to_dict`` omits a None (R1).
+_ABSENT_OK = frozenset({"run.amendment"})
+P1_MICRO_BATCH = 256  # P1 measures at 256 only (D G-9; base.yaml); an -mb id is the fallback
+
+# Grid kinds and where they run. P1's kinds (timing, smoke, shape, s_pilot) are the others.
+GRID_KINDS = ("sweep", "final", "anchor", "rand")
+GRID_PHASES = PHASES[2:]  # p2-p7
+RAND_PHASES = ("p2", "p3", "p4", "p5")  # Arm R runs in-phase with its cell (X2); no anchor R
+ANCHOR_PHASE = "p6"
+ANCHOR_LR = 1e-3  # pr:1966: the anchor trains at the base LR, never swept
+SWEEP_LRS = {"lrA": 3e-4, "lrB": 1e-3, "lrC": 3e-3}  # C G-9: the point labels, ascending
+# The derived layer: values known only mid-grid, null in the frozen layer (R20; D G-11).
+DERIVED_KEYS = ("lr", "compute_cap_gpu_s")
+_DERIVED_BY_KIND_ARM = {
+    ("final", "jepa"): frozenset({"lr"}),  # the P finals' LR, chosen by the P sweep
+    ("sweep", "sup"): frozenset({"compute_cap_gpu_s"}),  # cap_S itself (R3); lr is a grid point
+    ("final", "sup"): frozenset({"lr", "compute_cap_gpu_s"}),
+}
 
 
 class ConfigError(ValueError):
@@ -79,11 +126,15 @@ class ConfigError(ValueError):
 class RunMeta:
     """Who the run is. ``dataset`` names the data files; ``pool_slug`` the tokenizer and
     ``MASK_SPECS`` key; ``mu_cell`` the predictions row ``step0_mu.json`` compares to (smoke:
-    ``cifar100pis0020__b1``); ``cell_int`` the seed key's cell slot (ruling R3)."""
+    ``cifar100pis0020__b1``); ``cell_int`` the seed key's cell slot (ruling R3).
+
+    ``kind: rand`` is Arm R's eval-only child (plan R2). ``amendment`` is the prereg amendment
+    that froze the config (grid configs: 1, D G-21; a mid-grid fix is a new config under a new
+    amendment, never an edit). It is the one key a file may leave out, and P1 files do (R1)."""
 
     run_id: str
     phase: str
-    kind: Literal["timing", "smoke", "shape", "s_pilot", "sweep", "final", "anchor"]
+    kind: Literal["timing", "smoke", "shape", "s_pilot", "sweep", "final", "anchor", "rand"]
     dataset: str
     pool_slug: str
     mu_cell: str
@@ -93,6 +144,7 @@ class RunMeta:
     suffix: str | None
     cell_int: int
     pred_init_gain: float = 1.0
+    amendment: int | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +239,9 @@ class RunConfig:
     ``MappingProxyType`` and lists become tuples. It is in the config so that the file is
     self-contained and can be checked against the frozen recipe (``read_run_config``). Build
     models from ``models.recipes.load_recipe(cfg.run.backbone)``, never from ``cfg.backbone``.
+
+    ``lr`` is null in the frozen layer of a grid final and of Arm R (``required_derived``);
+    every other kind states it.
     """
 
     run: RunMeta
@@ -199,7 +254,7 @@ class RunConfig:
     arm: ArmCfg
     horizon: HorizonCfg
     backbone: Mapping[str, Any]
-    lr: float
+    lr: float | None
     compute_cap_gpu_s: float | None
     heartbeat_s: float
 
@@ -313,13 +368,16 @@ def _build(where: str, tp: Any, v: Any) -> Any:
         if not isinstance(v, Mapping):
             raise _fail(where, f"a mapping for {tp.__name__}", v)
         names = [f.name for f in dataclasses.fields(tp)]
+        prefix = f"{where}." if where else ""
         if unknown := sorted(map(str, set(v) - set(names))):
             raise ConfigError(f"{where or 'top level'}: unknown key(s) {unknown}")
-        if missing := [n for n in names if n not in v]:
+        if missing := [n for n in names if n not in v and f"{prefix}{n}" not in _ABSENT_OK]:
             raise ConfigError(f"{where or 'top level'}: missing key(s) {missing}")
+        for n in names:  # one spelling of None for an optional key: its absence (R1)
+            if f"{prefix}{n}" in _ABSENT_OK and n in v and v[n] is None:
+                raise ConfigError(f"{prefix}{n}: null; leave the key out instead")
         hints = get_type_hints(tp)
-        prefix = f"{where}." if where else ""
-        return tp(**{n: _build(f"{prefix}{n}", hints[n], v[n]) for n in names})
+        return tp(**{n: _build(f"{prefix}{n}", hints[n], v[n]) for n in names if n in v})
     if origin in (Union, types.UnionType):
         args = get_args(tp)
         if v is None and type(None) in args:
@@ -368,8 +426,9 @@ def _rows() -> tuple[str, ...]:
     return tuple(prediction_rows())
 
 
-def _check(cfg: RunConfig) -> None:
-    """Cross-field identity checks (module docstring, "Strictness")."""
+def _check(cfg: RunConfig, *, cells_csv: Path = CELLS_CSV) -> None:
+    """Cross-field identity checks (module docstring, "Strictness"), then the kind's rules.
+    ``cells_csv`` reaches ``seed_cell_int``: a G3-swapped cell's position lives there."""
     r = cfg.run
     try:
         rid = parse_run_id(r.run_id)
@@ -388,7 +447,7 @@ def _check(cfg: RunConfig) -> None:
         want = _P1_UNSUFFIXED_KIND.get(r.arm, "no P1 kind")
         raise ConfigError(f"run: an unsuffixed p1 {r.arm} run is {want!r}, not {r.kind!r}")
     try:
-        cell_int = seed_cell_int(rid, _rows())
+        cell_int = seed_cell_int(rid, _rows(), cells_csv=cells_csv)
     except ValueError as e:
         raise ConfigError(f"run.cell_int: {e}") from None
     if r.cell_int != cell_int:
@@ -413,12 +472,206 @@ def _check(cfg: RunConfig) -> None:
     t = cfg.trainer
     if not 0 < t.micro_batch <= t.batch or t.batch % t.micro_batch:
         raise ConfigError(f"trainer: micro_batch {t.micro_batch} must divide batch {t.batch}")
+    if rid.micro_batch is not None and t.micro_batch != rid.micro_batch:
+        raise ConfigError(
+            f"trainer.micro_batch: {t.micro_batch}, but the -mb id {rid} trains at "
+            f"{rid.micro_batch}"
+        )
+    if rid.phase == "p1" and rid.micro_batch is None and t.micro_batch != P1_MICRO_BATCH:
+        raise ConfigError(
+            f"trainer.micro_batch: {t.micro_batch}; a p1 id without -mb trains at "
+            f"{P1_MICRO_BATCH} (the fallback is an -mb{t.micro_batch} id)"
+        )
+    if r.amendment is not None and r.amendment < 1:
+        raise ConfigError(f"run.amendment: {r.amendment}, want >= 1 (no amendment: leave it out)")
+    _check_kind(cfg, rid)
 
 
-def from_dict(d: Mapping[str, Any]) -> RunConfig:
-    """Type-check ``d`` against ``RunConfig`` and its parts, then the identity checks."""
+def _need(rule: str, ok: bool, what: str) -> None:
+    if not ok:
+        raise ConfigError(f"{rule}: {what}")
+
+
+def _grid_rule(cfg: RunConfig) -> str:
+    """The rule name a grid config's errors carry: P/S final, P/S sweep, anchor, rand."""
+    r = cfg.run
+    if r.kind in ("sweep", "final"):
+        return f"{'P' if r.arm == 'jepa' else 'S'} {r.kind}"
+    return r.kind
+
+
+def _check_kind(cfg: RunConfig, rid: RunId) -> None:
+    """Each kind's horizon and value rules (digest C G-11, plan R2), relative to E =
+    ``dataset.epoch_cap`` (R22). A tabular E is null: its cap is G3's time-cap, so the checkable
+    form of "schedule = E" there is "schedule >= TABULAR_CAP_FLOOR" (``tabular_time_cap`` never
+    gives less). Errors start with the rule's name, then the field, e.g. ``P final: lr ...``."""
+    # Function-level, as run.py does for resolve: budget is a higher-level module, and an
+    # import at the top would turn any later budget -> resolve import into a cycle.
+    from jepa_mu.runner.budget import TABULAR_CAP_FLOOR
+
+    r, h, e_cap = cfg.run, cfg.horizon, cfg.dataset.epoch_cap
+    if (r.kind == "rand") != (r.arm == "rand"):  # Arm R is exactly kind rand (R2)
+        raise ConfigError(
+            f"rand: run.arm {r.arm!r} with run.kind {r.kind!r}; Arm R is the rand kind on "
+            f"the rand arm, and nothing else is"
+        )
+    if r.kind not in GRID_KINDS:
+        # P1's kinds keep their Phase-2 rules: a stated float lr (the widened type must not
+        # admit a null there) and no seed-0 continuation.
+        _need(r.kind, not h.hfix, "horizon.hfix is true; the seed-0 continuation is grid-only")
+        _need(r.kind, cfg.lr is not None, "lr is null; this kind states its lr")
+        return
+    rule = _grid_rule(cfg)
+    need = functools.partial(_need, rule)
+    need(r.phase in GRID_PHASES, f"run.phase {r.phase!r}; grid kinds run in p2-p7")
+    need(h.max_steps is None, f"horizon.max_steps = {h.max_steps}, want null")
+    if r.kind == "anchor":  # the anchor's E is cifar100's 200, never null
+        sched_ok, sched_want = h.schedule_epochs == e_cap, f"dataset.epoch_cap = {e_cap}"
+    elif e_cap is None:
+        sched_ok = h.schedule_epochs >= TABULAR_CAP_FLOOR
+        sched_want = f">= {TABULAR_CAP_FLOOR} (tabular: E is null, the time-cap floor)"
+    else:
+        sched_ok, sched_want = h.schedule_epochs == e_cap, f"dataset.epoch_cap = {e_cap}"
+    sched = f"horizon.schedule_epochs = {h.schedule_epochs}, want {sched_want}"
+    max_is = f"horizon.max_epochs = {h.max_epochs}, want"
+    hfix_s0 = f"horizon.hfix is {h.hfix} at seed {r.seed}; it is true exactly at seed 0"
+    lr_is, cap_is = f"lr = {cfg.lr}, want", f"compute_cap_gpu_s = {cfg.compute_cap_gpu_s}, want"
+    derived = "null (the derived layer supplies it)"
+    if rule == "P final":
+        need(sched_ok, sched)
+        need(h.max_epochs == h.schedule_epochs, f"{max_is} horizon.schedule_epochs")
+        need(h.plateau_stop, "horizon.plateau_stop is false, want true")
+        need(h.hfix == (r.seed == 0), hfix_s0)
+        need(cfg.lr is None, f"{lr_is} {derived}")
+        need(cfg.compute_cap_gpu_s is None, f"{cap_is} null (Arm P has no compute cap)")
+        need(r.amendment is not None, "run.amendment absent, want >= 1 (D G-21)")
+    elif rule == "S final":
+        need(sched_ok, sched)
+        need(h.max_epochs == 3 * h.schedule_epochs, f"{max_is} 3 x schedule_epochs")
+        need(h.plateau_stop, "horizon.plateau_stop is false, want true")
+        need(not h.hfix, "horizon.hfix is true, want false (Arm S has no continuation)")
+        need(cfg.lr is None, f"{lr_is} {derived}")
+        need(cfg.compute_cap_gpu_s is None, f"{cap_is} {derived}")
+    elif r.kind == "sweep":
+        need(sched_ok, sched)
+        if r.arm == "jepa":
+            want_max = p_sweep_epochs(h.schedule_epochs)
+            need(h.max_epochs == want_max, f"{max_is} ceil(schedule / 4) = {want_max}")
+        else:
+            need(h.max_epochs == 3 * h.schedule_epochs, f"{max_is} 3 x schedule_epochs")
+        need(not h.plateau_stop, "horizon.plateau_stop is true; a sweep is read at truncation")
+        need(not h.hfix, "horizon.hfix is true, want false")
+        need(r.seed == 0, f"run.seed {r.seed}; sweeps run at seed 0")
+        lr = SWEEP_LRS[r.suffix]
+        need(cfg.lr == lr, f"lr = {cfg.lr}, but point {r.suffix} is {lr} (C G-9)")
+        cap_want = derived if r.arm == "sup" else "null (Arm P has no compute cap)"
+        need(cfg.compute_cap_gpu_s is None, f"{cap_is} {cap_want}")
+    elif rule == "anchor":
+        need(r.phase == ANCHOR_PHASE, f"run.phase {r.phase!r}, want {ANCHOR_PHASE}")
+        need(r.arm == "jepa", f"run.arm {r.arm!r}, want jepa (the anchor trains Arm P only)")
+        need(rid.cell_id in GRID_ANCHORS, f"cell {rid.cell_id} is not one of {GRID_ANCHORS}")
+        need(sched_ok, sched)
+        need(h.max_epochs == h.schedule_epochs, f"{max_is} horizon.schedule_epochs")
+        need(h.plateau_stop, "horizon.plateau_stop is false, want true (the P protocol)")
+        need(h.hfix == (r.seed == 0), hfix_s0)
+        need(cfg.lr == ANCHOR_LR, f"{lr_is} {ANCHOR_LR} (never swept)")
+        need(cfg.compute_cap_gpu_s is None, f"{cap_is} null (Arm P has no compute cap)")
+    else:  # rand: an eval-only child that trains nothing (R2)
+        need(r.phase in RAND_PHASES, f"run.phase {r.phase!r}, want one of {RAND_PHASES}")
+        need(cfg.lr is None, f"{lr_is} null (Arm R trains nothing)")
+        need(cfg.compute_cap_gpu_s is None, f"{cap_is} null")
+        need(sched_ok, sched)
+        need(h.max_epochs == 0, f"{max_is} 0")
+        need(not h.plateau_stop, "horizon.plateau_stop is true, want false")
+        need(not h.hfix, "horizon.hfix is true, want false")
+
+
+def required_derived(cfg: RunConfig) -> frozenset[str]:
+    """The ``DERIVED_KEYS`` this config's derived file holds, by kind and arm (R20; D G-11):
+    P final {lr}; S sweep {compute_cap_gpu_s}; S final {lr, compute_cap_gpu_s}; P sweep, anchor,
+    rand and every P1 kind none. Never "the fields that are null": a P final's
+    ``compute_cap_gpu_s`` is null by design and is not derived."""
+    return _DERIVED_BY_KIND_ARM.get((cfg.run.kind, cfg.run.arm), frozenset())
+
+
+def derived_path(run_id: str, root: Path = REPO_ROOT) -> Path:
+    """``root/configs/derived/{run_id}.json``, the run's derived layer (written once, mid-grid,
+    by ``runner.sweep``). ``run_id`` must be a run id, so the path cannot leave that folder."""
+    try:
+        parse_run_id(run_id)
+    except (ValueError, TypeError) as e:
+        raise ConfigError(f"derived_path: {e}") from None
+    return repo_path(root) / "configs" / "derived" / f"{run_id}.json"
+
+
+def merge_derived(
+    cfg: Mapping[str, Any], derived: Mapping[str, Any], *, required: frozenset[str]
+) -> dict:
+    """``cfg`` (a frozen config dict) with ``derived``'s values filled in, as a new dict.
+
+    ``set(derived)`` must equal ``required`` (from ``required_derived``), every key one of
+    ``DERIVED_KEYS``, every target null in ``cfg`` (a derived value fills a frozen null and
+    never overrides a frozen value), and every value a finite number > 0. Anything else is a
+    ``ConfigError``.
+    """
+    if not isinstance(derived, Mapping):
+        raise ConfigError(f"derived layer: a {type(derived).__name__}, want a mapping")
+    if extra := sorted(map(str, set(required) - set(DERIVED_KEYS))):
+        raise ConfigError(f"derived layer: {extra} are not derived keys {DERIVED_KEYS}")
+    if set(derived) != set(required):
+        raise ConfigError(
+            f"derived layer: keys {sorted(map(str, derived))}, want exactly {sorted(required)} "
+            f"for this kind (R20)"
+        )
+    out = copy.deepcopy(dict(cfg))
+    for key in sorted(required):
+        if key not in out or out[key] is not None:
+            raise ConfigError(
+                f"derived layer: {key} is {out.get(key, '<absent>')!r} in the frozen layer; a "
+                f"derived value fills a frozen null only"
+            )
+        v = derived[key]
+        if type(v) not in (int, float) or not math.isfinite(v) or v <= 0:
+            raise ConfigError(f"derived layer: {key} = {v!r}, want a finite number > 0")
+        out[key] = v
+    return out
+
+
+def _no_constant(name: str) -> Any:
+    raise ConfigError(f"{name} is not a derived value")
+
+
+def _unique_keys(items: list[tuple[str, Any]]) -> dict:
+    out: dict = {}
+    for k, v in items:
+        if k in out:
+            raise ConfigError(f"key {k!r} appears twice")
+        out[k] = v
+    return out
+
+
+def _load_derived(path: Path) -> dict:
+    """A derived file: one JSON object, no repeated key, no NaN/Infinity."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ConfigError(f"no derived file {path}") from None
+    try:
+        doc = json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_no_constant)
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"{path}: {e}") from None
+    except ConfigError as e:
+        raise ConfigError(f"{path}: {e}") from None
+    if not isinstance(doc, dict):
+        raise ConfigError(f"{path}: a JSON {type(doc).__name__}, want an object")
+    return doc
+
+
+def from_dict(d: Mapping[str, Any], *, cells_csv: Path = CELLS_CSV) -> RunConfig:
+    """Type-check ``d`` (a frozen layer) against ``RunConfig`` and its parts, then the identity
+    and kind checks. ``cells_csv`` is where ``_check`` reads grid positions from (G3's file)."""
     cfg = _build("", RunConfig, d)
-    _check(cfg)
+    _check(cfg, cells_csv=cells_csv)
     return cfg
 
 
@@ -433,8 +686,17 @@ def _plain(v: Any) -> Any:
 
 
 def to_dict(cfg: RunConfig) -> dict:
-    """Plain dicts, lists and scalars: ``from_dict``'s inverse and ``dump_yaml``'s input."""
-    return _plain(cfg)
+    """Plain dicts, lists and scalars: ``from_dict``'s inverse and ``dump_yaml``'s input. A None
+    ``_ABSENT_OK`` key is left out, as the file spells it (R1)."""
+    d = _plain(cfg)
+    for dotted in _ABSENT_OK:
+        *head, last = dotted.split(".")
+        node = d
+        for k in head:
+            node = node[k]
+        if node[last] is None:
+            del node[last]
+    return d
 
 
 def dump_yaml(d: Mapping[str, Any]) -> str:
@@ -442,23 +704,57 @@ def dump_yaml(d: Mapping[str, Any]) -> str:
     return yaml.safe_dump(d, sort_keys=True, default_flow_style=False, allow_unicode=False)
 
 
-def read_run_config(path: Path, *, root: Path = CONFIGS) -> RunConfig:
+def read_run_config(
+    path: Path,
+    *,
+    root: Path = CONFIGS,
+    derived: Path | None = None,
+    cells_csv: Path = CELLS_CSV,
+) -> RunConfig:
     """Strictly load a resolved config and type it; its ``backbone`` block must still be the
-    frozen ``root/backbones/<bb>.yaml`` block, value for value and type for type."""
+    frozen ``root/backbones/<bb>.yaml`` block, value for value and type for type.
+
+    That types the frozen layer, with every ``_check`` rule (``cells_csv`` reaches the grid
+    positions). With ``derived`` (a derived file, e.g. ``derived_path(run_id)``), its values
+    are merged by ``merge_derived`` against ``required_derived`` and the result typed again: a
+    derived file for a kind that takes none is refused, never ignored. Without it, a grid
+    final's ``lr`` is None, and whoever trains it must refuse that.
+    """
     path = repo_path(path)
-    cfg = from_dict(_load(path))
+    doc = _load(path)
+    cfg = from_dict(doc, cells_csv=cells_csv)
     frozen = _backbone_block(cfg.run.backbone, repo_path(root))
     if dump_yaml(to_dict(cfg)["backbone"]) != dump_yaml(frozen):
         raise ConfigError(
             f"{path}: the backbone block differs from the frozen recipe "
             f"configs/backbones/{cfg.run.backbone}.yaml"
         )
+    if derived is not None:
+        values = _load_derived(repo_path(derived))
+        try:
+            merged = merge_derived(doc, values, required=required_derived(cfg))
+        except ConfigError as e:
+            raise ConfigError(f"{repo_path(derived)}: {e}") from None
+        # The frozen layer passed _check; the merge changed only `required` keys, each from a
+        # frozen null to a positive finite number, so typing again is all that is left.
+        cfg = _build("", RunConfig, merged)
     return cfg
 
 
 def config_hash(path: Path) -> str:
     """sha256-12 of the config file's bytes (05:1005 col 27)."""
     return sha256_file(repo_path(path))[:12]
+
+
+def identity_hash(config_path: Path, derived: Path | None = None) -> str:
+    """The run's config identity. Without a derived file it is ``config_hash`` (so every P1,
+    P sweep, anchor and rand identity is the frozen file's, unchanged); with one it is
+    sha256-12 of ``frozen bytes + b"\\0" + derived bytes`` (C G-11), so a changed derived value
+    is a different identity."""
+    if derived is None:
+        return config_hash(config_path)
+    blob = repo_path(config_path).read_bytes() + b"\0" + repo_path(derived).read_bytes()
+    return hashlib.sha256(blob).hexdigest()[:12]
 
 
 # --------------------------------------------------------------------------- CLI

@@ -4,11 +4,20 @@ The resolver deep-merges ``base <- datasets/X <- backbones/Y <- arms/Z <- run fi
 flat dict, checks it against frozen dataclasses (unknown, missing or mistyped keys are errors at
 resolve time, not at hour 3 of a run) and emits it through one YAML emitter, so that
 ``--print`` reproduces a generated file byte for byte.
+
+Phase 3 (digest C G-11, D G-11/G-21; plan R1, R2, R20, R22): the grid kinds' ``_check`` rules,
+``run.amendment`` (absent when None, so P1 bytes are unchanged), Arm R's ``kind: rand``, and the
+two-layer freeze (a frozen config with null ``lr``/``compute_cap_gpu_s`` plus a derived file).
 """
 
 import copy
+import csv
 import dataclasses
+import hashlib
+import inspect
 import json
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,20 +27,33 @@ import yaml
 
 from jepa_mu.models.recipes import strict_yaml_load
 from jepa_mu.runner.p1 import P1_SLOTS, p1a_runs, p1b_runs, run_fields, steps_per_epoch
-from jepa_mu.runner.plan import prediction_rows
+from jepa_mu.runner.plan import (
+    CELLS_CSV,
+    GRID_CELLS_PRE_G3,
+    parse_run_id,
+    prediction_rows,
+    seed_cell_int,
+)
 from jepa_mu.runner.resolve import (
+    CONFIGS,
+    DERIVED_KEYS,
+    SWEEP_LRS,
     ConfigError,
     RunConfig,
     config_hash,
     deep_merge,
+    derived_path,
     dump_yaml,
     from_dict,
+    identity_hash,
     load_layers,
+    merge_derived,
     read_run_config,
+    required_derived,
     resolve_dict,
     to_dict,
 )
-from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.hashing import canonical_json, sha256_file
 
 REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "configs" / "runs"
@@ -313,3 +335,415 @@ def test_config_hash():
     p = _committed()[0]
     assert config_hash(p) == sha256_file(p)[:12]
     assert len(config_hash(p)) == 12
+
+
+# --------------------------------------------------------------------------- P1 bytes (X0.4)
+
+
+def test_amendment_absent_and_p1_round_trip():
+    # R1: run.amendment is absent when None, so every committed P1 config is byte-identical
+    for p in _committed():
+        doc = strict_yaml_load(p)
+        assert "amendment" not in doc["run"], p.name
+        cfg = from_dict(doc)
+        assert cfg.run.amendment is None
+        assert "amendment" not in to_dict(cfg)["run"]
+        assert dump_yaml(to_dict(cfg)).encode() == p.read_bytes(), p.name
+
+
+def test_p1_kinds_unchanged(runs, rows, valid):
+    # P1 kinds keep a float lr (the widened type must not admit a null) and never take hfix
+    with pytest.raises(ConfigError, match="lr"):
+        from_dict(_set(valid, "lr", None))
+    with pytest.raises(ConfigError, match="hfix"):
+        from_dict(_set(valid, "horizon.hfix", True))
+    timing = resolve_dict(run_fields(runs["p1-forda-b1-jepa-s0"], rows))
+    with pytest.raises(ConfigError, match="hfix"):
+        from_dict(_set(timing, "horizon.hfix", True))
+    for edit in (  # amendment: an int >= 1 when present; null is spelled by leaving it out
+        lambda d: _set(d, "run.amendment", None),
+        lambda d: _set(d, "run.amendment", 0),
+        lambda d: _set(d, "run.amendment", True),
+        lambda d: _set(d, "run.amendment", "1"),
+    ):
+        with pytest.raises(ConfigError, match="amendment"):
+            from_dict(edit(valid))
+
+
+def test_mb_id_micro_batch(runs, rows):
+    # C G-14: an mb id trains at its own micro-batch; a p1 id without one at 256
+    timing = resolve_dict(run_fields(runs["p1-forda-b1-jepa-s0"], rows))
+    assert from_dict(timing).trainer.micro_batch == 256
+    with pytest.raises(ConfigError, match="micro_batch"):
+        from_dict(_set(timing, "trainer.micro_batch", 128))
+    mb = _set(_set(timing, "run.run_id", "p1-forda-b1-jepa-s0-mb128"), "trainer.micro_batch", 128)
+    cfg = from_dict(mb)
+    assert (cfg.run.kind, cfg.run.cell_int) == ("timing", 1035)  # inherits kind and seed key
+    for wrong in (256, 64):
+        with pytest.raises(ConfigError, match="micro_batch"):
+            from_dict(_set(mb, "trainer.micro_batch", wrong))
+    shape = resolve_dict(run_fields(runs["p1-forda-b2-sup-s0-shape"], rows))
+    mb64 = _set(
+        _set(shape, "run.run_id", "p1-forda-b2-sup-s0-shape-mb64"), "trainer.micro_batch", 64
+    )
+    assert from_dict(mb64).run.kind == "shape"
+
+
+# --------------------------------------------------------------------------- grid configs
+
+
+@pytest.fixture(scope="module")
+def no_cells(tmp_path_factory) -> Path:
+    """A ``cells.csv`` path that does not exist: the pre-G3 positions, whatever the repo holds."""
+    return tmp_path_factory.mktemp("nocells") / "cells.csv"
+
+
+def _grid(
+    run_id: str,
+    kind: str,
+    *,
+    schedule: int,
+    max_epochs: int,
+    plateau: bool,
+    hfix: bool,
+    lr: float | None,
+    cap: float | None = None,
+    amendment: int | None = 1,
+    max_steps: int | None = None,
+    cells_csv: Path,
+    root: Path = CONFIGS,
+) -> dict:
+    """A grid run's resolved frozen layer, as the G3 generator writes it (D G-21: amendment 1)."""
+    rid = parse_run_id(run_id)
+    run = {
+        "run_id": run_id,
+        "phase": rid.phase,
+        "kind": kind,
+        "dataset": rid.dataset,
+        "pool_slug": rid.dataset,
+        "mu_cell": rid.cell_id,
+        "backbone": rid.backbone,
+        "arm": rid.arm,
+        "seed": rid.seed,
+        "suffix": rid.suffix,
+        "cell_int": seed_cell_int(rid, cells_csv=cells_csv),
+        "pred_init_gain": 1.0,
+    }
+    if amendment is not None:
+        run["amendment"] = amendment
+    horizon = {
+        "schedule_epochs": schedule,
+        "max_epochs": max_epochs,
+        "max_steps": max_steps,
+        "plateau_stop": plateau,
+        "hfix": hfix,
+    }
+    fields = {"run": run, "lr": lr, "compute_cap_gpu_s": cap, "horizon": horizon}
+    return resolve_dict(fields, root)
+
+
+def _kw(schedule: int, max_epochs: int, plateau: bool, hfix: bool, lr: float | None) -> dict:
+    return {
+        "schedule": schedule,
+        "max_epochs": max_epochs,
+        "plateau": plateau,
+        "hfix": hfix,
+        "lr": lr,
+    }
+
+
+# One valid frozen layer per rule: forda (E = 300) and the cifar100 anchor (E = 200).
+EXEMPLARS = {
+    "P final": ("p2-forda-b1-jepa-s0", "final", _kw(300, 300, True, True, None)),
+    "S final": ("p2-forda-b1-sup-s0", "final", _kw(300, 900, True, False, None)),
+    "P sweep": ("p2-forda-b1-jepa-s0-lrB", "sweep", _kw(300, 75, False, False, 1e-3)),
+    "S sweep": ("p2-forda-b1-sup-s0-lrA", "sweep", _kw(300, 900, False, False, 3e-4)),
+    "anchor": ("p6-cifar100-b1-jepa-s0", "anchor", _kw(200, 200, True, True, 1e-3)),
+    "rand": ("p2-forda-b1-rand-s0", "rand", _kw(300, 0, False, False, None)),
+}
+
+
+@pytest.fixture(scope="module")
+def build(no_cells):
+    def b(rule: str, run_id: str | None = None, kind: str | None = None, **over) -> dict:
+        rid, k, kw = EXEMPLARS[rule]
+        return _grid(run_id or rid, kind or k, **{**kw, **over}, cells_csv=no_cells)
+
+    return b
+
+
+# (rule, the field its error names, run id override, kind override, field overrides)
+REFUSED = [
+    ("P final", "horizon.schedule_epochs", None, None, {"schedule": 299, "max_epochs": 299}),
+    ("P final", "horizon.max_epochs", None, None, {"max_epochs": 299}),
+    ("P final", "horizon.plateau_stop", None, None, {"plateau": False}),
+    ("P final", "horizon.hfix", "p2-forda-b1-jepa-s1", None, {"hfix": True}),  # C §6 item 15
+    ("P final", "horizon.hfix", None, None, {"hfix": False}),  # seed 0 continues to the cap
+    ("P final", "lr", None, None, {"lr": 1e-3}),  # the finals' LR is derived
+    ("P final", "run.amendment", None, None, {"amendment": None}),
+    ("P final", "compute_cap_gpu_s", None, None, {"cap": 1000.0}),
+    ("P final", "horizon.max_steps", None, None, {"max_steps": 100}),
+    ("S final", "horizon.schedule_epochs", None, None, {"schedule": 299, "max_epochs": 897}),
+    ("S final", "horizon.max_epochs", None, None, {"max_epochs": 600, "cap": 1000.0}),  # item 15
+    ("S final", "horizon.plateau_stop", None, None, {"plateau": False}),
+    ("S final", "horizon.hfix", None, None, {"hfix": True}),
+    ("S final", "lr", None, None, {"lr": 1e-3}),
+    ("S final", "compute_cap_gpu_s", None, None, {"cap": 1000.0}),  # cap_S is derived
+    ("P sweep", "run.phase", "p1-forda-b1-jepa-s0-lrB", None, {}),  # P1 has no sweep
+    ("P sweep", "horizon.schedule_epochs", None, None, {"schedule": 75}),  # full-cap schedule
+    ("P sweep", "horizon.max_epochs", None, None, {"max_epochs": 300}),
+    ("P sweep", "horizon.plateau_stop", None, None, {"plateau": True}),
+    ("P sweep", "horizon.hfix", None, None, {"hfix": True}),
+    ("P sweep", "run.seed", "p2-forda-b1-jepa-s2-lrB", None, {}),  # C §6 item 15
+    ("P sweep", "lr", None, None, {"lr": 3e-4}),  # lrB with lr 3e-4: C §6 item 15
+    ("P sweep", "compute_cap_gpu_s", None, None, {"cap": 250.0}),
+    ("S sweep", "horizon.schedule_epochs", None, None, {"schedule": 75, "max_epochs": 225}),
+    ("S sweep", "horizon.max_epochs", None, None, {"max_epochs": 75}),
+    ("S sweep", "horizon.plateau_stop", None, None, {"plateau": True}),
+    ("S sweep", "horizon.hfix", None, None, {"hfix": True}),
+    ("S sweep", "run.seed", "p2-forda-b1-sup-s1-lrA", None, {}),
+    ("S sweep", "lr", None, None, {"lr": 1e-3}),
+    ("S sweep", "compute_cap_gpu_s", None, None, {"cap": 1000.0}),  # derived: cap_S (R3)
+    ("anchor", "run.phase", "p5-cifar100-b1-jepa-s0", None, {}),
+    ("anchor", "run.arm", "p6-cifar100-b1-sup-s0", None, {}),
+    ("anchor", "cell", "p6-forda-b1-jepa-s0", None, {"schedule": 300, "max_epochs": 300}),
+    ("anchor", "horizon.schedule_epochs", None, None, {"schedule": 199, "max_epochs": 199}),
+    ("anchor", "horizon.max_epochs", None, None, {"max_epochs": 150}),
+    ("anchor", "horizon.plateau_stop", None, None, {"plateau": False}),
+    ("anchor", "horizon.hfix", "p6-cifar100-b3-jepa-s1", None, {"hfix": True}),
+    ("anchor", "lr", None, None, {"lr": 3e-4}),
+    ("anchor", "compute_cap_gpu_s", None, None, {"cap": 1000.0}),
+    ("rand", "run.arm", "p2-forda-b1-jepa-s0", None, {}),  # kind rand on arm jepa
+    ("rand", "run.arm", None, "final", {}),  # arm rand on kind final
+    ("rand", "run.phase", "p6-cifar100-b1-rand-s0", None, {"schedule": 200}),  # no anchor R
+    ("rand", "lr", None, None, {"lr": 1e-3}),
+    ("rand", "compute_cap_gpu_s", None, None, {"cap": 1.0}),
+    ("rand", "horizon.schedule_epochs", None, None, {"schedule": 299}),
+    ("rand", "horizon.max_epochs", None, None, {"max_epochs": 1}),
+    ("rand", "horizon.plateau_stop", None, None, {"plateau": True}),
+    ("rand", "horizon.hfix", None, None, {"hfix": True}),
+]
+
+
+@pytest.mark.parametrize(("rule", "field", "run_id", "kind", "over"), REFUSED)
+def test_grid_check_rules(build, no_cells, rule, field, run_id, kind, over):
+    # C G-11, R2, R22: each kind's rule, relative to E = dataset.epoch_cap; the error names it
+    assert from_dict(build(rule), cells_csv=no_cells).run.kind == EXEMPLARS[rule][1]
+    with pytest.raises(ConfigError, match=f"^{re.escape(f'{rule}: {field} ')}"):
+        from_dict(build(rule, run_id, kind, **over), cells_csv=no_cells)
+
+
+def test_grid_check_rules_scale_with_epoch_cap(tmp_path, build, no_cells):
+    # R22: a scratch TS layer with E = 16 (the rehearsal's) passes with P sweep max 4, S max 48
+    root = tmp_path / "configs"
+    for name in ("backbones", "arms"):
+        shutil.copytree(REPO / "configs" / name, root / name)
+    shutil.copy(REPO / "configs" / "base.yaml", root / "base.yaml")
+    (root / "datasets").mkdir()
+    forda = (REPO / "configs" / "datasets" / "forda.yaml").read_text(encoding="utf-8")
+    assert forda.count("epoch_cap: 300\n") == 1
+    (root / "datasets" / "forda.yaml").write_text(
+        forda.replace("epoch_cap: 300\n", "epoch_cap: 16\n"), encoding="utf-8"
+    )
+    horizons = {
+        "P final": (16, 16),
+        "S final": (16, 48),
+        "P sweep": (16, 4),
+        "S sweep": (16, 48),
+        "rand": (16, 0),
+    }
+    for rule, (schedule, max_epochs) in horizons.items():
+        d = build(rule, schedule=schedule, max_epochs=max_epochs, root=root)
+        assert d["dataset"]["epoch_cap"] == 16
+        from_dict(d, cells_csv=no_cells)
+    with pytest.raises(ConfigError, match="^P sweep: horizon.max_epochs "):
+        from_dict(build("P sweep", schedule=16, max_epochs=75, root=root), cells_csv=no_cells)
+    with pytest.raises(ConfigError, match="^P final: horizon.schedule_epochs "):
+        from_dict(build("P final", schedule=300, max_epochs=300, root=root), cells_csv=no_cells)
+
+
+def test_grid_check_rules_tabular(build, no_cells):
+    # Tabular E is null: schedule >= 50, the time-cap floor (tabular_time_cap never gives less)
+    ok = {
+        "P final": ("p2-adult-b1-jepa-s0", 163, 163),
+        "S final": ("p2-adult-b1-sup-s0", 163, 489),
+        "P sweep": ("p2-adult-b1-jepa-s0-lrB", 163, 41),  # D T-3
+        "S sweep": ("p2-adult-b1-sup-s0-lrA", 163, 489),
+        "rand": ("p2-adult-b1-rand-s0", 163, 0),
+    }
+    for rule, (run_id, schedule, max_epochs) in ok.items():
+        d = build(rule, run_id, schedule=schedule, max_epochs=max_epochs)
+        assert d["dataset"]["epoch_cap"] is None
+        from_dict(d, cells_csv=no_cells)
+    from_dict(
+        build("P final", "p2-adult-b1-jepa-s0", schedule=50, max_epochs=50), cells_csv=no_cells
+    )
+    with pytest.raises(ConfigError, match="^P final: horizon.schedule_epochs "):
+        from_dict(
+            build("P final", "p2-adult-b1-jepa-s0", schedule=49, max_epochs=49), cells_csv=no_cells
+        )
+    with pytest.raises(ConfigError, match="^P final: horizon.max_epochs "):
+        from_dict(
+            build("P final", "p2-adult-b1-jepa-s0", schedule=163, max_epochs=120),
+            cells_csv=no_cells,
+        )
+
+
+def test_rand_config_validates(build, no_cells, tmp_path):
+    # R2: Arm R is a kind-rand config on the new arm layer; it trains 0 epochs and derives nothing
+    assert strict_yaml_load(REPO / "configs" / "arms" / "rand.yaml") == {
+        "arm": {"name": "rand", "mediators": False}
+    }
+    cfg = from_dict(build("rand"), cells_csv=no_cells)
+    assert (cfg.run.kind, cfg.arm.name, cfg.arm.mediators) == ("rand", "rand", False)
+    assert (cfg.lr, cfg.compute_cap_gpu_s, cfg.horizon.max_epochs) == (None, None, 0)
+    assert required_derived(cfg) == frozenset()
+    p = tmp_path / "p2-forda-b1-rand-s0.yaml"
+    p.write_text(dump_yaml(to_dict(cfg)), encoding="utf-8")
+    assert read_run_config(p, cells_csv=no_cells) == cfg
+    for k in (1, 2):
+        from_dict(build("rand", f"p5-forda-b1-rand-s{k}"), cells_csv=no_cells)
+
+
+def test_grid_amendment_round_trips(build, no_cells):
+    cfg = from_dict(build("P final"), cells_csv=no_cells)
+    assert cfg.run.amendment == 1
+    text = dump_yaml(to_dict(cfg))
+    assert "\n  amendment: 1\n" in text
+    assert from_dict(yaml.safe_load(text), cells_csv=no_cells) == cfg
+
+
+def test_required_derived_per_kind(build, no_cells, runs, rows, spe):
+    # R20 (D G-11): by kind and arm, never by "a field is null"
+    want = {
+        "P final": {"lr"},
+        "S final": {"lr", "compute_cap_gpu_s"},
+        "P sweep": set(),
+        "S sweep": {"compute_cap_gpu_s"},
+        "anchor": set(),
+        "rand": set(),
+    }
+    for rule, keys in want.items():
+        cfg = from_dict(build(rule), cells_csv=no_cells)
+        assert required_derived(cfg) == frozenset(keys), rule
+        assert required_derived(cfg) <= set(DERIVED_KEYS)
+    p_final = from_dict(build("P final"), cells_csv=no_cells)
+    assert p_final.compute_cap_gpu_s is None  # null by design, and still not derived
+    assert "compute_cap_gpu_s" not in required_derived(p_final)
+    caps = {"adult": 57, "helena": 60, "jannis": 52}
+    p1 = [read_run_config(p) for p in _committed()]
+    p1 += [from_dict(resolve_dict(run_fields(r, rows))) for r in p1b_runs(caps, spe)]
+    assert {c.run.kind for c in p1} == {"timing", "smoke", "shape", "s_pilot"}
+    assert all(required_derived(c) == frozenset() for c in p1)
+    assert SWEEP_LRS == {"lrA": 3e-4, "lrB": 1e-3, "lrC": 3e-3}
+    assert list(SWEEP_LRS.values()) == sorted(SWEEP_LRS.values())  # C G-9: ascending
+
+
+def _write(path: Path, d: dict) -> Path:
+    path.write_text(dump_yaml(d), encoding="utf-8")
+    return path
+
+
+def test_merge_derived(build, no_cells, tmp_path):
+    p_final = build("P final")
+    frozen = _write(tmp_path / "p2-forda-b1-jepa-s0.yaml", p_final)
+    assert read_run_config(frozen, cells_csv=no_cells).lr is None  # no derived file: lr null
+    derived = tmp_path / "p2-forda-b1-jepa-s0.json"
+    derived.write_text(canonical_json({"lr": 1e-3}), encoding="utf-8")
+    cfg = read_run_config(frozen, derived=derived, cells_csv=no_cells)
+    assert cfg.lr == 1e-3 and type(cfg.lr) is float
+    assert to_dict(cfg) == {**to_dict(from_dict(p_final, cells_csv=no_cells)), "lr": 1e-3}
+    merged = merge_derived(p_final, {"lr": 1e-3}, required=frozenset({"lr"}))
+    assert merged["lr"] == 1e-3 and p_final["lr"] is None  # a new dict; the input is untouched
+    # the S final takes both; canonical_json writes 1200.0 as 1200, which types as a float
+    s_frozen = _write(tmp_path / "p2-forda-b1-sup-s0.yaml", build("S final"))
+    s_derived = tmp_path / "p2-forda-b1-sup-s0.json"
+    s_derived.write_text(
+        canonical_json({"compute_cap_gpu_s": 1200.0, "lr": 1e-3}), encoding="utf-8"
+    )
+    s_cfg = read_run_config(s_frozen, derived=s_derived, cells_csv=no_cells)
+    assert (s_cfg.lr, s_cfg.compute_cap_gpu_s) == (1e-3, 1200.0)
+    assert type(s_cfg.compute_cap_gpu_s) is float
+    refused = [
+        (p_final, {"lr": 1e-3, "compute_cap_gpu_s": 5.0}, {"lr"}),  # a key outside `required`
+        (p_final, {}, {"lr"}),  # a required key missing
+        (build("S final"), {"lr": 1e-3}, {"lr", "compute_cap_gpu_s"}),
+        (build("P final", lr=1e-3), {"lr": 1e-3}, {"lr"}),  # the target is not frozen-null
+        (p_final, {"lr": "1e-3"}, {"lr"}),
+        (p_final, {"lr": float("nan")}, {"lr"}),
+        (p_final, {"lr": 0.0}, {"lr"}),
+        (p_final, {"lr": -1e-3}, {"lr"}),
+        (p_final, {"lr": True}, {"lr"}),
+        (p_final, {"heartbeat_s": 1.0}, {"heartbeat_s"}),  # only DERIVED_KEYS are derived
+    ]
+    for cfg_dict, values, required in refused:
+        with pytest.raises(ConfigError):
+            merge_derived(cfg_dict, values, required=frozenset(required))
+    # on read: a derived file for a kind that takes none, a malformed file, a missing file
+    sweep = _write(tmp_path / "p2-forda-b1-jepa-s0-lrB.yaml", build("P sweep"))
+    with pytest.raises(ConfigError):
+        read_run_config(sweep, derived=derived, cells_csv=no_cells)
+    for text in ('{"lr": 0.001, "lr": 0.002}', '{"lr": NaN}', "[0.001]", "{"):
+        bad = tmp_path / "bad.json"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(ConfigError):
+            read_run_config(frozen, derived=bad, cells_csv=no_cells)
+    with pytest.raises(ConfigError, match="no derived file"):
+        read_run_config(frozen, derived=tmp_path / "absent.json", cells_csv=no_cells)
+
+
+def test_derived_path():
+    assert (
+        derived_path("p2-forda-b1-jepa-s0")
+        == REPO / "configs" / "derived" / "p2-forda-b1-jepa-s0.json"
+    )
+    assert derived_path("p2-forda-b1-sup-s0", Path("/x")) == Path(
+        "/x/configs/derived/p2-forda-b1-sup-s0.json"
+    )
+    for bad in ("../p2-forda-b1-jepa-s0", "p2-forda-b1-jepa-s0.json", ""):
+        with pytest.raises(ConfigError):
+            derived_path(bad)
+
+
+def test_identity_hash_p1_unchanged(build, tmp_path):
+    for p in _committed():
+        assert identity_hash(p) == config_hash(p)  # P1 identity is the frozen bytes, as before
+    frozen = _write(tmp_path / "p2-forda-b1-jepa-s0.yaml", build("P final"))
+    derived = tmp_path / "derived.json"
+    derived.write_text(canonical_json({"lr": 1e-3}), encoding="utf-8")
+    h = identity_hash(frozen, derived)
+    want = hashlib.sha256(frozen.read_bytes() + b"\0" + derived.read_bytes()).hexdigest()[:12]
+    assert h == want == identity_hash(frozen, derived) and len(h) == 12
+    assert h != config_hash(frozen)
+    derived.write_text(canonical_json({"lr": 3e-3}), encoding="utf-8")
+    assert identity_hash(frozen, derived) != h
+
+
+def _write_cells(path: Path, cells) -> Path:
+    ordered = sorted(cells, key=str.encode)  # byte order; position = row index (RD-D5)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(("position", "cell_id"))
+        w.writerows(enumerate(ordered))
+    return path
+
+
+def test_cells_csv_reaches_check(build, no_cells, tmp_path):
+    # C3: from_dict hands cells_csv to _check, so a swapped-in cell validates with G3's file
+    swapped = [c.replace("sc35__", "sc35b__") for c in GRID_CELLS_PRE_G3]
+    cells_csv = _write_cells(tmp_path / "cells.csv", swapped)
+    d = _grid(
+        "p4-sc35b-b1-jepa-s0", "final", schedule=80, max_epochs=80, plateau=True, hfix=True,
+        lr=None, cells_csv=cells_csv,
+    )  # fmt: skip
+    assert d["run"]["cell_int"] == 23
+    assert from_dict(d, cells_csv=cells_csv).run.cell_int == 23
+    p = _write(tmp_path / "p4-sc35b-b1-jepa-s0.yaml", d)
+    assert read_run_config(p, cells_csv=cells_csv).run.cell_int == 23
+    with pytest.raises(ConfigError, match="run.cell_int"):
+        from_dict(d, cells_csv=no_cells)
+    for f in (from_dict, read_run_config):
+        assert inspect.signature(f).parameters["cells_csv"].default == CELLS_CSV
+    if not CELLS_CSV.exists():  # pre-G3 (all of Phase 3): the default path is the fallback
+        with pytest.raises(ConfigError, match="run.cell_int"):
+            from_dict(d)
