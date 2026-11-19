@@ -34,6 +34,7 @@ from jepa_mu.data.tokenizers import TOKENIZER_SPECS
 from jepa_mu.eval import stage
 from jepa_mu.eval.attentive import AttentiveProbe
 from jepa_mu.eval.cache import SPLITS, cache_dir, read_meta, write_cache
+from jepa_mu.eval.cache_gc import cached_arrays
 from jepa_mu.eval.features import encoder_sha256
 from jepa_mu.eval.protocol import (
     AUDIT_BATCH,
@@ -941,7 +942,7 @@ def test_reeval_collects_a_committed_leftover(world, monkeypatch):
     monkeypatch.setattr(stage, "gc_run", _no_fit)  # the "crash": committed, never collected
     with pytest.raises(AssertionError):
         stage.reeval("p7", runs_root=world.runs, root=world.root)
-    assert len(rio.read_results(results_csv)) == 15 and stage.cached_arrays(run_dir)
+    assert len(rio.read_results(results_csv)) == 15 and cached_arrays(run_dir)
     assert read_status(run_dir)["state"] == "done"
     before = results_csv.read_bytes()
 
@@ -951,10 +952,27 @@ def test_reeval_collects_a_committed_leftover(world, monkeypatch):
     monkeypatch.setattr(stage, "commit_staged", _no_fit)
     assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
     assert gcs == [{"source": stage.SOURCE}]
-    assert not stage.cached_arrays(run_dir) and read_status(run_dir)["state"] == "gc"
+    assert not cached_arrays(run_dir) and read_status(run_dir)["state"] == "gc"
     assert results_csv.read_bytes() == before
     assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
     assert len(gcs) == 1  # collected runs are left alone
+
+
+def test_reeval_marks_a_committed_run_without_arrays_gc(world, monkeypatch):
+    # A crash inside gc_run after the unlinks but before state gc leaves a done, fully committed
+    # run with no arrays; the next P7 finishes the collection (state gc), staging nothing.
+    run_dir, _ = _ready_rand(world)
+    write_status(run_dir, state="done")
+    _queue(world, R0)
+    results_csv = world.root / "results" / "results.csv"
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0  # stages, commits, GCs
+    write_status(run_dir, state="done")  # the crash: arrays gone, state never reached gc
+    assert not cached_arrays(run_dir)
+    before = results_csv.read_bytes()
+    monkeypatch.setattr(stage, "cpu_stage", _no_fit)
+    monkeypatch.setattr(stage, "commit_staged", _no_fit)
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
+    assert read_status(run_dir)["state"] == "gc" and results_csv.read_bytes() == before
 
 
 def test_reeval_evaluates_a_run_id_once(world, monkeypatch):

@@ -106,7 +106,7 @@ from jepa_mu.eval.cache import (
     write_cache,
 )
 from jepa_mu.eval.cache import read_meta as read_cache_meta
-from jepa_mu.eval.cache_gc import cached_arrays, gc_run  # torch-free (R-T27f)
+from jepa_mu.eval.cache_gc import gc_run  # torch-free (R-T27f)
 from jepa_mu.eval.features import encode_pooled, encode_tokens, encoder_sha256
 from jepa_mu.eval.knn import knn_correct
 from jepa_mu.eval.linear_probe import ProbeResult, _threads, run_protocol
@@ -1167,7 +1167,9 @@ def reeval(
             if not expected:
                 continue  # a sweep point: no rows, never collected
             if not missing_rows(results, expected):
-                if status["state"] == "done" and cached_arrays(run_dir):  # committed, not GC'd
+                # committed but not marked gc: arrays left by a crash between commit and GC, or
+                # already deleted by a crash inside gc_run (which is idempotent: it finishes the job)
+                if status["state"] == "done":
                     rc = _commit_and_gc(run_dir, results_csv, where, commit=False)
                     if rc != EXIT_OK:
                         return rc
