@@ -128,6 +128,35 @@ split. They come from the run's mask stream (§7.3). Dataloader workers never dr
 Why: the anchor's μ was filed for a 256-sample collated multiblock draw (01 §3.2), and any
 other granularity changes the mask distribution μ describes.
 
+*As built in Phase 2 (`train.data`; plan rulings R6 and R7, and two controller rulings in the
+Phase-2 ledger; Flag 15).* Four details the paragraph above leaves open:
+
+- **The data order is one stateful generator per run (R7).** `EpochBatches` holds the run's
+  stream-1 generator and draws `rng.permutation(n)` once per epoch. The checkpoint stores the
+  generator's state at the epoch boundary, after the epoch's last batch and before the next
+  epoch's iterator exists, and a resume writes it back in place. *Why:* this is A35's pin
+  ("one generator per run, checkpointed", §7.3). §8.4 invariant 2 used to say "regenerated
+  from f(run_seed, epoch)", which was stale wording and is corrected there.
+- **"4 workers" means 4 persistent workers that only gather (R6, a reading of frozen prereg
+  text that goes to the user).** Each split is tokenized once, at load, into a float32 CPU
+  tensor. The 4 workers only pick rows of it by index, and the permutation and the masks are
+  drawn in the main process. *Why:* the prereg pins "4 workers" (§10.7) but not what they
+  do. Workers that only index cannot change a value, and a test compares 0 and 2 workers
+  batch for batch. The loader also gets its own seeded generator, because `DataLoader`
+  otherwise draws each iterator's base seed from torch's global RNG, and a persistent loader
+  advances that RNG differently from a fresh one after a resume. *Cost if the reading is
+  wrong:* speed only.
+- **Pinned memory only when the run's device is CUDA.** The config keeps `pin_memory: true`
+  (the GPU default), and `make_loader(…, device=…)` pins only for a CUDA device. *Why:* with a
+  GPU visible, torch pins, and so creates a CUDA context, whenever `pin_memory` is set, even in
+  a CPU run. The test suite and the CPU rehearsal must never touch the GPU. Pinning only speeds
+  up host-to-GPU copies, so a CPU run loses nothing.
+- **Workers start with the default `fork` method.** The run creates its loader iterator (with
+  persistent workers) before its first CUDA call. *Why:* fork shares the large token tensors
+  copy-on-write (the SpeechCommands train split is about 348 MB) instead of copying them into
+  4 processes. A worker forked before CUDA starts cannot inherit a CUDA context, and the workers
+  only index CPU tensors. *Cost if wrong:* switch to `forkserver` later.
+
 ### 1.4 EMA specification [PIN:G1 — a frozen recipe pin; **not** a μ input (`07-mu-estimator.md` D12)]
 
 - Initialization: θ̄ ← θ exactly, at step 0.
@@ -199,6 +228,16 @@ at the end.
   W_ep = warmup epochs. The primary checkpoint is the one at e\*. Arm S uses the mirror
   rule on val top-1: improvement iff a_e > best · (1 + 1e-3). Every clause changes the
   stop epoch, and so changes cap_S and Δ.
+- *W_ep, exactly (Phase 2, plan ruling R5; a reading of frozen prereg text that goes to the
+  user; Flag 16).* The warmup W is a step count, W = max(3·spe, round_half_up(0.05·S)) (§1.2),
+  so it is not always a whole number of epochs. **W_ep = ceil(W / spe)**: the first epoch
+  boundary at or after the end of warmup. *Why:* "e ≥ W_ep + patience" has no meaning for a
+  fractional W_ep, and with the ceiling the floor never lands inside warmup. *When it matters:*
+  the TS, AudioMNIST, SpeechCommands and anchor caps give whole numbers (15, 5, 4 and 10
+  epochs), and a cap of 60 epochs or fewer gives W = 3·spe. Only a tabular time-cap above 60
+  epochs that is not a multiple of 20 can have a fractional W (digest 02 G3: cap 70 with
+  spe 137 gives 480 steps, 3.5 epochs). Prereg §16.4 item 13 already asks the user about this clause. *Cost if the
+  user reads it another way:* such a run's stop epoch moves by at most 1.
 - The checkpoint at the best val loss is the run's **primary checkpoint**; training stops
   patience epochs after it. *Which encoder (user decision, Q4, 2026-11-18):* the **online
   encoder** is evaluated everywhere, that is every endpoint, probe, snapshot and
@@ -228,8 +267,28 @@ not in its §6 matrix. Flag 2.
 
 Per run: config + seeds + code hashes; per-epoch train/val losses; LR/EMA-momentum
 trajectories; accumulated GPU-seconds (§2.2); mediator snapshots (§6); plateau decision
-trace (best epoch, patience counter); final + primary checkpoints. All local CSV/JSON +
-TensorBoard (constraints.md: no hosted tracking).
+trace (best epoch, patience counter); final + primary checkpoints. All local CSV/JSON
+(constraints.md: no hosted tracking). *No TensorBoard (Phase 2, plan ruling R2; Flag 19):*
+this used to say "+ TensorBoard". TensorBoard is not in `uv.lock`, and the lock is certified
+by the freeze manifest, so adding it would fail every launch preflight until an amendment.
+Analysis never read it (06 §4), so nothing is lost; the human window is `tools/status.py`.
+
+**Why a run stopped (`stopped_by`; Phase 2, plan ruling R11; Flag 16).** Every run records
+one of a closed set of reasons, in `train_summary.json` and the `stop` event:
+
+| `stopped_by` | Meaning |
+|---|---|
+| `plateau` | the §1.6 rule (Arm P) or its §2.3 mirror (Arm S) fired; only runs with plateau stopping on |
+| `epoch_cap` | the run reached its own `max_epochs`: the fixed-horizon runs (the G2 smoke pair at 75, the P1 timing runs at 30) and a plateau run that never plateaued |
+| `compute_cap` | Arm S reached cap_S (§2.2) |
+| `hard_ceiling` | Arm S reached its runaway guard of 3 × the Arm P epoch cap (§2.2) |
+| `diverged` | a non-finite loss or gradient norm (§7.3) |
+| `max_steps` | a step horizon was reached: the P1 shape pass (05 P1). When the slot's epoch has ≤ 200 steps, the step horizon is the end of the one epoch, and the run may record `epoch_cap` instead; either is its horizon |
+| `manual` | a human stopped the run |
+
+*Why a closed list:* the stopping rule is part of the measurement (05 §6.2 row 18), so a reason
+that is not on the list is a bug, not a new category. `hard_ceiling` and `max_steps` are new in
+Phase 2 (digest 02 G5).
 
 ### 1.8 Predictor initialization, and the two smoke runs' init gain [PIN:G1]
 
@@ -348,6 +407,12 @@ are instantiated during the grid as Arm P finishes]:
   to cap_S, predicted from the running mean epoch time (A26).
 - Arm S stops at **min(plateau stop, compute cap, hard ceiling)**; the hard ceiling is
   3 × (Arm P's epoch cap) epochs — a pure runaway guard that should never bind.
+  *When two fire at the same boundary (Phase 2, plan ruling R11; digest 02 G14):*
+  `stopped_by` records the first of **plateau > compute_cap > hard_ceiling** (§1.7). *Why
+  this order:* a plateau is the rule's own answer, so a run that plateaued at the boundary
+  where the cap also bound is a plateau stop, and the censoring flag below then counts only
+  runs that the cap actually cut short. No P1 run sets a compute cap; the code path is tested
+  on the CPU.
 - Stop reason is logged per run; a cell where every S seed hits the cap before
   plateauing is flagged in the analysis export (it means "benefit" at that cell is
   partially budget-censored — the matched-compute semantics, working as designed, but
@@ -425,6 +490,12 @@ parity still holds by construction: both arms get exactly 2 × 25%-horizon runs.
 selection metric, horizon and reuse rules are unchanged. A 2-point sweep costs 2/3 of the
 3-point one, ≈ 29–32 GPU-h at planning rates (estimate). By the 25 h rule above, the
 2-point grid is therefore the one that applies at planning rates. It is never adopted mid-grid. Flag 11.
+
+*Parked for Phase 3 (from the Phase-2 Task 11 review; Flag 18).* The probe code built in
+Phase 2, `eval.linear_probe.run_protocol`, runs the endpoint protocol: 3 probe seeds × the
+3-LR grid. Arm P's sweep selection above fits with **probe seed 0 only** (the sweep table of
+prereg §10.7), so the Phase-3 sweep mode needs a seed-0-only entry point. Nothing in P1 selects an LR,
+so nothing waits on it now.
 
 Why 25% horizons are enough for LR selection: LR failures at these scales (divergence,
 obvious under-training) express themselves early; the sweep's job is to avoid a
@@ -560,7 +631,15 @@ seeds and each dataloader worker's seed, taken from a spawned child of this
 `SeedSequence`, never from stream 1's own state). A sweep run uses seed 0's streams 0 to 2
 (§4.2), so it needs no stream of its own. The validation mask draws (§1.6) are a
 separate dedicated stream pinned there. Arm R reuses Arm P's init stream; S inits are
-independent of P. P1 runs use the same scheme with their own cell ids. The G3 seed table
+independent of P. P1 runs use the same scheme with their own cell ids. *P1's cell ids, exactly
+(Phase 2, plan ruling R3; Flag 18):* `arm_id` is jepa 0, sup 1, rand 2, and a P1 run's cell id
+is **1000 + the 0-based data row of `prereg/predictions-v1.csv`** for its training cell
+`{dataset}__{backbone}`. *Why:* `results/cells.csv` exists only from G3, while the predictions
+file is frozen at G1 and lists every P1 cell. The +1000 keeps P1 keys apart from the grid's
+positions 0–25, so a P1 run never replays a grid run's streams. The G2 smoke pair trains on
+`cifar100__b1` data and keys on that row (1009), so its two runs share init, data order and
+masks and **differ only in gain**: any difference between them is attributable to the gain.
+*Cost if wrong:* regenerate the P1 configs. The G3 seed table
 is generated *from* this rule, for audit only. Why a rule and not a table: P1 runs happen
 before G3, so a G3 table cannot seed them, and 02 and 06 used to disagree on the source of
 truth.
@@ -570,7 +649,10 @@ re-rolled; a crashed run resumes, it is never restarted under a new seed (2109.0
 cherry-picked seed is worth ~1 SD).
 
 *Divergence (A32).* A run whose training or validation loss becomes non-finite stops at
-once with `stopped_by=diverged`. Its primary checkpoint is the best finite-validation
+once with `stopped_by=diverged`. *So does a non-finite global gradient norm, checked before
+`opt.step()` (Phase 2, plan ruling R10; digest 02 G13; Flag 16):* a NaN gradient with a finite
+loss would otherwise be written into the weights by the step, and the next loss would already
+come from damaged weights. Its primary checkpoint is the best finite-validation
 checkpoint so far, or step 0 if there is none, and it is probed like any other. It is
 never re-seeded, re-tuned or dropped, and the cell keeps its seed count. A diverged sweep
 point is ineligible (§4.2).
@@ -619,6 +701,34 @@ atomicity and not "just save": a sleep/kill mid-`torch.save` truncates the file;
 is the only POSIX primitive that makes "checkpoint exists" equivalent to "checkpoint is
 complete".
 
+*As built in Phase 2 (`train.checkpoint`; plan rulings R8 and R17, and two controller rulings
+from the Task 6 review in the Phase-2 ledger; Flag 17).*
+
+- **A damaged `last.pt` is never rotated over a good `prev.pt`.** `last.pt` becomes `prev.pt`
+  only if it passes a zip and CRC check; otherwise it is overwritten in place and `prev.pt` is
+  kept. *Why:* the review reproduced the failure. Rotating a damaged `last.pt` pushes the only
+  good copy out, and after one more crash nothing loadable is left. Only zipfile's own errors
+  mark a file damaged, never a stray warning that happens to be raised at the same moment.
+  *Residual:* a file that passes the CRC check but still fails to load is rotated. torch never
+  writes such a file, so this was ruled out of scope.
+- **The reader says which file it loaded.** `load_checkpoint` tries `last.pt`, then `prev.pt`,
+  never `.tmp.pt`, and returns `loaded_from` (`last` or `prev`), which the `resume` event
+  records. *Why:* a fallback to `prev.pt` silently loses at least one checkpoint interval of
+  work, and the event log should show it. A `.tmp.pt` is never loaded because it may be
+  incomplete, and even a complete one may never have been promoted, so resuming from it would
+  make the outcome depend on *when* the crash happened.
+- **The best weights travel inside `last.pt` (R8).** A CPU copy of the best-epoch weights is
+  kept in RAM and saved inside every `last.pt`. `ckpt/best.pt` (weights only) is still written
+  at every checkpoint and at stop, for readers, but a resume restores the best weights from
+  `last.pt`. *Why:* one atomic file cannot disagree with itself. `last.pt` plus a separately
+  written `best.pt` can, after a crash between the two writes.
+- **Two refusals, neither of which falls back (R17).** A changed identity (config hash, gate-1
+  manifest hash, schema version; only the code commit may change, and the change is logged) is
+  an `IdentityMismatch`, exit 4. Both files damaged, a schema violation, or a GradScaler entry
+  (bf16 needs none, so one means fp16 code ran) is a `CheckpointCorrupt`, exit 6. The queue
+  blocks the row for a human (06 §8.1), and nothing is deleted, because the evidence must still
+  be there.
+
 ```mermaid
 stateDiagram-v2
     accTitle: Checkpoint and resume lifecycle
@@ -640,10 +750,13 @@ stateDiagram-v2
 1. **Config identity.** Refuse to resume if the config hash or gate-1 manifest hash
    differs — a resumed run is the same experiment or it is no experiment.
 2. **Exact data-stream replay.** Resume always lands on an epoch boundary (§8.1): the
-   next epoch's sampler permutation is regenerated from f(run_seed, epoch) and the
-   mask-stream generator state is restored from the checkpoint. The resumed run consumes
+   data-order generator (stream 1, one stateful generator per run, §1.3) and the
+   mask-stream generator are both restored from the checkpoint, so the next epoch's
+   permutation is the one the crashed run would have drawn. The resumed run consumes
    exactly the batches and masks the crashed run would have — with no mid-epoch
-   fast-forward machinery to get wrong.
+   fast-forward machinery to get wrong. *(Corrected in Phase 2, plan ruling R7; Flag 15. This
+   used to say the permutation "is regenerated from f(run_seed, epoch)", which contradicted
+   §1.3 and §7.3's checkpointed generator, A35's pin.)*
 3. **Schedules are functions of the step counter only.** LR, EMA momentum, warmup,
    snapshot cadence, and checkpoint timing never read the wall clock (except the
    10-minute checkpoint timer itself, which is best-effort by definition).
@@ -651,8 +764,22 @@ stateDiagram-v2
    the last checkpoint die with the crash (≤ one checkpoint interval — ~10 min plus one
    epoch); the persisted counter never double-counts. This bounded loss is an accepted
    bias noted in the cap computation.
-5. **Mediator idempotency.** Snapshots are keyed by step; a replayed snapshot overwrites
-   its own key, so logs stay duplicate-free without coordination.
+5. **Log consistency: truncate, then append (Phase 2, plan ruling R9; a reading of frozen
+   prereg text that goes to the user; Flag 17).** On resume, `train_log.csv` is cut back to the
+   epochs ≤ the checkpoint's epoch, and `mediators.jsonl` to the steps ≤ the checkpoint's
+   snapshot cursor (the last snapshot step durably written before it). The resumed run then
+   appends. `events.jsonl` is **never** cut: it is the record of what happened, the crash and
+   the resume included, and the `resume` event lists the dropped steps and `loaded_from`
+   (§8.3). *Why:* rows written after the last checkpoint describe weights that no longer
+   exist. The resumed run redoes those epochs and writes them again, so every epoch and every
+   snapshot step appears exactly once. This replaces the earlier "a replayed snapshot
+   overwrites its own key", which a line-append log cannot do. *The reading:* the prereg says
+   snapshots "are appended to the run's log and never recomputed" (§10.5). This reads it as
+   "never recomputed post hoc": no snapshot is ever recomputed from saved weights after the
+   fact. The cut rows are re-taken by the resumed run at the same steps, on a trajectory that
+   replays the crashed one (bitwise in the CPU resume test; on the GPU within §7.2's
+   determinism scope, which Phase 2 did not validate). *Cost if the user reads it otherwise:* a
+   log-format amendment, for example keeping the cut lines in a side file.
 6. **Stopping state travels.** Best-metric/patience restore exactly; a crash can never
    reset patience and silently extend training.
 
@@ -665,6 +792,74 @@ also the 24/7 queue runner for the phase schedule; its full spec belongs to
 `06-engineering.md` — the invariant that belongs *here* is that the training script is
 **safe to kill at any instant and safe to restart unconditionally**, which §8.3–§8.4
 deliver.
+
+### 8.6 The epoch boundary, in order (Phase 2 loop contract)
+
+*Status:* when this was written, the epoch loop (`train/loop.py`, Task 9) had passed review
+with a fix round pending and was not yet merged, and the runner's `main` (Task 14b) was not
+written. This section is their **contract**, taken from the plan's Task 9 loop contract and the
+controller's rulings in the Phase-2 ledger (the row-before-checkpoint timing ruling and the
+stop-sequence ruling from the Task 15a review, and the Task 9 rulings), not a description of
+merged code. Flag 17.
+
+Order matters at an epoch boundary for two reasons: a crash can fall between any two writes,
+and the P1 timing analysis (05 P1, R13) reads the durations of these steps from the logs.
+
+```mermaid
+sequenceDiagram
+    accTitle: The order of writes at an epoch boundary
+    accDescr: At the end of epoch e the loop validates and updates the stopper, appends row e to train_log.csv, then writes a checkpoint if one is due, and, if the run stops, takes the final snapshot, writes primary.pt and logs the stop event. The row always comes before the checkpoint, so a crash between the two can only lose the row, which the resume cuts and rewrites.
+
+    participant L as Epoch loop
+    participant T as train_log.csv
+    participant C as Run dir, ckpt and weights
+    participant M as mediators.jsonl
+    participant E as events.jsonl
+    participant S as status.json
+    Note over L: End of epoch e. Add the epoch GPU-s, validate, update the stopper and the in-RAM best copy
+    L->>T: append row e, whose epoch_wall_s runs from row e-1 and so holds epoch e-1 checkpoint
+    alt checkpoint due at a forced epoch, at least 600 s after the last one, or at stop
+        L->>M: wait for pending snapshot writes
+        L->>C: write best.pt, then the rotating checkpoint
+        L->>E: checkpoint event with duration_s
+        L->>S: beat ckpt_step at once, never throttled
+    end
+    alt the run stops at this boundary
+        L->>M: final snapshot, Arm P only
+        L->>C: write primary.pt, the weights at best_epoch
+        L->>E: stop event with stopped_by, epoch, step, ckpt_s, final_snapshot_s
+    end
+```
+
+- **Row before checkpoint.** *Why:* a resume cuts `train_log.csv` back to the checkpoint's
+  epoch (§8.4 invariant 5). If the row comes first, a crash between the two writes leaves row e
+  without checkpoint e; the resume cuts row e and redoes the epoch, so the log is whole. In the
+  other order the same crash would leave checkpoint e without row e, the resumed run would
+  start at epoch e+1, and row e would be missing for good.
+- **What the timing columns mean, as a consequence.** `epoch_wall_s(e)` is the time between
+  the appends of rows e−1 and e, so it contains epoch e−1's checkpoint, and `t_ckpt_s(e)` is
+  that checkpoint's duration. `t_snap_s(e)` counts only the cadence snapshots taken inside
+  epoch e before its row, never the step-0 or the final one. *Why it is fine:* every epoch's
+  work is counted exactly once, R13's median s/epoch then includes checkpoint I/O without a
+  join, and a one-epoch shift in where a checkpoint is counted does not move a median.
+- **What happens at stop.** The stop-time checkpoint and the final snapshot come after the
+  last row, so their durations travel in the `stop` event (`ckpt_s`, `final_snapshot_s`),
+  which is where the P1 shape-pass projection reads them (05 P1). `primary.pt` holds the
+  weights at `best_epoch`, or the final weights when no validation improved; a diverged run's
+  primary is its best finite-validation weights or `init.pt` (§7.3).
+- **Two refinements from the Task 9 review (ledger rulings T9 c3–c5).** `mediators.jsonl` is
+  never rewritten in place. When the final (or primary) step already has a snapshot, the loop
+  appends a copy of that record with the new role instead of editing the old line, and
+  `final_snapshot_s` is then 0; the G2 summary keeps the first record logged for a step, so the
+  copy changes no number. A diverged run writes no checkpoint at stop. If it is interrupted
+  after diverging, the replay from its last checkpoint reaches the same divergence, because the
+  replay is deterministic.
+- **A step horizon can end mid-epoch** (the P1 shape pass, R12): the run then validates, takes
+  its snapshot and writes its checkpoint, and stops. Resume still happens at epoch boundaries
+  only, so a shape run that dies before its end restarts from step 0.
+- **After the loop returns**, `runner.run` writes `train_summary.json`, moves `status.json` to
+  `evaluating` and then `done`, and, as its last act, records its exit code there for the queue
+  (06 §8.1).
 
 ---
 
@@ -870,3 +1065,61 @@ in `99-redteam-report.md` §6.5 line 33).**
       row says MRR against a permutation null (A43), and the checkpoint text follows A13.
       (4) The "63 h reserve" is replaced by 240 h minus the all-in projection. (5) Stream 4
       is "library globals", not "sweep" (A35 hygiene, with 06 Flag 15).
+
+**Added 2026-11-19 (Phase 2, Task 16a: the training stack's rulings written in; adjudication in
+`99-redteam-report.md` §7 "Phase-2 implementation findings").** The rulings are the plan's
+R1–R20 (`docs/superpowers/plans/2026-11-19-phase2-train-stack.md`, "Rulings") and the `Ruling:`
+lines of the Phase-2 ledger (`.superpowers/sdd/2026-11-19-phase2-train-stack/progress.md`, a
+local working file). Three of them read frozen prereg text (R5, R6, R9). They are marked where
+they are written and go to the user's review page (`docs/superpowers/phase2-user-review.md`
+item 2); a rejection there becomes an amendment-0 entry before any GPU run. No binding research
+file is edited, and no hypothesis, threshold or μ byte changes.
+
+15. **The data path (§1.3, §8.4 invariant 2; R6, R7, two ledger rulings).**
+    - *R7:* the data order is one stateful stream-1 generator per run, checkpointed at the
+      epoch boundary. §8.4 invariant 2 said the permutation is "regenerated from
+      f(run_seed, epoch)". That wording was stale against A35's pin (§1.3, §7.3) and is
+      corrected. No value changes either way.
+    - *R6 (for the user):* "4 workers" (prereg §10.7) is read as 4 persistent workers that only
+      gather pre-tokenized rows by index; the permutation and the masks stay in the main
+      process. A test shows the batches do not depend on the worker count. Cost if wrong: speed.
+    - *Ledger:* memory is pinned only for a CUDA target, because pinning creates a CUDA context
+      even in a CPU run. Workers use the default `fork` method, for copy-on-write sharing of
+      the token tensors, and the loader starts before the run's first CUDA call.
+16. **Stopping (§1.6, §1.7, §2.2, §7.3; R5, R10, R11).**
+    - *R5 (for the user; prereg §16.4 item 13):* W_ep = ceil(W / spe). Only a tabular time-cap
+      above 60 epochs that is not a multiple of 20 can have a fractional W_ep, and then the stop
+      epoch moves by at most 1.
+    - *R11:* `stopped_by` is a closed list, `plateau | epoch_cap | compute_cap | hard_ceiling |
+      diverged | max_steps | manual`, with the meanings in §1.7. At one Arm S boundary the
+      priority is plateau > compute_cap > hard_ceiling. 05 §6.2's schema row follows.
+    - *R10:* divergence also fires on a non-finite global gradient norm, before `opt.step()`.
+17. **Checkpoint, resume and the epoch boundary (§8.3, §8.4 invariant 5, new §8.6; R8, R9,
+    R17, ledger rulings from the Task 6 and Task 15a reviews).**
+    - *R8:* the best weights travel inside every `last.pt`; `ckpt/best.pt` is written for
+      readers. The fallback is `last → prev` only, and `.tmp.pt` is never loaded.
+    - *Ledger:* a damaged `last.pt` is never rotated over `prev.pt`, and the reader reports
+      `loaded_from`. Identity refusals exit 4 and corrupt checkpoints exit 6, with no fallback.
+    - *R9 (for the user):* on resume `train_log.csv` and `mediators.jsonl` are cut back to the
+      checkpoint and then appended, and `events.jsonl` is never cut. This replaces "a replayed
+      snapshot overwrites its own key". The prereg's "appended … never recomputed" is read as
+      "never recomputed post hoc". Cost if wrong: a log-format amendment.
+    - *Ledger, new §8.6:* row e is appended before epoch e's checkpoint, so a crash between
+      them loses only the row, which the resume rewrites. The timing columns follow from that
+      order, and the stop-time checkpoint and final snapshot durations travel in the `stop`
+      event. From the Task 9 review: `mediators.jsonl` is never rewritten (a final or primary
+      role on an already-snapshotted step is an appended copy record), and a diverged run
+      writes no checkpoint at stop. §8.6 is the contract of code not yet merged (Task 9's fix
+      round, Task 14b), so it must be re-read against that code when it lands.
+18. **Seeds and the sweep (§7.3, §4.2; R3, one parked review item).**
+    - *R3:* a P1 run's cell id is 1000 + its training cell's data row in
+      `prereg/predictions-v1.csv`, and arm ids are jepa 0, sup 1, rand 2. The smoke pair keys on
+      `cifar100__b1` (1009), so its two runs differ only in gain. This sharpens "their own cell
+      ids", which had no value.
+    - *Parked for Phase 3:* the sweep's "probe seed 0 only" needs an entry point that
+      `run_protocol` does not have yet. Nothing in P1 needs it.
+19. **TensorBoard is dropped (§1.7; R2).** §1.7 said "CSV/JSON + TensorBoard". TensorBoard is
+    not in the certified `uv.lock`, so adding it would fail every preflight until an amendment.
+    `constraints.md` line 60 lists TensorBoard among the *local* tracking tools; its binding
+    clause is "local, no hosted services", which still holds. The drop is a user item
+    (`phase2-user-review.md` item 8), and 06 §4 carries the detail.

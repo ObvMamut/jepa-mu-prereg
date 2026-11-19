@@ -24,10 +24,11 @@ without guessing (§4.5).
 §2 lists every issue with where it lived, the ruling, and the fix. §3 is the
 verified-clean list (checks that ran and passed — recorded so nobody re-does them
 blind). §4 walks the five mandated hunts. §5 is unresolved items. §6 (added in Phase 1)
-records implementation findings and their adjudications. §7 adjudicates every writer flag
-of the documentation pass by document; §8 lists residual risks. (§6 was inserted in
-Phase 1, so the former §6 and §7 are now §7 and §8. No other document cited them by
-number.) Conventions: "A → B" means A's text was changed to match B
+records implementation findings and their adjudications, and §7 (added in Phase 2) does the
+same for the training stack. §8 adjudicates every writer flag of the documentation pass by
+document; §9 lists residual risks. (§6 was inserted in Phase 1 and §7 in Phase 2, so the
+original §6 and §7 are now §8 and §9. No other document cites them by number, only by
+name.) Conventions: "A → B" means A's text was changed to match B
 (B canonical); rulings name the deciding argument, not just the winner.
 
 ---
@@ -1230,7 +1231,124 @@ questions and the P0 saturation decision, then the first and second reviews' fix
 
 ---
 
-## 7. Flag resolutions, by document
+## 7. Phase-2 implementation findings
+
+Added 2026-11-19 by Phase 2's Task 16a, following the plan
+`docs/superpowers/plans/2026-11-19-phase2-train-stack.md`. Phase 2 built and CPU-tested the
+training and evaluation stack and generated the P1 configs; it spent **0 GPU-h**. Each line
+below adjudicates one flag that the Phase-2 docs round wrote into 02, 05 or 06.
+
+How to read these lines:
+
+- **Who ruled.** The rulings are the plan's R1–R20 and the controller's `Ruling:` lines in
+  the Phase-2 ledger (`.superpowers/sdd/2026-11-19-phase2-train-stack/progress.md`, a local
+  working file; "ledger :N" is its line N, and the file is append-only). Most were made while
+  a task's review was open, and that review either reproduced the problem or checked the fix.
+  This section records the rulings against the flags. It is not a fresh, independent red-team
+  pass.
+- **What is still the user's.** Three rulings read frozen prereg text: R5, R6 and R9. They
+  are **ACCEPT, pending the user's review** (`docs/superpowers/phase2-user-review.md`
+  item 2), and so is R16 (item 3). If the user rejects one, it becomes an amendment-0 entry
+  (`prereg/amendment-0-g1-confirmations.md`, tag `prereg-v1.0.1`) before any GPU run. The
+  TensorBoard drop reads `constraints.md` line 60 and is user item 8.
+- **What is a contract, not code.** The epoch loop and its fix round, Arm S, `runner.run`'s
+  `main`, the queue and the smoke tool were not all merged when this was written. Lines that
+  describe them adjudicate the *contract* in the rulings, and a residual risk (§9) records
+  that the docs must be re-read against the code when it lands.
+- The binding hierarchy is unchanged. No binding research file, prereg file, config or
+  gate-ledger entry was edited, and no hypothesis, threshold or μ byte changed.
+
+1. *02 Flag 15 — the data path (02 §1.3, §8.4 inv. 2):* **ACCEPT** R7 (a stateful,
+   checkpointed stream-1 generator; the stale "regenerated from f(run_seed, epoch)" wording
+   is corrected, and no value changes). **ACCEPT** the two ledger rulings: memory pinned
+   only for a CUDA target (ledger :60, since pinning creates a CUDA context) and the `fork`
+   start method (ledger :86, copy-on-write sharing of ≈ 348 MB of SC tokens). R6 (4
+   persistent workers that only gather rows) is **ACCEPT, pending the user's review**
+   (item 2); its cost if wrong is speed only, because a test shows the batches do not
+   depend on the worker count.
+2. *02 Flag 16 / 05 Flag 20 — stopping and `stopped_by` (02 §1.6, §1.7, §2.2, §7.3; 05 §5.4,
+   §6.2 row 18):* **ACCEPT** R11: a closed seven-value enum, and the Arm S priority
+   plateau > compute_cap > hard_ceiling, so that the censoring flag counts only runs the
+   cap actually cut. **ACCEPT** R10 (divergence also fires on a non-finite gradient norm,
+   before the optimizer step). R5, W_ep = ceil(W/spe), is **ACCEPT, pending the user's
+   review** (item 2; prereg §16.4 item 13). Only a tabular time-cap above 60 epochs that is
+   not a multiple of 20 can produce a fractional W_ep, and then the stop epoch moves by at
+   most 1.
+3. *02 Flag 17 — checkpoint, resume and the epoch boundary (02 §8.3, §8.4 inv. 5, §8.6):*
+   **ACCEPT** R8 and the Task 6 review rulings (ledger :79, :90): rotate only a CRC-valid
+   `last.pt`, since the review reproduced the loss of the only good copy; report
+   `loaded_from`; exit 4 for an identity refusal and exit 6 for a corrupt checkpoint, with
+   no fallback and nothing deleted. **ACCEPT as a contract** the §8.6 order (ledger :113,
+   :118, :135, :136): the row before the checkpoint; the stop-time durations in the `stop`
+   event; `mediators.jsonl` never rewritten. R9 (cut back, then append, and `events.jsonl`
+   never cut) is **ACCEPT, pending the user's review** (item 2). Its cost if rejected is a
+   log-format amendment.
+4. *02 Flag 18 — seeds and the sweep (02 §7.3, §4.2):* **ACCEPT** R3 (P1 cell id = 1000 + the
+   prediction row; jepa 0, sup 1, rand 2; the smoke pair keys on 1009). The parked item
+   (ledger :71: the sweep's "probe seed 0 only" needs a `run_protocol` entry point) is
+   **DEFERRED to Phase 3** as a requirement. No P1 run sweeps.
+5. *02 Flag 19 / 06 Flag 16 — TensorBoard dropped (02 §1.7; 06 §1.2, §4, §8.3):* **ACCEPT
+   (R2), pending the user's reading of `constraints.md` line 60** (item 8). `uv.lock` is in
+   the gate-1 manifest, so adding the package would fail PF05 on every launch until an
+   amendment, and no analysis ever read TensorBoard. Line 60's binding clause, "local, no
+   hosted tracking services", still holds. If the user reads the TensorBoard mention as a
+   requirement, the remedy is an amendment that re-locks with `tensorboard` added, plus a
+   new P1 baseline.
+6. *05 Flag 18 — the `-shape` suffix (05 §2.3):* **ACCEPT** R4. Without it, a shape run and a
+   plateau pilot would share a run id. The re-bench is a `bench` queue row outside the
+   run-id grammar. The cost if wrong is a rename.
+7. *05 Flag 19 — P1 as built (05 §2.4, §3, P1, G2):* **ACCEPT** R12–R15, R19 and the configs
+   (51 `p1a` configs now and 8 `p1b` pilots later; `MANIFEST-p1` never re-hashes the other
+   phase's files, per the Task 2 review at ledger :76; no derived layer). **ACCEPT** the G2
+   verdict as exactly the frozen statistic (ledger :114): the slope's point count is a
+   non-gating note, and an uncomputable statistic is a fail. **ACCEPT** the re-bench charged
+   per attempt, with a setup failure charging nothing (the Task 13 review, ledger :65).
+   R16 (the anchor B3 shape run and the eval-timing pass) is **ACCEPT, pending the user's
+   review** (item 3). Compute: P1 ≈ 15.6 GPU-h estimated (10.4 + 5.2; 5.2 % of 300), with
+   VRAM ≤ 1.82 GiB against the 3.3 GiB ceiling.
+8. *06 Flag 17 — runit, elogind, no NTP (06 §8.1, §8.2):* **ACCEPT as measured facts**
+   (digest 06 §0, 2026-11-18): there is no systemd; `LidSwitchIgnoreInhibited=yes` means a
+   `sleep` inhibitor does not stop a lid-close suspend; `zzz` bypasses every inhibitor; no
+   NTP daemon runs (≈ 328 s skew at G1, gate-ledger Entry 6); the driver and kernel changed
+   on 2026-11-12, with no hold set. **ACCEPT** the mandatory `--lid {inhibit,allow}` flag
+   (R18). The policies are the user's (items 4–7). Whether polkit grants
+   `handle-lid-switch` is **open**: the first P1 action checks it.
+9. *06 Flag 18 — supervision (06 §4, §8.1):* **ACCEPT as a contract**:
+   - R17's exit codes and R18's supervision rules: `CLOCK_MONOTONIC` heartbeats from the
+     loop's main thread; a suspend is never an attempt; the counter resets on checkpoint
+     progress; the backoff; one writer at a time for `status.json`; manual start.
+   - The Task 14a review rulings (ledger :120–:123, :129): a signal mask from launch to
+     the launch record, which closes a reproduced double-trainer race; a per-run `flock`;
+     the child records its own exit code for an adopted child.
+   - Every attempt is charged, including the lost ones.
+10. *06 Flag 19 — preflight and fingerprint (06 §1.3, §7.3):* **ACCEPT**:
+    - The Task 12 review rulings (ledger :74, :75, :89): PF05 runs
+      `--frozen --offline --no-sync` and is evaluated last, because the review found that
+      a syncing `uv run` repairs drift before PF06 can see it.
+    - PF01 counts ignored files and hidden index entries.
+    - cuDNN's version is read from package metadata, so the queue never creates a CUDA
+      context.
+    - R19: a P1-start baseline after the hold decision, and P1 configs checked against
+      `MANIFEST-p1`.
+    - A controller check on the merged tree (ledger :101, fake `nvidia-smi`, no GPU) saw
+      PF01–PF10 pass and PF11 fail only for the expected missing baseline.
+11. *06 Flag 20 — the test suite hides the GPU (06 §7.1, §7.2):* **ACCEPT** (ledger :62).
+    The root cause was measured: a CPU `AdamW.step()` creates a CUDA context whenever a GPU
+    is visible. `CUDA_VISIBLE_DEVICES=""` in `conftest.py`, plus a session-end assertion, is
+    preferred over patching a private torch check. The slow two-process resume test stays in
+    `make check` (ledger :133). `tools/smoke.py` needs `--i-confirm-gpu` for CUDA.
+12. *06 Flag 21 — smaller as-built facts (06 §2.1, §4, §5.2, §6.3, §8.3):* **ACCEPT**:
+    - the Phase-2 module list
+    - the log-line mechanics (the Task 5 review, ledger :37, :49)
+    - `probe_set_hash` = the sha256 of the `medprobe` file (ledger :134)
+    - the sidecar's field names, `nounits`, `TZ=UTC` and "never `-c`" (D18)
+    - the disk watchdog's footprint limit (warn 50 GB, halt 58 GB), because the free-space
+      rule cannot fire on a disk with ≈ 450 GB free (D12)
+    - Phase 2's GC of `prev.pt` only
+
+---
+
+## 8. Flag resolutions, by document
 
 ### 00-PROJECT.md
 1. *72-cell vs 24:* confirmed; decision-memo glossed in place (§2.4 #33). Paper says 24.
@@ -1386,7 +1504,7 @@ questions and the P0 saturation decision, then the first and second reviews' fix
 
 ---
 
-## 8. Residual risks the docs correctly carry (no action, listed for the record)
+## 9. Residual risks the docs correctly carry (no action, listed for the record)
 
 - Tabular may be sign-unresolvable (decision-memo residual risk 1) — tolerated by
   design; the domain still feeds sign/mediator analyses.
@@ -1400,3 +1518,13 @@ questions and the P0 saturation decision, then the first and second reviews' fix
 - experiment-design §1's "github soundata mirror" vs 03's canonical
   `soerenab/AudioMNIST`: 03's verify-URL-at-download + pinned-commit procedure covers
   either origin; whichever resolves is hashed and frozen.
+- *Added 2026-11-19 (Phase 2, §7).* Parts of 02 §8.6, 06 §4 and 06 §8.1 describe code that
+  was not yet merged when they were written: the epoch loop's fix round, Arm S,
+  `runner.run`'s `main`, the queue, `tools/status.py` and the smoke tool. They state the
+  contract from the rulings. The risk is a doc that drifts from the code, so the controller's
+  closing step re-reads those sections against the merged code before P1, and any difference
+  becomes a dated fix. Smaller residuals from the same pass: whether polkit grants
+  `handle-lid-switch` to the user's session is untested (06 §8.2); a `last.pt` whose zip
+  CRCs are clean but that torch cannot load is still rotated over `prev.pt` (02 §8.3, outside
+  the Task 6 ruling's scope); and the laptop's clock is unsynchronized until the user decides
+  on NTP (06 §8.2).

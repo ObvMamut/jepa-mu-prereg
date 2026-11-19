@@ -121,6 +121,7 @@ Examples:
 |---|---|
 | `p1-forda-b1-jepa-s0` | pilot timing run, FordA, ViT family, JEPA arm, seed 0 |
 | `p1-cifar100-b1-jepa-s0-mulo` / `-muhi` | the two μ-boundary smoke runs: the predictor init gain of the smallest-gain \|U\| = 0 setting (`-mulo`) and the largest-gain \|U\| > 0 setting (`-muhi`) of 07 D13's init-gain grid, as P0 writes them to `smoke_pair.json` (user ruling 2026-11-09; this replaces "via the mask-ratio knob") |
+| `p1-forda-b2-sup-s0-shape` | a P1 shape-pass run: one short timed full-protocol measurement of FordA × B2 × `sup` (P1 below; plan ruling R4) |
 | `p2-elecdev-b3-jepa-s2` | grid pretraining run |
 | `p2-elecdev-b3-sup-s4` | matched scratch run (5 scratch seeds: s0–s4) |
 | `p2-elecdev-b3-jepa-s0-lrA` | LR-sweep tuning run, point A of 3 (§5.3) — **tuning runs never produce `results.csv` endpoint rows** |
@@ -129,7 +130,15 @@ Examples:
 Rules:
 
 - Lowercase, hyphen-separated, no free text except the controlled suffixes
-  `-lrA/-lrB/-lrC` (tuning) and `-mulo/-muhi` (smoke test).
+  `-lrA/-lrB/-lrC` (tuning), `-mulo/-muhi` (smoke test) and `-shape` (the P1 shape pass).
+  - *`-shape` (Phase 2, plan ruling R4; digest 05 G-1; Flag 18).* Without it the run ids
+    collide: the shape pass's (b1, `sup`) run of a slot and that slot's Arm S plateau pilot
+    would both be `p1-{slot}-b1-sup-s0`, and one name would mean two runs, two configs and one
+    directory. The suffix goes on all 40 shape-pass runs (and R16's anchor B3 shape run), and
+    the 8 plateau pilots keep the plain id. `runner.plan` enforces the closed list.
+  - *The thermal re-bench is a queue row, not a run.* It appears in P1's queue as
+    `p1-rebench` (kind `bench`, P1 below). It has no config and no run directory of its own,
+    so it is outside this grammar.
 - `run_id` is immutable. A failed run that must be re-executed keeps its `run_id`
   (same seed — seeds are never rotated, §7); the old attempt's directory is renamed
   `runs/{run_id}.failed.{n}` and kept (it is evidence, and its GPU-hours still count
@@ -152,6 +161,10 @@ order, which is fixed at G3. A gate-3 drop removes rows without renumbering the
 survivors: positions are assigned over the full 26-row list before any drop
 (controller pin, 2026-11-18). *Why:* the training seed streams (06 §6.2) and the analysis
 seeds (04 §7) both key on this integer, so it must not shift when a slot is dropped.
+
+P1 runs come before this file exists, so they key on a separate integer: 1000 + the
+training cell's data row in `prereg/predictions-v1.csv` (Phase 2, plan ruling R3; 02 §7.3).
+The two ranges cannot meet, so no P1 run replays a grid run's streams.
 
 ---
 
@@ -195,6 +208,20 @@ configs/
     the frozen layer against the G3 manifest and each derived file against its ledger
     record. *Why:* the preflight demands a G3 hash, but these two values only exist
     mid-grid, so every Arm S run would otherwise be refused.
+  - **P1's configs (Phase 2, plan rulings R12 and R19, and a ledger ruling from the Task 2
+    review; Flag 19).** P1 runs before G3, so its configs are pinned by their own manifest,
+    `configs/runs/MANIFEST-p1.sha256`, which preflight check PF07 reads (06 §7.3).
+    `tools/gen_configs.py` writes them in two phases. `p1a` (51 configs: the smoke pair, the 8
+    timing runs, the 40 shape runs and R16's anchor B3 shape run) exists now. `p1b` (the 8
+    Arm S plateau pilots) is generated mid-P1, because the tabular pilots' ceiling is the
+    time-cap that P1 itself measures (digest 05 G-21). *Two rules, and why:* the generator
+    refuses to overwrite a pinned config whose bytes differ (changing a pinned config is a
+    deliberate delete, never a side effect), and rewriting the manifest for one phase **never
+    re-hashes the other phase's files**: it carries their entries over after checking the files
+    still match them. Otherwise regenerating `p1a` after someone edited a `p1b` file would
+    silently pin the edit. P1 has no derived layer: its LR is the fixed 1e-3 of the unswept
+    runs (02 §9, A25) and no P1 run sets a compute cap, so both values sit in the committed
+    file.
 - At launch, the runner copies the resolved config into `runs/{run_id}/config.yaml` and
   records its hash in `runs/{run_id}/meta.json`; the copy is what the run actually reads.
   **Why the copy:** if a bug is ever found in `gen_configs.py`, we can prove which runs
@@ -453,6 +480,56 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     of its cap_S is the largest unmeasured risk: if Arm S trains to its full cap, no
     degradation combination passes. B2 and B3 at 1.25–1.5× B1 would also move G3's
     choice.
+- **As built in Phase 2 (plan rulings R12–R16 and ledger rulings; Flag 19).** Phase 2
+  spent **0 GPU-h**. The P1 it prepares is ≈ **15.6 GPU-h** (the ~10.4 GPU-h of rows 1–3
+  plus the ≈ 5.2 GPU-h timing pass; 5.2% of the 300 GPU-h budget), with peak VRAM projected
+  at ≤ 1.82 GiB against 3.3 GiB usable. These are the plan's estimates, not measurements.
+  - *Horizons (R12).*
+    - Timing runs: an LR/EMA schedule of their own 30 epochs, never plateau-stopped, with 2
+      forced checkpoints at epochs 10 and 20, so checkpoint I/O is inside the timed loop.
+    - Shape runs: `max_steps = min(200, spe)` on a 1-epoch schedule, then 1 validation,
+      1 snapshot (`jepa` only) and 1 checkpoint write.
+    - The smoke pair: 75 epochs, fixed horizon.
+    - The Arm S plateau pilots: Arm S's plateau rule, with ceiling = cosine length = the
+      slot's planned P cap (TS 300, AudioMNIST 100, SC 80; for tabular slots, the time-cap
+      computed mid-P1).
+
+    *Why a timing run uses its own 30-epoch schedule, not the cell's full one:* the cost of a
+    step does not depend on where it sits in the schedule (digest 05 G-3), so a schedule the
+    run actually finishes measures the same rate. *Cost if wrong:* the timing runs repeat.
+  - *The rate G3 reads (R13).* Steady-state s/epoch = the **median full-protocol epoch wall
+    time over epochs 6..N**, where full protocol includes validation, snapshots and checkpoint
+    I/O (02 §8.6). The full-run mean and the epochs-1–5 mean are recorded beside it. *Why from
+    epoch 6, and why a median:* epochs 1–5 each carry 4 quarter-epoch snapshots, and the first
+    also starts the loader workers, so they are slower by construction; the median is robust
+    to the occasional epoch that holds a checkpoint (digest 05 G-8). A shape run is projected
+    to a full epoch from its own per-step, validation, snapshot and checkpoint times
+    (`analysis.p1`), which charges one of each to every projected epoch (conservative).
+  - *The thermal re-bench (R14).* A 3600 s loop of `tools/bench_gpu.py`'s TinyViT training
+    step at batch 256 in bf16, logging img/s per 10 s window; D = min(1, median img/s over
+    minutes 40–60 ÷ median over minutes 0–5). The model is a verbatim copy in
+    `monitor/rebench.py`, because `bench_gpu.py` is kept unchanged and cannot be imported.
+    *Why the same model:* ED row 3 asks for "a re-run of `tools/bench_gpu.py`", and the result
+    stays comparable with the 2026-11-08 bench, now under the new driver. The tool refuses to
+    start without `--i-confirm-gpu`. It charges every attempt to the budget ledger under the
+    next free attempt number, and a setup failure that used no GPU charges nothing (ledger
+    ruling, Task 13 review). Its queue row has `max_resumes` 0: a restarted re-bench no longer
+    starts on a cold GPU, so a failed one waits for a human.
+  - *No test split (R15).* P1 never reads a test split, and the S-pilot head's raw test
+    accuracy is skipped. *Why:* P1 produces no endpoints, and the test split is "touched
+    once" (03 §0). A test replaces `test.npz` with garbage to prove the loader never opens it.
+  - *Two measurement-only additions (R16, for the user's review).* (1)
+    `p1-cifar100-b3-jepa-s0-shape`, because the anchor's B3 is otherwise never timed before P6
+    (≈ 2 min, an estimate, like every shape run's). (2) An eval-timing pass on both smoke runs' weights:
+    pooled extraction of train and val, then the 9 linear CPU fits on train scored on val;
+    only seconds are kept. *Why:* row 13 (evaluation) otherwise enters G3 at its planning
+    value, unmeasured (digest 04 G21). Both change no protocol and can be dropped.
+  - *The queue (`configs/queues/p1a.csv`).* Row 0 is `p1-rebench`, so it can start on a cold
+    GPU. The smoke pair comes next, before any timing, because a G2 code fix would invalidate
+    every later timing. Then the 8 timing runs, then the 41 shape runs. `p1b.csv`, the 8
+    plateau pilots, follows the tabular time-caps. `max_resumes` is 1 for timing and shape
+    rows, because a crash that recurs on one re-run makes the slot infeasible (A12); 3 for the
+    smoke pair and the pilots (06 §8.1); 0 for the re-bench.
 - **Gate G2 (go/no-go):**
   - All 8 slots measured; any slot that fails to download/parse → pre-listed alternate
     substituted (logged; its prediction is already filed per §4.2).
@@ -465,6 +542,16 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
       both smoke runs finish 75 epochs with finite losses, **and** `-muhi`'s
       early-rank slope (epochs 0–5) is greater than `-mulo`'s, **and** `-muhi`'s
       realized unstable count at epoch 5 is greater than `-mulo`'s.
+      - *As built (`analysis.p1.g2_verdict`; ledger rulings from the Task 15a review;
+        Flag 19).* The verdict gates on **exactly** these three conditions. "Finish 75 epochs
+        with finite losses" = 75 epochs trained, `stopped_by = epoch_cap`, and rows 1–75 with
+        every train loss and validation loss finite. Both comparisons are strict, so a tie
+        fails, and a slope or count that cannot be computed cannot be greater, so it fails
+        too. The number of points the slope was fitted on is recorded as a **non-gating
+        note** when it differs from the pinned cadence's 21. *Why not a fail reason:* the
+        frozen text names no point condition, and adding one would change the statistic. A
+        missing snapshot is put in front of the user through the ledger instead. `class_agrees`
+        is recorded and never gates (below).
     - **The escalation** (user decision, 2026-11-18, closure Q8). After 10 GPU-h of
       reserve spent on the smoke test, the user chooses between {fallback, as the
       pipeline trigger; proceed, with G2 recorded as failed under the source paper's
@@ -858,7 +945,8 @@ reserve:
 After a cell's three `jepa` seeds finish: `cap_gpu_s(cell) = mean over seeds of
 (pretrain GPU-seconds + probe GPU-seconds)`. The cell's `sup` configs are then generated
 with `compute_cap_gpu_s` set; the supervised trainer stops at plateau *or* cap, whichever
-first (`stopped_by` records which). GPU-seconds = **accumulated CUDA-event time
+first (`stopped_by` records which; when both fire at one boundary it records `plateau`, by
+the priority plateau > compute_cap > hard_ceiling of 02 §2.2, Phase 2 ruling R11). GPU-seconds = **accumulated CUDA-event time
 bracketing each training step (plus probe-fit steps)**, persisted in every checkpoint —
 canonical per `02-training.md` §2.2 (red-team ruling: event-bracketed accounting is
 identical machinery for both arms, survives suspends by construction, and excludes
@@ -993,7 +1081,7 @@ not an overwrite.
 | 15 | `value` | float | | the measurement |
 | 16 | `n_test` | int | | test-set size backing the value |
 | 17 | `epochs_trained` | int | | actual, not cap |
-| 18 | `stopped_by` | str | `plateau\|epoch_cap\|compute_cap\|diverged\|manual` | the stopping rule is part of the measurement (arXiv:2609.25541) |
+| 18 | `stopped_by` | str | `plateau\|epoch_cap\|compute_cap\|hard_ceiling\|diverged\|max_steps\|manual` (02 §1.7; Phase 2 ruling R11 added `hard_ceiling` and `max_steps`) | the stopping rule is part of the measurement (arXiv:2609.25541) |
 | 19 | `train_gpu_h` | float | | measured, this run |
 | 20 | `peak_vram_gib` | float | | torch allocator peak |
 | 21 | `throttle_pct` | float | 0–100 | share of monitor samples with thermal throttle active (06 §5) |
@@ -1324,3 +1412,39 @@ no-scratch confirmed; GPU-seconds harmonized to 02 §2.2's CUDA-event definition
       L0-B (≈ 26.7 h, estimate) is added, and the "63 h reserve" is restated as
       240 h − the all-in projection (≈ 38 h at the central estimate).
     - For the user to confirm at G1: A04, A06, A07, A12, R-b, R-c, R-e, R-f and R-g.
+
+**Added 2026-11-19 (Phase 2, Task 16a: the P1 run set as built; adjudication in
+`99-redteam-report.md` §7 "Phase-2 implementation findings").** Sources: the plan's rulings
+R1–R20 (`docs/superpowers/plans/2026-11-19-phase2-train-stack.md`) and the Phase-2 ledger's
+`Ruling:` lines (`.superpowers/sdd/2026-11-19-phase2-train-stack/progress.md`, a local working
+file). No threshold, hypothesis or filed prediction changes; the G2 statistic is applied as
+frozen.
+
+18. **The `-shape` suffix (§2.3; R4, digest 05 G-1).** The closed suffix list gains `-shape`,
+    because the shape pass's (b1, `sup`) run and the Arm S plateau pilot of each slot would
+    otherwise share the id `p1-{slot}-b1-sup-s0`. The thermal re-bench is the queue row
+    `p1-rebench`, kind `bench`, outside the run-id grammar because it is not a run. Cost if
+    wrong: a rename.
+19. **P1 as built (§2.4, §3, P1, G2; R3, R12–R16, R19, ledger rulings from the Task 2, 13 and
+    15a reviews).**
+    - *Configs and seeds:* 51 `p1a` configs now and 8 `p1b` plateau-pilot configs after the
+      tabular time-caps, pinned by `configs/runs/MANIFEST-p1.sha256` (PF07); a manifest
+      rewrite never re-hashes the other phase's files. P1 keys its seeds on 1000 + the
+      prediction row (R3). P1 has no derived layer: LR 1e-3 and no compute cap are in the
+      committed file.
+    - *Horizons (R12), the rate G3 reads (R13), the re-bench (R14), no test split (R15)* as
+      written in P1. R12 and R13 are controller rulings inside the user's Q7 pins, not new
+      measurements, so their costs if wrong are a repeat of the timing runs and a different
+      summary statistic.
+    - *R16 (for the user):* the anchor B3 shape run and the smoke-pair eval-timing pass are
+      additions to the P1 contents the user fixed at Q7. They are measurement-only and
+      removable. `phase2-user-review.md` item 3.
+    - *The queue:* re-bench first, then the smoke pair, the timing runs and the shape runs;
+      `max_resumes` 1 / 3 / 0 by row kind.
+    - *G2:* the verdict gates on exactly the frozen three-part statistic. The slope's point
+      count is a non-gating note, never a fail reason.
+20. **`stopped_by` (§5.4, §6.2 row 18; R11).** The enum gains `hard_ceiling` (Arm S's runaway
+    guard, which 02 §2.2 already had but the schema did not) and `max_steps` (the P1 shape
+    pass's step horizon). At one Arm S boundary the priority is plateau > compute_cap >
+    hard_ceiling. `results.csv` rows are Phase-3 work; the enum is fixed now so that P1's
+    `train_summary.json` files already use it.

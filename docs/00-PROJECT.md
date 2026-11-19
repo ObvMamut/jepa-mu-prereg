@@ -2,8 +2,11 @@
 
 **Single entry point for every future session.** If you are a Claude session (or a human)
 resuming this project, read this file first, then follow §7 ("How to resume work").
-**Status (2026-11-18):** research phase complete · documentation pass complete (red-teamed,
-all 326 citations verified) · **implementation in progress (Phase 1 CPU slice, branch `phase1-p0`)** · zero GPU-hours spent.
+**Status (2026-11-19):** research phase complete · documentation pass complete (red-teamed,
+all 326 citations verified) · gate 1 frozen (`prereg-v1`) · **Phase 2 (training stack) built
+and CPU-verified on branch `phase2-train`; P1 configs generated; nothing has run on the GPU** ·
+next: the user's Phase-2 review (`docs/superpowers/phase2-user-review.md`), then P1 · zero
+GPU-hours spent.
 
 ---
 
@@ -82,17 +85,36 @@ section; review 1 §4.4 called the un-frozen alternative "a garden of forking pa
 | Question selection (binding decision) | ✅ done | `research/question/decision-memo.md` |
 | Hypotheses + experiment design (~208 runs, ≈177 GPU-h) | ✅ done | `research/question/research-question.md`, `experiment-design.md` |
 | Documentation pass (this file, architecture specs, paper outline, red-team audit) | ✅ done | `docs/` (audit log: `docs/architecture/99-redteam-report.md`) |
-| Implementation (code) | Phase 1 CPU slice ✅ done (branch `phase1-p0`: data, tokenizers, masks, μ pipeline, H5 controls, recipes; 744 tests). Phase 2 (GPU training stack) ⬜ not started | `src/`, `configs/`, `tests/` |
+| Implementation (code) | Phase 1 CPU slice ✅ done (branch `phase1-p0`: data, tokenizers, masks, μ pipeline, H5 controls, recipes; 744 tests). Phase 2 (training and evaluation stack) 🔄 built and **CPU-verified only** (branch `phase2-train`, plan `docs/superpowers/plans/2026-11-19-phase2-train-stack.md`): optimizer and schedules, data path, stopping rules, atomic checkpoints, the epoch loop, frozen evaluation protocol, run identity and preflight, environment fingerprint, budget ledger, GPU sidecar, disk watchdog, queue supervision, thermal re-bench, P1 analysis and G2 verdict. The test suite hides the GPU, so no test touched it. The 51 `p1a` configs are generated and pinned by `configs/runs/MANIFEST-p1.sha256`. 0 GPU-h. What it decided: `docs/architecture/99-redteam-report.md` §7 | `src/`, `configs/`, `tests/`, `tools/` |
 | μ-pipeline freeze (gate 1) | ✅ done 2026-11-18. P0 ran μ on all 37 pool rows (77 cells) on CPU, 0 GPU-h; not degenerate (10/24 grid cells saturated, 0 zero). Frozen as commit `8051120`, tag `prereg-v1`, pushed to the private remote `ObvMamut/jepa-mu-prereg` (GitHub receipt in ledger entry 6). **Pending:** the user reviews prereg §16.4's G1 confirmations before any GPU run; a rejection is an amendment-0 entry | `prereg/preregistration.md`, `prereg/MANIFEST-v1.sha256`, `prereg/predictions-v1.csv`; `results/gate-ledger.md` entries 1–6; `docs/audits/p0/`, `docs/audits/g1/` |
-| Pilot (gate 2) + grid freeze (gates 3–4) | ⬜ not started | — |
+| Pilot (gate 2) + grid freeze (gates 3–4) | ⬜ not started. P1 is ready to queue but waits for the user's review; estimated ≈ 15.6 GPU-h (the ~10.4 GPU-h of timing runs, smoke pair and re-bench plus the ≈ 5.2 GPU-h timing pass, 05 P1; 5.2% of 300; peak VRAM projected ≤ 1.82 GiB of 3.3 GiB). §4's "~10.4" counts the first part only | `configs/queues/p1a.csv`, `configs/runs/p1/`; `docs/architecture/05-experiments.md` P1 |
 | Grid phases P2–P7 | ⬜ not started | `runs/` (does not exist yet) |
 | Analysis, paper, arXiv submission | ⬜ not started | `docs/paper/` |
 
-**GPU-hours spent so far: 0** (only `tools/bench_gpu.py` micro-benchmarks, 2026-11-08).
-Nothing in the experiment matrix has run. The raw trees and processed builds of all 20
-dataset slugs are on disk (`docs/architecture/03-data.md` §2; manifests in `data/manifests/`).
-**Next:** the user's review of prereg §16.4, then Phase 2 planning (GPU training stack) and
-G2, the pilot (M3 below).
+**GPU-hours spent so far: 0** (only `tools/bench_gpu.py` micro-benchmarks, 2026-11-08;
+Phase 2 ran on CPU only). Nothing in the experiment matrix has run. The raw trees and
+processed builds of all 20 dataset slugs are on disk (`docs/architecture/03-data.md` §2;
+manifests in `data/manifests/`).
+**Next:** the user's Phase-2 review, `docs/superpowers/phase2-user-review.md`, which also
+carries the still-pending prereg §16.4 confirmations; then P1, the pilot (G2; M3 below).
+
+**Before G2: what must happen, in order (pre-G2 note, 2026-11-19).** This is not a gate event,
+so it has no gate-ledger entry; the ledger records each step below when it happens.
+
+1. **The user's review** (`docs/superpowers/phase2-user-review.md`): prereg §16.4 items 1–18,
+   the Phase-2 readings R5, R6 and R9, the R16 additions, and the machine policies (lid,
+   package holds, NTP, how the queue starts). About an hour, most of it reading.
+2. **Any amendment-0 entry.** A rejected reading becomes an entry in
+   `prereg/amendment-0-g1-confirmations.md` with tag `prereg-v1.0.1`, before any GPU run.
+3. **The package hold, if the user chooses it:** `xbps-pkgdb -m hold nvidia linux6.18 linux`
+   (root; 06 §8.2).
+4. **The environment baseline:** `tools/env_baseline.py --record`, after step 3, so that the
+   baseline is the environment P1 actually runs on (06 §1.3).
+5. **The P1 smoke test** on the exact commit that will run P1: `tools/smoke.py --phase p1
+   --device cuda --i-confirm-gpu` (minutes of GPU), with the commit recorded in the gate
+   ledger (06 §7.2).
+6. **The P1 queues** (`tools/runqueue.py --queue configs/queues/p1a.csv --lid …`), started by
+   hand (06 §8.1); `p1b`, the plateau pilots, follows once the tabular time-caps are measured.
 
 ## 4. Roadmap: from here to arXiv
 
@@ -214,18 +236,18 @@ if you believe it contains an error, flag it, don't silently diverge.
 | File | Role |
 |---|---|
 | `docs/00-PROJECT.md` | This file — entry point, roadmap, repo map, resume instructions |
-| `docs/architecture/` | Implementable component specs (all written, red-team-passed 2026-11-09): `01-model.md` (tokenizers, masks, backbones, JEPA wrapper, μ pipeline, VRAM), `02-training.md` (arms P/S/R, matching, stopping, checkpoint/resume), `03-data.md` (datasets, the §1b candidate pool, splits, caching, integrity), `04-evaluation.md` (endpoints, benefit metric, mediators, statistical plan), `05-experiments.md` (run matrix operationalized, freeze mechanics), `06-engineering.md` (env, src layout, monitoring, laptop playbook), `07-mu-estimator.md` (the μ estimator: paper, upstream code and our pins reconciled; decisions D1–D15, oracle tests; §8 is the record of the user's gate-1 checkpoint rulings, 2026-11-09), `99-redteam-report.md` (cross-doc audit: issues, fixes, flag adjudications; §6 holds the Phase-1 findings) |
+| `docs/architecture/` | Implementable component specs (all written, red-team-passed 2026-11-09): `01-model.md` (tokenizers, masks, backbones, JEPA wrapper, μ pipeline, VRAM), `02-training.md` (arms P/S/R, matching, stopping, checkpoint/resume), `03-data.md` (datasets, the §1b candidate pool, splits, caching, integrity), `04-evaluation.md` (endpoints, benefit metric, mediators, statistical plan), `05-experiments.md` (run matrix operationalized, freeze mechanics), `06-engineering.md` (env, src layout, monitoring, laptop playbook), `07-mu-estimator.md` (the μ estimator: paper, upstream code and our pins reconciled; decisions D1–D15, oracle tests; §8 is the record of the user's gate-1 checkpoint rulings, 2026-11-09), `99-redteam-report.md` (cross-doc audit: issues, fixes, flag adjudications; §6 holds the Phase-1 findings, §7 the Phase-2 findings) |
 | `docs/paper/outline.md` | Paper skeleton: titles, hedged abstract, section plan mapped to H1–H5, outcome-branch claims, figure plan, venue notes, threats to validity |
 
 ### `tools/` and future directories
 
 | Path | Role |
 |---|---|
-| `tools/bench_gpu.py` | The GPU micro-benchmark behind every number in `constraints.md`; re-run for 1 h sustained at pilot stage (thermal re-bench) |
+| `tools/bench_gpu.py` | The GPU micro-benchmark behind every number in `constraints.md`. The pilot's 1 h thermal re-bench is `tools/thermal_rebench.py` (Phase 2), which loops a copy of this benchmark's ViT-Tiny step for an hour (a test checks the copy's parameter count against this file) |
 | `src/` | Library code: μ pipeline, data, models, training, eval. Layout per `docs/architecture/` engineering spec |
 | `configs/` | One config file per run in the matrix; configs are the pre-registration's executable form |
 | `results/gate-ledger.md` | Append-only ledger of gate decisions: one entry per gate event (G1–G4, the two pre-freeze checkpoints, the two 2026-11-18 corrections and the user's G1-checklist confirmations, entries 1–5), each with date, who decided, the evidence and pointers. Committed |
-| `runs/` *(future, M3+)* | Local experiment tracking only (CSV/JSON + TensorBoard per `constraints.md`); never committed |
+| `runs/` *(future, M3+)* | Local experiment tracking only (CSV/JSON logs, read with `tools/status.py`; TensorBoard was dropped in Phase 2, 06 §4); never committed |
 | `data/` | Downloaded datasets, pinned versions + hashes in manifests; never committed except `data/manifests/`. Raw trees for all 20 slugs on disk (≈ 5.6 GB raw + ≈ 2.6 GB downloads cache); final processed builds in the Task 14 pass (layout: `docs/architecture/03-data.md` §7) |
 
 ## 6. Binding hierarchy — where decisions live

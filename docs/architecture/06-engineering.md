@@ -99,9 +99,12 @@ test before entering `pyproject.toml`; versions are the 2026-11-09 resolution):
 | `pyyaml`, `threadpoolctl` | `6.0.3`, `3.8.0` | configs (§3); `threadpoolctl` lets the μ entrypoint read back and assert the BLAS thread count |
 | dev: `pytest`, `ruff` | `9.2.0`, `0.17.4` | `[dependency-groups] dev` |
 
-`tensorboard` from the earlier plan is **not** pinned yet: nothing imports it, and an
-unused dependency is pure liability over a 4-week unattended window; it is added in the
-task that first logs scalars. Notably absent by design: Hydra/OmegaConf (§3), any
+`tensorboard` from the earlier plan is **not** pinned: nothing imports it, and an
+unused dependency is pure liability over a 4-week unattended window. *Phase 2 (plan ruling R2;
+Flag 16):* it will not be added at all. This used to say it "is added in the task that first
+logs scalars", but since gate 1 `uv.lock` is one of the files the freeze manifest certifies,
+so adding any package fails the launch preflight (PF05) until an amendment. The human window
+is `tools/status.py` (§4). Notably absent by design: Hydra/OmegaConf (§3), any
 experiment-tracking service client (constraints.md: local only), `tsai`, and `torchcodec`
 (see below).
 
@@ -144,6 +147,27 @@ version, and the hash of `uv.lock`. The runner computes it at launch and writes 
 pooled** — if the fingerprint ever changes mid-study (it should not), the analysis must
 treat it as a cohort boundary and disclose it. This is the cheap insurance against the
 "something was updated in week 3" failure mode.
+
+*As built in Phase 2 (`runner/env.py`, `tools/env_baseline.py`; plan ruling R19, ledger
+rulings from the Task 12 review; Flag 19).*
+
+- **Fields and hash.** The hash covers torch, its CUDA version, cuDNN, the GPU name, the
+  driver, sha256(`uv.lock`), the six checked package versions (§7.3), the Python version and
+  `cpu_probe_threads` (`None` until G3 fixes it). It is sha256-12 of their canonical JSON
+  (sorted keys), because "concatenation" without a separator is ambiguous. The kernel, the
+  hostname and the boot id go into `meta.json` but stay **outside** the hash: they change
+  without changing any number.
+- **cuDNN is read from package metadata** (the locked `nvidia-cudnn-cu13` wheel, 9.26.0.51),
+  not from `torch.backends.cudnn.version()`. *Why:* that call runs torch's lazy CUDA
+  initialization, which creates a CUDA context (measured 2026-11-19). In the queue process the
+  context would hold VRAM and fail the queue's own GPU-idle check (PF10). Private torch APIs
+  are out. *Cost if wrong:* one field's format.
+- **The baseline is recorded at P1 start, not G3.** Nothing was recorded at G1. So
+  `tools/env_baseline.py --record` writes `results/env_baseline.json` once, before the first P1
+  GPU run and after the user's decision on package holds (§8.2; R19), and refuses to overwrite
+  it without `--replace "<reason>"`. Every launch compares against it (PF11). A mismatch blocks
+  the queue until a dated ledger entry records the new cohort and the baseline is re-recorded:
+  a fingerprint change is allowed, but never silent. G3 re-confirms the baseline.
 
 ---
 
@@ -204,6 +228,19 @@ src/jepa_mu/
   utils/
     seeding.py hashing.py log.py
 ```
+
+*Modules added in Phase 2 (the plan's file map; Flag 21).* `train/{optim,data,loop}.py` (the
+optimizer and schedule, the data path, the arm-agnostic epoch loop), `eval/protocol.py` (the
+frozen evaluation constants in one place), `runner/{plan,p1,env,preflight,smoke}.py` (run
+identity and seed cell ids, the P1 run set, the fingerprint, the preflight, the GPU smoke),
+`monitor/rebench.py` (the thermal re-bench), `analysis/p1.py` (P1 rates and the G2 verdict),
+`utils/store.py` (a locked append-only CSV, for the budget ledger now and `results.csv` later)
+and `data/registry.load_index`. `tools/` gains `env_baseline.py`, `thermal_rebench.py` and
+`status.py`. At the time of writing `train/loop.py`, `train/jepa.py`, `train/supervised.py`,
+`runner/run.py`, `runner/queue.py`, `runner/smoke.py`, `tools/runqueue.py`, `tools/status.py`
+and `tools/smoke.py` are still being written or reviewed. The analysis modules above
+(`results_io`, `scorecard`, `stats`), `eval/knn.py`, `eval/attentive.py` and
+`eval/retrieval_audit.py` are Phase 3.
 
 **Phase-2 code and the frozen set.** All code written after the freeze (training, probes,
 evaluation, the runner) must live outside `src/jepa_mu/mu/`, `data/tokenizers.py`,
@@ -341,7 +378,7 @@ so "the config" means one thing for the whole process lifetime.
 
 ---
 
-## 4. Logging: CSV/JSONL as truth, TensorBoard as a window
+## 4. Logging: CSV/JSONL as truth, a status table as the window
 
 All tracking is local (constraints.md; no hosted services). Two principles: **plain-text
 sources of truth** (diffable, greppable, pandas-native, survive any tool's version churn)
@@ -350,25 +387,46 @@ and **one directory per run** holding everything about it.
 ```
 runs/{run_id}/
   config.yaml        # resolved config, copied at launch (05 §3)
-  meta.json          # code_commit, config_hash, env_fingerprint, gpu, driver, start/end UTC
-  status.json        # state machine + heartbeat (§8): queued|running|done|failed, last_beat
-  train_log.csv      # one row per epoch: loss(es), lr, val metric, img/s, epoch wall-clock
+  meta.json          # code_commit, config_hash, env_fingerprint (+ fields), gpu, driver, tag,
+                     #   manifest sha, boot_id, kernel, start/end UTC
+  status.json        # lifecycle state + heartbeat (§8.1): the 9 states of the diagram there
+  train_log.csv      # one row per epoch: loss(es), lr, val metric, img/s, epoch wall-clock + parts
   events.jsonl       # structured events: resume, OOM, nan, throttle alert, checkpoint, stop(reason)
   mediators.jsonl    # one object per SVD snapshot: step, epoch_frac, rankme, rankme_c,
                      #   full singular-value vector (≤ d_fam = 256), realized_unstable_count, probe_set_hash
   gpu_log.csv        # monitor sidecar output for this run's window (§5)
-  tb/                # TensorBoard event files
+  step0_mu.json      # Arm P fresh start only: the run's own step-0 |U| (02 §1.8)
+  train_summary.json # stopped_by, epochs, steps, best epoch, GPU-s, peak VRAM, P1 timings
+  init.pt, primary.pt  # weights only: step 0, and the primary (best-epoch) weights
   ckpt/last.pt, prev.pt, best.pt
   features/          # cached frozen features for probes — evictable (§8 GC policy)
 ```
 
+*Phase 2 (plan ruling R2; Flag 16).* The tree used to hold `tb/`, TensorBoard's event files.
+There is none: TensorBoard is not in the certified `uv.lock` (§1.2). The files added above are
+the ones the Phase-2 plan pins (its Task 9 and 14 interfaces).
+
 - **`train_log.csv` / `mediators.jsonl` / `events.jsonl` are the analysis inputs.**
   Written with line-buffered appends and flushed every write, so a crash loses at most
-  one line.
-- **TensorBoard is strictly a human monitor** — launched read-only over `runs/*/tb`,
-  never parsed by analysis code. Why demoted: event files are opaque binaries tied to TB's
-  format, terrible for audit; but TB's live curves are the best free way to *watch* a
-  week of runs, so it stays as a window.
+  one line. *As built (`utils/log.py`):* each line is one `os.write` on an append-mode file,
+  fsync-ed before the call returns; a non-finite float becomes `null` plus a `nonfinite` key,
+  because the canonical JSON writer refuses NaN; and an append to a shared file first cuts a
+  torn last line (left by a crash mid-write) under a file lock, so the next line can never be
+  glued onto a broken one. On resume, `train_log.csv` and `mediators.jsonl`
+  are cut back to the checkpoint and then appended, and `events.jsonl` is never cut
+  (02 §8.4 invariant 5, a reading that goes to the user). A snapshot's `probe_set_hash` is
+  the sha256 of the dataset's `medprobe` index file, the value its manifest pins (ledger
+  ruling, Task 9 review).
+- **The human window is `tools/status.py`, not TensorBoard (Phase 2, plan ruling R2;
+  Flag 16).** It prints one line per queue row: state, attempts, epoch, the age of the last
+  heartbeat and img/s, read from `status.json` and the tail of `train_log.csv`. This bullet
+  used to say "TensorBoard is strictly a human monitor", launched read-only over `runs/*/tb`
+  and never parsed by analysis code. *Why it is dropped:* TensorBoard is not in `uv.lock`,
+  and since gate 1 the lock is certified by the freeze manifest, so adding it would fail every
+  launch preflight until an amendment. Analysis never read it, so no number depends on it.
+  *What is lost:* live loss curves. A curve can still be drawn from the CSV files at any time.
+  `constraints.md` line 60 names TensorBoard among the local tracking tools; its rule, "local,
+  no hosted services", still holds, and the drop is on the user's review list.
 - **`results/results.csv`** (05 §6) is appended only by `analysis/results_io.py`:
   schema-validate row → acquire `results/.lock` (`fcntl.flock`) → re-check dedupe key →
   append → fsync → release. Single-writer by convention (the runner is one process), but
@@ -412,6 +470,20 @@ nvidia-smi --query-gpu=timestamp,temperature.gpu,utilization.gpu,power.draw,
 10-second cadence ≈ 8,640 rows/day ≈ 1 MB/day — negligible. The sidecar also appends to a
 global `results/gpu_log_all.csv` with a `run_id` column so cross-run thermal analysis
 needs no stitching.
+
+*As built in Phase 2 (`monitor/gpu_log.py`; digest 06 D18; Flag 21).* Four details the command
+above gets wrong or leaves out, each checked on this laptop:
+
+- The field names are the `clocks_event_reasons.*` forms. The driver accepts both, but its own
+  CSV header prints these, and the throttle fields come back as the strings `Active` /
+  `Not Active`.
+- `--format=csv,noheader,nounits`, so the values parse as numbers.
+- The child runs with `TZ=UTC`, because `nvidia-smi` prints local time, and the timestamps are
+  rewritten as ISO-8601 with `Z`.
+- **Never `-c`.** For `nvidia-smi`, `-c` is `--compute-mode`, a setter, not a sample count;
+  `-l 10` loops. The sidecar also logs an `ac_online` column and emits `ac_lost` /
+  `ac_restored` events, and it exits when its parent changes or on SIGTERM, so it cannot
+  outlive its run.
 
 ### 5.3 Derived metrics and alerts
 
@@ -503,7 +575,10 @@ holds bitwise under this rule because an epoch boundary is a clean RNG cut.
 
 Atomicity: write `ckpt/.tmp.pt` → `fsync` → `rename` to `last.pt` (previous `last.pt`
 becomes `prev.pt`). A checkpoint is never truncated by a crash because rename is atomic
-on the same filesystem.
+on the same filesystem. *As built in Phase 2 (02 §8.3; Flag 21):* the previous `last.pt`
+becomes `prev.pt` only if it passes a zip and CRC check, so a damaged one can never push the
+only good copy out; the reader reports which file it loaded; and the order of writes at an
+epoch boundary (the log row first, then the checkpoint) is 02 §8.6's.
 
 ---
 
@@ -530,6 +605,24 @@ metrics look good. Three tiers:
 | `results_io` | schema + dedupe | bad enum/type rejected; duplicate dedupe key rejected; concurrent append under lock loses nothing |
 | RankMe/centred | reference values | hand-computed rank statistics on small matrices; centred vs uncentred differ in the constructed direction (arXiv:2610.09647's failure mode reproduced in miniature) |
 
+**The test suite never sees the GPU (Phase 2, controller ruling in the ledger; Flag 20).**
+`tests/conftest.py` sets `CUDA_VISIBLE_DEVICES=""` before torch is imported, and a
+session-end check fails the run if CUDA was initialized anyway; `JEPA_MU_ALLOW_CUDA_TESTS=1`
+opts out, only for `-m gpu` runs after the user's checkpoint. *Why it is needed:* on this
+machine a plain CPU `torch.optim.AdamW.step()` creates a CUDA context, because torch's
+graph-capture health check asks for the current accelerator stream, which lazily initializes
+CUDA whenever a GPU is visible. Phase 2 runs nothing on the GPU, and `make check` must not
+either. *Why this fix and not a patch:* the alternative was to patch that private torch check
+in the probe code, and protocol code must not patch private APIs; the production GPU path
+wants the real check. Any CPU run outside pytest (the CPU rehearsal, `--device cpu`) must
+likewise set `CUDA_VISIBLE_DEVICES=""` before importing torch.
+
+*The resume-equivalence test runs on every `make check` (ledger ruling, Task 9 review).* The
+checkpoint/resume row above is a two-process test: a run is SIGKILLed after its epoch-2
+checkpoint, resumed in a fresh `python -I` process, and compared bitwise with an uninterrupted
+run. It is slow (≈ 2 min), and it stays in `make check` anyway, because it is the resume
+guarantee the project's rules require.
+
 ### 7.2 Smoke tests (GPU, ~15 min; before every phase and after any change to `train/`, `eval/`, `models/`)
 
 `tools/smoke.py --phase pX`: for each (backbone × domain) shape appearing in the phase,
@@ -537,7 +630,11 @@ run ~50 training steps + 1 mediator snapshot + feature cache + 1 probe fit + a k
 cycle, assert: no NaN, peak VRAM within 10% of the phase's planning number, all expected
 artifacts exist and validate against schemas. **A phase may not start until its smoke test
 passed on the exact commit that will run it** — recorded in the gate ledger with the
-commit hash.
+commit hash. *Phase 2 (the plan's Task 15 interface; the tool is still being written;
+Flag 20):* `tools/smoke.py --phase p1` writes
+`results/smoke/p1.json` (commit, UTC time, device, shapes, pass). With `--device cuda` it
+refuses to start without `--i-confirm-gpu`, because it is a GPU run; the P1 smoke runs only
+after the user's Phase-2 review (`docs/superpowers/phase2-user-review.md`).
 
 ### 7.3 Preflight (automated, runs at every launch; `runner/run.py`)
 
@@ -563,6 +660,48 @@ sha256(`prereg/MANIFEST-v1.sha256`) with the value recorded in the `prereg-v1` t
 delete-and-delist blind spot (prereg §19) for automated launches, not only for auditors.
 After an amendment it compares against the newest amendment tag's message.
 
+**As built in Phase 2 (`runner/preflight.py`; plan rulings R17 and R19, ledger rulings from the
+Task 1 and Task 12 reviews; Flag 19).** The checks above became PF01–PF11 plus PF04b,
+twelve in all, each a `PREFLIGHT-FAIL <PFxx> <detail>` line. All of them run, with no short-circuit, so one launch
+shows everything that is wrong; any line means exit 3.
+
+| Check | What it proves |
+|---|---|
+| PF01 | clean tree over the code, configs, lock and prereg: no modified, untracked or *ignored* file (only `__pycache__/` and `*.pyc` may be ignored), and no index entry hidden by assume-unchanged or skip-worktree |
+| PF02 | `HEAD` is the expected commit: the one the queue started on, or the phase's smoke commit |
+| PF03 | `prereg-v1` is an annotated tag, an ancestor of `HEAD`, and peels to the freeze commit `8051120` |
+| PF04 | the manifest named in the newest `prereg-v1[.n…]` tag merged into `HEAD` hashes to the value in that tag's message (check 2 above) |
+| PF04b | `prereg/preregistration.md` hashes to the value in the tag message (it is not in the manifest, so nothing else checks it) |
+| PF05 | the gate-1 hash check, `verify --hash-only`, in a clean `env -i` subprocess, exits 0 |
+| PF06 | the installed packages equal `uv.lock` (check 1 above), and the interpreter is the repo's `.venv` |
+| PF07 | the run's config bytes match their entry in the config manifest, and that manifest is committed. For P1 the manifest is `configs/runs/MANIFEST-p1.sha256` (R19), since the G3 manifest does not exist yet |
+| PF08 | the disk watchdog is not at `halt` (§8.3) |
+| PF09 | the laptop is on AC: some power supply has `type == Mains` and `online == 1` |
+| PF10 | the GPU is idle: `nvidia-smi --query-compute-apps=pid` prints nothing. A plain `nvidia-smi` lists Xorg on this laptop, so it cannot be used |
+| PF11 | the environment fingerprint equals `results/env_baseline.json`, recorded at P1 start (§1.3; R19). This replaces "the one recorded at gate 3" above, because nothing was recorded at G1 and P1 runs before G3 |
+
+Four rules behind the table, and why:
+
+- **A check never changes what it checks.** PF05 runs `uv run --frozen --offline --no-sync`.
+  A plain `uv run` first syncs the venv to the lock, so it would quietly repair the drift that
+  PF06 exists to catch. For the same reason PF05 is *evaluated* last, after everything that
+  reads the venv (PF06, the PF11 fingerprint), and its lines are still reported in table
+  order. `--offline` keeps the network out of a queue's preflight. `verify` is only ever a
+  subprocess, never imported, because some of its paths import `mu.predict`, which pins BLAS
+  threads for the whole process (§2.1).
+- **Ignored files count as dirt (PF01).** A file that `.gitignore` hides can still change what
+  runs: an ignored `src/` module is importable. So PF01 lists ignored files too, except
+  `__pycache__/` and `*.pyc`, and also index entries that `git status` would never show.
+  `results/` and `configs/{runs,derived}/` are outside its scope, because runs write there;
+  those files are hash-checked instead (PF07).
+- **Integrity failures stop the queue; transient ones wait.** PF01–PF07 and PF11 are facts
+  about the code, the data or the environment, and retrying cannot fix them, so the row is
+  blocked and the queue stops for a human. PF08 (disk), PF09 (AC power) and PF10 (GPU busy)
+  can clear on their own, so the queue re-runs the preflight every 300 s (§8.1).
+- **It runs at every launch, in the queue process and again in the child.** The queue
+  process never makes a torch call that initializes CUDA (cuDNN's version comes from package
+  metadata, §1.3), so it never holds a CUDA context, and its own PF10 cannot see itself.
+
 What is deliberately *not* tested: model quality (that is what the experiments measure),
 and anything requiring a second GPU or cloud CI (none exists; `make check` = ruff +
 pytest locally).
@@ -576,54 +715,158 @@ failure mode gets a concrete mechanism:
 
 ### 8.1 Run lifecycle and supervision
 
+*Updated in Phase 2 (plan rulings R17 and R18, ledger rulings from the Task 14a review;
+Flag 18).* The diagram is the `status.json` lifecycle as the queue and the run child now
+share it. The queue (`runner/queue.py`) is under review and `runner.run`'s `main` is still
+being written, so this section is their contract from the rulings, not a description of
+finished code.
+
 ```mermaid
 stateDiagram-v2
-    accTitle: Run lifecycle state machine
-    accDescr: A run moves from queued through preflight to running, checkpointing every ten minutes. Crashes and suspends return it to running via resume, up to three automatic attempts. Completion leads to evaluation, results rows, then garbage collection of caches.
+    accTitle: Run lifecycle in status.json, as supervised by the queue
+    accDescr: A queued run is preflighted, then launched. Integrity failures and the refusal exit codes 2, 3, 4 and 6 block the run for a human and stop the queue, while disk, power and GPU-busy failures block it only until a re-check passes. A crash, hang, out-of-memory exit or suspend interrupts the run, which resumes after a backoff; suspends are never counted, and a counted attempt counter that resets on every new checkpoint fails the run once it exceeds max_resumes. A normal finish, divergence included, goes through evaluating to done, and garbage collection then prunes prev.pt.
 
     [*] --> queued
-    queued --> preflight: queue runner picks next
-    preflight --> running: all checks pass
-    preflight --> blocked: check fails (disk/power/dirty tree)
-    blocked --> preflight: human fixes cause
-    running --> running: checkpoint (≥10 min, epoch boundary)
-    running --> interrupted: crash / suspend / OOM
-    interrupted --> running: auto-resume from last.pt (≤3 attempts)
-    interrupted --> failed: 4th failure — human required
-    running --> evaluating: stopping rule fired
-    evaluating --> done: results.csv rows written
-    done --> gc: features/ evicted after rows verified
+    queued --> preflight: first runnable row in file order, its dependencies done
+    preflight --> running: all checks pass, child launched in its own process group
+    preflight --> blocked: a check fails
+    blocked --> preflight: a human fixes the cause, or disk, AC or GPU clears on the 300 s re-check
+    running --> running: checkpoint at an epoch boundary, ckpt_step advances, counter reset
+    running --> blocked: exit 2, 3, 4 or 6, a refusal that a retry cannot fix
+    running --> interrupted: crash, hang kill, OOM exit 5, or a suspend
+    interrupted --> running: backoff min(30 x 2^(k-1), 600) s, resume from last.pt
+    interrupted --> failed: counted no-progress attempts exceed max_resumes
+    running --> evaluating: the loop returned, exit 0, diverged included
+    evaluating --> done: train_summary.json written
+    done --> gc: prev.pt pruned
+    failed --> [*]: a human decides, and only its dependents wait
 ```
 
-- **Queue runner** (`tools/runqueue.py`): consumes `queue.csv` (frozen order from gate 3)
+- **Queue runner** (`tools/runqueue.py --queue PATH --lid {inhibit,allow}`): consumes a
+  queue file (`configs/queues/*.csv`; the grid's frozen order comes from gate 3)
   strictly in order, one run at a time (one GPU, no sharing — concurrent runs would
   corrupt both the VRAM accounting and the GPU-seconds measurement). It is itself
-  crash-tolerant: all state lives in `status.json` files, so restarting the runner after
-  a reboot resumes exactly where things stood. Recommended (optional) systemd *user*
-  unit with `Restart=on-failure` so a reboot resumes the queue without human memory
-  being the mechanism.
-- **Heartbeat:** the training process touches `status.json` every 60 s. The queue runner
-  treats a heartbeat older than 5 min with a live PID as a hang (kill, count as attempt,
-  resume) and a dead PID as a crash (resume). Three automatic resume attempts per run;
-  the fourth failure marks `failed` and stops the queue *for that cell only* — the queue
-  continues with other cells so one pathological run cannot idle the GPU overnight.
+  crash-tolerant: all state lives in `status.json` files and the queue's launch record, so
+  restarting the runner after a reboot *reconciles* each run (alive, hung, dead, finished)
+  and resumes exactly where things stood. *Started by hand (R18):* this used to recommend an
+  optional systemd *user* unit with `Restart=on-failure`. This laptop has no systemd: it runs
+  runit, which has no per-user service directory, so a service would need root (§8.2). The
+  queue is started from a terminal or tmux instead, and a runit service is the user's call
+  (user review page, item 7).
+- **Heartbeat:** the training process touches `status.json` every 60 s, from the training
+  loop's main thread. *Why never from a helper thread:* a thread would keep beating while the
+  main thread hangs in a CUDA call, and the hang would never be seen. *Why the age is measured
+  on `CLOCK_MONOTONIC` (R18):* that clock stops while the laptop is suspended, so a two-hour
+  suspend does not make a heartbeat look two hours old. A heartbeat older than 5 min with a
+  live child is a **hang**: SIGTERM to the child's process group, 30 s of grace, then SIGKILL;
+  counted as an attempt. A dead child is a crash. *The checkpoint step is beaten at once
+  after every checkpoint*, never throttled, so the queue always knows the newest one.
+- **A suspend is not an attempt (R18).** `CLOCK_BOOTTIME` keeps counting during a suspend
+  and `CLOCK_MONOTONIC` does not, so BOOTTIME − MONOTONIC grows by exactly the time spent
+  suspended. If it grew by more than 5 s during the child's life, the interruption's cause is
+  `suspend`, and it is not counted, even when the wake killed the child or hung its CUDA call.
+  *Why:* a suspend says nothing about the run, so it must not use up the run's retries.
+- **Attempts (R18).** At most 3 counted auto-resumes (`max_resumes`, per queue row; P1's
+  values are in 05 P1). The counter counts consecutive counted failures *without checkpoint
+  progress* and resets to 0 whenever `ckpt_step` advances, so the 4th counted failure in a row
+  with no new checkpoint marks the run `failed`. *Why reset on progress:* a long run that
+  crashes once a day but keeps checkpointing is making progress and should continue; a run
+  that dies before every checkpoint is not. Backoff before relaunch k is
+  min(30·2^(k−1), 600) s. A `failed` row blocks only the rows that depend on it, and the
+  queue continues with the others, so one pathological run cannot idle the GPU overnight.
+- **Exit codes (R17).** The child's exit code tells the queue what happened:
+
+  | Code | Meaning | Queue action |
+  |---|---|---|
+  | 0 | finished, `stopped_by = diverged` included (a divergence is a normal stop, never retried) | `done` |
+  | 2 | usage error | `blocked`; the queue exits nonzero |
+  | 3 | preflight refused (§7.3) | `blocked`; the queue exits nonzero |
+  | 4 | resume refused: the config or manifest identity changed (02 §8.3) | `blocked`; the queue exits nonzero |
+  | 5 | CUDA out of memory | `interrupted`, cause `oom`, counted |
+  | 6 | checkpoint corrupt: both `last.pt` and `prev.pt` (02 §8.3) | `blocked`; the queue exits nonzero |
+  | other, or a signal | crash | `interrupted`, cause `crash`, counted |
+
+  *Why 2, 3, 4 and 6 stop the queue:* each is a fact about the code, the data or the
+  environment, so retrying cannot fix it, and a human must look. *The child records its own
+  exit code* (with the cause) in `status.json` as its last act. A restarted queue that
+  adopted a still-running child cannot collect that child's exit status from the operating
+  system, so it reads the recorded code; if none is there, the exit counts as a crash. A
+  recorded completion wins over a nonzero exit during teardown.
+- **One writer per file (R18).** `status.json` has a single writer at a time: the child while
+  it is alive, the queue otherwise. The queue writes the launch fields, starts the child, and
+  then only reads until the child has exited; every writer merges its own fields into the
+  file, which is replaced atomically. *Why:* two processes doing read-modify-write on one file
+  lose each other's updates. The child is identified by its PID **and** its process start
+  time and the boot id, because Linux reuses PIDs.
+- **No second trainer on one run (ledger, Task 14a review).** The queue blocks SIGINT, SIGTERM
+  and SIGHUP from the moment it launches a child until it has written its launch record. The
+  review reproduced the failure: a signal in that window left a child the restarted queue did
+  not know about, and it launched a second trainer into the same run directory. As a second
+  guard, the child holds an exclusive lock on `runs/{run_id}/.run.lock`, and the queue treats a
+  held lock as a live child. One queue runs at a time (a lock on `runs/.queue.lock`), and it
+  refuses to launch if `HEAD` moved since it started.
+- **Every attempt is charged (D22).** Each attempt, failed and interrupted ones included, is a
+  row in `results/budget.csv`: `wall_s` is the attempt's `CLOCK_MONOTONIC` lifetime (suspends
+  excluded, lost work included), and `cuda_gpu_s` the child's CUDA-event seconds for the
+  caps. An attempt that ended without a new checkpoint lost its work and is charged to
+  `reserve/lost`. The thermal re-bench charges itself, under the next free attempt number
+  (05 P1), so the queue does not charge it twice. *Why charge failures:* "spent" means GPU time
+  that is gone, whether or not the run produced a result.
 
 ### 8.2 Suspend/resume and power
 
-- While the queue is non-empty, the runner wraps itself in
-  `systemd-inhibit --what=sleep:idle --why="jepa-mu grid"` — the laptop will not
-  auto-suspend mid-run. Lid-close behavior is left to the user (document, don't
-  override: `HandleLidSwitch` is a user policy decision).
+*Rewritten for this machine in Phase 2 (digest 06 §0, measured 2026-11-18, and D08/D14; plan
+ruling R18; Flag 17).* The original bullets assumed systemd. This laptop runs **Void Linux with
+runit as init and elogind** for logins and power keys: there is no `systemd-inhibit`, no
+systemd user unit and no NTP daemon. What that changes:
+
+- **The inhibitor is `elogind-inhibit`.** While the queue runs, `tools/runqueue.py` re-executes
+  itself under `elogind-inhibit --what=sleep:idle[:handle-lid-switch] --who=jepa-mu
+  --why="jepa-mu grid" --mode=block` (`systemd-inhibit` with the same flags if it exists;
+  neither → it refuses to start). The inhibitor lives exactly as long as the queue process, so
+  the laptop will not auto-suspend mid-run.
+- **A `sleep` inhibitor does not stop a lid-close suspend here.** elogind's config is at its
+  defaults: `HandleLidSwitch=suspend`, `HandleLidSwitchExternalPower=suspend` and
+  `LidSwitchIgnoreInhibited=yes`. The last one means the lid switch ignores `sleep`
+  inhibitors, and only a `handle-lid-switch` inhibitor blocks it. So the lid policy is a
+  choice, and it stays the user's (this bullet used to say "document, don't override"):
+  `runqueue.py` **refuses to start without an explicit `--lid inhibit` or `--lid allow`**.
+  `inhibit` takes the `handle-lid-switch` lock, so closing the lid does nothing while the
+  queue runs; `allow` leaves it out, so a lid close suspends and the run resumes after wake
+  (next bullet). *Why make it a launch flag:* the decision is made consciously, every time,
+  and nothing in `/etc` is edited. *Not yet verified:* whether polkit lets an unprivileged
+  session take `handle-lid-switch`. It was not tried, because trying takes the lock. The first
+  P1 action is to run the re-exec once and check `elogind-inhibit --list` (user review page,
+  item 4).
+- **Two suspend paths cannot be inhibited at all:** Void's `zzz` / `ZZZ` write
+  `/sys/power/state` directly, past every inhibitor, so they must not be used during the run
+  window. The sleep mode is `s2idle`.
 - If a suspend happens anyway (manual, battery-critical), the CUDA context is dead on
   wake; the trainer's next CUDA call raises, the process exits nonzero, the heartbeat
   path resumes from `last.pt`. Cost: ≤ one short epoch of work (§6.3). This path is
   exercised deliberately by the smoke test's kill/resume cycle, so wake-up recovery is
-  tested machinery, not hope.
+  tested machinery, not hope. *Phase 2:* a wake may also hang a CUDA call instead of raising;
+  the 300 s hang path covers that (§8.1), and the suspend is detected and not counted as an
+  attempt. A resume after a suspend is still a cold restart of the process, so `--lid allow`
+  costs up to one checkpoint interval of work per lid close.
 - **AC-power preflight** (§7.3): training never starts on battery; the monitor also
   fires an event if AC drops mid-run (the run continues — a checkpoint is near — but the
   event is visible).
 - Clock: all timestamps UTC; NTP assumed on (timestamps appear in the prereg trail, so
-  the system clock being sane is part of the evidence chain).
+  the system clock being sane is part of the evidence chain). *Phase 2 correction (digest 06
+  K2; Flag 17):* the assumption is false on this laptop. No NTP daemon is installed or running,
+  and at the G1 freeze the clock was measured about 328 s behind GitHub's (gate-ledger
+  Entry 6). Supervision does not care: heartbeats, hang tests and suspend detection all use
+  `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME`, which a clock step cannot move. The UTC timestamps in
+  the logs and the ledger do care, so the user chooses between enabling `chronyd` (a runit
+  service, root) and recording the measured offset at each gate (user review page, item 6).
+- **Package holds (digest 06 D14).** Void is a rolling-release distribution: an
+  `xbps-install -Su` can change the NVIDIA driver or the kernel in the middle of the grid. Both
+  already changed once, on 2026-11-12, after the 2026-11-08 bench, and no hold is set. The
+  recommended hold for the window is `xbps-pkgdb -m hold nvidia linux6.18 linux` (root), set
+  before the P1 baseline is recorded (§1.3). A driver change is then a deliberate act. If one
+  happens anyway, PF11 sees the new fingerprint and blocks the queue until a ledger entry
+  records the new cohort (user review page, item 5).
 
 ### 8.3 Disk watchdog and GC
 
@@ -634,11 +877,23 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
 - GC rules (`tools/gc.py`, also run by the watchdog in warn state): `features/` caches
   deleted only after their probe rows are verified present in `results.csv` (the state
   machine's `gc` transition); finished runs keep `last.pt` + `best.pt` only (`prev.pt`
-  pruned); pilot checkpoints pruned after gate 3; TB event files capped by logging
-  scalars only (no images/histograms). Expected steady-state: ~7 GB data + ~2 GB
+  pruned); pilot checkpoints pruned after gate 3. Expected steady-state: ~7 GB data + ~2 GB
   spectrogram cache + O(100 MB) per finished run — comfortably inside budget. The
   watchdog exists because "comfortably inside budget" is what everyone says before the
-  disk fills at 3 a.m. on day 16.
+  disk fills at 3 a.m. on day 16. *(Phase 2: the clause on TensorBoard event files is
+  removed, since there are none, §4.)*
+- *As built in Phase 2 (`monitor/disk.py`, `tools/gc.py`; digest 06 D12; Flag 21).* Two
+  limits, because the "95 GB free" above is stale. About 450 GB are free on this disk (digest
+  06 §0, measured 2026-11-18), so the free-space rule cannot fire before the project's own
+  60 GB cap does, and `data/` alone is already about 11.4 GB. The watchdog therefore also sums
+  `data/`, `runs/` and `results/` the way `du` does: **above 50 GB → warn, above 58 GB →
+  halt**, which leaves 2 GB of headroom under the cap. It reports the worse of the two
+  verdicts, and PF08 refuses a launch on halt. ("GB" is 10⁹ bytes.) In Phase 2 the GC
+  collects one thing only: `ckpt/prev.pt` of a run whose status is `done`. It never collects
+  weights files (`best.pt`, `primary.pt`, `init.pt`) or anything in a `runs/{run_id}.failed.{n}`
+  directory, which is kept as evidence. `tools/gc.py` is a dry run unless given `--apply`.
+  The `features/` and pilot-checkpoint rules wait for Phase 3, because they depend on verified
+  `results.csv` rows.
 
 ### 8.4 Run prioritization when behind schedule
 
@@ -796,3 +1051,61 @@ line 32).**
       tag after an amendment). `verify` cannot see a manifest that was edited together with
       the files it lists, or a listed file that was deleted and delisted, so the tag is the
       outside witness. No rule changes.
+
+**Added 2026-11-19 (Phase 2, Task 16a: the substrate as built; adjudication in
+`99-redteam-report.md` §7 "Phase-2 implementation findings").** Sources: the plan's rulings
+R1–R20 (`docs/superpowers/plans/2026-11-19-phase2-train-stack.md`), the Phase-2 ledger's
+`Ruling:` lines (`.superpowers/sdd/2026-11-19-phase2-train-stack/progress.md`, a local working
+file) and the machine facts in digest 06 §0. The queue, `runner.run`'s `main`, the epoch loop
+and the smoke tool were still being written or reviewed when this was written, so their
+sections state the contract from the rulings and must be re-read against the code when it
+lands. No binding research file is edited.
+
+16. **TensorBoard is dropped (§1.2, §4, §8.3; R2).** The `tb/` directory, the "TensorBoard as a
+    window" bullet and the "added in the task that first logs scalars" sentence are gone; the
+    human window is `tools/status.py`. *Why:* `uv.lock` is certified by the freeze manifest, so
+    any new package fails PF05 until an amendment, and analysis never read TensorBoard.
+    *Binding-file check:* `constraints.md` line 60 says tracking "stays local (CSV/JSON logs +
+    TensorBoard); no hosted tracking services". This reads the TensorBoard mention as a
+    permitted local tool, not a requirement, so nothing binding is contradicted; that reading
+    is the user's to confirm (`docs/superpowers/phase2-user-review.md` item 8). 02 §1.7 and
+    `docs/00-PROJECT.md` §5 follow.
+17. **The machine is runit + elogind, with no NTP (§8.1, §8.2; R18, digest 06 §0, D08, D14,
+    K2, K3).** `systemd-inhibit` and the systemd user unit do not exist here. The queue
+    re-executes under `elogind-inhibit` and refuses to start without `--lid {inhibit,allow}`,
+    because `LidSwitchIgnoreInhibited=yes` makes a lid close suspend through a `sleep`
+    inhibitor. Whether polkit grants `handle-lid-switch` to the user's session is untested.
+    "NTP assumed on" was false (≈ 328 s skew at G1), and the driver and kernel changed after
+    the bench with no hold set. Three user items follow: the lid policy, the package holds and
+    NTP (review page items 4–6), plus the queue's start method (item 7).
+18. **The supervision contract (§4, §8.1; R17, R18, ledger rulings from the Task 14a review).**
+    The 9-state `status.json` lifecycle; heartbeats on `CLOCK_MONOTONIC` from the loop's main
+    thread; a suspend (BOOTTIME − MONOTONIC growth > 5 s) is never an attempt; counted attempts
+    reset when `ckpt_step` advances, with `max_resumes` per queue row; backoff
+    min(30·2^(k−1), 600) s; the exit-code table; one writer at a time for `status.json`; a
+    blocked signal window from launch to the launch record, plus a per-run lock, so one run
+    directory never gets two trainers; the child records its exit code for an adopted child;
+    every attempt charged, the re-bench under its own next attempt number. *Superseded:* the
+    "systemd user unit" recommendation (manual start, §8.1).
+19. **Preflight and fingerprint (§1.3, §7.3; R17, R19, ledger rulings from the Task 1 and
+    Task 12 reviews).** Twelve checks (PF01–PF11 plus PF04b), all run, one line each, exit 3. PF05 uses
+    `--frozen --offline --no-sync` and is evaluated last, because a preflight must never repair
+    what it checks. PF01 counts ignored files (except `__pycache__/` and `*.pyc`) and hidden
+    index entries. PF07 reads `configs/runs/MANIFEST-p1.sha256` for P1. PF11's baseline is
+    recorded at P1 start, after the package-hold decision, which replaces "recorded at gate 3".
+    cuDNN's version comes from package metadata, because asking torch creates a CUDA context.
+    Integrity failures stop the queue; disk, AC and GPU-busy failures are re-checked every
+    300 s.
+20. **The test suite hides the GPU; the smoke tool needs a flag (§7.1, §7.2; ledger).** A CPU
+    `AdamW.step()` creates a CUDA context whenever a GPU is visible, so `tests/conftest.py`
+    sets `CUDA_VISIBLE_DEVICES=""` before torch loads and fails the session if CUDA was
+    initialized; the private-API patch that was the alternative is not used. The slow
+    two-process resume-equivalence test stays in `make check` (≈ 2 min). `tools/smoke.py`
+    with `--device cuda` needs `--i-confirm-gpu`.
+21. **Smaller as-built facts (§2.1, §4, §5.2, §6.3, §8.3).** The Phase-2 modules listed under
+    the §2 tree; the log-line mechanics and `probe_set_hash` = the sha256 of the `medprobe`
+    index file (§4); the sidecar's `clocks_event_reasons.*` names, `nounits`, `TZ=UTC` and "never
+    `-c`" (D18); the checkpoint rotation that never pushes out the only good copy (02 §8.3);
+    the disk watchdog's second limit on the project's own footprint (warn 50 GB, halt 58 GB),
+    because the free-space rule cannot fire on a disk with ≈ 450 GB free; and Phase 2's GC of
+    `prev.pt` only.
