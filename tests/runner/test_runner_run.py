@@ -528,7 +528,9 @@ def test_finish_on_cuda_requests_a_cooldown(tmp_path):
     from jepa_mu.monitor.gpu_log import GPU_COLUMNS
 
     write_status(tmp_path, run_id=MULO, state="running")
-    (tmp_path / "meta.json").write_text("{}", encoding="utf-8")
+    # What write_meta leaves at the first start (finish reads it through read_meta).
+    meta = {"run_id": MULO, "starts": [{"device": "cuda", "preflight": "passed"}]}
+    (tmp_path / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     log = CsvLog(tmp_path / "gpu_log.csv", GPU_COLUMNS)
     for i in range(62):  # 61 x 10 s = 610 s of busy, hw-throttled samples
         row = dict.fromkeys(GPU_COLUMNS, "")

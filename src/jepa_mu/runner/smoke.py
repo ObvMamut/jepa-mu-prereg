@@ -10,6 +10,14 @@ out-of-memory or a broken resume shows up in minutes, not at hour 30. A shape is
 ``(pool_slug, backbone, arm)``: the data's tokenizer and mask spec, the model family and the
 training arm fix the code path and the memory footprint; seeds, LRs and horizons do not.
 
+Before anything is created
+--------------------------
+The smoke first runs ``runner.run <first base run> ... --preflight-only`` once, with the shape
+children's argv and environment. It writes nothing. If it refuses (PF11 before
+``results/env_baseline.json`` is recorded, a dirty tree, a busy GPU), its lines are printed and
+:class:`SmokePreflightRefused` is raised (``tools/smoke.py`` exits 3): no run directory, no
+result file. So "PF11 refuses, record the baseline, run again" needs no clean-up in between.
+
 What one shape goes through
 ---------------------------
 1. **Child 1**: the shape's base run, launched like a queue child (``runner.queue.child_command``
@@ -29,28 +37,35 @@ What one shape goes through
 3. **Checks**: child 2 exits 0 with status ``done``, it resumed, every ``train_loss`` and
    ``val_metric`` in ``train_log.csv`` is finite and the run stopped at its horizon; on CUDA the
    run-wide ``train_summary.peak_vram_bytes`` is within the envelope (below).
-4. **Features and one probe fit**, in this process, from the run's ``primary.pt``: pooled
+4. **Features and one probe fit**, in the probe child (below), from the run's ``primary.pt``: pooled
    features (``eval.features.encode_pooled``) of the medprobe set and of the validation split, and
    ONE linear probe fit (``eval.linear_probe.fit``, LR :data:`PROBE_LR`, probe seed 0) on the
    medprobe features, scored on val. Only finiteness and seconds are kept: P1 records no benefit
    numbers, and the test split is never read (R15; ``train.data.load_train_data`` loads train and
    val only).
 
-Why the probe step comes after *all* the children
--------------------------------------------------
+Why this process never imports torch, and the probes run in one child
+---------------------------------------------------------------------
 Each child's preflight checks that the GPU is idle (PF10: ``nvidia-smi --query-compute-apps``
-lists nothing). Feature extraction on CUDA gives this process a CUDA context, which would then
-appear in that list and refuse every later child; on this laptop even a CPU optimizer step
-creates one while a GPU is visible (tests/conftest.py). So the training phase makes no torch
-call (this module imports no torch at its top level), and the probes run once every child has
-finished, one dataset load per ``(pool_slug, dataset)``.
+lists nothing). A process with a CUDA context appears in that list, and on this laptop even a
+CPU optimizer step creates one while a GPU is visible (tests/conftest.py). Importing torch
+imports ``torch.cuda``, so the smoke process (this module's top level, :func:`run_smoke`,
+``tools/smoke.py``) imports no torch at all; ``device`` is a string. Step 4 runs in ONE
+short-lived child, ``python -I -m jepa_mu.runner.smoke probe`` (:func:`probe_main`), after
+every shape child and before the GPU determinism test: one dataset load per ``(pool_slug,
+dataset)``, the result written to ``<runs root>/probe/result.json`` and read back here. When it
+exits its context is gone, so the determinism test's own preflight-free children start on an
+idle GPU. A shape whose config read, data load or probe raises in that child is recorded as
+``probe crashed: <type>: <msg>`` in its ``errors`` (traceback on stderr) and fails the smoke;
+the other shapes are still probed. A child that leaves no result fails every shape it had.
 
 The GPU resume-determinism test (CUDA only)
 -------------------------------------------
 Digest 06 D13: "CPU variant in ``make check`` + GPU variant in the P1 smoke; both exclude timing
 columns". After the shapes and the probes, a CUDA smoke runs the ``cuda`` variant of
 ``tests/train/test_train_resume.py`` (two processes, a kill after the epoch-2 checkpoint, a
-resume, bitwise equality with an uninterrupted run) as
+resume, bitwise equality with an uninterrupted run; on CUDA its trainer processes run strictly
+one after another, one CUDA context at a time) as
 ``uv run --frozen --offline --no-sync python -I -m pytest -m gpu -q <that file>``, in the
 queue's minimal environment plus ``JEPA_MU_ALLOW_CUDA_TESTS=1``. Its pytest temporary directory
 and log live under ``<runs root>/determinism-gpu/``. The result is
@@ -67,22 +82,29 @@ VRAM, budget, refusals
 * VRAM: on CUDA ``peak_vram_bytes <= max(planning peak, 3.3 GiB)`` (the controller's ruling). The
   planning peaks of 01 §7 are all below the 3.3 GiB envelope of prereg §12.2 (largest: B3 Arm P,
   1.82 GiB), so the limit is the envelope for every shape. On the CPU the peak is ``null``.
-* Budget: on CUDA every child attempt (killed ones included) is one ledger row in
+* Budget: on CUDA every child attempt (killed ones included, and one cut short by an abort,
+  outcome ``interrupted``) is one ledger row in
   ``results/budget.csv``, run id ``{phase}-smoke``, category ``reserve/phase-smoke``, its
-  ``CLOCK_MONOTONIC`` wall time. So is the determinism test, with ``cuda_gpu_s`` 0, because
-  nothing meters its CUDA seconds. The CPU charges nothing.
+  ``CLOCK_MONOTONIC`` wall time. So are the probe child and the determinism test, with
+  ``cuda_gpu_s`` 0, because nothing meters their CUDA seconds. The CPU charges nothing.
 * A child that *refuses* (R17 exit 2, 3, 4 or 6) stops the smoke: the refusal is a fact about
-  the code, the data or the environment, and every later shape would refuse the same way (e.g.
-  PF11 before ``results/env_baseline.json`` is recorded). A crash or a failed check fails its
+  the code, the data or the environment, and every later shape would refuse the same way (the
+  preflight-only run above catches most of these first). A crash or a failed check fails its
   shape and the smoke moves on, so one result names every broken shape.
+* An exception in this process once the shapes have started, ``KeyboardInterrupt`` included,
+  kills the running child's whole group (``run_attempt`` and every helper child do so on the
+  way out, and wait for it to be gone), then writes the partial result with ``aborted`` set and
+  ``pass`` false, then propagates. Measured shapes keep their records; the rest say ``aborted``
+  or ``not run``.
 
 Where it writes
 ---------------
 Run directories under ``runs/smoke/{phase}-{commit12}/`` (the only place ``--smoke-steps`` may
 train, ``runner.run``); an existing run directory there is refused, never reused, because a
-leftover checkpoint would turn child 1 into a replay (so is an existing ``determinism-gpu/`` on
-CUDA). The result is ``results/smoke/{phase}.json``, written atomically whether or not it
-passed: ``{commit, utc, device, steps, runs_root, shapes: [...], determinism_gpu, pass}``, one
+leftover checkpoint would turn child 1 into a replay (so is an existing ``probe/``, and on CUDA
+``determinism-gpu/``). The result is ``results/smoke/{phase}.json``, written atomically whether
+or not it passed: ``{commit, utc, device, steps, runs_root, shapes: [...], determinism_gpu,
+aborted, pass}`` (``aborted``: null, or the exception that cut the smoke short), one
 ``shapes`` entry per planned shape (``pool_slug, backbone, arm, base_run_id, finite, resumed,
 killed_mid_run, peak_vram_bytes, train_wall_s, probe_s, exit_codes, errors``; ``errors`` empty =
 the shape passed).
@@ -102,12 +124,15 @@ train row (an added S-pilot shape: its p1b run id, whose config must exist by th
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
 import signal
 import subprocess
+import sys
 import time
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -147,6 +172,12 @@ DETERMINISM_TEST = Path("tests/train/test_train_resume.py")
 ALLOW_CUDA_TESTS_ENV = "JEPA_MU_ALLOW_CUDA_TESTS"  # tests/conftest.py
 DETERMINISM_TIMEOUT_S = 3600.0  # the test's own limit is 900 s; this is the outer bound
 DETERMINISM_EVENT = "determinism_warning"  # utils.log EVENT_KINDS, written by train.loop
+PREFLIGHT_ONLY_FLAG = "--preflight-only"  # runner.run
+PREFLIGHT_TIMEOUT_S = 600.0  # the real preflight takes seconds (nvidia-smi, git, the venv)
+PROBE_DIR = "probe"  # under the smoke runs root: the probe child's result
+PROBE_RESULT = "result.json"
+PROBE_TIMEOUT_S = 3600.0  # every shape's features and probe fit, in one child
+DEVICES = ("cuda", "cpu")
 # prereg §12.2 "The VRAM envelope" (analysis.p1.VRAM_LIMIT_GIB; restated: that module imports torch)
 VRAM_ENVELOPE_GIB = 3.3
 # A smoke run stops at its horizon: max_steps = N, or, where the config's max_epochs * spe < N
@@ -159,6 +190,15 @@ CKPT_LAST = Path("ckpt") / "last.pt"  # train.checkpoint CKPT_DIR / LAST
 
 class SmokeRefused(ValueError):
     """The smoke cannot start as asked; nothing was launched."""
+
+
+class SmokePreflightRefused(SmokeRefused):
+    """The preflight of the first base run (``runner.run ... --preflight-only``) refused, before
+    the smoke created anything; ``lines`` are what it printed, ``code`` its exit code."""
+
+    def __init__(self, message: str, *, code: int, lines: Sequence[str]) -> None:
+        super().__init__(message)
+        self.code, self.lines = code, list(lines)
 
 
 @dataclass(frozen=True)
@@ -248,6 +288,50 @@ def _killpg(pgid: int) -> None:
         pass  # already gone
 
 
+def _abandon(proc: subprocess.Popen) -> None:
+    """The smoke is unwinding (an exception, Ctrl-C): kill the child's whole group, wait,
+    bounded, until no member is alive, and reap the child (the caller re-raises)."""
+    _killpg(proc.pid)
+    q.empty_group(proc.pid, grace_s=GROUP_GRACE_S)
+    try:
+        proc.wait(timeout=GROUP_GRACE_S)
+    except subprocess.TimeoutExpired:
+        pass  # unkillable (uninterruptible sleep): the interrupt still propagates
+
+
+def _wait(proc: subprocess.Popen, timeout_s: float) -> tuple[int, bool]:
+    """``(exit code, timed out)``: a child still running after ``timeout_s`` has its group
+    killed (its code is then ``-SIGKILL``)."""
+    try:
+        return proc.wait(timeout=timeout_s), False
+    except subprocess.TimeoutExpired:
+        _killpg(proc.pid)
+        return proc.wait(), True
+
+
+def _run_bounded(
+    argv: Sequence[str], env: Mapping[str, str], timeout_s: float, **popen: Any
+) -> tuple[int, str | None]:
+    """A helper child (probe, preflight, determinism): cwd = repo root, stdin closed, its own
+    session; ``(exit code, captured output if popen asked for a pipe)``. On return, or on any
+    exception (Ctrl-C included), its group is gone."""
+    proc = subprocess.Popen(
+        list(argv), cwd=REPO_ROOT, env=dict(env), stdin=subprocess.DEVNULL,
+        start_new_session=True, **popen,
+    )  # fmt: skip
+    try:
+        try:
+            out, _ = proc.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            _killpg(proc.pid)
+            out, _ = proc.communicate()
+    except BaseException:
+        _abandon(proc)
+        raise
+    q.empty_group(proc.pid, grace_s=GROUP_GRACE_S)
+    return proc.returncode, out
+
+
 def run_attempt(
     argv: Sequence[str], env: Mapping[str, str], run_dir: Path, *, kill_at_checkpoint: bool
 ) -> _Attempt:
@@ -257,29 +341,29 @@ def run_attempt(
     killed, and the call waits until no live member remains, for at most :data:`GROUP_GRACE_S`
     (``runner.queue.empty_group``). ``group_gone`` says whether that happened. The caller launches
     the next child only when it did, so that child never races a writer of the run, and on CUDA
-    never meets a dying context in its PF10 check."""
+    never meets a dying context in its PF10 check. Any exception here, ``KeyboardInterrupt``
+    included, kills the child's group before it propagates: no trainer outlives the smoke."""
     run_dir = Path(run_dir)
     t0, start_utc = time.monotonic(), utc_now()
     proc = launch_child(argv, env, run_dir)
     deadline = t0 + CHILD_TIMEOUT_S
     killed = timed_out = False
-    if kill_at_checkpoint:
-        while proc.poll() is None and not (run_dir / CKPT_LAST).exists():
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-            time.sleep(POLL_S)
-        if proc.poll() is None:
-            killed = not timed_out
-            _killpg(proc.pid)
-        rc = proc.wait()
-    else:
-        try:
-            rc = proc.wait(timeout=CHILD_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            _killpg(proc.pid)
+    try:
+        if kill_at_checkpoint:
+            while proc.poll() is None and not (run_dir / CKPT_LAST).exists():
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    break
+                time.sleep(POLL_S)
+            if proc.poll() is None:
+                killed = not timed_out
+                _killpg(proc.pid)
             rc = proc.wait()
+        else:
+            rc, timed_out = _wait(proc, CHILD_TIMEOUT_S)
+    except BaseException:
+        _abandon(proc)
+        raise
     gone = q.empty_group(proc.pid, grace_s=GROUP_GRACE_S)
     killed = killed and rc == -signal.SIGKILL  # it may have exited on its own just before
     status = run.read_status(run_dir) or {}
@@ -342,9 +426,8 @@ def determinism_command(basetemp: Path, junit: Path) -> list[str]:
     puts the test's run directories where their warnings can be counted; ``--junitxml`` tells a
     skip from a pass; ``-p no:cacheprovider`` keeps pytest from writing into the repository."""
     return [
-        "uv", "run", "--frozen", "--offline", "--no-sync", "python", "-I", "-m", "pytest",
-        "-m", "gpu", "-q", str(DETERMINISM_TEST), "-p", "no:cacheprovider",
-        f"--basetemp={basetemp}", f"--junitxml={junit}",
+        *q.UV_RUN, "python", "-I", "-m", "pytest", "-m", "gpu", "-q", str(DETERMINISM_TEST),
+        "-p", "no:cacheprovider", f"--basetemp={basetemp}", f"--junitxml={junit}",
     ]  # fmt: skip
 
 
@@ -354,25 +437,10 @@ def determinism_env(commit: str) -> dict[str, str]:
 
 
 def run_determinism_child(argv: Sequence[str], env: Mapping[str, str], log: Path) -> int:
-    """The default :data:`DeterminismRunner`: like a smoke child (cwd = repo root, stdin closed,
-    output to ``log``, its own session), at most :data:`DETERMINISM_TIMEOUT_S`, then the group
-    emptied. A timed-out run returns the kill's ``-SIGKILL``."""
+    """The default :data:`DeterminismRunner`: a helper child with its output appended to
+    ``log``, at most :data:`DETERMINISM_TIMEOUT_S` (a timed-out run returns ``-SIGKILL``)."""
     with open(log, "ab") as out:
-        proc = subprocess.Popen(
-            list(argv),
-            cwd=REPO_ROOT,
-            env=dict(env),
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    try:
-        rc = proc.wait(timeout=DETERMINISM_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        _killpg(proc.pid)
-        rc = proc.wait()
-    q.empty_group(proc.pid, grace_s=GROUP_GRACE_S)
+        rc, _ = _run_bounded(argv, env, DETERMINISM_TIMEOUT_S, stdout=out, stderr=subprocess.STDOUT)
     return rc
 
 
@@ -522,6 +590,112 @@ def probe_shape(run_dir: Path, data: TrainData, *, device: torch.device) -> dict
     return {"finite": finite, "probe_s": time.perf_counter() - t0}
 
 
+# --------------------------------------------------------------------------- the probe child
+
+# (argv, env) -> exit code: the probe child's seam (a test replaces it; nothing else does).
+ProbeRunner = Callable[[Sequence[str], Mapping[str, str]], int]
+# (argv, env) -> (exit code, its merged output): the --preflight-only child's seam.
+PreflightRunner = Callable[[Sequence[str], Mapping[str, str]], tuple[int, str]]
+
+
+def probe_command(
+    device: str, data_root: Path | None, out: Path, run_dirs: Sequence[Path]
+) -> list[str]:
+    """The probe child (module docstring): ``python -I -m jepa_mu.runner.smoke probe``."""
+    argv = [*q.UV_RUN, "python", "-I", "-m", "jepa_mu.runner.smoke", "probe",
+            "--device", device, "--out", str(out)]  # fmt: skip
+    if data_root is not None:
+        argv += ["--data-root", str(data_root)]
+    return [*argv, *(str(d) for d in run_dirs)]
+
+
+def run_probe_child(argv: Sequence[str], env: Mapping[str, str]) -> int:
+    """The default :data:`ProbeRunner`: a helper child that shares this process's stdout and
+    stderr (a probe's traceback reaches the operator), at most :data:`PROBE_TIMEOUT_S`."""
+    return _run_bounded(argv, env, PROBE_TIMEOUT_S)[0]
+
+
+def run_preflight_child(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
+    """The default :data:`PreflightRunner`: a helper child, its output captured."""
+    rc, out = _run_bounded(argv, env, PREFLIGHT_TIMEOUT_S, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True)  # fmt: skip
+    return rc, out or ""
+
+
+def _one_line(e: BaseException) -> str:
+    text = " ".join(str(e).split())
+    return f"{type(e).__name__}: {text}" if text else type(e).__name__
+
+
+def probe_main(argv: Sequence[str]) -> int:
+    """The probe child's body: step 4 for every run directory given, one data load per
+    ``(pool_slug, dataset)``, the result written atomically to ``--out`` as ``{run dir:
+    {finite, probe_s, error}}``. A shape whose config read, data load or probe raises gets
+    ``error`` (``probe crashed: <type>: <msg>``) and its traceback on stderr; the others go on.
+    Exit 0 once the result is written."""
+    ap = argparse.ArgumentParser(prog="python -I -m jepa_mu.runner.smoke probe")
+    ap.add_argument("--device", choices=DEVICES, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--data-root", type=Path, default=None)
+    ap.add_argument("run_dirs", nargs="+")
+    a = ap.parse_args(argv)
+
+    import torch
+
+    from jepa_mu.data.registry import DEFAULT_DATA_ROOT
+    from jepa_mu.train.data import load_train_data
+    from jepa_mu.utils.seeding import apply_process_flags
+
+    apply_process_flags()  # TF32 off (encode_pooled refuses otherwise), deterministic kernels
+    device = torch.device(a.device)
+    data_root = a.data_root or DEFAULT_DATA_ROOT
+    results: dict[str, dict] = {}
+
+    def crashed(run_dir: str, e: Exception) -> None:
+        traceback.print_exc(file=sys.stderr)
+        results[run_dir] = {"finite": None, "probe_s": None,
+                            "error": f"probe crashed: {_one_line(e)}"}  # fmt: skip
+
+    # The three catches below are deliberately broad: whatever one shape raises is recorded as
+    # that shape's error (which fails the smoke, never hidden) and the other shapes still run.
+    keyed = []
+    for d in a.run_dirs:
+        try:
+            cfg = read_run_config(Path(d) / run.RUN_CONFIG)
+            keyed.append(((cfg.run.pool_slug, cfg.run.dataset), d))
+        except Exception as e:  # noqa: BLE001
+            crashed(d, e)
+    keyed.sort(key=lambda kd: kd[0])
+    for key, group in groupby(keyed, key=lambda kd: kd[0]):
+        dirs = [d for _, d in group]
+        try:
+            data = load_train_data(*key, data_root)  # train and val only (R15)
+        except Exception as e:  # noqa: BLE001
+            for d in dirs:
+                crashed(d, e)
+            continue
+        for d in dirs:
+            try:
+                results[d] = {**probe_shape(Path(d), data, device=device), "error": None}
+            except Exception as e:  # noqa: BLE001
+                crashed(d, e)
+        del data
+    atomic_write_json(a.out, results)
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``python -I -m jepa_mu.runner.smoke probe ...``: the probe child (:func:`probe_main`).
+    The smoke itself starts from ``tools/smoke.py``."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] != "probe":
+        print("usage: python -I -m jepa_mu.runner.smoke probe --device D --out PATH "
+              "[--data-root DIR] RUN_DIR... (the smoke itself: tools/smoke.py)",
+              file=sys.stderr)  # fmt: skip
+        return run.EXIT_USAGE
+    return probe_main(args[1:])
+
+
 # --------------------------------------------------------------------------- the smoke
 
 
@@ -537,7 +711,7 @@ class _ShapeResult:
     probe_s: float | None = None
     exit_codes: list[int] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
-    trained: bool = False  # child 2 finished cleanly: the probe step may run
+    trained: bool = False  # child 2 finished cleanly and left primary.pt: the probe may run
 
     def record(self) -> dict:
         pool_slug, backbone, arm = self.target.shape
@@ -574,11 +748,19 @@ def _plan(phase: str, shapes: Sequence[Shape] | None) -> list[SmokeTarget]:
         if by_shape[s] in picked:
             raise SmokeRefused(f"{s} is given twice")
         picked.append(by_shape[s])
+    if not picked:
+        raise SmokeRefused("no shapes: a smoke trains at least one (its first is preflighted)")
     return picked
 
 
 def _refusal(a: _Attempt) -> bool:
     return not a.killed and not a.timed_out and a.rc in run.REFUSAL_CODES
+
+
+def _not_run(why: str) -> dict:
+    """The ``determinism_gpu`` record of a CUDA smoke that never reached the test."""
+    return {"passed": False, "wall_s": None, "determinism_warnings": None, "exit_code": None,
+            "log": None, "errors": [f"not run: {why}"]}  # fmt: skip
 
 
 class _Smoke:
@@ -587,8 +769,32 @@ class _Smoke:
         self.runs_root, self.data_root, self.env, self.commit = runs_root, data_root, env, commit
         self.budget_path = REPO_ROOT / BUDGET
 
+    def argv(self, row: q.QueueRow) -> list[str]:
+        """A shape child's command: the queue's, plus ``--smoke-steps N``."""
+        ops = {"device": self.device, "data_root": self.data_root, "runs_root": self.runs_root}
+        return [*q.child_command(row, **ops), run.SMOKE_STEPS_FLAG, str(self.steps)]
+
+    def preflight(self, target: SmokeTarget) -> None:
+        """``runner.run <base run> ... --preflight-only`` with the children's argv and
+        environment; it writes nothing. Its lines are printed; a non-zero exit raises
+        :class:`SmokePreflightRefused` before the smoke has created anything."""
+        run_id = target.row.run_id
+        _say(f"preflight: runner.run {run_id} {PREFLIGHT_ONLY_FLAG}")
+        rc, text = run_preflight_child([*self.argv(target.row), PREFLIGHT_ONLY_FLAG], self.env)
+        lines = text.splitlines()
+        for line in lines:
+            print(line, flush=True)
+        if rc != 0:
+            raise SmokePreflightRefused(
+                f"runner.run {run_id} {PREFLIGHT_ONLY_FLAG} exited {rc}: the preflight refused "
+                "and nothing was created; fix what it names (PF11: record the env baseline, "
+                "tools/env_baseline.py), then run the smoke again",
+                code=rc,
+                lines=lines,
+            )
+
     def charge(self, res: _ShapeResult, child: int, a: _Attempt) -> None:
-        if self.device.type != "cuda":
+        if self.device != "cuda":
             return  # the CPU charges nothing
         if child == 1 and a.killed:
             outcome = "interrupted"
@@ -599,15 +805,33 @@ class _Smoke:
                        cuda_gpu_s=float(a.status.get(run.F_CUDA_GPU_S) or 0.0),
                        start_utc=a.start_utc, outcome=outcome)  # fmt: skip
 
+    def charge_probe_child(self, note: str, t0: float, start_utc: str, outcome: str) -> None:
+        """One ledger row for the probe child on CUDA: its wall time, ``cuda_gpu_s`` 0 (nothing
+        meters it), like the determinism test's row."""
+        if self.device == "cuda":
+            _charge(self.budget_path, phase=self.phase, commit=self.commit,
+                    wall_s=time.monotonic() - t0, cuda_gpu_s=0.0, start_utc=start_utc,
+                    outcome=outcome, note=note)  # fmt: skip
+
     def train(self, res: _ShapeResult) -> bool:
         """Children 1 and 2 of one shape, then the checks; False when a child refused (the
         smoke stops)."""
-        ops = {"device": self.device.type, "data_root": self.data_root, "runs_root": self.runs_root}
-        argv = [*q.child_command(res.target.row, **ops), run.SMOKE_STEPS_FLAG, str(self.steps)]
+        argv = self.argv(res.target.row)
         res.run_dir.mkdir(parents=True)
         walls = []
         for child in (1, 2):
-            a = run_attempt(argv, self.env, res.run_dir, kill_at_checkpoint=child == 1)
+            t0, start_utc = time.monotonic(), utc_now()
+            try:
+                a = run_attempt(argv, self.env, res.run_dir, kill_at_checkpoint=child == 1)
+            except BaseException:  # the child is gone (run_attempt); its GPU time was spent
+                if self.device == "cuda":
+                    st = run.read_status(res.run_dir) or {}
+                    charge_attempt(self.budget_path, phase=self.phase, commit=self.commit,
+                                   run_id=res.target.row.run_id, child=child,
+                                   wall_s=time.monotonic() - t0,
+                                   cuda_gpu_s=float(st.get(run.F_CUDA_GPU_S) or 0.0),
+                                   start_utc=start_utc, outcome="interrupted")  # fmt: skip
+                raise
             self.charge(res, child, a)
             res.exit_codes.append(a.rc)
             walls.append(a.wall_s)
@@ -631,45 +855,79 @@ class _Smoke:
             if child == 2 and a.rc != 0:
                 res.errors.append(f"child 2 exit {a.rc}: {a.status.get(run.F_EXIT_CAUSE)}")
         res.train_wall_s = sum(walls)
-        fields, errors = trained_checks(res.run_dir, self.device.type)
+        fields, errors = trained_checks(res.run_dir, self.device)
         res.finite, res.resumed = fields["finite"], fields["resumed"]
         res.peak_vram_bytes = fields["peak_vram_bytes"]
         res.errors += errors
-        res.trained = not res.errors and (res.run_dir / "primary.pt").is_file()
+        if not res.errors and not (res.run_dir / "primary.pt").is_file():
+            res.errors.append("no primary.pt after child 2: nothing to probe")
+        res.trained = not res.errors
         return True
 
     def probes(self, results: Sequence[_ShapeResult]) -> None:
-        """Step 4 for every cleanly trained shape, one data load per (pool_slug, dataset)."""
-        from jepa_mu.data.registry import DEFAULT_DATA_ROOT
-        from jepa_mu.train.data import load_train_data
-
-        data_root = self.data_root or DEFAULT_DATA_ROOT
-        todo = []
-        for res in results:
-            if res.trained:
-                cfg = read_run_config(res.run_dir / run.RUN_CONFIG)
-                todo.append(((cfg.run.pool_slug, cfg.run.dataset), res))
-        todo.sort(key=lambda kr: kr[0])
-        for key, group in groupby(todo, key=lambda kr: kr[0]):
-            data = load_train_data(*key, data_root)  # train and val only (R15)
-            for _, res in group:
-                out = probe_shape(res.run_dir, data, device=self.device)
-                res.probe_s = out["probe_s"]
-                if not out["finite"]:
+        """Step 4 for every cleanly trained shape, in ONE child process (module docstring), whose
+        result file is read here. A shape without a clean result in it fails."""
+        todo = [r for r in results if r.trained]
+        if not todo:
+            return
+        base = self.runs_root / PROBE_DIR
+        base.mkdir()
+        out = base / PROBE_RESULT
+        _say(f"probes: {len(todo)} shapes in one child process")
+        argv = probe_command(self.device, self.data_root, out, [r.run_dir for r in todo])
+        t0, start_utc, note = time.monotonic(), utc_now(), f"probe child: {len(todo)} shapes"
+        try:
+            rc = run_probe_child(argv, self.env)
+        except BaseException:
+            self.charge_probe_child(note, t0, start_utc, "interrupted")
+            raise
+        self.charge_probe_child(note, t0, start_utc, "done" if rc == 0 else "failed")
+        got = json.loads(out.read_text(encoding="utf-8")) if rc == 0 and out.is_file() else None
+        for res in todo:
+            rec = None if got is None else got.get(str(res.run_dir))
+            if rec is None:
+                res.errors.append(f"probe: no result (probe child exit {rc}, {out}); its "
+                                  "traceback, if any, is on stderr")  # fmt: skip
+            elif rec["error"] is not None:
+                res.errors.append(rec["error"])
+            else:
+                res.probe_s = rec["probe_s"]
+                if not rec["finite"]:
                     res.finite = False
                     res.errors.append("medprobe/val features or the probe head not finite")
-                _say(f"{res.target.row.run_id} probe {res.probe_s:.1f} s finite={res.finite}")
-            del data
-        import torch
+            done = res.probe_s is not None
+            state = f"{res.probe_s:.1f} s finite={res.finite}" if done else res.errors[-1]
+            _say(f"{res.target.row.run_id} probe {state}")
 
-        if torch.cuda.is_initialized():  # hand the cached blocks back before the determinism test
-            torch.cuda.empty_cache()
+
+def _doc(smoke: _Smoke, results: Sequence[_ShapeResult], det: dict | None,
+         aborted: str | None) -> dict:  # fmt: skip
+    clean = aborted is None and all(not r.errors for r in results)
+    return {
+        "commit": smoke.commit,
+        "utc": utc_now(),
+        "device": smoke.device,
+        "steps": smoke.steps,
+        "runs_root": str(smoke.runs_root),
+        "shapes": [r.record() for r in results],
+        "determinism_gpu": det,
+        "aborted": aborted,
+        "pass": clean and (det is None or det["passed"]),
+    }
+
+
+def _write_result(out_path: Path, doc: dict) -> dict:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(out_path, doc)
+    written = json.loads(out_path.read_text(encoding="utf-8"))
+    _say(f"wrote {out_path}: pass={written['pass']}")
+    return written
 
 
 def run_smoke(
     phase: str,
     *,
-    device: torch.device,
+    device: str,
     steps: int = 50,
     runs_root: Path | None = None,
     data_root: Path | None = None,
@@ -680,77 +938,100 @@ def run_smoke(
 ) -> dict:
     """Run the phase smoke (module docstring); write and return ``results/smoke/{phase}.json``.
 
+    ``device`` is ``"cuda"`` or ``"cpu"``, a string: this process never imports torch.
     ``runs_root`` defaults to ``runs/smoke/{phase}-{commit12}``, ``out`` to
     ``results/smoke/{phase}.json`` (relative paths: to the repository root). ``shapes`` (a
-    subset of :func:`smoke_shapes`, in the order given), ``child_env_extra`` (merged over the
-    queue's child environment), ``out`` and ``determinism_runner`` (replaces
+    non-empty subset of :func:`smoke_shapes`, in the order given), ``child_env_extra`` (merged
+    over the queue's child environment), ``out`` and ``determinism_runner`` (replaces
     :func:`run_determinism_child`; a fake lets a CPU test drive the CUDA path) are test seams;
-    ``tools/smoke.py`` exposes none of them. :class:`SmokeRefused` before anything is launched
-    when the request cannot run."""
+    ``tools/smoke.py`` exposes none of them.
+
+    Raises :class:`SmokeRefused` before anything is launched when the request cannot run, and
+    :class:`SmokePreflightRefused` when the first base run's preflight refuses (nothing is
+    created). An exception once the shapes have started, ``KeyboardInterrupt`` included, leaves
+    no child alive, writes the partial result (``aborted`` set, ``pass`` false) and propagates."""
+    if device not in DEVICES:
+        raise SmokeRefused(f"device must be one of {DEVICES}, got {device!r}")
     if not 1 <= steps <= run.SMOKE_STEPS_MAX:
         raise SmokeRefused(f"steps must be 1..{run.SMOKE_STEPS_MAX}, got {steps}")
     commit = q.git_head(REPO_ROOT)
     root = repo_path(runs_root) if runs_root is not None else (
         REPO_ROOT / SMOKE_RUNS / f"{phase}-{commit[:12]}"
     )  # fmt: skip
-    if not run.smoke_root_ok(root, REPO_ROOT):
+    if not run.smoke_path_ok(root, REPO_ROOT):
         raise SmokeRefused(f"{root}: a smoke runs root must lie under runs/smoke (runner.run)")
     out_path = repo_path(out) if out is not None else REPO_ROOT / RESULTS / f"{phase}.json"
     targets = _plan(phase, shapes)
     for t in targets:
         if not repo_path(CONFIGS / "runs" / f"{t.row.run_id}.yaml").is_file():
             raise SmokeRefused(f"{t.shape}: base run {t.row.run_id} has no committed config")
-        if (root / t.row.run_id).exists():
+        if os.path.lexists(root / t.row.run_id):  # a dangling symlink included
             raise SmokeRefused(
                 f"{root / t.row.run_id} already exists (an earlier smoke at this commit?): "
                 "a smoke trains fresh run directories only; move it away to re-run"
             )
-    if device.type == "cuda" and (root / DETERMINISM_DIR).exists():
-        raise SmokeRefused(f"{root / DETERMINISM_DIR} already exists: move it away to re-run")
+    for name in (PROBE_DIR, *((DETERMINISM_DIR,) if device == "cuda" else ())):
+        if os.path.lexists(root / name):
+            raise SmokeRefused(f"{root / name} already exists: move it away to re-run")
     data_abs = repo_path(data_root) if data_root is not None else None
-    env = {**q.child_env(commit, device=device.type), **(child_env_extra or {})}
+    env = {**q.child_env(commit, device=device), **(child_env_extra or {})}
     smoke = _Smoke(phase, device, steps, root, data_abs, env, commit)
+    smoke.preflight(targets[0])  # nothing is created before it passes
     results = [_ShapeResult(t, root / t.row.run_id) for t in targets]
-    _say(f"start: {len(targets)} {phase} shapes, {steps} steps, device {device.type}, "
+    _say(f"start: {len(targets)} {phase} shapes, {steps} steps, device {device}, "
          f"commit {commit}, runs root {root}")  # fmt: skip
-    stopped_at = None
-    for i, res in enumerate(results, start=1):
-        _say(f"[{i}/{len(results)}] {res.target.shape} base run {res.target.row.run_id}")
-        if not smoke.train(res):
-            stopped_at = res.target.row.run_id
-            _say(f"{stopped_at}: a child refused ({res.errors[-1]}); stopping the smoke")
-            break
-        state = "ok" if not res.errors else "; ".join(res.errors)
-        _say(f"{res.target.row.run_id} trained {res.train_wall_s:.1f} s "
-             f"killed_mid_run={res.killed_mid_run}: {state}")  # fmt: skip
-    for res in results:
-        if not res.exit_codes:
-            res.errors.append(f"not run: the smoke stopped at {stopped_at} (a refusal)")
-    smoke.probes(results)
-    det = None  # the CPU: the CPU variant runs in make check
-    if device.type == "cuda":
-        if stopped_at is None:
-            _say(f"GPU resume-determinism test: pytest -m gpu {DETERMINISM_TEST}")
-            det = determinism_gpu(root, phase=phase, commit=commit, budget_path=smoke.budget_path,
-                                  runner=determinism_runner or run_determinism_child)  # fmt: skip
-            _say(f"determinism_gpu passed={det['passed']} {det['wall_s']:.1f} s, "
-                 f"{det['determinism_warnings']} determinism warnings")  # fmt: skip
-        else:
-            det = {"passed": False, "wall_s": None, "determinism_warnings": None,
-                   "exit_code": None, "log": None,
-                   "errors": [f"not run: the smoke stopped at {stopped_at} (a refusal)"]}  # fmt: skip
-    doc = {
-        "commit": commit,
-        "utc": utc_now(),
-        "device": device.type,
-        "steps": steps,
-        "runs_root": str(root),
-        "shapes": [r.record() for r in results],
-        "determinism_gpu": det,
-        "pass": all(not r.errors for r in results) and (det is None or det["passed"]),
-    }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(out_path, doc)
-    written = json.loads(out_path.read_text(encoding="utf-8"))
-    _say(f"wrote {out_path}: pass={written['pass']}")
-    return written
+    det: dict | None = None  # stays None on the CPU: the CPU variant runs in make check
+    current: _ShapeResult | None = None
+    try:
+        stopped_at = None
+        for i, res in enumerate(results, start=1):
+            _say(f"[{i}/{len(results)}] {res.target.shape} base run {res.target.row.run_id}")
+            current = res
+            if not smoke.train(res):
+                stopped_at = res.target.row.run_id
+                _say(f"{stopped_at}: a child refused ({res.errors[-1]}); stopping the smoke")
+                break
+            current = None
+            state = "ok" if not res.errors else "; ".join(res.errors)
+            _say(f"{res.target.row.run_id} trained {res.train_wall_s:.1f} s "
+                 f"killed_mid_run={res.killed_mid_run}: {state}")  # fmt: skip
+        current = None
+        for res in results:
+            if not res.exit_codes:
+                res.errors.append(f"not run: the smoke stopped at {stopped_at} (a refusal)")
+        smoke.probes(results)
+        if device == "cuda":
+            if stopped_at is None:
+                _say(f"GPU resume-determinism test: pytest -m gpu {DETERMINISM_TEST}")
+                det = determinism_gpu(root, phase=phase, commit=commit,
+                                      budget_path=smoke.budget_path,
+                                      runner=determinism_runner or run_determinism_child)  # fmt: skip
+                _say(f"determinism_gpu passed={det['passed']} {det['wall_s']:.1f} s, "
+                     f"{det['determinism_warnings']} determinism warnings")  # fmt: skip
+            else:
+                det = _not_run(f"the smoke stopped at {stopped_at} (a refusal)")
+    except BaseException as e:
+        # No child is left alive here: run_attempt and _run_bounded kill their child's group
+        # on the way out. Keep what was measured, mark what was not, write, re-raise.
+        aborted = _one_line(e)
+        for res in results:
+            if res.errors or res.probe_s is not None:
+                continue  # its verdict stands
+            if res is current or res.exit_codes:
+                res.errors.append(f"aborted: {aborted}")
+            else:
+                res.errors.append(f"not run: the smoke was aborted ({aborted})")
+        if device == "cuda" and det is None:
+            det = _not_run(f"the smoke was aborted ({aborted})")
+        _say(f"aborted ({aborted}): writing the partial result")
+        _write_result(out_path, _doc(smoke, results, det, aborted))
+        raise
+    return _write_result(out_path, _doc(smoke, results, det, None))
+
+
+if __name__ == "__main__":
+    # Run the canonical module, not this ``__main__`` copy (as runner.run does): the probe
+    # child's classes and constants are then the ones every other module imports.
+    from jepa_mu.runner.smoke import main as _main
+
+    raise SystemExit(_main())

@@ -426,6 +426,29 @@ def test_p1_rates_keying_and_idempotent_rewrite(tmp_path):
 # --------------------------------------------------------------------------- tabular caps
 
 
+def test_phase_smoke_runs_are_refused(tmp_path):
+    """A run trained with ``runner.run --smoke-steps`` (meta.json ``smoke_steps``) had its horizon
+    cut: no P1 measurement. ``p1_rates``, ``shape_rate`` and ``g2_verdict`` refuse it by name and
+    write nothing; a normal run's meta.json, which has no such key, changes nothing."""
+    runs = tmp_path / "runs"
+    _timing_dir(runs, "p1-forda-b1-jepa-s0", spe=12)
+    shape = _shape_dir(runs, "p1-forda-b2-sup-s0-shape", spe=12, t_train=4.0)
+    atomic_write_json(shape / "meta.json", {"run_id": shape.name, "starts": []})
+    assert len(_rates(p1.p1_rates(runs, tmp_path / "ok.csv"))) == 2
+    atomic_write_json(shape / "meta.json", {"run_id": shape.name, "starts": [], "smoke_steps": 50})
+    with pytest.raises(ValueError, match=r"p1-forda-b2-sup-s0-shape: a phase-smoke run"):
+        p1.p1_rates(runs, tmp_path / "smoke.csv")
+    assert not (tmp_path / "smoke.csv").exists()
+    with pytest.raises(ValueError, match="smoke_steps=50"):
+        p1.shape_rate(shape)
+    lo = _smoke_dir(tmp_path / "g2", MULO, slope=0.1, count=3)
+    hi = _smoke_dir(tmp_path / "g2", MUHI, slope=0.5, count=12)
+    assert p1.g2_verdict(lo, hi).passed
+    atomic_write_json(hi / "meta.json", {"smoke_steps": 4})
+    with pytest.raises(ValueError, match="a phase-smoke run"):
+        p1.g2_verdict(lo, hi)
+
+
 def _write_rates(path: Path, rows: list[dict]) -> None:
     with path.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=p1.RATE_COLUMNS, lineterminator="\n")

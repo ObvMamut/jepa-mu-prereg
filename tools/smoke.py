@@ -11,34 +11,41 @@ the smoke passes only if that passes too::
 
     uv run --frozen --offline python -I tools/smoke.py --phase p1 --i-confirm-gpu
 
-Every child goes through the real preflight PF01-PF11. Before ``results/env_baseline.json`` is
-recorded (``tools/env_baseline.py``, ruling R19), PF11 refuses every child, on CUDA and on the
-CPU alike, and the smoke stops at its first shape with that refusal: that is correct, not a bug.
-``--device cpu`` exists for a CPU rehearsal once a baseline exists; this tool has no way past
-the preflight (the CPU test in tests/runner/test_runner_smoke.py uses a test-only seam).
+Every child goes through the real preflight PF01-PF11, and before it creates anything the smoke
+runs that preflight once for its first shape (``runner.run <run> --preflight-only``). Before
+``results/env_baseline.json`` is recorded (``tools/env_baseline.py``, ruling R19) PF11 refuses,
+on CUDA and on the CPU alike: the smoke prints the preflight's lines and exits 3 having created
+nothing, so recording the baseline and running again is all it takes. That is correct, not a
+bug. ``--device cpu`` exists for a CPU rehearsal once a baseline exists; this tool has no way
+past the preflight (the CPU test in tests/runner/test_runner_smoke.py uses a test-only seam).
+
+This process never imports torch (a CUDA context here would make every child's GPU-idle check,
+PF10, refuse); the feature pass runs in its own short-lived child (``runner.smoke``). Ctrl-C
+stops the running child's whole process group and writes the partial result (``pass`` false).
 
 Exit status: 0 the smoke passed, 1 it ran and failed (the JSON names every failed shape),
-2 usage or a refusal before anything was launched.
+2 usage or a refusal before anything was launched, 3 the preflight refused (nothing created).
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CUBLAS_WORKSPACE_CONFIG = ":4096:8"  # must be in the environment before torch initializes CUDA
 PHASES = ("p1",)
+EXIT_PREFLIGHT_REFUSED = 3
 
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
-        epilog="Before results/env_baseline.json exists, the real preflight refuses every child "
-        "(PF11: no baseline), on CUDA and on the CPU: the smoke then stops at its first shape "
-        "with that refusal, which is correct. Record the baseline first (tools/env_baseline.py).",
+        epilog="Before creating anything, the smoke runs the real preflight once for its first "
+        "shape (runner.run <run> --preflight-only). Before results/env_baseline.json exists it "
+        "refuses (PF11: no baseline), on CUDA and on the CPU: the smoke prints its lines and "
+        "exits 3 having created nothing, which is correct. Record the baseline "
+        "(tools/env_baseline.py), then run the smoke again.",
     )
     ap.add_argument("--phase", choices=PHASES, required=True)
     ap.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
@@ -56,20 +63,15 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.device == "cuda" and not a.i_confirm_gpu:
         ap.error("the smoke trains on the GPU; pass --i-confirm-gpu to start it")
-    # Before torch is imported (a no-op for the variables when it already is, as in tests). No
-    # CUDA query here: this process must hold no CUDA context while a child preflights (PF10).
-    os.environ["CUBLAS_WORKSPACE_CONFIG"] = CUBLAS_WORKSPACE_CONFIG
-    if a.device == "cpu":
-        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    # No torch here, not even an import (it imports torch.cuda): this process must hold no CUDA
+    # context while a child preflights (PF10). Every child gets the queue's own environment.
+    from jepa_mu.runner.smoke import SmokePreflightRefused, SmokeRefused, run_smoke
 
-    import torch
-
-    from jepa_mu.runner.smoke import SmokeRefused, run_smoke
-    from jepa_mu.utils.seeding import apply_process_flags
-
-    apply_process_flags()  # TF32 off (feature extraction refuses without it), deterministic kernels
     try:
-        result = run_smoke(a.phase, device=torch.device(a.device), steps=a.steps)
+        result = run_smoke(a.phase, device=a.device, steps=a.steps)
+    except SmokePreflightRefused as e:
+        print(f"smoke: refused by the preflight: {e}", file=sys.stderr)
+        return EXIT_PREFLIGHT_REFUSED
     except SmokeRefused as e:
         print(f"smoke: refused: {e}", file=sys.stderr)
         return 2

@@ -25,6 +25,11 @@ What a run directory holds (what is read here)
   null (plus a ``nonfinite`` key). The rows are rebuilt into ``Snapshot`` objects and summarized by
   ``mediators.snapshots.trajectory_summary``; the slope and the counts are never re-implemented.
 * ``step0_mu.json``: only ``class_agrees`` is read.
+* ``meta.json``: only ``smoke_steps`` is read. A run trained with ``runner.run --smoke-steps``
+  (the phase smoke) has its horizon cut, so none of its numbers is a P1 measurement. Every entry
+  point here (``p1_rates``, ``shape_rate``, ``g2_verdict``, ``eval_timing``) refuses such a
+  directory with a ``ValueError`` that names it, rather than skipping it. A silently skipped
+  directory would make a rates file or a verdict look complete when it is not.
 * ``primary.pt``: weights only, ``{name: state_dict}``; the online encoder is under ``"encoder"``.
 
 Steady state (R13)
@@ -162,6 +167,8 @@ TRAIN_LOG = "train_log.csv"
 MEDIATORS = "mediators.jsonl"
 EVENTS = "events.jsonl"
 STEP0_MU = "step0_mu.json"
+META = "meta.json"
+SMOKE_STEPS_KEY = "smoke_steps"  # runner.run's meta.json key for a --smoke-steps run
 PRIMARY = "primary.pt"
 ONLINE_ENCODER = "encoder"  # the online encoder's key in primary.pt
 
@@ -247,6 +254,15 @@ def _peak(summary: Mapping) -> int | None:
 
 
 def _config(run_dir: Path) -> RunConfig:
+    meta = run_dir / META
+    if meta.is_file():
+        steps = _read_json(meta).get(SMOKE_STEPS_KEY)
+        if steps is not None:
+            raise ValueError(
+                f"{run_dir}: a phase-smoke run (meta.json {SMOKE_STEPS_KEY}={steps!r}: its horizon "
+                "was cut by runner.run --smoke-steps), not a P1 measurement; analyse the P1 runs "
+                "root, never a runs/smoke root"
+            )
     cfg = read_run_config(run_dir / CONFIG)
     if cfg.run.run_id != run_dir.name:
         raise ValueError(f"{run_dir}: config.yaml is run {cfg.run.run_id!r}, not the directory's")

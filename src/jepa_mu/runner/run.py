@@ -98,20 +98,24 @@ cannot either: PF07 and RUNCFG would refuse it, rightly. So the horizon is cut i
   ``horizon.max_steps`` with N and ``checkpoint.force_epochs`` with ``(1,)`` (so a dataset with
   fewer than N steps per epoch checkpoints mid-run, where the smoke's kill lands). The run
   directory's ``config.yaml`` stays the committed bytes, so PF07 and RUNCFG hold as for any run.
-* It is a usage error (exit 2, before any file is written) unless the resolved runs root has
-  the consecutive path components ``runs/smoke`` (production ``<repo>/runs/smoke/{phase}-
-  {commit12}``, tests ``<tmp>/runs/smoke/...``) and is not ``<repo>/runs`` itself: a real run
-  directory can never be truncated. The queue never passes the flag (``runner.queue.
-  child_command`` cannot produce it; a test checks every P1 row).
+* It is a usage error (exit 2, before any file is written) unless the run directory, resolved
+  with its symlinks, lies under ``<repo>/runs/smoke`` (production ``<repo>/runs/smoke/{phase}-
+  {commit12}/<run_id>``) or, outside ``<repo>/runs``, under a path with the consecutive
+  components ``runs/smoke`` (tests: ``<tmp>/runs/smoke/...``). So a real run directory can never
+  be truncated: not ``<repo>/runs/<run_id>``, not ``<repo>/runs/<run>/runs/smoke/...``, and not a
+  ``runs/smoke`` entry that is a symlink to one of them. The queue never passes the flag
+  (``runner.queue.child_command`` cannot produce it; a test checks every P1 row).
 * ``meta.json`` records ``"smoke_steps": N`` at the first start. A restart whose
   ``--smoke-steps`` differs from the recorded value, or is absent where one was recorded (or
   the reverse), is a usage error (exit 2) before training: the checkpoint identity hashes the
   committed file, which is the same for both horizons, so this check is what keeps one run
   directory on one horizon.
 
-``--preflight-only`` runs the same checks, prints them and exits 0 or 3. It takes no lock and
-writes nothing, not even the run directory: an empty run directory would make the queue halt on
-an "orphan" (``runner.queue.reconcile``).
+``--preflight-only`` makes the same decision a start would (:func:`child_preflight`: the checks,
+or the test-only skip under its conditions, or a TESTSKIP refusal), prints it and exits 0 or 3.
+It takes no lock and writes nothing, not even the run directory: an empty run directory would
+make the queue halt on an "orphan" (``runner.queue.reconcile``). The phase smoke runs it once
+before it creates anything, so a smoke that cannot pass the preflight stops cleanly.
 
 Known residual (accepted, controller ruling for Task 14b): a ``SIGKILL`` of the queue while the
 child is still starting its interpreter, before it has taken the run lock, can cost one extra
@@ -629,14 +633,17 @@ def preflight_context(
     )
 
 
-def smoke_root_ok(runs_root: Path, repo_root: Path) -> bool:
-    """True iff ``--smoke-steps`` may train under ``runs_root`` (module docstring): its resolved
-    path has the consecutive components ``runs/smoke`` and is not ``<repo>/runs`` itself (which
-    a repository living under some ``runs/smoke`` would otherwise satisfy)."""
-    path = Path(runs_root).resolve()
-    if path == (Path(repo_root) / "runs").resolve():
-        return False
-    parts, n = path.parts, len(SMOKE_ROOT_PARTS)
+def smoke_path_ok(path: Path, repo_root: Path) -> bool:
+    """True iff ``--smoke-steps`` may train at ``path``, a runs root or a run directory (module
+    docstring). The path is resolved with its symlinks, so a run directory that links elsewhere
+    is judged where it lands. Inside ``<repo>/runs`` it must lie under ``<repo>/runs/smoke``, which
+    refuses ``<repo>/runs`` itself and ``<repo>/runs/<run>/runs/smoke``. Outside the repository's
+    runs it must have the consecutive components ``runs/smoke`` (a test's ``<tmp>/runs/smoke/...``)."""
+    p = Path(path).resolve()
+    repo_runs = (Path(repo_root) / "runs").resolve()
+    if p.is_relative_to(repo_runs):
+        return p.is_relative_to(repo_runs / "smoke")
+    parts, n = p.parts, len(SMOKE_ROOT_PARTS)
     return any(parts[i : i + n] == SMOKE_ROOT_PARTS for i in range(len(parts) - n + 1))
 
 
@@ -1131,9 +1138,10 @@ class _Child:
             **trained.summary_extra,
         }
         atomic_write_json(run_dir / SUMMARY_FILE, summary)
-        meta_path = run_dir / META_FILE
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        atomic_write_json(meta_path, {**meta, "end_utc": end_utc})
+        meta = read_meta(run_dir)  # MetaUnreadable: a crash, and the restart refuses (RUNDEV)
+        if meta is None:
+            raise MetaUnreadable(f"{run_dir / META_FILE}: missing at finish (this start wrote it)")
+        atomic_write_json(run_dir / META_FILE, {**meta, "end_utc": end_utc})
         write_status(run_dir, state="evaluating")
         fields: dict[str, Any] = {F_STATE: "done"}
         gpu_s = attempt_gpu_s(run_dir, out)
@@ -1181,17 +1189,18 @@ def main(
     if not RUN_ID_RE.fullmatch(args.run_id):
         ap.error(f"{args.run_id!r} is not a run id (05 §2.3)")
     runs_root = repo_path(args.runs_root if args.runs_root is not None else "runs")
-    if args.smoke_steps is not None and not smoke_root_ok(runs_root, REPO_ROOT):
-        ap.error(f"{SMOKE_STEPS_FLAG} needs a runs root under {'/'.join(SMOKE_ROOT_PARTS)} "
-                 f"(and never {REPO_ROOT / 'runs'}), got {runs_root}")  # fmt: skip
     run_dir = runs_root / args.run_id
+    if args.smoke_steps is not None and not smoke_path_ok(run_dir, REPO_ROOT):
+        ap.error(f"{SMOKE_STEPS_FLAG} needs a run directory under {'/'.join(SMOKE_ROOT_PARTS)} "
+                 f"(inside {REPO_ROOT / 'runs'}: under {REPO_ROOT / 'runs' / 'smoke'}), got "
+                 f"{run_dir} (resolved: {run_dir.resolve()})")  # fmt: skip
     if args.preflight_only:
-        lines = [
-            *preflight_fn(preflight_context(args.run_id, REPO_ROOT)),
-            *run_dir_checks(run_dir, args.run_id, REPO_ROOT, args.device),
-        ]
+        lines, how = child_preflight(args.run_id, run_dir, REPO_ROOT, args.device, preflight_fn)
         for line in lines:
             print(line, flush=True)
+        if how == PREFLIGHT_SKIPPED:
+            print(f"runner.run: WARNING preflight skipped ({TEST_SKIP_ENV}; CPU test only)",
+                  file=sys.stderr, flush=True)  # fmt: skip
         return EXIT_PREFLIGHT if lines else EXIT_OK
     run_dir.mkdir(parents=True, exist_ok=True)
     try:

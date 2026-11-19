@@ -5,13 +5,16 @@ The smoke is the first GPU contact after the user's review: every P1 model shape
 the real entrypoint (``python -I -m jepa_mu.runner.run ... --smoke-steps N``) and the real
 preflight, with one kill/resume cycle per shape. Here it runs on the CPU only. The fast tests pin
 the shape list, the ``--smoke-steps`` guards in ``runner.run``, the queue's inability to emit the
-flag, the refusals before any launch, the per-shape verdict (VRAM on a CUDA-typed summary
-included), the ledger charge of the CUDA path, the wait for a killed child's process group to
-empty before child 2 starts (real ``sh`` processes), and the GPU resume-determinism step of a
-CUDA smoke, wired through a fake runner (nothing is executed). The slow test runs two shapes end
-to end on fake data past the preflight through the test-only skip. Nothing here touches the
-GPU: CUDA is hidden (tests/conftest.py), every child gets ``--device cpu``, and
-``torch.device("cuda")`` is only ever a value, which initializes nothing.
+flag, the refusals before any launch, the preflight-only run that comes before anything is
+created, the per-shape verdict (VRAM on a CUDA-typed summary included), the ledger charge of the
+CUDA path, the wait for a killed child's process group to empty before child 2 starts (real
+``sh`` processes), the probe child (a crash in one shape is that shape's error), the partial
+result of an aborted smoke (a real ``sh`` child, Ctrl-C), the GPU resume-determinism step of a
+CUDA smoke wired through fakes (nothing is executed), and, in a subprocess, that the smoke
+process never imports torch. The slow test runs two shapes end to end on fake data past the
+preflight through the test-only skip. Nothing here touches the GPU: CUDA is hidden
+(tests/conftest.py), every real child gets ``--device cpu``, and ``"cuda"`` is only ever a
+string handed to fakes.
 """
 
 import importlib.util
@@ -157,9 +160,41 @@ def test_smoke_steps_needs_a_runs_smoke_root(tmp_path, child_env, monkeypatch):
                  train_fn=_must_not_run)  # fmt: skip
     assert e.value.code == EXIT_USAGE
     assert not (tmp_path / "runs").exists() or not any((tmp_path / "runs").rglob(MULO))
-    assert run.smoke_root_ok(tmp_path / "runs" / "smoke" / "p1-abc", REPO)
-    assert not run.smoke_root_ok(REPO / "runs", REPO)
-    assert run.smoke_root_ok(REPO / "runs" / "smoke" / "p1-abc", REPO)
+
+
+def test_smoke_path_is_the_resolved_run_directory(tmp_path, child_env):
+    """The check judges the run directory itself, resolved (symlinks followed): inside
+    ``<repo>/runs`` only ``<repo>/runs/smoke/...`` qualifies, so a ``runs/smoke`` nested in a real
+    run's directory does not; outside it, a ``runs/smoke`` component is needed (pure path checks
+    on the repository: nothing is created under its ``runs/``)."""
+    ok = run.smoke_path_ok
+    assert ok(REPO / "runs" / "smoke" / "p1-abc" / TIMING, REPO)
+    assert ok(tmp_path / "runs" / "smoke" / "p1-abc" / TIMING, REPO)
+    assert not ok(REPO / "runs", REPO) and not ok(REPO / "runs" / TIMING, REPO)
+    assert not ok(REPO / "runs" / TIMING / "runs" / "smoke" / "x", REPO)
+    assert not ok(REPO / "runs" / "smokehouse" / "x", REPO)
+    assert not ok(tmp_path / "runs" / "smok" / TIMING, REPO)
+    root = tmp_path / "runs" / "smoke" / "p1-test"
+    root.mkdir(parents=True)
+    elsewhere = tmp_path / "real" / TIMING
+    elsewhere.mkdir(parents=True)
+    (root / TIMING).symlink_to(elsewhere)  # the root qualifies, the run directory lands outside
+    assert ok(root, REPO) and not ok(root / TIMING, REPO)
+    for extra in ((), ("--preflight-only",)):
+        with pytest.raises(SystemExit) as e:
+            run.main(_argv(TIMING, root, "--smoke-steps", "5", *extra),
+                     preflight_fn=_must_not_run, train_fn=_must_not_run)  # fmt: skip
+        assert e.value.code == EXIT_USAGE
+    assert list(elsewhere.iterdir()) == []
+    into_repo = "p1-adult-b3-sup-s0-shape"  # a dangling link to where the queue keeps real runs
+    (root / into_repo).symlink_to(REPO / "runs" / into_repo)
+    assert not ok(root / into_repo, REPO)
+    with pytest.raises(SystemExit) as e:
+        run.main(_argv(into_repo, root, "--smoke-steps", "5"), preflight_fn=_must_not_run,
+                 train_fn=_must_not_run)  # fmt: skip
+    assert e.value.code == EXIT_USAGE
+    (root / MULO).symlink_to(tmp_path / "runs" / "smoke" / "other" / MULO)  # smoke to smoke: fine
+    assert ok(root / MULO, REPO)
 
 
 def test_smoke_steps_override_in_memory_and_recorded(tmp_path, child_env):
@@ -272,27 +307,141 @@ def test_unreadable_meta_is_a_rundev_refusal(tmp_path, child_env, capsys, monkey
     assert (run_dir / "meta.json").read_text() == bad["truncated"]
 
 
+# --------------------------------------------------------------------------- run.py: finish, preflight-only
+
+
+def test_finish_reads_meta_through_read_meta(tmp_path, child_env):
+    """Step 8 reads meta.json through ``read_meta``: one broken while the run trained is a
+    ``MetaUnreadable`` crash (recorded, exit 1; the restart's RUNDEV then refuses), never a bare
+    JSON error, and its bytes are left for a human."""
+    runs = tmp_path / "runs"
+
+    def corrupting(cfg, run_dir, **kw):
+        (run_dir / "meta.json").write_text("{", encoding="utf-8")
+        return _trainer()(cfg, run_dir, **kw)
+
+    with pytest.raises(run.MetaUnreadable):
+        run.main(_argv(TIMING, runs), preflight_fn=_passes, train_fn=corrupting)
+    st = read_status(runs / TIMING)
+    assert st["exit_code"] == run.EXIT_CRASH and "MetaUnreadable" in st["exit_cause"], st
+    assert (runs / TIMING / "meta.json").read_text() == "{"
+
+
+def test_preflight_only_makes_the_start_decision_and_writes_nothing(
+    tmp_path, child_env, capfd, monkeypatch
+):
+    """``--preflight-only`` decides as a start would (``child_preflight``): the preflight's lines,
+    or the test-only skip where a start would honour it (a warning on stderr), or the TESTSKIP
+    refusal where it would not. It writes nothing, not even the runs root."""
+    root = tmp_path / "runs" / "smoke" / "p1-test"
+    argv = _argv(TIMING, root, "--smoke-steps", "4", "--preflight-only")
+    assert run.main(argv, preflight_fn=_passes, train_fn=_must_not_run) == 0
+
+    def fails(ctx):
+        return ["PREFLIGHT-FAIL PF11 no baseline (test)"]
+
+    assert run.main(argv, preflight_fn=fails, train_fn=_must_not_run) == EXIT_PREFLIGHT
+    assert capfd.readouterr().out.splitlines() == ["PREFLIGHT-FAIL PF11 no baseline (test)"]
+    monkeypatch.setenv(TEST_SKIP_ENV, TEST_SKIP_VALUE)
+    assert run.main(argv, preflight_fn=_must_not_run, train_fn=_must_not_run) == 0
+    got = capfd.readouterr()
+    assert got.out == "" and "preflight skipped" in got.err
+    cuda = [TIMING, "--runs-root", str(root), "--device", "cuda", "--smoke-steps", "4",
+            "--preflight-only"]  # fmt: skip
+    assert run.main(cuda, preflight_fn=_must_not_run, train_fn=_must_not_run) == EXIT_PREFLIGHT
+    assert capfd.readouterr().out.startswith("PREFLIGHT-FAIL TESTSKIP")  # the skip is CPU-only
+    assert not (tmp_path / "runs").exists()
+
+
 # --------------------------------------------------------------------------- run_smoke pieces
 
 
+def _preflight_ok(calls: list | None = None):
+    """A ``PreflightRunner`` that passes (nothing is executed)."""
+
+    def runner(argv, env):
+        if calls is not None:
+            calls.append((list(argv), dict(env)))
+        return 0, ""
+
+    return runner
+
+
 def test_run_smoke_refuses_before_any_launch(tmp_path, monkeypatch):
-    """An existing run directory (an earlier smoke at this commit), an unknown shape, a steps
-    value out of range or a runs root outside ``runs/smoke``: refused, nothing launched."""
+    """An existing run directory (an earlier smoke at this commit; a dangling symlink counts), an
+    existing probe directory, an unknown shape, no shape, a steps value out of range, a device
+    that is not one of the smoke's strings, or a runs root outside ``runs/smoke``: refused before
+    the preflight, nothing launched."""
     monkeypatch.setattr(smoke, "launch_child", _must_not_run)
-    cpu = torch.device("cpu")
+    monkeypatch.setattr(smoke, "run_preflight_child", _must_not_run)
     root = tmp_path / "runs" / "smoke" / "p1-test"
     (root / TIMING).mkdir(parents=True)
-    kw = {"device": cpu, "runs_root": root, "out": tmp_path / "out.json"}
+    kw = {"device": "cpu", "runs_root": root, "out": tmp_path / "out.json"}
     with pytest.raises(smoke.SmokeRefused, match="already exists"):
         smoke.run_smoke("p1", shapes=[("forda", "b1", "jepa")], **kw)
+    (root / "p1-adult-b3-sup-s0-shape").symlink_to(tmp_path / "gone")
+    with pytest.raises(smoke.SmokeRefused, match="already exists"):
+        smoke.run_smoke("p1", shapes=[("adult", "b3", "sup")], **kw)
+    (root / smoke.PROBE_DIR).mkdir()
+    with pytest.raises(smoke.SmokeRefused, match="probe already exists"):
+        smoke.run_smoke("p1", shapes=[("cifar100", "b1", "jepa")], **kw)
     with pytest.raises(smoke.SmokeRefused, match="not a p1 shape"):
         smoke.run_smoke("p1", shapes=[("forda", "b9", "jepa")], **kw)
+    with pytest.raises(smoke.SmokeRefused, match="no shapes"):
+        smoke.run_smoke("p1", shapes=[], **kw)
     with pytest.raises(smoke.SmokeRefused, match="steps"):
         smoke.run_smoke("p1", shapes=[("adult", "b3", "sup")], steps=0, **kw)
+    with pytest.raises(smoke.SmokeRefused, match="device"):
+        smoke.run_smoke("p1", shapes=[("adult", "b3", "sup")], device=torch.device("cpu"),
+                        runs_root=root, out=tmp_path / "out.json")  # fmt: skip
     with pytest.raises(smoke.SmokeRefused, match="runs/smoke"):
-        smoke.run_smoke("p1", shapes=[("adult", "b3", "sup")], device=cpu,
+        smoke.run_smoke("p1", shapes=[("adult", "b3", "sup")], device="cpu",
                         runs_root=tmp_path / "runs", out=tmp_path / "out.json")  # fmt: skip
     assert not (tmp_path / "out.json").exists()
+
+
+def test_run_smoke_preflights_first_and_creates_nothing_on_refusal(tmp_path, monkeypatch, capsys):
+    """Before anything is created: ``runner.run <first base run> ... --preflight-only`` with the
+    shape children's argv and environment. A refusal prints its lines and raises
+    ``SmokePreflightRefused`` (the tool exits 3), leaving no runs root and no result, so a smoke
+    run again after the fix starts clean."""
+    monkeypatch.setattr(smoke, "launch_child", _must_not_run)
+    calls: list = []
+    lines = ["PREFLIGHT-FAIL PF11 no baseline: results/env_baseline.json is not committed"]
+
+    def refusing(argv, env):
+        calls.append((list(argv), dict(env)))
+        return EXIT_PREFLIGHT, "".join(ln + "\n" for ln in lines)
+
+    monkeypatch.setattr(smoke, "run_preflight_child", refusing)
+    root, out = tmp_path / "runs" / "smoke" / "p1-test", tmp_path / "out.json"
+    extra = {"OMP_NUM_THREADS": "4"}
+    shapes = [("forda", "b1", "jepa"), ("adult", "b3", "sup")]
+    with pytest.raises(smoke.SmokePreflightRefused) as e:
+        smoke.run_smoke("p1", device="cpu", steps=4, runs_root=root, shapes=shapes,
+                        child_env_extra=extra, out=out)  # fmt: skip
+    assert e.value.code == EXIT_PREFLIGHT and e.value.lines == lines
+    assert isinstance(e.value, smoke.SmokeRefused)
+    assert lines[0] in capsys.readouterr().out.splitlines()
+    assert not (tmp_path / "runs").exists() and not out.exists()
+    ((argv, env),) = calls
+    want = q.child_command(_target(TIMING).row, device="cpu", data_root=None, runs_root=root)
+    assert argv == [*want, "--smoke-steps", "4", "--preflight-only"]
+    assert env == {**q.child_env(q.git_head(REPO), device="cpu"), **extra}
+    tool = _load("tool_smoke_pf", REPO / "tools" / "smoke.py")
+    seen: dict = {}
+    real_run_smoke = smoke.run_smoke
+
+    def seamed(phase, *, device, steps):
+        seen.update(device=device, steps=steps)
+        return real_run_smoke(phase, device=device, steps=steps, runs_root=root, shapes=shapes,
+                              out=out)  # fmt: skip
+
+    monkeypatch.setattr(smoke, "run_smoke", seamed)
+    assert tool.main(["--phase", "p1", "--device", "cpu", "--steps", "4"]) == 3
+    assert seen == {"device": "cpu", "steps": 4}  # a string: the tool imports no torch
+    assert "refused by the preflight" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists() and not out.exists()
 
 
 def _trained_dir(tmp_path: Path, *, peak, device: str, loss="0.5", stopped_by="max_steps"):
@@ -390,8 +539,7 @@ def test_child_2_launches_only_after_child_1s_group_is_gone(tmp_path, monkeypatc
         return launched[-1]
 
     monkeypatch.setattr(smoke, "launch_child", fake_launch)
-    cpu = torch.device("cpu")
-    runner = smoke._Smoke("p1", cpu, 4, tmp_path / "runs" / "smoke" / "a", None, {}, "c" * 40)
+    runner = smoke._Smoke("p1", "cpu", 4, tmp_path / "runs" / "smoke" / "a", None, {}, "c" * 40)
     res = smoke._ShapeResult(_target(TIMING), tmp_path / "runs" / "smoke" / "a" / TIMING)
     try:
         assert runner.train(res) is True
@@ -499,43 +647,322 @@ def test_run_determinism_child_mechanics(tmp_path):
     assert not q.group_alive(int(pid_file.read_text()))  # its own session: pgid = the shell's pid
 
 
+def _fake_trained(self, res) -> bool:
+    """A ``_Smoke.train`` stand-in: a clean shape, ready for the probe step (nothing runs)."""
+    res.run_dir.mkdir(parents=True)
+    res.exit_codes += [-signal.SIGKILL, 0]
+    res.finite = res.resumed = res.killed_mid_run = True
+    res.train_wall_s, res.trained = 1.0, True
+    return True
+
+
+def _probe_args(argv) -> tuple[dict[str, str], list[str]]:
+    """The probe child's options and run directories, from its argv."""
+    tail, opts, dirs = list(argv[argv.index("probe") + 1 :]), {}, []
+    while tail:
+        a = tail.pop(0)
+        if a.startswith("--"):
+            opts[a] = tail.pop(0)
+        else:
+            dirs.append(a)
+    return opts, dirs
+
+
+def _fake_probe_child(calls: list | None = None):
+    """A ``ProbeRunner`` writing a clean result for every run directory (nothing is executed)."""
+
+    def runner(argv, env):
+        if calls is not None:
+            calls.append((list(argv), dict(env)))
+        opts, dirs = _probe_args(argv)
+        result = {d: {"finite": True, "probe_s": 0.5, "error": None} for d in dirs}
+        Path(opts["--out"]).write_text(json.dumps(result), encoding="utf-8")
+        return 0
+
+    return runner
+
+
 def test_run_smoke_cuda_path_requires_the_determinism_test(tmp_path, monkeypatch):
-    """``run_smoke`` on CUDA runs the determinism step after the shapes and probes, records it
-    and passes only if it passed; on the CPU it records null and never runs it. Driven with no
-    shapes and a fake runner: ``torch.device("cuda")`` stays a value, nothing initializes CUDA."""
+    """``run_smoke`` on CUDA runs the determinism step after the shapes and the probe child,
+    records it and passes only if it passed; on the CPU it records null and never runs it. The
+    preflight, the shapes and the probe child are fakes, so ``"cuda"`` stays a string."""
     monkeypatch.setattr(smoke, "BUDGET", tmp_path / "budget.csv")  # never the repository's ledger
-    cuda, smoke_root = torch.device("cuda"), tmp_path / "runs" / "smoke"
+    monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
+    monkeypatch.setattr(smoke._Smoke, "train", _fake_trained)
+    probes: list = []
+    monkeypatch.setattr(smoke, "run_probe_child", _fake_probe_child(probes))
+    smoke_root, shape = tmp_path / "runs" / "smoke", [("forda", "b1", "jepa")]
     for name, runner, want in (("ok", _fake_pytest(0), True), ("bad", _fake_pytest(1), False)):
         out = tmp_path / f"{name}.json"
-        result = smoke.run_smoke("p1", device=cuda, shapes=[], runs_root=smoke_root / name, out=out,
-                                 determinism_runner=runner)  # fmt: skip
+        result = smoke.run_smoke("p1", device="cuda", shapes=shape, runs_root=smoke_root / name,
+                                 out=out, determinism_runner=runner)  # fmt: skip
         assert result["determinism_gpu"]["passed"] is want and result["pass"] is want
         assert result["determinism_gpu"]["determinism_warnings"] == 3
+        assert result["aborted"] is None and result["shapes"][0]["probe_s"] == 0.5
         assert json.loads(out.read_text()) == result
-    assert [r["outcome"] for r in budget._ledger(tmp_path / "budget.csv").read()] == [
-        "done",
-        "failed",
-    ]
+    rows = budget._ledger(tmp_path / "budget.csv").read()
+    assert [(r["note"].split(":")[0], r["outcome"], r["cuda_gpu_s"]) for r in rows] == [
+        ("probe child", "done", "0.0"),
+        ("determinism_gpu", "done", "0.0"),
+        ("probe child", "done", "0.0"),
+        ("determinism_gpu", "failed", "0.0"),
+    ]  # the shapes' rows come from the real train(), faked here
+    argv, env = probes[0]
+    assert argv[:9] == ["uv", "run", "--frozen", "--offline", "--no-sync", "python", "-I", "-m",
+                        "jepa_mu.runner.smoke"]  # fmt: skip
+    assert _probe_args(argv) == (
+        {"--device": "cuda", "--out": str(smoke_root / "ok" / "probe" / "result.json")},
+        [str(smoke_root / "ok" / TIMING)],
+    )
+    assert env == q.child_env(q.git_head(REPO), device="cuda")  # the children's environment
+    (smoke_root / "again" / "determinism-gpu").mkdir(parents=True)  # an earlier smoke's
     with pytest.raises(smoke.SmokeRefused, match="determinism-gpu already exists"):
-        smoke.run_smoke("p1", device=cuda, shapes=[], runs_root=smoke_root / "ok",
+        smoke.run_smoke("p1", device="cuda", shapes=shape, runs_root=smoke_root / "again",
                         out=tmp_path / "x.json", determinism_runner=_must_not_run)  # fmt: skip
-    result = smoke.run_smoke("p1", device=torch.device("cpu"), shapes=[], runs_root=smoke_root / "c",
+    result = smoke.run_smoke("p1", device="cpu", shapes=shape, runs_root=smoke_root / "c",
                              out=tmp_path / "cpu.json", determinism_runner=_must_not_run)  # fmt: skip
     assert result["determinism_gpu"] is None and result["pass"] is True
 
-    def refused(self, res):  # child 1 refuses (PF11 before the baseline): the smoke stops
+    def refused(self, res):  # child 1 refuses (a refusal the preflight-only run cannot see)
         res.exit_codes.append(EXIT_PREFLIGHT)
-        res.errors.append("child 1 refused (exit 3): PREFLIGHT-FAIL PF11 no env baseline")
+        res.errors.append("child 1 refused (exit 3): PREFLIGHT-FAIL PF10 GPU busy")
         return False
 
     monkeypatch.setattr(smoke._Smoke, "train", refused)
-    result = smoke.run_smoke("p1", device=cuda, shapes=[("forda", "b1", "jepa")],
+    monkeypatch.setattr(smoke, "run_probe_child", _must_not_run)  # nothing trained: no child
+    result = smoke.run_smoke("p1", device="cuda", shapes=[("forda", "b1", "jepa")],
                              runs_root=smoke_root / "r", out=tmp_path / "r.json",
                              determinism_runner=_must_not_run)  # fmt: skip
     det = result["determinism_gpu"]
     assert result["pass"] is False and det["passed"] is False and det["wall_s"] is None
     assert det["errors"] == [f"not run: the smoke stopped at {TIMING} (a refusal)"]
     assert not torch.cuda.is_initialized()
+
+
+# --------------------------------------------------------------------------- the probe child
+
+
+def _shape_dirs(root: Path, *run_ids: str) -> list[Path]:
+    """Run directories holding only their committed config (all the probe child reads first)."""
+    dirs = []
+    for run_id in run_ids:
+        d = root / run_id
+        d.mkdir(parents=True)
+        (d / "config.yaml").write_bytes((RUNS / f"{run_id}.yaml").read_bytes())
+        dirs.append(d)
+    return dirs
+
+
+def test_probe_child_records_a_crash_and_probes_the_others(tmp_path, monkeypatch, capsys):
+    """In the probe child, a shape whose probe raises gets ``probe crashed: <type>: <msg>`` and its
+    traceback on stderr; the other shapes are still probed, the result is written, exit 0. Data
+    and probes are stand-ins (no torch work happens here)."""
+    from jepa_mu.train import data as train_data
+    from jepa_mu.utils import seeding
+
+    bad, good = _shape_dirs(tmp_path / "runs" / "smoke" / "x", TIMING, "p1-adult-b3-sup-s0-shape")
+    loads: list = []
+    monkeypatch.setattr(train_data, "load_train_data", lambda *a: loads.append(a) or object())
+    monkeypatch.setattr(seeding, "apply_process_flags", lambda: None)  # process-wide flags
+
+    def probe(run_dir, data, *, device):
+        if run_dir == bad:
+            raise RuntimeError("boom\nsecond line")
+        return {"finite": True, "probe_s": 0.25}
+
+    monkeypatch.setattr(smoke, "probe_shape", probe)
+    out = tmp_path / "result.json"
+    assert smoke.main(["probe", "--device", "cpu", "--out", str(out), "--data-root",
+                       str(tmp_path / "data"), str(bad), str(good)]) == 0  # fmt: skip
+    assert json.loads(out.read_text()) == {
+        str(bad): {"finite": None, "probe_s": None,
+                   "error": "probe crashed: RuntimeError: boom second line"},
+        str(good): {"finite": True, "probe_s": 0.25, "error": None},
+    }  # fmt: skip
+    err = capsys.readouterr().err
+    assert "Traceback" in err and "RuntimeError: boom" in err
+    assert sorted(a[:2] for a in loads) == [("adult", "adult"), ("forda", "forda")]
+    assert smoke.main(["train"]) == EXIT_USAGE  # the module's only entry is the probe child
+
+
+def test_run_smoke_keeps_the_other_shapes_when_one_probe_crashes(tmp_path, monkeypatch):
+    """Through ``run_smoke``: the probe child (run in-process here through its real entry, with
+    a probe that raises for the first shape) leaves the crash in that shape's errors; the result
+    is written, ``pass`` false, the other shape clean with its probe time."""
+    from jepa_mu.train import data as train_data
+    from jepa_mu.utils import seeding
+
+    monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
+    monkeypatch.setattr(smoke._Smoke, "train", _fake_trained)
+    monkeypatch.setattr(train_data, "load_train_data", lambda *a: object())
+    monkeypatch.setattr(seeding, "apply_process_flags", lambda: None)
+
+    def probe(run_dir, data, *, device):
+        if run_dir.name == TIMING:
+            raise ValueError("features are NaN")
+        return {"finite": True, "probe_s": 0.75}
+
+    monkeypatch.setattr(smoke, "probe_shape", probe)
+
+    def in_process(argv, env):
+        for d in _probe_args(argv)[1]:  # what the fake train left out: the config copies
+            (Path(d) / "config.yaml").write_bytes((RUNS / f"{Path(d).name}.yaml").read_bytes())
+        return smoke.main(argv[argv.index("probe") :])
+
+    monkeypatch.setattr(smoke, "run_probe_child", in_process)
+    out = tmp_path / "out.json"
+    result = smoke.run_smoke("p1", device="cpu", shapes=[("forda", "b1", "jepa"),
+                             ("adult", "b3", "sup")], runs_root=tmp_path / "runs" / "smoke" / "x",
+                             out=out)  # fmt: skip
+    assert json.loads(out.read_text()) == result and result["pass"] is False
+    first, second = result["shapes"]
+    assert first["errors"] == ["probe crashed: ValueError: features are NaN"]
+    assert first["probe_s"] is None
+    assert second["errors"] == [] and second["probe_s"] == 0.75 and second["finite"] is True
+
+
+def test_run_smoke_fails_every_shape_when_the_probe_child_leaves_no_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
+    monkeypatch.setattr(smoke._Smoke, "train", _fake_trained)
+    monkeypatch.setattr(smoke, "run_probe_child", lambda argv, env: 1)  # died before writing
+    result = smoke.run_smoke("p1", device="cpu", shapes=[("forda", "b1", "jepa"),
+                             ("adult", "b3", "sup")], runs_root=tmp_path / "runs" / "smoke" / "x",
+                             out=tmp_path / "out.json")  # fmt: skip
+    assert result["pass"] is False
+    assert all(r["errors"][0].startswith("probe: no result (probe child exit 1")
+               for r in result["shapes"])  # fmt: skip
+
+
+# --------------------------------------------------------------------------- an aborted smoke
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_ctrl_c_mid_child_kills_its_group_and_writes_the_partial_result(
+    tmp_path, monkeypatch, device
+):
+    """``KeyboardInterrupt`` while child 1 of the first shape runs (a real ``sh`` child with a
+    grandchild in its group): the group is killed and gone, the partial result is written
+    (``aborted``, ``pass`` false, the first shape ``aborted``, the second ``not run``), and the
+    interrupt propagates. On CUDA the cut-short attempt is still one ledger row and the
+    determinism test is recorded as not run. ``"cuda"`` reaches only fakes."""
+    monkeypatch.setattr(smoke, "BUDGET", tmp_path / "budget.csv")
+    monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
+    monkeypatch.setattr(smoke, "run_probe_child", _must_not_run)
+    pid_file = tmp_path / "pgid"
+
+    def fake_launch(argv, env, run_dir):
+        script = f"echo $$ > {pid_file}.tmp; mv {pid_file}.tmp {pid_file}; sleep 300 & wait"
+        return subprocess.Popen(_sh(script), start_new_session=True)
+
+    monkeypatch.setattr(smoke, "launch_child", fake_launch)
+    real_time = smoke.time
+
+    class Interrupting:  # the poll's sleep is where Ctrl-C lands, once the child is up
+        monotonic = staticmethod(real_time.monotonic)
+
+        @staticmethod
+        def sleep(s):
+            while not pid_file.exists():
+                real_time.sleep(0.01)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(smoke, "time", Interrupting)
+    out = tmp_path / "out.json"
+    with pytest.raises(KeyboardInterrupt):
+        smoke.run_smoke("p1", device=device, steps=4, shapes=[("forda", "b1", "jepa"),
+                        ("adult", "b3", "sup")], runs_root=tmp_path / "runs" / "smoke" / "x",
+                        out=out, determinism_runner=_must_not_run)  # fmt: skip
+    pgid = int(pid_file.read_text())
+    try:
+        assert not q.group_alive(pgid), "the interrupted child's group outlived the smoke"
+    finally:
+        q.empty_group(pgid, grace_s=5.0)
+    result = json.loads(out.read_text())
+    assert result["pass"] is False and result["aborted"] == "KeyboardInterrupt"
+    first, second = result["shapes"]
+    assert first["errors"] == ["aborted: KeyboardInterrupt"]
+    assert second["errors"] == ["not run: the smoke was aborted (KeyboardInterrupt)"]
+    ledger = tmp_path / "budget.csv"
+    if device == "cuda":
+        assert result["determinism_gpu"]["errors"] == [
+            "not run: the smoke was aborted (KeyboardInterrupt)"
+        ]
+        rows = budget._ledger(ledger).read()
+        assert [(r["note"], r["outcome"]) for r in rows] == [(f"{TIMING} child 1", "interrupted")]
+    else:
+        assert result["determinism_gpu"] is None and not ledger.exists()
+
+
+# --------------------------------------------------------------------------- no torch in the smoke
+
+FOOTPRINT = """
+import importlib.util, json, sys
+from pathlib import Path
+
+from jepa_mu.runner import smoke
+
+tmp = Path(sys.argv[1])
+torch_mods = lambda: sorted(m for m in sys.modules if m.split(".")[0] == "torch")
+spec = importlib.util.spec_from_file_location("tool_smoke", "tools/smoke.py")
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+at_import = torch_mods()
+
+def trained(self, res):
+    res.run_dir.mkdir(parents=True)
+    res.exit_codes += [-9, 0]
+    res.finite = res.resumed = res.killed_mid_run = True
+    res.train_wall_s, res.trained = 1.0, True
+    return True
+
+def probe_child(argv, env):
+    tail, dirs = list(argv[argv.index("probe") + 1:]), []
+    opts = {}
+    while tail:
+        a = tail.pop(0)
+        if a.startswith("--"):
+            opts[a] = tail.pop(0)
+        else:
+            dirs.append(a)
+    rec = {d: {"finite": True, "probe_s": 0.5, "error": None} for d in dirs}
+    Path(opts["--out"]).write_text(json.dumps(rec))
+    return 0
+
+def pytest_child(argv, env, log):
+    junit = Path(next(a for a in argv if a.startswith("--junitxml=")).split("=", 1)[1])
+    junit.write_text('<testsuites><testsuite errors="0" failures="0" skipped="0" tests="1"/>'
+                     '</testsuites>')
+    log.write_text("fake\\n")
+    return 0
+
+smoke.BUDGET = tmp / "budget.csv"
+smoke.run_preflight_child = lambda argv, env: (0, "")
+smoke._Smoke.train = trained
+smoke.run_probe_child = probe_child
+real = smoke.run_smoke
+
+def seamed(phase, *, device, steps):
+    return real(phase, device=device, steps=steps, runs_root=tmp / "runs" / "smoke" / "fp",
+                shapes=[("forda", "b1", "jepa"), ("adult", "b3", "sup")],
+                out=tmp / "out.json", determinism_runner=pytest_child)
+
+smoke.run_smoke = seamed
+rc = tool.main(["--phase", "p1", "--device", "cuda", "--i-confirm-gpu"])
+print(json.dumps({"rc": rc, "at_import": at_import, "at_end": torch_mods(),
+                  "pass": json.loads((tmp / "out.json").read_text())["pass"]}))
+"""
+
+
+def test_the_smoke_process_never_imports_torch(tmp_path):
+    """The reviewer's footprint check: a fresh ``python -I`` imports ``tools/smoke.py`` and
+    ``runner.smoke``, and drives a whole CUDA smoke through the tool (preflight, shapes, probe
+    child and determinism test faked) to a pass. Not one ``torch`` module is loaded, so this
+    process can hold no CUDA context while its children preflight (PF10)."""
+    r = subprocess.run([sys.executable, "-I", "-c", FOOTPRINT, str(tmp_path)], cwd=REPO,
+                       capture_output=True, text=True, timeout=120, check=False)  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = json.loads(r.stdout.splitlines()[-1])
+    assert got == {"rc": 0, "at_import": [], "at_end": [], "pass": True}, r.stdout
 
 
 def test_gpu_marker_selects_exactly_the_cuda_resume_variant():
@@ -583,32 +1010,29 @@ def _fake_data(data_root: Path) -> None:
 
 
 @pytest.mark.slow
-def test_smoke_cpu(tmp_path, tf32_off, monkeypatch):
-    """Two shapes through the real child command (``uv run ... -m jepa_mu.runner.run``) on fake
-    data, past the preflight through the test-only skip (a tmp runs root is outside
-    ``<repo>/runs``): one kill/resume cycle each, then the medprobe features and one probe fit
-    in this process. forda b1 jepa (a timing config, spe 1: the forced epoch-1 checkpoint lands
-    mid-run) and adult b3 sup (a 1-epoch shape config: the kill lands on the stop)."""
-    monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+def test_smoke_cpu(tmp_path):
+    """Two shapes through the real child commands on fake data, past the preflight through the
+    test-only skip (a tmp runs root is outside ``<repo>/runs``): the preflight-only run, one
+    kill/resume cycle each (``uv run ... -m jepa_mu.runner.run``), then the medprobe features and
+    one probe fit in one probe child (``uv run ... -m jepa_mu.runner.smoke probe``). forda b1
+    jepa (a timing config, spe 1: the forced epoch-1 checkpoint lands mid-run) and adult b3 sup
+    (a 1-epoch shape config: the kill lands on the stop)."""
     data_root = tmp_path / "data"
     _fake_data(data_root)
     root = tmp_path / "runs" / "smoke" / "p1-test"
     out = tmp_path / "results" / "smoke" / "p1.json"
     shapes = [("forda", "b1", "jepa"), ("adult", "b3", "sup")]
+    # Every child, the probe child included: tiny ops oversubscribe on all cores.
     extra = {TEST_SKIP_ENV: TEST_SKIP_VALUE, "OMP_NUM_THREADS": "4", "MKL_NUM_THREADS": "4"}
-    threads = torch.get_num_threads()
-    torch.set_num_threads(4)  # the in-process probe step; tiny ops oversubscribe on all cores
-    try:
-        result = smoke.run_smoke("p1", device=torch.device("cpu"), steps=4, runs_root=root,
-                                 data_root=data_root, shapes=shapes, child_env_extra=extra,
-                                 out=out)  # fmt: skip
-    finally:
-        torch.set_num_threads(threads)
+    result = smoke.run_smoke("p1", device="cpu", steps=4, runs_root=root, data_root=data_root,
+                             shapes=shapes, child_env_extra=extra, out=out)  # fmt: skip
     errors = {r["base_run_id"]: r["errors"] for r in result["shapes"]}
     assert result["pass"] is True, errors
     assert json.loads(out.read_text()) == result  # returns what it wrote
     assert (result["device"], result["steps"], len(result["commit"])) == ("cpu", 4, 40)
-    assert result["determinism_gpu"] is None  # the CPU variant is make check's
+    assert result["determinism_gpu"] is None and result["aborted"] is None
+    probed = json.loads((root / "probe" / "result.json").read_text())
+    assert sorted(probed) == sorted(str(root / r["base_run_id"]) for r in result["shapes"])
     assert [(r["pool_slug"], r["backbone"], r["arm"]) for r in result["shapes"]] == shapes
     for r in result["shapes"]:
         assert r["resumed"] is True and r["finite"] is True, r

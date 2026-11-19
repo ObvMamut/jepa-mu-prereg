@@ -10,8 +10,12 @@ dependence on set or dict-of-str iteration order would show up here and nowhere 
 The runs use the real frozen b1 and b2 recipes on a fake forda split (n_train 1,024 -> spe 4,
 4 epochs, ``force_epochs (2,)``). b1 runs with no loader workers, b2 with 2 persistent workers,
 so the epoch-boundary capture of the data-order generator is exercised on the path where
-``iter(loader)`` prefetches the next permutation. The four first-wave children run at once; each
-gets the same fixed thread count, so CPU kernels reduce in the same order in every process.
+``iter(loader)`` prefetches the next permutation. On the CPU the four first-wave children run at
+once; each gets the same fixed thread count, so CPU kernels reduce in the same order in every
+process. On CUDA the processes run strictly one after another, per case the reference run to
+completion, then the run that is killed, then its resume: one CUDA trainer at a time, because four
+contexts and their models at once would contend for the 4 GB GPU, and a real run never shares the
+GPU either (its preflight, PF10, refuses a busy one; these ``train.jepa`` children have none).
 
 One test, two devices (digest 06 D13: "CPU variant in make check + GPU variant in the P1 smoke;
 both exclude timing columns"). The ``cpu`` variant runs in ``make check``. The ``cuda`` variant is
@@ -119,6 +123,92 @@ def _assert_tree_equal(a, b, where: str) -> None:
         assert a == b, where
 
 
+def _concurrent(runs: dict, data_root: Path, tmp: Path, device: str, t0: float) -> None:
+    """The CPU schedule: every reference run and every run to be killed at once; each killed run
+    is SIGKILLed once its epoch-2 checkpoint is logged, and its resume starts when it is gone."""
+    for run_id, r in runs.items():
+        r["p_ref"] = _launch(r["cfg"], r["ref"], data_root, tmp / f"{run_id}.ref.log", device)
+        r["p_kill"] = _launch(r["cfg"], r["res"], data_root, tmp / f"{run_id}.kill.log", device)
+    while True:
+        for r in runs.values():
+            if r["p_resume"] is None and r["p_kill"].poll() is None:
+                if _checkpoint_seen(r["res"], 2):
+                    r["p_kill"].send_signal(signal.SIGKILL)
+                    r["p_kill"].wait()
+            elif r["p_resume"] is None:
+                r["p_resume"] = _launch(
+                    r["cfg"], r["res"], data_root, tmp / f"{r['res'].name}.log", device
+                )
+        procs = [p for r in runs.values() for p in (r["p_ref"], r["p_kill"], r["p_resume"])]
+        if all(p is not None and p.poll() is not None for p in procs):
+            break
+        assert time.monotonic() - t0 < TIMEOUT_S, "resume test timed out"
+        time.sleep(0.02)
+
+
+def _sequential(runs: dict, data_root: Path, tmp: Path, device: str, t0: float) -> None:
+    """The CUDA schedule (module docstring): one trainer process at a time. Per case: the
+    reference run to completion; the run to be killed, SIGKILLed once its epoch-2 checkpoint is
+    logged (or left to exit first, which the kill assertion then reports) and reaped; then its
+    resume, to completion."""
+
+    def poll_until(done) -> None:
+        while not done():
+            assert time.monotonic() - t0 < TIMEOUT_S, "resume test timed out"
+            time.sleep(0.02)
+
+    for run_id, r in runs.items():
+        r["p_ref"] = _launch(r["cfg"], r["ref"], data_root, tmp / f"{run_id}.ref.log", device)
+        poll_until(lambda r=r: r["p_ref"].poll() is not None)
+        r["p_kill"] = _launch(r["cfg"], r["res"], data_root, tmp / f"{run_id}.kill.log", device)
+        poll_until(lambda r=r: r["p_kill"].poll() is not None or _checkpoint_seen(r["res"], 2))
+        if r["p_kill"].poll() is None:
+            r["p_kill"].send_signal(signal.SIGKILL)
+        r["p_kill"].wait()
+        r["p_resume"] = _launch(r["cfg"], r["res"], data_root, tmp / f"{r['res'].name}.log", device)
+        poll_until(lambda r=r: r["p_resume"].poll() is not None)
+
+
+def test_cuda_schedule_runs_one_trainer_at_a_time(tmp_path, monkeypatch):
+    """The cuda variant's schedule, driven with stand-in processes (nothing is launched): per case
+    the reference run, the run that is killed, then its resume, and no launch while another
+    trainer is still alive."""
+    procs, order = [], []
+
+    class Proc:  # alive for three polls, then exit 0; a signal ends it at once
+        def __init__(self) -> None:
+            self.polls, self.returncode = 0, None
+
+        def poll(self):
+            if self.returncode is None:
+                self.polls += 1
+                self.returncode = 0 if self.polls > 3 else None
+            return self.returncode
+
+        def send_signal(self, sig) -> None:
+            self.returncode = -sig
+
+        def wait(self):
+            while self.poll() is None:
+                pass
+            return self.returncode
+
+    def launch(config, run_dir, data_root, log, device):
+        assert device == "cuda" and all(p.returncode is not None for p in procs), order
+        order.append(log.name)
+        procs.append(Proc())
+        return procs[-1]
+
+    monkeypatch.setitem(globals(), "_launch", launch)
+    monkeypatch.setitem(globals(), "_checkpoint_seen", lambda run_dir, epoch: True)
+    runs = {run_id: {"cfg": tmp_path / f"{run_id}.yaml", "ref": tmp_path / f"{run_id}.ref",
+                     "res": tmp_path / f"{run_id}.res", "p_ref": None, "p_kill": None,
+                     "p_resume": None} for run_id, _ in CASES}  # fmt: skip
+    _sequential(runs, tmp_path, tmp_path, "cuda", time.monotonic())
+    assert order == [f"{run_id}.{k}.log" for run_id, _ in CASES for k in ("ref", "kill", "res")]
+    assert [p.returncode for p in procs] == [0, -signal.SIGKILL, 0] * len(CASES)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("device", DEVICES)
 def test_resume_equivalence_two_processes(tmp_path, device):
@@ -129,30 +219,11 @@ def test_resume_equivalence_two_processes(tmp_path, device):
     for run_id, workers in CASES:
         cfg = _config(tmp_path, run_id, workers)
         ref, res = tmp_path / f"{run_id}.ref", tmp_path / f"{run_id}.res"
-        runs[run_id] = {
-            "cfg": cfg,
-            "ref": ref,
-            "res": res,
-            "p_ref": _launch(cfg, ref, data_root, tmp_path / f"{run_id}.ref.log", device),
-            "p_kill": _launch(cfg, res, data_root, tmp_path / f"{run_id}.kill.log", device),
-            "p_resume": None,
-        }
+        runs[run_id] = {"cfg": cfg, "ref": ref, "res": res,
+                        "p_ref": None, "p_kill": None, "p_resume": None}  # fmt: skip
+    drive = _concurrent if device == "cpu" else _sequential
     try:
-        while True:
-            for r in runs.values():
-                if r["p_resume"] is None and r["p_kill"].poll() is None:
-                    if _checkpoint_seen(r["res"], 2):
-                        r["p_kill"].send_signal(signal.SIGKILL)
-                        r["p_kill"].wait()
-                elif r["p_resume"] is None:
-                    r["p_resume"] = _launch(
-                        r["cfg"], r["res"], data_root, tmp_path / f"{r['res'].name}.log", device
-                    )
-            procs = [p for r in runs.values() for p in (r["p_ref"], r["p_kill"], r["p_resume"])]
-            if all(p is not None and p.poll() is not None for p in procs):
-                break
-            assert time.monotonic() - t0 < TIMEOUT_S, "resume test timed out"
-            time.sleep(0.02)
+        drive(runs, data_root, tmp_path, device, t0)
     finally:
         for r in runs.values():
             for key in ("p_ref", "p_kill", "p_resume"):
