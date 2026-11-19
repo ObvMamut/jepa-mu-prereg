@@ -2,13 +2,14 @@
 
 Spec: 05 §6 (the table, its 32 columns, "a second write of an existing key is an error"), 06:450
 (only this module appends, under ``results/.lock``); digest B G11-G15, C1, C2, R27 and T15; digest
-A §5 (rows per checkpoint); digest C G-2 / G-7; controller rulings X4 and X5; plan rulings R9
-(the ``expected_rows`` signature, ``ANY_LR``) and R15 (a diverged seed 0's rows).
+A §5 (rows per checkpoint), G-A3 and G-A8 (status and note); digest C G-2 / G-7; controller
+rulings X4 and X5; plan rulings R9 (the ``expected_rows`` signature, ``ANY_LR``) and R15 (a diverged
+seed 0's rows); the Task 5 fix-round rulings R-T5a, R-T5b and R-T5c.
 
 **The file is append-only for the life of the study**, so its schema cannot change after the first
 row is written: any later change is a migration of a file whose whole point is that nobody edits
-it. Everything below is therefore fixed before P2, and every rule is checked on the way in
-(``validate_row``) and again on the way out (``read_results``).
+it. Everything below is therefore fixed before P2, and **every rule the reader checks is also
+checked on the way in**, so no sequence of appends can produce a file ``read_results`` refuses.
 
 Schema
 ------
@@ -31,42 +32,67 @@ Why the 12 probe rows go in **one** append batch, with the 3 kNN rows (Review Fo
 re-evaluation that reproduces the numbers is skipped row by row: ``LockedCsv`` ignores
 ``timestamp_utc`` (its ``volatile`` column) when it compares an existing key's bytes. A
 re-evaluation that picked a *different* LR would bring new test keys, which alone would append a
-second answer. But the same batch carries the 9 val rows, whose keys do not depend on the choice,
-and whose values must have changed for the choice to change: they collide, ``DuplicateKeyError``
-is raised before any byte is written, and the batch is all-or-nothing, so nothing gets in.
+second answer. But the batch must carry the 9 val rows (below), whose keys do not depend on the
+choice and whose values must have changed for the choice to change: they collide,
+``DuplicateKeyError`` is raised before any byte is written, and the batch is all-or-nothing.
 
 ``row_id`` is the sha1-12 of the key's cells joined by ``\\x1f``. ``balanced_acc`` is not a metric
 (B C2): no endpoint produces it, and H2's BA is a derived domain statistic. ``hard_ceiling`` is
 stored verbatim (X4), never relabelled ``epoch_cap``. ``stopped_by=""`` is Arm R's, and only its
-(R2: a rand run trains 0 epochs).
+(R2: a rand run trains 0 epochs). Values are floats written with ``repr`` and parsed with
+``float()``: bit-exact both ways (pandas' default parser is not; use
+``float_precision="round_trip"``). ``validate_row`` refuses any other spelling, so a re-evaluation
+cannot collide on ``"0.5"`` vs ``"0.50"``.
 
-Staging and committing
-----------------------
-The CPU eval stage calls ``stage_rows(run_dir, rows)``: it validates the whole batch and writes
-``runs/{id}/rows.csv`` atomically (a re-stage replaces it). The queue's ``COMMIT_STAGED`` calls
-``commit_staged(run_dir)``: it re-validates the staged file (it sat on disk) and appends it to
-``results.csv`` in **one** ``LockedCsv.append``, under ``results/.lock`` (06:450). A crash after
-the append is harmless: re-running appends 0.
+Which runs have rows (R-T5c)
+----------------------------
+Only unsuffixed grid runs (p2-p7) of a cell the grid may train: a primary or alternate row of
+``predictions-v1.csv`` (G3 may swap an alternate in) or one of the two grid anchors. Seeds are
+Arm P 0-2, Arm S 0-4, Arm R 0-2, and anchor cells train Arm P only. Sweep, P1 and smoke runs
+never have rows. ``validate_row`` and ``expected_rows`` call the same predicate, so the writer
+and the expected set cannot disagree. A row's ``domain`` is its cell's domain in
+``predictions-v1.csv`` (read once, sha256-checked by ``analysis.frozen.load_predictions``).
 
-``commit_staged`` runs inside the long-lived queue process, which must never load torch (or
-numpy): this module imports only stdlib, ``utils``, ``runner.plan`` and ``eval.protocol``. The one
-torch-backed dependency, ``eval.linear_probe.select_lr``, is imported inside ``read_results``.
+Status and note (digest A)
+--------------------------
+* **RD-A3** (A G-A3): a degenerate-retrieval flag is per run and puts ``flagged_degenerate`` on
+  every row of that Arm P run's *primary* checkpoint; hfix, Arm S and Arm R rows are never
+  flagged. A flagged row gives its reason in ``note`` (05 col 30): ``retrieval_flag``, or
+  ``nonfinite_features``; ``retrieval_flag`` appears on flagged rows only.
+* **RD-A8** (A G-A8): if a checkpoint's features hold a non-finite value, every row of that
+  checkpoint carries ``note=nonfinite_features``; linear, kNN and attentive report the
+  train-majority share (so the val counts tie and the test rows sit at ``select_lr``'s tie-break
+  LR), and the retrieval rows are empty and flagged.
+* ``excluded_prereg`` has no reason vocabulary yet; a later amendment can add one (adding a note
+  value only loosens the check, so old rows stay valid).
+
+Batch rules (R-T5b), checked by ``stage_rows``, ``commit_staged`` and ``read_results`` alike
+-----------------------------------------------------------------------------------------
+* No key twice; one ``top1_acc`` answer per key minus ``probe_lr``.
+* Each linear or attentive test row (except R15's) has its group's 9 val rows **in the same
+  batch**, sharing one n_val; each val value is an exact count over n_val (``value x n_val``
+  recovered and re-divided); the test row's ``probe_lr`` is ``select_lr`` of those counts.
+* Per (run, checkpoint): the run facts (epochs, ``stopped_by``, GPU-h, thermal context, mediators,
+  hashes) are one set of values; the flag covers all rows or none (RD-A3); so does the
+  non-finite note (RD-A8).
+
+``stage_rows`` writes the batch in a fixed order (primary before hfix, then endpoint, val rows
+before test rows), so every prefix of a batch, which is what a torn append can leave, still
+satisfies these rules. ``commit_staged`` re-validates the staged file (it sat on disk) and makes
+**one** ``LockedCsv.append`` under ``results/.lock``; inside that append's exclusive lock it also
+reads the file's current rows of the run and checks the batch against them, so a batch that is
+fine alone cannot add a second answer beside rows already there. A crash after the append is
+harmless: re-running appends 0. ``results/`` must already exist (a wrong ``--root`` fails, naming
+the directory; this module never creates it).
+
+Nothing here loads torch or numpy, because the long-lived queue process calls ``commit_staged``
+and, for ``rows_state``, ``read_results``/``expected_rows``/``missing_rows``. ``select_lr`` comes
+from ``eval.lr_select``, the pure-Python home ``eval.linear_probe`` re-exports (R-T5a).
 
 Reading
 -------
 ``read_results`` returns every row, whatever its ``status`` (B G12: the analysis never filters on
-status; flagged cells stay in). It re-validates each row and adds the checks a single row cannot
-make (B G11):
-
-* the key is unique, and so is the key minus ``probe_lr`` among ``top1_acc`` rows: one answer per
-  (run, endpoint, probe seed, layer, checkpoint);
-* each test row's ``probe_lr`` is ``select_lr`` of its 9 val rows, the counts being recovered as
-  ``value x n_val`` (a value that is not a count over ``n_val`` is refused). R15's
-  ``hfix_diverged`` rows are exempt: they have no val rows and ``probe_lr=""``.
-
-Values are floats written with ``repr`` and parsed with ``float()``: bit-exact both ways. (pandas'
-default parser is not; use ``float_precision="round_trip"`` there.) ``validate_row`` refuses any
-other spelling, so a re-evaluation cannot collide on ``"0.5"`` vs ``"0.50"``.
+status; flagged cells stay in), after validating each row and the batch rules over the whole file.
 
 Expected rows (B G15, T15; R9)
 ------------------------------
@@ -101,18 +127,25 @@ seeds 0-2 and the 3 kNN rows, each with ``value=""``, ``probe_lr=""``, ``stopped
 
 from __future__ import annotations
 
+import fcntl
+import functools
 import hashlib
 import math
+import os
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from jepa_mu.analysis.frozen import load_predictions
+from jepa_mu.eval.lr_select import select_lr
 from jepa_mu.eval.protocol import LAYER, PROBE_LRS, PROBE_SEEDS
-from jepa_mu.runner.plan import GRID_ANCHORS, PHASES, REPO_ROOT, parse_run_id
+from jepa_mu.runner.plan import GRID_ANCHORS, PHASES, REPO_ROOT, RunId, parse_run_id
 from jepa_mu.utils.log import atomic_write_bytes, decode_csv_lines, encode_csv_line, rows_as_dicts
-from jepa_mu.utils.store import LockedCsv
+from jepa_mu.utils.store import DuplicateKeyError, LockedCsv
 
 if TYPE_CHECKING:
     from jepa_mu.runner.resolve import RunConfig
@@ -170,7 +203,6 @@ STOPPED_BY = (
 )
 NOTES = ("", "nonfinite_features", "hfix_diverged", "retrieval_flag")
 CHECKPOINTS = ("primary", "hfix")  # 05 §6.2 col 13b
-DOMAINS = ("ts", "audio", "tab", "anchor")
 ANY_LR = "*"  # an expected test slot: the chosen LR is unknown until the val rows exist (R9)
 RESULTS_CSV = REPO_ROOT / "results/results.csv"
 STAGED = "rows.csv"  # runs/{run_id}/rows.csv, written by the CPU stage, read by COMMIT_STAGED
@@ -183,6 +215,8 @@ _LR_CELLS = tuple(repr(lr) for lr in PROBE_LRS)  # "0.0003", "0.001", "0.003"
 _SEED_CELLS = tuple(str(s) for s in PROBE_SEEDS)
 _MEDIATOR_COLS = ("rank_slope_e1", "rankme_final", "rankme_c_final", "realized_unstable_count")
 _GRID_PHASES = PHASES[2:]  # p2-p7
+_ROW_SEEDS = {"jepa": (0, 1, 2), "sup": (0, 1, 2, 3, 4), "rand": (0, 1, 2)}  # 05 §5; X2
+_CELL_ROLES = ("primary", "alternate")  # predictions roles a grid run may train (plus anchors)
 # Kinds whose runs stage rows, and the arms each one trains; every other kind stages none.
 _ROW_KINDS = {"final": ("jepa", "sup"), "anchor": ("jepa",), "rand": ("rand",)}
 _NO_ROW_KINDS = frozenset({"timing", "smoke", "shape", "s_pilot", "sweep"})
@@ -203,6 +237,51 @@ _INT_FACTS = (
     ("median_sm_clock_mhz", True, 0),
     ("realized_unstable_count", True, 0),
 )
+# One value per (run, checkpoint): the run facts copied onto every row of that checkpoint.
+_FACT_COLS = (
+    "epochs_trained",
+    "stopped_by",
+    *(c for c, *_ in _FLOAT_FACTS),
+    *(c for c, *_ in _INT_FACTS[1:]),
+    "config_hash",
+    "code_commit",
+    "env_fingerprint",
+)
+
+
+# --------------------------------------------------------------------------- which runs
+
+
+@functools.cache
+def _cell_domains() -> Mapping[str, str]:
+    """``cell_id -> domain`` for every cell a grid run may train (module docstring)."""
+    return MappingProxyType(
+        {
+            r["cell_id"]: r["domain"]
+            for r in load_predictions()
+            if r["role"] in _CELL_ROLES or r["cell_id"] in GRID_ANCHORS
+        }
+    )
+
+
+def _check_row_run(run: RunId) -> None:
+    """``ValueError`` unless ``run`` may have rows at all (R-T5c). ``validate_row`` and
+    ``expected_rows`` both call it, so the writer and the expected set cannot disagree."""
+    if run.suffix is not None:
+        raise ValueError(
+            f"run_id {run}: a suffix -{run.suffix} run (sweep, smoke, shape) has no rows"
+        )
+    if run.phase not in _GRID_PHASES:
+        raise ValueError(f"run_id {run}: phase {run.phase}; only the grid phases p2-p7 have rows")
+    if run.seed not in _ROW_SEEDS[run.arm]:
+        raise ValueError(f"run_id {run}: seed {run.seed} is not an arm-{run.arm} seed")
+    if run.cell_id not in _cell_domains():
+        raise ValueError(
+            f"run_id {run}: cell {run.cell_id} is not a primary, alternate or grid-anchor cell "
+            "of predictions-v1.csv"
+        )
+    if run.cell_id in GRID_ANCHORS and run.arm != "jepa":
+        raise ValueError(f"run_id {run}: the anchor cells train Arm P only")
 
 
 # --------------------------------------------------------------------------- one row
@@ -235,12 +314,23 @@ def _int_cell(s: str) -> int | None:
     return i if str(i) == s else None
 
 
+def _is_utc_timestamp(s: str) -> bool:
+    if not _TS_RE.fullmatch(s):
+        return False
+    try:
+        datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")  # a real date and time (no month 13)
+    except ValueError:
+        return False
+    return True
+
+
 def validate_row(row: Mapping[str, str]) -> None:
     """``ValueError`` unless ``row`` is one well-formed ``results.csv`` row (module docstring).
 
-    Checked: the 33 columns, all ``str``; the run id parses and the identity columns agree with
-    it; the enums; ``row_id``; the slot's shape (which endpoint takes which metric, probe seed,
-    LR and checkpoint); the value and its empty cases; the run facts' spelling.
+    Checked: the 33 columns, all ``str``; the run may have rows at all, and the identity columns
+    (domain included) agree with it; the enums; ``row_id`` and the timestamp; the slot's shape
+    (which endpoint takes which metric, probe seed, LR and checkpoint); the value and its empty
+    cases; the run facts' spelling; the status / note pairings.
     """
     if set(row) != set(COLUMNS):
         missing, extra = sorted(set(COLUMNS) - set(row)), sorted(set(row) - set(COLUMNS))
@@ -256,9 +346,14 @@ def validate_row(row: Mapping[str, str]) -> None:
         run = parse_run_id(row["run_id"])
     except ValueError as e:
         raise fail(f"run_id: {e}") from None
+    try:
+        _check_row_run(run)
+    except ValueError as e:
+        raise fail(str(e)) from None
     for col, want in (
         ("phase", run.phase),
         ("cell_id", run.cell_id),
+        ("domain", _cell_domains()[run.cell_id]),
         ("dataset", run.dataset),
         ("backbone", run.backbone),
         ("arm", run.arm),
@@ -267,8 +362,6 @@ def validate_row(row: Mapping[str, str]) -> None:
         if row[col] != want:
             raise fail(f"{col} {row[col]!r} != {want!r} from the run id")
     for col, allowed in (
-        ("phase", PHASES[1:]),
-        ("domain", DOMAINS),
         ("endpoint", ENDPOINTS),
         ("layer", (LAYER,)),
         ("checkpoint", CHECKPOINTS),
@@ -281,11 +374,12 @@ def validate_row(row: Mapping[str, str]) -> None:
             raise fail(f"{col} {row[col]!r} not in {allowed}")
     if row["row_id"] != row_id(row):
         raise fail(f"row_id {row['row_id']!r} != sha1-12 of the key ({row_id(row)})")
-    if not _TS_RE.fullmatch(row["timestamp_utc"]):
+    if not _is_utc_timestamp(row["timestamp_utc"]):
         raise fail(f"timestamp_utc {row['timestamp_utc']!r} is not ISO-8601 UTC with Z")
     _check_slot(row, run.arm, run.seed, fail)
     _check_value(row, fail)
     _check_facts(row, run.arm, fail)
+    _check_status(row, run.arm, fail)
 
 
 def _check_slot(row: Mapping[str, str], arm: str, seed: int, fail: Callable) -> None:
@@ -380,88 +474,49 @@ def _check_facts(row: Mapping[str, str], arm: str, fail: Callable) -> None:
             raise fail(f"{filled[0]} is set, but {arm} runs have no mediators (cols 23-26)")
 
 
-# --------------------------------------------------------------------------- staging
+def _check_status(row: Mapping[str, str], arm: str, fail: Callable) -> None:
+    status, note = row["status"], row["note"]
+    # RD-A3 (A G-A3): the audit reads Arm P primaries, so a flag sits on an Arm P run's primary
+    # rows only (hfix rows stay ok); the flagged row's reason is its note (05 col 30, B G12).
+    if status == "flagged_degenerate":
+        if arm != "jepa" or row["checkpoint"] != "primary":
+            raise fail("flagged_degenerate is on Arm P primary rows only (RD-A3)")
+        if note not in ("retrieval_flag", "nonfinite_features"):
+            raise fail(
+                f"note {note!r}: a flagged row's reason is retrieval_flag or nonfinite_features"
+            )
+    if note == "retrieval_flag" and status != "flagged_degenerate":
+        raise fail("note retrieval_flag is the reason of a flagged_degenerate row only")
+    # RD-A8 (A G-A8): a non-finite checkpoint's retrieval files NaN (empty) and is flagged.
+    nonfinite_retrieval = note == "nonfinite_features" and row["endpoint"] == "retrieval"
+    if nonfinite_retrieval and (row["value"] != "" or status != "flagged_degenerate"):
+        raise fail("a nonfinite_features retrieval row is empty and flagged_degenerate (RD-A8)")
 
 
-def _check_batch(run_dir: Path, rows: Sequence[Mapping[str, str]]) -> None:
-    """Every row valid and of the run ``run_dir`` names, and no key twice."""
-    if not rows:
-        raise ValueError(f"{run_dir}: no rows in the batch")
-    seen: set[tuple[str, ...]] = set()
-    for row in rows:
-        validate_row(row)
-        if row["run_id"] != run_dir.name:
-            raise ValueError(f"{run_dir}: a row of run_id {row['run_id']!r} in this run's batch")
-        k = _key(row)
-        if k in seen:
-            raise ValueError(f"{run_dir}: key {k} appears twice in one batch")
-        seen.add(k)
+# --------------------------------------------------------------------------- several rows
 
 
-def _table(results_csv: Path) -> LockedCsv:
-    """``results.csv`` under ``results/.lock`` (06:450); ``timestamp_utc`` is volatile."""
-    results_csv = Path(results_csv)
-    return LockedCsv(results_csv, COLUMNS, DEDUPE_KEY, lock=results_csv.with_name(".lock"))
-
-
-def stage_rows(run_dir: Path, rows: Sequence[Mapping[str, str]]) -> Path:
-    """Validate ``rows`` as one batch and write ``run_dir/rows.csv`` atomically; return its path.
-
-    A second call replaces the staged file: what is committed is the latest evaluation, and
-    ``commit_staged`` then refuses it if it disagrees with rows already in ``results.csv``.
-    """
-    run_dir = Path(run_dir)
-    _check_batch(run_dir, rows)
-    data = encode_csv_line(COLUMNS) + b"".join(
-        encode_csv_line([row[c] for c in COLUMNS]) for row in rows
-    )
-    path = run_dir / STAGED
-    atomic_write_bytes(path, data)
-    return path
-
-
-def commit_staged(run_dir: Path, results_csv: Path = RESULTS_CSV) -> int:
-    """Append ``run_dir/rows.csv`` to ``results_csv`` in ONE ``LockedCsv.append`` batch; return
-    how many rows were new. Identical rows (any timestamp) are skipped; a changed value under an
-    existing key raises ``DuplicateKeyError`` and nothing is written. Imports no torch."""
-    run_dir = Path(run_dir)
-    path = run_dir / STAGED
-    table = decode_csv_lines(path.read_bytes())
-    if not table or tuple(table[0]) != COLUMNS:
-        found = tuple(table[0]) if table else None
-        raise ValueError(f"{path}: header {found} != results.csv COLUMNS")
-    rows = rows_as_dicts(table, path)
-    _check_batch(run_dir, rows)
-    return _table(results_csv).append(rows)
-
-
-# --------------------------------------------------------------------------- reading
-
-
-def read_results(results_csv: Path = RESULTS_CSV) -> list[dict[str, str]]:
-    """Every row of ``results_csv``, whatever its status, after the read-time checks (module
-    docstring); ``[]`` if the file does not exist yet."""
-    rows = _table(results_csv).read()
-    seen: set[tuple[str, ...]] = set()
-    for row in rows:
-        if tuple(row) != COLUMNS:
-            raise ValueError(f"{results_csv}: header != COLUMNS")
-        validate_row(row)
-        k = _key(row)
-        if k in seen:
-            raise ValueError(f"{results_csv}: key {k} appears twice")
-        seen.add(k)
-    answers = Counter(k[:-1] for k in seen if k[5] == "top1_acc")
+def _check_rows(rows: Sequence[Mapping[str, str]], where: object) -> None:
+    """The rules over several (already valid) rows: a batch, a run's rows, or the whole file."""
+    keys = Counter(_key(r) for r in rows)
+    twice = sorted(k for k, n in keys.items() if n > 1)
+    if twice:
+        raise ValueError(f"{where}: key {twice[0]} appears twice")
+    answers = Counter(k[:-1] for k in keys if k[5] == "top1_acc")
     twice = sorted(k for k, n in answers.items() if n > 1)
     if twice:
-        raise ValueError(f"{results_csv}: two top1_acc answers (two probe_lr) for {twice[0]}")
-    if rows:
-        # Imported here only: eval.linear_probe loads torch, and the queue process, which calls
-        # commit_staged, must not.
-        from jepa_mu.eval.linear_probe import select_lr
-
-        _check_chosen_lr(rows, select_lr, results_csv)
-    return rows
+        raise ValueError(f"{where}: two top1_acc answers (two probe_lr) for {twice[0]}")
+    groups: dict[tuple[str, str], list[Mapping[str, str]]] = defaultdict(list)
+    for r in rows:
+        groups[(r["run_id"], r["checkpoint"])].append(r)
+    for (run, ckpt), grp in sorted(groups.items()):
+        if len({tuple(r[c] for c in _FACT_COLS) for r in grp}) > 1:
+            raise ValueError(f"{where}: {run} {ckpt}: run facts differ between rows {_FACT_COLS}")
+        if len({r["status"] == "flagged_degenerate" for r in grp}) > 1:  # RD-A3
+            raise ValueError(f"{where}: {run} {ckpt}: flagged_degenerate on some rows only")
+        if len({r["note"] == "nonfinite_features" for r in grp}) > 1:  # RD-A8
+            raise ValueError(f"{where}: {run} {ckpt}: nonfinite_features on some rows only")
+    _check_chosen_lr(rows, where)
 
 
 def _val_count(row: Mapping[str, str]) -> int:
@@ -473,11 +528,9 @@ def _val_count(row: Mapping[str, str]) -> int:
     return c
 
 
-def _check_chosen_lr(
-    rows: Sequence[Mapping[str, str]], select_lr: Callable, results_csv: Path
-) -> None:
-    """Each test row's ``probe_lr`` is ``select_lr`` of its 9 val rows (B G11). R15's
-    ``hfix_diverged`` rows are exempt: they have no val rows and no LR."""
+def _check_chosen_lr(rows: Sequence[Mapping[str, str]], where: object) -> None:
+    """Each test row's ``probe_lr`` is ``select_lr`` of its 9 val rows, present in ``rows``
+    (B G11). R15's ``hfix_diverged`` rows are exempt: they have no val rows and no LR."""
     val: dict[tuple[str, ...], dict[tuple[str, str], Mapping[str, str]]] = defaultdict(dict)
     test: dict[tuple[str, ...], list[Mapping[str, str]]] = defaultdict(list)
     for row in rows:
@@ -492,18 +545,146 @@ def _check_chosen_lr(
     for group, tests in sorted(test.items()):
         fits = val.get(group, {})
         if set(fits) != full:
-            raise ValueError(f"{results_csv}: {group} has test rows without its 9 val rows")
+            raise ValueError(f"{where}: {group} has test rows without its 9 val rows")
         n_val = {fits[slot]["n_test"] for slot in full}
         if len(n_val) != 1:
-            raise ValueError(f"{results_csv}: {group} val rows disagree on n_val {sorted(n_val)}")
+            raise ValueError(f"{where}: {group} val rows disagree on n_val {sorted(n_val)}")
         counts = {float(lr): [_val_count(fits[(lr, s)]) for s in _SEED_CELLS] for lr in _LR_CELLS}
         chosen = repr(select_lr(counts))
         for row in tests:
             if row["probe_lr"] != chosen:
                 raise ValueError(
-                    f"{results_csv}: {group} probe seed {row['probe_seed']} was read at "
+                    f"{where}: {group} probe seed {row['probe_seed']} was read at "
                     f"probe_lr {row['probe_lr']}, but select_lr of its val rows is {chosen}"
                 )
+
+
+def _order(row: Mapping[str, str]) -> tuple[int, ...]:
+    """Primary before hfix, then endpoint, val rows before test rows, then LR and probe seed:
+    every prefix of a batch in this order satisfies ``_check_rows``."""
+    lr = row["probe_lr"]
+    return (
+        CHECKPOINTS.index(row["checkpoint"]),
+        ENDPOINTS.index(row["endpoint"]),
+        METRICS.index(row["metric"]) if row["metric"] != "val_top1_acc" else -1,
+        _LR_CELLS.index(lr) if lr in _LR_CELLS else -1,
+        int(row["probe_seed"]),
+    )
+
+
+# --------------------------------------------------------------------------- staging
+
+
+def _check_batch(run_dir: Path, rows: Sequence[Mapping[str, str]]) -> None:
+    """Every row valid and of the run ``run_dir`` names, then the batch rules on the batch."""
+    if not rows:
+        raise ValueError(f"{run_dir}: no rows in the batch")
+    for row in rows:
+        validate_row(row)
+        if row["run_id"] != run_dir.name:
+            raise ValueError(f"{run_dir}: a row of run_id {row['run_id']!r} in this run's batch")
+    _check_rows(rows, run_dir)
+
+
+class _ResultsTable(LockedCsv):
+    """``results.csv`` under ``results/.lock`` (06:450), ``timestamp_utc`` volatile.
+
+    ``append`` runs ``precheck(current rows)`` *inside* its exclusive lock: ``LockedCsv.append``
+    takes the lock through ``_locked(LOCK_EX)`` and then reads and appends while holding it, so the
+    rows the precheck sees are exactly the rows the batch is appended to (R-T5b).
+    """
+
+    def __init__(
+        self, path: Path, precheck: Callable[[list[dict[str, str]]], None] | None = None
+    ) -> None:
+        path = Path(path)
+        if not path.parent.is_dir():
+            raise FileNotFoundError(
+                f"{path.parent}: no such results directory (a --root must already hold results/)"
+            )
+        super().__init__(path, COLUMNS, DEDUPE_KEY, lock=path.with_name(".lock"))
+        self._precheck = precheck
+
+    def _locked(self, op: int) -> int:
+        fd = super()._locked(op)
+        if op == fcntl.LOCK_EX and self._precheck is not None:
+            try:
+                table = decode_csv_lines(self.path.read_bytes()) if self.path.exists() else []
+                if table and tuple(table[0]) != COLUMNS:
+                    raise ValueError(f"{self.path}: header != results.csv COLUMNS")
+                self._precheck(rows_as_dicts(table, self.path))
+            except BaseException:
+                os.close(fd)
+                raise
+        return fd
+
+
+def _check_against(
+    existing: Sequence[Mapping[str, str]], batch: Sequence[Mapping[str, str]], where: object
+) -> None:
+    """The batch against the run's rows already in the file: a key there with other values is a
+    ``DuplicateKeyError`` (as ``LockedCsv`` would raise); the rows it adds must keep the batch
+    rules over the run's rows."""
+    run_id = batch[0]["run_id"]
+    mine = [r for r in existing if r["run_id"] == run_id]
+    have = {_key(r): r for r in mine}
+    fresh = []
+    for row in batch:
+        old = have.get(_key(row))
+        if old is None:
+            fresh.append(row)
+        elif any(old[c] != row[c] for c in COLUMNS if c not in _ResultsTable.volatile):
+            raise DuplicateKeyError(f"{where}: key {_key(row)} exists with different values")
+    if fresh:
+        _check_rows([*mine, *fresh], where)
+
+
+def stage_rows(run_dir: Path, rows: Sequence[Mapping[str, str]]) -> Path:
+    """Validate ``rows`` as one batch and write ``run_dir/rows.csv`` atomically, in the fixed
+    order; return its path. A second call replaces the staged file: what is committed is the
+    latest evaluation, and ``commit_staged`` refuses it if it disagrees with ``results.csv``."""
+    run_dir = Path(run_dir)
+    _check_batch(run_dir, rows)
+    data = encode_csv_line(COLUMNS) + b"".join(
+        encode_csv_line([row[c] for c in COLUMNS]) for row in sorted(rows, key=_order)
+    )
+    path = run_dir / STAGED
+    atomic_write_bytes(path, data)
+    return path
+
+
+def commit_staged(run_dir: Path, results_csv: Path = RESULTS_CSV) -> int:
+    """Append ``run_dir/rows.csv`` to ``results_csv`` in ONE ``LockedCsv.append`` batch, after the
+    batch rules on the batch and, inside the lock, against the run's rows already there; return
+    how many rows were new. Identical rows (any timestamp) are skipped; a changed value under an
+    existing key raises ``DuplicateKeyError`` and nothing is written."""
+    run_dir = Path(run_dir)
+    path = run_dir / STAGED
+    table = decode_csv_lines(path.read_bytes())
+    if not table or tuple(table[0]) != COLUMNS:
+        found = tuple(table[0]) if table else None
+        raise ValueError(f"{path}: header {found} != results.csv COLUMNS")
+    rows = sorted(rows_as_dicts(table, path), key=_order)
+    _check_batch(run_dir, rows)
+    results = _ResultsTable(
+        results_csv, precheck=lambda existing: _check_against(existing, rows, results_csv)
+    )
+    return results.append(rows)
+
+
+# --------------------------------------------------------------------------- reading
+
+
+def read_results(results_csv: Path = RESULTS_CSV) -> list[dict[str, str]]:
+    """Every row of ``results_csv``, whatever its status, each validated and the batch rules
+    checked over the whole file; ``[]`` if the file does not exist yet (its directory must)."""
+    rows = _ResultsTable(results_csv).read()
+    for row in rows:
+        if tuple(row) != COLUMNS:
+            raise ValueError(f"{results_csv}: header != COLUMNS")
+        validate_row(row)
+    _check_rows(rows, results_csv)
+    return rows
 
 
 # --------------------------------------------------------------------------- expected rows
@@ -530,8 +711,9 @@ def expected_rows(
 
     ``kind`` is the config's ``run.kind``, ``hfix`` its ``horizon.hfix`` and ``hfix_diverged``
     ``hfix_diverged(cfg, summary)``. A combination the grid never builds raises ``ValueError``:
-    a P seed-0 final or anchor without ``hfix`` (or any other run with it), an arm the kind does
-    not train, an anchor-cell final, a non-anchor anchor.
+    a run that may have no rows (the predicate ``validate_row`` uses), a P seed-0 final or anchor
+    without ``hfix`` (or any other run with it), an arm the kind does not train, an anchor-cell
+    final, a non-anchor anchor.
     """
     run = parse_run_id(run_id)
     if hfix_diverged and not hfix:
@@ -542,10 +724,9 @@ def expected_rows(
         return frozenset()  # sweep, P1 and smoke runs emit no rows (D24)
     if kind not in _ROW_KINDS:
         raise ValueError(f"{run_id}: unknown kind {kind!r}")
+    _check_row_run(run)
     if run.arm not in _ROW_KINDS[kind]:
         raise ValueError(f"{run_id}: a {kind} run is arm {_ROW_KINDS[kind]}, not {run.arm!r}")
-    if run.suffix is not None or run.phase not in _GRID_PHASES:
-        raise ValueError(f"{run_id}: a {kind} run is an unsuffixed p2-p7 run")
     if (kind == "anchor") != (run.cell_id in GRID_ANCHORS):
         raise ValueError(f"{run_id}: the anchor cells {GRID_ANCHORS} are exactly the anchor runs")
     p_seed0 = run.arm == "jepa" and run.seed == 0

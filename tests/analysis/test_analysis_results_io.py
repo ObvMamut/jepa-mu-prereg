@@ -1,7 +1,9 @@
 """``results.csv``: schema, staged rows, read-time checks, expected rows (plan Task 5).
 
 Spec: 05 §6.2 (the 32 columns), digest B G11-G15, C1, C2, R27 and T15; digest A §5 (rows per
-checkpoint) and T12; digest C G-2 / G-7; rulings X4, X5; plan R9 and R15 and Review Focus 5.
+checkpoint), T12, G-A3 and G-A8; digest C G-2 / G-7; rulings X4, X5; plan R9 and R15 and Review
+Focus 5; the Task 5 fix-round rulings R-T5a (torch-free ``select_lr``), R-T5b (batch rules on
+write) and R-T5c (which runs may have rows).
 
 Every row here is built by ``make_row`` from a run id and the slot's fields, in the format the
 eval stage writes (all cells already strings; floats via ``repr``). The pinned totals come from
@@ -9,8 +11,13 @@ digest B T15, never re-derived: the test builds the full pre-G3 grid run list an
 ``expected_rows`` returns.
 """
 
+import csv
 import dataclasses
+import fcntl
 import hashlib
+import os
+import random
+import struct
 import subprocess
 import sys
 from collections import Counter
@@ -19,10 +26,11 @@ from pathlib import Path
 import pytest
 
 from jepa_mu.analysis import results_io as rio
-from jepa_mu.eval.linear_probe import select_lr
+from jepa_mu.eval.lr_select import select_lr
 from jepa_mu.eval.protocol import LAYER, PROBE_LRS, PROBE_SEEDS
 from jepa_mu.runner import plan
 from jepa_mu.runner.resolve import read_run_config
+from jepa_mu.utils.log import encode_csv_line
 from jepa_mu.utils.store import DuplicateKeyError, LockedCsv
 
 REPO = Path(__file__).resolve().parents[2]
@@ -102,7 +110,7 @@ def make_row(run_id, endpoint, probe_seed, checkpoint, metric, probe_lr, value, 
         "phase": run.phase,
         "run_id": run_id,
         "cell_id": run.cell_id,
-        "domain": DOMAIN[run.dataset],
+        "domain": DOMAIN.get(run.dataset, "ts"),
         "dataset": run.dataset,
         "backbone": run.backbone,
         "arm": run.arm,
@@ -227,6 +235,14 @@ def results_of(tmp_path):
     out = tmp_path / "results" / "results.csv"
     out.parent.mkdir(exist_ok=True)
     return out
+
+
+def write_staged(run_dir, rows):
+    """A ``rows.csv`` written past ``stage_rows`` (a stale or hand-edited staged file)."""
+    data = encode_csv_line(rio.COLUMNS) + b"".join(
+        encode_csv_line([r[c] for c in rio.COLUMNS]) for r in rows
+    )
+    (run_dir / rio.STAGED).write_bytes(data)
 
 
 def grid_runs(drop=()):
@@ -499,6 +515,7 @@ KNN = knn_rows(P1)[0]
 RAND = knn_rows("p2-forda-b1-rand-s0")[0]
 SUP = knn_rows("p2-forda-b1-sup-s3")[0]
 RETR = retrieval_rows(P1)[0]
+FLAG = {"status": "flagged_degenerate", "note": "retrieval_flag"}
 
 REJECTS = [
     # the brief's four
@@ -517,6 +534,16 @@ REJECTS = [
     ("bad note", KNN, {"note": "looked odd"}, "note"),
     ("stale row_id", {**KNN, "row_id": "000000000000"}, {}, "row_id"),
     ("timestamp", KNN, {"timestamp_utc": "2026-11-19 01:02:03"}, "timestamp_utc"),
+    ("month 13", KNN, {"timestamp_utc": "2026-13-19T01:02:03.456Z"}, "timestamp_utc"),
+    ("domain mismatch", KNN, {"domain": "audio"}, "domain"),
+    # which runs may have rows at all (R-T5c; the same predicate as expected_rows)
+    ("sweep run", knn_rows("p2-forda-b1-jepa-s0-lrA")[0], {}, "suffix"),
+    ("P1 run", knn_rows("p1-forda-b1-jepa-s0")[0], {}, "phase"),
+    ("jepa seed 3", knn_rows("p2-forda-b1-jepa-s3")[0], {}, "seed"),
+    ("rand seed 4", knn_rows("p2-forda-b1-rand-s4")[0], {}, "seed"),
+    ("unknown cell", knn_rows("p2-mnist-b1-jepa-s1")[0], {}, "cell"),
+    ("non-grid anchor", knn_rows("p6-cifar100-b2-jepa-s1")[0], {}, "cell"),
+    ("sup on an anchor", knn_rows("p6-cifar100-b1-sup-s1")[0], {}, "anchor"),
     # slot structure
     ("knn with a probe seed", KNN, {"probe_seed": "0"}, "probe_seed"),
     ("linear seed -1", LIN_TEST, {"probe_seed": "-1"}, "probe_seed"),
@@ -557,6 +584,13 @@ REJECTS = [
     ("blank stopped_by on P", KNN, {"stopped_by": ""}, "stopped_by"),
     ("config_hash length", KNN, {"config_hash": "0123456789abcdef"}, "config_hash"),
     ("code_commit", KNN, {"code_commit": "HEAD"}, "code_commit"),
+    # status / note pairings (digest A G-A3, G-A8)
+    ("flagged hfix", knn_rows(P0, "hfix")[0], FLAG, "flagged"),
+    ("flagged sup", SUP, FLAG, "flagged"),
+    ("flagged without a reason", KNN, {"status": "flagged_degenerate"}, "note"),
+    ("retrieval_flag on an ok row", KNN, {"note": "retrieval_flag"}, "retrieval_flag"),
+    ("nonfinite retrieval with a value", RETR, {**FLAG, "note": "nonfinite_features"}, "nonfinite"),
+    ("nonfinite retrieval not flagged", RETR, {"value": "", "note": "nonfinite_features"}, "flag"),
 ]
 
 
@@ -571,7 +605,11 @@ def test_validate_row_accepts():
     for row in [*primary_set(), *retrieval_rows(P1), RAND, SUP, *diverged_hfix_rows(P0)]:
         rio.validate_row(row)
     rio.validate_row(_mutated(SUP, stopped_by="hard_ceiling"))  # X4: verbatim, not epoch_cap
-    rio.validate_row(_mutated(RETR, value="", note="nonfinite_features"))  # G-A8
+    # G-A8: a non-finite retrieval files NaN (empty) and is flagged; G-A3: a flagged run's rows
+    # carry the flag with its reason; an exclusion's reason has no vocabulary yet.
+    rio.validate_row(_mutated(RETR, value="", note="nonfinite_features", status=FLAG["status"]))
+    rio.validate_row(_mutated(KNN, **FLAG))
+    rio.validate_row(_mutated(KNN, status="excluded_prereg"))
     rio.validate_row(_mutated(KNN, peak_vram_gib="", throttle_pct="", median_sm_clock_mhz=""))
     with pytest.raises(ValueError, match="columns"):
         rio.validate_row({k: v for k, v in KNN.items() if k != "probe_lr"})
@@ -584,19 +622,20 @@ def test_validate_row_accepts():
 
 def test_read_results_keeps_every_status(tmp_path):
     """B G12: the analysis never filters on status, so the reader returns every row."""
-    out, run_dir = results_of(tmp_path), run_dir_of(tmp_path, P1)
-    flagged = retrieval_rows(P1, status="flagged_degenerate", note="retrieval_flag")
-    excluded = knn_rows(P1, status="excluded_prereg")
-    for rows in (flagged, excluded):
-        rio.stage_rows(run_dir, rows)
-        rio.commit_staged(run_dir, out)
-    rio.stage_rows(run_dir_of(tmp_path, P0), knn_rows(P0))
-    rio.commit_staged(tmp_path / "runs" / P0, out)
+    out, sup = results_of(tmp_path), "p2-forda-b1-sup-s3"
+    batches = {
+        P1: primary_set(P1, **FLAG) + retrieval_rows(P1, **FLAG),  # G-A3: the whole primary
+        sup: knn_rows(sup, status="excluded_prereg"),
+        P0: knn_rows(P0),
+    }
+    for run_id, rows in batches.items():
+        rio.stage_rows(run_dir_of(tmp_path, run_id), rows)
+        rio.commit_staged(tmp_path / "runs" / run_id, out)
     got = rio.read_results(out)
-    assert len(got) == 8
+    assert len(got) == 23
     assert Counter(r["status"] for r in got) == {
         "ok": 3,
-        "flagged_degenerate": 2,
+        "flagged_degenerate": 17,
         "excluded_prereg": 3,
     }
     assert rio.read_results(tmp_path / "results" / "absent.csv") == []
@@ -658,6 +697,182 @@ def test_read_results_checks_chosen_lr(tmp_path):
         rio.read_results(_raw(tmp_path / "d", not_counts))
 
 
+# --------------------------------------------------------------------------- batch rules on write
+
+
+def _f32(x):
+    return struct.unpack("f", struct.pack("f", x))[0]
+
+
+def _linear_test(rows):
+    return [r for r in rows if r["metric"] == "top1_acc" and r["endpoint"] == "linear"]
+
+
+def _staged_rows(path):
+    with path.open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+# The reviewer's four probe sets (scratchpad review-t5/probe.py A-D): each passed validate_row
+# row by row and was appended, leaving a file read_results refuses. (prior batch, batch, match)
+PROBE_SETS = {
+    "orphan test rows": (None, [r for r in primary_set() if r["metric"] != "val_top1_acc"], "val"),
+    "second answer": (
+        primary_set(),
+        [_mutated(r, probe_lr=repr(3e-3)) for r in _linear_test(primary_set())],
+        "val",
+    ),
+    "wrong chosen LR": (
+        None,
+        [
+            _mutated(r, probe_lr=repr(3e-4)) if r in _linear_test(primary_set()) else r
+            for r in primary_set()
+        ],
+        "select_lr",
+    ),
+    "float32 val values": (
+        None,
+        [
+            _mutated(r, value=repr(_f32(float(r["value"])))) if r["metric"] == "val_top1_acc" else r
+            for r in primary_set()
+        ],
+        "count",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", PROBE_SETS)
+def test_reviewer_probe_sets_refused(tmp_path, name):
+    """R-T5b: what read_results refuses is refused on the way in, by stage_rows and by
+    commit_staged (a staged file written past stage_rows), with results.csv left unchanged."""
+    prior, batch, match = PROBE_SETS[name]
+    run_dir, out = run_dir_of(tmp_path, P1), results_of(tmp_path)
+    if prior:
+        rio.stage_rows(run_dir, prior)
+        rio.commit_staged(run_dir, out)
+    before = out.read_bytes() if out.exists() else None
+    with pytest.raises(ValueError, match=match):
+        rio.stage_rows(run_dir, batch)
+    write_staged(run_dir, batch)
+    with pytest.raises(ValueError, match=match):
+        rio.commit_staged(run_dir, out)
+    assert (out.read_bytes() if out.exists() else None) == before
+
+
+def test_commit_refuses_a_second_answer_in_the_file(tmp_path):
+    """A batch valid on its own can still add a second top1_acc answer next to rows already in
+    the file (R15's empty hfix rows vs a real hfix probe). commit_staged reads the file inside
+    its exclusive lock and refuses; nothing is written."""
+    real_hfix = probe_rows(P0, VAL_A, TEST, checkpoint="hfix", stopped_by="epoch_cap")
+    for first, then in [(diverged_hfix_rows(P0), real_hfix), (real_hfix, diverged_hfix_rows(P0))]:
+        root = tmp_path / str(len(first))
+        run_dir, out = run_dir_of(root, P0), results_of(root)
+        rio.stage_rows(run_dir, first)
+        rio.commit_staged(run_dir, out)
+        before = out.read_bytes()
+        rio.stage_rows(run_dir, then)  # fine as a batch
+        with pytest.raises(ValueError, match="two top1_acc answers"):
+            rio.commit_staged(run_dir, out)
+        assert out.read_bytes() == before
+
+
+def test_commit_checks_the_file_inside_its_lock(tmp_path, monkeypatch):
+    """commit_staged reads the run's current rows while it holds ``results/.lock`` exclusively,
+    so no other writer can append between that check and the append."""
+    run_dir, out = run_dir_of(tmp_path, P1), results_of(tmp_path)
+    rio.stage_rows(run_dir, primary_set())
+    seen, real = [], rio._check_against
+
+    def probe(existing, batch, where):
+        fd = os.open(out.with_name(".lock"), os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):  # another open file description is shut out
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        seen.append(len(existing))
+        real(existing, batch, where)
+
+    monkeypatch.setattr(rio, "_check_against", probe)
+    assert rio.commit_staged(run_dir, out) == 15
+    assert rio.commit_staged(run_dir, out) == 0
+    assert seen == [0, 15]
+
+
+def test_batch_rules_run_facts_and_flags(tmp_path):
+    """Run facts are constant per (run, checkpoint); a flag covers the whole primary checkpoint
+    (A G-A3) and the non-finite note the whole checkpoint (A G-A8)."""
+    run_dir = run_dir_of(tmp_path, P1)
+    mixed = primary_set()
+    mixed[-1] = _mutated(mixed[-1], epochs_trained="5", config_hash="ffffffffffff")
+    with pytest.raises(ValueError, match="run facts"):
+        rio.stage_rows(run_dir, mixed)
+    with pytest.raises(ValueError, match="flagged"):
+        rio.stage_rows(run_dir, primary_set() + retrieval_rows(P1, **FLAG))
+    nonfinite_knn = probe_rows(P1, VAL_A, TEST) + knn_rows(P1, note="nonfinite_features")
+    with pytest.raises(ValueError, match="nonfinite_features"):
+        rio.stage_rows(run_dir, nonfinite_knn)
+    # Checkpoints may differ: seed 0's hfix rows end at the cap, its primary at the plateau.
+    rio.stage_rows(
+        run_dir_of(tmp_path, P0), primary_set(P0) + knn_rows(P0, "hfix", stopped_by="epoch_cap")
+    )
+
+
+def test_nonfinite_checkpoint_rows_accepted(tmp_path):
+    """The shape A G-A8 and G-A3 give a non-finite Arm P primary: tied val counts (majority
+    class), test rows at select_lr's tie-break LR, an empty flagged retrieval, every row noted
+    and flagged. It must stage, commit and read back."""
+    tie = {lr: (2000, 2000, 2000) for lr in PROBE_LRS}
+    assert select_lr(tie) == 3e-4
+    over = {"status": "flagged_degenerate", "note": "nonfinite_features"}
+    rows = (
+        probe_rows(P1, tie, (800, 800, 800), **over)
+        + knn_rows(P1, **over)
+        + [_mutated(r, value="", **over) for r in retrieval_rows(P1)]
+    )
+    out = results_of(tmp_path)
+    rio.stage_rows(run_dir_of(tmp_path, P1), rows)
+    assert rio.commit_staged(tmp_path / "runs" / P1, out) == 17
+    assert len(rio.read_results(out)) == 17
+
+
+def test_batch_prefixes_are_readable(tmp_path):
+    """stage_rows fixes the order (val before test in each group), so a torn append that keeps
+    any prefix of the batch still leaves a file read_results accepts."""
+    rows = (
+        primary_set(P0)
+        + retrieval_rows(P0)
+        + probe_rows(P0, VAL_A, TEST, endpoint="attentive")
+        + probe_rows(P0, VAL_B, TEST, checkpoint="hfix")
+        + knn_rows(P0, "hfix")
+    )
+    random.Random(0).shuffle(rows)
+    run_dir, out = run_dir_of(tmp_path, P0), results_of(tmp_path)
+    staged = _staged_rows(rio.stage_rows(run_dir, rows))
+    tested = set()
+    for r in staged:
+        group = (r["endpoint"], r["checkpoint"])
+        if r["metric"] == "val_top1_acc":
+            assert group not in tested, f"a val row after a test row in {group}"
+        elif r["endpoint"] in ("linear", "attentive"):
+            tested.add(group)
+    for k in range(1, len(staged) + 1):
+        rio.read_results(_raw(tmp_path / f"prefix{k}", staged[:k]))
+    assert rio.commit_staged(run_dir, out) == 44
+    assert [r["row_id"] for r in rio.read_results(out)] == [r["row_id"] for r in staged]
+
+
+def test_missing_results_dir_is_named(tmp_path):
+    """A wrong --root fails loudly, naming the directory, and never creates it."""
+    rio.stage_rows(run_dir_of(tmp_path, P1), knn_rows(P1))
+    out = tmp_path / "no-such-root" / "results" / "results.csv"
+    with pytest.raises(FileNotFoundError, match="no-such-root/results"):
+        rio.commit_staged(tmp_path / "runs" / P1, out)
+    with pytest.raises(FileNotFoundError, match="no-such-root/results"):
+        rio.read_results(out)
+    assert not (tmp_path / "no-such-root").exists()
+
+
 # --------------------------------------------------------------------------- hfix predicate
 
 
@@ -681,19 +896,22 @@ def test_hfix_diverged_predicate():
 
 
 def test_commit_keeps_torch_out(tmp_path):
-    """The queue process calls ``commit_staged``; it must never load torch (or numpy)."""
+    """The queue process calls ``commit_staged`` and, through ``rows_state``, ``read_results``,
+    ``expected_rows`` and ``missing_rows`` (R-T5a): none of them may load torch (or numpy)."""
     rio.stage_rows(run_dir_of(tmp_path, P1), primary_set())
     out = results_of(tmp_path)
     code = (
         "import sys\nfrom pathlib import Path\n"
-        "from jepa_mu.analysis import results_io\n"
-        "n = results_io.commit_staged(Path(sys.argv[1]), Path(sys.argv[2]))\n"
+        "from jepa_mu.analysis import results_io as r\n"
+        "n = r.commit_staged(Path(sys.argv[1]), Path(sys.argv[2]))\n"
+        "exp = r.expected_rows(sys.argv[3], kind='final', hfix=False)\n"
+        "left = r.missing_rows(r.read_results(Path(sys.argv[2])), exp)\n"
         "bad = sorted(m for m in sys.modules if m.split('.')[0] in ('torch', 'numpy'))\n"
-        "print(n, bad)\n"
-        "sys.exit(0 if n == 15 and not bad else 1)\n"
+        "print(n, len(left), bad)\n"
+        "sys.exit(0 if n == 15 and len(left) == 2 and not bad else 1)\n"
     )
     r = subprocess.run(
-        [sys.executable, "-I", "-c", code, str(tmp_path / "runs" / P1), str(out)],
+        [sys.executable, "-I", "-c", code, str(tmp_path / "runs" / P1), str(out), P1],
         capture_output=True,
         text=True,
         timeout=60,
