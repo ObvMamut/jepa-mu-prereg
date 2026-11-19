@@ -1,0 +1,310 @@
+"""Frozen thresholds, θ*, T_b, the predictions loader and the readings registry (plan Task 1).
+
+``test_thresholds_parse_from_prereg`` follows ``tests/test_prereg.py``: it parses the numbers out
+of ``prereg/preregistration.md`` at run time and never holds the prereg text itself, so an edit
+to either side fails it. Every pattern is anchored on the surrounding words, so a sentence
+that moves or changes does not match a stray number.
+"""
+
+import csv
+import io
+import re
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from jepa_mu.analysis import frozen
+from jepa_mu.eval import protocol
+
+REPO = Path(__file__).resolve().parents[2]
+PREREG = REPO / "prereg" / "preregistration.md"
+PREDICTIONS = REPO / "prereg" / "predictions-v1.csv"
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", HTML_COMMENT.sub("", text))
+
+
+def _between(text: str, start: str, end: str) -> str:
+    """The text from the one line starting ``start`` to the next line starting ``end``."""
+    lines = HTML_COMMENT.sub("", text).splitlines(keepends=True)
+    first = [i for i, line in enumerate(lines) if line.startswith(start)]
+    assert len(first) == 1, f"expected one {start!r} heading, found {len(first)}"
+    body = lines[first[0] + 1 :]
+    stop = [i for i, line in enumerate(body) if line.startswith(end)]
+    assert stop, f"no {end!r} heading after {start!r}"
+    return "".join(body[: stop[0]])
+
+
+def _one(pattern: str, text: str) -> str:
+    found = re.findall(pattern, text)
+    assert len(found) == 1, f"{pattern!r}: expected one match, found {found}"
+    return found[0]
+
+
+def _predictions() -> list[dict[str, str]]:
+    return list(csv.DictReader(io.StringIO(PREDICTIONS.read_text(encoding="utf-8"))))
+
+
+# --------------------------------------------------------------------------- thresholds
+
+
+def test_thresholds_parse_from_prereg():
+    text = PREREG.read_text(encoding="utf-8")
+    s5_raw = _between(text, "## 5. Thresholds", "## 6. ")
+    h = {n: _norm(_between(s5_raw + "\n### H9\n", f"### H{n}", "### H")) for n in (1, 2, 3, 4, 5)}
+    s5 = _norm(s5_raw)
+
+    # H1 (§5): rho_dom >= +0.5 in >= 2 of 3 domains; the global gate's ">= 0.7".
+    assert frozen.H1_RHO_DOM == float(_one(r"≥ \+(\d\.\d+) in ≥ 2 of 3 domains", h[1]))
+    assert frozen.GLOBAL_RHO == float(
+        _one(r"global cross-domain Spearman and its ≥ (\d\.\d+) gate", h[1])
+    )
+
+    # H2 (§5): balanced accuracy >= 0.75; the CI "includes 0.5"; >= 6 resolvable cells per
+    # domain; "< 12 of 24 cells are sign-resolvable" is underpowered.
+    assert frozen.H2_BA == float(_one(r"balanced\*\* sign accuracy ≥ (\d\.\d+)", h[2]))
+    assert frozen.H2_FALSIFY_LB == float(
+        _one(r"alanced accuracy's 95% CI includes (\d\.\d+) in ≥ 2 domains", h[2])
+    )
+    assert frozen.H2_MIN_SCORED == int(_one(r"in each domain with ≥ (\d+) resolvable cells", h[2]))
+    assert frozen.H2_MIN_RESOLVABLE == int(_one(r"< (\d+) of 24 cells are sign-resolvable", h[2]))
+
+    # H3 (§5): main effects >= 60% of non-seed variance (also "passes at >= 0.60").
+    assert (
+        frozen.H3_SHARE
+        == int(_one(r"jointly account for ≥ (\d+)% of non-seed variance", h[3])) / 100
+    )
+    assert frozen.H3_SHARE == float(_one(r"it passes at ≥ (\d\.\d+), and the falsifying", s5))
+
+    # H4 (§5): L1 holds at rho >= +0.7, fails below 0.4; mediation margin 0.1.
+    assert frozen.H4_HOLD == float(_one(r"early-rank slope\) ≥ \+(\d\.\d+) in all 3 domains", h[4]))
+    assert frozen.H4_FAIL == float(_one(r"L1 fails in a domain \(ρ < (\d\.\d+) or CI", h[4]))
+    assert frozen.H4_MED_MARGIN == float(_one(r"≥ \|ρ\(μ, d\)\| − (\d\.\d+) \(μ should", h[4]))
+
+    # H5 (§5): beats each control by >= 0.10.
+    assert frozen.H5_MARGIN == float(_one(r"by ≥ (\d\.\d+) \(paired bootstrap", h[5]))
+
+    # θ* (§6.1), in table order (which is DOMAIN_ORDER).
+    s61 = _norm(_between(text, "### 6.1 ", "### 6.2 "))
+    rows = re.findall(r"\| `(ts|audio|tab)` \| \*\*(\d\.\d+)\*\* \|", s61)
+    assert [d for d, _ in rows] == list(frozen.DOMAIN_ORDER)
+    assert {d: float(v) for d, v in rows} == frozen.THETA_STAR
+
+    # §10.6: B, the H3 B, the pooling weights, the analysis namespace and ids.
+    s106 = _norm(_between(text, "### 10.6 ", "### 10.7 "))
+    b_main, b_h3 = re.findall(r"B = ([\d,]+), except B = ([\d,]+) for H3", s106)[0]
+    assert frozen.B_MAIN == int(b_main.replace(",", ""))
+    assert frozen.B_H3 == int(b_h3.replace(",", ""))
+    w = re.findall(r"ρ_pooled = \((\d+)·ρ_TS \+ (\d+)·ρ_AU \+ (\d+)·ρ_TAB\)/(\d+),", s106)
+    assert [tuple(map(int, x)) for x in w] == [(9, 6, 9, 24)]
+    assert [frozen.DOMAIN_WEIGHTS[d] for d in frozen.DOMAIN_ORDER] == [9, 6, 9]
+    assert protocol.ANALYSIS_NS == int(
+        _one(r"SeedSequence\(\[20261118, (\d+), analysis_id\]\)", s106)
+    )
+    assert set(frozen.AID) == {"cell", "h1", "h2", "h3", "h4", "h5", "frac_eq", "audit", "anchor"}
+    assert sorted(frozen.AID.values()) == list(range(1, 10))
+    table = dict(re.findall(r"\| (\d) \| ([^|]+) \|", s106))
+    said = {
+        "cell": "per-cell two-stage bootstrap",
+        "h1": "H1's nested cluster bootstrap",
+        "h2": "H2's stratified bootstrap",
+        "h3": "H3's full-pipeline bootstrap",
+        "h4": "H4's links",
+        "h5": "H5's paired bootstrap",
+        "frac_eq": "frac_unstable_eq",
+        "audit": "retrieval audit's permutation null",
+        "anchor": "anchor-OK CI",
+    }
+    assert {k: v for k, v in frozen.AID.items()} == {
+        k: int(i) for k, words in said.items() for i, row in table.items() if words in row
+    }
+
+    # T_b (§7, predictions-v1.csv): pred_factor_scalar per backbone, one value each.
+    tb: dict[str, set[str]] = {}
+    for row in _predictions():
+        tb.setdefault(row["backbone"], set()).add(row["pred_factor_scalar"])
+    assert {b: {float(v) for v in vs} for b, vs in tb.items()} == {
+        b: {v} for b, v in frozen.T_B.items()
+    }
+
+
+def test_protocol_constants_are_frozen_values():
+    # The values the plan fixes (A1, G-A17); a change is an amendment, not a refactor.
+    assert protocol.KNN_KS == (10, 20, 200)
+    assert (protocol.KNN_TAU, protocol.KNN_CHUNK) == (0.07, 1024)
+    assert protocol.AUDIT_MASK_SEEDS == (1001, 1002)
+    assert (protocol.AUDIT_N_PERM, protocol.AUDIT_PCTL, protocol.AUDIT_BATCH) == (1000, 99.9, 256)
+    assert (protocol.ATT_QUERIES, protocol.ATT_HEADS) == (4, 4)
+    assert (protocol.ATT_QUERY_STD, protocol.ATT_LN_EPS) == (0.02, 1e-5)
+    assert protocol.EXTRACT_BATCH == 512
+    assert protocol.CPU_PROBE_THREADS == 4
+    assert protocol.ANALYSIS_NS == 900
+
+
+# --------------------------------------------------------------------------- predictions
+
+
+def test_load_predictions_sha_checked(tmp_path):
+    rows = frozen.load_predictions()
+    assert len(rows) == 77
+    assert Counter(r["role"] for r in rows) == {
+        "primary": 24,
+        "alternate": 33,
+        "anchor": 3,
+        "smoke": 17,
+    }
+    assert rows == _predictions()
+
+    raw = bytearray(PREDICTIONS.read_bytes())
+    raw[-3] ^= 0x01  # one byte, inside the last row
+    bad = tmp_path / "predictions-v1.csv"
+    bad.write_bytes(bytes(raw))
+    with pytest.raises(ValueError, match="sha256"):
+        frozen.load_predictions(bad)
+
+    good = tmp_path / "copy.csv"
+    good.write_bytes(PREDICTIONS.read_bytes())
+    assert frozen.load_predictions(good) == rows  # the check is on the bytes, not the path
+
+
+def test_load_predictions_refuses_a_manifest_without_the_entry(tmp_path, monkeypatch):
+    manifest = tmp_path / "MANIFEST-v1.sha256"
+    manifest.write_text("0" * 64 + "  prereg/other.csv\n", encoding="utf-8")
+    monkeypatch.setattr(frozen, "MANIFEST", manifest)
+    with pytest.raises(ValueError, match="predictions-v1.csv"):
+        frozen.load_predictions()
+
+
+# --------------------------------------------------------------------------- theta*
+
+
+def test_theta_star_reproduces_filed():
+    rows = frozen.load_predictions()
+    primary = [r for r in rows if r["role"] == "primary"]
+    for dom in frozen.DOMAIN_ORDER:
+        fracs = np.asarray([float(r["frac_unstable"]) for r in primary if r["domain"] == dom])
+        assert len(fracs) == frozen.DOMAIN_WEIGHTS[dom]
+        median = float(np.median(fracs))
+        if dom == "audio":
+            # The mean of the 3rd and 4th values: 0.9992267688115 in float64; the filed value is
+            # its 12-dp print. Equal to within one print digit, and the same classes (below).
+            assert median == pytest.approx(0.9992267688115, abs=1e-15)
+            assert abs(median - frozen.THETA_STAR[dom]) < 1e-12
+        else:
+            assert median == frozen.THETA_STAR[dom]
+
+    # No row, alternates and smoke included, disagrees with its filed class, under either theta.
+    mismatches = 0
+    medians = {
+        d: float(np.median([float(r["frac_unstable"]) for r in primary if r["domain"] == d]))
+        for d in frozen.DOMAIN_ORDER
+    }
+    for r in rows:
+        if r["domain"] not in frozen.THETA_STAR:
+            assert r["theta_star_domain"] == "" and r["h2_predicted_positive"] == "", r["cell_id"]
+            continue
+        filed = r["h2_predicted_positive"] == "true"
+        f = float(r["frac_unstable"])
+        mismatches += (f >= frozen.THETA_STAR[r["domain"]]) != filed
+        mismatches += (f >= medians[r["domain"]]) != filed
+    assert mismatches == 0
+    assert sum(r["domain"] in frozen.THETA_STAR for r in rows) == 57  # 24 primary + 33 alternate
+
+    anchors = [r for r in rows if r["domain"] == "anchor"]
+    assert len(anchors) == 20  # 3 anchor + 17 smoke
+    assert all(r["theta_star_domain"] == "" and r["h2_predicted_positive"] == "" for r in anchors)
+
+    positives = {
+        d: sum(r["h2_predicted_positive"] == "true" for r in primary if r["domain"] == d)
+        for d in frozen.DOMAIN_ORDER
+    }
+    assert positives == {"ts": 5, "audio": 3, "tab": 5}
+
+
+# --------------------------------------------------------------------------- readings
+
+EXPECTED_READINGS = {
+    # rid: (owners under src/jepa_mu/, stakes)
+    "RD-A2": (("eval/retrieval_audit.py",), "interpretation"),
+    "RD-A3": (("eval/rows.py", "analysis/benefit.py"), "interpretation"),
+    "RD-A4": (("eval/retrieval_audit.py",), "interpretation"),
+    "RD-A7": (("eval/attentive.py",), "interpretation"),
+    "RD-A8": (("eval/stage.py", "eval/rows.py"), "values"),
+    "RD-A9": (("eval/retrieval_audit.py",), "interpretation"),
+    "RD-B1": (("analysis/stats.py", "analysis/confirm.py"), "verdict"),
+    "RD-B2": (
+        (
+            "analysis/stats.py",
+            "analysis/confirm.py",
+            "analysis/secondary.py",
+            "analysis/robustness.py",
+        ),
+        "verdict",
+    ),
+    "RD-B3": (("analysis/stats.py",), "verdict"),
+    "RD-B4": (
+        (
+            "analysis/benefit.py",
+            "analysis/confirm.py",
+            "analysis/secondary.py",
+            "analysis/robustness.py",
+        ),
+        "verdict",
+    ),
+    "RD-B5": (("analysis/benefit.py", "analysis/secondary.py"), "secondary"),
+    "RD-B6": (("analysis/secondary.py",), "secondary"),
+    "RD-B7": (("analysis/secondary.py", "analysis/scorecard.py"), "secondary"),
+    "RD-B8": (("analysis/robustness.py",), "secondary"),
+    "RD-C1": ((), "seed"),
+    "RD-C2": (
+        (
+            "train/loop.py",
+            "analysis/results_io.py",
+            "eval/rows.py",
+            "analysis/benefit.py",
+        ),
+        "bookkeeping",
+    ),
+    "RD-C3": (("runner/sweep.py",), "bookkeeping"),
+    "RD-C4": (("runner/sweep.py", "runner/grid.py"), "bookkeeping"),
+    "RD-C5": (("runner/grid.py",), "bookkeeping"),
+    "RD-D1": (("analysis/g3_cost.py",), "g3"),
+    "RD-D2": (("analysis/g3_cost.py",), "g3"),
+    "RD-D3": (("analysis/g3_cost.py",), "g3"),
+    "RD-D4": (("analysis/g3_cost.py",), "g3"),
+    "RD-D5": (("runner/plan.py", "runner/grid.py"), "seed"),
+    "RD-D6": (("analysis/p1.py",), "g3"),
+    "RD-D7": (("runner/p1.py",), "g3"),
+    "RD-D8": (("runner/budget.py",), "g3"),
+}
+
+
+def test_readings_registry_complete():
+    assert len(EXPECTED_READINGS) == 27
+    assert list(frozen.READINGS) == sorted(EXPECTED_READINGS)
+    for rid, r in frozen.READINGS.items():
+        owners, stakes = EXPECTED_READINGS[rid]
+        assert r.rid == rid
+        assert r.owners == owners, rid
+        assert r.stakes == stakes, rid
+        assert re.fullmatch(r"G-?[A-D]?-?\d+", r.gap), (rid, r.gap)
+        assert r.question.strip() and r.reading.strip(), rid
+        assert r.question.endswith("?"), rid
+        assert (r.superseded_by is not None) == (rid == "RD-C1"), rid
+    assert frozen.READINGS["RD-C1"].superseded_by == "RD-D5"
+    # a reading's letter is its digest's letter, and its number is that digest's gap number
+    for rid, r in frozen.READINGS.items():
+        letter, number = rid[3], rid[4:]
+        assert r.gap.endswith(number), (rid, r.gap)
+        assert letter in "ABCD"
+
+
+def test_readings_registry_is_immutable():
+    with pytest.raises(TypeError):
+        frozen.READINGS["RD-X9"] = frozen.READINGS["RD-A2"]  # type: ignore[index]
+    with pytest.raises(AttributeError):
+        frozen.READINGS["RD-A2"].rid = "x"  # type: ignore[misc]
