@@ -156,7 +156,26 @@ def test_analysis_imports_nothing_from_mu():
     ],
 )
 def test_forbidden_import_detector(source, expected):
+    # Static imports only: ``importlib.import_module("jepa_mu.mu.predict")`` is out of scope here
+    # (test_phase2_guards' detector covers it for ``src/``; ``tools/`` has no such call).
     assert _hits(source, "tools.x", False, FORBIDDEN_MU) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "module", "is_package", "expected"),
+    [
+        ("from ..mu import predict", "jepa_mu.analysis.stats", False, [1]),
+        ("from ..mu.predict import run", "jepa_mu.analysis.stats", False, [1]),
+        ("from ...mu import verify", "jepa_mu.analysis.sub.stats", False, [1]),
+        ("from .. import mu", "jepa_mu.analysis.stats", False, []),
+        ("from ..mu import aggregate", "jepa_mu.analysis.stats", False, []),
+        ("from .predict import run", "jepa_mu.mu.other", False, [1]),
+        ("from . import predict", "jepa_mu.mu", True, [1]),
+        ("from . import predictor", "jepa_mu.analysis", True, []),
+    ],
+)
+def test_forbidden_import_detector_resolves_relative_imports(source, module, is_package, expected):
+    assert _hits(source, module, is_package, FORBIDDEN_MU) == expected
 
 
 def test_phase3_tools_never_import_predict():

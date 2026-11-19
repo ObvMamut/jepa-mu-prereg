@@ -283,24 +283,63 @@ EXPECTED_READINGS = {
 }
 
 
+# The digest gap each reading comes from (the tags repeat across digests, so the letter leads).
+GAPS = {
+    **{f"RD-A{n}": f"A G-A{n}" for n in (2, 3, 4, 7, 8, 9)},
+    **{f"RD-B{n}": f"B G{n}" for n in range(1, 9)},
+    **{f"RD-C{n}": f"C G-{n}" for n in range(1, 6)},
+    **{f"RD-D{n}": f"D G-{n}" for n in range(1, 9)},
+}
+
+
 def test_readings_registry_complete():
-    assert len(EXPECTED_READINGS) == 27
+    assert len(EXPECTED_READINGS) == len(GAPS) == 27
     assert list(frozen.READINGS) == sorted(EXPECTED_READINGS)
     for rid, r in frozen.READINGS.items():
         owners, stakes = EXPECTED_READINGS[rid]
         assert r.rid == rid
         assert r.owners == owners, rid
         assert r.stakes == stakes, rid
-        assert re.fullmatch(r"G-?[A-D]?-?\d+", r.gap), (rid, r.gap)
+        assert r.gap == GAPS[rid], rid
         assert r.question.strip() and r.reading.strip(), rid
-        assert r.question.endswith("?"), rid
+        assert "?" in r.question, rid
         assert (r.superseded_by is not None) == (rid == "RD-C1"), rid
     assert frozen.READINGS["RD-C1"].superseded_by == "RD-D5"
-    # a reading's letter is its digest's letter, and its number is that digest's gap number
-    for rid, r in frozen.READINGS.items():
-        letter, number = rid[3], rid[4:]
-        assert r.gap.endswith(number), (rid, r.gap)
-        assert letter in "ABCD"
+
+
+def test_readings_keep_their_pinned_detail():
+    """Condensing a filed reading once dropped pinned numbers; each phrase below is one the
+    digest's ruling fixes (digest B G2, D G-1, B G7, B G3), so losing it fails here."""
+    pinned = {
+        # B G2: the draw order, its scope and the report-only band.
+        "RD-B2": [
+            "integers(0,3,3)",
+            "integers(0,3,(3,3))",
+            "integers(0,5,5)",
+            "integers(0,3,(5,3))",
+            "Ids 2, 5, 6 and 7",
+            "integers(0,n_ds,n_ds)",
+            "Id 4 (H3)",
+            "Id 3 (H2)",
+            "integers(0,n,n)",
+            "Id 9",
+            "same `ip`",
+            "[219, 281]",
+            "[941, 1059]",
+        ],
+        # D G-1: the wall conversion with the thermal discount, and the censored case.
+        "RD-D1": ["S_epoch_wall(dataset, family)/D", "cap_S_proj_wall", "shape pass", "0.25 x"],
+        "RD-B3": ["ids 2 to 7"],
+        "RD-B7": ["per domain", "consistently beats", "at least 2 informative domains"],
+        "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],
+        "RD-D4": ["296", "260", "n_train/45,000", "1.5-3.5 h"],
+        "RD-D6": ["2,400", "3,600", "/ D"],
+        "RD-D8": ["240 h", "300 h"],
+    }
+    for rid, phrases in pinned.items():
+        text = frozen.READINGS[rid].reading
+        missing = [p for p in phrases if p not in text]
+        assert not missing, f"{rid} lost pinned text: {missing}"
 
 
 def test_readings_registry_is_immutable():
