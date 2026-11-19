@@ -30,7 +30,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def test_thresholds_pinned():
-    assert (FREE_WARN_B, FREE_HALT_B) == (20 * 10**9, 10 * 10**9)  # 06:632-633, GB = 10^9
+    assert (FREE_WARN_B, FREE_HALT_B) == (20 * 10**9, 10 * 10**9)  # 06:686-687, GB = 10^9
     assert (USAGE_WARN_B, USAGE_HALT_B) == (50 * 10**9, 58 * 10**9)  # D12, against the 60 GB cap
     assert USAGE_DIRS == ("data", "runs", "results")
 

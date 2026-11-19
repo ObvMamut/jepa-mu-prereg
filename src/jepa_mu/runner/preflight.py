@@ -9,7 +9,7 @@ frozen state, on the certified packages, in the environment the baseline recorde
 ``runner.run`` calls :func:`preflight` at every process start and refuses to train (exit 3,
 ruling R17) unless every check passes. Each failure is one line
 ``PREFLIGHT-FAIL <PFxx> <detail>``, and **all checks run**, with no short-circuit: one launch
-shows everything that is wrong, and the queue skips nothing silently (06:550-551).
+shows everything that is wrong, and the queue skips nothing silently (06:604-605).
 
 ======  =====================================================================================
 PF01    clean tree over :data:`CLEAN_SCOPE`: no modified, untracked or *ignored* path (only
@@ -21,7 +21,7 @@ PF02    ``HEAD`` == the expected commit (the queue's start commit / the phase's 
 PF03    ``prereg-v1`` is an annotated tag, an ancestor of ``HEAD``, and peels to
         :data:`TAG_COMMIT`.
 PF04    the manifest named in the newest ``prereg-v1[.n...]`` tag merged into ``HEAD`` hashes
-        to the value in that tag's message (check 2, 06:560-564).
+        to the value in that tag's message (check 2, 06:614-618).
 PF04b   ``prereg/preregistration.md`` hashes to the value in the tag message (it is not in the
         manifest, so nothing else checks it).
 PF05    the gate-1 hash check: ``jepa_mu.mu.verify --hash-only`` in a clean ``env -i``

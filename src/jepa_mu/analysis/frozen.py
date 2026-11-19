@@ -332,7 +332,7 @@ READINGS: Mapping[str, Reading] = _readings(
         "B G6",
         ("analysis/secondary.py",),
         "What is H3's overall verdict from its parts (a) and (b)?",
-        'Pass iff (a) passes AND (b) matches in at least 2 of 3 domains (04:1154, "AND"). '
+        'Pass iff (a) passes AND (b) matches in at least 2 of 3 domains (04:1284, "AND"). '
         "Falsified iff sigma^2_BC > sigma^2_B + sigma^2_D, OR (at least 2 domains mismatch AND H1 "
         "passes). Not estimable iff every component is <= 0 and (b) does not falsify. Not "
         "supported otherwise, mirroring H1 and H2. "
@@ -350,7 +350,7 @@ READINGS: Mapping[str, Reading] = _readings(
         "Localizing outcomes, per domain: L1 fails gives the scoping null; L1 holds and L2 fails "
         'gives the mechanism null. The "mu consistently beats the realized trajectory" flag '
         "follows B R22: it means every informative domain, with at least 2 informative domains. "
-        "The tree rows (05:1175-1182) overlap: report every row whose condition holds. "
+        "The tree rows (05:1320-1327) overlap: report every row whose condition holds. "
         # X0.3 (Task 14 fix round 1): the unfiled edge cases, in the reading text.
         "An L1/L2 link with ρ ≥ 0.4 but no defined replicate is undefined (meets neither hold "
         "nor fail). Mediation is undefined when ρ(μ, d) is NaN. The summary label is pass iff "
@@ -397,10 +397,10 @@ READINGS: Mapping[str, Reading] = _readings(
         "RD-B10",
         "B R28",
         ("analysis/scorecard.py",),
-        '05:1175-1182 names the tree\'s rows by their outcomes ("L1 fails", "H5 fails", '
+        '05:1320-1327 names the tree\'s rows by their outcomes ("L1 fails", "H5 fails", '
         '"Mixed", "interaction-dominated") but not the verdict fields each reads, and H5 has '
         "three verdicts where the rows name two. When does each row hold?",
-        "The 05:1175–1182 tree rows hold as follows: row 1 iff some domain's L1 fails and anchor "
+        "The 05:1320–1327 tree rows hold as follows: row 1 iff some domain's L1 fails and anchor "
         "OK is true; row 2 iff some domain's H4 localizing call is mechanism_null; row 3 iff H1 "
         "and H2 pass and H5 passes; row 4 iff H1 and H2 pass and H5 does not pass (falsified or "
         "not supported), naming the control(s) that decided it; row 5 iff not both H1 and H2 "
@@ -408,7 +408,7 @@ READINGS: Mapping[str, Reading] = _readings(
         "listed in the table's order. Engineering reading; disclosed in the scorecard. "
         # Task 20 fix round 2 (N1, N2): which anchors anchor OK reads.
         "Anchor OK reads the anchors in the study: the b3 anchor with no rows counts as dropped "
-        "(ladder item 1, 05:1183); an anchor with rows but missing its 3 slopes makes anchor OK "
+        "(ladder item 1, 05:1330); an anchor with rows but missing its 3 slopes makes anchor OK "
         "not evaluable, so row 1 does not hold; a final scorecard without b1 rows is refused.",
         "interpretation",
     ),
@@ -618,7 +618,7 @@ READINGS: Mapping[str, Reading] = _readings(
         "D G-8",
         ("runner/budget.py",),
         "What is the granularity of the phase-gate projection (measured-rate / planned-rate), "
-        "and how much ladder is proposed (05:1023-1024)?",
+        "and how much ladder is proposed (05:1143-1144)?",
         "One ratio per arm: the sum of measured `wall_s` over the sum planned, over completed "
         "grid finals only (sweeps use their arm's ratio, evaluation its own); planned values "
         "from `cells.csv`'s `planned_gpu_h_P/S` plus the remaining sweeps and phase smokes. "

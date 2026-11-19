@@ -73,7 +73,7 @@ Verbatim in substance from `rulings.md` §0:
 | Audit views, 78 P runs × 2 × n_med | ≈ 0.05 h | small | A §7 |
 | Attentive probe, folded fp32, 216 fits | ≈ 0.2–0.5 h (full form would be 2.5–5 h) | < 0.5 GiB | A §7 |
 | Arm R eval-only children, 72 | ≈ 0.3–1.2 h launch overhead (unmeasured) | as extraction | A §7 |
-| **Row 13 total** | ≈ 1.6–2.8 h folded (prereg 2.6–4.6 h; D plans 3.6 h, 05:843) | ≤ 3.3 GiB | A, D §7 |
+| **Row 13 total** | ≈ 1.6–2.8 h folded (prereg 2.6–4.6 h; D plans 3.6 h, 05:884) | ≤ 3.3 GiB | A, D §7 |
 | Sweep train+val extraction | ≈ 0.3 h, in `reserve/tuning` | as extraction | A §7 |
 | CPU eval stage (`RE_EVAL`) | **0 GPU-h**; 1.6–7 h GPU-idle wall, uncharged (X1) | — | A §7 |
 | Analysis, scorecard | 0 GPU-h; < 5 min CPU | — | B §7 |
@@ -623,7 +623,7 @@ def audit_stats(v1: np.ndarray, v2: np.ndarray, cell_int: int, seed: int) -> Aud
 **Interfaces — Produces:**
 ```python
 CATEGORIES = CATEGORIES | frozenset({"row4/ts-p", "row5/ts-s", "row6/au-p", "row7/au-s", "row8/sc-p", "row9/sc-s",
-    "row10/tab-p", "row11/tab-s", "row12/anchor", "row13/eval", "reserve/tuning"})   # a frozenset (budget.py:47); 05:973–974
+    "row10/tab-p", "row11/tab-s", "row12/anchor", "row13/eval", "reserve/tuning"})   # a frozenset (budget.py:47); 05:1086–1087
 UNCHARGED = "uncharged"                       # a queue marker; charge() refuses it
 def category_for(kind: str, arm: str, domain: str, dataset: str) -> str
     # sweep -> reserve/tuning; final jepa/sup -> row4..row11 (audio: audiomnist row6/7, sc35* row8/9);
@@ -649,7 +649,7 @@ def ladder_plan(total: float, savings: Sequence[float]) -> LadderPlan
     # > 240: <= 300 -> finish_disclose, > 300 -> stop_user_rules
 ```
 `phase_projection` sources (controller ruling): completed iff budget.csv has an `outcome == done` row; measured = Σ `wall_s` over all that run's charged rows / 3600; remaining = queue rows without a done row; `read_queue` is imported lazily (queue.py imports budget).
-Per rulings R-T9a–e (superseding the signatures above): `Projection` gains `remaining_s0_p: float` and `ladder_basis: Mapping[int, float]` (computed inside `phase_projection`); `ladder_savings(proj)` takes only `proj`; and `phase_projection` reads cells.csv's `planned_sweep_point_h_P`, `planned_sweep_point_h_S`, `planned_eval_ckpt_h` and `planned_att_h` (05:1031–1033: G3's own (ii) figures).
+Per rulings R-T9a–e (superseding the signatures above): `Projection` gains `remaining_s0_p: float` and `ladder_basis: Mapping[int, float]` (computed inside `phase_projection`); `ladder_savings(proj)` takes only `proj`; and `phase_projection` reads cells.csv's `planned_sweep_point_h_P`, `planned_sweep_point_h_S`, `planned_eval_ckpt_h` and `planned_att_h` (05:1151–1153: G3's own (ii) figures).
 - [ ] **Step 1: Write the failing tests.**
   - `test_categories_extended_p1_unchanged`: the P1 categories are unchanged, and every new one is present.
   - `test_charge_refuses_uncharged`.
@@ -750,7 +750,7 @@ def benefit_table(inputs) -> list[dict]; def grid_table(results) -> list[dict]  
   - `test_attentive_delta`: two TS cells, attentive [80, 81, 79] vs linear [78, 78, 78] and attentive [70, 70, 70] vs linear [71, 71, 71], give a TS delta of (2.0 − 1.0)/2 = 0.5 with `n_cells` 2 and the sidecars' `n_params`.
   - `test_knn_rho_no_draws`: d_k equal to linear d gives ρ = 1.0 per domain and k; `analysis_rng` is not called.
   - `test_rd_c2_delta_fix_missing`: rows noted `hfix_diverged` give None.
-  - `test_rd_a3_cell_flag_k_of_3`: one flagged P run gives `flagged_k == 1`, and the cell stays in every statistic (04:842).
+  - `test_rd_a3_cell_flag_k_of_3`: one flagged P run gives `flagged_k == 1`, and the cell stays in every statistic (04:972).
   - `test_knn_d_draws_nothing` (G9): `analysis_rng` is not called (monkeypatched counter).
 - [ ] **Step 2:** Run `uv run --frozen --offline --no-sync pytest tests/analysis/test_analysis_benefit.py -q`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Δ is in points (×100 of the stored fraction). No seed is ever dropped.
@@ -1173,9 +1173,9 @@ def row13_h(rates, cells, eval_timing: Mapping) -> float
     # RD-D4: per probed checkpoint, extraction = extract_s ÷ (CIFAR b1 jepa train-epoch s) × the cell's train-epoch s
     # × (n_train+n_val+n_test)/n_train, + fits probe_fits_s × n_train/45,000, + attentive and audit
 @dataclass(frozen=True)
-class CellPlan:                         # the per-cell output Task 28 carries into G3Cell (05:1031–1033)
+class CellPlan:                         # the per-cell output Task 28 carries into G3Cell (05:1151–1153)
     cell_id: str; planned_gpu_h_P: float; planned_gpu_h_S: float    # per final run
-    planned_sweep_point_h_P: float      # the sweep run's own cost: ceil(cap/4) epochs with no per-epoch val + one truncation train+val extraction (R-T18a; 02:512)
+    planned_sweep_point_h_P: float      # the sweep run's own cost: ceil(cap/4) epochs with no per-epoch val + one truncation train+val extraction (R-T18a; 02:557)
     planned_sweep_point_h_S: float      # 0.25 · cap_S_proj_wall (RD-D1; pr:2041)
     planned_eval_ckpt_h: float          # RD-D4 GPU-stage cost per probed checkpoint (extraction + audit views; X1: fits are uncharged CPU)
     cpu_fit_h: float                    # RD-D4 fits term for the cell, reported only (uncharged, X1); not in cells.csv
@@ -1237,7 +1237,7 @@ class G3Result:
     caps: Mapping[str, int]; one_class_domains: tuple[str, ...]; h2_domains_max: int; d_factor: float
     tab: tuple[TabCheck, ...]; longest_epoch_s: float; smoke_h: float
 def tab_id(slot: str, *, rates, peaks_gib: Mapping[str, float], crashes: Mapping[str, int], caps) -> TabCheck
-    # D §1 item 13 (05:637–679; pr:2227–2249), checked in §1b order: infeasible iff (i)/(ii) fails even in L2-C with
+    # D §1 item 13 (05:678–720; pr:2227–2249), checked in §1b order: infeasible iff (i)/(ii) fails even in L2-C with
     # that slot and the cheapest other tabular primary; or time-cap < 50; or peak > 3.3 GiB at the G3 micro-batch;
     # or OOM even at micro-batch 64, or a crash that recurs on one re-run
 def tab_replacements(checks: Sequence[TabCheck], alternates: Mapping[str, TabCheck]) -> tuple[Mapping[str, str], str | None, bool]
@@ -1248,7 +1248,7 @@ def walk(rates, pilots, predictions, budget_csv, *, eval_timing, reserve_h: floa
     # G3Cell.n_test = manifests_dir/{slug}.json split_counts["test"]; epoch_cap = layers_root/datasets/{slug}.yaml
     # dataset.epoch_cap, or caps[slug] for tabular (null in the layer); micro-batches from choose_micro_batch
     # refuses (G3Refused) unless every domain keeps >= 2 in-grid datasets (D §1 item 17); records the longest
-    # measured epoch (05:618)
+    # measured epoch (05:659)
 def write_g3(result: G3Result, *, out_dir: Path) -> list[Path]
     # results/g3/g3.json + inputs.sha256 (p1_rates.csv, baseline, budget.csv, eval_timing.json, S-pilot summaries)
     # + results/throughput_ref.csv (Task 18's ref_table, REF_COLUMNS); never overwrites
@@ -1326,7 +1326,7 @@ def load_inputs(*, results_csv: Path, cells_csv: Path, runs_root: Path) -> Input
     # μ and controls from load_predictions() (sha-checked); cells.csv μ copies must be string-equal (B C4) or refuse;
     # slopes from runs/*/mediators.jsonl via trajectory_summary, asserting one_epoch_slope == rank_slope_e1
 def evaluate(inputs: Inputs) -> Verdicts            # h1, h1_leverage, h2, h3(h1_pass=…), h4, anchor_ok, h5, global_gate, frac_eq
-def tree_paths(v: Verdicts) -> list[str]           # every 05:1175–1182 row whose condition holds (RD-B7)
+def tree_paths(v: Verdicts) -> list[str]           # every 05:1320–1327 row whose condition holds (RD-B7)
 def render(v: Verdicts | None, tables, *, interim: str | None) -> str
     # header pins B, keys, the RD-B2 order and the bands; interim: stamp "READ-ONLY INTERIM — thresholds frozen at
     # prereg-v1", benefit table, sign/resolvability table, ρ_dom for complete domains, no H1–H5 verdict
@@ -1357,7 +1357,7 @@ def main(argv: Sequence[str] | None = None) -> int
 
 **Digest:** A §1 item 19, G-A1, G-A12, §5 A9; C G-7, G-11, G-13; D G-7b, G-18 (smoke shapes), T-16; rulings X1, X2; plan R2, R5, R6, R20, R21.
 
-**Files:** Modify `src/jepa_mu/runner/run.py` (`TRAINABLE_ARMS` :587 unchanged; `config()` :1030–1043; `train()` :1063–1120; `finish()` :1123–1157, the relative-path block :1131–1132; the CLI :1165–1173) and `src/jepa_mu/runner/smoke.py` (docstring :7, where `06:538-540` becomes `06:685–686`; `_targets_from_rows` :239; `smoke_targets` :259; `probe_shape` :593). Test: `tests/runner/test_runner_run.py`, `tests/runner/test_runner_smoke.py`.
+**Files:** Modify `src/jepa_mu/runner/run.py` (`TRAINABLE_ARMS` :587 unchanged; `config()` :1030–1043; `train()` :1063–1120; `finish()` :1123–1157, the relative-path block :1131–1132; the CLI :1165–1173) and `src/jepa_mu/runner/smoke.py` (docstring :7, where `06:592-594` becomes `06:739–740`; `_targets_from_rows` :239; `smoke_targets` :259; `probe_shape` :593). Test: `tests/runner/test_runner_run.py`, `tests/runner/test_runner_smoke.py`.
 
 **Interfaces — Consumes:** Task 2 `read_run_config(root=, derived=, cells_csv=)`, `required_derived`, `identity_hash`; Task 12 `RunOutcome` fields; Task 27 `gpu_stage`, `build_rand_primary`; Task 19 `ref_for`, `run_training(throughput_ref=)`; Task 23 `write_grid` (test fixture only: the generated P2 queue).
 
@@ -1366,7 +1366,7 @@ def main(argv: Sequence[str] | None = None) -> int
 - **`config(root)`:** copies `root/configs/runs/{id}.yaml`; when `required_derived(cfg)` is non-empty (R20) also copies `root/configs/derived/{id}.json` to `run_dir/derived.json`; reads with `read_run_config(copy, root=root/"configs", derived=…, cells_csv=root/"results/cells.csv")`; checkpoint identity uses `identity_hash`; a derived file changed after the start → `IdentityMismatch` (exit 4).
 - **`train()`:** arm `rand` → `self.rand_child(...)`, placed **before** the `TRAINABLE_ARMS` refusal, whose text is otherwise unchanged: `build_rand_primary`, then `train_summary.json` with stopped_by None, epochs 0, gpu_s 0.0 and the 4 RunOutcome fields None, then the GPU stage. Grid kinds on cuda pass `throughput_ref=ref_for(cfg, device_type=…, table=root / "results/throughput_ref.csv")`.
 - **`finish()`:** summary → `status evaluating` → `gpu_stage(...)` with beats → done fields; the `gpu_sidecar` context closes after the GPU stage. `F_CUDA_GPU_S` stays the trainer's `gpu_s` (R5: nothing is added; the attempt's `wall_s` already covers the stage). `hfix_path` is written relative (`"hfix.pt"`), exactly as `primary_path` (:1131–1132; C G-7). P1 kinds and smoke runs skip the stage. A restart of a run whose summary exists replays the stop as in Phase 2, then the stage skips each complete cache.
-- **`smoke.py`:** `_targets_from_rows` skips arm rand; `smoke_targets(phase, *, queues_dir=CONFIGS / "queues")`: `"p1"` also reads `p1c.csv` when it exists (D G-7b; unknown shapes are still refused, smoke.py:775–784), `"p2"` returns 18 shapes (D T-16); `probe_shape` also runs `encode_tokens` on 256 rows, one attentive epoch, one pass of `audit_views` and one CPU linear fit (`fit`, one LR, on the 256 pooled rows: "feature cache + 1 probe fit", A §1 item 19, 06:683).
+- **`smoke.py`:** `_targets_from_rows` skips arm rand; `smoke_targets(phase, *, queues_dir=CONFIGS / "queues")`: `"p1"` also reads `p1c.csv` when it exists (D G-7b; unknown shapes are still refused, smoke.py:775–784), `"p2"` returns 18 shapes (D T-16); `probe_shape` also runs `encode_tokens` on 256 rows, one attentive epoch, one pass of `audit_views` and one CPU linear fit (`fit`, one LR, on the 256 pooled rows: "feature cache + 1 probe fit", A §1 item 19, 06:737).
 
 - [ ] **Step 1: Write the failing tests.**
   - **Review Focus 1** `test_gpu_stage_crash_resume_bitwise` (slow, CPU, test skip outside `runs/`): SIGKILL the child (a) after the primary cache's arrays but before its `meta.json`, and (b) during the attentive fits; restart each time; expect the same stop replayed, an unchanged `primary.pt` sha, identical array shas, the re-extracted pooled sha equal to `meta.json`'s, and exactly one transition to `done`. Wait with `run_in_background` or an exit marker (Global Constraints).

@@ -16,7 +16,7 @@ Who fills what (D's table): **T** is rendered here; **U** is the user's; **X** i
 
 * **G2** (entry 7): T: ``analysis.p1.g2_verdict``'s fields, rows 1-3 spent per category,
   ``runner.budget.g2_escalation_due``, the rates file's sha256. U: which reading the debugging
-  supports (05:598-600); the escalation choice (05:589-592); proceeding if failed. A failed
+  supports (05:639-641); the escalation choice (05:630-633); proceeding if failed. A failed
   verdict's Outcome line never reads as a ruling, so ``analysis.g3.g2_ledger_outcome`` refuses
   an unedited block (G3 waits for the user).
 * **G3** (entry 8): T: (i) and (ii) per combination, the 25 h sweep test, slot costs, swaps, TAB
@@ -29,7 +29,7 @@ Who fills what (D's table): **T** is rendered here; **U** is the user's; **X** i
   sha256s. X/U: the amendment-1 draft, the approval line.
 * **G4** (entry 9): T: the exact query strings, the date and windows, counts, XML sha256s,
   2610.02344's version, the new hits. X: one relevance paragraph per μ-bridge or
-  transplant-benefit-prediction hit; U: scoop or clean (05:871-875).
+  transplant-benefit-prediction hit; U: scoop or clean (05:934-938).
 * **Phase gate**: T: 05 §5.5 items 1-7 (completeness, audit flags, seed SD above 4 pts, the
   RD-D8 projection and ladder proposal, pointers to the thermal and scoop blocks, the P2/P3
   interim). U: ladder amendments, the variance and throughput reviews.
@@ -172,7 +172,7 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
     lo, hi = SMOKE_RUN_IDS
     s, c = verdict.slopes, verdict.counts
     if verdict.passed:
-        outcome = "pass (mechanical: `analysis.p1.g2_verdict`, 05:575-578)"
+        outcome = "pass (mechanical: `analysis.p1.g2_verdict`, 05:616-619)"
     else:
         # Never the words G3 reads as a ruling: an unedited fail block keeps G3 refusing.
         outcome = f"fail (mechanical: `analysis.p1.g2_verdict`) — {TODO}: the ruling"
@@ -193,7 +193,7 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
             "fail reasons: " + (", ".join(verdict.reasons) or "none"),
             "non-gating notes (recorded, never gate): " + (", ".join(verdict.notes) or "none"),
             (
-                "`class_agrees` (recorded; never gates, never a reason to re-seed, 05:604-608): "
+                "`class_agrees` (recorded; never gates, never a reason to re-seed, 05:645-649): "
                 f"mulo {verdict.class_agrees['mulo']}, muhi {verdict.class_agrees['muhi']}"
             ),
             "rows 1-3 spent per category (`runner.budget.spent_h`):",
@@ -210,19 +210,19 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
     )
     open_items = [
         (
-            f"{TODO}: which reading the debugging supports (05:598-600): our code is wrong, or the "
+            f"{TODO}: which reading the debugging supports (05:639-641): our code is wrong, or the "
             "theory's own scope on images (K.2); write none if G2 passed without debugging"
         )
     ]
     if due:
         open_items.append(
-            f"{TODO}: the escalation (05:589-592): fallback (as the pipeline trigger), or proceed "
+            f"{TODO}: the escalation (05:630-633): fallback (as the pipeline trigger), or proceed "
             "with G2 recorded as failed under the source paper's K.2 caveat; for the latter the "
             "Outcome line must read `proceed, recorded as failed` (`analysis.g3` reads it)"
         )
     elif not verdict.passed:
         open_items.append(
-            f"{TODO}: debug and re-run from the reserve (05:567-574; the executor cannot waive "
+            f"{TODO}: debug and re-run from the reserve (05:608-615; the executor cannot waive "
             f"G2); the escalation comes at {G2_ESCALATION_GPU_H:g} GPU-h of `row2/g2-debug`"
         )
     return _text(
@@ -231,7 +231,7 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
             source="g2",
             event="G2",
             decided_by="mechanical rule (`analysis.p1.g2_verdict`, the pass statistic of "
-            "05:575-578); the user for the reading and the escalation",
+            "05:616-619); the user for the reading and the escalation",
             evidence=[
                 (
                     f"the smoke pair `{lo}`, `{hi}` (`train_summary.json`, `train_log.csv`, "
@@ -242,7 +242,7 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
             ],
             outcome=outcome,
             details=details,
-            records=["05 G2 (05:567-608)", "`analysis.p1.g2_verdict`, `runner.budget`"],
+            records=["05 G2 (05:608-649)", "`analysis.p1.g2_verdict`, `runner.budget`"],
             open_items=open_items,
         )
     )
@@ -316,7 +316,7 @@ def g3_block(
             ),
             (
                 f"thermal discount D = {g3.d_factor!r}; longest measured epoch "
-                f"{g3.longest_epoch_s:.1f} s (05:618); P2-P6 phase smokes projected "
+                f"{g3.longest_epoch_s:.1f} s (05:659); P2-P6 phase smokes projected "
                 f"{g3.smoke_h:.3f} GPU-h (G-18)"
             ),
         ]
@@ -362,7 +362,7 @@ def g3_block(
                     f"{TODO}: the amendment-1 draft (the executor; "
                     "`results/g3/amendment-1-draft/`, R16) and its sha256"
                 ),
-                f"{TODO}: the approval line: date, approver, amendment number (05:384-389)",
+                f"{TODO}: the approval line: date, approver, amendment number (05:414-419)",
             ],
         )
     )
@@ -416,7 +416,7 @@ def g4_block(sweep: ScoopSweep) -> str:
             title="G4: scoop sweep",
             source="g4",
             event="G4",
-            decided_by="the user (scoop or clean, 05:871-875), on the executor's relevance "
+            decided_by="the user (scoop or clean, 05:934-938), on the executor's relevance "
             "paragraphs",
             evidence=[
                 (
@@ -424,10 +424,10 @@ def g4_block(sweep: ScoopSweep) -> str:
                     "and `sweep.json`"
                 ),
             ],
-            outcome=f"{TODO}: scoop or clean (the user's ruling, 05:871-875; clean: grid "
+            outcome=f"{TODO}: scoop or clean (the user's ruling, 05:934-938; clean: grid "
             "training starts)",
             details=details,
-            records=["`analysis.scoop` (the transcription, D G-17)", "05 G4 (05:871-875)"],
+            records=["`analysis.scoop` (the transcription, D G-17)", "05 G4 (05:934-938)"],
             open_items=[
                 (
                     f"{TODO}: one relevance paragraph per μ-bridge or "

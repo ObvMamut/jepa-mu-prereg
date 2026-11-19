@@ -3,7 +3,7 @@ Task 24; digest D G-16; 05 §8.3).
 
     uv run --frozen python -I tools/weekly.py [--scoop | --now ISO] [--root DIR] [--runs-root DIR]
 
-Run by hand, about once a week (05:1241-1242); nothing schedules it (D G-16, the user's standing
+Run by hand, about once a week (05:1386-1387); nothing schedules it (D G-16, the user's standing
 rule). It prints the weekly block for the gate ledger (``analysis.gate_blocks.weekly_block``):
 the thermal week of ``results/gpu_log_all.csv`` against the re-bench's cold clock, GPU-h spent per
 ledger category with R5's row-13 line and, after G3, the RD-D8 projection (its smoke term from the

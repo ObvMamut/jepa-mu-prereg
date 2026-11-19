@@ -78,7 +78,7 @@
   - A mid-grid OOM follows C G-5 (a): an environmental re-execution, then an amendment that re-runs the whole (cell, arm).
 - **X7 Budget categories (D G-13 + C G-16).**
   - Use D's row list.
-  - Sweep GPU runs charge the category 05:973–974 names. The plan writer reads that line and picks the exact spelling within `CATEGORIES`' `prefix/name` form.
+  - Sweep GPU runs charge the category 05:1086–1087 names. The plan writer reads that line and picks the exact spelling within `CATEGORIES`' `prefix/name` form.
   - CPU-only rows are uncharged (X1).
 - **X8 Throughput (C G-13).** Adopted. The reference rate, its unit and its location are as C rules. If D < 0.85 at G3, that is reported to the user, not auto-applied.
 - **X9 Eval for sweeps (C G-8/G-10 + A G-A13).**

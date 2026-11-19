@@ -143,7 +143,7 @@ def s_stop_reason(*, plateau: bool, compute_cap: bool, at_ceiling: bool) -> Stop
 # (digest C G-8). The truncation is a quarter of the cap, rounded up to a whole epoch.
 
 N_CAP_S_SEEDS = 3
-"""cap_S is the mean over Arm P's 3 seeds (02 §2.2, 02:419)."""
+"""cap_S is the mean over Arm P's 3 seeds (02 §2.2, 02:449)."""
 
 
 def p_sweep_epochs(cap: int) -> int:
@@ -158,7 +158,7 @@ def p_sweep_epochs(cap: int) -> int:
 def s_sweep_truncated(cum_gpu_s: float, cap_gpu_s: float) -> bool:
     """Arm S sweep truncation at an epoch boundary: ``cum >= cap / 4`` (plan R3).
 
-    "the first epoch boundary >= 25% of cap_S GPU-s" (02:511), mirroring Arm P's
+    "the first epoch boundary >= 25% of cap_S GPU-s" (02:556), mirroring Arm P's
     ``ceil(cap / 4)``.
     It replaces ``compute_cap_stop``'s nearest-boundary rule, which would stop one epoch early
     (C §6 item 9: 30 GPU-s per epoch and cap 1000 stop at epoch 9, not 8). ``cap / 4`` is exact

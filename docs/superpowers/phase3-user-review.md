@@ -35,7 +35,7 @@ number on this page names its source. All budget figures are **projections at pl
 | **Before G3** | §2 (RD-B1, RD-B2, RD-B3, RD-B4, RD-B9): readings that can flip H1 or H2 | ≈ 25 min | amendment 1 |
 | **Before G3** | §3 (RD-C1, RD-D5): seed positions after a swap; the 26-row `cells.csv` | ≈ 5 min | the grid configs (free before P2, impossible after) |
 | **Before G3** | §4 (RD-D1, RD-D2, RD-D3, RD-D4, RD-D6, RD-D7, RD-D8) and §4.9: how G3 prices the grid | ≈ 20 min | G3 itself |
-| **Before amendment 1 is tagged** | §5–§8 (RD-B5, RD-B6, RD-B7, RD-B8, RD-A8, RD-C2, RD-C3, RD-C4, RD-C5, RD-A2, RD-A3, RD-A4, RD-A7, RD-A9, RD-B10): secondary, values, bookkeeping, interpretation | ≈ 30 min | amendment 1 (`prereg-v1.1`) |
+| **Before amendment 1 is tagged** | §5–§8 (RD-B5, RD-B6, RD-B7, RD-B8, RD-A8, RD-C2, RD-C3, RD-C4, RD-C5, RD-C6, RD-A2, RD-A3, RD-A4, RD-A7, RD-A9, RD-B10): secondary, values, bookkeeping, interpretation | ≈ 30 min | amendment 1 (`prereg-v1.1`) |
 | **Before G3** | §9.1 the attentive cost; §9.2 X8's D < 0.85 rule | ≈ 5 min | G3's inputs |
 | **Before the first GPU run on the merged code** | §9.3: the environment baseline is recorded, or re-recorded with `--replace` | 2 min, one command | every launch (PF11) |
 | **Before P2 and P3** | §9.4–§9.7: ladder drops block the GPU until filed; halts and the stage timeout; the smoke's load window; `--root` | ≈ 10 min | P2, then P3 |
@@ -60,7 +60,7 @@ which `tests/test_phase3_readings.py` enforces:
 | `g3` | change G3's choice of grid scale, or a phase gate's ladder call | RD-D1, RD-D2, RD-D3, RD-D4, RD-D6, RD-D7, RD-D8 |
 | `secondary` | flip the label of a secondary hypothesis (H3–H5) | RD-B5, RD-B6, RD-B7, RD-B8 |
 | `values` | change a few runs' numbers | RD-A8 |
-| `bookkeeping` | change training or sweep bookkeeping, with no verdict at stake | RD-C2, RD-C3, RD-C4, RD-C5 |
+| `bookkeeping` | change training or sweep bookkeeping, with no verdict at stake | RD-C2, RD-C3, RD-C4, RD-C5, RD-C6 |
 | `interpretation` | change an interpretation-only flag or reported context | RD-A2, RD-A3, RD-A4, RD-A7, RD-A9, RD-B10 |
 
 ### Where each decision binds
@@ -221,7 +221,7 @@ none of the figures above contain them.
 knowing what each hour does to G3?
 
 **Recommendation.** Decide it now, before G2 starts, and write it in the gate ledger. The prereg's
-escalation point is 10 GPU-h of reserve (05:589–592; `budget.G2_ESCALATION_GPU_H`). That is about
+escalation point is 10 GPU-h of reserve (05:630–633; `budget.G2_ESCALATION_GPU_H`). That is about
 7.2× the 1.39 h headroom, so at the escalation point G3 would already have moved to L0-C (the
 L0-C headroom is 180 − 167.271 = 12.729 h). The prereg rule stays as it is. What you decide is
 whether you accept SC at 25% as the price of up to ≈ 12.7 h of debugging, or whether you would
@@ -583,7 +583,7 @@ at P's rate, ≈ 2.5× too high (digest D G-1). The appended variant-ratio claus
 SC-B/SC-C wall-to-GPU ratio honest, because validation does not shrink with the subsample.
 
 **Cost if wrong.** This term decides G3. Under the share reading with half-share pilots, the walk
-falls to L1-C (05:864–866).
+falls to L1-C (05:915–917).
 
 **Cost to change.** Before G3: one task's rework (Task 18). After G3 and before P2: re-run G3 (a
 CPU tool) and redraft amendment 1. After P2: an amendment for the remaining phases only.
@@ -796,31 +796,38 @@ propose?
 **Recommendation.** Confirm the filed rule:
 
 - **The ratio.** One measured/planned ratio per arm, over completed grid finals.
+- **Arm P's finals at their own seed ratio** (ruling R-X12f, Task X12). A remaining P final is
+  projected at the seed-0 ratio while it continues (`hfix: true`), and at the seeds-1–2 ratio
+  otherwise. So executing ladder item 3 removes exactly the saving it was priced at (§9.4).
 - **Above 240 h.** Propose the shortest ladder prefix that gets back to ≤ 240 h.
 - **After the whole ladder.** If the total is ≤ 300 h, finish and disclose; above 300 h, stop and
   you rule.
 
-**Why.** A ratio per arm separates Arm P's and Arm S's different epoch mixes. The shortest prefix
-cuts the least science that restores the cap.
+**Why.** A ratio per arm separates Arm P's and Arm S's different epoch mixes. Within Arm P, the
+seed ratios separate seed 0's continuation from the plateau stop of seeds 1–2. Without that, item
+3's saving was priced but never applied, and later gates would escalate when they need not
+(ledger, R-X12f). The shortest prefix cuts the least science that restores the cap.
 
 **Cost if wrong.** A science-cutting ladder item fires too early or too late. Ladder item 1 drops
 the b3 anchor first.
 
-**Cost to change.** Before P2: one task's rework (Task 9). After P2: an amendment before the next
-gate.
+**Cost to change.** Before P2: one task's rework (Tasks 9 and X12). After P2: an amendment before
+the next gate.
 
 <details><summary>Filed text of RD-D8 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
 ```text
 Question: What is the granularity of the phase-gate projection (measured-rate / planned-rate),
-and how much ladder is proposed (05:1023-1024)?
+and how much ladder is proposed (05:1143-1144)?
 
 Reading: One ratio per arm: the sum of measured `wall_s` over the sum planned, over completed
 grid finals only (sweeps use their arm's ratio, evaluation its own); planned values from
-`cells.csv`'s `planned_gpu_h_P/S` plus the remaining sweeps and phase smokes. Above 240 h
-propose the shortest ladder prefix reaching <= 240 h; after the full ladder, <= 300 h is
-"finish, disclose" and > 300 h is "stop; user rules". Item 3's saving = remaining seed-0 P
-planned x (seed-0 ratio - seeds-1-2 ratio).
+`cells.csv`'s `planned_gpu_h_P/S` plus the remaining sweeps and phase smokes. Each remaining Arm
+P final is projected at its own seed ratio: the seed-0 ratio while it continues (`hfix: true`),
+the seeds-1-2 ratio otherwise, so an executed item 3 removes exactly the saving it was priced
+at. Above 240 h propose the shortest ladder prefix reaching <= 240 h; after the full ladder, <=
+300 h is "finish, disclose" and > 300 h is "stop; user rules". Item 3's saving = remaining
+seed-0 P planned x (seed-0 ratio - seeds-1-2 ratio).
 ```
 
 </details>
@@ -911,7 +918,7 @@ combine into one verdict?
 estimable and not supported as filed, mirroring H1 and H2. **Edge reading appended (ledger, Task 14):**
 H3b is *undefined*, meeting neither clause, when a backbone has no usable cell in a domain.
 
-**Why.** 04:1154 says "AND". An undefined domain cannot count as either a match or a mismatch
+**Why.** 04:1284 says "AND". An undefined domain cannot count as either a match or a mismatch
 without inventing data.
 
 **Cost if wrong.** The label on a secondary hypothesis.
@@ -924,7 +931,7 @@ After the data exist: a post-data deviation on a secondary hypothesis, disclosed
 ```text
 Question: What is H3's overall verdict from its parts (a) and (b)?
 
-Reading: Pass iff (a) passes AND (b) matches in at least 2 of 3 domains (04:1154, "AND").
+Reading: Pass iff (a) passes AND (b) matches in at least 2 of 3 domains (04:1284, "AND").
 Falsified iff sigma^2_BC > sigma^2_B + sigma^2_D, OR (at least 2 domains mismatch AND H1
 passes). Not estimable iff every component is <= 0 and (b) does not falsify. Not supported
 otherwise, mirroring H1 and H2. H3b is undefined (meets neither clause) when a backbone has no
@@ -964,7 +971,7 @@ Reading: Pass iff L1 holds in all 3 domains AND, in every domain, the mediation 
 or is uninformative (|rho(mu, d)| < 0.1 "then holds automatically", pr:1042-1043). Localizing
 outcomes, per domain: L1 fails gives the scoping null; L1 holds and L2 fails gives the mechanism
 null. The "mu consistently beats the realized trajectory" flag follows B R22: it means every
-informative domain, with at least 2 informative domains. The tree rows (05:1175-1182) overlap:
+informative domain, with at least 2 informative domains. The tree rows (05:1320-1327) overlap:
 report every row whose condition holds. An L1/L2 link with ρ ≥ 0.4 but no defined replicate is
 undefined (meets neither hold nor fail). Mediation is undefined when ρ(μ, d) is NaN. The summary
 label is pass iff L1 holds in all 3 domains AND, in every domain, the mediation inequality holds
@@ -1179,6 +1186,77 @@ rejected: seeds at different micro-batches are not one protocol.
 
 </details>
 
+### RD-C6: how ladder items 1 and 2 are carried out on a frozen grid
+
+**Question.** A phase gate can propose ladder item 1 (drop the P6 `b3` anchor) or item 2 (drop
+the attentive-probe deltas) from 05 §5.6, but the grid's configs are frozen. Which runs change,
+when is a drop refused, and how does a config say that a run fits no attentive probe?
+
+**Recommendation.** Confirm. Both items work the way item 3 already did: as a re-emit gated by
+an amendment (N ≥ 2), with the old bytes kept under `configs/runs/superseded/amendment-N/`.
+
+- **Item 1** (`gen_configs --ladder-drop-anchor-b3 --amendment N`) removes every
+  `cifar100__b3` row from `p6a.csv`. Its configs, the old queue and the old `MANIFEST-p6` move to
+  the amendment's record and are never deleted. The live manifest pins `b1` only.
+- **Item 1 is refused once any b3 run has started**, meaning a run directory or a retired
+  `.failed.{n}` exists. The anchor is dropped whole or not at all.
+- **Item 2** (`--ladder-drop-attentive PHASE ... --amendment N`) re-emits only the Arm P seed-0
+  finals that have not started, in the phases named, with `eval.attentive: false`. A started run
+  keeps its config.
+- **The bit** `eval.attentive: false` is legal only on an Arm P seed-0 final, from amendment 2
+  on. Absent means true. With it false, the run expects no attentive rows, the GPU stage fits no
+  attentive probe, and `eval/primary.json` has no attentive block.
+- **The next gate reads each activation back** from the configs and the queues, never from a
+  flag file, so an item already done saves 0. One amendment carries every item that one gate
+  activates (§9.4).
+
+**Why.** RD-B10 reads a b3 anchor with no rows as dropped, and one with rows but no slopes as
+not evaluable. A partial drop would therefore turn the decision tree's anchor check into "not
+evaluable", which is worse than either keeping or dropping the anchor. A started run keeps its
+config because nothing changes mid-run. A bit that is absent by default leaves every committed
+byte as it is: the P1 manifest and the grid digests did not change (ledger, X12 review).
+
+**Cost if wrong.** Small. In the normal order, a gate names only phases that have not started, so
+the started rule changes nothing. It guards a gate that is re-run partway through a phase. Under
+the other reading, item 2 could also cut a started run's attentive fit, which runs at the end of
+that run: a share of item 2's ≈ 1.5–3.5 GPU-h (05 §5.6, an estimate). Item 1 has no cheaper
+partial form, for the reason above.
+
+**Cost to change.** Before P2's first run: one task's rework (Task X12's executors and their
+tests) plus an amendment-1 entry. After it, and until a gate has activated an item: the same code
+rework plus an amendment entry, because no item runs before a phase gate proposes it. Once an
+item has run, undoing it is another amendment that re-emits the moved bytes. For item 2, the
+dropped attentive fits would also have to be made afterwards, on the GPU.
+
+<details><summary>Filed text of RD-C6 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
+
+```text
+Question: A phase gate can propose ladder items 1 (drop the P6 b3 anchor) and 2 (drop the
+attentive-probe deltas) of 05 section 5.6, but the grid is frozen. How is each carried out:
+which runs change, when is it refused, and how does a config say that a run fits no attentive
+probe?
+
+Reading: Each is an amendment-gated re-emit, as ladder item 3 is (C G-15): a numbered amendment
+N >= 2, the old bytes kept under `configs/runs/superseded/amendment-N/`, and amendment N's draft
+prereg manifest. Item 1 (`--ladder-drop-anchor-b3`) removes every `cifar100__b3` row from
+`p6a.csv`; its configs, the old queue and the old `MANIFEST-p6` are moved to the amendment's
+record, never deleted, and the live manifest pins b1 only. Item 1 is refused once any b3-anchor
+run has started (a run directory, or a retired `.failed.{n}`): RD-B10 reads a b3 anchor with no
+rows as dropped and one with rows but no slopes as not evaluable, so a partial drop is never
+made. Item 2 re-emits only the Arm P seed-0 finals not yet started, in the phases named
+(`--ladder-drop-attentive PHASE ...`), with `eval.attentive: false`; a started run keeps its
+config. `eval.attentive: false` is legal only on an Arm P seed-0 final, at amendment >= 2;
+absent means true (R1), so no P1 or G3 byte changes. With the bit false the run expects no
+attentive rows (`results_io.expected_rows`), the GPU stage fits no attentive probe and its
+`eval/primary.json` has no attentive block. The budget projection reads the activation from the
+configs and the queues, never a flag file, so a done item saves 0. One unfiled amendment N
+carries every ladder item one gate activates, in any order: N records each config and each
+per-phase manifest once, at its first change to it, never rewrites that record, and a later
+change under N starts from the live bytes; once N is filed, the next change needs N + 1.
+```
+
+</details>
+
 ---
 
 ## 8. Interpretation only (stakes: interpretation)
@@ -1355,7 +1433,7 @@ only.
 
 ### RD-B10: when each row of the interpretation tree holds
 
-**Question.** 05:1175–1182's interpretation tree names its rows by outcome ("L1 fails", "H5
+**Question.** 05:1320–1327's interpretation tree names its rows by outcome ("L1 fails", "H5
 fails", "Mixed"), but not the verdict fields each row reads. When does each row hold?
 
 **Recommendation.** Confirm the filed conditions. The rows are not exclusive and are listed in
@@ -1378,17 +1456,17 @@ After the data exist: a post-data deviation on the interpretation, disclosed as 
 <details><summary>Filed text of RD-B10 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
 ```text
-Question: 05:1175-1182 names the tree's rows by their outcomes ("L1 fails", "H5 fails", "Mixed",
+Question: 05:1320-1327 names the tree's rows by their outcomes ("L1 fails", "H5 fails", "Mixed",
 "interaction-dominated") but not the verdict fields each reads, and H5 has three verdicts where
 the rows name two. When does each row hold?
 
-Reading: The 05:1175–1182 tree rows hold as follows: row 1 iff some domain's L1 fails and anchor
+Reading: The 05:1320–1327 tree rows hold as follows: row 1 iff some domain's L1 fails and anchor
 OK is true; row 2 iff some domain's H4 localizing call is mechanism_null; row 3 iff H1 and H2
 pass and H5 passes; row 4 iff H1 and H2 pass and H5 does not pass (falsified or not supported),
 naming the control(s) that decided it; row 5 iff not both H1 and H2 pass (pr:1944); row 6 iff H3
 is interaction-dominated. Rows are not exclusive and are listed in the table's order.
 Engineering reading; disclosed in the scorecard. Anchor OK reads the anchors in the study: the
-b3 anchor with no rows counts as dropped (ladder item 1, 05:1183); an anchor with rows but
+b3 anchor with no rows counts as dropped (ladder item 1, 05:1330); an anchor with rows but
 missing its 3 slopes makes anchor OK not evaluable, so row 1 does not hold; a final scorecard
 without b1 rows is refused.
 ```
@@ -1470,20 +1548,59 @@ ledger first.
 
 **Question.** RD-C5's micro-batch override and the ladder items rewrite frozen config bytes. The
 items are 1 (drop the b3 anchor), 2 (drop the attentive probe) and 3 (drop the seed-0
-continuations). What happens to the queue?
+continuations). What happens to the queue? Which amendment number does each change take? And
+what if the machine crashes partway through one?
 
-**Recommendation.** Accept the design. The generator moves the old bytes to
-`configs/runs/superseded/amendment-N/`, redrafts `MANIFEST-v1.N.sha256.draft` and prints that
-**PF05 refuses every queue row until amendment N is filed and tagged** (ruling R-T23d). On amendment
-numbers, ruling R-X12a, under review in Task X12, states that one unfiled amendment N carries every
-ladder item a gate activates, because 05:376–377 says one activation is one amendment. *This
-paragraph is updated when Task X12 lands. Until then, take X12's merged code, not this page, as
-the rule.*
+**Recommendation.** Accept the design as Task X12 merged it (`runner/grid.py`, `runner/genset.py`,
+`runner/budget.py`):
+
+- **The queue blocks.** Each change moves the old bytes to `configs/runs/superseded/amendment-N/`
+  and redrafts `results/amendment-N-draft/MANIFEST-v1.N.sha256.draft`. It then prints that **PF05
+  refuses every queue row until amendment N is filed and tagged** (ruling R-T23d). Amendments are
+  filed in order: N is refused while a lower amendment that has records is still unfiled.
+- **One amendment per activation (ruling R-X12a).** One unfiled amendment N carries every ladder
+  item that one gate activates, in any order. Two examples: items 2 and 3 on one phase, or items
+  1 and 3 on P6. N records each config and each per-phase manifest once, at its first change to
+  it, and never rewrites that record. A later change under N starts from the live bytes. Once N
+  is filed, the next change needs N + 1. The reason is 05:406–407, which makes a ladder activation
+  one numbered amendment.
+- **A crash partway through resumes only through the same call (rulings R-X12c, R-X12e).** A
+  config that no longer matches its pin is accepted only if it states N, N has a record of it,
+  and undoing the rerun call's own edit gives the pinned bytes. Undoing means: item 3's
+  `horizon.hfix` back to true, item 2's `eval` block removed, or RD-C5's micro-batch back to the
+  record's value or a fallback above the call's. The rerun then re-pins the config. Anything else
+  is refused with "rerun the call that crashed, with its amendment, or restore it". That covers a
+  hand edit, even one that sets another ladder field to its target value, and the crashed edit of
+  a different call.
+- **Started runs are left alone.** Items 2 and 3 skip a run that has started (a run directory or
+  a retired `.failed.{n}`), and item 1 is refused once any b3 run has started (RD-C6). RD-D8's
+  ladder savings count only what an executor can still drop, using the same `started` check
+  (ruling R-X12b). Once a b3 run has started, item 1 saves 0, and b3's seed-0 continuation counts
+  under item 3 instead.
+- **The next gate reads each activation back from the files (ruling R-X12d).** Item 3 is read
+  from each P seed-0 run's `horizon.hfix`, item 2 from its `eval.attentive`, and item 1 from the
+  P6 queue. Nothing is read from a flag file. So an item already done saves 0 at the next gate,
+  and its dropped H_fix probe sets leave the planned evaluation.
+- **Item 3's saving is applied, not only priced (ruling R-X12f).** RD-D8 projects each remaining
+  P final at the seed-0 ratio while it continues (`hfix: true`), and at the seeds-1–2 ratio
+  otherwise. Executing item 3 therefore removes exactly the saving it was priced at. RD-D8's
+  filed text in §4 changed with this ruling.
 
 **Why.** Frozen config bytes changed. Running on them before the amendment is filed would break
-the prereg's audit trail.
+the prereg's audit trail. The resume rule is narrow on purpose. The only drift that cannot be told
+apart from a crash is a byte-exact copy of the call's own edit, and that is what the call writes
+anyway (ledger, X12 re-review 3: every cross-call crash order is refused or ends on clean bytes).
 
-**Cost if wrong.** A blocked queue that you unblock by filing the amendment.
+**Cost if wrong.** A blocked queue that you unblock by filing the amendment. Two edges of the
+projection are known, and are parked for the final fix round:
+
+- The measured P ratios are split by seed, not by `hfix` (ruling R-X12g). A finished seed-0 run
+  that item 3 re-emitted therefore biases `P_s0` in the non-conservative direction. The figures
+  are identical until item 3 runs.
+- If `P_s0 < P_s12`, item 3's training saving is clamped at 0 (R-T9c), but executing it would
+  raise the projection by what the clamp left out. Its H_fix probe-set saving can still make it
+  look worth proposing. A parked minor makes the gate line say when the clamp binds, and by how
+  much.
 
 **Cost to change.** None. It is a safety interlock.
 
@@ -1558,7 +1675,8 @@ real `results/`. Nothing to decide.
   - q6 keeps review 1's fixed Sep–Nov 2026 window, so from December it finds nothing new by
     construction. q8 covers new papers instead.
   - Both are run by hand. Nothing is scheduled.
-- **What is still to come on `phase3-grid`.** Task X12 (the ladder item 1 and 2 executors, with
-  one more reading), Task 26's end-to-end CPU rehearsal, and the final whole-branch review. If any
-  of them changes a reading, this page must change with it: `tests/test_phase3_readings.py` fails
-  when a reading's filed text and this page disagree.
+- **What is still to come on `phase3-grid`.** Task X12 has landed: it added RD-C6 and the rules
+  in §9.4. Task 26's CPU rehearsal is done: forda b1, 18 of 18 rows, with both kill-and-replay
+  checks clean. What remains is the final fix round (ruling R-X12g and the parked minors) and the
+  final whole-branch review. If either changes a reading, this page must change with it:
+  `tests/test_phase3_readings.py` fails when a reading's filed text and this page disagree.

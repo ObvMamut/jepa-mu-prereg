@@ -85,7 +85,7 @@ nothing.
 The global gate (secondary, demoted)
 ------------------------------------
 ``ρ_global`` = the Spearman of μ with d over every complete grid cell, across domains; it passes
-at >= 0.7 (04:1157) and never falsifies the headline. Its disattenuated companion is
+at >= 0.7 (04:1287) and never falsifies the headline. Its disattenuated companion is
 ``ρ_obs / √R̂`` (pr:1902-1908): R̂ is the split-half reliability of the d ranking. Each of the 30
 pinned splits ``stats.SPLITS`` (1P+3S | 2P+2S) computes every cell's d on each half
 (``stats.half_d``) and correlates the two half-grids; r̄ is their mean and R̂ = 2r̄/(1 + r̄)

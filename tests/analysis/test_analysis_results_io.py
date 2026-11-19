@@ -99,7 +99,7 @@ COLUMNS_05 = (
     "status",
     "note",
 )
-KEY_05 = ("run_id", "endpoint", "probe_seed", "layer", "checkpoint")  # 05:1093, before C1
+KEY_05 = ("run_id", "endpoint", "probe_seed", "layer", "checkpoint")  # 05:1215, before C1
 
 
 def make_row(run_id, endpoint, probe_seed, checkpoint, metric, probe_lr, value, n_test, **over):

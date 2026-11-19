@@ -551,7 +551,7 @@ def test_child_costs_r_t18a_r_t18c():
 
     * P final = cap x the full epoch; S final = RD-D1's S run.
     * P sweep point (R-T18a) = ceil(cap/4) epochs of steps, snapshot and checkpoint, no per-epoch
-      validation (02:512), plus one truncation extraction of train + val at row 13's rate. forda
+      validation (02:557), plus one truncation extraction of train + val at row 13's rate. forda
       b2: 0.5 s x 12 steps + 0.4 snap + 0.6 ckpt (+ 2.0 val, left out), cap 300 -> 75 epochs.
       adult b2 (the tabular time-cap, D T-2 -> 163 epochs) runs ceil(163/4) = 41.
     * S sweep point = 0.25 x cap_S_proj_wall (RD-D1, literally)."""

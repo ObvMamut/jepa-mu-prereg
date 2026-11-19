@@ -1,5 +1,5 @@
 """Run the scoop sweep: review 1's q1-q8 and the 2610.02344 version check against the arXiv API
-(plan Task 24; digest D G-17; 05:871-875 (G4), 05:1040-1041 (the weekly scoop watch)).
+(plan Task 24; digest D G-17; 05:934-938 (G4), 05:1160-1161 (the weekly scoop watch)).
 
     uv run --frozen python -I tools/scoop_sweep.py [--root DIR]
 

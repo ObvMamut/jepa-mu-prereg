@@ -229,12 +229,12 @@ def _with(v, **parts):
 
 
 def test_rd_b10_tree_rows(small):
-    """RD-B10: each 05:1175-1182 row reads its owners' verdict fields; RD-B7: every row that
+    """RD-B10: each 05:1320-1327 row reads its owners' verdict fields; RD-B7: every row that
     holds, in the table's order."""
     v = small[1]
     paths = scorecard.tree_paths
     assert len(ROWS) == 6 and paths(v) == [ROWS[2]]
-    # Row 1: a scoping-null domain AND anchor OK (05:1176); not without anchor OK.
+    # Row 1: a scoping-null domain AND anchor OK (05:1321); not without anchor OK.
     scoping = {"l1": {"tab": "fails"}, "loc": {"tab": "scoping_null"}}
     assert paths(_with(v, **scoping)) == [ROWS[0], ROWS[2]]
     not_ok = dataclasses.replace(v.anchor, ok=False)
@@ -290,7 +290,7 @@ def test_rd_b10_row4_names_the_deciding_controls(small):
 
 def test_rd_b10_anchor_selection(small):
     """R-T20c / RD-B10: an anchor with no rows is read as dropped only for b3 (ladder item 1,
-    05:1183); a final scorecard without b1 rows is refused, whatever b3 does; an anchor with rows
+    05:1330); a final scorecard without b1 rows is refused, whatever b3 does; an anchor with rows
     but without its 3 slopes leaves anchor OK not evaluable, row 1 then cannot hold, and the
     scorecard says why."""
     inputs, v = small
@@ -311,7 +311,7 @@ def test_rd_b10_anchor_selection(small):
     # b3 dropped: anchor OK over b1 alone, and the note.
     anchor, notes = scorecard.anchor_selection(without(B3))
     assert set(anchor.ci) == {B1} and anchor.ok
-    assert notes == ("b3 anchor: no rows (read as dropped by ladder item 1; 05:1183)",)
+    assert notes == ("b3 anchor: no rows (read as dropped by ladder item 1; 05:1330)",)
     # b1 without rows is refused, with b3 or without it: no ladder item drops b1.
     for cells in ((B1,), (B1, B3)):
         with pytest.raises(ValueError, match=rf"{B1}: no rows; no ladder item drops the b1"):
@@ -336,7 +336,7 @@ def test_rd_b10_anchor_selection(small):
 
 
 def test_interim_is_p2_p3_only(grid, tmp_path, capsys):
-    """R-T20d: 05:1042 schedules the interim peeks at P2 and P3 only."""
+    """R-T20d: 05:1162 schedules the interim peeks at P2 and P3 only."""
     assert scorecard.INTERIM_PHASES == ("p2", "p3")
     paths = copy_grid(grid, tmp_path / "root")
     for phase in ("p1", "p4", "p5", "p6", "p7"):

@@ -1026,7 +1026,7 @@ def test_run_smoke_fails_every_shape_when_the_probe_child_leaves_no_result(tmp_p
 
 @pytest.mark.parametrize("run_id", [TIMING, "p1-forda-b1-sup-s0-shape"])
 def test_probe_shape_one_linear_fit(tmp_path, monkeypatch, tf32_off, run_id):
-    """Step 4 is "feature cache + 1 probe fit" (06:683, A §1 item 19) on the evaluation code the
+    """Step 4 is "feature cache + 1 probe fit" (06:737, A §1 item 19) on the evaluation code the
     grid runs for the arm, on 256 train rows. Arm P: ONE ``encode_tokens`` pass, ONE epoch of the
     attentive head on those tokens (on the run's device), ONE pass of ``audit_views`` over the
     medprobe rows. Arm S (Minor 1): no attentive probe and no audit, which the grid never runs

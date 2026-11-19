@@ -478,7 +478,7 @@ def test_one_class_domains():
 
 def test_two_datasets_per_domain(tmp_path):
     """D section 1 item 17: every domain keeps >= 2 in-grid datasets, or G3 refuses. The walk
-    records the longest measured epoch a grid run trains (05:618); an alternate's P1 rows that
+    records the longest measured epoch a grid run trains (05:659); an alternate's P1 rows that
     the grid does not use do not count."""
     g3.check_domains(_grid((*H.TS_SLOTS, "sc35", "audiomnist", "adult", "helena")))
     with pytest.raises(g3.G3Refused, match="audio"):
@@ -583,7 +583,7 @@ def _tab_kw(**over):
 
 
 def test_tab_id_clauses():
-    """D section 1 item 13 (05:637-679; pr:2227-2249): one synthetic slot per infeasibility
+    """D section 1 item 13 (05:678-720; pr:2227-2249): one synthetic slot per infeasibility
     reason, and a feasible one."""
     ok = g3.tab_id("adult", **_tab_kw())
     assert ok == g3.TabCheck("adult", True, "ok")
@@ -955,7 +955,7 @@ G2_PASS = """# Gate ledger
 
 ## Entry 7 — G2: the smoke pair (2026-11-20)
 
-- **Event:** G2, the smoke-pair gate (05:567-608).
+- **Event:** G2, the smoke-pair gate (05:608-649).
 - **Outcome:** pass. Both slopes and counts order as pre-registered.
 """
 

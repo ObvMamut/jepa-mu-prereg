@@ -247,7 +247,7 @@ def test_g2_block_fields(tmp_path):
         "  - fail reasons: none",
         "  - non-gating notes (recorded, never gate): slope_points_mulo",
         (
-            "  - `class_agrees` (recorded; never gates, never a reason to re-seed, 05:604-608): "
+            "  - `class_agrees` (recorded; never gates, never a reason to re-seed, 05:645-649): "
             "mulo True, muhi None"
         ),
         "    - `row2/smoke-pair`: 3.400 h",

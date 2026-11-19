@@ -1,14 +1,14 @@
 """The throughput reference and the queue's 75% run-mean verdict (plan Task 19).
 
-Spec: 06:516-518 (the 60% alert), 05:1035-1039 (the 75% stop); digest C G-13, C-5, §6 item 12;
+Spec: 06:559-561 (the 60% alert), 05:1155-1159 (the 75% stop); digest C G-13, C-5, §6 item 12;
 controller ruling X8; plan rulings R12, R21.
 
 Two throughput rules, both kept (C-5)
 -------------------------------------
-* **The 60% alert** (06:516-518) is the trainer's. ``train.loop.ThroughputGuard`` logs a
+* **The 60% alert** (06:559-561) is the trainer's. ``train.loop.ThroughputGuard`` logs a
   ``throughput_alert`` event once the epochs have run below 0.6 x ref for more than 30 min. It is
   an alert only: it never stops the run, and its state is process-local.
-* **The 75% stop** (05:1037-1038: "A run whose mean throughput is < 75% of the pilot rate stops
+* **The 75% stop** (05:1157-1158: "A run whose mean throughput is < 75% of the pilot rate stops
   the queue at the next run boundary") is the queue's. After a grid run exits 0,
   :func:`throughput_verdict` compares the run's mean training throughput with the reference, and
   below 0.75 x ref the queue halts before its next launch, with cause ``throughput``. "The
@@ -98,7 +98,7 @@ REF_COLUMNS = ("slot", "backbone", "arm", "micro_batch", "img_per_s", "n_epochs"
 SC_VARIANTS = MappingProxyType({"sc35b": "sc35", "sc35c": "sc35"})
 # The grid kinds that train, which are the ones guarded. Arm R trains nothing (plan R2).
 GUARDED_KINDS = tuple(k for k in GRID_KINDS if k != "rand")
-HALT_FRACTION = 0.75  # 05:1037: a run mean below 75% of the pilot rate halts the queue
+HALT_FRACTION = 0.75  # 05:1157: a run mean below 75% of the pilot rate halts the queue
 BATCH = 256  # the pinned optimizer batch (train.data.BATCH; that module imports torch)
 TRAIN_LOG = "train_log.csv"  # train.loop.TRAIN_LOG
 SUMMARY_FILE = "train_summary.json"  # runner.run.SUMMARY_FILE (run.py is not imported here)
@@ -218,7 +218,7 @@ def run_mean_img_per_s(run_dir: Path, spe: int, batch: int = BATCH) -> float:
 
 def throughput_verdict(run_dir: Path, ref: float, spe: int) -> tuple[float, bool]:
     """``(ratio, halt)`` for a grid run that exited 0: ``ratio`` = its run mean / ``ref``
-    (``ref_for``'s value), and ``halt`` iff ``ratio < 0.75`` (05:1037, strict). A NaN ratio (no
+    (``ref_for``'s value), and ``halt`` iff ``ratio < 0.75`` (05:1157, strict). A NaN ratio (no
     epoch logged, by a run that diverged inside epoch 1) never halts. A log or summary that
     cannot answer is ``run_mean_img_per_s``'s ``ConfigError``. A pure function of the run
     directory: it writes nothing, so a queue that crashes mid-halt reaches the same verdict

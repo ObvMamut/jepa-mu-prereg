@@ -53,7 +53,7 @@ The readings implemented here, each as its one recommended reading (X0.2, no swi
 The controller's rulings (fix rounds 1 and 2; RD-D1 and RD-D4's texts now state c to e):
 
 * **R-T18a** (P sweep points). A sweep run has no per-epoch validation, only one at truncation
-  (02:512; digest C item 7; digest D T2), so a P sweep point is ceil(cap/4) epochs (pr:2039) of
+  (02:557; digest C item 7; digest D T2), so a P sweep point is ceil(cap/4) epochs (pr:2039) of
   steps, snapshot and checkpoint, plus one truncation extraction of train + val at row 13's
   extraction rate. S sweep points stay RD-D1's, literally.
 * **R-T18b** (SC-B/C wall ratio, now in RD-D1's text). ratio_v = ratio_pilot x (epoch(v, b1, sup)
@@ -133,7 +133,7 @@ RateKey = tuple[str, str, str, int]  # (dataset, backbone, arm, micro_batch), th
 SC_SOURCE = "sc35"
 SC_VARIANTS: Mapping[str, str] = MappingProxyType({"sc35b": SC_SOURCE, "sc35c": SC_SOURCE})
 
-# Seeds per (cell, arm), the 3/5/3 floors (05:1064): Arm P 3, Arm S 5, Arm R 3; anchors Arm P only.
+# Seeds per (cell, arm), the 3/5/3 floors (05:1184): Arm P 3, Arm S 5, Arm R 3; anchors Arm P only.
 P_SEEDS = (0, 1, 2)
 S_SEEDS = (0, 1, 2, 3, 4)
 R_SEEDS = (0, 1, 2)
@@ -686,7 +686,7 @@ def row14_h() -> tuple[float, str]:
 
 @dataclass(frozen=True)
 class CellPlan:
-    """The per-cell figures G3 publishes in ``cells.csv`` (05:1031-1033), in GPU-h.
+    """The per-cell figures G3 publishes in ``cells.csv`` (05:1151-1153), in GPU-h.
 
     Each training column is one child, its launch (R-T18c) included:
 

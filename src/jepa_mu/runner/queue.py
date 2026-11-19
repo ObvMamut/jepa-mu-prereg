@@ -9,7 +9,7 @@ group, watches its heartbeat, and when the child ends decides what the exit mean
 after a backoff, give up (``failed``), or stop the whole queue for a human (``blocked``). Every
 attempt is charged to the GPU-hour budget ledger (``results/budget.csv``).
 
-All state lives in files (06:600-602): each run's ``status.json`` (schema and single-writer
+All state lives in files (06:654-656): each run's ``status.json`` (schema and single-writer
 handoff in :mod:`jepa_mu.runner.run`) and the queue's launch record ``runs/.queue-current.json``.
 So the queue process itself may crash, be killed, or the laptop may reboot: a restarted queue
 *reconciles* (:func:`reconcile`, the D10 table) and carries on exactly.
@@ -23,13 +23,13 @@ The rules, and why
   (and against a run started by hand) the child holds ``runs/<id>/.run.lock`` for its whole life,
   and the queue treats a held lock as a live child: it adopts it, or halts when it cannot tell
   whose it is, and never launches beside it.
-* **Strict order** (06:654-655): the next run is the first row in file order that is runnable and
-  whose ``depends_on`` rows are all done (D11). A failed row blocks only its dependents (05:882).
+* **Strict order** (06:708-709): the next run is the first row in file order that is runnable and
+  whose ``depends_on`` rows are all done (D11). A failed row blocks only its dependents (05:945).
 * **Process groups.** The launcher must start each child with ``start_new_session=True``: the
   child is then the leader of its own group, ``uv run`` and the python under it and the GPU
   sidecar all share it, and ``killpg`` hits exactly them (never the queue). The queue checks this
   after every launch.
-* **Hangs** (06:605-609): heartbeat age is measured on ``CLOCK_MONOTONIC``, which stops during a
+* **Hangs** (06:659-663): heartbeat age is measured on ``CLOCK_MONOTONIC``, which stops during a
   suspend, so only a real hang ages it. Age > ``hang_s`` (300 s) -> ``SIGTERM`` to the group, 30 s
   grace, ``SIGKILL``; cause ``hang``, counted.
 * **Suspends** (D07): ``BOOTTIME - MONOTONIC`` grows by the time spent suspended. Growth > 5 s
@@ -50,7 +50,7 @@ The rules, and why
 * **Preflight** before every launch, in the queue process. Integrity failures (PF01-PF07, PF11)
   block the row and stop the queue. Transient ones (PF08 disk halt, PF09 off AC, PF10 GPU busy)
   block the row and re-check every 300 s: "the GPU should never be idle while the queue is
-  non-empty" (06:648-651), and nothing a human must judge has changed.
+  non-empty" (06:702-705), and nothing a human must judge has changed.
 * **Between runs**: a ``cooldown_requested`` run (the sidecar saw 10 min of hardware thermal
   slowdown) is followed by 900 s of idle; the queue refuses to launch if ``HEAD`` moved since it
   started (the code would change mid-queue).

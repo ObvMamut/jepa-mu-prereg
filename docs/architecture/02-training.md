@@ -1060,7 +1060,7 @@ budget ledger at the next phase gate.
   it would penalize short runs. SC variants use the `sc35` row.
 - **The 60% alert, in the loop** (`train.loop.ThroughputGuard`). After each row is appended, it
   logs one `throughput_alert` event per episode once consecutive epochs have run below 0.6 × ref
-  for more than 30 min of `epoch_wall_s` (06:516–518). It is an alert, never a stop. It is
+  for more than 30 min of `epoch_wall_s` (06:559–561). It is an alert, never a stop. It is
   never checkpointed and changes no row, weight or checkpoint byte.
 - **The 75% halt, in the queue** (`runner.throughput.throughput_verdict`). After a grid run exits
   0, the queue computes the run mean (epochs × spe × 256 ÷ Σ `t_train_s`). Below 0.75 × ref it

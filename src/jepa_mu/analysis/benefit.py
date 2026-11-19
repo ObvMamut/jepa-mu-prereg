@@ -2,7 +2,7 @@
 
 Spec: prereg §10.4 (the benefit metric), §10.3 (kNN, the attentive delta), pr:2006-2008 (Δ_fix);
 digest B R4-R8, R29, G4 (RD-B4), G5 (RD-B5), G9, G10, C9 and §6 T4, T6; digest C G-2 (RD-C2);
-digest A §1 item 6 and G-A3 (RD-A3); 04:842 (flagged cells stay in); 04 §7.8 (the exports).
+digest A §1 item 6 and G-A3 (RD-A3); 04:972 (flagged cells stay in); 04 §7.8 (the exports).
 
 What a cell's benefit is
 ------------------------
@@ -61,7 +61,7 @@ Context that never feeds a verdict
 ----------------------------------
 * **The degenerate flag, per cell (RD-A3).** The retrieval audit flags *runs*; a cell is flagged
   iff at least 1 of its 3 Arm P primaries is, and k/3 is reported as ``flagged_k``. The flag is
-  for interpretation only: **flagged cells stay in every statistic** (04:842), because a collapsed
+  for interpretation only: **flagged cells stay in every statistic** (04:972), because a collapsed
   representation is exactly what low μ predicts.
 * **Δ_fix (RD-C2)** = Arm P seed 0 at H_fix minus the mean of the 5 Arm S primaries, a point
   estimate (n_P = 1 has no seed CI). A seed 0 that diverged has no ``hfix.pt``, so its hfix rows
@@ -285,7 +285,7 @@ def cell_runs(
 
     Only the linear primary has both arms with 3 probe seeds, so ``endpoint`` and ``checkpoint``
     admit exactly those values; anything else raises ``ValueError`` and names where to look.
-    Every status is kept (flagged runs stay in, 04:842). An incomplete seed set gives an
+    Every status is kept (flagged runs stay in, 04:972). An incomplete seed set gives an
     incomplete ``CellRuns`` (RD-B4), never a padded one.
     """
     if endpoint in tuple(f"knn{k}" for k in KNN_KS):

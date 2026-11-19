@@ -24,7 +24,7 @@ Arm P (02:58-66); this module only trains.
 
 Seeds (R3). The weights are built on the CPU under ``torch.manual_seed(init_seed(cell,
 Arm.SUP, seed))``: the encoder first, then the head. Arm S keys on its own arm id, so its init is
-independent of Arm P's for the same cell and seed (02:562-563). The data order is the loop's
+independent of Arm P's for the same cell and seed (02:642-643). The data order is the loop's
 stream-1 generator for the run's own key, exactly as for Arm P.
 
 What the loop does for Arm S (``train.loop``)
@@ -39,7 +39,7 @@ time; an S sweep point instead stops at the first boundary with ``cum >= cap / 4
 has length ``horizon.schedule_epochs``, which the Arm S configs set to the slot's Arm P epoch
 cap; past it every step runs at eta_min (``optim.lr_at``).
 
-The ceiling, and why this arm checks it (02:349-350, R12). With a compute cap (the grid's final
+The ceiling, and why this arm checks it (02:379-380, R12). With a compute cap (the grid's final
 S runs, Phase 3) S is a runaway-guarded run: its ceiling is ``hard_ceiling_epochs(P cap)`` =
 3 x ``schedule_epochs``, which should never bind. The config must state that value as
 ``horizon.max_epochs``, and ``SupArm`` refuses one that does not, rather than overriding it:
@@ -142,7 +142,7 @@ def val_top1(
 
     NaN if any logit of any batch is non-finite. ``argmax`` returns a NaN's index, so NaN logits
     would otherwise yield a finite top-1, and the loop's non-finite-validation rule (stop with
-    ``diverged``, 02:572-576) could never fire for Arm S.
+    ``diverged``, 02:652-656) could never fire for Arm S.
     """
     device = torch.device(device)
     if isinstance(autocast_dtype, str):
@@ -185,7 +185,7 @@ def _check_config(cfg: RunConfig, data: TrainData) -> None:
         raise ConfigError("lr is null: the derived layer was not merged")
     if cfg.arm.mediators:
         raise ValueError("Arm S takes no mediator snapshots: arm.mediators must be false "
-                         "(configs/arms/sup.yaml; its mediator results are NaN, 05:1001-1004)")  # fmt: skip
+                         "(configs/arms/sup.yaml; its mediator results are NaN, 05:1121-1124)")  # fmt: skip
     if cfg.run.pred_init_gain != 1.0:
         raise ValueError(f"Arm S has no predictor; run.pred_init_gain must be 1.0, got "
                          f"{cfg.run.pred_init_gain}")  # fmt: skip
@@ -203,7 +203,7 @@ def _check_config(cfg: RunConfig, data: TrainData) -> None:
         if h.max_epochs != ceiling:
             raise ValueError(
                 f"a compute-capped Arm S run stops at the hard ceiling 3 x the P cap "
-                f"(schedule_epochs {h.schedule_epochs}) = {ceiling} epochs (02:349-350), but "
+                f"(schedule_epochs {h.schedule_epochs}) = {ceiling} epochs (02:379-380), but "
                 f"horizon.max_epochs is {h.max_epochs}"
             )
 
@@ -307,7 +307,7 @@ class SupArm:
 
 
 def sup_summary_fields(outcome: RunOutcome, cfg: RunConfig) -> dict:
-    """The Arm S fields of ``train_summary.json`` (05:437-444; ``runner.run`` merges them).
+    """The Arm S fields of ``train_summary.json`` (05:478-485; ``runner.run`` merges them).
 
     ``plateau_epoch``: the epoch at whose end the plateau rule fired, else None (the meaning of
     ``RunOutcome.plateau_epoch``, plan R8; this key is merged after it).

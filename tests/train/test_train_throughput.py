@@ -1,4 +1,4 @@
-"""The trainer's 60% throughput alert (plan Task 19; 06:516-518; digest C G-13, §6 item 12).
+"""The trainer's 60% throughput alert (plan Task 19; 06:559-561; digest C G-13, §6 item 12).
 
 ``ThroughputGuard`` is checked on its own with the digest's numbers (an alert only, once per
 episode, process-local), then inside ``run_training`` on Task 9's tiny Arm P: it reads the

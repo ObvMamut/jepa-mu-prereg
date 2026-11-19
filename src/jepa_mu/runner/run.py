@@ -449,7 +449,7 @@ def write_status(run_dir: Path, **fields: Any) -> dict:
 
 
 def beat_writer(run_dir: Path, every_s: float) -> Callable[[Mapping[str, Any]], None]:
-    """A ``beat(fields)`` callable for the training loop (06:605-607: "touches status.json every
+    """A ``beat(fields)`` callable for the training loop (06:659-661: "touches status.json every
     60 s"; ``every_s`` is the config's ``heartbeat_s``).
 
     * Rate-limited: at most one write per ``every_s`` of ``CLOCK_MONOTONIC``; calls in between are

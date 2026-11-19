@@ -1247,7 +1247,7 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
         "|---|---|",
         *(f"| {s} | {_num(v)} |" for s, v in sorted(g3.slot_costs.items())),
         "",
-        "### TAB ID (05:637-679)",
+        "### TAB ID (05:678-720)",
         "",
         "| slot | feasible | reason |",
         "|---|---|---|",

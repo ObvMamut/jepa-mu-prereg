@@ -33,7 +33,7 @@ five things instead:
    * RD-D2: SC-B/C scale only the step part, by the spe ratio (165/331, 82/331), and keep the
      full validation; the filed model scaled the whole SC row by 0.5 / 0.25.
    * R-T18a: a P sweep point is the sweep run's own cost, ceil(cap/4) epochs with no per-epoch
-     validation (02:512) plus one truncation extraction of train + val; an S sweep point is
+     validation (02:557) plus one truncation extraction of train + val; an S sweep point is
      0.25 x cap_S_proj_wall (RD-D1, literally), i.e. the P run's CUDA seconds x the S pilot's
      wall/cuda, rescaled to the variant for SC-B/C (R-T18b). The filed sweep used the bare ED P
      row for both arms (f = 1).

@@ -12,7 +12,7 @@ combination; this module makes the decisions on top of those prices, in the prer
    not been tried, G3 stops with "M4 needed" and the exact ``gen_configs --phase p1mb`` call
    (``MicroBatchNeeded``). Only a tabular slot can become infeasible this way (TAB ID, below);
    any other slot stops G3 for the user.
-2. **TAB ID** (05:637-679; pr:2227-2249). Each tabular primary, in the prereg's order (adult,
+2. **TAB ID** (05:678-720; pr:2227-2249). Each tabular primary, in the prereg's order (adult,
    helena, jannis), is infeasible if a crash recurs on its one re-run, if it runs out of memory
    even at micro-batch 64, if its peak is above 3.3 GiB at the micro-batch G3 fixes, if its
    time-capped epoch count is below 50, or if the budget test fails even in the cheapest grid
@@ -45,7 +45,7 @@ combination; this module makes the decisions on top of those prices, in the prer
    fires. The domains whose filed H2 predictions over the post-G3 grid cells are all one class
    (05 G3 step 6), so H2 can score at most the others. The 26 cells after the swaps and before
    any drop (R19, X3), with the per-cell planned figures ``cells.csv`` publishes (G-20), copied
-   from Task 18's ``CellPlan``. The longest measured epoch (05:618). The remaining phase smokes
+   from Task 18's ``CellPlan``. The longest measured epoch (05:659). The remaining phase smokes
    (G-18). The gate-3 SC record (amendment 1, pr:2174-2177; R-X11, ``ScRecord``): the chosen
    candidate, the s/epoch its runs were priced at, its block cost (R-T28c's marginal all-in) and
    the re-budgeted whole-grid total, the chosen row's (i) and (ii) as judged (pr:2157-2161).
@@ -112,7 +112,7 @@ from jepa_mu.utils.log import atomic_write_bytes, encode_csv_line
 
 # --------------------------------------------------------------------------- the rule's constants
 
-TAB_PRIMARIES = ("adult", "helena", "jannis")  # §1b order (05:637-679)
+TAB_PRIMARIES = ("adult", "helena", "jannis")  # §1b order (05:678-720)
 TAB_ALTERNATES = ("higgs", "aloi")  # the replacement order (pr:2230), not the predictions file's
 TS_SLOTS = ("forda", "elecdev", "pendigits")
 SC_SOURCE = "sc35"
@@ -282,7 +282,7 @@ class G3Result:
     ``one_class_domains``: the domains whose post-G3 grid cells' filed H2 predictions are all one
     class, so H2 scores at most ``h2_domains_max`` domains; ``d_factor``: the thermal discount D
     the projections used; ``tab``: TAB ID's verdicts, the primaries then each alternate it
-    measured; ``longest_epoch_s``: the longest measured epoch a grid run trains (05:618); ``smoke_h``: the P2-P6
+    measured; ``longest_epoch_s``: the longest measured epoch a grid run trains (05:659); ``smoke_h``: the P2-P6
     phase smokes projected at P1's rate (G-18); ``sc``: the gate-3 SC record (amendment 1,
     R-X11; ``ScRecord``); ``slot_costs``: the L1 slot costs (pr:2313,
     R-T28c: each slot's marginal all-in on L0-A);
@@ -555,7 +555,7 @@ def tab_id(
     ooms: frozenset[str] | set[str] = frozenset(),
     l2c: Callable[[str], bool],
 ) -> TabCheck:
-    """D section 1 item 13 (05:637-679; pr:2227-2249): the measured clauses
+    """D section 1 item 13 (05:678-720; pr:2227-2249): the measured clauses
     (``tab_measured``), then the budget clause ``l2c(slot)``: does L2-C with that slot and the
     cheapest other tabular primary pass both tests? It is called only for a slot the
     measurements leave priceable."""
@@ -809,7 +809,7 @@ def _g3_cells(
 
 
 def _longest_epoch_s(rates: Rates, cells: Sequence[Cell], in_grid: set[str]) -> float:
-    """05:618: the longest measured epoch (``RateRow.epoch_s``) of any run the grid trains, the
+    """05:659: the longest measured epoch (``RateRow.epoch_s``) of any run the grid trains, the
     in-grid cells' two arms and the anchors' Arm P, at their micro-batch; an SC variant's is
     sc35's row, its upper bound."""
     return max(

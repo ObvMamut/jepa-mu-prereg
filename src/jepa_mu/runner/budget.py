@@ -68,7 +68,7 @@ CATEGORIES: frozenset[str] = frozenset(
         "reserve/reexec",
     }
 )
-# Phase 3 (D G-13, C G-16): one ED row per (domain, arm); sweeps are "tuning" (05:973-974, in the
+# Phase 3 (D G-13, C G-16): one ED row per (domain, arm); sweeps are "tuning" (05:1086-1087, in the
 # `prefix/name` form); evaluation is row 13. Added by set union, so the P1 set is untouched.
 CATEGORIES = CATEGORIES | frozenset(
     {
@@ -90,13 +90,13 @@ CATEGORIES = CATEGORIES | frozenset(
 UNCHARGED = "uncharged"
 OUTCOMES: frozenset[str] = frozenset({"done", "failed", "interrupted", "lost"})
 
-G2_ESCALATION_GPU_H = 10.0  # 05:468-471: after 10 GPU-h of G2 debugging the user chooses
+G2_ESCALATION_GPU_H = 10.0  # 05:509-512: after 10 GPU-h of G2 debugging the user chooses
 
-# P1 tabular sizing (05:285): the tabular time-cap spends 1.6 GPU-h per family on average.
+# P1 tabular sizing (05:315): the tabular time-cap spends 1.6 GPU-h per family on average.
 TABULAR_BUDGET_GPU_S = 1.6 * 3600
 TABULAR_CAP_FLOOR = 50  # below this many epochs the family is infeasible (None)
 
-# Thermal discount windows, in seconds of the 1 h re-bench (05:583-586).
+# Thermal discount windows, in seconds of the 1 h re-bench (05:624-627).
 COLD_WINDOW_S = (0.0, 300.0)
 LATE_WINDOW_S = (2400.0, 3600.0)
 
@@ -161,7 +161,7 @@ def spent_h(path: Path, prefix: str = "") -> float:
 
 
 def g2_escalation_due(path: Path) -> bool:
-    """True once G2 debugging has used its 10 GPU-h (the user then rules, 05:468-471)."""
+    """True once G2 debugging has used its 10 GPU-h (the user then rules, 05:509-512)."""
     return spent_h(path, "row2/g2-debug") >= G2_ESCALATION_GPU_H
 
 
@@ -244,7 +244,7 @@ def category_for(kind: str, arm: str, domain: str, dataset: str) -> str:
     if kind == "sweep":
         return "reserve/tuning"
     if kind == "anchor":
-        if domain != "anchor" or arm != "jepa":  # P6 is 6 jepa runs, no scratch arm (05:918-923)
+        if domain != "anchor" or arm != "jepa":  # P6 is 6 jepa runs, no scratch arm (05:1020-1025)
             raise ValueError(
                 f"kind anchor needs domain anchor and arm jepa, got {domain!r}, {arm!r}"
             )
@@ -265,10 +265,10 @@ def category_for(kind: str, arm: str, domain: str, dataset: str) -> str:
 
 # --------------------------------------------------------------------------- Phase 3: RD-D8
 
-WORKING_CAP_H = 240.0  # 05:1023-1026: above this the ladder is proposed
+WORKING_CAP_H = 240.0  # 05:1143-1146: above this the ladder is proposed
 HARD_CAP_H = 300.0  # above this even after the full ladder, the grid stops
 SWEEP_SUFFIXES = ("lrA", "lrB", "lrC")
-ANCHOR_LADDER_CELL = "cifar100__b3"  # ladder item 1 drops the P6 anchor b3 cell (05:1049)
+ANCHOR_LADDER_CELL = "cifar100__b3"  # ladder item 1 drops the P6 anchor b3 cell (05:1169)
 UNSCALED = frozenset({"smoke"})  # remaining planned hours that no ratio rescales
 LADDER_ITEMS = (1, 2, 3, 4)
 # The cells.csv columns RD-D8 reads (D G-20; G3 publishes them, nothing is re-derived here):
@@ -431,7 +431,7 @@ def phase_projection(
     arm, and Arm P's finals at their own seed ratio (R-X12f).
 
     Everything planned is read from ``cells.csv``, where G3 published it as the same all-in
-    quantity as its test (ii) (05:1031-1033); nothing is re-derived. ``queues`` are every grid
+    quantity as its test (ii) (05:1151-1153); nothing is re-derived. ``queues`` are every grid
     phase's queue file: an ``in_grid`` cell or a ``domain == "anchor"`` cell of ``cells.csv`` with
     no final in them raises, because a partial list (say, without ``p6a.csv``) would silently drop
     work. The one exception is ladder item 1 once executed (RD-C6): ``ANCHOR_LADDER_CELL`` with
@@ -659,7 +659,7 @@ def ladder_savings(proj: Projection) -> tuple[float, ...]:
       ``phase_projection`` projects it at (R-X12f: ``anchor_s0_p`` at ``P_s0``, the rest at
       ``P_s12``), plus its probed checkpoints' planned eval x the eval ratio (R-T9g).
     * Item 2 (drop the attentive deltas): the remaining ``planned_att_h`` x the eval ratio.
-    * Item 3 (drop the seed-0 continuations, 05:1052-1055): ``remaining_s0_p`` x (``P_s0`` -
+    * Item 3 (drop the seed-0 continuations, 05:1172-1175): ``remaining_s0_p`` x (``P_s0`` -
       ``P_s12``), clamped at 0 (R-T9c), plus the hfix probe sets no longer taken: one checkpoint's
       planned eval per remaining P seed-0 run x the eval ratio (R-T9f). The b3 runs are in item 1,
       unless one has started (item 1 then saves 0 and b3-s0 is item 3's, R-X12b). The

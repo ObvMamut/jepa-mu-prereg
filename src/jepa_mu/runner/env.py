@@ -36,7 +36,7 @@ by ``tools/env_baseline.py --record`` (ruling R19, D16). Preflight check PF11 co
 launch against it. A mismatch blocks the queue until a dated ledger entry records the new cohort
 and the baseline is re-recorded with ``--replace "<reason>"`` (D14): allowed, but never silent.
 
-Check 1 (06:553-558): every package in :data:`LOCK_CHECKED` must be installed at exactly its
+Check 1 (06:607-612): every package in :data:`LOCK_CHECKED` must be installed at exactly its
 ``uv.lock`` version, by string equality (``torch`` is ``2.15.0+cu132`` on both sides).
 
 torch is imported lazily, inside the functions that need it, so importing this module stays
@@ -156,7 +156,7 @@ def nvidia_query(
 def fingerprint_fields(
     repo_root: Path, *, nvidia: Callable[[Sequence[str]], dict[str, str]] = nvidia_query
 ) -> dict[str, Any]:
-    """The values the fingerprint hashes (digest 06 §1.2: the union of 06:140-142, 06:557 and
+    """The values the fingerprint hashes (digest 06 §1.2: the union of 06:140-142, 06:611 and
     04:131)."""
     import torch
 

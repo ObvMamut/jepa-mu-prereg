@@ -425,7 +425,7 @@ def test_val_top1_nan_logits_are_nan(tiny):
 
 
 def test_sup_nan_validation_diverges(tiny, tmp_path):
-    """Through the loop: a NaN top-1 at epoch 2 stops the run as ``diverged`` (02:572-576),
+    """Through the loop: a NaN top-1 at epoch 2 stops the run as ``diverged`` (02:652-656),
     and the primary weights are epoch 1's, the best finite validation."""
     evals = []
 

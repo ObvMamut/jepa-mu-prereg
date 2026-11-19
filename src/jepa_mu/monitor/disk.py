@@ -2,10 +2,10 @@
 
 Two different limits, and why both exist
 ----------------------------------------
-* **Free space on the filesystem** (06:632-633): below 20 GB the queue warns, below 10 GB it
+* **Free space on the filesystem** (06:686-687): below 20 GB the queue warns, below 10 GB it
   stops launching new runs (the current run finishes). "GB" is read as 10^9 bytes. On this
   laptop the rule is inert today: about 450 GB are free (digest 06 §0).
-* **The project's own footprint** against "everything ≤ 60 GB" (constraints.md:16, 06:630).
+* **The project's own footprint** against "everything ≤ 60 GB" (constraints.md:16, 06:684).
   This is the limit that binds here: ``data/`` alone is about 11.4 GB, and unpruned
   checkpoints would reach about 57 GB (D12). So ``data/``, ``runs/`` and ``results/`` are summed
   like ``du`` does (allocated blocks, hard links once, symlinks never followed): warn above
@@ -18,7 +18,7 @@ Two different limits, and why both exist
 GC in Phase 2
 -------------
 Only one thing is collected: ``ckpt/prev.pt`` of a run whose ``status.json`` says ``done``
-(02:616-617 "after completion, ``prev.pt`` is pruned"). It is the previous rotation of
+(02:696-697 "after completion, ``prev.pt`` is pruned"). It is the previous rotation of
 ``last.pt``, so a finished run loses nothing it can still need. Never collected: weights files
 (``best.pt`` and the later ``primary.pt``/``hfix.pt``/``init.pt``), and anything inside a
 ``runs/{run_id}.failed.{n}`` directory, which is kept as evidence (05:134-136). ``features/``

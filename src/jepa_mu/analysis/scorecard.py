@@ -1,7 +1,7 @@
 """The scorecard: where H1-H5, the global gate and the secondaries become the study's reported
 verdicts, and where the decision tree is resolved (plan Task 20).
 
-Spec: 05 §8.1 (the tree, 05:1166-1182, and ``--interim``, 05:1171-1173), 04 §7.6-§7.8 (the
+Spec: 05 §8.1 (the tree, 05:1311-1327, and ``--interim``, 05:1316-1318), 04 §7.6-§7.8 (the
 threshold table and the deliverables), prereg §5 and §10.6; digest B R3, R28, R29, C4, C9, G9,
 G14, G16; digest A G-A16; digest D G-20; the controller rulings §4 (the synthetic full grid) and
 the parked Task-20 rulings 1-5.
@@ -17,13 +17,13 @@ It compares no statistic with a threshold: even the tree rows read verdict field
 
 What it reads, and the checks on the way in
 -------------------------------------------
-"Only ``results.csv``, ``cells.csv``, ``mediators.jsonl`` and the frozen thresholds" (05:1168,
+"Only ``results.csv``, ``cells.csv``, ``mediators.jsonl`` and the frozen thresholds" (05:1313,
 B R3), plus what those need to be read correctly: each run's ``config.yaml`` and
 ``train_summary.json`` (which rows a run must have, and its steps per epoch) and the attentive
 probe's ``eval/primary.json`` (its parameter count, G-A15).
 
 * **μ comes from ``predictions-v1.csv``** (pr:1890), read through ``frozen.load_predictions``
-  (sha256-checked). ``cells.csv`` also carries copies of μ and the controls (05:152-155); the two
+  (sha256-checked). ``cells.csv`` also carries copies of μ and the controls (05:162-165); the two
   sources must not disagree silently, so every copied column must be **string-equal** to the
   filed one (B C4), or the scorecard refuses. String, not numeric: "9216.0" for a filed "9216"
   means the copy was re-serialized, and the file is then not the one G3 froze.
@@ -47,11 +47,11 @@ probe's ``eval/primary.json`` (its parameter count, G-A15).
 
 The tree (RD-B7, RD-B10)
 ------------------------
-05:1175-1182's rows overlap, and RD-B7 reads them as "report every row whose condition holds", in
+05:1320-1327's rows overlap, and RD-B7 reads them as "report every row whose condition holds", in
 the table's order. RD-B10 reads each row's condition off the owners' verdict fields:
 
 1. *L1 fails in >= 1 domain (anchor OK)*: some domain's H4 localizing call is the scoping null
-   (its L1 fails) AND anchor OK is true (05:1176). Without anchor OK a failing L1 could be the
+   (its L1 fails) AND anchor OK is true (05:1321). Without anchor OK a failing L1 could be the
    code's fault, which is exactly what the anchor cells exist to rule out, so the row does not
    apply and a note says why (anchor OK false, or not evaluable).
 2. *L1 holds, L2 fails*: some domain's localizing call is the mechanism null.
@@ -67,20 +67,20 @@ the table's order. RD-B10 reads each row's condition off the owners' verdict fie
    first falsifier). It is not "H3 falsified": an ordering mismatch also falsifies H3.
 
 Which anchors anchor OK reads (RD-B10): an anchor cell with no rows at all is read as dropped
-by ladder item 1, which drops only the b3 anchor (05:1183), and the scorecard says so; a final
+by ladder item 1, which drops only the b3 anchor (05:1330), and the scorecard says so; a final
 scorecard without b1 rows is refused, whatever b3 does (no ladder item drops b1). An anchor with
 rows but without its 3 Arm P slopes makes anchor OK not evaluable (``None``): row 1 cannot hold,
 and the scorecard prints why.
 
 ``--interim`` (B G14)
 ---------------------
-Only at P2 and P3 (05:1042; ``INTERIM_PHASES``, which the gate ledger reads too), and over the
+Only at P2 and P3 (05:1162; ``INTERIM_PHASES``, which the gate ledger reads too), and over the
 cells whose expected rows are complete: the per-cell benefit table (the
 cell streams are keyed by position, so these CIs are the final ones), the sign and resolvability
 table, and ρ_dom for every domain whose cells are all complete. It evaluates **no** H1-H5 verdict
 and no tree, writes no export, and writes only ``results/interim/{phase}-{utc}.md``, stamped at
-the top and the bottom "READ-ONLY INTERIM — thresholds frozen at prereg-v1" (05:1171-1173). An
-interim peek must stay powerless (05:897-899), so the CLI refuses ``--interim`` with an output
+the top and the bottom "READ-ONLY INTERIM — thresholds frozen at prereg-v1" (05:1316-1318). An
+interim peek must stay powerless (05:999-1001), so the CLI refuses ``--interim`` with an output
 named ``scorecard.md`` (exit 2). Any ``--out`` must be a ``.md`` file that is neither an input
 nor an export.
 
@@ -141,11 +141,11 @@ CONFIG, SUMMARY, MEDIATORS = "config.yaml", "train_summary.json", "mediators.jso
 SIDECAR = Path("eval") / "primary.json"  # G-A15: the attentive probe's n_params lives here
 _ARM_SEEDS = {"jepa": P_SEEDS, "sup": S_SEEDS, "rand": R_SEEDS}  # a cell's 11 runs (05 §5)
 _ARM_R_FULL = len(R_SEEDS)
-# 05:1042 (05 §5.5 item 7): the read-only interim peeks are P2's and P3's. The one home:
+# 05:1162 (05 §5.5 item 7): the read-only interim peeks are P2's and P3's. The one home:
 # ``analysis.gate_blocks`` imports it for the phase-gate blocks.
 INTERIM_PHASES = ("p2", "p3")
-ANCHOR_B1, ANCHOR_B3 = GRID_ANCHORS  # ladder item 1 can drop only the b3 anchor (05:1183)
-ANCHOR_B3_DROPPED = "b3 anchor: no rows (read as dropped by ladder item 1; 05:1183)"
+ANCHOR_B1, ANCHOR_B3 = GRID_ANCHORS  # ladder item 1 can drop only the b3 anchor (05:1330)
+ANCHOR_B3_DROPPED = "b3 anchor: no rows (read as dropped by ladder item 1; 05:1330)"
 
 # Why Δ_fix is or is not there (parked ruling 1): None alone cannot say which.
 DELTA_FIX_OK = "ok"
@@ -177,7 +177,7 @@ class TreeRow(NamedTuple):
     consequence: str
 
 
-# 05:1175-1182, in the table's order (the framing is bound by research-question §5).
+# 05:1320-1327, in the table's order (the framing is bound by research-question §5).
 TREE_ROWS: tuple[TreeRow, ...] = (
     TreeRow(
         "L1 fails in ≥ 1 domain (anchor OK)",
@@ -274,7 +274,7 @@ def _read_cells(cells_csv: Path, predictions: Sequence[Mapping[str, str]]) -> li
     filed = {p["cell_id"]: p for p in predictions}
     copied = [c for c in header if c in next(iter(filed.values()))]
     if MU_COLUMN not in copied:
-        raise ValueError(f"{cells_csv}: no {MU_COLUMN} column, the copy of μ (05:152-155)")
+        raise ValueError(f"{cells_csv}: no {MU_COLUMN} column, the copy of μ (05:162-165)")
     for row in rows:
         p = filed.get(row["cell_id"])
         if p is None:
@@ -498,13 +498,13 @@ def anchor_selection(inputs: Inputs) -> tuple[AnchorResult | None, tuple[str, ..
     """Anchor OK over the anchors in the study, and the notes that say which those are.
 
     RD-B10: an anchor cell with no rows at all is read as dropped, which only ladder item 1
-    does, and only to the b3 anchor (05:1183); without b1 rows the final scorecard is refused,
+    does, and only to the b3 anchor (05:1330); without b1 rows the final scorecard is refused,
     whatever b3 does. An anchor with rows but without its 3 Arm P slopes leaves anchor OK not
     evaluable (``None``), so tree row 1 cannot hold."""
     with_rows = {r.cell_id for r in inputs.runs.values()} & set(GRID_ANCHORS)
     if ANCHOR_B1 not in with_rows:
         raise ValueError(
-            f"{ANCHOR_B1}: no rows; no ladder item drops the b1 anchor (05:1183), so a final "
+            f"{ANCHOR_B1}: no rows; no ladder item drops the b1 anchor (05:1330), so a final "
             "scorecard needs it (RD-B10)"
         )
     notes = () if ANCHOR_B3 in with_rows else (ANCHOR_B3_DROPPED,)
@@ -546,7 +546,7 @@ def evaluate(inputs: Inputs, *, b: int | None = None) -> Verdicts:
 
 
 def tree_paths(v: Verdicts) -> list[str]:
-    """RD-B10 (with RD-B7's overlap): every row of 05:1175-1182 whose condition holds, in the
+    """RD-B10 (with RD-B7's overlap): every row of 05:1320-1327 whose condition holds, in the
     table's order, each read off its owner's verdict fields (module docstring)."""
     h12 = v.h1.verdict == "pass" and v.h2.verdict == "pass"
     holds = (
@@ -750,7 +750,7 @@ def _tree(v: Verdicts) -> list[str]:
         why = "is not evaluable" if v.anchor is None else "is false"
         notes.append(
             f"L1 fails in {', '.join(scoping)}, but anchor OK {why}, so the scoping-null row "
-            "does not apply: the anchors do not vouch for the code (05:1176)."
+            "does not apply: the anchors do not vouch for the code (05:1321)."
         )
     if v.h3.verdict == "falsified" and not v.h3.interaction_dominated:
         notes.append(
@@ -1048,7 +1048,7 @@ def _benefit_table(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
         (
             "Δ and d in points and effect-size units (pr:1782-1789); the full columns, both "
             "bootstrap variances included, are in `benefit.csv`. Flagged cells stay in every "
-            "statistic (04:842)."
+            "statistic (04:972)."
         ),
         "",
         *_table(
@@ -1176,9 +1176,9 @@ def render(v: Verdicts | None, tables: Inputs, *, interim: str | None) -> str:
         f"# Scorecard interim, phase {interim}",
         "",
         (
-            "An interim peek (05:1171-1173, B G14) over the cells whose expected rows are all in "
+            "An interim peek (05:1316-1318, B G14) over the cells whose expected rows are all in "
             "`results.csv`: no hypothesis is evaluated, nothing here may change anything downstream "
-            "(05:897-899), and the cell CIs are already the final ones (each cell has its own "
+            "(05:999-1001), and the cell CIs are already the final ones (each cell has its own "
             "stream)."
         ),
         "",

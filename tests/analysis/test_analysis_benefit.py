@@ -548,7 +548,7 @@ def test_cell_runs_refuses_two_phases_of_one_seed(tmp_path):
 
 
 def test_rd_a3_cell_flag_k_of_3(tmp_path):
-    """RD-A3 (A G-A3): one flagged P run gives k = 1, and the cell stays in (04:842)."""
+    """RD-A3 (A G-A3): one flagged P run gives k = 1, and the cell stays in (04:972)."""
     plain = write_read(tmp_path / "a", cell_rows("forda__b1", FRAC_P, FRAC_S))
     flag = write_read(tmp_path / "b", cell_rows("forda__b1", FRAC_P, FRAC_S, flagged=(1,)))
     assert sum(r["status"] == "flagged_degenerate" for r in flag) > 0

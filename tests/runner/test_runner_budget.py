@@ -175,7 +175,7 @@ def test_category_for_table(kind, arm, domain, dataset, category):
     [
         ("final", "jepa", "anchor", "cifar100"),  # an anchor is kind "anchor"
         ("anchor", "jepa", "ts", "forda"),
-        ("anchor", "sup", "anchor", "cifar100"),  # P6 has no scratch arm (05:918-923)
+        ("anchor", "sup", "anchor", "cifar100"),  # P6 has no scratch arm (05:1020-1025)
         ("final", "jepa", "audio", "scx"),  # an explicit SC set, not a prefix
         ("final", "rand", "ts", "forda"),
         ("rand", "jepa", "ts", "forda"),

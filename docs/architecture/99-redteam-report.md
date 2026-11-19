@@ -1691,9 +1691,9 @@ How to read this section:
     checked the fix.
   - This section summarizes them against the tasks. It is not a fresh, independent red-team
     pass, and it does not copy the ledger.
-- **What is still the user's.** Every reading in `analysis.frozen.READINGS` (29 at this
-  writing; the count is never hard-coded) is **ACCEPT, pending the user's review** on
-  `docs/superpowers/phase3-user-review.md`. So are the budget figures there (§1) and the other
+- **What is still the user's.** Every reading in `analysis.frozen.READINGS` (30 at this
+  writing, as `frozen.py`'s docstring states; no test hard-codes the count) is **ACCEPT,
+  pending the user's review** on `docs/superpowers/phase3-user-review.md`. So are the budget figures there (§1) and the other
   decisions (§9). A rejected reading before P2's first run costs one task's rework plus an
   amendment-1 entry.
 - **The binding hierarchy is unchanged.** No prereg file, gate-ledger entry, μ byte, threshold
@@ -1874,17 +1874,37 @@ How to read this section:
 
     The controller added `495a520` (`tools/runqueue.py` refuses `--root` with CUDA) and
     `398e8a3` (the weekly report's P2 fixture queue starts with its sweep points).
-29. *Cross-task X12: executors for ladder items 1 and 2, and the per-run `eval.attentive` bit.*
-    **PENDING**, under review at this writing (ledger :316–:320). Its rulings:
-    - R-X12: item 2 had no implementation;
-    - R-X12a: one unfiled amendment N carries every ladder item a gate activates;
-    - R-X12b: the ladder basis counts only what an executor can still drop.
+29. *Cross-task X12: executors for ladder items 1 and 2, and the per-run `eval.attentive` bit*
+    (`65b6252`, `ff5af9b`, `f8bd259`, `d3c1d8f`; ledger :316–:320, :332–:359). **ACCEPT**, after
+    three review rounds (re-review 3 approved: every cross-call crash order is refused or ends
+    on clean bytes). It files a new reading, **RD-C6**, so `READINGS` holds 30. Its rulings:
+    - R-X12: item 2 had no implementation. `gen_configs --ladder-drop-attentive` (item 2) and
+      `--ladder-drop-anchor-b3` (item 1) now carry the items out. Item 1 is refused once any b3
+      run has started.
+    - R-X12a: one unfiled amendment N carries every ladder item that one gate activates. N
+      records each config and each per-phase manifest once, at its first change to it, and a
+      later change under N starts from the live bytes (`genset.recorded`).
+    - R-X12b: the ladder basis counts only what an executor can still drop, with the
+      executors' own `started` predicate.
+    - R-X12c and R-X12e: a crash during a later change under N resumes only when undoing the
+      crashed call's own edit gives the pinned bytes (`grid._undoes_to_pin`). Any other drift is
+      refused: "rerun the call that crashed".
+    - R-X12d: item 3's activation is read back from the configs (`horizon.hfix`, through
+      `resolve.read_ladder_bits`), so an executed item saves 0 at the next gate.
+    - R-X12f: RD-D8 projects each remaining P final at `P_s0` while it continues (`hfix: true`)
+      and at `P_s12` otherwise. RD-D8's filed text changed with it.
 
-    It files a new reading, RD-C6. The user page §9.4 is written provisionally and is updated
-    when X12 lands.
-30. *Task 26: the CPU rehearsal.* **PENDING**, in progress at this writing:
+    Parked for the final fix dispatch: R-X12g, which buckets the measured P ratios by `hfix`
+    rather than by seed (identical until item 3 runs), and three minors (ledger :358–:359). The
+    user page's RD-C6 section and §9.4 are written from the merged code.
+30. *Task 26: the CPU rehearsal* (no commit, by design; ledger :322, :328–:330). **ACCEPT**:
     - R-T26a: halt past 3 h projected.
     - R-T26b: failures are recorded, and `src/` is never patched.
+
+    The rehearsal ran forda b1: 18 of 18 rows done and queue rc 0, in 44.4 min at 1.007 s/step.
+    Both kills replayed cleanly: one hit seed 0's GPU stage, the other RE_EVAL. The plateau did
+    not fire, so the continuation was not exercised there; T12's scripted test covers it. Three
+    questions are parked for the final review (ledger :330).
 
 ### 10.2 The Task-25 doc flags
 
@@ -1943,5 +1963,14 @@ How to read this section:
   measured `re_eval` wall before P3 (06 Flag 24).
 - **A queue restart overrides any post-run halt, the throughput verdict included.** The human
   reads the cause before restarting (06 §8.1).
-- **X12's concerns are open until it lands.** These include the amendment-number rule and the
-  smoke, which runs the attentive probe regardless of the bit (ledger :316).
+- **X12's residuals.** Its amendment-number concern is settled by R-X12a, and its crash-window
+  concern by R-X12c and R-X12e (item 29). Three things remain:
+  - R-X12g is parked. The measured P ratios are bucketed by seed, not by `hfix`, so a finished
+    seed-0 run that item 3 re-emitted biases `P_s0` non-conservatively. The figures are
+    identical until item 3 runs (ledger :358).
+  - With `P_s0 < P_s12`, item 3's train saving is clamped at 0 (R-T9c), yet executing it raises
+    the projection by what the clamp left out (`budget.ladder_savings`; ledger :355). A parked
+    minor makes the gate line say when the clamp binds (ledger :359).
+  - The phase smoke still fits one attentive epoch per Arm P shape after item 2
+    (`smoke.probe_shape`, on `PROBE_ROWS` = 256 rows). The smoke checks shapes, not a run's
+    protocol, and its cost is outside item 2's saving (ledger :316).

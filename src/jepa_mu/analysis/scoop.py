@@ -1,5 +1,5 @@
 """The scoop sweep: review 1's eight arXiv queries, re-run by hand (plan Task 24; digest D G-17,
-§0 item 9; 05:871-875 (G4), 05:1040-1041 (weekly scoop watch), 05:1241-1242 (cadence);
+§0 item 9; 05:934-938 (G4), 05:1160-1161 (weekly scoop watch), 05:1386-1387 (cadence);
 rulings §3).
 
 Why it exists. The study's claim is only new if nobody published the μ-to-benefit bridge first.
@@ -9,7 +9,7 @@ freshness window). G4 and every weekly scoop watch must re-run *the same* querie
 pins them as exact Atom ``search_query`` strings (D G-17), saves every raw response with its
 sha256, and lists the papers that are new since the previous sweep. A person then reads the new
 titles; the executor writes one relevance paragraph per μ-bridge or transplant-benefit-prediction
-hit, and the user rules "scoop" or "clean" (05:871-875). This module never decides that.
+hit, and the user rules "scoop" or "clean" (05:934-938). This module never decides that.
 
 The transcription (D G-17; each base string is review 1's table cell, verbatim, and a test reads
 them back from the review):
@@ -74,7 +74,7 @@ from jepa_mu.utils.log import atomic_write_bytes, atomic_write_json
 
 API_URL = "https://export.arxiv.org/api/query"  # keyless and free (rulings §3)
 USER_AGENT = "atom-client/1.0"  # neutral on purpose: no project, no name, no address
-WATCHED_ID = "2610.02344"  # the μ paper: its version is checked at every sweep (05:871-875)
+WATCHED_ID = "2610.02344"  # the μ paper: its version is checked at every sweep (05:934-938)
 ID_LIST = "id_list"  # the version check's file stem and sha256 key
 REVIEW1_DATE = date(2026, 11, 9)  # review 1's live sweep: q8's start until a sweep exists here
 YEAR_2026 = "202601010000"  # "2026-only" (q2, q5)

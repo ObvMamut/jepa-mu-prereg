@@ -1,10 +1,10 @@
-"""``runner.smoke``: the phase smoke test, a phase's first GPU contact (06:680-686; digest 06 §2.2;
+"""``runner.smoke``: the phase smoke test, a phase's first GPU contact (06:734-740; digest 06 §2.2;
 plan Task 15b; rulings R1, R12, R15, R17).
 
 What it is for
 --------------
 "A phase may not start until its smoke test passed on the exact commit that will run it"
-(06:685-686). Before days of unattended training, every model *shape* the phase will train runs
+(06:739-740). Before days of unattended training, every model *shape* the phase will train runs
 for a few dozen steps through exactly the path the real runs take, so that a crash, a NaN, an
 out-of-memory or a broken resume shows up in minutes, not at hour 30. A shape is
 ``(pool_slug, backbone, arm)``: the data's tokenizer and mask spec, the model family and the
@@ -40,7 +40,7 @@ What one shape goes through
 3. **Checks**: child 2 exits 0 with status ``done``, it resumed, every ``train_loss`` and
    ``val_metric`` in ``train_log.csv`` is finite and the run stopped at its horizon; on CUDA the
    run-wide ``train_summary.peak_vram_bytes`` is within the envelope (below).
-4. **Feature cache + 1 probe fit** (06:683; A §1 item 19), in the probe child (below), from the
+4. **Feature cache + 1 probe fit** (06:737; A §1 item 19), in the probe child (below), from the
    run's ``primary.pt``, on the evaluation code the grid runs for the shape's arm, on
    :data:`PROBE_ROWS` train rows. An Arm P shape: ONE ``eval.features.encode_tokens`` pass (the
    pooled features and the token sets of one forward), ONE epoch of the attentive head

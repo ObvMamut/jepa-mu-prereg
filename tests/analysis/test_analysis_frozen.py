@@ -305,7 +305,7 @@ GAPS = {
     # RD-B9 has no digest gap of its own: it amends B §6 T14 ("floating point at the thresholds"),
     # whose exact-landing guarantee the Task 29 review showed fails for pooled and tied values.
     "RD-B9": "B T14",
-    # RD-B10 has no digest gap either: it reads B R28's tree rows (05:1175-1182) field by field.
+    # RD-B10 has no digest gap either: it reads B R28's tree rows (05:1320-1327) field by field.
     "RD-B10": "B R28",
     **{f"RD-C{n}": f"C G-{n}" for n in range(1, 6)},
     # RD-C6 executes C G-15's ladder (05 section 5.6) items 1 and 2, as drop_continuation item 3.
@@ -422,7 +422,7 @@ def test_readings_keep_their_pinned_detail():
             "Rows are not exclusive and are listed in the table's order.",
             "Engineering reading; disclosed in the scorecard.",
             # Fix round 2 (N1, N2): the anchor rule.
-            "the b3 anchor with no rows counts as dropped (ladder item 1, 05:1183)",
+            "the b3 anchor with no rows counts as dropped (ladder item 1, 05:1330)",
             (
                 "an anchor with rows but missing its 3 slopes makes anchor OK not evaluable, so "
                 "row 1 does not hold"

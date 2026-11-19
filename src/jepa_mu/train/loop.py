@@ -66,7 +66,7 @@ Crash safety (02 §8.4)
 * **A finished stop** is replayed, not re-trained: a checkpoint written when stopping carries
   ``primary.stop_epoch``, and a restart from it goes straight to the stop phase. Its reason is
   recomputed from the restored state, which is the state the decision was made on.
-* **Divergence** (02:572-576, R10): a non-finite train loss or global grad norm (raised by the
+* **Divergence** (02:652-656, R10): a non-finite train loss or global grad norm (raised by the
   arm as ``Diverged`` before ``opt.step()``) or a non-finite validation metric stops the run at
   once. No checkpoint is written on divergence: the fixed checkpoint schema has no field for a
   stop reason, and the stop reason of a stopping checkpoint must be recomputable from its state,
@@ -75,7 +75,7 @@ Crash safety (02 §8.4)
 
 Grid horizons (Phase 3; digest C G-6 to G-8)
 --------------------------------------------
-* **A sweep** (``run.kind == "sweep"``) is read at its truncation (02:512). The stop is decided
+* **A sweep** (``run.kind == "sweep"``) is read at its truncation (02:557). The stop is decided
   *before* validating and only the stopping epoch validates; every other row logs an empty
   ``val_metric``, which is never a divergence (a non-finite train loss still is, at every step).
   ``stopper.update`` is never called, so there is no best and ``primary.pt`` holds the
@@ -101,7 +101,7 @@ A grid run on CUDA is given ``throughput_ref``, the pilot's training img/s for i
 (``runner.throughput.ref_for``). P1 and CPU runs get None, so they have no guard, and the loop
 refuses a reference for any kind outside the grid. After each row is appended,
 ``ThroughputGuard`` reads that row's ``img_per_s`` and ``epoch_wall_s``. It logs a
-``throughput_alert`` once the epochs have run below 0.6 x ref for more than 30 min (06:516-518).
+``throughput_alert`` once the epochs have run below 0.6 x ref for more than 30 min (06:559-561).
 It is an alert only, never a stop, and it is never checkpointed: it changes no row, weight or
 checkpoint byte, and the time it takes to write its event falls in the next row's ``t_other_s``.
 The queue's 75% run-mean stop is ``runner.throughput.throughput_verdict``.
@@ -205,7 +205,7 @@ TIMING_COLUMNS = (
 )  # fmt: skip
 """The columns that measure the machine, not the run; resume equivalence ignores them (D13)."""
 
-# torch's warn_only message for an op without a deterministic kernel (02 §1.10, 06:482-486).
+# torch's warn_only message for an op without a deterministic kernel (02 §1.10, 06:523-527).
 _DETERMINISM = re.compile(r"does not have a deterministic implementation")
 
 
@@ -214,7 +214,7 @@ _DETERMINISM = re.compile(r"does not have a deterministic implementation")
 
 class Diverged(RuntimeError):
     """A non-finite training loss or global grad norm, raised by ``ArmSpec.train_step`` before
-    ``opt.step()`` (02:572-576; R10: a NaN gradient must never reach the weights)."""
+    ``opt.step()`` (02:652-656; R10: a NaN gradient must never reach the weights)."""
 
     def __init__(self, what: Literal["train_loss", "grad_norm"], step: int, value: float):
         super().__init__(f"non-finite {what} {value!r} at optimizer step {step}")
@@ -345,7 +345,7 @@ def make_identity(
 @contextlib.contextmanager
 def _determinism_warnings_to_events(run_dir: Path) -> Iterator[None]:
     """Record each distinct warn-only determinism warning once, as a ``determinism_warning``
-    event (06:482-486); every other warning goes on to whatever handled it before."""
+    event (06:523-527); every other warning goes on to whatever handled it before."""
     seen: set[str] = set()
     with warnings.catch_warnings():
         warnings.filterwarnings("always", message=f".*{_DETERMINISM.pattern}", category=UserWarning)
@@ -391,12 +391,12 @@ class _Beat:
             self.fn(fields)
 
 
-THROUGHPUT_ALERT_FRACTION = 0.6  # 06:516-518: "falls below 60% of the pilot-measured rate"
+THROUGHPUT_ALERT_FRACTION = 0.6  # 06:559-561: "falls below 60% of the pilot-measured rate"
 THROUGHPUT_WINDOW_S = 1800.0  # "... for > 30 min"
 
 
 class ThroughputGuard:
-    """The 60% throughput alert (06:516-518; digest C G-13), fed one logged epoch at a time.
+    """The 60% throughput alert (06:559-561; digest C G-13), fed one logged epoch at a time.
 
     An epoch is *slow* when its ``img_per_s`` is below 0.6 x ``ref``. The trailing run of
     consecutive slow epochs is an *episode*, and its span is the sum of their ``epoch_wall_s``.
@@ -408,7 +408,7 @@ class ThroughputGuard:
     One alert per episode. An epoch that is not slow ends the episode (a NaN rate is not below
     anything), and the next slow run is a new one.
 
-    An alert only: it never stops the run (05:1036, "06's 60% alert is a logged alert only"). The
+    An alert only: it never stops the run (05:1156, "06's 60% alert is a logged alert only"). The
     stop is the queue's 75% run-mean rule, ``runner.throughput``. The guard's state is
     process-local and never checkpointed. A resumed process starts with no episode, so a run
     that crashed during a slow spell alerts again once the new process has been slow for 30 min.
@@ -463,7 +463,7 @@ def run_training(
 ) -> RunOutcome:
     """Train ``arm`` on ``data`` in ``run_dir`` until a stopping rule fires; fresh or resumed.
 
-    Safe to kill at any instant and safe to restart unconditionally (02:661-667): restarted on
+    Safe to kill at any instant and safe to restart unconditionally (02:741-747): restarted on
     the same ``run_dir`` with an arm built ``fresh=not has_checkpoint(run_dir)``, it resumes
     from the newest usable checkpoint and ends bitwise where an uninterrupted run would (on the
     same machine and thread count). Raises ``IdentityMismatch`` (exit 4) or
@@ -784,7 +784,7 @@ class _Training:
         self.gpu_s += gpu_epoch
         self._heartbeat(e)
         # C G-8: a sweep decides its stop before validating and validates only when it stops
-        # (02:512); every other row logs an empty val_metric, which is never a divergence.
+        # (02:557); every other row logs an empty val_metric, which is never a divergence.
         reason: StopReason | None = self._stop_reason(e) if self.sweep else None
         value: float | None = None
         t0 = time.perf_counter()

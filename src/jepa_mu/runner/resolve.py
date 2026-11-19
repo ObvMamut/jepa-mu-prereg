@@ -1,22 +1,22 @@
 """Run configs: YAML layers, one deep-merge, frozen typed dataclasses (05 §3, 06 §3).
 
 Why plain YAML + dataclasses and not Hydra (06 §3): "what ran is what was registered". Every knob
-is a committed file or it does not exist; there are no CLI overrides anywhere (05:203-205).
+is a committed file or it does not exist; there are no CLI overrides anywhere (05:233-235).
 
-Layers, merged last-wins (05:173)::
+Layers, merged last-wins (05:203)::
 
     configs/base.yaml  <-  datasets/{slug}.yaml  <-  backbones/{b1,b2,b3}.yaml  <-  arms/{arm}.yaml
                        <-  the per-run fields (runner.p1.run_fields; the grid generator at G3)
 
 ``tools/gen_configs.py`` writes the merged result to ``configs/runs/{run_id}.yaml``: flat and
-self-contained, so a run never needs the layers again (05:174-175).
+self-contained, so a run never needs the layers again (05:204-205).
 
 Ownership. ``dataset``, ``backbone`` and ``arm`` each belong to their own layer file, and no other
 layer may set them. The backbone layer is the gate-1-frozen recipe: the resolved ``backbone``
 block equals ``strict_yaml_load(configs/backbones/<bb>.yaml)["backbone"]``, and
 ``read_run_config`` re-checks that against the frozen file every time a config is read.
 
-Strictness (06:329-331). ``from_dict`` rejects an unknown key, a missing key (a dataclass default
+Strictness (06:370-372). ``from_dict`` rejects an unknown key, a missing key (a dataclass default
 does not excuse it: the file states every value) and a wrong type. Two traps it exists for:
 
 * PyYAML reads ``lr: 3e-4`` as the *string* ``"3e-4"`` (YAML 1.1 floats need a dot), while
@@ -38,7 +38,7 @@ amendment 1 froze the grid with every attentive delta in it. ``RunConfig.attenti
 It also checks the run's identity, because a wrong value there silently changes seeds or data:
 the ``run`` fields agree with the run id, ``cell_int`` is ``plan.seed_cell_int``, the kind
 matches the suffix, only the smoke pair carries a predictor gain (every other run states 1.0,
-05:185), the dataset / backbone / arm blocks are the ones the run id names, and
+05:215), the dataset / backbone / arm blocks are the ones the run id names, and
 ``trainer.micro_batch`` is an ``-mb`` id's value (256 for every other p1 id).
 
 Grid kinds (``_check_kind``). ``sweep``, ``final``, ``anchor`` and ``rand`` carry their horizon
@@ -587,7 +587,7 @@ def _check_kind(cfg: RunConfig, rid: RunId) -> None:
     def seed0_continuation() -> None:
         # R-T2a, the P final and the anchor: hfix => seed 0 (C §6 item 15), and seed 0 without
         # hfix => amendment >= 2. Ladder item 3 drops the seed-0 continuation by amendment (C G-15;
-        # 05:1052-1054; Task 23's drop_continuation(..., amendment=N)); amendment 1 freezes it on.
+        # 05:1172-1174; Task 23's drop_continuation(..., amendment=N)); amendment 1 freezes it on.
         need(
             not h.hfix or r.seed == 0,
             f"horizon.hfix is true at seed {r.seed}; only seed 0 continues (C §6 item 15)",
@@ -832,7 +832,7 @@ def read_run_config(
 
 
 def config_hash(path: Path) -> str:
-    """sha256-12 of the config file's bytes (05:1005 col 27)."""
+    """sha256-12 of the config file's bytes (05:1125 col 27)."""
     return sha256_file(repo_path(path))[:12]
 
 

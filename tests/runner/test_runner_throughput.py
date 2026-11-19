@@ -1,6 +1,6 @@
 """The throughput reference and the queue's 75% run-mean verdict (plan Task 19).
 
-Spec: 05:1035-1039 (the 75% stop), 06:516-518 (the 60% alert, tested in
+Spec: 05:1155-1159 (the 75% stop), 06:559-561 (the 60% alert, tested in
 ``tests/train/test_train_throughput.py``); digest C G-13, §6 item 12; controller ruling X8; plan
 R12.
 
@@ -211,7 +211,7 @@ def test_run_mean_halt(tmp_path):
 
 
 def test_verdict_halts_only_below_075(tmp_path):
-    """05:1037: "< 75%" is strict. 1 epoch x 3 x 256 / 1.0 = 768 img/s: exactly 0.75 of 1024
+    """05:1157: "< 75%" is strict. 1 epoch x 3 x 256 / 1.0 = 768 img/s: exactly 0.75 of 1024
     goes on, a hair below halts, and the default batch is the pinned 256."""
     d = write_train_log(tmp_path / "run", [log_row(1, 3, 2.0, t_train_s=1.0)])
     assert tp.run_mean_img_per_s(d, 3) == 768.0 == tp.run_mean_img_per_s(d, 3, batch=256)

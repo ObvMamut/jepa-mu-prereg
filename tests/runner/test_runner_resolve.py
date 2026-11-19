@@ -546,7 +546,7 @@ def test_grid_check_rules(build, no_cells, rule, field, run_id, kind, over):
 @pytest.mark.parametrize("rule", ["P final", "anchor"])
 def test_grid_hfix_ladder_item_3(build, no_cells, rule):
     # R-T2a: hfix => seed 0 (C §6 item 15), and seed 0 without hfix needs amendment >= 2: ladder
-    # item 3 drops the seed-0 continuation by amendment (C G-15; 05:1052-1054; Task 23)
+    # item 3 drops the seed-0 continuation by amendment (C G-15; 05:1172-1174; Task 23)
     with pytest.raises(ConfigError, match=f"^{re.escape(f'{rule}: horizon.hfix ')}.*amendment"):
         from_dict(build(rule, hfix=False, amendment=1), cells_csv=no_cells)
     cfg = from_dict(build(rule, hfix=False, amendment=2), cells_csv=no_cells)

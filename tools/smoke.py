@@ -1,5 +1,5 @@
 """Phase smoke test: about 50 steps of every model shape of a phase, through the real run entrypoint
-and the real preflight, with one kill/resume cycle per shape (06:533-540; ``runner.smoke``).
+and the real preflight, with one kill/resume cycle per shape (06:587-594; ``runner.smoke``).
 
 It is the first GPU contact after the user's review and the prerequisite of the phase: "a phase
 may not start until its smoke test passed on the exact commit that will run it". It trains under

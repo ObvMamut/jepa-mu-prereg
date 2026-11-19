@@ -65,7 +65,7 @@ snapshot happen at stop, after the row, so those two durations come from the ``s
     epoch_s    = per_step_s * spe + t_val_s + snap_s + ckpt_s
 
 so one validation, one snapshot and one checkpoint write are charged to every projected epoch.
-That is the literal "one timed full-protocol measurement" of 05:428-436, and it is conservative
+That is the literal "one timed full-protocol measurement" of 05:469-477, and it is conservative
 next to a timing run's median epoch, which usually carries neither a snapshot nor a checkpoint.
 A record counts as a cadence snapshot when its roles include ``quarter`` or ``every5``; a
 ``final`` (or ``primary``) record on a step of its own is not in ``t_snap_s`` and is not counted.
@@ -108,7 +108,7 @@ count at epoch 5 is greater than ``-mulo``'s."
 * *Count* = ``trajectory_summary(...)["realized_unstable_count"]`` (kappa = 1, t = end of epoch 5);
   ``None`` when the step-0 or the epoch-5 snapshot is missing or non-finite, never 0.
 * Both comparisons are strict (``muhi > mulo``): a tie fails. ``class_agrees`` from each run's
-  ``step0_mu.json`` is recorded and **never gates** (05:483-487: a disagreement is recorded, "never
+  ``step0_mu.json`` is recorded and **never gates** (05:524-528: a disagreement is recorded, "never
   a reason to re-seed").
 
 The verdict gates on exactly those three conditions: it passes iff ``reasons`` is empty. A

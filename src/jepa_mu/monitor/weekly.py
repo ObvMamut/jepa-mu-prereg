@@ -1,5 +1,5 @@
 """The weekly cadence report: thermal week, budget, disk, and the scoop sweep when asked (plan
-Task 24; digest D G-16, T-18; 05 §8.3 (05:1241-1242), 06 §5.3 (06:514-515, 06:530-533);
+Task 24; digest D G-16, T-18; 05 §8.3 (05:1386-1387), 06 §5.3 (06:555-556, 06:584-587);
 rulings §3; the controller's parked note on empty thermal cells).
 
 Why. The grid runs for weeks on a laptop GPU that throttles. 05 §8.3 asks for a manual weekly
@@ -9,7 +9,7 @@ and ``tools/weekly.py`` (or ``tools/gate_block.py weekly``) prints it. Nothing h
 anything: the user runs it by hand (D G-16, the user's standing rule), and nothing here writes a
 file (the scoop sweep, behind ``--scoop``, writes only its own ``results/scoop/{date}/``).
 
-The thermal week (06:530-533, D T-18), over the samples of ``results/gpu_log_all.csv`` with
+The thermal week (06:584-587, D T-18), over the samples of ``results/gpu_log_all.csv`` with
 ``start <= timestamp < end``:
 
 * only **busy** samples count (utilization >= 50 %, ``monitor.gpu_log``'s rule): an idle GPU sits
@@ -19,7 +19,7 @@ The thermal week (06:530-533, D T-18), over the samples of ``results/gpu_log_all
 * ``throttled_min``: busy samples with software or hardware thermal slowdown active
   (``gpu_log.throttled_count``), 10 s each (the sidecar's cadence), in minutes;
 * ``derate``: the median busy SM clock (``gpu_log.summarize``'s) over the re-bench's cold clock
-  ``cold_sm_clock_mhz`` (06:514-515). A worsening derate across weeks is the early warning that
+  ``cold_sm_clock_mhz`` (06:555-556). A worsening derate across weeks is the early warning that
   slowdown will eat the reserve; the trend is read across the ledger's weekly blocks;
 * ``n_busy`` (and ``busy_h``, 10 s each): how much load the figures above rest on, so a week of
   a few busy minutes is not read like a week of training.

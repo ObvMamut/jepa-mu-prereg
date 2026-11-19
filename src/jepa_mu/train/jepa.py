@@ -41,7 +41,7 @@ autocast is not the GPU path anyway, and it costs 5-90x per forward on this mach
 ``JepaArm.autocast_dtype`` is the switch (None = off), so a test can still drive the autocast
 path on a tiny model.
 
-The step-0 mu record (02 §1.8, 02:276-302)
+The step-0 mu record (02 §1.8, 02:304-330)
 ------------------------------------------
 On a fresh start, after the gain and before step 0, ``write_step0_mu`` reads the run's predictor
 W_p = W_out·W_in, puts it through the frozen mu predictor side at the cell's filed p_tgt, and

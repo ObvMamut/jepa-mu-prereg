@@ -1,6 +1,6 @@
 """``results/results.csv``: the study's one table of measurements, and its only writer.
 
-Spec: 05 §6 (the table, its 32 columns, "a second write of an existing key is an error"), 06:450
+Spec: 05 §6 (the table, its 32 columns, "a second write of an existing key is an error"), 06:491
 (only this module appends, under ``results/.lock``); digest B G11-G15, C1, C2, R27 and T15; digest
 A §5 (rows per checkpoint), G-A3 and G-A8 (status and note); digest C G-2 / G-7; controller
 rulings X4 and X5; plan rulings R9 (the ``expected_rows`` signature, ``ANY_LR``) and R15 (a diverged
@@ -592,7 +592,7 @@ def _check_batch(run_dir: Path, rows: Sequence[Mapping[str, str]]) -> None:
 
 
 class _ResultsTable(LockedCsv):
-    """``results.csv`` under ``results/.lock`` (06:450), ``timestamp_utc`` volatile.
+    """``results.csv`` under ``results/.lock`` (06:491), ``timestamp_utc`` volatile.
 
     ``append`` runs ``precheck(current rows)`` *inside* its exclusive lock: ``LockedCsv.append``
     takes the lock through ``_locked(LOCK_EX)`` and then reads and appends while holding it, so the
