@@ -215,6 +215,7 @@ def _proj() -> Projection:
         total=166.0,
         ratios={"P": 1.0, "S": 1.0, "eval": 1.0, "P_s0": 1.0, "P_s12": 1.0},
         remaining_s0_p=20.0,
+        anchor_s0_p=0.0,
         ladder_basis={1: 15.0, 2: 2.0, 4: 0.0},
         ladder_eval_basis={1: 0.2, 3: 0.4},
     )

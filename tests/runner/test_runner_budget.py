@@ -239,6 +239,7 @@ def _proj(**kw):
         "total": 0.0,
         "ratios": {"P": 1.1, "S": 1.0, "eval": 0.5, "P_s0": 1.3, "P_s12": 1.0},
         "remaining_s0_p": 12.0,
+        "anchor_s0_p": 4.0,
         "ladder_basis": {1: 10.0, 2: 3.0, 4: 0.0},
         "ladder_eval_basis": {1: 0.0, 3: 0.0},
         **kw,
@@ -247,9 +248,11 @@ def _proj(**kw):
 
 
 def test_rd_d8_item3_saving():
-    # remaining seed-0 P planned 12.0 h x (1.3 - 1.0) = 3.6 h; items 1, 4 at the P ratio, 2 at eval
+    # remaining seed-0 P planned 12.0 h x (1.3 - 1.0) = 3.6 h; item 2 at eval, 4 at the P ratio.
+    # R-X12f: item 1's b3 runs at their own ratios, the continuing seed 0 (4 h) at P_s0 and the
+    # other 6 h at P_s12: 4 x 1.3 + 6 x 1.0 = 11.2
     out = budget.ladder_savings(_proj())
-    assert out == pytest.approx((11.0, 1.5, 3.6, 0.0))
+    assert out == pytest.approx((11.2, 1.5, 3.6, 0.0))
 
 
 def test_rd_d8_item3_probe_sets():
@@ -257,7 +260,7 @@ def test_rd_d8_item3_probe_sets():
     # probe: 0.35 h of planned eval x the eval ratio 0.5. Item 1 adds b3's probed checkpoints.
     proj = _proj(ladder_eval_basis={1: 0.2, 3: 0.35})
     out = budget.ladder_savings(proj)
-    assert out == pytest.approx((11.0 + 0.2 * 0.5, 1.5, 3.6 + 0.35 * 0.5, 0.0))
+    assert out == pytest.approx((11.2 + 0.2 * 0.5, 1.5, 3.6 + 0.35 * 0.5, 0.0))
     # the probe term is not clamped away with a negative continuation gap
     neg = _proj(
         ratios={"P": 1.0, "S": 1.0, "eval": 1.0, "P_s0": 0.9, "P_s12": 1.2},
@@ -443,15 +446,19 @@ def test_rd_d8_ratios_completed_finals_only(tmp_path):
     assert proj.ratios["P_s0"] == pytest.approx(6.5 / 5.0)
     assert proj.ratios["P_s12"] == pytest.approx(5.3 / 5.0)
     assert proj.ratios["S"] == 1.0  # no completed S final yet: the planning rate
-    # remaining P: forda s2 (5) + adult s0 (8) + anchors b3 and b1 (3 + 3) + the adult sweep
-    # point (2.0, R-T9a)
-    assert proj.remaining["P"] == pytest.approx(21.0)
+    # R-X12f: each remaining P final at its own ratio. P_s0 while it continues: adult s0 (8) and
+    # the anchors' seed 0, b3 and b1 (3 + 3); P_s12 otherwise: forda s2 (5). The adult sweep
+    # point (2.0, R-T9a) stays at the arm's ratio.
+    assert proj.remaining["P"] == pytest.approx(2.0)
+    assert proj.remaining["P_s0"] == pytest.approx(14.0)
+    assert proj.remaining["P_s12"] == pytest.approx(5.0)
     assert proj.remaining["S"] == pytest.approx(4.0)
     # remaining eval: forda s2 0.1, sup s0 0.1, rand s1 0.1, adult s0 2 x 0.2 + 0.2, anchor b3
     # 2 x 0.1, anchor b1 2 x 0.15
     assert proj.remaining["eval"] == pytest.approx(1.4)
     assert proj.remaining["smoke"] == 1.5  # unscaled
-    expect = proj.spent + 21.0 * 1.18 + 4.0 + 1.4 * proj.ratios["eval"] + 1.5
+    expect = proj.spent + 2.0 * 1.18 + 14.0 * 1.3 + 5.0 * 1.06 + 4.0
+    expect += 1.4 * proj.ratios["eval"] + 1.5
     assert proj.total == pytest.approx(expect)
     assert budget.project(proj.spent, proj.remaining, proj.ratios) == pytest.approx(proj.total)
     # R-T9d: one path feeds the ladder. Item 3 (continuations) covers adult s0 (8) and anchor b1
@@ -459,11 +466,13 @@ def test_rd_d8_ratios_completed_finals_only(tmp_path):
     # checkpoint of each run's own cell: adult 0.2 + anchor b1 0.15.
     assert proj.remaining_s0_p == pytest.approx(11.0)
     assert proj.ladder_basis == pytest.approx({1: 3.0, 2: 0.2, 4: 0.0})
-    # item 1: b3 only (R-T9g): its 3.0 h train and 2 x 0.1 h of probed checkpoints; b1 adds nothing
+    # item 1: b3 only (R-T9g): its 3.0 h train, all of it b3-s0's, which continues (P_s0,
+    # R-X12f), and 2 x 0.1 h of probed checkpoints; b1 adds nothing
+    assert proj.anchor_s0_p == pytest.approx(3.0)
     assert proj.ladder_eval_basis == pytest.approx({1: 0.2, 3: 0.35})
     e = proj.ratios["eval"]
     assert budget.ladder_savings(proj) == pytest.approx(
-        (3.0 * 1.18 + 0.2 * e, 0.2 * e, 11.0 * (1.3 - 1.06) + 0.35 * e, 0.0)
+        (3.0 * 1.3 + 0.2 * e, 0.2 * e, 11.0 * (1.3 - 1.06) + 0.35 * e, 0.0)
     )
 
 
@@ -565,7 +574,8 @@ def test_phase_projection_refuses_missing_cell_and_ingrid_cell_without_final(tmp
     ],
 )
 def test_probed_checkpoints(run_id, n):
-    assert budget.probed_checkpoints(budget.parse_run_id(run_id)) == n
+    # the frozen grid: every P seed-0 run continues (hfix true); ladder item 3 is R-X12d's test
+    assert budget.probed_checkpoints(budget.parse_run_id(run_id), hfix=True) == n
 
 
 def test_cells_in_grid_must_be_true_or_false(tmp_path):
@@ -629,7 +639,7 @@ def test_r_x12b_bases_count_only_what_an_executor_can_drop(tmp_path):
     # (forda's started run keeps its probe); item 3: adult 8 + b1 3, one ckpt each 0.2 + 0.15
     assert p0.ladder_basis == pytest.approx({1: 6.0, 2: 0.2, 4: 0.0})
     assert p0.ladder_eval_basis == pytest.approx({1: 0.3, 3: 0.35})
-    assert p0.remaining_s0_p == pytest.approx(11.0)
+    assert p0.remaining_s0_p == pytest.approx(11.0) and p0.anchor_s0_p == pytest.approx(3.0)
     assert p0.total == pytest.approx(216.5 + 22.0 + 1.6)
     assert budget.ladder_plan(p0.total, budget.ladder_savings(p0)).items == (1,)
 
@@ -638,6 +648,7 @@ def test_r_x12b_bases_count_only_what_an_executor_can_drop(tmp_path):
     assert p1.ladder_basis == pytest.approx({1: 0.0, 2: 0.2, 4: 0.0})
     assert p1.ladder_eval_basis == pytest.approx({1: 0.0, 3: 0.45})  # + b3-s0's hfix checkpoint
     assert p1.remaining_s0_p == pytest.approx(14.0)  # + b3-s0's 3 h
+    assert p1.anchor_s0_p == 0.0
     assert p1.total == p0.total and p1.remaining == p0.remaining
     savings = budget.ladder_savings(p1)
     assert savings[0] == 0.0
@@ -653,24 +664,31 @@ def test_r_x12d_item_3_is_read_back_from_the_configs(tmp_path):
     # R-X12d: ladder item 3 leaves horizon.hfix: false in each P seed-0 config it re-emits, and
     # the projection reads it there, beside eval.attentive. Such a run probes one checkpoint
     # (as eval.stage.plan_checkpoints and results_io.expected_rows count it) and leaves item 3's
-    # bases, so the next gate never counts item 3 again. Its train term keeps RD-D8's one P
-    # ratio: the total falls by the eval part only.
+    # bases, so the next gate never counts item 3 again. R-X12f: its train moves from the P_s0
+    # ratio to P_s12, so the total falls by item 3's whole predicted saving, train part included.
     cells, queues, runs, ledger = _world(tmp_path)
     p0 = budget.phase_projection(ledger, cells, queues, runs, smoke_h=0.0)
+    s0_saving = budget.ladder_savings(p0)[2]
+    assert p0.ratios["P_s0"] > p0.ratios["P_s12"]  # 1.3 > 1.06: no clamp (R-T9c)
     off = ("p2-adult-b1-jepa-s0", "p6-cifar100-b1-jepa-s0")  # adult s0 and anchor b1 s0
     _configs(queues[0], off, hfix_off=off)
     p1 = budget.phase_projection(ledger, cells, queues, runs, smoke_h=0.0)
     assert p1.remaining_s0_p == 0.0 and p1.ladder_eval_basis[3] == 0.0
     assert budget.ladder_savings(p1)[2] == 0.0
-    assert p1.remaining["P"] == p0.remaining["P"] == pytest.approx(21.0)  # train unchanged
+    assert p1.remaining["P_s0"] == pytest.approx(p0.remaining["P_s0"] - 11.0)  # b3-s0's 3 h left
+    assert p1.remaining["P_s12"] == pytest.approx(p0.remaining["P_s12"] + 11.0)
+    assert p1.remaining["P"] == p0.remaining["P"] and p1.remaining["S"] == p0.remaining["S"]
     assert p1.remaining["eval"] == pytest.approx(p0.remaining["eval"] - 0.2 - 0.15)
     assert p1.ratios == p0.ratios
-    e = p0.ratios["eval"]
-    assert p1.total == pytest.approx(p0.total - (0.2 + 0.15) * e, rel=0, abs=1e-12)
+    assert p1.total == pytest.approx(p0.total - s0_saving, rel=0, abs=1e-12)
     # items 1 and 2 are untouched: b3 still continues, adult's attentive probe still runs
     assert p1.ladder_basis == p0.ladder_basis and p1.ladder_eval_basis[1] == 0.2
+    assert p1.anchor_s0_p == p0.anchor_s0_p == pytest.approx(3.0)
     s0 = budget.parse_run_id("p2-adult-b1-jepa-s0")
-    assert budget.probed_checkpoints(s0) == 2 and budget.probed_checkpoints(s0, hfix=False) == 1
+    assert budget.probed_checkpoints(s0, hfix=True) == 2
+    assert budget.probed_checkpoints(s0, hfix=False) == 1
+    with pytest.raises(TypeError):  # every caller states the run's hfix (no frozen-grid default)
+        budget.probed_checkpoints(s0)
     # a config with no horizon.hfix is refused, not guessed
     (queues[0].parent.parent / "runs" / f"{off[0]}.yaml").write_text(f"run:\n  run_id: {off[0]}\n")
     with pytest.raises(ConfigError, match="hfix"):

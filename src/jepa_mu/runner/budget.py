@@ -289,16 +289,19 @@ _CELL_COLUMNS = (
 
 @dataclass(frozen=True)
 class Projection:
-    """RD-D8's phase-gate numbers. ``remaining`` is planned GPU-h by ratio key (``P``, ``S``,
-    ``eval`` and the unscaled ``smoke``); ``ratios`` has ``P``, ``S``, ``eval``, ``P_s0`` (the P
-    ratio over seed-0 finals) and ``P_s12`` (over seeds 1-2).
+    """RD-D8's phase-gate numbers. ``remaining`` is planned GPU-h by ratio key: ``P_s0`` (the
+    P finals that still continue, ``hfix`` true), ``P_s12`` (every other P final), ``P`` (the P
+    sweep points), ``S``, ``eval`` and the unscaled ``smoke``. ``ratios`` has ``P``, ``S``,
+    ``eval``, ``P_s0`` (the P ratio over seed-0 finals) and ``P_s12`` (over seeds 1-2).
 
     Ladder bases, all from the same done/remaining classification, and only what an executor
     can still drop (R-X12b: no started run). ``remaining_s0_p`` is the remaining P seed-0
-    planned train GPU-h, ``cifar100__b3`` excluded while item 1 can drop it (item 1 comes first
-    in every prefix, so item 3 must not count b3 again). ``ladder_basis`` is the remaining
-    planned train (or attentive) GPU-h each item removes, by item number: 1 (b3, priced at the P
-    ratio), 2 (the attentive deltas, eval ratio) and 4 (0). ``ladder_eval_basis`` is the
+    planned train GPU-h that still continues, ``cifar100__b3`` excluded while item 1 can drop
+    it (item 1 comes first in every prefix, so item 3 must not count b3 again). ``ladder_basis``
+    is the remaining planned train (or attentive) GPU-h each item removes, by item number: 1
+    (b3), 2 (the attentive deltas, eval ratio) and 4 (0). ``anchor_s0_p`` is the part of item
+    1's that continues (b3-s0 while its ``hfix`` is true), priced at ``P_s0``, the rest of it at
+    ``P_s12``: each at the ratio its ``remaining`` key has (R-X12f). ``ladder_eval_basis`` is the
     remaining planned GPU-stage eval GPU-h priced at the eval ratio: item 1 (b3's probed
     checkpoints) and item 3 (the hfix checkpoint each remaining P seed-0 run would no longer
     probe, R-T9f). The mappings are read-only."""
@@ -308,6 +311,7 @@ class Projection:
     total: float
     ratios: Mapping[str, float]
     remaining_s0_p: float
+    anchor_s0_p: float
     ladder_basis: Mapping[int, float]
     ladder_eval_basis: Mapping[int, float]
 
@@ -330,14 +334,15 @@ def project(spent: float, remaining: Mapping[str, float], ratios: Mapping[str, f
     return total
 
 
-def probed_checkpoints(run: RunId, *, hfix: bool = True) -> int:
+def probed_checkpoints(run: RunId, *, hfix: bool) -> int:
     """How many checkpoints a run's evaluation probes (R-T9b): a final or anchor probes its
     primary, plus ``hfix`` when it is a P seed-0 run that still continues; Arm R probes its one
     primary; a sweep point probes none (its extraction is tuning, not row 13).
 
     ``hfix`` is the run's ``horizon.hfix``: false once ladder item 3 dropped its continuation
-    (R-X12d; ``phase_projection`` reads it from the config). The default is the grid as frozen,
-    where every P seed-0 run continues (G3's own planning, ``analysis.g3_cost``).
+    (R-X12d; ``phase_projection`` reads it from the config). Every caller states it: G3's own
+    planning (``analysis.g3_cost``) passes true, the grid as frozen, where every P seed-0 run
+    continues.
 
     Task 17's ``plan_checkpoints`` and Task 5's ``expected_rows`` encode the same set and must
     agree with this."""
@@ -422,7 +427,8 @@ def phase_projection(
     *,
     smoke_h: float,
 ) -> Projection:
-    """RD-D8 (D G-8): the projected total at a phase gate, with one measured/planned ratio per arm.
+    """RD-D8 (D G-8): the projected total at a phase gate, with measured/planned ratios: one per
+    arm, and Arm P's finals at their own seed ratio (R-X12f).
 
     Everything planned is read from ``cells.csv``, where G3 published it as the same all-in
     quantity as its test (ii) (05:1031-1033); nothing is re-derived. ``queues`` are every grid
@@ -456,15 +462,19 @@ def phase_projection(
       so it leaves the P/S numerator and joins the eval one. ``P_s0`` / ``P_s12`` are the P ratio
       over seed-0 and seeds-1-2 runs. With no completed run a ratio is the planning rate 1.0
       (``P_s0`` / ``P_s12`` then follow ``P``).
+    * A remaining P final is projected at its own ratio (ruling R-X12f): ``P_s0`` while it
+      continues (a seed-0 final or anchor with ``horizon.hfix`` true), ``P_s12`` otherwise
+      (seeds 1-2, and a seed-0 run once item 3 re-emitted it). Item 3's saving prices that move,
+      ``P_s0 - P_s12`` per remaining hour, so its activation removes exactly what it predicted
+      and the next gate does not count it again. An S final is projected at ``S``.
     * A remaining sweep point is planned at its cell's ``planned_sweep_point_h_P/S`` and projected
       with its arm's ratio (R-T9a).
     * Eval (R-T9b, RD-D4): a run's planned eval = ``probed_checkpoints`` (with its config's
       ``horizon.hfix``: one checkpoint once item 3 applied to it, as ``plan_checkpoints`` and
       ``expected_rows`` count it) x ``planned_eval_ckpt_h`` of its cell, plus ``planned_att_h``
       for a P seed-0 grid (``in_grid``) final whose ``eval.attentive`` is true (ladder item 2 not
-      applied to it). Item 3 leaves a run's planned train as it is: RD-D8's one P ratio.
-      ``planned_eval_ckpt_h`` is GPU-stage scope (R-T9i): extraction plus audit views; the linear
-      and kNN fits are the uncharged CPU stage (X1). ``ratios["eval"]`` = measured over planned of
+      applied to it). ``planned_eval_ckpt_h`` is GPU-stage scope (R-T9i): extraction plus audit
+      views; the linear and kNN fits are the uncharged CPU stage (X1). ``ratios["eval"]`` = measured over planned of
       the completed runs (1.0 with none). Measured is every completed final's and anchor's
       ``gpu_stage.json`` ``wall_s`` (a missing file raises, R-T9e), and for a rand run its whole
       ledger ``wall_s``: Arm R is an eval-only child, so all of it is row 13 (R-T9h; its stage file
@@ -472,8 +482,9 @@ def phase_projection(
     * ``smoke_h``, the phase smokes still to run (G-18), is added unscaled.
     * ``spent`` is everything in the ledger, every category: the 300 h budget is one pot.
     * ``remaining_s0_p``, ``ladder_basis`` and ``ladder_eval_basis`` come from the same
-      classification: item 1 = the remaining ``cifar100__b3`` runs' planned train (P ratio) plus
-      their probed checkpoints (eval ratio, R-T9g), while none of them has started; item 2 = the
+      classification: item 1 = the remaining ``cifar100__b3`` runs' planned train (each at its
+      own ratio, ``anchor_s0_p`` the continuing part) plus their probed checkpoints (eval ratio,
+      R-T9g), while none of them has started; item 2 = the
       unstarted runs' remaining ``planned_att_h`` (eval ratio); item 3 = the unstarted remaining
       P seed-0 runs that still continue (``horizon.hfix`` true, R-X12d), other than b3 while
       item 1 can still drop it (continuation, plus one hfix checkpoint of the run's own cell
@@ -494,7 +505,7 @@ def phase_projection(
 
     measured = {"P": 0.0, "S": 0.0, "P_s0": 0.0, "P_s12": 0.0}
     planned = dict(measured)
-    remaining = {"P": 0.0, "S": 0.0, "eval": 0.0}
+    remaining = {"P": 0.0, "P_s0": 0.0, "P_s12": 0.0, "S": 0.0, "eval": 0.0}
     remaining_s0_p = s0_probe_h = remaining_att_h = 0.0
     anchor_b3_h = anchor_b3_eval_h = 0.0
     b3_started = False  # R-X12b: item 1 can drop the b3 anchor only while none of it has started
@@ -543,7 +554,8 @@ def phase_projection(
                 remaining_att_h += att_h if fresh else 0.0
                 if is_final:
                     plan_h = cell[f"planned_gpu_h_{key}"]
-                    remaining[key] += plan_h  # an hfix: false run too: RD-D8's one P ratio
+                    # R-X12f: a P final at its own ratio, P_s0 while it continues
+                    remaining[key if key == "S" else "P_s0" if hfix else "P_s12"] += plan_h
                     s0 = key == "P" and run.seed == 0 and fresh and hfix
                     if is_b3:
                         anchor_b3_h += plan_h  # item 1; not item 3 again (item 1 applies first)
@@ -576,10 +588,12 @@ def phase_projection(
             raise ValueError(
                 f"{cell_id} (in_grid or anchor) in {cells_csv} has no final in the queues"
             )
+    anchor_s0_p = sum(plan_h for plan_h, _ in b3_s0)  # item 1's part at P_s0 (R-X12f)
     if b3_started:  # R-X12b: grid.drop_anchor_b3 refuses now, so item 1 drops nothing
         anchor_b3_h = anchor_b3_eval_h = 0.0
-        remaining_s0_p += sum(plan_h for plan_h, _ in b3_s0)
+        remaining_s0_p += anchor_s0_p
         s0_probe_h += sum(ckpt_h for _, ckpt_h in b3_s0)
+        anchor_s0_p = 0.0
 
     def ratio(k: str, fallback: float) -> float:
         return measured[k] / planned[k] if planned[k] > 0 else fallback
@@ -599,6 +613,7 @@ def phase_projection(
         project(spent, remaining, ratios),
         ratios,
         remaining_s0_p,
+        anchor_s0_p,
         basis,
         eval_basis,
     )
@@ -640,20 +655,25 @@ def ladder_savings(proj: Projection) -> tuple[float, ...]:
     """The projected saving of each ladder item (05 section 5.6), items 1-4 in order, all from
     ``proj`` (R-T9d).
 
-    * Item 1 (drop the b3 anchor): its remaining planned train x the P ratio, plus its probed
-      checkpoints' planned eval x the eval ratio (R-T9g).
+    * Item 1 (drop the b3 anchor): its remaining planned train, each run at the ratio
+      ``phase_projection`` projects it at (R-X12f: ``anchor_s0_p`` at ``P_s0``, the rest at
+      ``P_s12``), plus its probed checkpoints' planned eval x the eval ratio (R-T9g).
     * Item 2 (drop the attentive deltas): the remaining ``planned_att_h`` x the eval ratio.
     * Item 3 (drop the seed-0 continuations, 05:1052-1055): ``remaining_s0_p`` x (``P_s0`` -
       ``P_s12``), clamped at 0 (R-T9c), plus the hfix probe sets no longer taken: one checkpoint's
       planned eval per remaining P seed-0 run x the eval ratio (R-T9f). The b3 runs are in item 1,
-      unless one has started (item 1 then saves 0 and b3-s0 is item 3's, R-X12b).
+      unless one has started (item 1 then saves 0 and b3-s0 is item 3's, R-X12b). The
+      projection prices those runs at ``P_s0`` and, once item 3 re-emitted them, at ``P_s12``
+      (R-X12f), so the activation removes exactly this saving, unless the clamp bit: with
+      ``P_s0 < P_s12`` the move raises the projection by what the clamp left out.
     * Item 4: 0 at a phase gate.
 
     Every basis counts only runs not yet started (R-X12b): an item's executor leaves a started
     run as it is."""
     r = proj.ratios
+    b3_rest = proj.ladder_basis[1] - proj.anchor_s0_p  # b3's runs that do not continue
     return (
-        proj.ladder_basis[1] * r["P"] + proj.ladder_eval_basis[1] * r["eval"],
+        proj.anchor_s0_p * r["P_s0"] + b3_rest * r["P_s12"] + proj.ladder_eval_basis[1] * r["eval"],
         proj.ladder_basis[2] * r["eval"],
         max(0.0, proj.remaining_s0_p * (r["P_s0"] - r["P_s12"]))
         + proj.ladder_eval_basis[3] * r["eval"],

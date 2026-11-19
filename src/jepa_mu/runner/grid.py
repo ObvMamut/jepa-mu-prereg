@@ -83,11 +83,14 @@ a ladder activation one numbered amendment), in any order: items 2 and 3 on one 
 1 and 3 on P6. N records each config and per-phase manifest once, at its first change to it
 (``genset.recorded``), and a later change under N starts from the live bytes. Once N is filed,
 the next change needs N + 1. A crash inside such a later change resumes too (ruling R-X12c):
-the configs it wrote match neither their live pin nor N's record, so :func:`_phase_set` accepts
-one that N already changed, that states N and that differs from N's record in the ladder
-fields only, each at its record value or at its executor's target (``horizon.hfix: false``,
-``eval: {attentive: false}``, a lowered ``trainer.micro_batch`` in ``MB_VALUES``); the rerun
-re-pins it.
+the configs it wrote match neither their live pin nor N's record. :func:`_phase_set` accepts
+a config off its pin only when undoing the rerun call's own edit gives the pinned bytes (ruling
+R-X12e: item 3's ``horizon.hfix`` back to true, item 2's ``eval`` block dropped, RD-C5's
+``trainer.micro_batch`` back to the record's value or a fallback above the call's), and the
+rerun re-pins it. Any other drift is refused ("rerun the call that crashed", or restore it):
+a hand edit, even to another ladder field's target, and the edit of another call that crashed.
+Only a byte-exact copy of this call's own edit is indistinguishable from its crash, and it is
+what the call writes anyway.
 
 * RD-C5 [frozen reading], :func:`micro_batch_override`: an OOM that recurs at the G3 micro-batch
   re-runs the *whole* (cell, arm) set, sweep included, at a lower micro-batch. It returns the
@@ -712,69 +715,42 @@ def draft_manifest(
     return path
 
 
-_NO_EVAL = object()  # a config with no eval block (every bit at its default)
+# Ruling R-X12e: one ladder call's own edit, undone. From a live config (as parsed) and amendment
+# N's record of it, the configs that call's edit could have turned into it, ``run.amendment``
+# aside; none when the live config does not hold that call's edit, or holds it on a run the call
+# never edits.
+Undo = Callable[[Mapping, Mapping], list[dict]]
 
 
-def _less_ladder(doc: Mapping) -> dict:
-    """``doc`` without its ladder fields and ``run.amendment`` (R-X12c's comparison)."""
-    out = {k: v for k, v in doc.items() if k != "eval"}
-    out["run"] = {k: v for k, v in doc["run"].items() if k != "amendment"}
-    out["horizon"] = {k: v for k, v in doc["horizon"].items() if k != "hfix"}
-    out["trainer"] = {k: v for k, v in doc["trainer"].items() if k != "micro_batch"}
-    return out
-
-
-def _resumes_a_later_change(
-    doc: Mapping, record: Path, phase: str, amendment: int, out_root: Path
-) -> bool:
-    """Ruling R-X12c: ``doc``, a live config whose pin no longer holds, is a later change of
-    amendment N that a crash cut off before the manifest write. All four must hold:
-
-    * (a) N already changed it: ``genset.recorded`` (N's record of it holds the bytes N's
-      record of the manifest pins, the bytes before N).
-    * (b) it states ``run.amendment: N``.
-    * (c) it equals that record except in the ladder fields.
-    * (d) each ladder field is at its record value or at its executor's target: item 3's
-      ``horizon.hfix: false``, item 2's ``eval: {attentive: false}``, or RD-C5's lowered
-      ``trainer.micro_batch``, one of ``MB_VALUES``.
-
-    Any other drift is no resume, and the caller refuses it. The rerun re-pins the config and
-    writes no record (N's is in place, never rewritten: R-X12a)."""
-    if not genset.recorded(out_root, amendment, _manifest_name(phase), record.stem):  # (a)
-        return False
+def _undoes_to_pin(doc: Mapping, record: Path, pin: str | None, undo: Undo) -> bool:
+    """Ruling R-X12e: undoing this call's own edit of ``doc`` gives the bytes ``pin`` pins, as
+    :func:`dump_yaml` (the one emitter) writes them. The call also set ``run.amendment: N``, so
+    the pinned bytes state N already (a later change of N to the config) or the amendment of
+    N's record (N's first change, whose record holds the pinned bytes)."""
     old = strict_yaml_load(record)
-    try:
-        if doc["run"]["amendment"] != amendment:  # (b)
-            return False
-        hfix, old_hfix = doc["horizon"]["hfix"], old["horizon"]["hfix"]
-        mb, old_mb = doc["trainer"]["micro_batch"], old["trainer"]["micro_batch"]
-        rest, old_rest = _less_ladder(doc), _less_ladder(old)
-    except (KeyError, TypeError, AttributeError):
-        return False
-    ev, old_ev = doc.get("eval", _NO_EVAL), old.get("eval", _NO_EVAL)
-    dropped = isinstance(ev, Mapping) and set(ev) == {"attentive"} and ev["attentive"] is False
-    lowered = type(mb) is int and type(old_mb) is int and mb in MB_VALUES and mb < old_mb
-    return (
-        (hfix is old_hfix or hfix is False)  # (d): item 3
-        and (ev == old_ev or dropped)  # item 2
-        and (mb == old_mb or lowered)  # RD-C5
-        and dump_yaml(rest) == dump_yaml(old_rest)  # (c)
-    )
+    for before in undo(doc, old):
+        for frozen in (doc["run"]["amendment"], old["run"]["amendment"]):
+            text = dump_yaml({**before, "run": {**before["run"], "amendment": frozen}})
+            if hashlib.sha256(text.encode()).hexdigest() == pin:
+                return True
+    return False
 
 
 def _phase_set(
-    phase: str, out_root: Path, cells_csv: Path, amendment: int
+    phase: str, out_root: Path, cells_csv: Path, amendment: int, *, undo: Undo | None
 ) -> tuple[dict[str, dict], list[dict[str, str]]]:
     """A written phase's configs (typed, canonical) and queue rows (no ``order``). Every config
     must match its pin: a re-emit starts from the committed bytes, never from an edit. The
-    exceptions are amendment ``amendment``'s own interrupted supersede (a crash before the
-    manifest was rewritten), which the re-run then resumes:
+    exception is the calling ladder executor's own interrupted supersede under amendment
+    ``amendment`` (a crash after a config write, before the manifest was rewritten), which the
+    rerun of that call resumes and re-pins (ruling R-X12e). Such a config states N, N's record
+    of it is under ``superseded/amendment-{N}/``, and ``undo`` (this call's edit, undone; None
+    for a call that edits no config) gives its pinned bytes (:func:`_undoes_to_pin`): N's
+    record itself at N's first change to it, N's earlier change at a later one (R-X12a).
 
-    * N's first change to the config: it states N, and its record under
-      ``superseded/amendment-{N}/`` holds exactly the pinned bytes.
-    * A later change of N to a config N already changed (R-X12c,
-      :func:`_resumes_a_later_change`): its pin is N's earlier change, its record the bytes
-      before N, and it is neither."""
+    Anything else is refused: a hand edit (unless it is byte for byte this call's own edit of a
+    run it edits, which is what the call writes anyway) and the edit of another ladder call
+    that crashed, which only that call's rerun may resume."""
     queue = out_root / "queues" / f"{phase}a.csv"
     if not queue.exists():
         raise UsageRefusal(f"{queue} does not exist: generate the grid first (--phase grid)")
@@ -790,15 +766,16 @@ def _phase_set(
         doc = strict_yaml_load(path)
         if pin != _sha(path):
             record = records / path.name
-            resumed = (
-                record.is_file()
-                and _sha(record) == pin
+            if not (
+                undo is not None
+                and record.is_file()
                 and doc["run"].get("amendment") == amendment
-            ) or _resumes_a_later_change(doc, record, phase, amendment, out_root)
-            if not resumed:
+                and _undoes_to_pin(doc, record, pin, undo)
+            ):
                 raise ValueError(
-                    f"{path} is not pinned as it is in {_manifest_name(phase)}, and is no "
-                    f"interrupted supersede of amendment {amendment}: restore it"
+                    f"{path} is not pinned as it is in {_manifest_name(phase)}, and undoing this "
+                    f"call's edit under amendment {amendment} does not give its pinned bytes "
+                    "(R-X12e): rerun the call that crashed, with its amendment, or restore it"
                 )
         configs[r["run_id"]] = to_dict(from_dict(doc, cells_csv=cells_csv))
     return configs, rows
@@ -882,10 +859,21 @@ def micro_batch_override(
     _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     cells_csv = results_root / "cells.csv"
+
+    def undo(doc: Mapping, old: Mapping) -> list[dict]:  # R-X12e: this call's edit, undone
+        run, trainer = parse_run_id(old["run"]["run_id"]), doc.get("trainer")
+        if (run.cell_id, run.arm) != (cell_id, arm) or not isinstance(trainer, Mapping):
+            return []  # not a run of the set
+        if type(trainer.get("micro_batch")) is not int or trainer["micro_batch"] != n:
+            return []  # not at this call's micro-batch
+        # back to the record's micro-batch (N's first change) or a fallback above N (a later one)
+        froms = {old["trainer"]["micro_batch"], *(m for m in MB_VALUES if m > n)}
+        return [{**doc, "trainer": {**trainer, "micro_batch": m}} for m in sorted(froms)]
+
     for phase in TRAIN_PHASES:
         if not (out_root / "queues" / f"{phase}a.csv").exists():
             continue
-        configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
+        configs, rows = _phase_set(phase, out_root, cells_csv, amendment, undo=undo)
         ids = [
             i for i in configs if parse_run_id(i).cell_id == cell_id and parse_run_id(i).arm == arm
         ]
@@ -918,6 +906,7 @@ def _reemit_seed0(
     phases: Sequence[str],
     pick: Callable[[RunConfig], bool],
     edit: Callable[[dict], None],
+    undo: Undo,
     *,
     amendment: int,
     out_root: Path,
@@ -930,15 +919,22 @@ def _reemit_seed0(
     ``edit`` applied to its canonical dict and ``run.amendment: N``. A started run keeps its
     config (nothing changes mid-run; they are ``Reemit.started``), and so does every other run.
     A config the same unfiled amendment already changed may change again (R-X12a). Every phase
-    is planned before the first write."""
+    is planned before the first write. ``undo`` is ``edit`` undone, for the rerun after a crash
+    (R-X12e). It counts only on a run that ``pick`` selects as N's record holds it (the bytes
+    before N, a valid config; ``pick`` reads only the run and the field its own item changes),
+    so a hand edit of a run this call never edits is no resume."""
     if not phases or set(phases) - set(TRAIN_PHASES):
         raise UsageRefusal(f"phases {list(phases)}: want grid phases from {TRAIN_PHASES}")
     _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
+
+    def undo_picked(doc: Mapping, old: Mapping) -> list[dict]:
+        return undo(doc, old) if pick(from_dict(old, cells_csv=cells_csv)) else []
+
     plans, kept = [], []
     for phase in dict.fromkeys(phases):
-        configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
+        configs, rows = _phase_set(phase, out_root, cells_csv, amendment, undo=undo_picked)
         picked = [i for i, doc in configs.items() if pick(from_dict(doc, cells_csv=cells_csv))]
         kept += [i for i in picked if started(runs_root, i)]
         ids = [i for i in picked if not started(runs_root, i)]
@@ -975,6 +971,14 @@ def _no_continuation(cfg: dict) -> None:
     cfg["horizon"]["hfix"] = False
 
 
+def _continues_again(doc: Mapping, old: Mapping) -> list[dict]:
+    """Item 3's edit undone (R-X12e): ``hfix`` back to true."""
+    horizon = doc.get("horizon")
+    if not isinstance(horizon, Mapping) or horizon.get("hfix") is not False:
+        return []
+    return [{**doc, "horizon": {**horizon, "hfix": True}}]
+
+
 def drop_continuation(
     phases: Sequence[str],
     *,
@@ -993,6 +997,7 @@ def drop_continuation(
         phases,
         _continues,
         _no_continuation,
+        _continues_again,
         amendment=amendment,
         out_root=out_root,
         results_root=results_root,
@@ -1008,6 +1013,14 @@ def _fits_attentive(cfg: RunConfig) -> bool:
 
 def _no_attentive(cfg: dict) -> None:
     cfg["eval"] = {"attentive": False}
+
+
+def _attentive_again(doc: Mapping, old: Mapping) -> list[dict]:
+    """Item 2's edit undone (R-X12e): no eval block (absent reads as attentive, RD-C6)."""
+    ev = doc.get("eval")
+    if not (isinstance(ev, Mapping) and set(ev) == {"attentive"} and ev["attentive"] is False):
+        return []
+    return [{k: v for k, v in doc.items() if k != "eval"}]
 
 
 def drop_attentive(
@@ -1030,6 +1043,7 @@ def drop_attentive(
         phases,
         _fits_attentive,
         _no_attentive,
+        _attentive_again,
         amendment=amendment,
         out_root=out_root,
         results_root=results_root,
@@ -1093,7 +1107,7 @@ def drop_anchor_b3(
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
     phase, runs_dir = ANCHOR_PHASE, out_root / "runs"
-    configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
+    configs, rows = _phase_set(phase, out_root, cells_csv, amendment, undo=None)  # edits none
 
     def b3(run_id: str) -> bool:
         return parse_run_id(run_id).cell_id == ANCHOR_LADDER_CELL

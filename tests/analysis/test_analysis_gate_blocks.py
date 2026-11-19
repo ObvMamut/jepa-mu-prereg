@@ -128,6 +128,7 @@ def _proj(total: float = 245.0) -> Projection:
         total=total,
         ratios={"P": 0.9, "S": 1.2, "eval": 1.0, "P_s0": 0.9, "P_s12": 0.9},
         remaining_s0_p=0.0,
+        anchor_s0_p=0.0,
         ladder_basis={1: 15.0, 2: 2.5, 4: 0.0},
         ladder_eval_basis={1: 0.0, 3: 0.0},
     )

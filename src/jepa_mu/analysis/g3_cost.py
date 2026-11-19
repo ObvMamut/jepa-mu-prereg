@@ -509,12 +509,13 @@ class Cell:
 def n_probed(cell: Cell) -> int:
     """Probed checkpoints of the cell's finals and Arm R runs (D T-15: 12 per grid cell, 4 per
     anchor), counted by ``budget.probed_checkpoints`` itself so the phase gate charges the same
-    set. The phase in the run ids is a placeholder: the count does not depend on it."""
+    set, for the grid as frozen (``hfix`` true: every P seed-0 run continues). The phase in the
+    run ids is a placeholder: the count does not depend on it."""
     runs = [RunId("p2", cell.dataset, cell.backbone, "jepa", s) for s in P_SEEDS]
     if not cell.is_anchor:
         runs += [RunId("p2", cell.dataset, cell.backbone, "sup", s) for s in S_SEEDS]
         runs += [RunId("p2", cell.dataset, cell.backbone, "rand", s) for s in R_SEEDS]
-    return sum(map(probed_checkpoints, runs))
+    return sum(probed_checkpoints(r, hfix=True) for r in runs)
 
 
 def p_epochs(rates: Rates, cell: Cell) -> int:

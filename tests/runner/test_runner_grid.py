@@ -347,7 +347,10 @@ def test_run_totals(l0, l0_3pt, l1, l1_3pt):
     # D T-15. Training runs: sweep points, finals, anchors (Arm R trains nothing).
     def totals(runs):
         kinds = [cfg["run"]["kind"] for cfg in _all_train(runs).values()]
-        probed = sum(budget.probed_checkpoints(parse_run_id(r)) for r in _all_train(runs))
+        probed = sum(
+            budget.probed_checkpoints(parse_run_id(r), hfix=cfg["horizon"]["hfix"])
+            for r, cfg in _all_train(runs).items()
+        )
         trained = sum(k in ("sweep", "final", "anchor") for k in kinds)
         finals = sum(k in ("final", "anchor") for k in kinds)
         return trained, finals, kinds.count("rand"), probed
@@ -860,7 +863,7 @@ def test_rd_c5_override_resumes_after_a_crash(tmp_path, monkeypatch):
     prereg.mkdir()
     for name in ("MANIFEST-v1.sha256", "MANIFEST-v1.2.sha256"):
         shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg / name)
-    with pytest.raises(ValueError, match="interrupted supersede of amendment 3"):
+    with pytest.raises(ValueError, match="edit under amendment 3 does not give its pinned"):
         micro_batch_override(spec, amendment=3, prereg_root=prereg, **common)
     assert _tree(tmp_path / "crash") == snap
     micro_batch_override(spec, amendment=n, **common)
@@ -1219,9 +1222,9 @@ def test_r_x12c_a_crash_in_a_second_change_under_n_resumes(tmp_path, monkeypatch
     # Ruling R-X12c: one unfiled N may change a config twice (R-X12a), so a crash in the second
     # change, after its config writes and before the manifest write, leaves configs that match
     # neither their live pin (the first change's bytes) nor N's record (the bytes before N).
-    # _phase_set's second resume case accepts them: genset.recorded holds, they state
-    # run.amendment N, and they equal N's record but in the ladder fields, each at its record
-    # value or its executor's target. Rerunning the call that crashed then completes it byte for
+    # _phase_set accepts them because undoing the rerun call's own edit gives the pinned bytes
+    # (ruling R-X12e, which replaced R-X12c's ladder-field test), and they state run.amendment
+    # N. Rerunning the call that crashed then completes it byte for
     # byte as a clean run: the manifest re-pins them, no record is written or rewritten, every
     # record verifies and the draft's pins hold. The p6 orders touch no config twice; they pin
     # that items 1 and 3 resume in either order.
@@ -1249,11 +1252,10 @@ def test_r_x12c_a_crash_in_a_second_change_under_n_resumes(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("edit", ["outside-the-ladder-fields", "ladder-field-off-target"])
-def test_r_x12c_resumes_the_ladder_fields_only(tmp_path, monkeypatch, edit):
-    # R-X12c's second resume case reads the ladder fields only, each at its record value or its
-    # executor's target (hfix: false, eval: {attentive: false}, a lowered micro_batch in
-    # MB_VALUES). A crashed config drifted in any other way, or a ladder field at neither value,
-    # is still refused, by both calls and with nothing written: a human restores it.
+def test_r_x12e_a_crashed_config_drifted_otherwise_is_refused(tmp_path, monkeypatch, edit):
+    # R-X12e: only the crashed call's own edit is undone (item 3: hfix back to true). A crashed
+    # config drifted in any other way, or a ladder field at neither its pinned value nor the
+    # call's target, is refused, by both calls and with nothing written: a human restores it.
     common = _crashed_second_change(tmp_path / "root", monkeypatch, "items-2-3-on-p2")
     path = common["out_root"] / "runs" / "p2-elecdev-b1-jepa-s0.yaml"  # a P seed-0 final
     doc = yaml.safe_load(path.read_text("utf-8"))
@@ -1268,6 +1270,54 @@ def test_r_x12c_resumes_the_ladder_fields_only(tmp_path, monkeypatch, edit):
         with pytest.raises(ValueError, match="restore it"):
             call(**common)
         assert _tree(tmp_path) == snap
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "call"),
+    [
+        (("trainer", "micro_batch"), 64, lambda **kw: drop_continuation(["p2"], **kw)),
+        (("horizon", "hfix"), False, lambda **kw: drop_attentive(["p2"], **kw)),
+    ],
+    ids=["reviewers-micro-batch-then-item-3", "hfix-false-then-item-2"],
+)
+def test_r_x12e_a_hand_edit_after_a_change_under_n_is_refused(tmp_path, field, value, call):
+    # Ruling R-X12e. The reviewer's case: after item 2 under N, one seed-0 config's micro_batch
+    # lowered by hand to 64 while its seeds 1-2 stay at the G3 value (the mix RD-C5 forbids).
+    # R-X12c read it as an interrupted RD-C5 under N, and drop_continuation re-pinned it. And a
+    # hand-set hfix: false, then item 2 again. Neither call made that edit, so undoing its own
+    # edit cannot give the pinned bytes: both refuse, with nothing written.
+    root = tmp_path / "root"
+    out, results = _phase_on_disk(root, "p2")
+    common = {"amendment": 2, "out_root": out, "results_root": results,
+              "runs_root": tmp_path / "runs", "prereg_root": _file_grid(root, out)}  # fmt: skip
+    drop_attentive(["p2"], **common)
+    path = out / "runs" / "p2-elecdev-b1-jepa-s0.yaml"  # a P seed-0 final item 2 re-emitted
+    doc = yaml.safe_load(path.read_text("utf-8"))
+    assert doc["run"]["amendment"] == 2 and doc["eval"] == {"attentive": False}
+    block, key = field
+    assert doc[block][key] != value and (key != "micro_batch" or doc[block][key] > value)
+    doc[block][key] = value
+    path.write_text(dump_yaml(doc), "utf-8")
+    snap = _tree(tmp_path)
+    with pytest.raises(ValueError, match="rerun the call that crashed"):
+        call(**common)
+    assert _tree(tmp_path) == snap
+
+
+@pytest.mark.parametrize("case", ["items-2-3-on-p2", "items-1-3-on-p6", "rd-c5-twice"])
+def test_r_x12e_only_the_call_that_crashed_resumes(tmp_path, monkeypatch, case):
+    # R-X12e: a crash leaves configs that only the crashed call's own edit explains. Another
+    # ladder call, here the one that completed before it under the same N, undoes another edit
+    # (item 1 none at all), so it refuses with nothing written and names the remedy; the call
+    # that crashed then resumes, and a repeat is a no-op.
+    common = _crashed_second_change(tmp_path / "root", monkeypatch, case)
+    _, first, second = SECOND_CHANGES[case]
+    snap = _tree(tmp_path)
+    with pytest.raises(ValueError, match="rerun the call that crashed"):
+        first(**common)
+    assert _tree(tmp_path) == snap
+    second(**common)
+    assert second(**common).written == ()
 
 
 LADDER_STEPS = {  # one gate's ladder items, each as its executor runs it
@@ -1405,9 +1455,9 @@ def test_drop_anchor_b3_needs_the_filed_queue_and_manifest(tmp_path):
 def test_projection_after_ladder_activation(tmp_path):
     # RD-C6 with RD-D8: the projection sees an activation in the configs and the queues, never a
     # flag file. After item 1 p6a.csv holds no b3 row; after item 2 no unstarted P seed-0 final
-    # keeps its attentive bit; after item 3 none continues. For items 1 and 2 the total falls by
-    # exactly the saving ladder_savings predicted (every remaining run here is unstarted); for
-    # item 3 by its eval part (R-X12d, below). Each item then saves 0, so a second ladder_plan
+    # keeps its attentive bit; after item 3 none continues. For each item the total falls by
+    # exactly the saving ladder_savings predicted (every remaining run here is unstarted), item
+    # 3's train part included (R-X12f, below). Each item then saves 0, so a second ladder_plan
     # never counts it again. Done runs give ratios other than the planning 1.0.
     # Minor 6: the smoke term is G-18's remaining_smoke_h of a smoke_h > 0, so item 1's other
     # effect, b3's smoke share that ladder_savings leaves out (conservative), is pinned too.
@@ -1438,6 +1488,8 @@ def test_projection_after_ladder_activation(tmp_path):
     p0 = project()
     s0 = budget.ladder_savings(p0)
     assert s0[0] > 0 and s0[1] > 0 and p0.ratios["P"] != 1.0 and p0.ratios["eval"] != 1.0
+    # R-X12f: b3-s0 continues and b3-s1/s2 do not, at two distinct ratios: item 1 prices each
+    assert p0.ratios["P_s0"] > p0.ratios["P_s12"] and 0 < p0.anchor_s0_p < p0.ladder_basis[1]
     assert p0.remaining["smoke"] == smoke_h  # no phase smoked yet: all of it
 
     drop_anchor_b3(amendment=2, out_root=out, results_root=results, runs_root=runs_root)
@@ -1465,18 +1517,21 @@ def test_projection_after_ladder_activation(tmp_path):
     assert p2.ratios == p1.ratios  # the done seed-0 run kept its bit, so its planned eval too
 
     # R-X12d: item 3 under the same amendment, so items 1-3 are one activation. The projection
-    # reads horizon.hfix back from the configs: item 3 then saves 0, and the total falls by
-    # exactly its eval part (one hfix checkpoint per re-emitted run x the eval ratio); the train
-    # term keeps RD-D8's one P ratio, so the remaining train hours do not move.
-    assert s2[2] > 0 and p2.remaining_s0_p > 0
-    eval_part = p2.ladder_eval_basis[3] * p2.ratios["eval"]
-    assert eval_part > 0
+    # reads horizon.hfix back from the configs, and R-X12f projects each remaining P final at
+    # its own ratio: P_s0 while it continues, P_s12 once item 3 re-emitted it. So item 3 then
+    # saves 0, and the total falls by exactly its predicted saving: the train part (its runs
+    # move from P_s0 to P_s12) and the eval part (one hfix checkpoint per re-emitted run).
+    train_part = p2.remaining_s0_p * (p2.ratios["P_s0"] - p2.ratios["P_s12"])
+    assert s2[2] > 0 and train_part > 0 and p2.ladder_eval_basis[3] > 0
     drop_continuation(TRAIN, amendment=2, out_root=out, results_root=results, runs_root=runs_root)
     p3 = project()
     s3 = budget.ladder_savings(p3)
-    assert p3.total == pytest.approx(p2.total - eval_part, rel=0, abs=1e-9)
+    assert p3.total == pytest.approx(p2.total - s2[2], rel=0, abs=1e-9)
     assert s3[:3] == (0.0, 0.0, 0.0) and p3.remaining_s0_p == 0.0
     assert p3.ladder_eval_basis[3] == 0.0
+    assert p3.remaining["P_s0"] == 0.0  # every remaining seed-0 run was unstarted: re-emitted
+    p12 = p2.remaining["P_s12"] + p2.remaining_s0_p
+    assert p3.remaining["P_s12"] == pytest.approx(p12, rel=0, abs=1e-9)
     assert p3.remaining["P"] == p2.remaining["P"] and p3.remaining["S"] == p2.remaining["S"]
     assert p3.remaining["eval"] == pytest.approx(p2.remaining["eval"] - p2.ladder_eval_basis[3])
     assert p3.ratios == p2.ratios  # the done seed-0 run kept its continuation and its eval plan

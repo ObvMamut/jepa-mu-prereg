@@ -539,7 +539,7 @@ def test_n_probed_agrees_with_budget():
     runs = [RunId("p2", "forda", "b1", "jepa", s) for s in g3.P_SEEDS]
     runs += [RunId("p2", "forda", "b1", "sup", s) for s in g3.S_SEEDS]
     runs += [RunId("p2", "forda", "b1", "rand", s) for s in g3.R_SEEDS]
-    assert sum(map(probed_checkpoints, runs)) == 12
+    assert sum(probed_checkpoints(r, hfix=True) for r in runs) == 12  # the grid as frozen
     assert 24 * 12 + 2 * 4 == 296 and 21 * 12 + 2 * 4 == 260  # D24's L0 / L1 counts
 
 
