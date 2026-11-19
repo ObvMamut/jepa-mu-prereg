@@ -17,6 +17,12 @@ So the queue process itself may crash, be killed, or the laptop may reboot: a re
 The rules, and why
 ------------------
 * **One queue** (``flock`` on ``runs/.queue.lock``): two supervisors would launch two trainers.
+* **One trainer per run.** A launch is followed by the launch record; ``SIGINT``/``SIGTERM``/
+  ``SIGHUP`` are held from just before the launch until the record is on disk, so stopping the
+  queue can never leave a live child that no file names. ``SIGKILL`` cannot be held: against it
+  (and against a run started by hand) the child holds ``runs/<id>/.run.lock`` for its whole life,
+  and the queue treats a held lock as a live child: it adopts it, or halts when it cannot tell
+  whose it is, and never launches beside it.
 * **Strict order** (06:654-655): the next run is the first row in file order that is runnable and
   whose ``depends_on`` rows are all done (D11). A failed row blocks only its dependents (05:882).
 * **Process groups.** The launcher must start each child with ``start_new_session=True``: the
@@ -35,7 +41,12 @@ The rules, and why
   Backoff before relaunch k: ``min(30 * 2**(k-1), 600)`` s.
 * **Exit codes** (R17): 0 done; 2/3/4/6 blocked and the queue exits nonzero (a refusal is a fact
   about the code, the data or the environment, and retrying cannot fix it); 5 OOM, counted; any
-  other code or signal a crash, counted.
+  other code or signal a crash, counted. What the child *recorded* (``exit_code``, or state
+  ``done``) wins over how its process ended: an adopted child has no exit code to read, and a run
+  that finished but then crashed in teardown is done. Disagreements are logged as ``note``
+  events.
+* **Writes after the writer is gone.** Once the child has exited, whatever is left of its process
+  group is ``SIGKILL``\\ ed before the queue writes ``status.json``.
 * **Preflight** before every launch, in the queue process. Integrity failures (PF01-PF07, PF11)
   block the row and stop the queue. Transient ones (PF08 disk halt, PF09 off AC, PF10 GPU busy)
   block the row and re-check every 300 s: "the GPU should never be idle while the queue is
@@ -54,16 +65,17 @@ only), the A10 throughput stop, ``depends_on`` tokens such as ``lr:{cell}:{arm}`
 
 from __future__ import annotations
 
+import contextlib
 import csv
-import fcntl
 import json
 import math
 import os
 import re
 import signal
 import subprocess
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -89,6 +101,8 @@ from jepa_mu.runner.run import (
     F_COUNTED,
     F_CUDA_GPU_S,
     F_EPOCH,
+    F_EXIT_CAUSE,
+    F_EXIT_CODE,
     F_HISTORY,
     F_IMG_PER_S,
     F_LAUNCH_MONO,
@@ -99,12 +113,16 @@ from jepa_mu.runner.run import (
     F_PID_STARTTIME,
     F_STATE,
     F_SUSP_OFFSET_START,
+    RUN_LOCK_FILE,
     StatusError,
     current_boot_id,
     pid_alive,
     pid_starttime,
     read_status,
+    run_lock_held,
+    run_lock_holder,
     suspend_offset,
+    try_exclusive_lock,
     write_status,
 )
 from jepa_mu.utils.log import (
@@ -158,6 +176,7 @@ COMMIT_STAGED = "commit_staged"
 RE_EVAL = "re_eval"
 GC = "gc"
 ORPHAN = "orphan"
+LOCKED = "locked"  # a process the queue cannot account for holds the run lock: halt, write nothing
 SKIP = "skip"
 
 LOCK_NAME = ".queue.lock"
@@ -166,6 +185,7 @@ CHILD_LOG = "child.log"
 LOST_CATEGORY = "reserve/lost"
 TRANSIENT_PREFLIGHT = frozenset({"PF08", "PF09", "PF10"})
 QUEUE_COMMIT_ENV = "JEPA_MU_QUEUE_COMMIT"  # the start commit, for the child's PF02
+DEFERRED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # held from launch to record
 
 # R17 refusals: exit code -> cause. Never counted as attempts; the row is blocked for a human.
 _REFUSALS = {
@@ -306,6 +326,23 @@ def backoff_s(k: int) -> float:
 # --------------------------------------------------------------------------- reconciliation
 
 
+def unfinished_launch(st: Mapping[str, Any]) -> bool:
+    """The status names an attempt (the queue's launch write) that has no history entry yet: the
+    queue that launched it died before finishing it."""
+    attempt = st.get(F_ATTEMPTS)
+    history = st.get(F_HISTORY) or []
+    return isinstance(attempt, int) and not any(h.get("attempt") == attempt for h in history)
+
+
+def recorded_rc(st: Mapping[str, Any]) -> int | None:
+    """What the child recorded about its own exit: ``0`` for state ``done``, else its
+    ``exit_code``, else ``None`` (it recorded nothing)."""
+    if st.get(F_STATE) == "done":
+        return 0
+    code = st.get(F_EXIT_CODE)
+    return code if isinstance(code, int) and not isinstance(code, bool) else None
+
+
 def _rows_state_phase2(run_dir: Path) -> str:
     """Phase-2 reading of a run's evaluation rows: P1 expects none (D24), so only a staged
     ``rows.csv`` (which nothing writes yet) says anything."""
@@ -320,21 +357,36 @@ def reconcile(
     boot_id: str | None = None,
     hang_s: float = HANG_S,
     rows_state: Callable[[Path], str] = _rows_state_phase2,
+    lock_held: Callable[[Path], bool] = run_lock_held,
 ) -> str:
     """The startup action for one run directory: digest 06 §1.6's D10 table, one action per row,
-    with 05 D10's checkpoint split. Pure: it reads ``status.json``, asks ``pid_alive`` and looks
-    at which checkpoint files exist, and changes nothing (``ckpt/.tmp.pt`` is never deleted).
+    with 05 D10's checkpoint split. Pure: it reads ``status.json``, asks ``pid_alive`` and
+    ``lock_held`` and looks at which checkpoint files exist, and changes nothing
+    (``ckpt/.tmp.pt`` is never deleted).
+
+    "Alive" means the status pid is alive in this boot **or** the run lock is held (the child
+    holds ``.run.lock`` for its whole life, see :mod:`jepa_mu.runner.run`). Two rows extend the
+    digest's table. A ``preflight`` status whose ``attempts`` has no history entry is the launch
+    write of a queue that died before it could finish that attempt: with the lock held, its
+    child lives (it may not have written status yet), so it is adopted like a running one. Any
+    other state that would lead to a launch, with the lock held, is :data:`LOCKED`: someone the
+    queue cannot account for (a run started by hand) is the run's writer, so the queue halts and
+    writes nothing.
 
     ======================  ====================================  ==========================
     state                   process / files                       action
     ======================  ====================================  ==========================
     running / evaluating    alive, same boot, beat age <= hang_s  :data:`ADOPT`
     running / evaluating    alive, beat age > hang_s              :data:`HANG_KILL`
+    preflight, unfinished   lock held (beat age as above)         :data:`ADOPT` /
+    launch                                                        :data:`HANG_KILL`
     evaluating              dead, staged ``rows.csv``             :data:`COMMIT_STAGED`
     running / evaluating    dead (or boot changed), ``last.pt``   :data:`RESUME`
                             or ``prev.pt`` present
     running / evaluating    dead, neither (``.tmp.pt`` is never   :data:`RESTART` (step 0,
                             loaded)                               same seed)
+    interrupted / queued /  lock held                             :data:`LOCKED` (human)
+    preflight / blocked
     interrupted             -                                     :data:`ATTEMPT_RULE`
     queued/preflight/       -                                     :data:`PREFLIGHT`
     blocked
@@ -342,6 +394,7 @@ def reconcile(
     done                    expected rows missing                 :data:`RE_EVAL`
     done                    rows committed, or none expected      :data:`GC` (eligible)
     failed / gc             -                                     :data:`SKIP`
+    (no status.json)        run directory exists, lock held       :data:`LOCKED` (human)
     (no status.json)        run directory exists                  :data:`ORPHAN` (human)
     (no status.json)        no run directory                      :data:`PREFLIGHT`
     ======================  ====================================  ==========================
@@ -354,9 +407,12 @@ def reconcile(
     run_dir = Path(run_dir)
     st = read_status(run_dir)
     if st is None:
-        return ORPHAN if run_dir.is_dir() else PREFLIGHT
+        if not run_dir.is_dir():
+            return PREFLIGHT
+        return LOCKED if lock_held(run_dir) else ORPHAN
     state = st[F_STATE]
-    if state in ("running", "evaluating"):
+    launch_pending = state == "preflight" and unfinished_launch(st)
+    if state in ("running", "evaluating") or launch_pending:
         boot = current_boot_id() if boot_id is None else boot_id
         pid, start = st.get(F_PID), st.get(F_PID_STARTTIME)
         alive = (
@@ -364,20 +420,21 @@ def reconcile(
             and isinstance(pid, int)
             and isinstance(start, int)
             and pid_alive(pid, start)
-        )
+        ) or lock_held(run_dir)
         if alive:
             mono = st.get(F_MONO)
             age = now_mono - float(mono) if isinstance(mono, int | float) else math.inf
             return ADOPT if age <= hang_s else HANG_KILL
+    if state in ("interrupted", "queued", "preflight", "blocked"):
+        if lock_held(run_dir):
+            return LOCKED
+        return ATTEMPT_RULE if state == "interrupted" else PREFLIGHT
+    if state in ("running", "evaluating"):  # and dead
         if state == "evaluating" and rows_state(run_dir) == "staged":
             return COMMIT_STAGED
         ckpt = run_dir / "ckpt"
         has_ckpt = (ckpt / "last.pt").is_file() or (ckpt / "prev.pt").is_file()
         return RESUME if has_ckpt else RESTART
-    if state == "interrupted":
-        return ATTEMPT_RULE
-    if state in ("queued", "preflight", "blocked"):
-        return PREFLIGHT
     if state == "done":
         return {"staged": COMMIT_STAGED, "missing": RE_EVAL}.get(rows_state(run_dir), GC)
     return SKIP  # failed (a human decides), gc (finished and collected)
@@ -387,14 +444,26 @@ def reconcile(
 
 
 def group_alive(pgid: int) -> bool:
-    """Some process (a zombie included) is still in process group ``pgid``."""
+    """Some live process is still in process group ``pgid``. A zombie does not count: it runs no
+    code and writes nothing, but ``killpg(pgid, 0)`` alone would see it until its parent reaps
+    it, so a hit is confirmed against field 5 (the group) of ``/proc/<pid>/stat``."""
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
-    return True
+        pass
+    for proc_dir in Path("/proc").iterdir():
+        if not proc_dir.name.isdigit():
+            continue
+        try:
+            data = (proc_dir / "stat").read_text(encoding="ascii", errors="replace")
+        except OSError:  # gone meanwhile
+            continue
+        rest = data[data.rindex(")") + 2 :].split()  # rest[0] is field 3 (state), rest[2] field 5
+        if rest[0] not in ("Z", "X") and int(rest[2]) == pgid:
+            return True
+    return False
 
 
 def kill_group(pgid: int, *, grace_s: float, alive: Callable[[], bool]) -> bool:
@@ -416,7 +485,74 @@ def kill_group(pgid: int, *, grace_s: float, alive: Callable[[], bool]) -> bool:
     return still
 
 
+def empty_group(pgid: int, *, grace_s: float) -> bool:
+    """``SIGKILL`` whatever is left in group ``pgid`` (a sidecar, a grandchild) and wait up to
+    ``grace_s`` until the group is gone (reparented zombies are reaped by init). True when it is.
+    A ``SIGKILL``\\ ed process never runs user code again, so after this no writer of the run is
+    left to race the queue's ``status.json`` write."""
+    if not group_alive(pgid):
+        return True
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    t_end = time.monotonic() + grace_s
+    while group_alive(pgid):
+        if time.monotonic() >= t_end:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+@contextlib.contextmanager
+def signals_deferred() -> Iterator[None]:
+    """Hold ``SIGINT``, ``SIGTERM`` and ``SIGHUP`` while the block runs; deliver them after it.
+
+    It wraps launch -> launch record. A queue stopped in between would leave a live child that no
+    file names, and a restarted queue would start a second trainer beside it.
+
+    The signals are caught and replayed, not blocked with ``pthread_sigmask``: a blocked mask is
+    inherited by the child across fork and exec (verified: ``SigBlk 0x4003``), so the trainer would
+    ignore the queue's own ``SIGTERM`` for its whole life, whereas a caught signal reverts to its
+    default in the child at exec. A signal ignored here (``nohup``) stays ignored. Python runs
+    signal handlers in the main thread only; elsewhere (a test thread) this does nothing. ``SIGKILL``
+    cannot be held: that case is what the child's run lock is for."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    pending: list[int] = []
+
+    def hold(signum: int, frame: object) -> None:
+        pending.append(signum)
+
+    saved = {}
+    for sig in DEFERRED_SIGNALS:
+        handler = signal.getsignal(sig)
+        if handler not in (signal.SIG_IGN, None):
+            saved[sig] = signal.signal(sig, hold)
+    try:
+        yield
+    finally:
+        # Restore all handlers before any replay: a signal arriving mid-restore waits in the kernel.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, DEFERRED_SIGNALS)
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        for sig in dict.fromkeys(pending):
+            signal.raise_signal(sig)
+
+
 # --------------------------------------------------------------------------- defaults
+
+
+def repo_path(path: Path | str | None, repo_root: Path) -> Path | None:
+    """``path`` made absolute against the repository root, not the caller's cwd: the child runs
+    with cwd = repo root, so a relative ``--runs-root`` must mean the same directory to the queue,
+    to its child and to ``tools/status.py``. ``None`` stays ``None``."""
+    if path is None:
+        return None
+    p = Path(path)
+    return p if p.is_absolute() else Path(repo_root) / p
 
 
 def git_head(repo_root: Path) -> str:
@@ -557,6 +693,10 @@ def _charged(path: Path, run_id: str, attempt: int) -> dict[str, str] | None:
     return None
 
 
+class _Halt(Exception):
+    """Stop the queue for a human; the message says why."""
+
+
 @dataclass
 class _Queue:
     rows: list[QueueRow]
@@ -582,6 +722,7 @@ class _Queue:
     cooldown_from: Path | None = None
     _disk_level: str = "ok"
     _disk_t: float = field(default_factory=time.monotonic)
+    _last_beat: dict[str, float] = field(default_factory=dict)  # run_id -> last readable mono_s
 
     # ----------------------------------------------------------------- small helpers
 
@@ -614,6 +755,55 @@ class _Queue:
         except FileNotFoundError:
             return None
 
+    def halt_locked(self, row: QueueRow, run_dir: Path) -> int:
+        """The run lock is held by a process this queue cannot account for: it is the run's
+        writer now, so the queue writes nothing into the run and stops."""
+        self.say(
+            row.run_id,
+            f"{run_dir / RUN_LOCK_FILE} is held by pid {run_lock_holder(run_dir)}, which this queue "
+            "did not launch (a run started by hand?); halting without touching the run. Wait for "
+            "it to end or stop it, then restart the queue",
+        )
+        return QUEUE_HALT
+
+    def halt_blocked(self, row: QueueRow) -> int:
+        self.say(row.run_id, "blocked: a human must look (status.json blocked_reason); halting")
+        return QUEUE_HALT
+
+    def sweep(self, row: QueueRow, pgid: int) -> None:
+        """Empty the child's group before the queue writes again (:func:`empty_group`)."""
+        if not empty_group(pgid, grace_s=self.term_grace_s):
+            self.say(
+                row.run_id,
+                f"warning: group {pgid} still has processes {self.term_grace_s:g} s after "
+                "SIGKILL (stuck in the kernel?)",
+            )
+
+    def status_child_alive(self, run_dir: Path) -> bool:
+        st = read_status(run_dir) or {}
+        pid, start = st.get(F_PID), st.get(F_PID_STARTTIME)
+        return (
+            st.get(F_BOOT_ID) == self.boot
+            and isinstance(pid, int)
+            and isinstance(start, int)
+            and pid_alive(pid, start)
+        )
+
+    def group_of(self, run_dir: Path) -> int | None:
+        """The process group of the live process behind a run: its status says, else the holder
+        of its run lock."""
+        st = read_status(run_dir) or {}
+        if isinstance(st.get(F_PGID), int):
+            return st[F_PGID]
+        holder = run_lock_holder(run_dir) if run_lock_held(run_dir) else None
+        for pid in (st.get(F_PID), holder):
+            if isinstance(pid, int):
+                try:
+                    return os.getpgid(pid)
+                except ProcessLookupError:
+                    pass
+        return None
+
     # ----------------------------------------------------------------- one attempt
 
     def preflight_gate(self, row: QueueRow, run_dir: Path) -> bool:
@@ -640,10 +830,14 @@ class _Queue:
 
     def attempt(self, row: QueueRow) -> _Outcome | int:
         run_dir = self.run_dir(row)
+        if run_lock_held(run_dir):
+            return self.halt_locked(row, run_dir)
         run_dir.mkdir(parents=True, exist_ok=True)
         write_status(run_dir, run_id=row.run_id, state="preflight")
         if not self.preflight_gate(row, run_dir):
             return QUEUE_HALT
+        if run_lock_held(run_dir):  # taken while the gate waited
+            return self.halt_locked(row, run_dir)
         attempt = budget.next_attempt(self.budget_path, row.run_id)
         susp0, mono0, start_utc = self.susp_offset(), time.monotonic(), utc_now()
         write_status(
@@ -653,6 +847,8 @@ class _Queue:
             attempts=attempt,
             cause=None,
             blocked_reason=None,
+            exit_code=None,
+            exit_cause=None,
             pid=None,
             pid_starttime=None,
             pgid=None,
@@ -666,31 +862,32 @@ class _Queue:
         )
         event(run_dir, "attempt_start", "queue", attempt=attempt, commit=self.commit)
         self.say(row.run_id, f"launch attempt {attempt}")
-        try:
-            proc = self.launch(row)
-        except (OSError, ValueError) as e:  # uv missing; a bench row with no known command
-            write_status(run_dir, state="blocked", blocked_reason=f"launch failed: {e}")
-            self.say(row.run_id, f"blocked: launch failed: {e}; halting")
-            return QUEUE_HALT
-        if not self._own_group(proc):
-            proc.kill()
-            proc.wait()
-            reason = "the launcher must start the child with start_new_session=True"
-            write_status(run_dir, state="blocked", blocked_reason=reason)
-            self.say(row.run_id, f"blocked: {reason}; halting")
-            return QUEUE_HALT
-        self.write_record(
-            {
-                "run_id": row.run_id,
-                "attempt": attempt,
-                "pgid": proc.pid,
-                "pgid_starttime": pid_starttime(proc.pid),
-                "boot_id": self.boot,
-                "launch_mono": mono0,
-                "launch_utc": start_utc,
-                "susp_offset_start": susp0,
-            }
-        )
+        with signals_deferred():  # a stop request waits until the launch record names the child
+            try:
+                proc = self.launch(row)
+            except (OSError, ValueError) as e:  # uv missing; a bench row with no known command
+                write_status(run_dir, state="blocked", blocked_reason=f"launch failed: {e}")
+                self.say(row.run_id, f"blocked: launch failed: {e}; halting")
+                return QUEUE_HALT
+            if not self._own_group(proc):
+                proc.kill()
+                proc.wait()
+                reason = "the launcher must start the child with start_new_session=True"
+                write_status(run_dir, state="blocked", blocked_reason=reason)
+                self.say(row.run_id, f"blocked: {reason}; halting")
+                return QUEUE_HALT
+            self.write_record(
+                {
+                    "run_id": row.run_id,
+                    "attempt": attempt,
+                    "pgid": proc.pid,
+                    "pgid_starttime": pid_starttime(proc.pid),
+                    "boot_id": self.boot,
+                    "launch_mono": mono0,
+                    "launch_utc": start_utc,
+                    "susp_offset_start": susp0,
+                }
+            )
         rc, hung = self.supervise(row, run_dir, proc, mono0)
         out = self.finish(
             row,
@@ -714,17 +911,19 @@ class _Queue:
             return True  # already gone and reaped: nothing left to kill wrongly
 
     def hung(self, row: QueueRow, run_dir: Path, launch_mono: float) -> bool:
+        """Heartbeat older than ``hang_s`` (bench rows: running longer than ``bench_timeout_s``).
+        An unreadable ``status.json`` does not stop the clock: it runs on from the last good beat."""
         now = time.monotonic()
         if row.kind == "bench":
             return now - launch_mono > self.bench_timeout_s
         try:
-            st = read_status(run_dir) or {}
+            mono = (read_status(run_dir) or {}).get(F_MONO)
         except StatusError as e:
-            self.say(row.run_id, f"warning: {e}; the hang clock runs from the last good beat")
-            return False
-        mono = st.get(F_MONO)
-        beat = float(mono) if isinstance(mono, int | float) else launch_mono
-        return now - beat > self.hang_s
+            self.say(row.run_id, f"warning: {e}; the hang clock runs on from the last good beat")
+            mono = None
+        if isinstance(mono, int | float):
+            self._last_beat[row.run_id] = float(mono)
+        return now - self._last_beat.get(row.run_id, launch_mono) > self.hang_s
 
     def watch_disk(self, row: QueueRow, run_dir: Path) -> None:
         now = time.monotonic()
@@ -749,16 +948,21 @@ class _Queue:
     def supervise(
         self, row: QueueRow, run_dir: Path, proc: subprocess.Popen, launch_mono: float
     ) -> tuple[int, bool]:
-        """Wait for our own child: ``(returncode, hung)``."""
+        """Wait for our own child: ``(returncode, hung)``. Its group is empty on return."""
+        self._last_beat.pop(row.run_id, None)
         while True:
             try:
-                return proc.wait(timeout=self.poll_s), False
+                rc, hung = proc.wait(timeout=self.poll_s), False
+                break
             except subprocess.TimeoutExpired:
                 pass
             if self.hung(row, run_dir, launch_mono):
                 self.hang_kill(row, run_dir, proc.pid, lambda: proc.poll() is None)
-                return proc.wait(), True
+                rc, hung = proc.wait(), True
+                break
             self.watch_disk(row, run_dir)
+        self.sweep(row, proc.pid)
+        return rc, hung
 
     def watch_adopted(
         self,
@@ -766,28 +970,38 @@ class _Queue:
         run_dir: Path,
         *,
         alive: Callable[[], bool],
-        pgid: int,
+        pgid: Callable[[], int | None],
         launch_mono: float,
         kill_now: bool,
     ) -> bool:
-        """Watch a child some earlier queue launched (no exit code available); True if hung."""
+        """Watch a child some earlier queue launched (no exit code available) until nothing of it
+        is left; True if it hung."""
+        self._last_beat.pop(row.run_id, None)
+        hung = False
         while alive():
             if kill_now or self.hung(row, run_dir, launch_mono):
-                self.hang_kill(row, run_dir, pgid, alive)
-                t_end = time.monotonic() + 5.0
-                while alive() and time.monotonic() < t_end:
-                    time.sleep(0.05)
-                return True
+                group = pgid()
+                if group is None:
+                    raise _Halt(f"{row.run_id}: the adopted child hangs, but its group is unknown")
+                self.hang_kill(row, run_dir, group, alive)
+                hung = True
+                break
             self.watch_disk(row, run_dir)
             time.sleep(self.poll_s)
-        return False
+        group = pgid()
+        if group is not None:
+            self.sweep(row, group)
+        if alive():
+            raise _Halt(f"{row.run_id}: a process outside group {group} still holds the run")
+        return hung
 
     def infer_rc(self, row: QueueRow, run_dir: Path, attempt: int) -> int | None:
-        """Exit code of a child that died unwatched: 0 if it recorded itself done (status, or its
-        own ledger charge), else unknown."""
-        st = read_status(run_dir) or {}
-        if st.get(F_STATE) == "done":
-            return 0
+        """Exit code of a child that ended unwatched: what it recorded (``exit_code``; state
+        ``done`` is 0), else 0 when it charged itself as done (the re-bench tool), else ``None``:
+        unknown, which counts as a crash."""
+        rc = recorded_rc(read_status(run_dir) or {})
+        if rc is not None:
+            return rc
         own = _charged(self.budget_path, row.run_id, attempt)
         return 0 if own is not None and own["outcome"] == "done" else None
 
@@ -807,6 +1021,8 @@ class _Queue:
     ) -> _Outcome:
         """Turn one ended attempt into the run's next state; charge it; record it.
 
+        What the child recorded about its exit wins over how its process ended (a teardown
+        segfault after ``done`` is still done); a disagreement is logged as a ``note`` event.
         Idempotent per attempt (a queue that crashed between the charge and the status write
         reaches here again at its next start): the ledger and the history are each written once.
         The charge goes first, so a crash can never lose it."""
@@ -814,9 +1030,30 @@ class _Queue:
         history = list(st.get(F_HISTORY) or [])
         if any(h.get("attempt") == attempt for h in history):
             return _Outcome(st[F_STATE])
+        recorded = recorded_rc(st)
+        if recorded is not None and (hung or recorded != rc):
+            ended = "was killed as hung" if hung else f"ended with rc={rc}"
+            event(
+                run_dir,
+                "note",
+                "queue",
+                what="exit_discrepancy",
+                attempt=attempt,
+                process_rc=rc,
+                hung=hung,
+                recorded_rc=recorded,
+            )
+            self.say(
+                row.run_id,
+                f"attempt {attempt}: the child recorded exit {recorded} but its process {ended}; "
+                "the child's record wins",
+            )
+            rc, hung = recorded, False
         cause, counted = classify_exit(
             rc, susp_delta_s=susp_delta_s, boot_changed=boot_changed, hung=hung
         )
+        exit_cause = st.get(F_EXIT_CAUSE)
+        why = f"exit {rc}: {cause}" + (f" ({exit_cause})" if exit_cause else "")
         end_ckpt, prior = st.get(F_CKPT_STEP), st.get(F_CKPT_STEP_MAX)
         progress = isinstance(end_ckpt, int) and (not isinstance(prior, int) or end_ckpt > prior)
         streak = 0 if progress else int(st.get(F_COUNTED) or 0) + (1 if counted else 0)
@@ -856,6 +1093,7 @@ class _Queue:
             "end_utc": end_utc,
             "rc": rc,
             "cause": cause,
+            "exit_cause": exit_cause,
             "counted": counted,
             "progress": progress,
             "wall_s": wall_s,
@@ -871,7 +1109,7 @@ class _Queue:
             counted_attempts=streak,
             ckpt_step_max=new_max,
             history=[*history, entry],
-            blocked_reason=f"exit {rc}: {cause} (human)" if state == "blocked" else None,
+            blocked_reason=f"{why} (human)" if state == "blocked" else None,
         )
         event(
             run_dir, "attempt_end", "queue", **{k: v for k, v in entry.items() if k != "start_utc"}
@@ -880,7 +1118,7 @@ class _Queue:
             event(run_dir, "suspend_detected", "queue", attempt=attempt, susp_delta_s=susp_delta_s)
         self.say(
             row.run_id,
-            f"attempt {attempt} ended rc={rc} cause={cause} counted={counted} -> {state} "
+            f"attempt {attempt} ended {why} counted={counted} -> {state} "
             f"(no-progress streak {streak}/{row.max_resumes}, {wall_s:.0f} s, {outcome})",
         )
         delay = backoff_s(max(streak, 1)) if state == "interrupted" and counted else 0.0
@@ -897,25 +1135,33 @@ class _Queue:
 
     def reconcile_record(self, by_id: Mapping[str, QueueRow]) -> int | None:
         """Finish the attempt named by the launch record, if any: adopt its child when it still
-        runs (it may be in its own preflight, before it wrote any status), else account for it."""
-        rec = self.read_record()
+        runs (it may be in its own preflight, before it wrote any status), else account for it.
+        A record that cannot be read is a :class:`_Halt`: a human must look."""
+        path = self.record_path()
+        try:
+            rec = self.read_record()
+        except (OSError, ValueError) as e:  # json.JSONDecodeError is a ValueError
+            raise _Halt(f"launch record {path} is unreadable ({e})") from e
         if rec is None:
             return None
-        row = by_id.get(rec.get("run_id"))
+        try:
+            run_id, row = rec["run_id"], by_id.get(rec["run_id"])
+            attempt, pgid = int(rec["attempt"]), int(rec["pgid"])
+            launch_mono, susp0 = float(rec["launch_mono"]), float(rec["susp_offset_start"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise _Halt(f"launch record {path} is malformed ({e!r}): {rec!r}") from e
         if row is None:
-            self.say(
-                "-",
-                f"launch record {self.record_path()} names {rec.get('run_id')!r}, not in this queue; halting",
-            )
-            return QUEUE_HALT
+            raise _Halt(f"launch record {path} names {run_id!r}, which is not in this queue")
         run_dir = self.run_dir(row)
-        attempt, pgid, start = int(rec["attempt"]), int(rec["pgid"]), rec.get("pgid_starttime")
+        start = rec.get("pgid_starttime")
         same_boot = rec.get("boot_id") == self.boot
 
-        def alive() -> bool:  # the group leader (uv), or the python child inside that group
+        def alive() -> bool:  # the leader (uv), the python child in its group, or the lock holder
             if not same_boot:
                 return False
             if isinstance(start, int) and pid_alive(pgid, start):
+                return True
+            if run_lock_held(run_dir):
                 return True
             st = read_status(run_dir) or {}
             pid, pstart = st.get(F_PID), st.get(F_PID_STARTTIME)
@@ -927,21 +1173,27 @@ class _Queue:
                 return False
 
         hung = False
-        launch_mono = float(rec["launch_mono"])
         if alive():
             self.say(row.run_id, f"adopting live child of attempt {attempt} (group {pgid})")
             hung = self.watch_adopted(
-                row, run_dir, alive=alive, pgid=pgid, launch_mono=launch_mono, kill_now=False
+                row,
+                run_dir,
+                alive=alive,
+                pgid=lambda: pgid,
+                launch_mono=launch_mono,
+                kill_now=False,
             )
             wall = time.monotonic() - launch_mono
-            delta = self.susp_offset() - float(rec["susp_offset_start"])
+            delta = self.susp_offset() - susp0
             note = " adopted"
         else:
+            if run_lock_held(run_dir):  # another boot's record, and someone new holds the run
+                return self.halt_locked(row, run_dir)
             st = read_status(run_dir) or {}
             mono = st.get(F_MONO)
             wall = (float(mono) if isinstance(mono, int | float) else launch_mono) - launch_mono
-            delta = self.susp_offset() - float(rec["susp_offset_start"]) if same_boot else 0.0
-            note = " found dead at queue start; wall_s up to its last beat"
+            delta = self.susp_offset() - susp0 if same_boot else 0.0
+            note = " found dead at queue start; wall_s up to its last write"
         out = self.finish(
             row,
             run_dir,
@@ -955,11 +1207,14 @@ class _Queue:
             note=note,
         )
         self.clear_record()
+        if out.state == "blocked":
+            return self.halt_blocked(row)
         self.after(row, out)
         return None
 
-    def reconcile_status(self, row: QueueRow, run_dir: Path, action: str) -> None:
-        """The table path for a running/evaluating status with no launch record."""
+    def reconcile_status(self, row: QueueRow, run_dir: Path, action: str) -> _Outcome:
+        """The table path with no launch record: a running/evaluating child, or an unfinished
+        launch whose child holds the run lock (it may not have written status yet)."""
         st = read_status(run_dir) or {}
         attempt = st.get(F_ATTEMPTS)
         attempt = (
@@ -973,19 +1228,18 @@ class _Queue:
         s0 = st.get(F_SUSP_OFFSET_START)
         delta = self.susp_offset() - float(s0) if same_boot and isinstance(s0, int | float) else 0.0
         if action in (ADOPT, HANG_KILL):
-            pid, pstart = int(st[F_PID]), int(st[F_PID_STARTTIME])
-            pgid = int(st.get(F_PGID) or pid)
 
             def alive() -> bool:
-                return pid_alive(pid, pstart)
+                return self.status_child_alive(run_dir) or run_lock_held(run_dir)
 
             base = float(launch_mono) if isinstance(launch_mono, int | float) else time.monotonic()
-            self.say(row.run_id, f"{action}: live child pid {pid} (group {pgid})")
+            who = st.get(F_PID) or run_lock_holder(run_dir)
+            self.say(row.run_id, f"{action}: live child pid {who} (attempt {attempt})")
             hung = self.watch_adopted(
                 row,
                 run_dir,
                 alive=alive,
-                pgid=pgid,
+                pgid=lambda: self.group_of(run_dir),
                 launch_mono=base,
                 kill_now=action == HANG_KILL,
             )
@@ -998,8 +1252,8 @@ class _Queue:
                 wall = float(mono) - float(launch_mono)
             else:
                 wall = 0.0
-            note = f" found dead at queue start ({action}); wall_s up to its last beat"
-        out = self.finish(
+            note = f" found dead at queue start ({action}); wall_s up to its last write"
+        return self.finish(
             row,
             run_dir,
             attempt=attempt,
@@ -1011,7 +1265,6 @@ class _Queue:
             start_utc=start_utc,
             note=note,
         )
-        self.after(row, out)
 
     def startup(self) -> int | None:
         code = self.reconcile_record({r.run_id: r for r in self.rows})
@@ -1026,6 +1279,8 @@ class _Queue:
                 boot_id=self.boot,
                 hang_s=self.hang_s,
             )
+            if action == LOCKED:
+                return self.halt_locked(row, run_dir)
             if action == ORPHAN:
                 reason = "orphan run dir: it exists but has no status.json (human)"
                 write_status(run_dir, run_id=row.run_id, state="blocked", blocked_reason=reason)
@@ -1034,7 +1289,10 @@ class _Queue:
             if action in (COMMIT_STAGED, RE_EVAL):
                 self.say(row.run_id, f"{action}: a Phase-3 evaluation action; nothing done here")
             elif action in (ADOPT, HANG_KILL, RESUME, RESTART):
-                self.reconcile_status(row, run_dir, action)
+                out = self.reconcile_status(row, run_dir, action)
+                if out.state == "blocked":  # a refusal: never fall through to a relaunch
+                    return self.halt_blocked(row)
+                self.after(row, out)
         return None
 
     # ----------------------------------------------------------------- main loop
@@ -1060,10 +1318,7 @@ class _Queue:
             if isinstance(out, int):
                 return out
             if out.state == "blocked":
-                self.say(
-                    row.run_id, "blocked: a human must look (status.json blocked_reason); halting"
-                )
-                return QUEUE_HALT
+                return self.halt_blocked(row)
             self.after(row, out)
         states = self.states()
         left = {rid: s for rid, s in states.items() if s not in DONE_STATES}
@@ -1072,18 +1327,6 @@ class _Queue:
             return QUEUE_INCOMPLETE
         self.say("-", "every row done")
         return QUEUE_OK
-
-
-def _try_lock(path: Path) -> int | None:
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        return None
-    os.ftruncate(fd, 0)
-    os.write(fd, f"{os.getpid()}\n".encode("ascii"))  # for humans: which process holds it
-    return fd
 
 
 def _print(line: str) -> None:
@@ -1101,6 +1344,7 @@ def run_queue(
     runs_root: Path | None = None,
     preflight_fn: Callable[[QueueRow], list[str]] | None = None,
     head: Callable[[Path], str] = git_head,
+    commit: str | None = None,
     sleep: Callable[[float], None] = time.sleep,
     susp_offset: Callable[[], float] = suspend_offset,
     disk_check: Callable[[Path], DiskState] = disk.check,
@@ -1115,15 +1359,17 @@ def run_queue(
 
     ``launch(row)`` must return a ``Popen`` started with ``start_new_session=True``.
     ``preflight_fn(row)`` returns ``PREFLIGHT-FAIL`` lines (default: :func:`default_preflight`).
+    ``commit`` is the queue's start commit when the caller has already read ``HEAD`` (default:
+    ``head(repo_root)`` now); every launch first checks ``head(repo_root)`` against it.
     ``sleep`` is used for the long waits only (backoff, cooldown, re-preflight); supervision polls
-    with real time. Relative ``budget_path`` and the default ``runs_root`` resolve against
-    ``repo_root``."""
+    with real time. Relative ``budget_path`` and ``runs_root`` resolve against ``repo_root``
+    (:func:`repo_path`)."""
     repo_root = Path(repo_root)
-    runs_root = Path(runs_root) if runs_root is not None else repo_root / "runs"
-    budget_path = budget_path if budget_path.is_absolute() else repo_root / budget_path
+    runs_root = repo_path(runs_root, repo_root) or repo_root / "runs"
+    budget_path = repo_path(budget_path, repo_root) or repo_root / "results" / "budget.csv"
     say = out or _print
     runs_root.mkdir(parents=True, exist_ok=True)
-    lock_fd = _try_lock(runs_root / LOCK_NAME)
+    lock_fd = try_exclusive_lock(runs_root / LOCK_NAME)
     if lock_fd is None:
         say(f"QUEUE {utc_now()} - another queue holds {runs_root / LOCK_NAME}; not starting")
         return QUEUE_LOCKED
@@ -1134,7 +1380,7 @@ def run_queue(
             say(f"QUEUE {utc_now()} - cannot use queue file: {e}")
             return QUEUE_USAGE
         budget_path.parent.mkdir(parents=True, exist_ok=True)
-        commit = head(repo_root)
+        commit = head(repo_root) if commit is None else commit
         q = _Queue(
             rows=rows,
             launch=launch,
@@ -1164,6 +1410,9 @@ def run_queue(
         except StatusError as e:
             q.say("-", f"unreadable status ({e}); halting for a human")
             return QUEUE_HALT
+        except _Halt as e:
+            q.say("-", f"{e}; halting for a human")
+            return QUEUE_HALT
     finally:
         os.close(lock_fd)  # closing the fd releases the flock
 
@@ -1177,19 +1426,30 @@ def run_default(
     data_root: Path | None = None,
     budget_path: Path = Path("results/budget.csv"),
 ) -> int:
-    """The production entry (``tools/runqueue.py``): real launcher, preflight and clocks."""
+    """The production entry (``tools/runqueue.py``): real launcher, preflight and clocks.
+
+    Relative paths resolve against ``repo_root`` (:func:`repo_path`), for the queue and its child
+    alike. ``HEAD`` is read once, so the child's ``JEPA_MU_QUEUE_COMMIT``, the queue's PF02 and its
+    HEAD-moved check all compare against the same commit."""
     repo_root = Path(repo_root)
-    budget_abs = budget_path if budget_path.is_absolute() else repo_root / budget_path
+    runs = repo_path(runs_root, repo_root)
+    budget_abs = repo_path(budget_path, repo_root)
+    commit = git_head(repo_root)
     launch = default_launcher(
         repo_root,
-        git_head(repo_root),
+        commit,
         device=device,
-        data_root=data_root,
-        runs_root=runs_root,
+        data_root=repo_path(data_root, repo_root),
+        runs_root=runs,
         budget_path=budget_abs,
     )
     return run_queue(
-        queue_csv, launch=launch, repo_root=repo_root, runs_root=runs_root, budget_path=budget_abs
+        queue_csv,
+        launch=launch,
+        repo_root=repo_root,
+        runs_root=runs,
+        budget_path=budget_abs,
+        commit=commit,
     )
 
 

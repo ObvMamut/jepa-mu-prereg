@@ -35,9 +35,11 @@ Why these fields
   of ``/proc/<pid>/stat`` (start time in clock ticks since boot) is unique within a boot, so
   "alive" means *this* pid with *this* start time. ``boot_id`` makes both meaningless across a
   reboot, which is the point: after a reboot the old child is dead whatever the PID says.
-* ``mono_s``: ``CLOCK_MONOTONIC`` at the last beat. That clock stops while the laptop is
-  suspended, so a two-hour suspend does not make the heartbeat look two hours old: the hang test
-  ``now - mono_s > hang_s`` can only fire on a real hang.
+* ``mono_s``: ``CLOCK_MONOTONIC`` at the last write (every :func:`write_status` and every beat
+  stamps it). That clock stops while the laptop is suspended, so a two-hour suspend does not make
+  the heartbeat look two hours old: the hang test ``now - mono_s > hang_s`` can only fire on a
+  real hang. The queue's launch write starts the clock, so the child's first write (its start
+  status) must come within ``hang_s`` (300 s) of the launch, its own preflight included.
 * ``boottime_s`` and ``susp_offset_start``: ``CLOCK_BOOTTIME`` keeps counting during a suspend, so
   ``BOOTTIME - MONOTONIC`` grows by exactly the time spent suspended. The queue compares that
   offset at the child's start and end: growth above 5 s means the child lived through a suspend,
@@ -45,6 +47,22 @@ Why these fields
 * ``ckpt_step``: the global step of the newest checkpoint. The attempt counter resets whenever it
   advances (D20), so only failures that make no progress can exhaust ``max_resumes``.
 * ``cuda_gpu_s``: the attempt's CUDA-event GPU seconds, for the budget ledger's cap clock.
+* ``exit_code`` + ``exit_cause``: the R17 code the child is about to exit with, and one line of
+  why (for a refusal, the ``PREFLIGHT-FAIL`` line). The child writes them with
+  :func:`write_status` (never a beat: a beat may be rate-limited away) just before it exits; the
+  queue clears them at every launch. They let a queue that did *not* start the child (it adopted
+  it after its own restart, so it has no exit code to read) tell a refusal from a crash, and a
+  run that finished but then died in teardown (a segfault on exit) from one that crashed: the
+  child's record wins over how its process ended.
+
+The run lock: never two trainers on one run
+-------------------------------------------
+``runs/<id>/.run.lock`` is held (``flock LOCK_EX``) by the child for its whole life:
+:func:`acquire_run_lock` is the first thing ``main()`` does, before it writes ``status.json``, and
+a child that cannot take it exits at once without writing anything. The kernel drops the lock when
+the process dies, however it dies, so it is the one guard that survives a ``SIGKILL`` of the queue
+(between its launch and its launch record) and a run started by hand. The queue never takes it; it
+only probes (:func:`run_lock_held`) and treats a held lock as a live child.
 
 Beats come from the training loop's main thread, never from a helper thread: a thread would keep
 beating while the main thread sits in a hung CUDA call, and the hang would never be detected.
@@ -52,6 +70,7 @@ beating while the main thread sits in a hung CUDA call, and the hang would never
 
 from __future__ import annotations
 
+import fcntl
 import json
 import math
 import os
@@ -111,7 +130,7 @@ F_PID_STARTTIME = "pid_starttime"
 F_PGID = "pgid"
 F_BOOT_ID = "boot_id"
 F_SUSP_OFFSET_START = "susp_offset_start"
-# --- stamped by every beat
+# --- stamped by every write (write_status and beats)
 F_MONO = "mono_s"
 F_BOOTTIME = "boottime_s"
 F_LAST_BEAT_UTC = "last_beat_utc"
@@ -122,6 +141,9 @@ F_CKPT_STEP = "ckpt_step"
 F_IMG_PER_S = "img_per_s"
 F_CUDA_GPU_S = "cuda_gpu_s"
 F_COOLDOWN = "cooldown_requested"  # from the sidecar's thermal summary; the queue idles 900 s
+# --- written by the child just before it exits (write_status); cleared by the queue at launch
+F_EXIT_CODE = "exit_code"  # the R17 code it exits with
+F_EXIT_CAUSE = "exit_cause"  # one line: why
 
 QUEUE_FIELDS = (
     F_RUN_ID,
@@ -138,17 +160,25 @@ QUEUE_FIELDS = (
 IDENTITY_FIELDS = (F_PID, F_PID_STARTTIME, F_PGID, F_BOOT_ID, F_SUSP_OFFSET_START)
 STAMP_FIELDS = (F_MONO, F_BOOTTIME, F_LAST_BEAT_UTC)
 BEAT_FIELDS = (F_STATE, F_EPOCH, F_STEP, F_CKPT_STEP, F_IMG_PER_S, F_CUDA_GPU_S, F_COOLDOWN)
-STATUS_FIELDS = tuple(dict.fromkeys((*QUEUE_FIELDS, *IDENTITY_FIELDS, *STAMP_FIELDS, *BEAT_FIELDS)))
+EXIT_FIELDS = (F_EXIT_CODE, F_EXIT_CAUSE)
+STATUS_FIELDS = tuple(
+    dict.fromkeys((*QUEUE_FIELDS, *IDENTITY_FIELDS, *STAMP_FIELDS, *BEAT_FIELDS, *EXIT_FIELDS))
+)
 # A beat carrying a change of one of these is written at once, whatever the rate limit: the queue
 # must see a new checkpoint (attempt reset), a state change or a cooldown request even when the
 # child dies right after.
 _URGENT = (F_STATE, F_CKPT_STEP, F_COOLDOWN)
 
 _BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+RUN_LOCK_FILE = ".run.lock"
 
 
 class StatusError(ValueError):
     """``status.json`` is missing where it must exist, unreadable, or not a status."""
+
+
+class RunLocked(RuntimeError):
+    """Another live process holds the run directory's lock: a second trainer would corrupt it."""
 
 
 # --------------------------------------------------------------------------- read / write
@@ -181,6 +211,17 @@ def _check_keys(fields: Mapping[str, Any], allowed: tuple[str, ...], who: str) -
         raise ValueError(f"{who}: unknown or not-allowed status field(s) {bad}; allowed {allowed}")
     if F_STATE in fields and fields[F_STATE] not in STATES:
         raise ValueError(f"{who}: state {fields[F_STATE]!r} is not one of {STATES}")
+    code = fields.get(F_EXIT_CODE)
+    if code is not None and (not isinstance(code, int) or isinstance(code, bool)):
+        raise ValueError(f"{who}: exit_code must be an int or None, got {code!r}")
+
+
+def _stamp() -> dict[str, Any]:
+    return {
+        F_MONO: time.monotonic(),
+        F_BOOTTIME: time.clock_gettime(time.CLOCK_BOOTTIME),
+        F_LAST_BEAT_UTC: utc_now(),
+    }
 
 
 def _merge_write(run_dir: Path, cur: Mapping[str, Any], fields: Mapping[str, Any]) -> dict:
@@ -198,9 +239,11 @@ def write_status(run_dir: Path, **fields: Any) -> dict:
 
     Only the current writer of the handoff may call this (the module docstring): the queue while
     no child is alive, the child while it is. Field names are checked against
-    :data:`STATUS_FIELDS`, so a typo fails loudly instead of creating a field nobody reads."""
+    :data:`STATUS_FIELDS`, so a typo fails loudly instead of creating a field nobody reads.
+    Every write stamps ``mono_s``, ``boottime_s`` and ``last_beat_utc`` (a value passed
+    explicitly wins), so any write by the child is a sign of life for the hang clock."""
     _check_keys(fields, STATUS_FIELDS, "write_status")
-    return _merge_write(run_dir, read_status(run_dir) or {}, fields)
+    return _merge_write(run_dir, read_status(run_dir) or {}, {**_stamp(), **fields})
 
 
 # --------------------------------------------------------------------------- heartbeat
@@ -249,12 +292,7 @@ def beat_writer(run_dir: Path, every_s: float) -> Callable[[Mapping[str, Any]], 
                 raise ValueError(f"beat: state {new!r} is not a child state {CHILD_STATES}")
             if _RANK[new] < _RANK[old]:
                 raise ValueError(f"beat: state may not regress from {old!r} to {new!r}")
-        stamp = {
-            F_MONO: now,
-            F_BOOTTIME: time.clock_gettime(time.CLOCK_BOOTTIME),
-            F_LAST_BEAT_UTC: utc_now(),
-        }
-        _merge_write(run_dir, cur, {**fields, **stamp})
+        _merge_write(run_dir, cur, {**fields, **_stamp()})
         last_t = now
         sent.update({k: fields[k] for k in _URGENT if k in fields})
 
@@ -319,3 +357,69 @@ def child_identity() -> dict[str, Any]:
         F_BOOT_ID: current_boot_id(),
         F_SUSP_OFFSET_START: suspend_offset(),
     }
+
+
+# --------------------------------------------------------------------------- the run lock
+
+
+def try_exclusive_lock(path: Path) -> int | None:
+    """``flock(LOCK_EX | LOCK_NB)`` on ``path`` (created if missing): the open fd, or ``None`` when
+    some other open file holds a lock on it. The lock lasts until the fd is closed or the process
+    dies, whatever the way. The fd is non-inheritable, so an exec'ed helper never holds it. The
+    holder writes its pid into the file, for humans and for :func:`run_lock_holder`."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except BaseException:
+        os.close(fd)
+        raise
+    os.ftruncate(fd, 0)
+    os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    return fd
+
+
+def acquire_run_lock(run_dir: Path, *, wait_s: float = 1.0) -> int:
+    """Take ``run_dir/.run.lock`` for the rest of this process's life and return its fd (keep it
+    open; the kernel releases it at exit). :class:`RunLocked` when another process holds it.
+
+    Binding for ``main()`` (Task 14b): its first act, before it writes ``status.json``. It retries
+    for ``wait_s`` because the queue's :func:`run_lock_held` probe holds a shared lock for a few
+    microseconds, and that must never refuse a legitimate start."""
+    path = Path(run_dir) / RUN_LOCK_FILE
+    t_end = time.monotonic() + wait_s
+    while (fd := try_exclusive_lock(path)) is None:
+        if time.monotonic() >= t_end:
+            raise RunLocked(
+                f"{path} is held by pid {run_lock_holder(run_dir)}: another process is running "
+                f"{Path(run_dir).name}, and a second trainer would corrupt the run"
+            )
+        time.sleep(0.05)
+    return fd
+
+
+def run_lock_held(run_dir: Path) -> bool:
+    """True when some live process holds the run's lock. The probe takes a shared non-blocking
+    lock on a fresh fd and drops it at once; it never creates the file."""
+    try:
+        fd = os.open(Path(run_dir) / RUN_LOCK_FILE, os.O_RDONLY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)  # closing the fd drops the probe's shared lock
+    return False
+
+
+def run_lock_holder(run_dir: Path) -> int | None:
+    """The pid written into the lock file by its last holder (meaningful while the lock is held)."""
+    try:
+        text = (Path(run_dir) / RUN_LOCK_FILE).read_text(encoding="ascii").strip()
+    except (FileNotFoundError, UnicodeDecodeError):
+        return None
+    return int(text) if text.isdigit() else None

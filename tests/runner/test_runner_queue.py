@@ -13,9 +13,11 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -33,13 +35,18 @@ from jepa_mu.runner.run import (
     EXIT_OOM,
     EXIT_PREFLIGHT,
     EXIT_USAGE,
+    RUN_LOCK_FILE,
     STATUS_FIELDS,
+    RunLocked,
     StatusError,
+    acquire_run_lock,
     beat_writer,
     current_boot_id,
     pid_alive,
     pid_starttime,
     read_status,
+    run_lock_held,
+    run_lock_holder,
     suspend_offset,
     write_status,
 )
@@ -55,7 +62,7 @@ A, B, C = "p1-forda-b1-jepa-s0", "p1-elecdev-b1-jepa-s0", "p1-adult-b1-jepa-s0"
 FAKE_CHILD = r"""
 import json, os, signal, subprocess, sys, time
 from pathlib import Path
-from jepa_mu.runner.run import beat_writer, child_identity, write_status
+from jepa_mu.runner.run import acquire_run_lock, beat_writer, child_identity, write_status
 
 run_dir, plan_path = Path(sys.argv[1]), Path(sys.argv[2])
 plan = json.loads(plan_path.read_text())
@@ -63,6 +70,8 @@ counter = run_dir / "fake_launches"
 n = int(counter.read_text()) if counter.exists() else 0
 counter.write_text(str(n + 1))
 b = plan[min(n, len(plan) - 1)]
+if b.get("lock"):
+    LOCK_FD = acquire_run_lock(run_dir)  # as 14b's main() does first; held until exit
 if b.get("ignore_term"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 time.sleep(b.get("delay_start", 0))
@@ -76,6 +85,11 @@ if not b.get("silent"):
         beat({"cooldown_requested": True})
     if b.get("stale"):
         write_status(run_dir, mono_s=time.monotonic() - 1000.0)
+    if b.get("garble"):
+        (run_dir / "status.json").write_text("{garbage", encoding="utf-8")
+if b.get("straggler"):
+    g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (run_dir / "grandchild.pid").write_text(str(g.pid))
 if b.get("charge"):
     from jepa_mu.runner.budget import charge, next_attempt
     ledger = Path(b["charge"])
@@ -90,7 +104,9 @@ time.sleep(b.get("sleep", 0))
 if b.get("rc", 0) == 0 and not b.get("silent"):
     beat({"state": "evaluating"})
     beat({"state": "done"})
-sys.exit(b.get("rc", 0))
+if "exit_code" in b:  # the child's own record of its exit (14b writes it just before exiting)
+    write_status(run_dir, exit_code=b["exit_code"], exit_cause=b.get("exit_cause"))
+sys.exit(b.get("process_rc", b.get("rc", 0)))  # process_rc: how the process really ends
 """
 
 
@@ -163,6 +179,21 @@ class Harness:
     def ledger(self) -> list[dict[str, str]]:
         return LockedCsv(self.budget, budget.BUDGET_COLUMNS, key=("run_id", "attempt")).read()
 
+    def hold_lock(self, run_dir: Path) -> subprocess.Popen:
+        """A process the queue never launched (a run started by hand) holding the run lock."""
+        run_dir.mkdir(parents=True, exist_ok=True)
+        code = (
+            "import sys, time; from jepa_mu.runner.run import acquire_run_lock;"
+            "fd = acquire_run_lock(sys.argv[1]); print('held', flush=True); time.sleep(60)"
+        )
+        p = subprocess.Popen(
+            [sys.executable, "-I", "-c", code, str(run_dir)],
+            stdout=subprocess.PIPE, text=True, start_new_session=True,
+        )  # fmt: skip
+        self.procs.append(p)
+        assert p.stdout.readline().strip() == "held"
+        return p
+
     def cleanup(self) -> None:
         for p in self.procs:
             if p.poll() is None:
@@ -171,6 +202,8 @@ class Harness:
                 except ProcessLookupError:
                     pass
             p.wait()
+            if p.stdout is not None:
+                p.stdout.close()
 
 
 @pytest.fixture
@@ -641,7 +674,6 @@ def test_second_queue_process_refused(h, tmp_path):
         "sys.exit(q.run_queue(Path(sys.argv[1]), launch=None, repo_root=Path(sys.argv[2]),"
         " head=lambda r: 'c' * 40, preflight_fn=lambda row: []))"
     )
-    import threading
 
     t = threading.Thread(target=h.run, args=(qf,))
     t.start()
@@ -775,7 +807,14 @@ def test_status_schema(tmp_path):
     with pytest.raises(ValueError, match="state"):
         write_status(tmp_path, epoch=1)  # a status.json always has a state
     write_status(tmp_path, run_id=A, state="queued")
-    assert write_status(tmp_path, attempts=2) == {"run_id": A, "state": "queued", "attempts": 2}
+    merged = write_status(tmp_path, attempts=2)
+    assert {k: merged[k] for k in ("run_id", "state", "attempts")} == {
+        "run_id": A, "state": "queued", "attempts": 2,
+    }  # fmt: skip
+    assert set(merged) == {"run_id", "state", "attempts", "mono_s", "boottime_s", "last_beat_utc"}
+    with pytest.raises(ValueError, match="exit_code"):
+        write_status(tmp_path, exit_code="3")
+    assert {"exit_code", "exit_cause"} <= set(STATUS_FIELDS) - set(BEAT_FIELDS)
     (tmp_path / "status.json").write_text("{not json", encoding="utf-8")
     with pytest.raises(StatusError):
         read_status(tmp_path)
@@ -986,3 +1025,375 @@ def test_status_tool(tmp_path, capsys):
     out = capsys.readouterr().out.splitlines()
     assert len(out) == 53
     assert out[1].split()[:3] == ["0", "p1-rebench", "queued"]
+
+
+# --------------------------------------------------------------------------- one trainer per run
+# Fix round 1: no second trainer across a queue crash; child-recorded exit codes; minors.
+
+SIG_BITS = (1 << (signal.SIGINT - 1)) | (1 << (signal.SIGTERM - 1)) | (1 << (signal.SIGHUP - 1))
+
+
+def _sig_mask(pid: int, field: str) -> int:
+    text = Path(f"/proc/{pid}/status").read_text(encoding="ascii")
+    return int(re.search(rf"^{field}:\s*([0-9a-f]+)$", text, re.MULTILINE).group(1), 16)
+
+
+def test_run_lock_is_exclusive(tmp_path):
+    assert not run_lock_held(tmp_path)
+    assert not (tmp_path / RUN_LOCK_FILE).exists()  # the probe never creates the file
+    fd = acquire_run_lock(tmp_path)
+    try:
+        assert not os.get_inheritable(fd)  # an exec'ed helper never holds it
+        assert run_lock_held(tmp_path)
+        assert run_lock_holder(tmp_path) == os.getpid()
+        with pytest.raises(RunLocked, match="second trainer"):
+            acquire_run_lock(tmp_path, wait_s=0.1)  # another open file, even in this process
+        code = (
+            "import sys; from jepa_mu.runner.run import acquire_run_lock;"
+            "acquire_run_lock(sys.argv[1], wait_s=0.1)"
+        )
+        r = subprocess.run(
+            [sys.executable, "-I", "-c", code, str(tmp_path)],
+            capture_output=True, text=True, timeout=30, check=False,
+        )  # fmt: skip
+        assert r.returncode != 0 and "RunLocked" in r.stderr
+    finally:
+        os.close(fd)
+    assert not run_lock_held(tmp_path)  # dropped with the fd (or with the process)
+    os.close(acquire_run_lock(tmp_path))
+
+
+def test_run_lock_rides_out_the_queue_probe(tmp_path):
+    (tmp_path / RUN_LOCK_FILE).touch()
+    probe = os.open(tmp_path / RUN_LOCK_FILE, os.O_RDONLY)
+    fcntl.flock(probe, fcntl.LOCK_SH)  # a probe's shared lock, here lingering for 0.2 s
+    t = threading.Timer(0.2, os.close, (probe,))
+    t.start()
+    try:
+        os.close(acquire_run_lock(tmp_path, wait_s=5.0))  # waits it out instead of refusing
+    finally:
+        t.join()
+
+
+def test_signals_are_held_then_delivered_and_never_reach_the_child():
+    got: list[int] = []
+
+    def record(signum, frame):
+        got.append(signum)
+
+    saved = {s: signal.signal(s, record) for s in (signal.SIGTERM, signal.SIGHUP)}
+    show = "print(open('/proc/self/status').read())"
+    try:
+        with q.signals_deferred():
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGHUP)
+            time.sleep(0.05)
+            assert got == []  # held while the block runs
+            child = subprocess.Popen(
+                [sys.executable, "-c", show], stdout=subprocess.PIPE, text=True
+            )
+            status = child.communicate(timeout=30)[0]
+        assert sorted(got) == sorted([signal.SIGTERM, signal.SIGHUP])  # delivered right after
+        assert signal.getsignal(signal.SIGTERM) is record  # handlers restored
+    finally:
+        for s, handler in saved.items():
+            signal.signal(s, handler)
+    blk = int(re.search(r"^SigBlk:\s*(\w+)$", status, re.MULTILINE).group(1), 16)
+    ign = int(re.search(r"^SigIgn:\s*(\w+)$", status, re.MULTILINE).group(1), 16)
+    assert blk & SIG_BITS == 0 and ign & SIG_BITS == 0  # a blocked mask would be inherited
+
+
+def test_interrupt_inside_write_record_never_starts_a_second_trainer(h, monkeypatch):
+    """The reviewer's window probe: Ctrl-C lands while the queue is writing its launch record.
+    The signal waits until the record is on disk, so the restarted queue adopts the child."""
+    qf = h.queue_file([_row(0, A)])
+    h.plans[A] = [{"delay_start": 0.5, "sleep": 0.5}]
+    orig = q._Queue.write_record
+
+    def interrupted(self, rec):
+        os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(0.05)  # an unheld SIGINT would raise KeyboardInterrupt here
+        orig(self, rec)
+
+    monkeypatch.setattr(q._Queue, "write_record", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        h.run(qf)
+    assert (h.runs / q.RECORD_NAME).exists()  # the record made it to disk first
+    (first,) = h.procs
+    assert first.poll() is None  # the child lives on, unsupervised
+    assert _sig_mask(first.pid, "SigBlk") & SIG_BITS == 0
+    monkeypatch.setattr(q._Queue, "write_record", orig)
+    assert h.run(qf) == q.QUEUE_OK
+    assert h.launched == [A]  # adopted: no second launch while the first child lived
+    assert [(r["attempt"], r["outcome"]) for r in h.ledger()] == [("1", "done")]
+
+
+def test_unrecorded_child_holding_the_run_lock_is_adopted(h):
+    """The queue was SIGKILLed between launch and record (nothing can hold SIGKILL): no record,
+    the launch write's preflight status, and a child that holds the run lock but has not
+    written status yet."""
+    qf = h.queue_file([_row(0, A)])
+    run_dir = h.runs / A
+    run_dir.mkdir(parents=True)
+    write_status(
+        run_dir, run_id=A, state="preflight", attempts=1, pid=None, launch_mono=time.monotonic(),
+        launch_utc="2026-11-19T00:00:00.000Z", boot_id=current_boot_id(),
+        susp_offset_start=suspend_offset(),
+    )  # fmt: skip
+    h.plans[A] = [{"lock": True, "delay_start": 0.5}]
+    child = h.spawn(A)
+    assert _wait_for(lambda: run_lock_held(run_dir))
+    assert h.status(A)["state"] == "preflight"  # only the lock says it is alive
+    assert h.run(qf) == q.QUEUE_OK
+    assert h.launched == []
+    assert child.wait(timeout=10) == 0
+    (entry,) = _history(h, A)
+    assert (entry["attempt"], entry["cause"], entry["state"]) == (1, "ok", "done")
+    assert [(r["attempt"], r["outcome"]) for r in h.ledger()] == [("1", "done")]
+
+
+@pytest.mark.parametrize("state", [None, "interrupted", "queued", "blocked", "preflight"])
+def test_foreign_run_lock_halts_and_writes_nothing(h, state):
+    qf = h.queue_file([_row(0, A)])
+    run_dir = h.runs / A
+    run_dir.mkdir(parents=True)
+    if state is not None:  # preflight: an attempt the queue already finished
+        write_status(run_dir, run_id=A, state=state, attempts=1, history=[{"attempt": 1}])
+    before = (run_dir / "status.json").read_bytes() if state else None
+    h.hold_lock(run_dir)
+    assert h.run(qf) == q.QUEUE_HALT
+    assert h.launched == []
+    after = (run_dir / "status.json").read_bytes() if (run_dir / "status.json").exists() else None
+    assert after == before  # the lock holder is the run's writer: not a byte from the queue
+    assert any("did not launch" in ln for ln in h.lines)
+
+
+def test_run_lock_taken_during_preflight_halts_before_launch(h):
+    qf = h.queue_file([_row(0, A)])
+
+    def preflight(row):
+        h.hold_lock(h.runs / row.run_id)  # a run started by hand meanwhile
+        return []
+
+    assert h.run(qf, preflight_fn=preflight) == q.QUEUE_HALT
+    assert h.launched == []
+    assert "attempts" not in h.status(A)  # stopped before the launch write
+
+
+@pytest.mark.parametrize(
+    ("status", "locked", "free"),
+    [
+        (_status("running", mono_s=900.0), q.ADOPT, q.RESTART),  # pid gone, lock still held
+        (_status("running", mono_s=100.0), q.HANG_KILL, q.RESTART),
+        (_status("preflight", attempts=2, history=[{"attempt": 1}], mono_s=900.0), q.ADOPT, q.PREFLIGHT),
+        (_status("preflight", attempts=2, history=[{"attempt": 1}], mono_s=100.0), q.HANG_KILL, q.PREFLIGHT),
+        (_status("preflight", attempts=1, history=[{"attempt": 1}]), q.LOCKED, q.PREFLIGHT),
+        (_status("interrupted"), q.LOCKED, q.ATTEMPT_RULE),
+        (_status("queued"), q.LOCKED, q.PREFLIGHT),
+        (_status("blocked"), q.LOCKED, q.PREFLIGHT),
+        (_status("done"), q.GC, q.GC),
+        (_status("failed"), q.SKIP, q.SKIP),
+    ],
+)  # fmt: skip
+def test_reconcile_treats_a_held_run_lock_as_alive(tmp_path, status, locked, free):
+    run_dir = tmp_path / A
+    run_dir.mkdir()
+    write_status(run_dir, **status)
+    kw = {"pid_alive": lambda p, s: False, "now_mono": NOW, "boot_id": BOOT}
+    assert q.reconcile(run_dir, lock_held=lambda d: True, **kw) == locked
+    assert q.reconcile(run_dir, lock_held=lambda d: False, **kw) == free
+    empty = tmp_path / B
+    empty.mkdir()
+    assert q.reconcile(empty, lock_held=lambda d: True, **kw) == q.LOCKED  # no status.json
+
+
+# --------------------------------------------------------------------------- recorded exits
+
+
+def test_recorded_rc():
+    assert q.recorded_rc({"state": "done", "exit_code": 1}) == 0
+    assert q.recorded_rc({"state": "running", "exit_code": EXIT_IDENTITY}) == EXIT_IDENTITY
+    assert q.recorded_rc({"state": "running", "exit_code": None}) is None
+    assert q.recorded_rc({"state": "running", "exit_code": True}) is None
+    assert q.recorded_rc({"state": "running"}) is None
+
+
+@pytest.mark.parametrize("via", ["status", "record"])
+def test_adopted_child_recorded_refusal_halts(h, via):
+    qf = h.queue_file([_row(0, A)])
+    run_dir = h.runs / A
+    run_dir.mkdir(parents=True)
+    mono = time.monotonic()
+    write_status(
+        run_dir, run_id=A, state="preflight", attempts=1, launch_mono=mono,
+        launch_utc="2026-11-19T00:00:00.000Z", boot_id=current_boot_id(),
+        susp_offset_start=suspend_offset(),
+    )  # fmt: skip
+    h.plans[A] = [
+        {"sleep": 0.5, "rc": EXIT_PREFLIGHT, "exit_code": EXIT_PREFLIGHT,
+         "exit_cause": "PREFLIGHT-FAIL PF02 HEAD moved"},
+    ]  # fmt: skip
+    p = h.spawn(A)
+    if via == "record":
+        record = {
+            "run_id": A, "attempt": 1, "pgid": p.pid, "pgid_starttime": pid_starttime(p.pid),
+            "boot_id": current_boot_id(), "launch_mono": mono,
+            "launch_utc": "2026-11-19T00:00:00.000Z", "susp_offset_start": suspend_offset(),
+        }  # fmt: skip
+        (h.runs / q.RECORD_NAME).write_text(json.dumps(record), encoding="utf-8")
+    else:
+        assert _wait_for(lambda: h.status(A)["state"] == "running")
+    assert h.run(qf) == q.QUEUE_HALT
+    assert h.launched == []  # a refusal never falls through to a relaunch
+    st = h.status(A)
+    assert (st["state"], st["cause"]) == ("blocked", "preflight")
+    assert "PF02 HEAD moved" in st["blocked_reason"]
+    assert [(r["attempt"], r["outcome"]) for r in h.ledger()] == [("1", "lost")]
+    # No process rc was ever available, so the child's record is not a discrepancy to log.
+    assert [e for e in h.events(A) if e["kind"] == "note"] == []
+
+
+def test_child_recorded_done_wins_over_a_nonzero_exit(h):
+    qf = h.queue_file([_row(0, A)])
+    h.plans[A] = [{"process_rc": 1}]  # wrote done, then crashed in teardown
+    assert h.run(qf) == q.QUEUE_OK
+    (entry,) = _history(h, A)
+    assert (entry["state"], entry["cause"], entry["rc"]) == ("done", "ok", 0)
+    assert [(r["attempt"], r["outcome"]) for r in h.ledger()] == [("1", "done")]
+    (note,) = [e for e in h.events(A) if e["kind"] == "note"]
+    assert (note["what"], note["process_rc"], note["recorded_rc"]) == ("exit_discrepancy", 1, 0)
+    assert h.launched == [A]
+
+
+def test_launch_clears_the_previous_attempts_exit_record(h):
+    qf = h.queue_file([_row(0, A)])
+    run_dir = h.runs / A
+    run_dir.mkdir(parents=True)
+    h.budget.parent.mkdir(parents=True)
+    budget.charge(
+        h.budget, run_id=A, attempt=1, category="reserve/lost", wall_s=1.0, cuda_gpu_s=0.0,
+        start_utc="s", end_utc="e", outcome="lost", code_commit=COMMIT,
+    )  # fmt: skip
+    # Attempt 1 was refused and recorded it; a human fixed the cause, so the row runs again.
+    write_status(
+        run_dir, run_id=A, state="blocked", attempts=1, history=[{"attempt": 1}],
+        exit_code=EXIT_PREFLIGHT, exit_cause="PREFLIGHT-FAIL PF02 old",
+    )  # fmt: skip
+    h.plans[A] = [{"rc": 1}, {}]  # a crash that records nothing, then success
+    assert h.run(qf) == q.QUEUE_OK
+    second, third = _history(h, A)[1:]
+    assert (second["attempt"], second["cause"], second["exit_cause"]) == (2, "crash", None)
+    assert (third["attempt"], third["state"]) == (3, "done")
+
+
+# --------------------------------------------------------------------------- minors
+
+
+def test_group_is_emptied_before_the_queue_writes(h):
+    qf = h.queue_file([_row(0, A)])
+    h.plans[A] = [{"straggler": True}]
+    assert h.run(qf) == q.QUEUE_OK
+    grandchild = int((h.runs / A / "grandchild.pid").read_text())
+    assert not pid_alive(grandchild, pid_starttime(grandchild) or -1)  # no waiting needed
+
+
+def test_unreadable_status_does_not_stop_the_hang_clock(h):
+    qf = h.queue_file([_row(0, A)])
+    h.plans[A] = [{"garble": True, "sleep": 30}]
+    t0 = time.monotonic()
+    assert h.run(qf, hang_s=1.0) == q.QUEUE_HALT  # killed as hung; the bad file is a human's
+    assert time.monotonic() - t0 < 10
+    assert [e["kind"] for e in h.events(A)].count("hang_kill") == 1
+    assert h.procs[0].wait(timeout=10) == -signal.SIGTERM
+    assert any("last good beat" in ln for ln in h.lines)
+
+
+def test_write_status_stamps_every_write(tmp_path):
+    t0 = time.monotonic()
+    st = write_status(tmp_path, run_id=A, state="running")
+    assert t0 <= st["mono_s"] <= time.monotonic() and st["last_beat_utc"].endswith("Z")
+    assert write_status(tmp_path, mono_s=5.0)["mono_s"] == 5.0  # an explicit value wins
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        "[1, 2]",
+        json.dumps({"run_id": A}),
+        json.dumps({"run_id": A, "attempt": "x", "pgid": 1, "launch_mono": 1.0,
+                    "susp_offset_start": 0.0}),
+        json.dumps({"run_id": C, "attempt": 1, "pgid": 1, "launch_mono": 1.0,
+                    "susp_offset_start": 0.0}),
+    ],
+)  # fmt: skip
+def test_malformed_launch_record_halts(h, text):
+    qf = h.queue_file([_row(0, A)])
+    h.runs.mkdir(parents=True)
+    (h.runs / q.RECORD_NAME).write_text(text, encoding="utf-8")
+    assert h.run(qf) == q.QUEUE_HALT  # a message, not a traceback
+    assert h.launched == []
+    assert any("launch record" in ln and "halting" in ln for ln in h.lines)
+    assert (h.runs / q.RECORD_NAME).read_text(encoding="utf-8") == text  # kept for the human
+
+
+def test_relative_paths_resolve_against_the_repo_root(h, tmp_path, monkeypatch, capsys):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert q.repo_path(None, h.repo) is None
+    assert q.repo_path(Path("/abs/x"), h.repo) == Path("/abs/x")
+    assert q.repo_path("rr", h.repo) == h.repo / "rr"
+    qf = h.queue_file([_row(0, A)])
+    h.runs = h.repo / "rr"  # where the harness's launcher and readers look
+    rc = q.run_queue(
+        qf, launch=h.launch, repo_root=h.repo, runs_root=Path("rr"),
+        budget_path=Path("ledger.csv"), poll_s=0.02, preflight_fn=lambda row: [],
+        head=lambda root: COMMIT, sleep=h.sleeps.append, out=h.lines.append,
+    )  # fmt: skip
+    assert rc == q.QUEUE_OK
+    assert h.status(A)["state"] == "done"
+    assert (h.repo / "ledger.csv").is_file()
+    assert not (elsewhere / "rr").exists() and not (elsewhere / "ledger.csv").exists()
+    tool = _load_tool("status")
+    monkeypatch.setattr(tool, "REPO_ROOT", h.repo)
+    assert tool.main(["--queue", str(qf), "--runs-root", "rr"]) == 0
+    assert capsys.readouterr().out.splitlines()[1].split()[:3] == ["0", A, "done"]
+
+
+def test_run_default_reads_head_once_and_resolves_paths(tmp_path, monkeypatch):
+    heads, got = [], {}
+    monkeypatch.setattr(q, "git_head", lambda root: heads.append(root) or "e" * 40)
+
+    def launcher(repo_root, commit, **kw):
+        got["launcher"] = (commit, kw)
+        return "LAUNCH"
+
+    def run_queue(queue_csv, **kw):
+        got["queue"] = kw
+        return 0
+
+    monkeypatch.setattr(q, "default_launcher", launcher)
+    monkeypatch.setattr(q, "run_queue", run_queue)
+    rc = q.run_default(
+        Path("q.csv"), repo_root=tmp_path, device="cpu", runs_root=Path("rr"),
+        data_root=Path("dd"), budget_path=Path("b.csv"),
+    )  # fmt: skip
+    assert rc == 0
+    assert heads == [tmp_path]  # one read: env, PF02 and the HEAD-moved check share it
+    assert got["launcher"] == (
+        "e" * 40,
+        {"device": "cpu", "data_root": tmp_path / "dd", "runs_root": tmp_path / "rr",
+         "budget_path": tmp_path / "b.csv"},
+    )  # fmt: skip
+    assert got["queue"] == {
+        "launch": "LAUNCH", "repo_root": tmp_path, "runs_root": tmp_path / "rr",
+        "budget_path": tmp_path / "b.csv", "commit": "e" * 40,
+    }  # fmt: skip
+
+
+def test_given_start_commit_is_the_one_checked(h):
+    qf = h.queue_file([_row(0, A)])
+    assert h.run(qf, commit="e" * 40) == q.QUEUE_HALT  # head() says c..., the start was e...
+    assert h.launched == []
+    assert any("!= queue start commit" in ln for ln in h.lines)
