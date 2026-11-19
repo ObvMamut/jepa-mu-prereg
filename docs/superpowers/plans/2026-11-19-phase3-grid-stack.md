@@ -308,11 +308,12 @@ def cap_s(xs: Sequence[float]) -> float                                # statist
 `_check(cfg, *, cells_csv)` passes `cells_csv` to `seed_cell_int` (today it calls `seed_cell_int(rid, _rows())`, resolve.py:391).
 
 **`_check` rules,** gated on kind (C G-11), stated relative to E = `dataset.epoch_cap` (R22). Tabular has E null (resolve.py:148–151), so its rules are the checkable predicates in brackets; 50 is the time-cap floor (`tabular_time_cap` never returns less). P1 kinds are unchanged, except that `hfix` must be false.
-- **P final:** schedule = max = E [schedule = max ≥ 50]; plateau on; hfix ⇔ seed 0; `lr` null; amendment ≥ 1.
+- **Every grid kind** (sweep, final, anchor, rand): `run.amendment` ≥ 1 (D G-21; R-T2b). `sweep` and `final` only in p2–p5.
+- **P final:** schedule = max = E [schedule = max ≥ 50]; plateau on; hfix ⇒ seed 0, and seed 0 ∧ ¬hfix ⇒ amendment ≥ 2 (ladder item 3, R-T2a); `lr` null.
 - **S final:** schedule = E [≥ 50]; max = 3·schedule; plateau on; hfix off; `lr` and `compute_cap_gpu_s` null.
 - **P sweep:** schedule = E [≥ 50]; max = `p_sweep_epochs(schedule)`; plateau off; hfix off; seed 0; `lr == SWEEP_LRS[suffix]`.
 - **S sweep:** schedule = E [≥ 50]; max = 3·schedule; plateau off; hfix off; seed 0; `lr == SWEEP_LRS[suffix]`; `compute_cap_gpu_s` null.
-- **Anchor:** phase p6; arm jepa; schedule = max = E (cifar100's 200); hfix ⇔ seed 0; `lr == 1e-3`.
+- **Anchor:** phase p6; arm jepa; schedule = max = E (cifar100's 200); hfix ⇒ seed 0, and seed 0 ∧ ¬hfix ⇒ amendment ≥ 2 (R-T2a); `lr == 1e-3`.
 - **Rand:** arm rand; `lr` and `compute_cap_gpu_s` null; schedule = E [≥ 50]; `max_epochs == 0`; plateau off; hfix off; a grid phase p2–p5.
 - **An mb id:** `trainer.micro_batch` equals the id's value. An unsuffixed p1 id has 256.
 
