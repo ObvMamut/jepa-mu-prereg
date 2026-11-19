@@ -1998,6 +1998,27 @@ def test_runqueue_cpu_needs_scratch_root(tmp_path, capsys):
     assert [kw["results_root"] for kw in calls] == [tmp_path / "root", None]
 
 
+def test_runqueue_cuda_refuses_any_root(tmp_path, capsys):
+    """T21 review (b): runner.run refuses --root on CUDA (exit 2), so a CUDA queue with any
+    --root, the repository's own spelling included, would block every train row. The tool
+    refuses it up front, before the inhibitor re-exec and before any queue runs."""
+    tool = _load_tool("runqueue")
+
+    def no_exec(*a):
+        raise AssertionError("must not re-exec a refused queue")
+
+    def no_run(*a, **kw):
+        raise AssertionError("must not run a refused queue")
+
+    cuda = ["--queue", str(P1A), "--lid", "allow", "--device", "cuda"]
+    for root in (str(tmp_path / "root"), str(REPO), "."):
+        capsys.readouterr()
+        rc = tool.main([*cuda, "--root", root], environ={}, which=lambda n: "/x",
+                       execvpe=no_exec, run=no_run)  # fmt: skip
+        assert rc == 2, root
+        assert "refusing --root with --device cuda" in capsys.readouterr().err
+
+
 # ----------------------------------------------------------------- rows_state and reconcile
 
 

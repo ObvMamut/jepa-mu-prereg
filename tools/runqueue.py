@@ -119,6 +119,14 @@ def main(
             file=sys.stderr,
         )
         return 2
+    if args.device == "cuda" and args.root is not None:
+        print(
+            "refusing --root with --device cuda: --root is the CPU rehearsal's (R21, R22), and "
+            "runner.run refuses it on CUDA (exit 2), so every train row would block; run the GPU "
+            "queue without --root.",
+            file=sys.stderr,
+        )
+        return 2
     environ = os.environ if environ is None else environ
     if environ.get(INHIBITED_ENV) != "1":
         cmd = inhibit_argv(args.lid, argv, which=which)
