@@ -70,13 +70,26 @@ def _smoke_dirs(tmp_path: Path) -> tuple[Path, Path]:
     return runs, data_root
 
 
+ROW = q.QueueRow(3, *p1.EVAL_TIMING_ROW[:2], (), 1, "row1/eval")
+
+
+def _queue_argv(**ops) -> list[str]:
+    """What the queue runs for the row, after ``uv run``: ``python -I tools/eval_timing.py ...``."""
+    argv = q.child_command(ROW, **ops)
+    return argv[len(q.UV_RUN) :]
+
+
 def test_bench_command_is_the_tool_and_its_argv_parses(tool):
-    """The queue starts the row as ``tools/eval_timing.py --i-confirm-gpu --budget <ledger>``."""
-    argv = q.child_command(q.QueueRow(3, *p1.EVAL_TIMING_ROW[:2], (), 1, "row1/eval"),
-                           budget_path=Path("/b.csv"))  # fmt: skip
-    tail = argv[argv.index("tools/eval_timing.py") + 1 :]
-    args = tool.parser().parse_args(tail)
-    assert (args.i_confirm_gpu, args.device, args.budget) == (True, "cuda", Path("/b.csv"))
+    """The queue forwards ``--device``, ``--data-root`` and ``--runs-root`` (never the ledger
+    path: the tool charges nothing), and the tool's parser takes exactly that argv."""
+    argv = _queue_argv(device="cpu", data_root=Path("/d"), runs_root=Path("/r"),
+                       budget_path=Path("/b.csv"))  # fmt: skip
+    assert argv[:4] == ["python", "-I", "tools/eval_timing.py", "--i-confirm-gpu"]
+    args = tool.parser().parse_args(argv[3:])
+    assert (args.i_confirm_gpu, args.device) == (True, "cpu")
+    assert (args.data_root, args.runs_root) == (Path("/d"), Path("/r"))
+    assert "--budget" not in argv
+    assert tool.parser().parse_args(_queue_argv()[3:]).device == "cuda"  # the production queue
 
 
 def test_refuses_the_gpu_without_confirmation(tool, capsys):
@@ -89,8 +102,9 @@ def test_refuses_the_gpu_without_confirmation(tool, capsys):
 
 @pytest.mark.slow  # 6-13 s here: a torch-importing subprocess, 2 extractions and 18 probe fits
 def test_eval_timing_on_cpu(tmp_path):
-    """The tool as the queue starts it (``python -I tools/eval_timing.py``, in its own process,
-    so its process-wide torch flags stay there), on the CPU and with the ledger path passed."""
+    """The tool as a ``--device cpu`` queue starts it: the queue's own argv, in its own process
+    (so the tool's process-wide torch flags stay there); only ``--out`` is added, to keep the
+    result out of the repository."""
     runs, data_root = _smoke_dirs(tmp_path)
     out, budget = tmp_path / "results" / "p1" / "eval_timing.json", tmp_path / "budget.csv"
     env = {
@@ -100,8 +114,8 @@ def test_eval_timing_on_cpu(tmp_path):
         "CUDA_VISIBLE_DEVICES": "",
         "OMP_NUM_THREADS": "4",
     }
-    cmd = [sys.executable, "-I", "tools/eval_timing.py", "--device", "cpu", "--runs-root",
-           str(runs), "--data-root", str(data_root), "--out", str(out), "--budget", str(budget)]  # fmt: skip
+    argv = _queue_argv(device="cpu", data_root=data_root, runs_root=runs, budget_path=budget)
+    cmd = [sys.executable, *argv[1:], "--out", str(out)]  # argv[0] is "python"
     r = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=300,
                        check=False)  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr

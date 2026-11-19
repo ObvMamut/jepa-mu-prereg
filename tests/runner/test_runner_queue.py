@@ -914,9 +914,20 @@ def test_child_command_and_env():
     assert argv[-6:] == ["--device", "cpu", "--data-root", "/d", "--runs-root", "/r"]
     bench = q.child_command(_row(0, "p1-rebench", kind="bench"), budget_path=Path("/b.csv"))
     assert bench[-4:] == ["tools/thermal_rebench.py", "--i-confirm-gpu", "--budget", "/b.csv"]
-    evaltiming = q.child_command(_row(3, "p1-evaltiming", kind="bench"), budget_path=Path("/b"))
+    # Bench rows get the operational flags their BenchCommand declares, and only those.
+    ops = {
+        "device": "cpu",
+        "data_root": Path("/d"),
+        "runs_root": Path("/r"),
+        "budget_path": Path("/b"),
+    }
+    rebench = q.child_command(_row(0, "p1-rebench", kind="bench"), **ops)
+    assert rebench[5:] == ["python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu",
+                           "--budget", "/b"]  # fmt: skip
+    evaltiming = q.child_command(_row(3, "p1-evaltiming", kind="bench"), **ops)
     assert evaltiming[5:] == ["python", "-I", "tools/eval_timing.py", "--i-confirm-gpu",
-                              "--budget", "/b"]  # fmt: skip
+                              "--device", "cpu", "--data-root", "/d", "--runs-root", "/r"]  # fmt: skip
+    assert q.child_command(row, **ops)[-6:] == argv[-6:]  # a train row never gets --budget
     with pytest.raises(ValueError):
         q.child_command(_row(0, "p1-otherbench", kind="bench"))
     env = q.child_env(COMMIT, device="cpu", environ={"HOME": "/h", "PATH": "/p", "SECRET": "x"})

@@ -757,6 +757,39 @@ def test_resume_into_stop_replays_stop(tiny, monkeypatch, tmp_path):
     assert weights_equal(a, torch.load(tmp_path / "res" / "primary.pt", weights_only=True))
 
 
+def test_peak_vram_is_run_wide(tiny, monkeypatch, tmp_path):
+    """Ruling (Task 14b review): the outcome's peak VRAM is the run's, not the last process's.
+    ``process_peak_vram`` stands in for CUDA's per-process peak (nothing touches CUDA). Process
+    1 peaks at X, writes its stopping checkpoint and crashes before primary.pt; the replay
+    peaks at Y < X and must still report X. On the CPU the checkpoint carries 0 and the
+    outcome None."""
+    cfg, data = cfg_for(max_epochs=3), tiny_data()
+    ref, _ = train(cfg, data, tmp_path / "cpu")
+    last = torch.load(tmp_path / "cpu" / "ckpt" / "last.pt", weights_only=False)
+    assert (ref.peak_vram_bytes, last["counters"]["peak_vram_bytes"]) == (None, 0)
+
+    x, y = 3 * 2**30, 1 * 2**30
+    run_dir, real = tmp_path / "run", tl.write_weights
+
+    def crash_on_primary(path, *a, **k):
+        if Path(path).name == "primary.pt":
+            raise _Crash("simulated crash before primary.pt")
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(tl, "process_peak_vram", lambda device: x)
+    monkeypatch.setattr(tl, "write_weights", crash_on_primary)
+    with pytest.raises(_Crash):
+        train(cfg, data, run_dir)
+    last = torch.load(run_dir / "ckpt" / "last.pt", weights_only=False)
+    assert last["counters"]["peak_vram_bytes"] == x
+    monkeypatch.setattr(tl, "write_weights", real)
+    monkeypatch.setattr(tl, "process_peak_vram", lambda device: y)
+    out, _ = train(cfg, data, run_dir)
+    assert out.resumed and out.peak_vram_bytes == x
+    (stop,) = events(run_dir, "stop")
+    assert stop["replayed"] is True and stop["peak_vram_bytes"] == x
+
+
 def test_summary_unchanged_by_copy_records(tiny, tmp_path):
     """The stop copies duplicate cadence steps; trajectory_summary's first-logged-wins rule
     makes them invisible to every per-run summary."""

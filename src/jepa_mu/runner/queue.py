@@ -197,11 +197,30 @@ _REFUSALS = {
 BLOCKING_CAUSES = frozenset(_REFUSALS.values())
 
 UV_RUN = ("uv", "run", "--frozen", "--offline", "--no-sync")
-# bench rows: run_id -> command after UV_RUN. The re-bench charges its own attempt (row3/rebench);
-# the eval-timing pass (R16) does not, so finish() charges it like any other attempt.
+# The operational flags child_command can pass, in the order it passes them.
+OPERATIONAL_FLAGS = ("--device", "--data-root", "--runs-root", "--budget")
+TRAIN_FLAGS = frozenset({"--device", "--data-root", "--runs-root"})  # runner.run's
+
+
+@dataclass(frozen=True)
+class BenchCommand:
+    """A bench row's tool: its argv after ``UV_RUN``, and the operational flags it accepts. Only
+    those are forwarded: a tool given a flag it does not define would exit 2 (usage)."""
+
+    argv: tuple[str, ...]
+    flags: frozenset[str]
+
+
+# The re-bench charges its own attempt (row3/rebench), so it takes the ledger path; the
+# eval-timing pass (R16) does not charge, so finish() charges it like any other attempt.
 BENCH_COMMANDS = {
-    "p1-rebench": ("python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu"),
-    "p1-evaltiming": ("python", "-I", "tools/eval_timing.py", "--i-confirm-gpu"),
+    "p1-rebench": BenchCommand(
+        ("python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu"), frozenset({"--budget"})
+    ),
+    "p1-evaltiming": BenchCommand(
+        ("python", "-I", "tools/eval_timing.py", "--i-confirm-gpu"),
+        frozenset({"--device", "--data-root", "--runs-root"}),
+    ),
 }
 
 _INT_RE = re.compile(r"\d+")
@@ -602,19 +621,20 @@ def child_command(
     """The child argv. Train rows: ``uv run --frozen --offline --no-sync python -I -m
     jepa_mu.runner.run <run_id>`` (digest 06 §1.5) plus the operational flags given. ``--no-sync``
     because a plain ``uv run`` would first repair the venv, and the child's own preflight (PF06)
-    must see the venv as it is (the Task 12 ruling for verify). Bench rows: their tool."""
+    must see the venv as it is (the Task 12 ruling for verify). Bench rows: their tool, with the
+    operational flags its :class:`BenchCommand` accepts. Train rows never get ``--budget``."""
     if row.kind == "bench":
         if row.run_id not in BENCH_COMMANDS:
             raise ValueError(f"no command known for bench row {row.run_id}")
-        argv = [*UV_RUN, *BENCH_COMMANDS[row.run_id]]
-        return argv + (["--budget", str(budget_path)] if budget_path is not None else [])
-    argv = [*UV_RUN, "python", "-I", "-m", "jepa_mu.runner.run", row.run_id]
-    if device is not None:
-        argv += ["--device", device]
-    if data_root is not None:
-        argv += ["--data-root", str(data_root)]
-    if runs_root is not None:
-        argv += ["--runs-root", str(runs_root)]
+        cmd = BENCH_COMMANDS[row.run_id]
+        argv, accepted = [*UV_RUN, *cmd.argv], cmd.flags
+    else:
+        argv = [*UV_RUN, "python", "-I", "-m", "jepa_mu.runner.run", row.run_id]
+        accepted = TRAIN_FLAGS
+    values = dict(zip(OPERATIONAL_FLAGS, (device, data_root, runs_root, budget_path), strict=True))
+    for flag in OPERATIONAL_FLAGS:
+        if flag in accepted and values[flag] is not None:
+            argv += [flag, str(values[flag])]
     return argv
 
 

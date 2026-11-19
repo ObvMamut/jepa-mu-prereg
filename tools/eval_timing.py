@@ -13,9 +13,10 @@ GPU (a few minutes), so on CUDA it refuses to start without ``--i-confirm-gpu`` 
 
     uv run --frozen --offline python -I tools/eval_timing.py --i-confirm-gpu
 
-The queue charges the attempt's wall time to ``row1/eval``; the tool charges nothing itself.
-``--budget`` is accepted because the queue passes the ledger path to every bench row, and is
-otherwise unused. ``--device cpu`` runs the same pass on the CPU, for tests and rehearsals.
+The queue charges the attempt's wall time to ``row1/eval``; the tool charges nothing itself, so
+it takes no ledger path. The queue forwards its operational flags (``--device``,
+``--data-root``, ``--runs-root``: ``runner.queue.BENCH_COMMANDS``), so a ``--device cpu``
+rehearsal queue runs the same pass on the CPU, as the tests do.
 """
 
 from __future__ import annotations
@@ -42,7 +43,6 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--runs-root", type=Path, default=Path("runs"))
     ap.add_argument("--data-root", type=Path, default=None, help="default: data/")
     ap.add_argument("--out", type=Path, default=OUT)
-    ap.add_argument("--budget", type=Path, default=None, help="accepted from the queue; unused")
     return ap
 
 

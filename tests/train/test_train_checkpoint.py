@@ -65,7 +65,7 @@ def _payload(step: int = 4, seed: int = 0) -> dict:
         "weights": weights,
         "best_weights": {k: state_to_cpu(v) for k, v in weights.items()},
         "optimizer": opt.state_dict(),
-        "counters": {"step": step, "epoch": 1},
+        "counters": {"step": step, "epoch": 1, "peak_vram_bytes": 0},
         "lr_at_step": 1e-3,
         "rng": capture_rng(data=data_gen, mask=mask_gen),
         "stopper": stopper.state_dict(),
@@ -317,7 +317,9 @@ def test_fallback_warns_only_after_prev_is_accepted(tmp_path):
     foreign = _payload(step=4)
     foreign["identity"] = dataclasses.asdict(dataclasses.replace(IDENT, config_hash="d" * 64))
     save_checkpoint(tmp_path, foreign)
-    save_checkpoint(tmp_path, {**foreign, "counters": {"step": 8, "epoch": 2}})
+    save_checkpoint(
+        tmp_path, {**foreign, "counters": {"step": 8, "epoch": 2, "peak_vram_bytes": 0}}
+    )
     last = tmp_path / "ckpt" / "last.pt"
     last.write_bytes(last.read_bytes()[:100])
     with warnings.catch_warnings():

@@ -64,7 +64,7 @@ PAYLOAD_KEYS: frozenset[str] = frozenset(
         "weights",  # {name: state_dict}: online encoder, predictor or head, EMA teacher
         "best_weights",  # same structure, or None (the in-RAM best copy, R8)
         "optimizer",  # AdamW state_dict
-        "counters",  # {step, epoch}; checkpoints land on epoch boundaries
+        "counters",  # {step, epoch, peak_vram_bytes}; checkpoints land on epoch boundaries
         "lr_at_step",  # stored to validate the schedule position on resume
         "rng",  # utils.seeding.capture_rng, incl. stream-1 data and stream-2 mask generators
         "stopper",  # PlateauStopper.state_dict()
@@ -83,7 +83,8 @@ not in ``PAYLOAD_KEYS``: it describes the read, not the run, so it is never writ
 
 _SUBKEYS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
-        "counters": frozenset({"step", "epoch"}),
+        # peak_vram_bytes: the run-wide peak so far, over every process (0 on the CPU)
+        "counters": frozenset({"step", "epoch", "peak_vram_bytes"}),
         "flags": frozenset({"pred_init_gain_applied", "step0_mu_sha256"}),
         "primary": frozenset({"best_epoch", "plateau_fired", "stop_epoch"}),
     }

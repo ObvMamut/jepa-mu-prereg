@@ -244,8 +244,10 @@ class RunOutcome:
 
     ``epochs_trained`` counts epoch boundaries reached (validated), so an epoch cut by
     divergence does not count; a ``max_steps`` run that stops mid-epoch counts that epoch.
-    ``gpu_s`` is cumulative over every attempt of the run; ``peak_vram_bytes`` is this
-    process's ``torch.cuda.max_memory_allocated`` (None on the CPU).
+    ``gpu_s`` is cumulative over every attempt of the run, and so is ``peak_vram_bytes``: the
+    largest ``torch.cuda.max_memory_allocated`` of any process of the run, carried across
+    resumes in the checkpoint's ``counters`` (ruling, Task 14b review). A replayed stop thus
+    reports the training peak, not the replay's own. None on the CPU.
     """
 
     stopped_by: StopReason
@@ -304,6 +306,12 @@ def _determinism_warnings_to_events(run_dir: Path) -> Iterator[None]:
 
         warnings.showwarning = route
         yield
+
+
+def process_peak_vram(device: torch.device) -> int | None:
+    """This process's ``torch.cuda.max_memory_allocated`` on CUDA; None on the CPU. A module
+    function, so a CPU test can stand in a per-process peak without touching CUDA."""
+    return torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None
 
 
 class _Beat:
@@ -419,6 +427,7 @@ class _Training:
         self.step = 0  # optimizer steps completed
         self.epoch = 0  # epoch boundaries reached
         self.gpu_s = 0.0
+        self.peak_vram0 = 0  # the run-wide peak of the earlier processes (from the checkpoint)
         self.best_weights: dict | None = None
         self.cursor: int | None = None  # last durably appended cadence snapshot step
         self.sv_c0: list[float] | None = None
@@ -536,6 +545,7 @@ class _Training:
         arm.load_extra_state(ckpt["rng"]["arm"])
         self.stopper.load_state_dict(ckpt["stopper"])
         self.step = int(ckpt["counters"]["step"])
+        self.peak_vram0 = int(ckpt["counters"]["peak_vram_bytes"])
         self.gpu_s = float(ckpt["gpu_s"])
         self.cursor = ckpt["snapshot_cursor"]
         self.sv_c0 = ckpt["sv_c0"]
@@ -741,7 +751,11 @@ class _Training:
             "weights": _weights_of(arm),
             "best_weights": self.best_weights,
             "optimizer": arm.optimizer.state_dict(),
-            "counters": {"step": self.step, "epoch": self.epoch},
+            "counters": {
+                "step": self.step,
+                "epoch": self.epoch,
+                "peak_vram_bytes": self._run_peak_vram() or 0,
+            },
             "lr_at_step": lr_at(self.step, cfg.lr, self.spe, self.sched, cfg.trainer.eta_min_ratio),
             "rng": {**capture_rng(data=self.rng_data), "arm": arm.extra_state()},
             "stopper": self.stopper.state_dict(),
@@ -755,6 +769,14 @@ class _Training:
                 "stop_epoch": self.stop_epoch,
             },
         }
+
+    def _run_peak_vram(self) -> int | None:
+        """The run-wide peak: the earlier processes' (checkpointed) and this one's, whichever is
+        larger; None when no process ever measured one (a CPU run)."""
+        here = process_peak_vram(self.device)
+        if here is None:
+            return self.peak_vram0 or None
+        return max(self.peak_vram0, int(here))
 
     def _ckpt_dir(self) -> Path:
         ckpt = self.run_dir / CKPT_DIR
@@ -823,7 +845,7 @@ class _Training:
         write_weights(run_dir / PRIMARY_PT, primary)
         if reason == "diverged" and self.best_weights is not None:
             write_weights(self._ckpt_dir() / BEST_PT, self.best_weights)  # no stop checkpoint
-        peak = torch.cuda.max_memory_allocated(self.device) if self.device.type == "cuda" else None
+        peak = self._run_peak_vram()
         event(run_dir, "stop", SOURCE, stopped_by=reason, epoch=self.epoch, step=self.step,
               ckpt_s=self.stop_ckpt_s, final_snapshot_s=final_s,
               primary_snapshot_s=primary_s, t_stop_s=time.perf_counter() - t0,

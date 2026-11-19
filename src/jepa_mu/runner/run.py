@@ -20,7 +20,8 @@ What ``main`` does, in order (and why that order)
    (cuBLAS reads it when CUDA initializes, so it cannot be set later), and for ``--device cpu``
    ``CUDA_VISIBLE_DEVICES=""``: on this machine even a CPU optimizer step creates a CUDA context
    while a GPU is visible.
-3. **Preflight** (``runner.preflight``, PF01-PF11, plus the child's own RUNCFG check below).
+3. **Preflight** (``runner.preflight``, PF01-PF11, plus the child's own run-directory checks,
+   RUNCFG and RUNDEV, below).
    ``PF02``'s expected commit is the queue's start commit (``JEPA_MU_QUEUE_COMMIT``) when the
    queue launched the child, else ``HEAD``. Every failure is printed, one line each; any line
    means exit 3.
@@ -44,35 +45,44 @@ What ``main`` does, in order (and why that order)
 
 Exceptions become exit codes (R17): a returned ``RunOutcome`` (``diverged`` included) is 0,
 ``IdentityMismatch`` 4, ``torch.OutOfMemoryError`` 5, ``CheckpointCorrupt`` 6, a config that
-cannot be read or an arm with no trainer 2. Anything else propagates: Python exits 1, a crash.
-On *every* exit after the lock, the child's last act is to record ``exit_code`` and
-``exit_cause`` (and its final ``cuda_gpu_s`` when known) in ``status.json``; for a crash that
-happens on the way out, before the exception propagates. The success record is the same write
-as state ``done``, so the two can never disagree.
+cannot be read or an arm with no trainer 2, and a ``data.registry.IntegrityError`` while the
+data loads 3 (``data_integrity: ...``; ruling M3: corrupt processed data is a refusal for a
+human, not a crash to retry). Anything else propagates: Python exits 1, a crash. On every exit
+after the lock (but a refused test skip, below), the child's last act is to record
+``exit_code`` and ``exit_cause`` (and its final ``cuda_gpu_s`` when known) in ``status.json``;
+for a crash that happens on the way out, before the exception propagates. The success record
+is the same write as state ``done``, so the two can never disagree.
 
-The run-directory config check (RUNCFG)
----------------------------------------
+The run-directory checks (RUNCFG, RUNDEV)
+-----------------------------------------
 PF07 proves that ``configs/runs/<id>.yaml`` is the pinned file, but a restarted run reads its
 *copy* in the run directory. If the committed file changed after the run started (a regenerated
 config, committed with a new manifest), PF07 passes and the checkpoint identity, which hashes
 the copy, matches too: the run would resume under the old bytes while its id names the new
-ones. So the child adds one preflight line of its own: ``PREFLIGHT-FAIL RUNCFG`` when an
-existing copy is not byte-identical to the committed config. A human decides (keep the old run
-under another name, or restore the config).
+ones. So the child adds a preflight line of its own: ``PREFLIGHT-FAIL RUNCFG`` when an existing
+copy is not byte-identical to the committed config. A human decides (keep the old run under
+another name, or restore the config).
+
+``PREFLIGHT-FAIL RUNDEV`` guards the device the same way, from ``meta.json``'s ``starts``: a
+start on a device other than an earlier start's (a run trains on one device from its first
+step; CPU and GPU numerics differ), and on CUDA any earlier start whose preflight was skipped
+(a test run directory must never become a GPU run).
 
 The test-only preflight skip
 ----------------------------
 The real preflight cannot pass in a test (it runs ``nvidia-smi``, wants AC power, a clean tree
 and a recorded baseline), so the end-to-end test needs a way past it. It is an environment
-variable, ``JEPA_MU_TEST_SKIP_PREFLIGHT=cpu-only-test``, which three things keep away from
+variable, ``JEPA_MU_TEST_SKIP_PREFLIGHT=cpu-only-test``, which these things keep away from
 production: the queue starts every child with a minimal whitelisted environment
-(``runner.queue.child_env``) that never carries it; it is honoured only with ``--device cpu``,
-and on a CUDA run it is itself a refusal (``PREFLIGHT-FAIL TESTSKIP``, exit 3), so no GPU run
-can ever skip its checks; and a skipped run says so in ``meta.json`` (``"preflight":
-"skipped-test-only"``), on stderr and in ``events.jsonl``. It skips the whole preflight,
-RUNCFG included, which is what lets the test train a shrunk copy of a committed config. In-
-process tests inject ``main(..., preflight_fn=...)`` instead, a parameter no command line can
-reach.
+(``runner.queue.child_env``) that never carries it; it is honoured only with ``--device cpu``
+and a run directory outside ``<repo>/runs`` (where the queue keeps the real runs), and any
+other use is itself a refusal (``PREFLIGHT-FAIL TESTSKIP``, exit 3) that writes nothing beyond
+the lock, so no GPU run and no run in ``runs/`` can ever skip its checks; RUNDEV keeps a
+skipped run directory from later becoming a CUDA run; and a skipped run says so in
+``meta.json`` (``"preflight": "skipped-test-only"``), on stderr and in ``events.jsonl``. It
+skips the whole preflight, the run-directory checks included, which is what lets the test train
+a shrunk copy of a committed config. In-process tests inject ``main(..., preflight_fn=...)``
+instead, a parameter no command line can reach.
 
 ``--preflight-only`` runs the same checks, prints them and exits 0 or 3. It takes no lock and
 writes nothing, not even the run directory: an empty run directory would make the queue halt on
@@ -86,7 +96,8 @@ produce two trainers: whichever child comes second fails to take the lock and re
 Exit codes (R17)
 ----------------
 ``0`` finished (``stopped_by=diverged`` included: a divergence is a normal stop, never retried);
-``2`` usage; ``3`` preflight refused; ``4`` resume identity refused (config or manifest hash
+``2`` usage; ``3`` preflight refused, or the processed data failed its integrity check while
+loading (``exit_cause`` ``data_integrity: ...``); ``4`` resume identity refused (config or manifest hash
 changed); ``5`` CUDA out of memory; ``6`` checkpoint corrupt (both ``last.pt`` and ``prev.pt``).
 Any other code, or death by a signal, is a crash. The queue turns 2/3/4/6 into ``blocked`` (a
 human must look: retrying cannot help), 5 into ``interrupted`` with cause ``oom``, and the rest
@@ -538,6 +549,7 @@ SOURCE = "runner"  # the ``source`` of the events main writes
 CUBLAS_WORKSPACE_CONFIG = ":4096:8"
 TEST_SKIP_ENV, TEST_SKIP_VALUE = "JEPA_MU_TEST_SKIP_PREFLIGHT", "cpu-only-test"
 PREFLIGHT_PASSED, PREFLIGHT_SKIPPED = "passed", "skipped-test-only"
+TESTSKIP_REFUSED = "refused-test-skip"  # a misused skip: refused, and nothing is written
 TRAINABLE_ARMS = ("jepa", "sup")  # Arm R (rand) is Phase 3 (R1)
 EXIT_CRASH = 1  # what Python exits with on an uncaught exception
 EXIT_INTERRUPTED = 130  # SIGINT (Ctrl-C) on a run started by hand: 128 + 2
@@ -584,20 +596,38 @@ def preflight_context(
     )
 
 
-def run_dir_checks(run_dir: Path, run_id: str, repo_root: Path) -> list[str]:
-    """RUNCFG (module docstring): an existing run-directory copy must still be byte-identical
-    to the committed config. No copy yet, or no committed config (PF07 reports that): no line."""
-    copy = Path(run_dir) / RUN_CONFIG
+def run_dir_checks(run_dir: Path, run_id: str, repo_root: Path, device: str) -> list[str]:
+    """The child's own preflight lines about the run directory (module docstring).
+
+    * RUNCFG: an existing run-directory copy must still be byte-identical to the committed
+      config. No copy yet, or no committed config (PF07 reports that): no line.
+    * RUNDEV: every earlier start in ``meta.json`` ran on this device, and on CUDA none of them
+      had its preflight skipped. A run is trained on one device from its first step, and a run
+      directory that began as a test run never becomes a GPU run."""
+    run_dir = Path(run_dir)
+    lines = []
+    copy = run_dir / RUN_CONFIG
     source = Path(repo_root) / "configs" / "runs" / f"{run_id}.yaml"
-    if not copy.is_file() or not source.is_file() or copy.read_bytes() == source.read_bytes():
-        return []
-    line = (
-        f"PREFLIGHT-FAIL RUNCFG {copy} (sha256 {sha256_file(copy)[:12]}) differs from "
-        f"configs/runs/{run_id}.yaml (sha256 {sha256_file(source)[:12]}): the committed config "
-        "changed after this run started; keep the old run under another name or restore the "
-        "config"
-    )
-    return [line]
+    if copy.is_file() and source.is_file() and copy.read_bytes() != source.read_bytes():
+        lines.append(
+            f"PREFLIGHT-FAIL RUNCFG {copy} (sha256 {sha256_file(copy)[:12]}) differs from "
+            f"configs/runs/{run_id}.yaml (sha256 {sha256_file(source)[:12]}): the committed "
+            "config changed after this run started; keep the old run under another name or "
+            "restore the config"
+        )
+    meta = run_dir / META_FILE
+    starts = json.loads(meta.read_text(encoding="utf-8"))["starts"] if meta.is_file() else []
+    if other := sorted({str(s["device"]) for s in starts} - {device}):
+        lines.append(
+            f"PREFLIGHT-FAIL RUNDEV {run_dir} was started on {', '.join(other)}; this start is "
+            f"--device {device}: a run trains on one device from its first step"
+        )
+    if device == "cuda" and any(s["preflight"] == PREFLIGHT_SKIPPED for s in starts):
+        lines.append(
+            f"PREFLIGHT-FAIL RUNDEV {run_dir} has a start whose preflight was skipped (a test "
+            "run); a CUDA run must be preflighted from its first start"
+        )
+    return lines
 
 
 def child_preflight(
@@ -608,24 +638,30 @@ def child_preflight(
     preflight_fn: Callable[[PreflightContext], list[str]],
     environ: Mapping[str, str] | None = None,
 ) -> tuple[list[str], str]:
-    """``(failure lines, how)``: the launch preflight plus RUNCFG, or the test-only skip.
+    """``(failure lines, how)``: the launch preflight plus the run-directory checks, or the
+    test-only skip.
 
     ``how`` is :data:`PREFLIGHT_PASSED` or :data:`PREFLIGHT_SKIPPED` when there is no line. The
-    skip (module docstring) is honoured only as exactly ``TEST_SKIP_VALUE`` on ``--device cpu``;
-    any other use of the variable is itself a refusal, so it can never quietly skip a GPU run."""
+    skip (module docstring) is honoured only as exactly ``TEST_SKIP_VALUE``, on ``--device
+    cpu``, for a run directory outside ``<repo>/runs``. Any other use of the variable is itself
+    a refusal (``how`` :data:`TESTSKIP_REFUSED`), so it can never quietly skip a GPU run or
+    leave a skipped run where the queue keeps real ones."""
     environ = os.environ if environ is None else environ
     skip = environ.get(TEST_SKIP_ENV)
     if skip is not None:
-        if skip == TEST_SKIP_VALUE and device == "cpu":
+        runs = (Path(repo_root) / "runs").resolve()
+        in_runs = Path(run_dir).resolve().is_relative_to(runs)
+        if skip == TEST_SKIP_VALUE and device == "cpu" and not in_runs:
             return [], PREFLIGHT_SKIPPED
         line = (
             f"PREFLIGHT-FAIL TESTSKIP {TEST_SKIP_ENV}={skip!r} is set; the test-only skip is "
-            f"honoured only as {TEST_SKIP_VALUE!r} with --device cpu"
+            f"honoured only as {TEST_SKIP_VALUE!r} with --device cpu and a run directory "
+            f"outside {runs}"
         )
-        return [line], "refused"
+        return [line], TESTSKIP_REFUSED
     lines = [
         *preflight_fn(preflight_context(run_id, repo_root, environ)),
-        *run_dir_checks(run_dir, run_id, repo_root),
+        *run_dir_checks(run_dir, run_id, repo_root, device),
     ]
     return lines, PREFLIGHT_PASSED
 
@@ -649,7 +685,10 @@ def record_exit(run_dir: Path, run_id: str, code: int, cause: str, **fields: Any
 class _Beats:
     """The heartbeat handed to the loop: :func:`beat_writer`, plus a memory of the last values
     the loop sent, so an attempt that ends in a refusal or an OOM can still record its
-    ``cuda_gpu_s`` (the writer itself may have rate-limited the last beat away)."""
+    ``cuda_gpu_s`` (the writer may have rate-limited that beat away). It is only the last value
+    the loop *forwarded*: the loop meters at epoch boundaries and throttles its own beats, so it
+    can lag the attempt's metered seconds by up to one epoch's plus one heartbeat interval's
+    (the cap clock only; the budget charges the queue's wall time)."""
 
     def __init__(self, writer: Callable[[Mapping[str, Any]], None]) -> None:
         self.writer = writer
@@ -847,14 +886,19 @@ class _Child:
             return {}
         return {F_CUDA_GPU_S: self.beats.last[F_CUDA_GPU_S]}
 
-    def run(self) -> tuple[int, str, dict[str, Any]]:
-        """``(exit code, exit cause, final status fields)``; a crash raises."""
+    def run(self) -> tuple[int, str, dict[str, Any] | None]:
+        """``(exit code, exit cause, final status fields)``; fields ``None``: record nothing (a
+        misused test skip). A crash raises."""
         from jepa_mu.runner.resolve import REPO_ROOT
 
         run_id, run_dir = self.run_id, self.run_dir
         lines, how = child_preflight(
             run_id, run_dir, REPO_ROOT, self.args.device, self.preflight_fn
         )
+        if how == TESTSKIP_REFUSED:
+            for line in lines:
+                print(line, flush=True)
+            return EXIT_PREFLIGHT, lines[0], None
         if lines:
             for line in lines:
                 print(line, flush=True)
@@ -881,7 +925,7 @@ class _Child:
     def train(self, repo_root: Path, how: str) -> tuple[int, str, dict[str, Any]]:
         import torch
 
-        from jepa_mu.data.registry import DEFAULT_DATA_ROOT
+        from jepa_mu.data.registry import DEFAULT_DATA_ROOT, IntegrityError
         from jepa_mu.runner.queue import git_head
         from jepa_mu.runner.resolve import ConfigError, repo_path
         from jepa_mu.train.checkpoint import CheckpointCorrupt, IdentityMismatch
@@ -923,6 +967,8 @@ class _Child:
                 return EXIT_IDENTITY, _one_line(f"identity: {e}"), self.gpu_fields()
             except CheckpointCorrupt as e:
                 return EXIT_CKPT, _one_line(f"ckpt_corrupt: {e}"), self.gpu_fields()
+            except IntegrityError as e:  # ruling M3: a refusal, not a crash to retry
+                return EXIT_PREFLIGHT, _one_line(f"data_integrity: {e}"), self.gpu_fields()
             except torch.OutOfMemoryError as e:
                 event(run_dir, "oom", SOURCE, detail=_one_line(str(e)))
                 return EXIT_OOM, _one_line(f"oom: {e}"), self.gpu_fields()
@@ -1001,7 +1047,7 @@ def main(
     if args.preflight_only:
         lines = [
             *preflight_fn(preflight_context(args.run_id, REPO_ROOT)),
-            *run_dir_checks(run_dir, args.run_id, REPO_ROOT),
+            *run_dir_checks(run_dir, args.run_id, REPO_ROOT, args.device),
         ]
         for line in lines:
             print(line, flush=True)
@@ -1027,7 +1073,8 @@ def main(
             print(f"runner.run: could not record the crash in {STATUS_FILE}: {record_error!r}",
                   file=sys.stderr, flush=True)  # fmt: skip
         raise
-    record_exit(run_dir, args.run_id, code, cause, **fields)
+    if fields is not None:
+        record_exit(run_dir, args.run_id, code, cause, **fields)
     return code
 
 

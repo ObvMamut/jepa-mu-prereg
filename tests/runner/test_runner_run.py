@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 import torch
 
+from jepa_mu.data.registry import IntegrityError
 from jepa_mu.runner import preflight as pf
 from jepa_mu.runner import queue as q
 from jepa_mu.runner import run
@@ -134,21 +135,29 @@ def _trainer(*, result=None, exc: BaseException | None = None, seen: dict | None
 
 
 def test_run_preflight_only(tmp_path, capsys, child_env):
-    """The real preflight in the real repo (nvidia-smi faked): no baseline yet, so a PF11 line;
-    nothing of PF01-PF08 on a clean tree (PF01 while the tree is dirty); PF09/PF10 depend on the
-    machine and are not asserted. ``--preflight-only`` writes nothing, not even the run dir."""
-    runs = tmp_path / "runs"
+    """The real preflight in the real repo (nvidia-smi faked). ``--preflight-only`` prints
+    exactly the lines the preflight returned and exits 3 iff there is one. Nothing of PF01-PF08
+    on a clean tree (PF01 while the tree is dirty); PF11 reports "no baseline" while
+    ``results/env_baseline.json`` is not committed; PF09/PF10 and a baseline's verdict depend on
+    the machine and are not asserted. It writes nothing, not even the run dir."""
+    runs, returned = tmp_path / "runs", []
+
+    def recorded(ctx):
+        returned.extend(_real_preflight_without_smi(ctx))
+        return list(returned)
+
     rc = run.main([MULO, "--preflight-only", "--runs-root", str(runs)],
-                  preflight_fn=_real_preflight_without_smi, train_fn=_must_not_run)  # fmt: skip
+                  preflight_fn=recorded, train_fn=_must_not_run)  # fmt: skip
     lines = capsys.readouterr().out.splitlines()
-    assert rc == EXIT_PREFLIGHT
-    assert lines and all(ln.startswith("PREFLIGHT-FAIL ") for ln in lines), lines
+    assert lines == returned and rc == (EXIT_PREFLIGHT if returned else 0)
+    assert all(ln.startswith("PREFLIGHT-FAIL ") for ln in lines), lines
     ids = [ln.split()[1] for ln in lines]
-    assert any(ln.startswith("PREFLIGHT-FAIL PF11 no baseline") for ln in lines), lines
     ctx = run.preflight_context(MULO, REPO)
     dirty = bool(pf.CHECKS["PF01"](ctx))  # the development tree; empty once committed
     assert ("PF01" in ids) == dirty, lines
     assert not set(ids) & set(PF_BEFORE_POWER[1:]), lines
+    no_baseline = any(ln.startswith("PREFLIGHT-FAIL PF11 no baseline") for ln in lines)
+    assert no_baseline == (not (REPO / pf.BASELINE_REL).exists()), lines
     assert not runs.exists()
 
 
@@ -214,10 +223,10 @@ def test_runcfg_refuses_a_copy_that_differs(tmp_path, capsys, child_env):
     runs = tmp_path / "runs"
     run_dir = runs / MULO
     run_dir.mkdir(parents=True)
-    assert run.run_dir_checks(run_dir, MULO, REPO) == []  # no copy yet
+    assert run.run_dir_checks(run_dir, MULO, REPO, "cpu") == []  # no copy yet
     committed = (RUNS / f"{MULO}.yaml").read_bytes()
     (run_dir / "config.yaml").write_bytes(committed)
-    assert run.run_dir_checks(run_dir, MULO, REPO) == []  # an identical copy
+    assert run.run_dir_checks(run_dir, MULO, REPO, "cpu") == []  # an identical copy
     (run_dir / "config.yaml").write_bytes(committed.replace(b"max_epochs: 75", b"max_epochs: 74"))
     rc = run.main(_argv(MULO, runs), preflight_fn=_passes, train_fn=_must_not_run)
     (line,) = capsys.readouterr().out.splitlines()
@@ -228,23 +237,77 @@ def test_runcfg_refuses_a_copy_that_differs(tmp_path, capsys, child_env):
 def test_test_skip_is_cpu_only_and_never_reaches_a_queue_child(tmp_path, capsys, child_env,
                                                                monkeypatch):  # fmt: skip
     env = {TEST_SKIP_ENV: TEST_SKIP_VALUE}
-    d = tmp_path
+    d = tmp_path / "elsewhere" / MULO  # outside REPO/runs
     assert run.child_preflight(MULO, d, REPO, "cpu", _must_not_run, env) == (
         [], run.PREFLIGHT_SKIPPED
     )  # fmt: skip
-    for device, value in (("cuda", TEST_SKIP_VALUE), ("cpu", "1")):
-        lines, _ = run.child_preflight(MULO, d, REPO, device, _must_not_run, {TEST_SKIP_ENV: value})
-        assert len(lines) == 1 and lines[0].startswith("PREFLIGHT-FAIL TESTSKIP "), lines
-    # main: the skip on a CUDA run is a refusal before anything else happens (no torch, no GPU)
+    refusals = [("cuda", TEST_SKIP_VALUE, d), ("cpu", "1", d), ("cpu", TEST_SKIP_VALUE,
+                REPO / "runs" / MULO)]  # fmt: skip
+    for device, value, run_dir in refusals:
+        lines, how = run.child_preflight(MULO, run_dir, REPO, device, _must_not_run,
+                                         {TEST_SKIP_ENV: value})  # fmt: skip
+        assert how == run.TESTSKIP_REFUSED and len(lines) == 1, lines
+        assert lines[0].startswith("PREFLIGHT-FAIL TESTSKIP "), lines
+    # main: the skip on a CUDA run is a refusal before anything else happens (no torch, no GPU),
+    # and it writes nothing beyond the lock.
     monkeypatch.setenv(TEST_SKIP_ENV, TEST_SKIP_VALUE)
     runs = tmp_path / "runs"
     rc = run.main([MULO, "--runs-root", str(runs), "--device", "cuda"],
                   preflight_fn=_must_not_run, train_fn=_must_not_run)  # fmt: skip
-    assert rc == EXIT_PREFLIGHT
-    assert read_status(runs / MULO)["exit_cause"].startswith("PREFLIGHT-FAIL TESTSKIP ")
+    (line,) = capsys.readouterr().out.splitlines()
+    assert rc == EXIT_PREFLIGHT and line.startswith("PREFLIGHT-FAIL TESTSKIP ")
+    assert sorted(p.name for p in (runs / MULO).iterdir()) == [".run.lock"]
     # The queue starts children with a whitelisted environment that never carries it.
     child = q.child_env(COMMIT, device="cpu", environ={"HOME": "/h", "PATH": "/p", **env})
     assert TEST_SKIP_ENV not in child
+
+
+def test_test_skip_is_refused_in_the_repository_runs_dir(tmp_path, capsys, child_env,
+                                                         monkeypatch):  # fmt: skip
+    """``<repo>/runs`` is where the queue keeps real runs: a skipped CPU run there would sit
+    beside them. A stand-in repository root keeps this test out of the real ``runs/``."""
+    from jepa_mu.runner import resolve
+
+    monkeypatch.setattr(resolve, "REPO_ROOT", tmp_path)  # main resolves the default runs root
+    monkeypatch.setenv(TEST_SKIP_ENV, TEST_SKIP_VALUE)
+    rc = run.main([MULO, "--device", "cpu"], preflight_fn=_must_not_run, train_fn=_must_not_run)
+    (line,) = capsys.readouterr().out.splitlines()
+    assert rc == EXIT_PREFLIGHT and line.startswith("PREFLIGHT-FAIL TESTSKIP ")
+    assert str(tmp_path / "runs") in line
+    assert sorted(p.name for p in (tmp_path / "runs" / MULO).iterdir()) == [".run.lock"]
+
+
+def _meta_with_starts(run_dir: Path, *starts: tuple[str, str]) -> None:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rows = [{"device": device, "preflight": how} for device, how in starts]
+    (run_dir / "meta.json").write_text(json.dumps({"starts": rows}), encoding="utf-8")
+
+
+def test_rundev_one_device_per_run(tmp_path):
+    d = tmp_path / MULO
+    assert run.run_dir_checks(d, MULO, REPO, "cuda") == []  # no meta.json yet
+    _meta_with_starts(d, ("cuda", "passed"), ("cuda", "passed"))
+    assert run.run_dir_checks(d, MULO, REPO, "cuda") == []
+    (line,) = run.run_dir_checks(d, MULO, REPO, "cpu")
+    assert line.startswith("PREFLIGHT-FAIL RUNDEV ") and "started on cuda" in line
+    _meta_with_starts(d, ("cpu", run.PREFLIGHT_SKIPPED))
+    assert run.run_dir_checks(d, MULO, REPO, "cpu") == []  # a CPU test run may restart
+    lines = run.run_dir_checks(d, MULO, REPO, "cuda")  # but never become a GPU run
+    assert [ln.split()[1] for ln in lines] == ["RUNDEV", "RUNDEV"], lines
+    assert "started on cpu" in lines[0] and "preflight was skipped" in lines[1]
+    _meta_with_starts(d, ("cpu", "passed"))
+    (line,) = run.run_dir_checks(d, MULO, REPO, "cuda")  # a preflighted CPU run: device only
+    assert "started on cpu" in line
+
+
+def test_rundev_refusal_in_main(tmp_path, capsys, child_env):
+    runs = tmp_path / "runs"
+    _meta_with_starts(runs / MULO, ("cuda", "passed"))
+    rc = run.main(_argv(MULO, runs), preflight_fn=_passes, train_fn=_must_not_run)
+    (line,) = capsys.readouterr().out.splitlines()
+    assert rc == EXIT_PREFLIGHT and line.startswith("PREFLIGHT-FAIL RUNDEV ")
+    st = read_status(runs / MULO)
+    assert (st["state"], st["exit_code"], st["exit_cause"]) == ("blocked", EXIT_PREFLIGHT, line)
 
 
 def test_bad_run_id_is_a_usage_error(tmp_path, child_env):
@@ -344,6 +407,8 @@ def test_meta_on_cuda_reads_the_gpu_through_the_injected_query(tmp_path):
         (IdentityMismatch("config_hash differs"), EXIT_IDENTITY, "identity: config_hash"),
         (CheckpointCorrupt("last.pt and prev.pt unreadable"), EXIT_CKPT, "ckpt_corrupt: last.pt"),
         (torch.OutOfMemoryError("CUDA out of memory"), EXIT_OOM, "oom: CUDA out of memory"),
+        # Ruling M3: corrupt processed data is a refusal (exit 3), not a crash to retry.
+        (IntegrityError("val.npz sha256 differs"), EXIT_PREFLIGHT, "data_integrity: val.npz"),
     ],
 )
 def test_exit_codes_r17(tmp_path, child_env, exc, code, cause):
@@ -357,6 +422,9 @@ def test_exit_codes_r17(tmp_path, child_env, exc, code, cause):
     assert not (runs / MULO / "train_summary.json").exists()
     kinds = [e["kind"] for e in JsonlLog(runs / MULO / "events.jsonl").rows()]
     assert ("oom" in kinds) == (code == EXIT_OOM)
+    cause, counted = q.classify_exit(q.recorded_rc(st), susp_delta_s=0.0, boot_changed=False)
+    assert (cause in q.BLOCKING_CAUSES) == (code != EXIT_OOM)  # 3/4/6 block; an OOM resumes
+    assert not counted or code == EXIT_OOM
 
 
 def test_crash_is_recorded_then_propagates(tmp_path, child_env):
