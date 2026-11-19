@@ -330,10 +330,14 @@ def project(spent: float, remaining: Mapping[str, float], ratios: Mapping[str, f
     return total
 
 
-def probed_checkpoints(run: RunId) -> int:
+def probed_checkpoints(run: RunId, *, hfix: bool = True) -> int:
     """How many checkpoints a run's evaluation probes (R-T9b): a final or anchor probes its
-    primary, plus ``hfix`` when it is a P seed-0 run; Arm R probes its one primary; a sweep point
-    probes none (its extraction is tuning, not row 13).
+    primary, plus ``hfix`` when it is a P seed-0 run that still continues; Arm R probes its one
+    primary; a sweep point probes none (its extraction is tuning, not row 13).
+
+    ``hfix`` is the run's ``horizon.hfix``: false once ladder item 3 dropped its continuation
+    (R-X12d; ``phase_projection`` reads it from the config). The default is the grid as frozen,
+    where every P seed-0 run continues (G3's own planning, ``analysis.g3_cost``).
 
     Task 17's ``plan_checkpoints`` and Task 5's ``expected_rows`` encode the same set and must
     agree with this."""
@@ -341,7 +345,7 @@ def probed_checkpoints(run: RunId) -> int:
         return 0
     if run.arm == "rand":
         return 1
-    return 2 if run.arm == "jepa" and run.seed == 0 else 1
+    return 2 if run.arm == "jepa" and run.seed == 0 and hfix else 1
 
 
 def _stage_h(run_dir: Path, run_id: str, wall_h: float) -> float:
@@ -429,10 +433,11 @@ def phase_projection(
     queue (``grid.drop_anchor_b3`` moved them to the amendment's record).
 
     Ladder activations are read where the executors leave them, never from a flag file (RD-C6):
-    item 1 in the queues (:func:`anchor_dropped`), item 2 in each P seed-0 grid final's config,
-    ``eval.attentive`` (``resolve.read_attentive``), read from ``../runs/{run_id}.yaml`` beside
-    its queue file (``configs/queues/`` and ``configs/runs/``, genset's layout; a missing config
-    raises). An executed item therefore saves 0 at the next gate.
+    item 1 in the queues (:func:`anchor_dropped`); items 3 and 2 in each P seed-0 run's config,
+    ``horizon.hfix`` (R-X12d: a final or an anchor) and ``eval.attentive`` (a grid final), both
+    read once by ``resolve.read_ladder_bits`` from ``../runs/{run_id}.yaml`` beside its queue
+    file (``configs/queues/`` and ``configs/runs/``, genset's layout; a missing config raises).
+    An executed item therefore saves 0 at the next gate.
 
     The ladder bases count only what an executor can still drop (ruling R-X12b), and a run it
     can no longer drop is one that has :func:`started` (the executors' own predicate): item 1's
@@ -453,9 +458,11 @@ def phase_projection(
       (``P_s0`` / ``P_s12`` then follow ``P``).
     * A remaining sweep point is planned at its cell's ``planned_sweep_point_h_P/S`` and projected
       with its arm's ratio (R-T9a).
-    * Eval (R-T9b, RD-D4): a run's planned eval = ``probed_checkpoints`` x ``planned_eval_ckpt_h``
-      of its cell, plus ``planned_att_h`` for a P seed-0 grid (``in_grid``) final whose
-      ``eval.attentive`` is true (ladder item 2 not applied to it).
+    * Eval (R-T9b, RD-D4): a run's planned eval = ``probed_checkpoints`` (with its config's
+      ``horizon.hfix``: one checkpoint once item 3 applied to it, as ``plan_checkpoints`` and
+      ``expected_rows`` count it) x ``planned_eval_ckpt_h`` of its cell, plus ``planned_att_h``
+      for a P seed-0 grid (``in_grid``) final whose ``eval.attentive`` is true (ladder item 2 not
+      applied to it). Item 3 leaves a run's planned train as it is: RD-D8's one P ratio.
       ``planned_eval_ckpt_h`` is GPU-stage scope (R-T9i): extraction plus audit views; the linear
       and kNN fits are the uncharged CPU stage (X1). ``ratios["eval"]`` = measured over planned of
       the completed runs (1.0 with none). Measured is every completed final's and anchor's
@@ -468,13 +475,13 @@ def phase_projection(
       classification: item 1 = the remaining ``cifar100__b3`` runs' planned train (P ratio) plus
       their probed checkpoints (eval ratio, R-T9g), while none of them has started; item 2 = the
       unstarted runs' remaining ``planned_att_h`` (eval ratio); item 3 = the unstarted remaining
-      P seed-0 runs other than b3 while item 1 can still drop it (continuation, plus one hfix
-      checkpoint of the run's own cell each, R-T9f); item 4 = 0, the held-out confirmation is
-      never queued at a phase gate."""
+      P seed-0 runs that still continue (``horizon.hfix`` true, R-X12d), other than b3 while
+      item 1 can still drop it (continuation, plus one hfix checkpoint of the run's own cell
+      each, R-T9f); item 4 = 0, the held-out confirmation is never queued at a phase gate."""
     if not math.isfinite(smoke_h) or smoke_h < 0:
         raise ValueError(f"smoke_h must be a finite non-negative number, got {smoke_h!r}")
     from jepa_mu.runner.queue import read_queue  # lazy: queue.py imports this module
-    from jepa_mu.runner.resolve import read_attentive  # lazy: resolve imports this module too
+    from jepa_mu.runner.resolve import read_ladder_bits  # lazy: resolve imports this module too
 
     wall_h: dict[str, float] = {}
     done_ids: set[str] = set()
@@ -524,19 +531,20 @@ def phase_projection(
                 if cell["domain"] == "anchor":
                     anchor_queues.add(Path(queue))
             b3_started = b3_started or (is_b3 and not fresh)
-            att = run.arm == "jepa" and run.seed == 0 and cell["in_grid"]
-            if att:  # RD-C6: ladder item 2 leaves its activation in the config
-                config = _runs_beside(queue) / f"{row.run_id}.yaml"
-                att = read_attentive(config, row.run_id)
-            eval_h = probed_checkpoints(run) * cell["planned_eval_ckpt_h"]
+            hfix = att = False
+            if run.arm == "jepa" and run.seed == 0:  # ladder items 3 and 2 leave their activation
+                config = _runs_beside(queue) / f"{row.run_id}.yaml"  # in the config (R-X12d)
+                hfix, attentive = read_ladder_bits(config, row.run_id)
+                att = cell["in_grid"] and attentive  # RD-C6: grid finals only
+            eval_h = probed_checkpoints(run, hfix=hfix) * cell["planned_eval_ckpt_h"]
             att_h = cell["planned_att_h"] if att else 0.0
             if not done:
                 remaining["eval"] += eval_h + att_h
                 remaining_att_h += att_h if fresh else 0.0
                 if is_final:
                     plan_h = cell[f"planned_gpu_h_{key}"]
-                    remaining[key] += plan_h
-                    s0 = key == "P" and run.seed == 0 and fresh
+                    remaining[key] += plan_h  # an hfix: false run too: RD-D8's one P ratio
+                    s0 = key == "P" and run.seed == 0 and fresh and hfix
                     if is_b3:
                         anchor_b3_h += plan_h  # item 1; not item 3 again (item 1 applies first)
                         anchor_b3_eval_h += eval_h
@@ -656,7 +664,10 @@ def ladder_savings(proj: Projection) -> tuple[float, ...]:
 @dataclass(frozen=True)
 class LadderPlan:
     """``items`` are 1-based ladder items, a prefix of the ladder in order; ``after`` is the
-    projected total once they are applied."""
+    projected total once they are applied.
+
+    ``items`` is RD-D8's prefix, not the proposal; an item may save 0 h (R-X12b: the gate
+    blocks' ``_ladder_line`` proposes only the items that save more)."""
 
     items: tuple[int, ...]
     after: float

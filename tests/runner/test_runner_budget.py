@@ -321,13 +321,18 @@ def _cells(path, rows):
 QUEUE = Path("configs") / "queues" / "q.csv"  # genset's layout: configs/runs/ beside it
 
 
-def _configs(queue, run_ids):
+def _configs(queue, run_ids, *, hfix_off=()):
     """Each run's config beside ``queue`` (``configs/runs/``), where ``phase_projection`` reads
-    ``eval.attentive`` (RD-C6); the block left out (absent means true, R1)."""
+    the ladder bits: ``horizon.hfix`` (true on a P seed-0 final or anchor as the grid froze it;
+    false for ``hfix_off``, ladder item 3 applied, R-X12d) and ``eval.attentive`` (RD-C6; the
+    block left out, absent means true, R1)."""
     runs = queue.parent.parent / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     for rid in run_ids:
-        (runs / f"{rid}.yaml").write_text(f"run:\n  run_id: {rid}\n")
+        parts = rid.split("-")
+        hfix = parts[3] == "jepa" and parts[4] == "s0" and len(parts) == 5 and rid not in hfix_off
+        text = f"run:\n  run_id: {rid}\nhorizon:\n  hfix: {str(hfix).lower()}\n"
+        (runs / f"{rid}.yaml").write_text(text)
 
 
 def _queue(path, run_ids):
@@ -518,7 +523,9 @@ def test_phase_projection_refuses_missing_cell_and_ingrid_cell_without_final(tmp
     config.unlink()
     with pytest.raises(ConfigError, match="no config file"):
         budget.phase_projection(tmp_path / "n.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0)
-    config.write_text("run:\n  run_id: p2-forda-b1-jepa-s0\neval:\n  attentive: false\n")
+    config.write_text(
+        "run:\n  run_id: p2-forda-b1-jepa-s0\nhorizon:\n  hfix: true\neval:\n  attentive: false\n"
+    )
     proj = budget.phase_projection(
         tmp_path / "none.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0
     )
@@ -640,3 +647,31 @@ def test_r_x12b_bases_count_only_what_an_executor_can_drop(tmp_path):
     assert "propose ladder item(s) 2, projected" in block
     assert "item(s) 1 of the prefix save 0 h" in block
     assert "item(s) 1, 2" not in block
+
+
+def test_r_x12d_item_3_is_read_back_from_the_configs(tmp_path):
+    # R-X12d: ladder item 3 leaves horizon.hfix: false in each P seed-0 config it re-emits, and
+    # the projection reads it there, beside eval.attentive. Such a run probes one checkpoint
+    # (as eval.stage.plan_checkpoints and results_io.expected_rows count it) and leaves item 3's
+    # bases, so the next gate never counts item 3 again. Its train term keeps RD-D8's one P
+    # ratio: the total falls by the eval part only.
+    cells, queues, runs, ledger = _world(tmp_path)
+    p0 = budget.phase_projection(ledger, cells, queues, runs, smoke_h=0.0)
+    off = ("p2-adult-b1-jepa-s0", "p6-cifar100-b1-jepa-s0")  # adult s0 and anchor b1 s0
+    _configs(queues[0], off, hfix_off=off)
+    p1 = budget.phase_projection(ledger, cells, queues, runs, smoke_h=0.0)
+    assert p1.remaining_s0_p == 0.0 and p1.ladder_eval_basis[3] == 0.0
+    assert budget.ladder_savings(p1)[2] == 0.0
+    assert p1.remaining["P"] == p0.remaining["P"] == pytest.approx(21.0)  # train unchanged
+    assert p1.remaining["eval"] == pytest.approx(p0.remaining["eval"] - 0.2 - 0.15)
+    assert p1.ratios == p0.ratios
+    e = p0.ratios["eval"]
+    assert p1.total == pytest.approx(p0.total - (0.2 + 0.15) * e, rel=0, abs=1e-12)
+    # items 1 and 2 are untouched: b3 still continues, adult's attentive probe still runs
+    assert p1.ladder_basis == p0.ladder_basis and p1.ladder_eval_basis[1] == 0.2
+    s0 = budget.parse_run_id("p2-adult-b1-jepa-s0")
+    assert budget.probed_checkpoints(s0) == 2 and budget.probed_checkpoints(s0, hfix=False) == 1
+    # a config with no horizon.hfix is refused, not guessed
+    (queues[0].parent.parent / "runs" / f"{off[0]}.yaml").write_text(f"run:\n  run_id: {off[0]}\n")
+    with pytest.raises(ConfigError, match="hfix"):
+        budget.phase_projection(ledger, cells, queues, runs, smoke_h=0.0)

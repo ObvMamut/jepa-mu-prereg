@@ -75,7 +75,7 @@ import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
+from typing import Any, Literal, NamedTuple, Union, get_args, get_origin, get_type_hints
 
 import yaml
 
@@ -725,21 +725,36 @@ def _load_derived(path: Path) -> dict:
     return doc
 
 
-def read_attentive(path: Path, run_id: str) -> bool:
-    """``eval.attentive`` of ``run_id``'s config at ``path``, typed as :func:`from_dict` types the
-    block, absent read as true (RD-C6). Only the block and the run id are checked: the planning
-    reader (``runner.budget.phase_projection``) uses it where a full read's grid positions are
-    not at hand. Raises ``ConfigError``, a missing file included."""
+class LadderBits(NamedTuple):
+    """The two ladder activations a run config carries: ``hfix`` (``horizon.hfix``, false once
+    ladder item 3 dropped the run's continuation) and ``attentive`` (``eval.attentive``, false
+    once ladder item 2 dropped its attentive probe, RD-C6)."""
+
+    hfix: bool
+    attentive: bool
+
+
+def read_ladder_bits(path: Path, run_id: str) -> LadderBits:
+    """``horizon.hfix`` and ``eval.attentive`` of ``run_id``'s config at ``path``, typed as
+    :func:`from_dict` types them; an absent ``eval`` block reads as true (RD-C6), an absent
+    ``horizon.hfix`` is refused (every grid config states it). Only these and the run id are
+    checked: the planning reader (``runner.budget.phase_projection``, R-X12d) reads a config
+    once here, where a full read's grid positions are not at hand. Raises ``ConfigError``, a
+    missing file included."""
     path = repo_path(path)
     doc = _load(path)
     run = doc.get("run")
     if not isinstance(run, Mapping) or run.get("run_id") != run_id:
         raise ConfigError(f"{path}: not the config of {run_id}")
+    horizon = doc.get("horizon")
+    if not isinstance(horizon, Mapping) or "hfix" not in horizon:
+        raise ConfigError(f"{path}: no horizon.hfix")
+    hfix = _build("horizon.hfix", bool, horizon["hfix"])
     if "eval" not in doc:
-        return True
+        return LadderBits(hfix, True)
     if doc["eval"] is None:
         raise ConfigError(f"{path}: eval: null; leave the key out instead")
-    return _build("eval", EvalCfg, doc["eval"]).attentive
+    return LadderBits(hfix, _build("eval", EvalCfg, doc["eval"]).attentive)
 
 
 def from_dict(d: Mapping[str, Any], *, cells_csv: Path | None = None) -> RunConfig:

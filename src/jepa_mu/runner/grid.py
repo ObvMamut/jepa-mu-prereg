@@ -82,7 +82,12 @@ One unfiled amendment N carries every ladder item one gate activates (ruling R-X
 a ladder activation one numbered amendment), in any order: items 2 and 3 on one phase, items
 1 and 3 on P6. N records each config and per-phase manifest once, at its first change to it
 (``genset.recorded``), and a later change under N starts from the live bytes. Once N is filed,
-the next change needs N + 1.
+the next change needs N + 1. A crash inside such a later change resumes too (ruling R-X12c):
+the configs it wrote match neither their live pin nor N's record, so :func:`_phase_set` accepts
+one that N already changed, that states N and that differs from N's record in the ladder
+fields only, each at its record value or at its executor's target (``horizon.hfix: false``,
+``eval: {attentive: false}``, a lowered ``trainer.micro_batch`` in ``MB_VALUES``); the rerun
+re-pins it.
 
 * RD-C5 [frozen reading], :func:`micro_batch_override`: an OOM that recurs at the G3 micro-batch
   re-runs the *whole* (cell, arm) set, sweep included, at a lower micro-batch. It returns the
@@ -142,6 +147,7 @@ from jepa_mu.runner.resolve import (
     REPO_ROOT,
     SWEEP_LRS,
     RunConfig,
+    dump_yaml,
     from_dict,
     repo_path,
     resolve_dict,
@@ -706,14 +712,69 @@ def draft_manifest(
     return path
 
 
+_NO_EVAL = object()  # a config with no eval block (every bit at its default)
+
+
+def _less_ladder(doc: Mapping) -> dict:
+    """``doc`` without its ladder fields and ``run.amendment`` (R-X12c's comparison)."""
+    out = {k: v for k, v in doc.items() if k != "eval"}
+    out["run"] = {k: v for k, v in doc["run"].items() if k != "amendment"}
+    out["horizon"] = {k: v for k, v in doc["horizon"].items() if k != "hfix"}
+    out["trainer"] = {k: v for k, v in doc["trainer"].items() if k != "micro_batch"}
+    return out
+
+
+def _resumes_a_later_change(
+    doc: Mapping, record: Path, phase: str, amendment: int, out_root: Path
+) -> bool:
+    """Ruling R-X12c: ``doc``, a live config whose pin no longer holds, is a later change of
+    amendment N that a crash cut off before the manifest write. All four must hold:
+
+    * (a) N already changed it: ``genset.recorded`` (N's record of it holds the bytes N's
+      record of the manifest pins, the bytes before N).
+    * (b) it states ``run.amendment: N``.
+    * (c) it equals that record except in the ladder fields.
+    * (d) each ladder field is at its record value or at its executor's target: item 3's
+      ``horizon.hfix: false``, item 2's ``eval: {attentive: false}``, or RD-C5's lowered
+      ``trainer.micro_batch``, one of ``MB_VALUES``.
+
+    Any other drift is no resume, and the caller refuses it. The rerun re-pins the config and
+    writes no record (N's is in place, never rewritten: R-X12a)."""
+    if not genset.recorded(out_root, amendment, _manifest_name(phase), record.stem):  # (a)
+        return False
+    old = strict_yaml_load(record)
+    try:
+        if doc["run"]["amendment"] != amendment:  # (b)
+            return False
+        hfix, old_hfix = doc["horizon"]["hfix"], old["horizon"]["hfix"]
+        mb, old_mb = doc["trainer"]["micro_batch"], old["trainer"]["micro_batch"]
+        rest, old_rest = _less_ladder(doc), _less_ladder(old)
+    except (KeyError, TypeError, AttributeError):
+        return False
+    ev, old_ev = doc.get("eval", _NO_EVAL), old.get("eval", _NO_EVAL)
+    dropped = isinstance(ev, Mapping) and set(ev) == {"attentive"} and ev["attentive"] is False
+    lowered = type(mb) is int and type(old_mb) is int and mb in MB_VALUES and mb < old_mb
+    return (
+        (hfix is old_hfix or hfix is False)  # (d): item 3
+        and (ev == old_ev or dropped)  # item 2
+        and (mb == old_mb or lowered)  # RD-C5
+        and dump_yaml(rest) == dump_yaml(old_rest)  # (c)
+    )
+
+
 def _phase_set(
     phase: str, out_root: Path, cells_csv: Path, amendment: int
 ) -> tuple[dict[str, dict], list[dict[str, str]]]:
     """A written phase's configs (typed, canonical) and queue rows (no ``order``). Every config
-    must match its pin: a re-emit starts from the committed bytes, never from an edit. The one
-    exception is amendment ``amendment``'s own interrupted supersede (a crash before the manifest
-    was rewritten): a live config that states that amendment, whose record under
-    ``superseded/amendment-{N}/`` holds exactly the pinned bytes. The re-run then resumes it."""
+    must match its pin: a re-emit starts from the committed bytes, never from an edit. The
+    exceptions are amendment ``amendment``'s own interrupted supersede (a crash before the
+    manifest was rewritten), which the re-run then resumes:
+
+    * N's first change to the config: it states N, and its record under
+      ``superseded/amendment-{N}/`` holds exactly the pinned bytes.
+    * A later change of N to a config N already changed (R-X12c,
+      :func:`_resumes_a_later_change`): its pin is N's earlier change, its record the bytes
+      before N, and it is neither."""
     queue = out_root / "queues" / f"{phase}a.csv"
     if not queue.exists():
         raise UsageRefusal(f"{queue} does not exist: generate the grid first (--phase grid)")
@@ -733,7 +794,7 @@ def _phase_set(
                 record.is_file()
                 and _sha(record) == pin
                 and doc["run"].get("amendment") == amendment
-            )
+            ) or _resumes_a_later_change(doc, record, phase, amendment, out_root)
             if not resumed:
                 raise ValueError(
                     f"{path} is not pinned as it is in {_manifest_name(phase)}, and is no "

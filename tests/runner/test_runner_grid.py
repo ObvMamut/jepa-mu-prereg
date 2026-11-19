@@ -56,6 +56,7 @@ from jepa_mu.runner.resolve import (
     ANCHOR_LR,
     SWEEP_LRS,
     ConfigError,
+    dump_yaml,
     from_dict,
     required_derived,
     to_dict,
@@ -1161,6 +1162,114 @@ def test_rd_c6_drop_anchor_b3_resumes_after_a_crash(tmp_path, monkeypatch, crash
     assert _tree(tmp_path / "crash") == _tree(tmp_path / "clean")
 
 
+SECOND_CHANGES = {  # (phase, a completed change under N, the change under N that crashes)
+    "items-2-3-on-p2": (  # the reviewer's crash point
+        "p2",
+        lambda **kw: drop_attentive(["p2"], **kw),
+        lambda **kw: drop_continuation(["p2"], **kw),
+    ),
+    "items-1-3-on-p6": (
+        "p6",
+        lambda **kw: drop_anchor_b3(**kw),
+        lambda **kw: drop_continuation(["p6"], **kw),
+    ),
+    "items-3-1-on-p6": (
+        "p6",
+        lambda **kw: drop_continuation(["p6"], **kw),
+        lambda **kw: drop_anchor_b3(**kw),
+    ),
+    "rd-c5-twice": (
+        "p6",
+        lambda **kw: micro_batch_override("cifar100__b1:jepa:128", **kw),
+        lambda **kw: micro_batch_override("cifar100__b1:jepa:64", **kw),
+    ),
+}
+
+
+def _crash_at(monkeypatch, path: Path):
+    """Make genset's writes fail at ``path`` (a crash at that write); returns the undo."""
+    real = genset.atomic_write_bytes
+
+    def write(p, data):
+        if Path(p) == path:
+            raise OSError("simulated crash")
+        real(p, data)
+
+    monkeypatch.setattr(genset, "atomic_write_bytes", write)
+    return lambda: monkeypatch.setattr(genset, "atomic_write_bytes", real)
+
+
+def _crashed_second_change(root: Path, monkeypatch, case: str) -> dict:
+    """``root`` holding ``case``'s phase after its first change and a crash of its second at the
+    per-phase manifest write; returns the calls' common keywords."""
+    phase, first, second = SECOND_CHANGES[case]
+    out, results = _phase_on_disk(root, phase)
+    common = {"amendment": 2, "out_root": out, "results_root": results,
+              "runs_root": root.parent / "runs", "prereg_root": _file_grid(root, out)}  # fmt: skip
+    first(**common)
+    undo = _crash_at(monkeypatch, out / "runs" / f"MANIFEST-{phase}.sha256")
+    with pytest.raises(OSError, match="simulated crash"):
+        second(**common)
+    undo()
+    return common
+
+
+@pytest.mark.parametrize("case", list(SECOND_CHANGES))
+def test_r_x12c_a_crash_in_a_second_change_under_n_resumes(tmp_path, monkeypatch, case):
+    # Ruling R-X12c: one unfiled N may change a config twice (R-X12a), so a crash in the second
+    # change, after its config writes and before the manifest write, leaves configs that match
+    # neither their live pin (the first change's bytes) nor N's record (the bytes before N).
+    # _phase_set's second resume case accepts them: genset.recorded holds, they state
+    # run.amendment N, and they equal N's record but in the ladder fields, each at its record
+    # value or its executor's target. Rerunning the call that crashed then completes it byte for
+    # byte as a clean run: the manifest re-pins them, no record is written or rewritten, every
+    # record verifies and the draft's pins hold. The p6 orders touch no config twice; they pin
+    # that items 1 and 3 resume in either order.
+    phase, first, second = SECOND_CHANGES[case]
+    clean = tmp_path / "clean"
+    out, results = _phase_on_disk(clean, phase)
+    common = {"amendment": 2, "out_root": out, "results_root": results,
+              "runs_root": tmp_path / "runs", "prereg_root": _file_grid(clean, out)}  # fmt: skip
+    first(**common)
+    second(**common)
+    crash = tmp_path / "crash"
+    common = _crashed_second_change(crash, monkeypatch, case)
+    manifest = f"MANIFEST-{phase}.sha256"
+    record = crash / "configs" / "runs" / "superseded" / "amendment-2"
+    held = {p.name: p.read_bytes() for p in record.iterdir()}
+    second(**common)
+    assert _tree(crash) == _tree(clean)
+    assert {p.name: p.read_bytes() for p in record.iterdir() if p.name in held} == held
+    assert _sha256sum_c(crash, f"configs/runs/{manifest}").returncode == 0
+    pins = genset.read_manifest(record / manifest)
+    assert genset.verify_record(common["out_root"], 2, manifest) == len(pins)
+    draft = _draft_pins(common["results_root"], 2)
+    assert all(_sha(crash / rel) == digest for rel, digest in draft.items())
+    assert second(**common).written == ()  # and a further repeat is a no-op
+
+
+@pytest.mark.parametrize("edit", ["outside-the-ladder-fields", "ladder-field-off-target"])
+def test_r_x12c_resumes_the_ladder_fields_only(tmp_path, monkeypatch, edit):
+    # R-X12c's second resume case reads the ladder fields only, each at its record value or its
+    # executor's target (hfix: false, eval: {attentive: false}, a lowered micro_batch in
+    # MB_VALUES). A crashed config drifted in any other way, or a ladder field at neither value,
+    # is still refused, by both calls and with nothing written: a human restores it.
+    common = _crashed_second_change(tmp_path / "root", monkeypatch, "items-2-3-on-p2")
+    path = common["out_root"] / "runs" / "p2-elecdev-b1-jepa-s0.yaml"  # a P seed-0 final
+    doc = yaml.safe_load(path.read_text("utf-8"))
+    assert doc["horizon"]["hfix"] is False and doc["eval"] == {"attentive": False}
+    if edit == "outside-the-ladder-fields":
+        doc["horizon"]["schedule_epochs"] += 1
+    else:
+        doc["eval"] = {"attentive": True}  # the record has no eval block; the target is false
+    path.write_text(dump_yaml(doc), "utf-8")
+    snap = _tree(tmp_path)
+    for call in (SECOND_CHANGES["items-2-3-on-p2"][2], SECOND_CHANGES["items-2-3-on-p2"][1]):
+        with pytest.raises(ValueError, match="restore it"):
+            call(**common)
+        assert _tree(tmp_path) == snap
+
+
 LADDER_STEPS = {  # one gate's ladder items, each as its executor runs it
     "1": lambda **kw: drop_anchor_b3(**kw),
     "2": lambda **kw: drop_attentive(["p2"], **kw),
@@ -1296,9 +1405,10 @@ def test_drop_anchor_b3_needs_the_filed_queue_and_manifest(tmp_path):
 def test_projection_after_ladder_activation(tmp_path):
     # RD-C6 with RD-D8: the projection sees an activation in the configs and the queues, never a
     # flag file. After item 1 p6a.csv holds no b3 row; after item 2 no unstarted P seed-0 final
-    # keeps its attentive bit. Each time the total falls by exactly the saving ladder_savings
-    # predicted (every remaining run here is unstarted), and the item then saves 0, so a second
-    # ladder_plan never counts it again. Done runs give ratios other than the planning 1.0.
+    # keeps its attentive bit; after item 3 none continues. For items 1 and 2 the total falls by
+    # exactly the saving ladder_savings predicted (every remaining run here is unstarted); for
+    # item 3 by its eval part (R-X12d, below). Each item then saves 0, so a second ladder_plan
+    # never counts it again. Done runs give ratios other than the planning 1.0.
     # Minor 6: the smoke term is G-18's remaining_smoke_h of a smoke_h > 0, so item 1's other
     # effect, b3's smoke share that ladder_savings leaves out (conservative), is pinned too.
     g3 = synthetic_g3(swaps=SC_B)
@@ -1353,6 +1463,23 @@ def test_projection_after_ladder_activation(tmp_path):
     assert p2.total == pytest.approx(p1.total - s1[1], rel=0, abs=1e-9)
     assert s2[:2] == (0.0, 0.0) and s2[2:] == pytest.approx(s1[2:], rel=0, abs=1e-12)
     assert p2.ratios == p1.ratios  # the done seed-0 run kept its bit, so its planned eval too
+
+    # R-X12d: item 3 under the same amendment, so items 1-3 are one activation. The projection
+    # reads horizon.hfix back from the configs: item 3 then saves 0, and the total falls by
+    # exactly its eval part (one hfix checkpoint per re-emitted run x the eval ratio); the train
+    # term keeps RD-D8's one P ratio, so the remaining train hours do not move.
+    assert s2[2] > 0 and p2.remaining_s0_p > 0
+    eval_part = p2.ladder_eval_basis[3] * p2.ratios["eval"]
+    assert eval_part > 0
+    drop_continuation(TRAIN, amendment=2, out_root=out, results_root=results, runs_root=runs_root)
+    p3 = project()
+    s3 = budget.ladder_savings(p3)
+    assert p3.total == pytest.approx(p2.total - eval_part, rel=0, abs=1e-9)
+    assert s3[:3] == (0.0, 0.0, 0.0) and p3.remaining_s0_p == 0.0
+    assert p3.ladder_eval_basis[3] == 0.0
+    assert p3.remaining["P"] == p2.remaining["P"] and p3.remaining["S"] == p2.remaining["S"]
+    assert p3.remaining["eval"] == pytest.approx(p2.remaining["eval"] - p2.ladder_eval_basis[3])
+    assert p3.ratios == p2.ratios  # the done seed-0 run kept its continuation and its eval plan
 
 
 def test_item_1_is_read_by_one_predicate(tmp_path):
