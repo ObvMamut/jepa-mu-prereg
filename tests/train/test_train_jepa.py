@@ -1,0 +1,874 @@
+"""Arm P (JEPA) and the arm-agnostic epoch loop, on the CPU (plan Task 9).
+
+Spec: 02 §1.4 (loss, masks, step pseudo-code, validation, step0_mu.json), §1.8-§1.10 (checkpoint,
+snapshots, precision); digest 02 §4 tests, D07, D13, D21, D25; plan rulings R5, R8-R12.
+
+Why the models are tiny here: the frozen recipes cost about a second per optimizer step on this
+CPU (b1 forda 0.75 s, cifar100 1.3 s), and a dozen multi-epoch runs would take minutes. Every
+test that trains swaps ``train.jepa.load_recipe`` for a narrow, shallow copy of the real recipe
+(same family, same code paths: ViT / conv / mixer trunk, the same predictor class). The step-0 mu
+test keeps the real b1 recipe, because mu reads the real predictor's geometry, and the
+two-process resume test (``test_train_resume.py``) runs the real recipes end to end.
+
+Data are in-memory ``TrainData`` (forda and cifar100 specs, n_train 1,024 -> spe 4), so no
+dataset files are needed. No CUDA anywhere: the suite hides the GPU (tests/conftest.py).
+"""
+
+import dataclasses
+import functools
+import json
+import math
+import random
+import warnings
+from pathlib import Path
+from types import MappingProxyType
+
+import numpy as np
+import pytest
+import torch
+import torch.nn.functional as F
+
+from jepa_mu.data.masks import MASK_SPECS
+from jepa_mu.data.tokenizers import TOKENIZER_SPECS
+from jepa_mu.mediators.snapshots import snapshot_steps
+from jepa_mu.models.recipes import load_recipe
+from jepa_mu.runner.resolve import DataCfg, read_run_config
+from jepa_mu.train import jepa as tj
+from jepa_mu.train import loop as tl
+from jepa_mu.train.checkpoint import (
+    LOADED_FROM,
+    Identity,
+    IdentityMismatch,
+    load_checkpoint,
+    save_checkpoint,
+)
+from jepa_mu.train.data import MaskIdx, SplitTensors, TrainData, mask_indices
+from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.log import JsonlLog
+from jepa_mu.utils.seeding import CUBLAS_WORKSPACE_CONFIG, ROOT
+
+REPO = Path(__file__).resolve().parents[2]
+RUNS = REPO / "configs" / "runs"
+CPU = torch.device("cpu")
+FORDA_B1 = "p1-forda-b1-jepa-s0"
+FORDA_B2 = "p1-forda-b2-jepa-s0-shape"
+FORDA_B3 = "p1-forda-b3-jepa-s0-shape"
+MULO = "p1-cifar100-b1-jepa-s0-mulo"
+MUHI = "p1-cifar100-b1-jepa-s0-muhi"
+SPE = 4
+CADENCE = {"init", "quarter", "every5"}
+
+
+# --------------------------------------------------------------------------- fixtures
+
+
+@pytest.fixture(autouse=True)
+def process_state(monkeypatch):
+    """The arm and the loop apply the process flags and seed the global RNGs; put both back."""
+    monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", CUBLAS_WORKSPACE_CONFIG)
+    b = torch.backends
+    flags = (
+        b.cudnn.benchmark,
+        torch.are_deterministic_algorithms_enabled(),
+        torch.is_deterministic_algorithms_warn_only_enabled(),
+        b.cuda.matmul.allow_tf32,
+        b.cudnn.allow_tf32,
+        b.cuda.matmul.fp32_precision,
+        b.cudnn.fp32_precision,
+    )
+    rng = (torch.get_rng_state(), np.random.get_state(), random.getstate())
+    yield
+    bench, det, warn_only, mm_tf32, cudnn_tf32, mm_prec, cudnn_prec = flags
+    b.cudnn.benchmark = bench
+    torch.use_deterministic_algorithms(det, warn_only=warn_only)
+    b.cuda.matmul.allow_tf32 = mm_tf32
+    b.cudnn.allow_tf32 = cudnn_tf32
+    b.cuda.matmul.fp32_precision = mm_prec
+    b.cudnn.fp32_precision = cudnn_prec
+    torch.set_rng_state(rng[0])
+    np.random.set_state(rng[1])
+    random.setstate(rng[2])
+
+
+def _tiny_recipe(name, root=None):
+    """The real recipe of ``name``, narrowed to d_fam 16 and one block, same family and code."""
+    real = load_recipe(name, REPO / "configs" / "backbones")
+    trunk = dict(real.trunk)
+    if trunk["kind"] == "vit":
+        trunk.update(depth=1, heads=2, mlp_ratio=2)
+    elif trunk["kind"] == "conv":
+        trunk.update(
+            stages=2, blocks_per_stage=1, groups=4, dilation_ts=(1, 2), dilation_tab=(1, 1)
+        )
+    else:
+        trunk.update(depth=1, token_hidden=8, channel_hidden=16)
+    return dataclasses.replace(
+        real,
+        d_fam=16,
+        trunk=MappingProxyType(trunk),
+        pred_dim=8,
+        pred_depth=1,
+        pred_heads=2,
+        mlp_ratio=2,
+    )
+
+
+@pytest.fixture
+def tiny(monkeypatch):
+    monkeypatch.setattr(tj, "load_recipe", _tiny_recipe)
+
+
+@functools.cache
+def _base_cfg(run_id):
+    return read_run_config(RUNS / f"{run_id}.yaml")
+
+
+def cfg_for(
+    run_id=FORDA_B1,
+    *,
+    max_epochs=3,
+    max_steps=None,
+    schedule_epochs=None,
+    plateau_stop=False,
+    force_epochs=(),
+    min_interval_s=1e9,
+    micro_batch=None,
+    heartbeat_s=3600.0,
+):
+    cfg = _base_cfg(run_id)
+    horizon = dataclasses.replace(
+        cfg.horizon,
+        max_epochs=max_epochs,
+        max_steps=max_steps,
+        plateau_stop=plateau_stop,
+        schedule_epochs=schedule_epochs or cfg.horizon.schedule_epochs,
+    )
+    return dataclasses.replace(
+        cfg,
+        horizon=horizon,
+        checkpoint=dataclasses.replace(
+            cfg.checkpoint, min_interval_s=min_interval_s, force_epochs=tuple(force_epochs)
+        ),
+        trainer=dataclasses.replace(
+            cfg.trainer, micro_batch=micro_batch or cfg.trainer.micro_batch
+        ),
+        data=DataCfg(num_workers=0, persistent_workers=False, pin_memory=False),
+        heartbeat_s=heartbeat_s,
+    )
+
+
+def tiny_data(slug="forda", n_train=1024, n_val=64, n_probe=256, seed=0):
+    """In-memory train/val splits with the real tokenizer and mask specs of ``slug``."""
+    spec = TOKENIZER_SPECS[slug]
+    g = torch.Generator().manual_seed(seed)
+    shape = (spec.n_tokens, max(spec.width))
+
+    def split(n):
+        return SplitTensors(torch.randn(n, *shape, generator=g), torch.arange(n) % 2)
+
+    return TrainData(
+        pool_slug=slug,
+        data_slug=slug,
+        spec=spec,
+        mask_spec=MASK_SPECS[slug],
+        train=split(n_train),
+        val=split(n_val),
+        medprobe_idx=np.arange(n_probe, dtype=np.int64),
+        n_classes=2,
+    )
+
+
+def ident(cfg, arm):
+    return Identity(
+        config_hash="c" * 12,
+        manifest_sha256="m" * 64,
+        seed_key=(ROOT, cfg.run.cell_int, 0, cfg.run.seed),
+        micro_batch=cfg.trainer.micro_batch,
+        val_masks_sha256=arm.val_masks_sha256,
+    )
+
+
+def train(cfg, data, run_dir, *, beat=None, fresh=None, hook=None):
+    """Build an arm the way the runner does (fresh iff no checkpoint) and run the loop."""
+    fresh = not tl.has_checkpoint(run_dir) if fresh is None else fresh
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=fresh)
+    if hook is not None:
+        hook(arm)
+    out = tl.run_training(
+        cfg,
+        run_dir,
+        arm,
+        data,
+        device=CPU,
+        identity=ident(cfg, arm),
+        beat=beat or (lambda fields: None),
+    )
+    return out, arm
+
+
+def events(run_dir, kind=None):
+    rows = JsonlLog(Path(run_dir) / "events.jsonl").rows()
+    return [r for r in rows if kind is None or r["kind"] == kind]
+
+
+def mediator_rows(run_dir):
+    return JsonlLog(Path(run_dir) / "mediators.jsonl").rows()
+
+
+def weights_equal(a, b):
+    return a.keys() == b.keys() and all(
+        a[n].keys() == b[n].keys() and all(torch.equal(a[n][k], b[n][k]) for k in a[n]) for n in a
+    )
+
+
+class _Crash(Exception):
+    pass
+
+
+def crash_after_step(limit):
+    """A beat callback that kills the run (an exception out of ``run_training``) once the run
+    reports a step past ``limit``: the in-process twin of a SIGKILL."""
+
+    def beat(fields):
+        if fields.get("step", 0) > limit:
+            raise _Crash(f"simulated crash at step {fields['step']}")
+
+    return beat
+
+
+# --------------------------------------------------------------------------- the loss
+
+
+def test_jepa_loss_reduction(tiny):
+    cfg, data = cfg_for(), tiny_data()
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    values = data.train.values[:6]
+    idx = mask_indices(data.mask_spec, np.random.default_rng(3), 6)
+    with torch.no_grad():
+        tgt = tj.teacher_targets(arm.teacher, values)
+        got = tj.jepa_per_sample_loss(arm.encoder, arm.predictor, tgt, values, idx, fill=False)
+        pred = arm.predictor(arm.encoder(values, idx.ctx), idx.ctx, idx.tgt[0])
+    d = tgt.shape[-1]
+    assert got.shape == (6,) and got.dtype == torch.float32
+    hand = []
+    for i in range(6):  # (1/|M_i|) sum_{t in M_i} (1/d) ||g_t - tgt_t||^2, written out
+        terms = [
+            float(((pred[i, j] - tgt[i, t]) ** 2).sum()) / d for j, t in enumerate(idx.tgt[0][i])
+        ]
+        hand.append(sum(terms) / len(terms))
+    assert got.tolist() == pytest.approx(hand, rel=1e-5)
+    # The reduction is per-dimension: summing over d instead would be d_fam times larger.
+    assert float(got.mean()) == pytest.approx(sum(hand) / 6, rel=1e-5)
+    assert d * float(got.mean()) != pytest.approx(sum(hand) / 6, rel=1e-2)
+
+
+def test_target_layernorm_no_affine_eps():
+    class Stub(torch.nn.Module):
+        def forward(self, values):
+            return values * 1e-3  # tiny variance: eps 1e-5 vs 1e-6 is visible
+
+    v = torch.randn(3, 5, 4, generator=torch.Generator().manual_seed(0))
+    got = tj.teacher_targets(Stub(), v)
+    z = (v * 1e-3).double()
+    want = (z - z.mean(-1, keepdim=True)) / torch.sqrt(
+        z.var(-1, unbiased=False, keepdim=True) + 1e-5
+    )
+    assert got.dtype == torch.float32
+    torch.testing.assert_close(got.double(), want, rtol=1e-5, atol=1e-6)
+    other = F.layer_norm(v * 1e-3, (4,), eps=1e-6)
+    assert not torch.allclose(got, other, rtol=1e-3, atol=1e-3)
+
+
+def test_targets_no_grad(tiny):
+    cfg, data = cfg_for(), tiny_data()
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    v = data.train.values[:4]
+    tgt = tj.teacher_targets(arm.teacher, v)
+    assert not tgt.requires_grad and tgt.grad_fn is None
+    assert all(not p.requires_grad for p in arm.teacher.parameters())
+    arm.train_step(data.train.values[:256], data.train.y[:256], 0)
+    assert all(p.grad is None for p in arm.teacher.parameters())
+    in_opt = {id(p) for g in arm.optimizer.param_groups for p in g["params"]}
+    assert not in_opt & {id(p) for p in arm.teacher.parameters()}
+
+
+@pytest.mark.parametrize("run_id", [FORDA_B2, FORDA_B3])
+def test_b2b3_ctx_discards_fill(tiny, run_id):
+    cfg, data = cfg_for(run_id), tiny_data()
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    assert arm.fill
+    seen = {}
+    arm.encoder.register_forward_hook(lambda m, a, out: seen.update(enc=out))
+    arm.predictor.register_forward_pre_hook(lambda m, a: seen.update(ctx=a[0]))
+    v = data.train.values[:8]
+    idx = mask_indices(data.mask_spec, np.random.default_rng(1), 8)
+    tgt = tj.teacher_targets(arm.teacher, v)
+    tj.jepa_per_sample_loss(arm.encoder, arm.predictor, tgt, v, idx, fill=True)
+    enc, ctx = seen["enc"], seen["ctx"]
+    assert enc.shape[1] == data.spec.n_tokens  # the trunk saw the mask-filled full sequence
+    assert ctx.shape[1] == idx.ctx.shape[1] < data.spec.n_tokens
+    want = enc.gather(1, idx.ctx[..., None].expand(-1, -1, enc.shape[-1]))
+    assert torch.equal(ctx, want)  # only visible positions reach the predictor
+
+
+def test_b1_fill_flag(tiny):
+    assert not tj.JepaArm(cfg_for(), tiny_data(), device=CPU, fresh=True).fill
+
+
+def test_multiblock_four_passes(tiny):
+    cfg, data = cfg_for(MULO), tiny_data("cifar100")
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    calls = []
+    arm.predictor.register_forward_hook(lambda m, a, out: calls.append(a[2].shape))
+    arm.train_step(data.train.values[:256], data.train.y[:256], 0)
+    assert len(calls) == 4  # one predictor pass per target block, context reused
+    v = data.train.values[:16]
+    idx = mask_indices(data.mask_spec, np.random.default_rng(2), 16)
+    assert len(idx.tgt) == 4
+    with torch.no_grad():
+        tgt = tj.teacher_targets(arm.teacher, v)
+        whole = tj.jepa_per_sample_loss(arm.encoder, arm.predictor, tgt, v, idx, fill=False)
+        blocks = [
+            tj.jepa_per_sample_loss(
+                arm.encoder, arm.predictor, tgt, v, MaskIdx(ctx=idx.ctx, tgt=(t,)), fill=False
+            )
+            for t in idx.tgt
+        ]
+    torch.testing.assert_close(whole, torch.stack(blocks).mean(0), rtol=1e-6, atol=0.0)
+
+
+@pytest.mark.parametrize("run_id", [FORDA_B1, FORDA_B2, FORDA_B3])
+def test_microbatch_same_masks_and_grads(tiny, monkeypatch, run_id):
+    data = tiny_data()
+    values, y = data.train.values[:256], data.train.y[:256]
+    drawn, grads = {}, {}
+    real_mask_indices = tj.mask_indices
+    for mb in (256, 128, 64):
+        cfg = cfg_for(run_id, micro_batch=mb)
+        arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+        assert arm.autocast_dtype is None  # fp32 on the CPU: autocast is off for this test
+
+        def spy(spec, rng, n, mb=mb):
+            idx = real_mask_indices(spec, rng, n)
+            drawn.setdefault(mb, []).append((n, idx))
+            return idx
+
+        monkeypatch.setattr(tj, "mask_indices", spy)
+        params = [p for m in (arm.encoder, arm.predictor) for p in m.parameters()]
+        step = arm.optimizer.step
+
+        def record(*a, mb=mb, params=params, step=step, **k):
+            grads[mb] = [None if p.grad is None else p.grad.clone() for p in params]
+            return step(*a, **k)
+
+        arm.optimizer.step = record
+        arm.train_step(values, y, 0)
+    # "Within 1e-6 relative" is measured against the global gradient norm: some parameters
+    # have a gradient that is zero in exact arithmetic (a per-token bias that the next
+    # LayerNorm removes), so their own norm is fp32 noise and no ratio to it means anything.
+    ref = [g for g in grads[256] if g is not None]
+    scale = float(torch.cat([g.flatten() for g in ref]).norm())
+    for mb in (128, 64):
+        ((n, a),), ((n0, b),) = drawn[mb], drawn[256]
+        assert n == n0 == 256  # one draw for all 256 rows, before the split
+        assert torch.equal(a.ctx, b.ctx) and all(map(torch.equal, a.tgt, b.tgt))
+        diff = []
+        for g, g0 in zip(grads[mb], grads[256], strict=True):
+            assert (g is None) == (g0 is None)
+            if g0 is not None:
+                assert float((g - g0).norm()) <= 1e-6 * scale
+                diff.append((g - g0).flatten())
+        assert float(torch.cat(diff).norm()) <= 1e-6 * scale
+
+
+def test_autocast_reaches_teacher_and_validation(tiny):
+    """The CUDA path's bf16 autocast, exercised through its CPU twin on a tiny model."""
+    cfg, data = cfg_for(), tiny_data()
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    arm.autocast_dtype = torch.bfloat16
+    seen = []  # an inner Linear of the teacher: its output dtype is autocast's
+    arm.teacher.encoder.embed.proj.register_forward_hook(
+        lambda m, a, out: seen.append((torch.is_autocast_enabled("cpu"), out.dtype))
+    )
+    out = arm.train_step(data.train.values[:256], data.train.y[:256], 0)
+    v = arm.validate()
+    assert math.isfinite(out.loss) and math.isfinite(v)
+    assert seen and all(enabled and dtype == torch.bfloat16 for enabled, dtype in seen)
+
+
+# --------------------------------------------------------------------------- validation
+
+
+def test_val_teacher_once_per_batch(tiny):
+    cfg, data = cfg_for(), tiny_data(n_val=300)  # 2 validation batches: 256 + 44
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    calls, losses = [], []
+    arm.teacher.register_forward_hook(lambda m, a, out: calls.append(a[0].shape[0]))
+    real = tj.jepa_per_sample_loss
+
+    def spy(*a, **k):
+        out = real(*a, **k)
+        losses.append(out)
+        return out
+
+    tj_loss = tj.jepa_per_sample_loss
+    try:
+        tj.jepa_per_sample_loss = spy
+        v = arm.validate()
+    finally:
+        tj.jepa_per_sample_loss = tj_loss
+    assert calls == [256, 44]  # once per batch, reused for all 8 draws
+    assert len(losses) == 2 * cfg.validation.n_draws
+    per_draw = [
+        (float(losses[d].double().sum()) + float(losses[8 + d].double().sum())) / 300
+        for d in range(8)
+    ]
+    assert v == pytest.approx(sum(per_draw) / 8, rel=1e-12)
+    assert arm.encoder.training and arm.predictor.training  # modes restored
+
+
+# --------------------------------------------------------------------------- divergence
+
+
+def test_divergence(tiny, monkeypatch, tmp_path):
+    cfg, data = cfg_for(), tiny_data()
+    real, calls = tj.jepa_per_sample_loss, []
+
+    def poisoned(*a, **k):
+        out = real(*a, **k)
+        calls.append(None)
+        return out * float("nan") if len(calls) == 4 else out  # the 4th step: k = 3
+
+    monkeypatch.setattr(tj, "jepa_per_sample_loss", poisoned)
+    out, _ = train(cfg, data, tmp_path)
+    assert out.stopped_by == "diverged" and out.steps == 3 and out.best_epoch is None
+    init = torch.load(tmp_path / "init.pt", weights_only=True)
+    primary = torch.load(tmp_path / "primary.pt", weights_only=True)
+    assert weights_equal(init, primary)
+    (stop,) = events(tmp_path, "stop")
+    assert stop["stopped_by"] == "diverged" and stop["primary"] == "init"
+    (bad,) = events(tmp_path, "nonfinite")
+    assert bad["what"] == "train_loss" and bad["step"] == 3
+    assert not events(tmp_path, "checkpoint")  # never a checkpoint of diverged weights
+
+
+def test_grad_nan_diverges(tiny, tmp_path):
+    cfg, data = cfg_for(), tiny_data()
+    steps = []
+
+    def hook(arm):
+        arm.predictor.out_proj.weight.register_hook(lambda g: torch.full_like(g, float("nan")))
+        real = arm.optimizer.step
+
+        def counted(*a, **k):
+            steps.append(None)
+            return real(*a, **k)
+
+        arm.optimizer.step = counted
+
+    out, arm = train(cfg, data, tmp_path, hook=hook)
+    assert out.stopped_by == "diverged" and out.steps == 0
+    assert steps == []  # opt.step never ran on the poisoned gradient
+    (bad,) = events(tmp_path, "nonfinite")
+    assert bad["what"] == "grad_norm"
+    assert all(torch.isfinite(p).all() for p in arm.predictor.parameters())
+
+
+def test_val_nan_diverges(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=3), tiny_data()
+    vals = iter([2.0, float("nan")])
+
+    def hook(arm):
+        arm.validate = lambda: next(vals)
+
+    out, _ = train(cfg, data, tmp_path, hook=hook)
+    assert out.stopped_by == "diverged" and out.best_epoch == 1 and out.epochs_trained == 2
+    best = torch.load(tmp_path / "ckpt" / "best.pt", weights_only=True)
+    assert weights_equal(best, torch.load(tmp_path / "primary.pt", weights_only=True))
+    rows = (tmp_path / "train_log.csv").read_text().splitlines()
+    assert len(rows) == 3  # header + epochs 1, 2; epoch 2 carries the empty (NaN) val metric
+
+
+# --------------------------------------------------------------------------- the gain and mu
+
+
+def test_gain_fresh_only(tiny, tmp_path):
+    cfg, data = (
+        cfg_for(MULO, max_epochs=2, force_epochs=(1,), heartbeat_s=0.0),
+        tiny_data("cifar100"),
+    )
+    assert cfg.run.pred_init_gain == 10.0
+    plain = tj.JepaArm(cfg, data, device=CPU, fresh=False)
+    gained = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    for name, p in gained.predictor.named_parameters():
+        q = dict(plain.predictor.named_parameters())[name]
+        if name in ("in_proj.weight", "out_proj.weight"):
+            assert torch.equal(p, q * 10.0)
+        else:
+            assert torch.equal(p, q)
+    with pytest.raises(_Crash):
+        train(cfg, data, tmp_path, beat=crash_after_step(SPE + 1))
+    step0 = tmp_path / "step0_mu.json"
+    before = (step0.read_bytes(), step0.stat().st_mtime_ns)
+    ckpt = load_checkpoint(tmp_path, ident(cfg, gained))
+    assert ckpt["flags"]["pred_init_gain_applied"] is True
+    assert ckpt["flags"]["step0_mu_sha256"] == sha256_file(step0)
+    out, arm = train(cfg, data, tmp_path)
+    assert out.resumed and out.stopped_by == "epoch_cap"
+    assert (step0.read_bytes(), step0.stat().st_mtime_ns) == before  # never rewritten
+    assert not arm.gain_applied
+    # The resumed predictor started from the checkpoint, not from a second gain.
+    (resume,) = events(tmp_path, "resume")
+    assert resume["epoch"] == 1 and resume["from"] == "last"
+    # A checkpoint whose flag contradicts the config is refused.
+    payload = load_checkpoint(tmp_path, ident(cfg, gained))
+    payload.pop(LOADED_FROM)
+    payload["flags"] = {**payload["flags"], "pred_init_gain_applied": False}
+    payload["primary"] = {**payload["primary"], "stop_epoch": None}
+    save_checkpoint(tmp_path, payload)
+    with pytest.raises(IdentityMismatch, match="pred_init_gain_applied"):
+        train(cfg, data, tmp_path)
+
+
+def test_arm_refuses_wrong_freshness(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=1), tiny_data()
+    with pytest.raises(RuntimeError, match="no checkpoint"):
+        train(cfg, data, tmp_path / "a", fresh=False)
+    train(cfg, data, tmp_path / "b")
+    with pytest.raises(RuntimeError, match="fresh"):
+        train(cfg, data, tmp_path / "b", fresh=True)
+
+
+@pytest.mark.parametrize(("run_id", "cell", "klass"), [
+    (MULO, "cifar100pis0020__b1", "zero"),
+    (MUHI, "cifar100pis0010__b1", "positive"),
+])  # fmt: skip
+def test_step0_mu_fields(tmp_path, run_id, cell, klass):
+    cfg, data = cfg_for(run_id), tiny_data("cifar100", n_train=256, n_val=16)
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)  # the real b1 recipe: mu reads it
+    sha = tj.write_step0_mu(arm, cfg, tmp_path)
+    path = tmp_path / "step0_mu.json"
+    assert sha == sha256_file(path)
+    got = json.loads(path.read_text())
+    assert set(got) == {
+        "run_id", "cell_id", "pred_init_gain", "unstable_count", "frac_unstable", "mu_max",
+        "n_excluded_pred", "filed_unstable_count_min", "filed_unstable_count_max",
+        "setting_class", "class_agrees",
+    }  # fmt: skip
+    filed = json.loads((REPO / "prereg" / "mu-v1" / "cells" / f"{cell}.json").read_text())
+    smoke = json.loads((REPO / "prereg" / "mu-v1" / "smoke_pair.json").read_text())
+    (entry,) = [g for g in smoke["grid"] if g["slug"] == cell.split("__")[0]]
+    assert (got["run_id"], got["cell_id"]) == (cfg.run.run_id, cell)
+    assert got["pred_init_gain"] == cfg.run.pred_init_gain == filed["pred_init_gain"]
+    assert got["filed_unstable_count_min"] == filed["unstable_count_min"]
+    assert got["filed_unstable_count_max"] == filed["unstable_count_max"]
+    assert got["setting_class"] == entry["class"] == klass
+    assert isinstance(got["unstable_count"], int) and isinstance(got["n_excluded_pred"], int)
+    assert got["class_agrees"] is ((got["unstable_count"] > 0) == (klass == "positive"))
+    n_r = len(filed["r_modes"])
+    assert 0.0 <= got["frac_unstable"] <= 1.0
+    assert got["frac_unstable"] == pytest.approx(
+        got["unstable_count"] / (n_r * (192 - got["n_excluded_pred"])), rel=1e-11
+    )
+    assert got["mu_max"] > 0
+
+
+def test_step0_mu_non_smoke_has_no_class(tmp_path):
+    cfg, data = cfg_for(FORDA_B1), tiny_data()
+    arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    tj.write_step0_mu(arm, cfg, tmp_path)
+    got = json.loads((tmp_path / "step0_mu.json").read_text())
+    assert got["cell_id"] == "forda__b1" and got["pred_init_gain"] == 1.0
+    assert got["setting_class"] is None and got["class_agrees"] is None
+
+
+# --------------------------------------------------------------------------- the loop
+
+
+def test_snapshots_logged(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=3), tiny_data()
+    out, _ = train(cfg, data, tmp_path)
+    assert out.stopped_by == "epoch_cap" and out.steps == 3 * SPE
+    rows = mediator_rows(tmp_path)
+    steps = [r["step"] for r in rows]
+    assert steps == sorted(set(steps))  # one record per step: stop roles merge, never re-embed
+    assert [r["step"] for r in rows if CADENCE & set(r["roles"])] == snapshot_steps(SPE, 3 * SPE)
+    assert rows[0]["roles"] == ["init"]
+    (final,) = [r for r in rows if "final" in r["roles"]]
+    (primary,) = [r for r in rows if "primary" in r["roles"]]
+    assert final["step"] == 3 * SPE and final["roles"][0] == "quarter"  # merged into cadence
+    assert primary["step"] == out.best_epoch * SPE
+    (stop,) = events(tmp_path, "stop")
+    assert stop["final_snapshot_s"] == 0.0 and stop["primary_snapshot_s"] == 0.0
+    for r in rows:
+        assert len(r["sv"]) == len(r["sv_c"]) == 16  # min(n_probe 256, d_fam 16)
+        assert all(math.isfinite(x) for x in r["sv"] + r["sv_c"])
+        assert r["epoch_frac"] == pytest.approx(r["step"] / SPE)
+        assert r["encoder"] == "online" and r["n_rows"] == 256
+    ckpt = load_checkpoint(tmp_path, ident(cfg, tj.JepaArm(cfg, data, device=CPU, fresh=False)))
+    assert ckpt["snapshot_cursor"] == 3 * SPE
+    assert ckpt["sv_c0"] == pytest.approx(rows[0]["sv_c"], rel=1e-11)
+
+
+def test_fixed_horizon_no_plateau(tiny, tmp_path):
+    flat = {"hook": lambda arm: setattr(arm, "validate", lambda: 1.0)}
+    data = tiny_data()
+    # schedule 10 epochs at spe 4: patience 8, W = 12 steps -> W_ep 3, so a plateau fires at 11
+    cfg = cfg_for(max_epochs=12, schedule_epochs=10, plateau_stop=True)
+    out, _ = train(cfg, data, tmp_path / "plateau", **flat)
+    assert (out.stopped_by, out.epochs_trained, out.best_epoch) == ("plateau", 11, 1)
+    cfg = cfg_for(max_epochs=12, schedule_epochs=10, plateau_stop=False)
+    out, _ = train(cfg, data, tmp_path / "fixed", **flat)
+    assert (out.stopped_by, out.epochs_trained, out.best_epoch) == ("epoch_cap", 12, 1)
+
+
+def test_shape_max_steps(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=1, max_steps=3, schedule_epochs=1), tiny_data()
+    n_val = []
+
+    def hook(arm):
+        real = arm.validate
+        arm.validate = lambda: n_val.append(None) or real()
+
+    out, _ = train(cfg, data, tmp_path, hook=hook)
+    assert (out.stopped_by, out.steps, out.epochs_trained) == ("max_steps", 3, 1)
+    assert len(n_val) == 1
+    (snap,) = mediator_rows(tmp_path)  # the one snapshot: the final (= primary) weights
+    assert snap["step"] == 3 and snap["roles"] == ["primary", "final"]
+    (ck,) = events(tmp_path, "checkpoint")
+    assert ck["step"] == 3 and "stop" in ck["reasons"] and ck["duration_s"] > 0
+    (stop,) = events(tmp_path, "stop")
+    assert (stop["stopped_by"], stop["epoch"], stop["step"]) == ("max_steps", 1, 3)
+    assert stop["ckpt_s"] == ck["duration_s"] and stop["final_snapshot_s"] > 0
+    kinds = [e["kind"] for e in events(tmp_path)]
+    assert kinds.index("checkpoint") < kinds.index("stop")
+    log = (tmp_path / "train_log.csv").read_text().splitlines()
+    assert len(log) == 2 and log[1].split(",")[1] == "3"
+
+
+def test_stop_sequence(tiny, monkeypatch, tmp_path):
+    """Controller ruling: validate, row, stopping checkpoint, final snapshot, primary, stop."""
+    # spe 4, 7 epochs: the final step 28 and the best step 24 are not cadence steps, so both
+    # stop snapshots are embedded (and the primary one from the best weights, not the final).
+    cfg, data = cfg_for(max_epochs=7), tiny_data()
+    vals = iter([7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 2.5])
+    order = []
+
+    def spy(name, real, label):
+        def wrapped(*a, **k):
+            order.append(label(*a, **k))
+            return real(*a, **k)
+
+        monkeypatch.setattr(tl, name, wrapped)
+
+    spy("save_checkpoint", tl.save_checkpoint, lambda *a, **k: "ckpt")
+    spy("take_snapshot", tl.take_snapshot, lambda *a, **k: "snap:" + "+".join(k["roles"]))
+    spy("write_weights", tl.write_weights, lambda path, *a, **k: Path(path).name)
+    spy("event", tl.event, lambda run_dir, kind, *a, **k: "event:" + kind)
+    real_append = tl.CsvLog.append
+    monkeypatch.setattr(
+        tl.CsvLog, "append", lambda self, row: order.append("row") or real_append(self, row)
+    )
+
+    def hook(arm):
+        arm.validate = lambda: order.append("validate") or next(vals)
+
+    out, _ = train(cfg, data, tmp_path, hook=hook)
+    assert (out.stopped_by, out.best_epoch, out.steps) == ("epoch_cap", 6, 28)
+    assert order[-9:] == [
+        "validate", "row", "best.pt", "ckpt", "event:checkpoint",
+        "snap:final", "snap:primary", "primary.pt", "event:stop",
+    ]  # fmt: skip
+    rows = mediator_rows(tmp_path)
+    assert [(r["step"], r["roles"]) for r in rows[-2:]] == [(28, ["final"]), (24, ["primary"])]
+    (stop,) = events(tmp_path, "stop")
+    (ck,) = events(tmp_path, "checkpoint")
+    assert stop["ckpt_s"] == ck["duration_s"] == stop["duration_s"]
+    assert stop["final_snapshot_s"] > 0 and stop["primary_snapshot_s"] > 0
+    assert (stop["stopped_by"], stop["epoch"], stop["step"]) == ("epoch_cap", 7, 28)
+    # The primary row embeds the best weights: recompute it from primary.pt.
+    enc = tj.JepaArm(cfg, data, device=CPU, fresh=False).encoder
+    enc.load_state_dict(torch.load(tmp_path / "primary.pt", weights_only=True)["encoder"])
+    snap = tl.take_snapshot(
+        enc, data.train.values[:256], step=24, spe=SPE, roles=("primary",),
+        probe_set_hash="x", device=CPU,
+    )  # fmt: skip
+    assert list(snap.sv_c) == pytest.approx(rows[-1]["sv_c"], rel=1e-11)
+    assert rows[-1]["sv_c"] != pytest.approx(rows[-2]["sv_c"], rel=1e-6)
+    # t_snap_s counts the cadence snapshots inside an epoch only: epochs 6 and 7 have none.
+    log = tl.CsvLog(tmp_path / "train_log.csv", tl.TRAIN_LOG_COLUMNS).rows()
+    assert [float(r["t_snap_s"]) for r in log[5:]] == [0.0, 0.0]
+    assert all(float(r["t_snap_s"]) > 0 for r in log[:5])
+
+
+def test_resume_into_stop_replays_stop(tiny, monkeypatch, tmp_path):
+    """A crash after the stopping checkpoint (stop roles already merged into cadence rows)
+    replays only the stop phase, and each stop role ends up on exactly one row."""
+    cfg, data = cfg_for(max_epochs=3), tiny_data()
+    ref, _ = train(cfg, data, tmp_path / "ref")
+    real = tl.write_weights
+
+    def crash_on_primary(path, *a, **k):
+        if Path(path).name == "primary.pt":
+            raise _Crash("simulated crash before primary.pt")
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(tl, "write_weights", crash_on_primary)
+    with pytest.raises(_Crash):
+        train(cfg, data, tmp_path / "res")
+    monkeypatch.setattr(tl, "write_weights", real)
+    out, _ = train(cfg, data, tmp_path / "res")
+    assert out.resumed and (out.stopped_by, out.steps, out.best_epoch) == (
+        ref.stopped_by, ref.steps, ref.best_epoch,
+    )  # fmt: skip
+    (resume,) = events(tmp_path / "res", "resume")
+    assert set(resume["stripped_stop_roles_steps"]) == {3 * SPE, out.best_epoch * SPE}
+    assert resume["dropped_mediator_steps"] == [] and resume["dropped_train_log_epochs"] == []
+    (stop,) = events(tmp_path / "res", "stop")
+    assert stop["replayed"] is True and stop["ckpt_s"] == 0.0
+    assert len(events(tmp_path / "res", "checkpoint")) == 1  # the stop was not re-trained
+    fields = ("step", "roles", "sv", "sv_c", "rankme", "rankme_c")
+    assert [[r[f] for f in fields] for r in mediator_rows(tmp_path / "res")] == [
+        [r[f] for f in fields] for r in mediator_rows(tmp_path / "ref")
+    ]
+    a = torch.load(tmp_path / "ref" / "primary.pt", weights_only=True)
+    assert weights_equal(a, torch.load(tmp_path / "res" / "primary.pt", weights_only=True))
+
+
+def test_force_epochs_checkpoint(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=3, force_epochs=(2,), min_interval_s=1e9), tiny_data()
+    train(cfg, data, tmp_path)
+    cks = events(tmp_path, "checkpoint")
+    assert [c["epoch"] for c in cks] == [2, 3]
+    assert cks[0]["reasons"] == ["force"] and "stop" in cks[1]["reasons"]
+
+
+def test_interval_checkpoint(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=2, min_interval_s=0.0), tiny_data()
+    train(cfg, data, tmp_path)
+    assert [c["epoch"] for c in events(tmp_path, "checkpoint")] == [1, 2]
+
+
+def test_log_rewind_on_resume(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=4, force_epochs=(2,), heartbeat_s=0.0), tiny_data()
+    with pytest.raises(_Crash):
+        train(cfg, data, tmp_path, beat=crash_after_step(3 * SPE + 1))  # dies in epoch 4
+    log = tmp_path / "train_log.csv"
+    assert [ln.split(",")[0] for ln in log.read_text().splitlines()[1:]] == ["1", "2", "3"]
+    out, _ = train(cfg, data, tmp_path)
+    assert out.resumed and out.stopped_by == "epoch_cap"
+    epochs = [ln.split(",")[0] for ln in log.read_text().splitlines()[1:]]
+    assert epochs == ["1", "2", "3", "4"]  # each epoch exactly once
+    (resume,) = events(tmp_path, "resume")
+    assert resume["epoch"] == 2 and resume["dropped_train_log_epochs"] == [3]
+    assert resume["dropped_mediator_steps"] == list(range(2 * SPE + 1, 3 * SPE + 2))
+    cadence = [r["step"] for r in mediator_rows(tmp_path) if CADENCE & set(r["roles"])]
+    assert cadence == snapshot_steps(SPE, 4 * SPE)  # each cadence step exactly once
+
+
+def test_resume_matches_uninterrupted_in_process(tiny, tmp_path):
+    """Bitwise resume in one process (the cheap twin of the two-process slow test)."""
+    cfg, data = cfg_for(max_epochs=3, force_epochs=(1,), heartbeat_s=0.0), tiny_data()
+    ref, _ = train(cfg, data, tmp_path / "ref")
+    with pytest.raises(_Crash):
+        train(cfg, data, tmp_path / "res", beat=crash_after_step(SPE + 2))
+    res, _ = train(cfg, data, tmp_path / "res")
+    assert res.resumed and (res.stopped_by, res.steps) == (ref.stopped_by, ref.steps)
+    for name in ("init.pt", "primary.pt", "ckpt/best.pt"):
+        a = torch.load(tmp_path / "ref" / name, weights_only=True)
+        b = torch.load(tmp_path / "res" / name, weights_only=True)
+        assert weights_equal(a, b), name
+    keep = [c for c in tl.TRAIN_LOG_COLUMNS if c not in tl.TIMING_COLUMNS]
+
+    def table(d):
+        lines = (tmp_path / d / "train_log.csv").read_text().splitlines()
+        header = lines[0].split(",")
+        return [
+            [dict(zip(header, ln.split(","), strict=True))[c] for c in keep] for ln in lines[1:]
+        ]
+
+    assert table("ref") == table("res")
+    fields = ("step", "roles", "sv", "sv_c", "rankme", "rankme_c")
+    assert [[r[f] for f in fields] for r in mediator_rows(tmp_path / "ref")] == [
+        [r[f] for f in fields] for r in mediator_rows(tmp_path / "res")
+    ]
+
+
+def test_determinism_warnings_logged_once(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=1), tiny_data()
+    msg = (
+        "scatter_add_cuda_kernel does not have a deterministic implementation, but you set "
+        "'torch.use_deterministic_algorithms(True, warn_only=True)'."
+    )
+
+    def hook(arm):
+        real = arm.train_step
+
+        def noisy(values, y, k):
+            warnings.warn(msg, UserWarning, stacklevel=1)
+            return real(values, y, k)
+
+        arm.train_step = noisy
+
+    with warnings.catch_warnings(record=True) as other:
+        warnings.simplefilter("always")
+        train(cfg, data, tmp_path, hook=hook)
+        warnings.warn("an unrelated warning", UserWarning, stacklevel=1)
+    (ev,) = events(tmp_path, "determinism_warning")
+    assert ev["message"] == msg
+    assert [str(w.message) for w in other if "deterministic" in str(w.message)] == []
+    assert any(str(w.message) == "an unrelated warning" for w in other)
+
+
+def test_workers_fork_before_cuda(tiny, monkeypatch, tmp_path):
+    """With loader workers on a CUDA run, CUDA must not be initialized before the fork."""
+    cfg, data = cfg_for(max_epochs=1), tiny_data()
+    cfg = dataclasses.replace(
+        cfg, data=DataCfg(num_workers=2, persistent_workers=True, pin_memory=True)
+    )
+    arm = tj.JepaArm(cfg, data, device=torch.device("cuda"), fresh=True)
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    with pytest.raises(RuntimeError, match="before the first CUDA call"):
+        tl.run_training(
+            cfg, tmp_path, arm, data, device=torch.device("cuda"), identity=ident(cfg, arm),
+            beat=lambda f: None,
+        )  # fmt: skip
+
+
+def test_heartbeat_rate_limited(tiny, tmp_path):
+    cfg, data = cfg_for(max_epochs=2, heartbeat_s=3600.0), tiny_data()
+    beats = []
+    train(cfg, data, tmp_path, beat=beats.append)
+    first, rest = beats[0], beats[1:]
+    assert set(first) == {"epoch", "step", "cuda_gpu_s"} and first["step"] == 0
+    assert [b["ckpt_step"] for b in rest] == [2 * SPE]  # the stop checkpoint, unthrottled
+    beats.clear()
+    train(cfg_for(max_epochs=2, heartbeat_s=0.0), data, tmp_path / "b", beat=beats.append)
+    timed = [b for b in beats if "ckpt_step" not in b]
+    # start, 4 steps, pre-validation; 4 steps, pre-validation; the stop phase
+    assert [b["step"] for b in timed] == [0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 8]
+    assert "img_per_s" not in timed[5] and timed[6]["img_per_s"] > 0  # after epoch 1's row
+    gpu = [b["cuda_gpu_s"] for b in timed]
+    assert gpu == sorted(gpu) and gpu[0] == 0.0 and gpu[-1] > 0
+
+
+def test_beat_keys_and_checkpoint_beats(tiny, tmp_path):
+    """Controller ruling: the queue's beat writer refuses unknown keys, and resets its retry
+    counter when ``ckpt_step`` advances, so every checkpoint is followed by such a beat."""
+    allowed = {"epoch", "step", "ckpt_step", "img_per_s", "cuda_gpu_s", "cooldown_requested"}
+    assert allowed == tl.BEAT_KEYS
+    cfg = cfg_for(max_epochs=3, min_interval_s=0.0, heartbeat_s=3600.0)
+    data, seen = tiny_data(), []
+
+    def beat(fields):
+        assert set(fields) <= allowed, fields
+        seen.append((dict(fields), events(tmp_path)))
+
+    train(cfg, data, tmp_path, beat=beat)
+    cks = [(f, evs) for f, evs in seen if "ckpt_step" in f]
+    checkpoints = events(tmp_path, "checkpoint")
+    assert [f["ckpt_step"] for f, _ in cks] == [c["step"] for c in checkpoints] == [4, 8, 12]
+    for f, evs in cks:  # each one right after its checkpoint event
+        assert evs[-1]["kind"] == "checkpoint" and evs[-1]["step"] == f["ckpt_step"]
+    with pytest.raises(ValueError, match="phase"):
+        tl._Beat(lambda f: None, 0.0)(phase="train")
