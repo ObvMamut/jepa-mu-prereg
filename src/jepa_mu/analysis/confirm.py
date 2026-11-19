@@ -271,20 +271,16 @@ def _replicate_rho(
 ) -> tuple[float, int]:
     """One replicate of one domain: ``(ρ*, cells used)`` (RD-B2, RD-B3).
 
-    ``pick`` resamples the datasets; each copy's cells are resampled in backbone order, and each
+    ``stats.domain_draws`` resamples the datasets, then each copy's cells in backbone order; each
     resampled cell's d* is the cell's d on its resampled runs: ``stats.cell_d``, the one d* of a
     resampled cell (X10c), from its per-run means (``stats.arm_mean``, X10b); a zero s* gives
     ±inf (G10).
     """
-    n = len(clusters)
-    pick = rng.integers(0, n, n)
     mus, run_p, run_s = [], [], []
-    for k in pick:
-        for c in clusters[k]:
-            rep = stats.resample_cell(rng, c.runs)
-            mus.append(c.mu)
-            run_p.append(stats.arm_mean(rep.acc_p))
-            run_s.append(stats.arm_mean(rep.acc_s))
+    for c, rep, _ in stats.domain_draws(rng, clusters):  # RD-B2's one loop (review M9)
+        mus.append(c.mu)
+        run_p.append(stats.arm_mean(rep.acc_p))
+        run_s.append(stats.arm_mean(rep.acc_s))
     d_star = stats.cell_d(np.array(run_p), np.array(run_s))
     return stats.spearman(mus, d_star), len(mus)
 

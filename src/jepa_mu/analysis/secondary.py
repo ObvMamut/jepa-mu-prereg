@@ -677,18 +677,15 @@ Row = tuple[str, float, float, float]  # (cell_id, μ, slope, d)
 
 def _h4_replicate(rng: np.random.Generator, layout: Sequence[_H4Domain]) -> dict[str, list[Row]]:
     """One replicate of analysis 5 (RD-B2, ids 2/5/6/7): per domain in order, ``pick`` over its
-    datasets, then each copy's complete cells b1, b2, b3, each one ``resample_cell_draw``.
+    datasets, then each copy's complete cells b1, b2, b3, each one ``resample_cell_draw``
+    (``stats.domain_draws``, the loop's one copy).
     The slope* and d* of a cell come from that one draw's ``ip`` (RD-B2: shared P runs)."""
     out: dict[str, list[Row]] = {}
     for dom in layout:
         rows: list[Row] = []
-        n = len(dom.datasets)
-        if n:
-            for k in rng.integers(0, n, n):
-                for cell in dom.datasets[k]:
-                    rep, draw = stats.resample_cell_draw(rng, cell.runs)
-                    _, _, d_star = _parts(rep)  # R-X10d: the one home of a cell's d*
-                    rows.append((cell.cell_id, cell.mu, float(cell.slopes[draw.ip].mean()), d_star))
+        for cell, rep, draw in stats.domain_draws(rng, dom.datasets):  # RD-B2 (review M9)
+            _, _, d_star = _parts(rep)  # R-X10d: the one home of a cell's d*
+            rows.append((cell.cell_id, cell.mu, float(cell.slopes[draw.ip].mean()), d_star))
         out[dom.domain] = rows
     return out
 

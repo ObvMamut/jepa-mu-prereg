@@ -32,7 +32,8 @@ The pieces
   training key has a cell id (0-25) in that slot, so the two families cannot collide.
 * **Cells.** :class:`CellRuns` holds one cell's test accuracies (runs x probe seeds, points).
   :func:`resample_cell` is the two-stage cluster bootstrap of §10.4: training seeds per arm, then
-  each resampled run's probe seeds (RD-B3).
+  each resampled run's probe seeds (RD-B3). :func:`domain_draws` is RD-B2's per-domain loop
+  over the datasets and their cells (ids 2, 5, 6 and 7), written once.
 * **Balanced accuracy** for H2, with the bootstrap stratified on the true classes (RD-B1).
 * **Small closed forms**: Hedges' exact J, the Welch-Satterthwaite df, the sums-of-squares
   s_pooled, Cohen's d with the degenerate-denominator rule, H3's expected mean squares, the Spearman-Brown step and the 30
@@ -63,7 +64,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -331,6 +332,31 @@ def resample_cell_draw(rng: np.random.Generator, cell: CellRuns) -> tuple[CellRu
     # fixed, as a training-seeds-only bootstrap would.
     boot = CellRuns(cell.acc_p[ip[:, None], jp], cell.acc_s[i_s[:, None], j_s])
     return boot, CellDraw(ip, jp, i_s, j_s)
+
+
+def domain_draws[Cell](
+    rng: np.random.Generator, datasets: Sequence[Sequence[Cell]]
+) -> Iterator[tuple[Cell, CellRuns, CellDraw]]:
+    """RD-B2's draw loop for one domain in one replicate (ids 2, 5, 6 and 7): its one copy.
+
+    ``datasets`` are the domain's datasets in byte order, each the sequence of its complete
+    cells in b1, b2, b3 order; RD-B4 leaves an incomplete cell, and a dataset with none, out
+    before any draw (the caller's layout). Draws ``pick = integers(0, n, n)`` over them, then,
+    for each copy in pick order, :func:`resample_cell_draw` on each of its cells, and yields
+    ``(cell, resampled runs, draw)``. Every copy draws afresh, so a dataset drawn twice gets
+    independent resamples. ``cell`` is the caller's own object; only its ``runs`` is read. An
+    empty domain draws nothing: ``integers(0, 0, 0)`` is empty and consumes no state.
+
+    A generator: the draws happen as the caller iterates, so a caller consumes it whole and
+    draws nothing else from ``rng`` meanwhile (each caller's per-copy work is arithmetic).
+    Review M9: the loop was written three times, in ``confirm``, ``secondary`` and
+    ``robustness``; each caller keeps its own d* (:func:`cell_d`, or :func:`cell_parts` in H4).
+    """
+    n = len(datasets)
+    for k in rng.integers(0, n, n):
+        for cell in datasets[k]:
+            boot, draw = resample_cell_draw(rng, cell.runs)
+            yield cell, boot, draw
 
 
 def resample_cell(rng: np.random.Generator, cell: CellRuns) -> CellRuns:

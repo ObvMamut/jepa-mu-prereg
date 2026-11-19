@@ -2064,3 +2064,13 @@ its review item.
     longer states a count of the readings: `len(READINGS)` is the count. The user page's RD-B3
     section says that H1's percentile CI can exclude its point estimate when a domain's ρ sits
     at 1, and that this makes the lower-bound test conservative.
+43. *RD-B2's draw loop, written once* (review M9 / parked (a)). **ACCEPT.** The per-domain loop,
+    `pick = integers(0, n, n)` over the datasets and then `resample_cell_draw` on each copy's
+    cells in b1, b2, b3 order, was written three times (`confirm._replicate_rho`,
+    `secondary._h4_replicate`, `robustness._replicate`). It is now `stats.domain_draws`, and
+    each caller keeps its own d\*. *Acceptance: byte-identical outputs.* Every float of `h1`,
+    `h4`, `h5` and `frac_eq` (B = 300, on two of the tests' random grids, one with incomplete
+    cells), written as `float.hex` and hashed, gave the same 8 sha256 digests before and after.
+    A mutant that reversed the cell order moved all 8. The RD-B2 tests pass unchanged, except
+    that H1's spy now watches `resample_cell_draw`, the call H1 now makes: its assertions are
+    the same.

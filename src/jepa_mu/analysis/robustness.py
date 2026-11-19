@@ -255,7 +255,8 @@ def _replicate(rng: np.random.Generator, layout: tuple[_Domain, ...]) -> dict[st
 
     RD-B2: per domain (TS, audio, tab), ``pick = integers(0, n_ds, n_ds)`` over its datasets in
     byte order; then, per copy in pick order, ``resample_cell_draw`` on its cells in b1, b2, b3
-    order. Every copy draws afresh, so a dataset drawn twice gets independent seed resamples.
+    order (``stats.domain_draws``, the loop's one copy). Every copy draws afresh, so a dataset
+    drawn twice gets independent seed resamples.
     RD-B4: an incomplete cell is not in ``layout`` and draws nothing. Each copy's d* is
     ``stats.cell_d``, the one d* of a resampled cell (X10c), on its per-run means
     (``stats.arm_mean``, exact for a run whose resampled probe seeds agree, X10b); a zero s*
@@ -263,13 +264,10 @@ def _replicate(rng: np.random.Generator, layout: tuple[_Domain, ...]) -> dict[st
     """
     out: dict[str, list[_Copy]] = {}
     for dom in layout:
-        n_ds = len(dom.datasets)
         copies: list[_Copy] = []
-        for k in rng.integers(0, n_ds, n_ds):
-            for cell in dom.datasets[k]:
-                boot, draw = stats.resample_cell_draw(rng, cell.runs)
-                d = stats.cell_d(stats.arm_mean(boot.acc_p), stats.arm_mean(boot.acc_s))
-                copies.append(_Copy(cell, float(d), draw.ip))
+        for cell, boot, draw in stats.domain_draws(rng, dom.datasets):  # RD-B2 (review M9)
+            d = stats.cell_d(stats.arm_mean(boot.acc_p), stats.arm_mean(boot.acc_s))
+            copies.append(_Copy(cell, float(d), draw.ip))
         out[dom.name] = copies
     return out
 

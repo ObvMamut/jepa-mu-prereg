@@ -246,16 +246,18 @@ def spy_streams(monkeypatch):
 
 
 def spy_resampled(monkeypatch, cells):
-    """Record which cell each ``stats.resample_cell`` call resamples, by cell id."""
+    """Record which cell each ``stats.resample_cell_draw`` call resamples, by cell id. H1 draws
+    through ``stats.domain_draws``, which calls it (review M9); ``resample_cell`` is the same
+    draw without its indices."""
     ids = {id(c.runs): c.cell_id for c in cells if c.runs is not None}
-    real = stats.resample_cell
+    real = stats.resample_cell_draw
     seen = []
 
     def fake(rng, runs):
         seen.append(ids[id(runs)])
         return real(rng, runs)
 
-    monkeypatch.setattr(stats, "resample_cell", fake)
+    monkeypatch.setattr(stats, "resample_cell_draw", fake)
     return seen
 
 
