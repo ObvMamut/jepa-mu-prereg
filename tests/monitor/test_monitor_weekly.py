@@ -322,7 +322,14 @@ def test_report_at_takes_the_weeks_latest_sweep(tmp_path):
 
 # One in-grid cell (forda__b1, both arms) and the two P6 anchors: 2 x 1 + 2 = 4 smoke shapes. P2
 # also queues the cell's Arm R row, which trains nothing and so is no shape (R-T24e).
-P2_IDS = ("p2-forda-b1-jepa-s0", "p2-forda-b1-sup-s0", "p2-forda-b1-rand-s0")
+# A real phase starts with its sweep points (grid.py; R-T21b: a smoke base row takes no derived lr)
+P2_IDS = (
+    "p2-forda-b1-jepa-s0-lrA",
+    "p2-forda-b1-sup-s0-lrA",
+    "p2-forda-b1-jepa-s0",
+    "p2-forda-b1-sup-s0",
+    "p2-forda-b1-rand-s0",
+)
 P6_IDS = ("p6-cifar100-b1-jepa-s0", "p6-cifar100-b3-jepa-s0")
 SMOKE_H = 4.0  # G3's projection of every P2-P6 smoke
 
