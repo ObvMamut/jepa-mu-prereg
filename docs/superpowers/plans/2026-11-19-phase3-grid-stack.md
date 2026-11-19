@@ -1174,7 +1174,8 @@ class CellPlan:                         # the per-cell output Task 28 carries in
     cell_id: str; planned_gpu_h_P: float; planned_gpu_h_S: float    # per final run
     planned_sweep_point_h_P: float      # 0.25 × one P run (05:961)
     planned_sweep_point_h_S: float      # 0.25 · cap_S_proj_wall (RD-D1; pr:2041)
-    planned_eval_ckpt_h: float          # RD-D4 extraction + fits per probed checkpoint of this cell
+    planned_eval_ckpt_h: float          # RD-D4 GPU-stage cost per probed checkpoint (extraction + audit views; X1: fits are uncharged CPU)
+    cpu_fit_h: float                    # RD-D4 fits term for the cell, reported only (uncharged, X1); not in cells.csv
     planned_att_h: float                # the attentive delta for the cell's P seed-0 grid primary
 def cell_plans(rates, cells, pilots, eval_timing: Mapping) -> tuple[CellPlan, ...]   # sweep_h and row13_h sum these
 def row14_h() -> tuple[float, str]                   # RD-D4: (0.0, "continuations counted inside measured epochs")
@@ -1197,7 +1198,7 @@ def ref_table(runs_root: Path) -> list[dict[str, str]]
   - `test_rd_d1_b2_b3_from_shape_pass`: a b2 S run's epoch cost is the shape pass's, not the b1 pilot's.
   - `test_rd_d3_tests` (D T-20): (i) 12.4, and (ii) adds 1.2.
   - `test_rd_d4_rows_13_14`: row 14 = (0.0, reason). Row 13 follows the formula on a synthetic `eval_timing.json`.
-  - `test_cell_plans_sum_to_totals` (scenario H): Σ over cells of points × (`planned_sweep_point_h_P` + `planned_sweep_point_h_S`) equals `sweep_h`, and Σ of n_probed × `planned_eval_ckpt_h` + `planned_att_h` equals `row13_h`, each within 1e-9 (n_probed as D T-15 counts: 12 per grid cell, 4 per anchor).
+  - `test_cell_plans_sum_to_totals` (scenario H): Σ over cells of points × (`planned_sweep_point_h_P` + `planned_sweep_point_h_S`) equals `sweep_h`, and Σ of n_probed × `planned_eval_ckpt_h` + `planned_att_h` equals `row13_h` (charged, GPU stage only per X1; scenario H's fits term is reported as Σ `cpu_fit_h`, and if scenario H's row-13 figure includes fits the test compares `row13_h` + Σ `cpu_fit_h` to it), each within 1e-9 (n_probed as D T-15 counts: 12 per grid cell, 4 per anchor).
   - `test_throughput_ref_table`: `REF_COLUMNS` exactly; timing median over epochs ≥ 6; the shape single row; sc35b → sc35.
 - [ ] **Step 2:** Run `uv run --frozen --offline --no-sync pytest tests/analysis/test_analysis_g3_cost.py -q`. Expected: FAIL.
 - [ ] **Step 3:** Implement, with the reading IDs in comments.

@@ -459,7 +459,9 @@ READINGS: Mapping[str, Reading] = _readings(
         "probed checkpoint (296 at L0, 260 at L1): extraction = `extract_s` / the CIFAR b1 jepa "
         "train-epoch s x that cell's train-epoch s x (n_train + n_val + n_test)/n_train; fits = "
         "`probe_fits_s` x n_train/45,000; plus the attentive deltas (A44, 1.5-3.5 h) and the "
-        "audit (digest A).",
+        "audit (digest A). Charged row 13 is the GPU stage only (X1): extraction, the audit "
+        "views and the attentive fits; the linear and kNN fits run in the uncharged CPU stage "
+        "and are reported, never charged.",
         "g3",
     ),
     Reading(
