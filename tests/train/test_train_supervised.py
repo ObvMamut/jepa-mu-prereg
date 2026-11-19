@@ -35,6 +35,7 @@ from test_train_jepa import (  # process_state: autouse, restores flags and glob
     _tiny_recipe,
     crash_after_step,
     events,
+    one_thread,  # noqa: F401  (a fixture)
     process_state,  # noqa: F401
     tiny_data,
     weights_equal,
@@ -92,18 +93,6 @@ class _TenSecondMeter:
 @pytest.fixture
 def ten_s_epochs(monkeypatch):
     monkeypatch.setattr(tl, "GpuSecondsMeter", _TenSecondMeter)
-
-
-@pytest.fixture
-def one_thread():
-    """Single-threaded CPU kernels for the test, restored afterwards. ``data.spectro`` sets
-    ``torch.set_num_threads(1)`` process-wide, so under ``make check`` a later test may run
-    single-threaded or not depending on test order; pinning it makes a numeric bound
-    order-independent (and it is the noisier case: see the micro-batch test)."""
-    n = torch.get_num_threads()
-    torch.set_num_threads(1)
-    yield
-    torch.set_num_threads(n)
 
 
 @functools.cache
@@ -251,6 +240,10 @@ def test_sup_init_independent_of_p(tiny):
          "compute_cap_gpu_s"),
         (lambda c: dataclasses.replace(
             c, dataset=dataclasses.replace(c.dataset, n_classes=3)), "classes"),
+        (lambda c: dataclasses.replace(
+            c, run=dataclasses.replace(c.run, pred_init_gain=10.0)), "pred_init_gain"),
+        (lambda c: dataclasses.replace(
+            c, run=dataclasses.replace(c.run, pool_slug="elecdev")), "is not the config's"),
     ],
 )  # fmt: skip
 def test_sup_refuses_bad_configs(tiny, change, match):
@@ -261,8 +254,9 @@ def test_sup_refuses_bad_configs(tiny, change, match):
 # --------------------------------------------------------------------------- one step
 
 
+@pytest.mark.usefixtures("one_thread")
 @pytest.mark.parametrize("micro_batch", [128, 64])
-def test_sup_step_cross_entropy_and_microbatch(tiny, one_thread, micro_batch):
+def test_sup_step_cross_entropy_and_microbatch(tiny, micro_batch):
     """Plain fp32 CE; micro-batches weighted by their share give the full-batch gradient.
 
     Equal in exact arithmetic; in fp32 the sums run in another order. Measured on this machine
@@ -393,6 +387,50 @@ def test_val_top1_counts_ties_and_labels(tiny):
     y = pred.clone()
     y[:3] = 1 - y[:3]  # 3 of 10 wrong
     assert ts.val_top1(arm.net, SplitTensors(values, y), device=CPU, batch=4) == 7 / 10
+
+
+def test_val_top1_nan_logits_are_nan(tiny):
+    """``argmax`` returns a NaN's index, so NaN logits must not become a finite top-1."""
+    cfg, data = sup_cfg(), tiny_data(n_val=300)  # 2 validation batches: 256 + 44
+    arm = ts.SupArm(cfg, data, device=CPU, fresh=True)
+    assert math.isfinite(ts.val_top1(arm.net, data.val, device=CPU))
+    calls, beats = [], []
+
+    def second_batch_nan(module, args, out):
+        calls.append(None)
+        return out * float("nan") if len(calls) == 2 else out
+
+    handle = arm.head.register_forward_hook(second_batch_nan)
+    got = ts.val_top1(arm.net, data.val, device=CPU, on_batch=lambda: beats.append(None))
+    assert math.isnan(got) and len(beats) == 2  # one bad batch suffices; still a beat per batch
+    handle.remove()
+    with torch.no_grad():
+        arm.head.bias.fill_(float("nan"))
+    assert math.isnan(arm.validate(lambda: None))
+
+
+def test_sup_nan_validation_diverges(tiny, tmp_path):
+    """Through the loop: a NaN top-1 at epoch 2 stops the run as ``diverged`` (02:572-576),
+    and the primary weights are epoch 1's, the best finite validation."""
+    evals = []
+
+    def hook(arm):
+        def poison(module, args, out):
+            if module.training:
+                return out
+            evals.append(None)  # one validation batch per epoch (n_val 64)
+            return out * float("nan") if len(evals) == 2 else out
+
+        arm.head.register_forward_hook(poison)
+
+    out, _ = train(sup_cfg(max_epochs=4), tiny_data(), tmp_path, hook=hook)
+    assert (out.stopped_by, out.epochs_trained, out.best_epoch) == ("diverged", 2, 1)
+    (bad,) = events(tmp_path, "nonfinite")
+    assert (bad["what"], bad["epoch"]) == ("val_metric", 2)
+    (stop,) = events(tmp_path, "stop")
+    assert (stop["stopped_by"], stop["primary"]) == ("diverged", "best")
+    best = torch.load(tmp_path / "ckpt" / "best.pt", weights_only=True)
+    assert weights_equal(best, torch.load(tmp_path / "primary.pt", weights_only=True))
 
 
 def test_sup_autocast_reaches_train_and_validation(tiny):
@@ -630,12 +668,22 @@ def test_sup_resume_equivalence(tmp_path):
     )  # fmt: skip
     for name in ("init.pt", "primary.pt", "ckpt/best.pt"):
         _assert_tree_equal(_weights(ref / name), _weights(res / name), name)
-    a = torch.load(ref / "ckpt" / "last.pt", map_location="cpu", weights_only=False)
-    b = torch.load(res / "ckpt" / "last.pt", map_location="cpu", weights_only=False)
-    for key in ("weights", "best_weights", "optimizer", "counters", "stopper", "flags"):
-        _assert_tree_equal(a[key], b[key], f"last.pt[{key}]")
-    assert set(a["weights"]) == {"encoder", "head"}
-    assert a["rng"]["gens"] == b["rng"]["gens"] and a["rng"]["arm"] == b["rng"]["arm"] == {}
+    # last.pt is the stopping checkpoint (epoch 4); prev.pt the forced one (epoch 2), which the
+    # resumed run's own last.pt rotated over (the killed process wrote it).
+    for ckpt in ("last.pt", "prev.pt"):
+        a = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+        b = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+        keys = ("weights", "best_weights", "optimizer", "counters", "stopper", "flags", "rng")
+        for key in keys:  # rng: torch CPU, numpy legacy, python, the data generator, the arm's
+            _assert_tree_equal(a[key], b[key], f"{ckpt}[{key}]")
+        assert a["snapshot_cursor"] == b["snapshot_cursor"] is None
+        assert a["sv_c0"] == b["sv_c0"] is None
+        assert a["primary"] == b["primary"]
+        assert set(a["weights"]) == {"encoder", "head"} and a["rng"]["arm"] == {}
+        assert set(a["rng"]) >= {"torch_cpu", "numpy_legacy", "python", "gens", "arm"}
+        assert set(a["rng"]["gens"]) == {"data"}
+    assert [torch.load(d / "ckpt" / c, weights_only=False)["counters"]["epoch"]
+            for d in (ref, res) for c in ("last.pt", "prev.pt")] == [4, 2, 4, 2]  # fmt: skip
 
     keep = [c for c in tl.TRAIN_LOG_COLUMNS if c not in tl.TIMING_COLUMNS]
     rows_ref, rows_res = log_rows(ref), log_rows(res)

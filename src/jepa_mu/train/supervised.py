@@ -137,6 +137,10 @@ def val_top1(
     is the training autocast (G10): ``"auto"`` means bf16 on CUDA and off elsewhere, which is
     what ``SupArm`` trains with; ``None`` forces fp32. ``on_batch`` is called once after each
     batch (the loop's throttled beat, 06 §1.6 K17: a long validation must not look like a hang).
+
+    NaN if any logit of any batch is non-finite. ``argmax`` returns a NaN's index, so NaN logits
+    would otherwise yield a finite top-1, and the loop's non-finite-validation rule (stop with
+    ``diverged``, 02:572-576) could never fire for Arm S.
     """
     device = torch.device(device)
     if isinstance(autocast_dtype, str):
@@ -150,15 +154,19 @@ def val_top1(
     net.eval()
     try:
         correct = torch.zeros((), dtype=torch.int64, device=device)
+        nonfinite = torch.zeros((), dtype=torch.bool, device=device)
         for a in range(0, n, batch):
             v = val.values[a : a + batch].to(device, non_blocking=True)
             y = val.y[a : a + batch].to(device, non_blocking=True)
             with _autocast(device, autocast_dtype):
                 logits = net(v)
+            nonfinite |= ~torch.isfinite(logits).all()
             correct += (logits.argmax(dim=1) == y).sum()
             if on_batch is not None:
                 on_batch()
-        return int(correct) / n  # one host sync, at the end
+        if bool(nonfinite):  # host syncs at the end only, not per batch
+            return math.nan
+        return int(correct) / n
     finally:
         for m, training in modes:
             m.train(training)

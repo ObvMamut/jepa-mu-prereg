@@ -120,6 +120,19 @@ def tiny(monkeypatch):
     monkeypatch.setattr(tj, "load_recipe", _tiny_recipe)
 
 
+@pytest.fixture
+def one_thread():
+    """Single-threaded CPU kernels for the test, restored afterwards. ``data.spectro`` sets
+    ``torch.set_num_threads(1)`` process-wide, so under ``make check`` a later test runs
+    single-threaded or not depending on test order. A numeric bound on fp32 reduction-order
+    noise must not depend on that order, so the micro-batch tests pin it (the single-threaded
+    case is also the noisier one on this machine)."""
+    n = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(n)
+
+
 @functools.cache
 def _base_cfg(run_id):
     return read_run_config(RUNS / f"{run_id}.yaml")
@@ -341,7 +354,7 @@ def test_multiblock_four_passes(tiny):
 
 
 @pytest.mark.parametrize("run_id", [FORDA_B1, FORDA_B2, FORDA_B3])
-def test_microbatch_same_masks_and_grads(tiny, monkeypatch, run_id):
+def test_microbatch_same_masks_and_grads(tiny, one_thread, monkeypatch, run_id):
     data = tiny_data()
     values, y = data.train.values[:256], data.train.y[:256]
     drawn, grads = {}, {}
