@@ -482,6 +482,14 @@ def _epochs(num_workers: int, n_epochs: int = 2):
     return split, out, state
 
 
+# Python 3.12 warns when a multi-threaded process forks. Only the full suite is multi-threaded
+# here (the file alone passes under -W error). Loader workers keep the fork start method on
+# purpose (ledger ruling): they share the large token tensors copy-on-write and only index CPU
+# tensors, never CUDA; the runner starts the workers before its first CUDA call.
+@pytest.mark.filterwarnings(
+    r"ignore:This process \(pid=\d+\) is multi-threaded, use of fork\(\) may lead to deadlocks"
+    r":DeprecationWarning"
+)
 def test_loader_worker_invariance():
     split, serial, state0 = _epochs(0)
     _, parallel, state2 = _epochs(2)

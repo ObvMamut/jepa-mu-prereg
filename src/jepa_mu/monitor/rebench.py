@@ -27,6 +27,7 @@ import statistics
 import subprocess
 import sys
 import time
+import warnings
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -52,6 +53,9 @@ FULL_DURATION_S = 3600.0
 SEED = 0
 
 
+_NESTED_TENSOR_NOTICE = r"enable_nested_tensor is True, but self\.use_nested_tensor is False"
+
+
 # Copied verbatim from tools/bench_gpu.py (class TinyViT, 2026-11-08 benchmark), which is kept
 # verbatim and cannot be imported: it asserts CUDA and runs its benchmarks at import time.
 # tests/monitor/test_monitor_rebench.py::test_tiny_vit_matches_bench keeps the two in step.
@@ -74,8 +78,14 @@ class TinyViT(nn.Module):
 
 
 def tiny_vit(dim: int = 192, depth: int = 12, heads: int = 3, n_cls: int = 10) -> nn.Module:
-    """The benchmark model (defaults = bench_gpu.py's); the arguments exist for the CPU test."""
-    return TinyViT(dim, depth, heads, n_cls)
+    """The benchmark model (defaults = bench_gpu.py's); the arguments exist for the CPU test.
+
+    ``TinyViT`` stays a verbatim copy, so torch's construction-time notice that nested tensors
+    are off (``norm_first=True`` already disables them; nothing changes) is filtered here.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=_NESTED_TENSOR_NOTICE, category=UserWarning)
+        return TinyViT(dim, depth, heads, n_cls)
 
 
 def cold_sm_clock_mhz(
@@ -270,9 +280,20 @@ def charged_rebench(
 
     try:
         previous = signal.signal(signal.SIGTERM, _term)
+        installed = True
     except ValueError:  # not the main thread: the caller owns signal handling
-        previous = None
-    sidecar = start_sidecar() if start_sidecar is not None else None
+        previous, installed = None, False
+
+    def _restore_handler() -> None:
+        # signal.signal returns None when the old handler was not set from Python: use SIG_DFL.
+        if installed:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+
+    try:  # still setup: a sidecar that fails to start charges nothing, like the checks above
+        sidecar = start_sidecar() if start_sidecar is not None else None
+    except BaseException:
+        _restore_handler()
+        raise
     start_utc, t0 = utc_now(), time.monotonic()
     outcome, result, primary = "failed", None, None
     try:
@@ -284,11 +305,14 @@ def charged_rebench(
         outcome = "interrupted" if isinstance(exc, KeyboardInterrupt | SystemExit) else "failed"
         raise
     finally:
-        if sidecar is not None:
-            sidecar.terminate()
-            sidecar.wait()
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
+        try:  # stopping the sidecar must never skip the handler restore or the charge
+            if sidecar is not None:
+                sidecar.terminate()
+                sidecar.wait()
+        except (OSError, subprocess.SubprocessError) as stop_exc:
+            print(f"sidecar stop failed: {stop_exc!r}", file=sys.stderr)
+        finally:
+            _restore_handler()
         wall_s = time.monotonic() - t0
         timed = result["timed_loop_s"] if result is not None else wall_s
         note = LEDGER_NOTE

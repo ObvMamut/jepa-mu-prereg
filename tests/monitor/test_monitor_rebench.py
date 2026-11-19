@@ -24,14 +24,6 @@ REPO = Path(__file__).resolve().parents[2]
 CPU = torch.device("cpu")
 
 
-@pytest.fixture(autouse=True)
-def _no_cuda_context(monkeypatch):
-    """``Optimizer.step`` probes ``torch.cuda.is_current_stream_capturing()`` whenever a GPU is
-    visible, which creates a CUDA context. Phase 2 runs no CUDA, and a live context would break
-    ``test_process_flags`` ("CUDA not initialized") later in the session, so hide the GPU."""
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-
-
 def _tiny():
     return rebench.tiny_vit(dim=24, depth=1, heads=3)
 
@@ -225,6 +217,35 @@ def test_sigterm_during_run_is_charged(tmp_path):
     assert signal.getsignal(signal.SIGTERM) == before
 
 
+def test_sidecar_start_failure_charges_nothing_and_restores_handler(tmp_path):
+    ledger, calls = tmp_path / "budget.csv", []
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(OSError, match="no nvidia-smi"):
+        _run(
+            tmp_path,
+            ledger,
+            rebench_fn=_fake_rebench(calls=calls),
+            start_sidecar=_raise(OSError("no nvidia-smi")),
+        )
+    assert _rows(ledger) == [] and calls == []
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
+def test_sidecar_stop_failure_still_charges_and_restores_handler(tmp_path, capsys):
+    class _Stuck(_Sidecar):
+        def wait(self):
+            raise subprocess.TimeoutExpired("nvidia-smi", 5)
+
+    ledger = tmp_path / "budget.csv"
+    before = signal.getsignal(signal.SIGTERM)
+    out = _run(tmp_path, ledger, rebench_fn=_fake_rebench(), start_sidecar=_Stuck)
+    assert out["D"] == 0.9
+    (row,) = _rows(ledger)
+    assert row["outcome"] == "done"
+    assert signal.getsignal(signal.SIGTERM) == before
+    assert "sidecar stop failed" in capsys.readouterr().err
+
+
 def test_charge_failure_does_not_mask_the_run_exception(tmp_path, monkeypatch, capsys):
     def bad_charge(*a, **kw):
         raise DuplicateKeyError("conflict")
@@ -256,14 +277,20 @@ def test_cold_clock_from_sidecar_rows(tmp_path):
     assert rebench.cold_sm_clock_mhz(tmp_path / "missing.csv", start) is None
 
 
+def _class_node(path: Path, name: str) -> ast.ClassDef:
+    tree = ast.parse(path.read_text())
+    return next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
+
+
+@pytest.mark.filterwarnings(f"ignore:{rebench._NESTED_TENSOR_NOTICE}:UserWarning")
 def test_tiny_vit_matches_bench():
     """bench_gpu.py asserts CUDA at import, so its TinyViT is read with ast, never imported."""
-    src = (REPO / "tools" / "bench_gpu.py").read_text()
-    node = next(
-        n for n in ast.parse(src).body if isinstance(n, ast.ClassDef) and n.name == "TinyViT"
-    )
+    bench = REPO / "tools" / "bench_gpu.py"
+    node = _class_node(bench, "TinyViT")
+    mine_node = _class_node(Path(inspect.getsourcefile(rebench)), "TinyViT")
+    assert ast.dump(mine_node) == ast.dump(node)  # verbatim apart from comments and layout
     ns = {"nn": nn, "torch": torch}
-    exec(ast.get_source_segment(src, node), ns)  # noqa: S102 - our own committed source
+    exec(ast.get_source_segment(bench.read_text(), node), ns)  # noqa: S102 - committed source
     ref = sum(p.numel() for p in ns["TinyViT"]().parameters())
     mine = rebench.tiny_vit()
     assert sum(p.numel() for p in mine.parameters()) == ref
