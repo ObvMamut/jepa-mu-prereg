@@ -26,7 +26,7 @@ from fixtures.p1_runs import LOG_COLUMNS, log_row, make_run_dir, write_log, writ
 from jepa_mu.analysis import g3_cost
 from jepa_mu.runner import throughput as tp
 from jepa_mu.runner.plan import GRID_CELLS_PRE_G3
-from jepa_mu.runner.resolve import REPO_ROOT, read_run_config
+from jepa_mu.runner.resolve import REPO_ROOT, ConfigError, read_run_config
 from jepa_mu.utils.log import CsvLog, encode_csv_line
 
 REPO = Path(__file__).resolve().parents[2]
@@ -107,20 +107,29 @@ def test_ref_for_reads_a_g3_cost_table(tmp_path, root):
 
 
 def test_ref_for_none_on_p1_and_cpu(tmp_path, root):
-    """C G-13: no guard runs on P1 or on CPU runs; and no table, no guard. Arm R trains nothing,
-    so it has no reference either. Each P1 kind has a matching row here, so None is the rule's."""
-    table = write_table(tmp_path / "throughput_ref.csv")
+    """C G-13: no guard runs on P1 or on CPU runs, and Arm R trains nothing. Each P1 kind has a
+    matching row here, so None is the rule's; none of them needs the table at all."""
+    table, absent = write_table(tmp_path / "throughput_ref.csv"), tmp_path / "absent.csv"
     ids = ("p1-forda-b1-jepa-s0", "p1-forda-b1-sup-s0-shape", "p1-cifar100-b1-jepa-s0-mulo")
     p1 = [read_run_config(RUNS / f"{rid}.yaml") for rid in ids] + [read_run_config(S_PILOT)]
     assert [c.run.kind for c in p1] == ["timing", "shape", "smoke", "s_pilot"]
-    for cfg in p1:
-        assert tp.ref_for(cfg, device_type="cuda", table=table) is None, cfg.run.run_id
-    final = grid(root, "p2-forda-b1-jepa-s1")
+    final, rand = grid(root, "p2-forda-b1-jepa-s1"), grid(root, "p2-forda-b1-rand-s0")
     assert tp.ref_for(final, device_type="cuda", table=table) == 1000.0  # the control
-    assert tp.ref_for(final, device_type="cpu", table=table) is None
-    assert tp.ref_for(final, device_type="cuda", table=tmp_path / "absent.csv") is None
-    rand = grid(root, "p2-forda-b1-rand-s0")
-    assert tp.ref_for(rand, device_type="cuda", table=table) is None
+    for t in (table, absent):
+        for cfg in p1:
+            assert tp.ref_for(cfg, device_type="cuda", table=t) is None, cfg.run.run_id
+        assert tp.ref_for(final, device_type="cpu", table=t) is None  # the CPU rehearsal
+        assert tp.ref_for(rand, device_type="cuda", table=t) is None
+
+
+def test_ref_for_missing_table_on_cuda_refuses(tmp_path, root):
+    """R-T19b (over the brief's "None ... or no table"): grid configs exist only once G3 has
+    written the table, so a trained grid kind on CUDA with no table is a missing G3 artifact. It
+    is refused (ConfigError: runner.run's exit 2, a refusal that halts once), never a run with
+    neither the 60% alert nor the 75% stop."""
+    for run_id in ("p2-forda-b1-jepa-s1", "p2-forda-b1-sup-s0-lrA", "p6-cifar100-b1-jepa-s0"):
+        with pytest.raises(ConfigError, match="throughput_ref.csv missing: G3 writes it"):
+            tp.ref_for(grid(root, run_id), device_type="cuda", table=tmp_path / "absent.csv")
 
 
 def test_ref_for_reads_its_row(tmp_path, root):
@@ -153,22 +162,32 @@ def test_ref_for_sc_variants_read_sc35(tmp_path, root):
 
 
 def test_ref_for_refuses_a_bad_table(tmp_path, root):
-    """A table that exists must answer exactly: a grid run without its row, a key twice, another
-    layout or a non-positive rate is an error, never a silently unguarded run."""
+    """R-T19a: a table that exists must answer exactly. A grid run without its row, a key twice,
+    another layout, a ragged or undecodable line or a non-positive rate is a refusal
+    (ConfigError, runner.run's exit 2), never a crash that retries every grid row in turn and
+    never a silently unguarded run. The message names the table."""
     cfg = grid(root, "p2-forda-b1-jepa-s1")
     path = tmp_path / "t.csv"
     b2 = grid(root, "p2-forda-b2-jepa-s1")
-    with pytest.raises(ValueError, match="no row"):
-        tp.ref_for(b2, device_type="cuda", table=write_table(path))
-    with pytest.raises(ValueError, match="2 rows"):
-        tp.ref_for(cfg, device_type="cuda", table=write_table(path, (*ROWS, ROWS[2])))
-    short = write_table(tmp_path / "short.csv", [r[:-1] for r in ROWS], tp.REF_COLUMNS[:-1])
-    with pytest.raises(ValueError, match="header"):
-        tp.ref_for(cfg, device_type="cuda", table=short)
-    for bad in ("0.0", "-5.0", "", "nan", "inf"):
-        rows = [*ROWS[:2], (*ROWS[2][:4], bad, *ROWS[2][5:]), *ROWS[3:]]
-        with pytest.raises(ValueError, match="img_per_s"):
-            tp.ref_for(cfg, device_type="cuda", table=write_table(path, rows))
+
+    def refused(match, run=cfg, table=path):
+        with pytest.raises(ConfigError, match=match) as info:
+            tp.ref_for(run, device_type="cuda", table=table)
+        assert str(table) in str(info.value)
+
+    write_table(path)
+    refused("no row", run=b2)
+    write_table(path, (*ROWS, ROWS[2]))
+    refused("2 rows")
+    write_table(path, [r[:-1] for r in ROWS], tp.REF_COLUMNS[:-1])
+    refused("header")
+    write_table(path, [*ROWS[:2], ROWS[2][:-1], *ROWS[3:]])
+    refused("cells")
+    path.write_bytes(encode_csv_line(list(tp.REF_COLUMNS)) + b"forda,b1,jepa,256,\xff,1,x\n")
+    refused("UTF-8")
+    for bad in ("0.0", "-5.0", "", "nan", "inf", "fast"):
+        write_table(path, [*ROWS[:2], (*ROWS[2][:4], bad, *ROWS[2][5:]), *ROWS[3:]])
+        refused("img_per_s")
 
 
 # --------------------------------------------------------------------------- the 75% verdict
@@ -206,35 +225,53 @@ def test_verdict_halts_only_below_075(tmp_path):
 def test_run_mean_counts_each_epoch_once(tmp_path):
     """The mean must not double-count: the loop's log holds epochs 1..n once each (a resume
     rewinds it before appending), so a repeated or missing epoch, a step that is not epoch x
-    spe (also how a wrong spe shows) or an unusable t_train_s is refused, never averaged."""
+    spe (also how a wrong spe shows), a cell that is not a number or an unusable t_train_s is
+    refused (ConfigError, naming the log), never averaged."""
     good = [log_row(e, 12 * e, 10.0, t_train_s=4.0) for e in (1, 2, 3)]
     cases = {
         "repeat": [good[0], good[1], good[1], good[2]],
         "gap": [good[0], good[2]],
         "order": [good[1], good[0], good[2]],
         "step": [*good[:2], log_row(3, 35, 10.0, t_train_s=4.0)],
+        "epoch_cell": [*good[:2], log_row("x", 36, 10.0, t_train_s=4.0)],
+        "step_cell": [*good[:2], log_row(3, None, 10.0, t_train_s=4.0)],
         "zero": [*good[:2], log_row(3, 36, 10.0, t_train_s=0.0)],
         "empty": [*good[:2], log_row(3, 36, 10.0, t_train_s=None)],
     }
     for name, rows in cases.items():
         d = write_train_log(tmp_path / name, rows)
-        with pytest.raises(ValueError, match=r"train_log\.csv"):
+        with pytest.raises(ConfigError, match=r"train_log\.csv"):
             tp.run_mean_img_per_s(d, 12)
+        with pytest.raises(ConfigError, match=r"train_log\.csv"):
+            tp.throughput_verdict(d, 1000.0, 12)
     d = write_train_log(tmp_path / "good", good)
     assert tp.run_mean_img_per_s(d, 12) == 3 * 12 * 256 / 12.0
-    with pytest.raises(ValueError, match="spe 11"):
+    with pytest.raises(ConfigError, match="spe 11"):
         tp.run_mean_img_per_s(d, 11)  # the right log, the wrong spe
 
 
 def test_run_mean_without_an_epoch(tmp_path):
     """A run that diverged inside epoch 1 exits 0 with no row: it measured nothing, so its mean
-    is NaN and it never halts the queue. A run with no train_log.csv at all is an error."""
-    d = write_train_log(tmp_path / "run", [])
+    is NaN and it never halts the queue. Only a divergence explains an empty log, so the run's
+    train_summary.json must say ``stopped_by: diverged`` (any other stop, or no readable summary,
+    is a ConfigError), and a run with no train_log.csv at all is refused too."""
+    d = write_train_log(tmp_path / "diverged", [])
+    write_summary(d, stopped_by="diverged", epochs=0, steps=0, spe=12)
     assert math.isnan(tp.run_mean_img_per_s(d, 12))
     ratio, halt = tp.throughput_verdict(d, 1000.0, 12)
     assert math.isnan(ratio) and halt is False
-    with pytest.raises(FileNotFoundError):
-        tp.run_mean_img_per_s(tmp_path / "missing", 12)
+    d = write_train_log(tmp_path / "capped", [])
+    write_summary(d, stopped_by="epoch_cap", epochs=0, steps=0, spe=12)
+    with pytest.raises(ConfigError, match="'epoch_cap'"):
+        tp.throughput_verdict(d, 1000.0, 12)
+    d = write_train_log(tmp_path / "no_summary", [])
+    with pytest.raises(ConfigError, match=r"train_summary\.json"):
+        tp.throughput_verdict(d, 1000.0, 12)
+    (d / "train_summary.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"train_summary\.json"):
+        tp.throughput_verdict(d, 1000.0, 12)
+    with pytest.raises(ConfigError, match=r"train_log\.csv"):
+        tp.throughput_verdict(tmp_path / "missing", 1000.0, 12)
 
 
 # --------------------------------------------------------------------------- imports
