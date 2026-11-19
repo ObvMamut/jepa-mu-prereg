@@ -193,10 +193,11 @@ def test_phase3_tools_never_import_predict():
 # --------------------------------------------------------------------------- R15 (test split)
 
 TEST_SPLIT_READER = "load_eval_split"
-# Training, the mediators, the μ pipeline and the run child's training path never read the test
-# split (R15: it is touched once, by the evaluation stage). ``train/data.py`` defines the loader;
-# a definition is not a reference.
-NO_TEST_SPLIT_GLOBS = ("train/**/*.py", "mediators/**/*.py", "mu/**/*.py", "runner/run.py")
+# R15: the test split is touched once, by the evaluation stage. An allowlist of the modules that
+# may name the loader, checked over every module of the package, so a new module that reads the
+# test split fails here the day it lands. ``train/data.py`` defines the loader (a definition is
+# not a reference, so it is walked like the rest); ``eval/stage.py`` is the evaluation stage.
+TEST_SPLIT_READERS = frozenset({"eval/stage.py"})
 
 
 def _references(source: str, name: str) -> list[int]:
@@ -235,11 +236,17 @@ def test_test_split_reference_detector(source, expected):
 
 
 def test_only_the_evaluation_stage_reads_the_test_split():
-    files = sorted({p for g in NO_TEST_SPLIT_GLOBS for p in PACKAGE_DIR.glob(g)})
-    assert len(files) > 5, "the globs matched almost nothing"
-    offenders = {}
+    files = sorted(PACKAGE_DIR.rglob("*.py"))
+    rel = {p.relative_to(PACKAGE_DIR).as_posix() for p in files}
+    assert TEST_SPLIT_READERS <= rel, f"an allowed reader is missing: {TEST_SPLIT_READERS - rel}"
+    assert {"train/data.py", "runner/run.py", "mediators/snapshots.py"} <= rel
+    offenders, readers = {}, set()
     for p in files:
         hits = _references(p.read_text(encoding="utf-8"), TEST_SPLIT_READER)
-        if hits:
+        name = p.relative_to(PACKAGE_DIR).as_posix()
+        if hits and name in TEST_SPLIT_READERS:
+            readers.add(name)
+        elif hits:
             offenders[p.relative_to(REPO).as_posix()] = hits
     assert not offenders, f"the test split is read outside the evaluation stage: {offenders}"
+    assert readers == TEST_SPLIT_READERS, "an allowlisted reader no longer reads it: prune the list"

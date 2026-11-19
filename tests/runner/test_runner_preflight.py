@@ -224,7 +224,7 @@ def test_fingerprint_stable_and_sensitive():
     assert fields["gpu_name"] == GPU_NAME and fields["driver"] == DRIVER
     assert fields["uv_lock_sha256"] == sha256_file(REPO / "uv.lock")
     assert fields["packages"] == {n: lock_versions(REPO / "uv.lock")[n] for n in LOCK_CHECKED}
-    assert fields["cpu_probe_threads"] is None  # fixed at G3
+    assert fields["cpu_probe_threads"] == 4  # the CPU stage's pin (A G-A17)
     assert fields["cudnn"] == lock_versions(REPO / "uv.lock")[env.CUDNN_DIST] == "9.26.0.51"
 
     fp = env_fingerprint(fields)

@@ -22,7 +22,10 @@ distro, and the driver and kernel already changed once after the bench (2026-11-
   creates a CUDA context (measured 2026-11-19). In the queue process that context would hold
   VRAM and make the process's own GPU-idle check (PF10) see a busy GPU. Private torch APIs are
   out (controller ruling, Task 12 fix round 1).
-* ``cpu_probe_threads`` is fixed at G3 (04:131) and is ``None`` until then.
+* ``cpu_probe_threads`` (04:131) is ``eval.protocol.CPU_PROBE_THREADS`` = 4 (digest A G-A17: the
+  fastest measured, and a bit-pin, since the probe fits' result bits depend on the thread count;
+  the CPU evaluation stage fits with exactly this value). Pinning it changed the fingerprint, so
+  the baseline is re-recorded with ``--replace`` before P2 (D schedules it).
 * Kernel, hostname and boot id are context for ``meta.json``, deliberately **outside** the hash:
   they change without changing any number.
 
@@ -53,6 +56,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from jepa_mu.eval.protocol import CPU_PROBE_THREADS
 from jepa_mu.utils.hashing import canonical_json, sha256_file
 from jepa_mu.utils.log import atomic_write_json, utc_now
 
@@ -166,7 +170,7 @@ def fingerprint_fields(
         "uv_lock_sha256": sha256_file(Path(repo_root) / "uv.lock"),
         "packages": {n: installed_version(n) for n in LOCK_CHECKED},
         "python": platform.python_version(),
-        "cpu_probe_threads": None,  # fixed at G3 (04:131)
+        "cpu_probe_threads": CPU_PROBE_THREADS,  # the CPU stage's bit-pin (04:131, A G-A17)
     }
 
 
