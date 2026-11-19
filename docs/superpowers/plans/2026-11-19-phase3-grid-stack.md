@@ -33,7 +33,7 @@ Phase 2 is merged (G2-ready). P1 has **not** run: 0 GPU-h spent. The user's revi
 - **R6 CPU stage entry = `python -I -m jepa_mu.eval.stage cpu RUN_DIR`**, not A's `runner.run --eval-cpu`. — Why: Task 22 (queue) stays independent of Task 21 (run.py), and run.py's CUDA/preflight setup stays out of a GPU-hidden process. — Cost if wrong: none.
 - **R7 No new event kinds; `utils/log.py` untouched.** Phase 3 emits `note` with a `what=` field plus the existing `throughput_alert`, `stop`, `checkpoint`, `gc` (log.py:35–58). — Cost if wrong: a less specific grep.
 - **R8 [code] One meaning of `plateau_epoch`.** `sup_summary_fields` already emits it (supervised.py:305–322) and is merged *after* `asdict(outcome)` (run.py:1143); the new `RunOutcome.plateau_epoch` means the same (the epoch at whose end the plateau rule fired), pinned equal for S. C T5's `jepa_summary_fields` is not built: the 4 new `RunOutcome` fields reach the summary through `asdict`. — Cost if wrong: none.
-- **R9 [conflict] `expected_rows(run_id, *, kind, hfix, hfix_diverged=False)`, not B's `stage`.** Under X1 attentive rows come from the P seed-0 grid run's own CPU stage, so B's `"gate"` stage has no consumer; B T15's 4,596 survives as the non-attentive count. A test row's `probe_lr` (the chosen LR) is unknown in advance, so expected test keys carry `ANY_LR = "*"`, matching exactly one row. The queue's `rows_state` keeps Phase 2's seam `Callable[[Path], str]`: it reads the kind and `hfix_diverged` from the run directory itself (Task 22). — Cost if wrong: one signature.
+- **R9 [conflict] `expected_rows(run_id, *, kind, hfix, hfix_diverged=False)`, not B's `stage`.** Under X1 attentive rows come from the P seed-0 grid run's own CPU stage, so B's `"gate"` stage has no consumer; B T15's 4,596 survives as the non-attentive count. A test row's `probe_lr` (the chosen LR) is unknown in advance, so expected test keys carry `ANY_LR = "*"`, matching exactly one row. The reconcile seam keeps Phase 2's `Callable[[Path], str]`: Task 22's `rows_state(run_dir, row, *, root)` is bound to it by `make_rows_state`, and reads `hfix_diverged` from the run's summary. — Cost if wrong: one signature.
 - **R10 Uncharged rows.** `budget.UNCHARGED = "uncharged"` is accepted by `read_queue` only on a bench row whose `BenchCommand.charged` is False; `budget.charge` still refuses it; wall time goes to `status.json`, history and a `note`. — Why: X1's extension without loosening the ledger's category check. — Cost if wrong: none.
 - **R11 [code] Dependencies are bench rows, not C's `lr:{cell}:{arm}`/`cap:{cell}` tokens.** `read_queue` refuses `:` (queue.py:287–288); D G-12's `p{n}-lrsel-{ds}-{bb}-{arm}` and `p{n}-cap-{ds}-{bb}` rows (both match `_BENCH_ID_RE`) carry the dependency. — Cost if wrong: none.
 - **R12 Names.** C's `select_lr` → `runner.sweep.select_sweep_lr` (no shadowing of `eval.linear_probe.select_lr`). The throughput reference is `results/throughput_ref.csv` (C G-13), written by `analysis.g3.write_g3`, read by `runner.throughput`. `CPU_PROBE_THREADS = 4` lives in `eval/protocol.py`; `runner/env.py` reads it (G-A17).
@@ -138,7 +138,7 @@ flowchart LR
     T20[20 scorecard]; T21[21 runner integration]; T22[22 queue actions]
   end
   T1 --> T4 & T6 & T8 & T10 & T11 & T13 & T14 & T29 & T23 & T27
-  T2 --> T12 & T15 & T16 & T21 & T23
+  T2 --> T12 & T15 & T16 & T17 & T21 & T23
   T3 --> T10 & T15 & T17 & T27
   T4 --> T27 & T22
   T5 --> T11 & T17 & T22 & T27
@@ -647,6 +647,7 @@ def ladder_plan(total: float, savings: Sequence[float]) -> LadderPlan
     # RD-D8: <= 240 -> none; else the shortest prefix reaching <= 240 -> propose; full ladder still
     # > 240: <= 300 -> finish_disclose, > 300 -> stop_user_rules
 ```
+`phase_projection` sources (controller ruling): completed iff budget.csv has an `outcome == done` row; measured = Σ `wall_s` over all that run's charged rows / 3600; remaining = queue rows without a done row; `read_queue` is imported lazily (queue.py imports budget).
 - [ ] **Step 1: Write the failing tests.**
   - `test_categories_extended_p1_unchanged`: the P1 categories are unchanged, and every new one is present.
   - `test_charge_refuses_uncharged`.
@@ -985,7 +986,7 @@ def main(argv: Sequence[str] | None = None) -> int
 # preflight.py
 def pf07b(run_id: str, *, root: Path = REPO_ROOT) -> list[str]   # standalone, so the rehearsal driver can call it (I17)
 ```
-PF07b: a train row with `required_derived(cfg)` non-empty (R20) needs `root/configs/derived/{id}.json` holding exactly those keys, and the file's sha256 must equal its `root/results/derived.csv` row. Otherwise the check emits one `PREFLIGHT-FAIL PF07b …` line. It is vacuous for P1, P sweeps, anchors and rand runs.
+PF07b: a train row with `required_derived(cfg)` non-empty (R20) needs `root/configs/derived/{id}.json` holding exactly those keys, and the file's sha256 must equal its `root/results/derived.csv` row. Otherwise the check emits one `PREFLIGHT-FAIL PF07b …` line. It is vacuous for P1, P sweeps, anchors and rand runs. PF07b reads the config typed, with `read_run_config(root/"configs/runs/{id}.yaml", root=root/"configs", cells_csv=root/"results/cells.csv")`, so a swapped cell under a scratch `--root` passes `_check`; PF07 hashes bytes only (preflight.py:382–417) and stays unchanged, and any typed read added to it passes the same `cells_csv`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_select_sweep_lr` (C §6 item 11), on the grid (3e-4, 1e-3, 3e-3): {812, 845, 845} → 1e-3; {812, 845, diverged 900} → 1e-3; all diverged → 3e-4 with `all_diverged`; the 2-point grid {850, 845} → 3e-4; a P count of `max([800, 812, 790]) = 812`.
@@ -994,6 +995,7 @@ PF07b: a train row with `required_derived(cfg)` non-empty (R20) needs `root/conf
   - `test_derived_written_once_and_recorded`: a second write is refused; the `derived.csv` sha matches; the LockedCsv key is run_id.
   - `test_rd_c4_known_lrs_not_derived`: `write_derived` refuses a sweep point's `lr` and the anchor's `lr`.
   - `test_pf07b_per_kind` (C1): P1, P sweep, anchor and rand configs give no line with no derived file; a P final, an S sweep and an S final each give one line when the file is missing, one when its sha mismatches, one when it holds a key outside `required_derived`, and none when correct.
+  - `test_pf07b_swapped_cell_scratch_root`: under a scratch root whose 26-row `cells.csv` has sc35→sc35b, a `p4-sc35b-b1-jepa-s0` P final with a correct derived file gives no line (it would raise on `run.cell_int` with the repo's default path).
   - `test_lrsel_grid_from_frozen_configs` (I16): a 3-point frozen set with one point record missing exits 3 and writes nothing; a 2-point set decides over 2.
   - `test_all_diverged_event_and_ledger_line` (C G-10).
   - `test_sweep_cli_root` (R21): with `--root` and `--runs-root` set to scratch, every write lands under scratch and `REPO_ROOT/configs/derived/` and `REPO_ROOT/results/` are byte-unchanged.
@@ -1048,7 +1050,7 @@ def write_p1c(alternates: Sequence[str], *, out_root: Path, tab_caps: Mapping[st
 
 **Files:** Create `src/jepa_mu/eval/rows.py`. Test: `tests/eval/test_eval_rows.py`.
 
-**Interfaces — Consumes:** Task 5 `COLUMNS`, `validate_row`, `expected_rows`, `missing_rows`, `ANY_LR`, `hfix_diverged`; Task 3 `ProbeResult`, `select_lr`.
+**Interfaces — Consumes:** Task 2 `RunConfig`, `from_dict` (the tests build grid and rand configs); Task 5 `COLUMNS`, `validate_row`, `expected_rows`, `missing_rows`, `ANY_LR`, `hfix_diverged`; Task 3 `ProbeResult`, `select_lr`.
 
 **Interfaces — Produces:**
 ```python
@@ -1119,8 +1121,9 @@ def cpu_stage(run_dir: Path, cfg: RunConfig, *, threads: int, root: Path = REPO_
     # audit_stats(cell_int, seed), S head primary.pt["head"] on pooled test -> s_head_test_top1; sweeps:
     # write_point_record (P: probe_seeds=(0,), use_test=False; S: the count from train_log.csv's repr val_metric,
     # never the summary's %.12g); sidecars, then stage_rows (rows stay authoritative, X5)
-def reeval(phase: str, *, runs_root: Path, queues: Sequence[Path], root: Path = REPO_ROOT) -> int
-    # P7: cpu_stage for every done run with missing rows
+def reeval(phase: str, *, runs_root: Path, queues: Sequence[Path] | None = None, root: Path = REPO_ROOT) -> int
+    # P7: cpu_stage for every done run with missing rows, over the rows of `queues`; None = the committed phase
+    # queues sorted(root.glob("configs/queues/p[2-6]*.csv")), i.e. configs/queues/p{2..6}*.csv
 def main(argv: Sequence[str] | None = None) -> int
     # python -I -m jepa_mu.eval.stage {cpu RUN_DIR | reeval --phase p7} [--root DIR] [--runs-root DIR]   (R6, R21)
 ```
@@ -1224,7 +1227,10 @@ def tab_id(slot: str, *, rates, peaks_gib: Mapping[str, float], crashes: Mapping
 def tab_replacements(checks: Sequence[TabCheck], alternates: Mapping[str, TabCheck]) -> tuple[Mapping[str, str], str | None, bool]
     # (swaps, dropped, trigger): replacements higgs, then aloi, each with its own p1c treatment (RD-D7); none
     # feasible -> the primary is L1's drop; fewer than 2 tabular rows -> trigger fires
-def walk(rates, pilots, predictions, budget_csv, *, reserve_h: float) -> G3Result
+def walk(rates, pilots, predictions, budget_csv, *, reserve_h: float, layers_root: Path = CONFIGS,
+         manifests_dir: Path = REPO_ROOT / "data/manifests") -> G3Result
+    # G3Cell.n_test = manifests_dir/{slug}.json split_counts["test"]; epoch_cap = layers_root/datasets/{slug}.yaml
+    # dataset.epoch_cap, or caps[slug] for tabular (null in the layer); micro-batches from choose_micro_batch
     # refuses (G3Refused) unless every domain keeps >= 2 in-grid datasets (D §1 item 17); records the longest
     # measured epoch (05:618)
 def write_g3(result: G3Result, *, out_dir: Path) -> list[Path]
@@ -1400,7 +1406,7 @@ def run_queue(..., results_root: Path | None = None, ...) -> int
 - Uncharged rows launch with `child_env(commit, device="cpu")`, so they never see the GPU (X1).
 - `finish`: a `charged=False` row is never passed to `budget.charge`. Its wall time goes into status and history, plus a `note` event with `what=uncharged_row` and `wall_s`.
 - **Evaluation actions.** After a train row's exit 0, and at startup for every reconciled row, the queue runs them synchronously, before the next launch. This replaces the :1318 "nothing done here" line.
-  - `RE_EVAL` = `nice -n 10` + `UV_RUN python -I -m jepa_mu.eval.stage cpu RUN_DIR [--root ROOT]` under `cpu_stage_env(commit)`, started **without** `start_new_session`, so it stays in the queue's process group and dies with a SIGKILL'd queue (no second stage on one run dir after a restart). A non-zero exit sets the row `blocked` with cause `re_eval` and halts the queue (`QUEUE_HALT`).
+  - `RE_EVAL` = `nice -n 10` + `UV_RUN python -I -m jepa_mu.eval.stage cpu RUN_DIR [--root ROOT]` under `cpu_stage_env(commit)`, started **without** `start_new_session`, so it stays in the queue's process group and dies with a SIGKILL'd queue (no second stage on one run dir after a restart). A non-zero exit sets the row `blocked` with cause `re_eval` and halts the queue (`QUEUE_HALT`). If only the queue pid died, an orphan stage can still hold the run lock: before any RE_EVAL (at startup or later) the queue checks `run_lock_held(run_dir)`, and when it is held the row is skipped on this pass with a `note` event `what=re_eval_lock_held`, neither blocked nor halting; its dependents wait (`rows_state` is not `committed`), and each later pass, before the next launch, retries the row's actions from its `rows_state` once the orphan has exited.
   - `COMMIT_STAGED` = `results_io.commit_staged`.
   - `GC` = `cache.gc_cache` + state `gc` + a `gc` event, only on rows with expected rows (final, anchor, rand); sweeps, P1, smoke and bench rows are never collected.
 - **Dependents.** A row whose dependency is a final, anchor or rand row launches only when that dependency is `done` with `rows_state == committed`; a dependency on a sweep row needs its point record. P1 dependencies keep the Phase-2 rule (`done`).
@@ -1421,6 +1427,7 @@ def run_queue(..., results_root: Path | None = None, ...) -> int
   - `test_reconcile_evaluating_dead_staged_reruns`: the table returns `RE_EVAL`; `done` + staged still returns `COMMIT_STAGED`.
   - `test_reeval_commit_gc_order_and_restart`: a queue killed after staging commits and then GCs on restart; a sweep row is never GC'd.
   - `test_reeval_failure_blocks_and_halts`: the stage exits 1 → the row is `blocked` with cause `re_eval`, the queue returns `QUEUE_HALT`, and no later row launches.
+  - `test_reeval_lock_held_skips`: a held run lock at RE_EVAL time starts no stage, leaves the row `done` (not `blocked`), returns no halt and writes the note; after the lock is released the next pass commits the orphan's staged rows (or re-runs the stage).
   - `test_reeval_dies_with_queue`: the stage's pgid equals the queue's; SIGKILL of the group leaves no stage process.
   - `test_dependents_need_committed_rows`: a P final `done` with staged rows does not release its `cap` row; after commit it does; an S sweep waits for its point record.
   - `test_generated_queues_valid` (moved from Task 23, I5): every P2–P7 queue that `write_grid` writes into `tmp_path` reads with `read_queue`.
@@ -1438,7 +1445,7 @@ def run_queue(..., results_root: Path | None = None, ...) -> int
 
 **Files:**
 - Create: `src/jepa_mu/runner/grid.py`.
-- Modify: `tools/gen_configs.py`, adding `--phase grid --g3 results/g3/g3.json [--layers-root DIR]`, `--micro-batch-override CELL:ARM:N --amendment N` and `--ladder-drop-hfix --amendment N`.
+- Modify: `tools/gen_configs.py`, adding `--phase grid --g3 results/g3/g3.json [--layers-root DIR] [--results-root DIR]` (default `REPO_ROOT/results`; `cells.csv` goes there), `--micro-batch-override CELL:ARM:N --amendment N` and `--ladder-drop-hfix --amendment N`.
 - Test: `tests/runner/test_runner_grid.py`.
 
 **Interfaces — Consumes:** Task 28 `G3Result`, `G3Cell`, `read_g3`; Task 16 `genset.write_set`; Task 9 `category_for`; Task 2 `read_cell_positions`, `SWEEP_LRS`; Task 1 `READINGS`, `load_predictions`.
@@ -1527,6 +1534,14 @@ def weekly(budget_csv: Path, gpu_log_all: Path, baseline: Mapping, *, now: datet
 # scoop.py
 QUERIES: tuple[tuple[str, str], ...]       # (id, search_query) q1–q8, transcribed verbatim from review-1:26–36
 def queries(prev_date: date, now: datetime) -> list[dict[str, str]]   # + max_results and submittedDate windows
+@dataclass(frozen=True)
+class Hit: arxiv_id: str; version: int; title: str; submitted: date; query_id: str
+@dataclass(frozen=True)
+class ScoopSweep:
+    date: date; out_dir: Path; queries: tuple[Mapping[str, str], ...]   # id, search_query, max_results, window
+    counts: Mapping[str, int]; xml_sha256: Mapping[str, str]; hits: tuple[Hit, ...]; new: tuple[Hit, ...]
+    watched_version: int                                              # 2610.02344's current version
+# DiskState is monitor.disk's (disk.py:51–56): level Literal["ok","warn","halt"]; free_b: int; usage_b: int; detail: str
 def parse_atom(xml: bytes) -> list[Hit]; def new_hits(prev: Sequence[Hit], cur: Sequence[Hit]) -> list[Hit]
 def sweep(out_dir: Path, *, fetch: Callable[[str], bytes], sleep_s: float = 3.0) -> ScoopSweep
     # raw XML + sha256 under results/scoop/{date}/; plus id_list=2610.02344 version check; free arXiv API only
@@ -1627,7 +1642,7 @@ So the ≲ 2 h target holds only at ≈ 3.1–4.2 s/step, which is unmeasured fo
 
 - [ ] **Step 1: Build the scratch phase.**
   - Write a synthetic `g3.json` (L0-B, 2-point sweep, scenario-H rates) with `write_g3`, and a scratch datasets layer: `configs/datasets/` copied, with forda's `epoch_cap: 16`.
-  - Run `tools/gen_configs.py --phase grid --g3 <scratch>/g3.json --layers-root <scratch>/configs --out <scratch>/configs` (cells.csv into `<scratch>/results`).
+  - Run `tools/gen_configs.py --phase grid --g3 <scratch>/g3.json --layers-root <scratch>/configs --results-root <scratch>/results --out <scratch>/configs`, so `cells.csv` lands in `<scratch>/results`.
   - Keep only `forda__b1`'s 18 rows of the scratch `p2a.csv`, renumbered 0–17.
 - [ ] **Step 2: Drive the real queue.**
   - Use a scratch driver over `run_queue`'s `launch`/`preflight_fn` seams, as in Phase 2 (ledger 15b r2), with `results_root=<scratch>`. Its `preflight_fn` calls `preflight.pf07b(run_id, root=<scratch>)` explicitly for every train row and returns its lines (the child's own preflight is test-skipped, I17).
