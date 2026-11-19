@@ -291,7 +291,7 @@ def _num(v: object, where: str) -> float:
     return float(v)
 
 
-def _read_snapshots(path: Path) -> list[Snapshot]:
+def read_snapshots(path: Path) -> list[Snapshot]:
     """The online encoder's snapshots in ``mediators.jsonl``, in logged order; ``[]`` if the file
     is missing. A row with a missing or unknown key raises: a format change must be loud."""
     if not path.exists():
@@ -563,7 +563,7 @@ def _shape_rate(run_dir: Path, cfg: RunConfig, summary: Mapping) -> dict:
     t = {c: _seconds(row, c, where) for c in _COMPONENTS}
     n_snap = 0
     if cfg.arm.mediators:
-        snaps = _read_snapshots(run_dir / MEDIATORS)
+        snaps = read_snapshots(run_dir / MEDIATORS)
         n_snap = sum(1 for s in snaps if 0 < s.step <= n_steps and CADENCE_ROLES & set(s.roles))
     if n_snap == 0 and t["t_snap_s"] > 0:
         raise ValueError(
@@ -823,7 +823,7 @@ def _g2_side(run_dir: Path, role: str) -> _Side:
     slope, count, notes = math.nan, None, []
     if summary is not None:
         spe = int(summary["spe"])
-        traj = trajectory_summary(_read_snapshots(run_dir / MEDIATORS), spe)
+        traj = trajectory_summary(read_snapshots(run_dir / MEDIATORS), spe)
         slope, count = traj["early_rank_slope"], traj["realized_unstable_count"]
         cadence = len(snapshot_steps(spe, SLOPE_EPOCHS * spe))  # 21 for spe >= 4
         if math.isfinite(slope) and traj["early_rank_n_points"] != cadence:

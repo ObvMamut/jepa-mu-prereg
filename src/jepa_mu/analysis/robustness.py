@@ -456,6 +456,17 @@ def h5(
     )
 
 
+def deciding_controls(result: H5Result) -> tuple[str, ...]:
+    """The controls whose comparison decided an H5 that did not pass, in ``CONTROLS`` order: those
+    that falsify it (bound <= 0) when it is falsified, else those not beaten (pr:1591-1592; the
+    verdict's own predicates). Empty on a pass. The scorecard names them under tree row 4."""
+    if result.verdict == "falsified":
+        return tuple(n for n in CONTROLS if _falsifies(result.bound[n]))
+    if result.verdict == "not_supported":
+        return tuple(n for n in CONTROLS if not _clears(result.delta_rho[n], result.bound[n]))
+    return ()
+
+
 # --------------------------------------------------------------------------- global gate
 
 

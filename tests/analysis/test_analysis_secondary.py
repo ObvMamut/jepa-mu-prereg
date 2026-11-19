@@ -217,10 +217,12 @@ def test_rd_b6_verdict_table():
     assert run(MISMATCH, BETA, 0.05, True).verdict == "falsified"
     res = run(MISMATCH, BETA, 0.05, False)
     assert res.verdict == "not_supported" and res.share > 0.99
+    assert not res.interaction_dominated
     assert res.order_match == dict.fromkeys(frozen.DOMAIN_ORDER, False)
     res = run({"b1": 0.0, "b2": 0.02, "b3": 0.01}, {}, 2.0, False)
     assert res.verdict == "falsified"
     assert res.components["sigma2_bc"] > res.components["sigma2_b"] + res.components["sigma2_d"]
+    assert res.interaction_dominated  # R-T20a: the falsifier, filed for the scorecard's row 6
     tiny_match = {"b1": 0.0, "b2": 0.002, "b3": 0.001}
     tiny_mismatch = {"b1": 0.002, "b2": 0.001, "b3": 0.0}
     res = run(tiny_match, {}, 0.05, True)
@@ -763,6 +765,7 @@ def test_x10_h3_interaction_tie_is_not_dominant():
     comp = {"sigma2_b": 0.1, "sigma2_d": 0.7, "sigma2_bc": 0.8}
     orders = dict.fromkeys(frozen.DOMAIN_ORDER, "match")
     assert secondary._h3_verdict(comp, orders, h1_pass=False) == "not_supported"
+    assert not secondary._interaction_dominated(comp)  # the one home of the comparison
 
 
 def test_x10_mediation_tie_holds():

@@ -2,56 +2,35 @@
 (plan Task 20).
 
 Spec: 05 §8.1 (the tree, ``--interim``), 04 §7.6-§7.8; digest B R3, R28, R29, C4, C9, G9, G14,
-G16; digest A G-A16; digest D G-20; rulings §4 (the synthetic full grid) and the parked Task-20
-rulings (Δ_fix completeness, the Arm R floor count, anchor OK in the scoping row, assembly only).
+G16; digest A G-A16; digest D G-20; rulings §4 (the synthetic full grid), the parked Task-20
+rulings (Δ_fix completeness, the Arm R floor count, anchor OK in the scoping row, assembly only)
+and fix round 1 (RD-B10, the anchor drop rule, the P2/P3-only interim).
 
-The end-to-end run reads ``fixtures.synthetic_grid.POSITIVE``, whose verdicts are known by
-construction (that module's docstring derives each one). It runs every bootstrap at the frozen B,
-so it is slow and runs once per module; the other tests copy the written grid and break one thing.
+Every test reads ``fixtures.synthetic_grid.POSITIVE``, whose verdicts are known by construction
+(that module's docstring derives each one). The grid is written once per module and never
+changed; a test that breaks something works on a copy. Two lanes: ``small`` reads the grid once
+and evaluates it at a small B (a fast end-to-end smoke, and the verdicts the tree tests edit);
+the ``slow`` test runs ``main`` itself at the frozen B and checks the constructed numbers.
 """
 
 import dataclasses
 import shutil
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from fixtures import synthetic_grid as sg
 
-from jepa_mu.analysis import confirm, frozen, robustness, scorecard, secondary
+from jepa_mu.analysis import confirm, frozen, robustness, scorecard, secondary, stats
 from jepa_mu.analysis.frozen import READINGS
 
+SMALL_B = 200
+ROWS = [r.outcome for r in scorecard.TREE_ROWS]
 FULL_POSITIVE = "H1+H2 pass, H5 passes"
+B1, B3 = "cifar100__b1", "cifar100__b3"
 
 
 # --------------------------------------------------------------------------- fixtures
-
-
-@pytest.fixture(scope="module")
-def grid(tmp_path_factory) -> sg.GridPaths:
-    """The synthetic grid, written once and never changed: every test works on a copy."""
-    return sg.write(tmp_path_factory.mktemp("synthetic") / "root", design=sg.POSITIVE)
-
-
-@pytest.fixture(scope="module")
-def final(grid, tmp_path_factory):
-    """One final ``main`` run on a copy of the grid: its exit code, the Inputs and Verdicts it
-    evaluated, and the root it wrote ``scorecard.md`` and the exports into."""
-    paths = copy_grid(grid, tmp_path_factory.mktemp("final") / "root")
-    seen = {}
-    real = scorecard.evaluate
-
-    def spy(inputs):
-        seen["inputs"] = inputs
-        seen["verdicts"] = real(inputs)
-        return seen["verdicts"]
-
-    mp = pytest.MonkeyPatch()
-    mp.setattr(scorecard, "evaluate", spy)
-    try:
-        rc = scorecard.main(["--root", str(paths.root)])
-    finally:
-        mp.undo()
-    return rc, seen["inputs"], seen["verdicts"], paths.root
 
 
 def copy_grid(grid: sg.GridPaths, dst: Path) -> sg.GridPaths:
@@ -75,74 +54,70 @@ def drop_rows(paths: sg.GridPaths, keep) -> None:
     sg.write_csv(paths.results_csv, [r for r in rows if keep(r)])
 
 
-# --------------------------------------------------------------------------- the end-to-end run
+@pytest.fixture(scope="module")
+def grid(tmp_path_factory) -> sg.GridPaths:
+    """The synthetic grid, written once and never changed: every test works on a copy."""
+    return sg.write(tmp_path_factory.mktemp("synthetic") / "root", design=sg.POSITIVE)
 
 
-@pytest.mark.slow
-def test_scorecard_synthetic_known_verdicts(final):
-    rc, inputs, v, root = final
-    assert rc == 0
-    # The constructed verdicts (synthetic_grid's docstring derives each one).
-    assert v.h1.verdict == "pass"
+@pytest.fixture(scope="module")
+def small(grid):
+    """The grid's Inputs, and its Verdicts at ``SMALL_B`` replicates."""
+    inputs = load(grid)
+    return inputs, scorecard.evaluate(inputs, b=SMALL_B)
+
+
+@pytest.fixture(scope="module")
+def final(grid, tmp_path_factory):
+    """One final ``main`` run on a copy of the grid, at the frozen B: its exit code, the Inputs
+    and Verdicts it evaluated, and the root it wrote ``scorecard.md`` and the exports into.
+    Garbage stands where the exports go: the run must neither read it nor keep it (B C9)."""
+    paths = copy_grid(grid, tmp_path_factory.mktemp("final") / "root")
+    for name in scorecard.EXPORTS:
+        (paths.root / "results" / name).write_text("garbage\n", encoding="utf-8")
+    seen = {}
+    real = scorecard.evaluate
+
+    def spy(inputs, **kw):
+        assert kw == {}  # main uses each owner's frozen B
+        seen["inputs"] = inputs
+        seen["verdicts"] = real(inputs)
+        return seen["verdicts"]
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(scorecard, "evaluate", spy)
+    try:
+        rc = scorecard.main(["--root", str(paths.root)])
+    finally:
+        mp.undo()
+    return rc, seen["inputs"], seen["verdicts"], paths.root
+
+
+# --------------------------------------------------------------------------- end to end
+
+
+def _assert_constructed(v) -> None:
+    """The verdicts synthetic_grid builds (its docstring derives each), at any B used here."""
+    assert (v.h1.verdict, v.h2.verdict, v.h3.verdict, v.h4.verdict, v.h5.verdict) == ("pass",) * 5
     assert v.h1.rho_dom["ts"] == pytest.approx(13 / 15, abs=1e-12)
     assert v.h1.rho_dom["audio"] == pytest.approx(19 / 35, abs=1e-12)
     assert v.h1.rho_dom["tab"] == pytest.approx(1.0, abs=1e-12)
-    assert v.h2.verdict == "pass"
     assert v.h2.scored == ("ts", "audio", "tab") and v.h2.n_resolvable == 24
     assert dict(v.h2.ba) == pytest.approx({"ts": 6 / 7, "audio": 7 / 8, "tab": 1.0})
-    assert v.h3.verdict == "pass"
     assert dict(v.h3.order_match) == {"ts": True, "audio": True, "tab": False}
-    assert v.h3.share >= 0.6
-    assert v.h4.verdict == "pass"
+    assert v.h3.share >= 0.6 and not v.h3.interaction_dominated
     assert set(v.h4.l1.values()) == {"holds"}
     assert dict(v.h4.l2) == {"ts": "holds", "audio": "indeterminate", "tab": "holds"}
     assert set(v.h4.localizing.values()) == {None}
-    assert v.anchor is not None and v.anchor.ok
-    assert v.h5.verdict == "pass"
+    assert v.anchor is not None and v.anchor.ok and v.anchor_notes == ()
     assert v.h5.dropped["C4"] == ("audio",)
     # The closest control: C4, Δρ̂ = (13/15 + 1)/2 - |ρ_C4| over TS and tabular (pr:1608-1615).
     assert v.h5.delta_rho["C4"] == pytest.approx((13 / 15 + 1) / 2 - abs(_rho_c4()), abs=1e-12)
-    # Exactly the constructed tree row (RD-B7).
     assert scorecard.tree_paths(v) == [FULL_POSITIVE]
-    # The context the fixture planted.
-    by_id = {c.cell_id: c for c in inputs.cells}
-    assert by_id["forda__b2"].benefit.flagged_k == 1
-    assert inputs.delta_fix_status["helena__b1"] == scorecard.DELTA_FIX_DIVERGED
-    assert by_id["helena__b1"].benefit.delta_fix is None
-    assert {s for c, s in inputs.delta_fix_status.items() if c != "helena__b1"} == {"ok"}
-    assert set(inputs.arm_r_n.values()) == {3}
-
-    md = (root / "results" / "scorecard.md").read_text(encoding="utf-8")
-    for hyp, family in (
-        ("H1", "confirmatory"),
-        ("H2", "confirmatory"),
-        ("H3", "secondary"),
-        ("H4", "secondary"),
-        ("H5", "secondary"),
-    ):
-        assert f"| {hyp} | {family} | **pass** |" in md
-    assert md.count("| **pass** |") == 5
-    assert "## Tree path" in md and FULL_POSITIVE in md
-    # The frozen-key header (B R28; X10/RD-B9 disclosed from the registry, never hard-coded).
-    assert "SeedSequence([20261118, 900, analysis_id, *extra])" in md
-    assert "B = 10,000" in md and "B = 2,000" in md
-    assert "[219, 281]" in md and "[941, 1059]" in md
-    assert READINGS["RD-B2"].reading in md
-    assert READINGS["RD-B9"].reading in md
-    # The context tables (B G9): the attentive delta with n_params, kNN d and knn_rho.
-    assert "### Attentive delta per domain" in md
-    for n in sg.N_PARAMS.values():
-        assert str(n) in md
-    assert "### kNN" in md and "knn200 d" in md
-    assert scorecard.INTERIM_STAMP not in md
-    for name in scorecard.EXPORTS:
-        assert (root / "results" / name).is_file()
 
 
 def _rho_c4() -> float:
     """The filed C4 against POSITIVE's d: TS and tabular blocks, audio dropped (constant)."""
-    from jepa_mu.analysis import stats
-
     out = []
     for dom in ("ts", "tab"):
         cells = [c for c in sg.GRID if sg.PRED[c]["domain"] == dom]
@@ -155,58 +130,220 @@ def _rho_c4() -> float:
     return sum(out) / 2
 
 
+def _assert_report(md: str) -> None:
+    for hyp, family in (
+        ("H1", "confirmatory"),
+        ("H2", "confirmatory"),
+        ("H3", "secondary"),
+        ("H4", "secondary"),
+        ("H5", "secondary"),
+    ):
+        assert f"| {hyp} | {family} | **pass** |" in md
+    assert md.count("| **pass** |") == 5
+    assert "## Tree path" in md and FULL_POSITIVE in md
+    # The frozen-key header (B R28; RD-B2, RD-B9 and RD-B10 quoted from the registry).
+    assert "SeedSequence([20261118, 900, analysis_id, *extra])" in md
+    assert "B = 10,000" in md and "B = 2,000" in md
+    assert "[219, 281]" in md and "[941, 1059]" in md
+    for rid in ("RD-B2", "RD-B9", "RD-B10"):
+        assert READINGS[rid].reading in md, rid
+    assert "closest control C4: one-sided 90% bound" in md  # the decisive minimum bound
+    # The context tables (B G9): the attentive delta with n_params, kNN d and knn_rho.
+    assert "### Attentive delta per domain" in md
+    for n in sg.N_PARAMS.values():
+        assert str(n) in md
+    assert "### kNN" in md and "knn200 d" in md
+    assert scorecard.INTERIM_STAMP not in md
+
+
 @pytest.mark.slow
-def test_rd_b7_tree_rows(final):
-    """RD-B7: every row of 05:1175-1182 whose condition holds, in the table's order."""
-    v = final[2]
-    rows = [r.outcome for r in scorecard.TREE_ROWS]
-    assert len(rows) == 6 and rows[2] == FULL_POSITIVE
+def test_scorecard_synthetic_known_verdicts(final, small):
+    """The constructed verdicts and tree row at the frozen B, through ``main``, which writes
+    ``scorecard.md`` and the three exports."""
+    rc, inputs, v, root = final
+    assert rc == 0
+    _assert_constructed(v)
+    # H5 passes on its bounds: every one above 0, and none is MC-fragile at B = 10,000.
+    assert all(b > 0 for b in v.h5.bound.values()) and not any(v.h5.mc_fragile.values())
+    md = (root / "results" / "scorecard.md").read_text(encoding="utf-8")
+    _assert_report(md)
+    assert md == scorecard.render(v, inputs, interim=None)
+    # B C9: main read past the garbage in the exports' place (no input is an export) and
+    # replaced it with what any other read of the same inputs regenerates, byte for byte.
+    assert not {p.name for p in inputs.sources} & set(scorecard.EXPORTS)
+    out = root / "again"
+    out.mkdir()
+    regen = {p.name: p.read_bytes() for p in scorecard.exports(small[0], out)}
+    assert regen == {n: (root / "results" / n).read_bytes() for n in scorecard.EXPORTS}
 
-    def h4_with(**per_domain):
-        l1 = {**v.h4.l1, **per_domain.get("l1", {})}
-        loc = {**v.h4.localizing, **per_domain.get("localizing", {})}
-        return dataclasses.replace(v.h4, l1=l1, localizing=loc)
 
-    # Row 1 needs anchor OK as well (parked ruling 3, 05:1176).
-    scoping = h4_with(l1={"tab": "fails"}, localizing={"tab": "scoping_null"})
-    assert scorecard.tree_paths(dataclasses.replace(v, h4=scoping)) == [rows[0], rows[2]]
-    no_anchor = dataclasses.replace(v.anchor, ok=False)
-    assert scorecard.tree_paths(dataclasses.replace(v, h4=scoping, anchor=no_anchor)) == [rows[2]]
-    assert scorecard.tree_paths(dataclasses.replace(v, h4=scoping, anchor=None)) == [rows[2]]
-    # Row 2: L1 holds and L2 fails in a domain (the localizing outcome).
-    mech = h4_with(localizing={"audio": "mechanism_null"})
-    assert scorecard.tree_paths(dataclasses.replace(v, h4=mech)) == [rows[1], rows[2]]
-    # Rows 3 and 4 split on H5; "not supported" is neither (reported in the md as a note).
-    falsified = dataclasses.replace(v.h5, verdict="falsified")
-    assert scorecard.tree_paths(dataclasses.replace(v, h5=falsified)) == [rows[3]]
-    unsupported = dataclasses.replace(v.h5, verdict="not_supported")
-    assert scorecard.tree_paths(dataclasses.replace(v, h5=unsupported)) == []
-    # Row 5: everything that is not H1 and H2 both passing is mixed (pr:1944).
-    h2_under = dataclasses.replace(v.h2, verdict="underpowered")
-    assert scorecard.tree_paths(dataclasses.replace(v, h2=h2_under)) == [rows[4]]
-    # Row 6: σ²_BC > σ²_B + σ²_D on the zeroed components, ties by RD-B9 (not by H3's verdict:
-    # an ordering falsification is not interaction-dominated).
-    c = dict(v.h3.components)
-    tie = {**c, "sigma2_bc": c["sigma2_b"] + c["sigma2_d"]}
-    over = {**c, "sigma2_bc": c["sigma2_b"] + c["sigma2_d"] + 1.0}
-    assert scorecard.tree_paths(
-        dataclasses.replace(v, h3=dataclasses.replace(v.h3, components=tie))
-    ) == [rows[2]]
-    inter = dataclasses.replace(v.h3, components=over, verdict="falsified")
-    assert scorecard.tree_paths(dataclasses.replace(v, h3=inter)) == [rows[2], rows[5]]
-    order_only = dataclasses.replace(v.h3, verdict="falsified")
-    assert scorecard.tree_paths(dataclasses.replace(v, h3=order_only)) == [rows[2]]
-    # Rows overlap: all of them at once, in the table's order.
-    every = dataclasses.replace(
-        v,
-        h4=h4_with(l1={"tab": "fails"}, localizing={"tab": "scoping_null", "ts": "mechanism_null"}),
-        h2=h2_under,
-        h3=inter,
+def test_scorecard_end_to_end_smoke(small, tmp_path):
+    """Fast lane: the same grid through load, evaluate (B = 200), render and the exports."""
+    inputs, v = small
+    _assert_constructed(v)
+    _assert_report(scorecard.render(v, inputs, interim=None))
+    # The context the fixture planted.
+    by_id = {c.cell_id: c for c in inputs.cells}
+    assert by_id["forda__b2"].benefit.flagged_k == 1
+    assert inputs.delta_fix_status["helena__b1"] == scorecard.DELTA_FIX_DIVERGED
+    assert by_id["helena__b1"].benefit.delta_fix is None
+    assert {s for c, s in inputs.delta_fix_status.items() if c != "helena__b1"} == {"ok"}
+    assert set(inputs.arm_r_n.values()) == {3}
+    paths = scorecard.exports(inputs, tmp_path)
+    assert [p.name for p in paths] == list(scorecard.EXPORTS)
+    pred = {r["cell_id"]: r for r in sg.read_csv(tmp_path / "predictors.csv")}
+    assert len(pred) == 26
+    assert float(pred["forda__b2"]["early_rank_slope"]) == secondary.seed_mean(
+        inputs.slopes["forda__b2"], "forda__b2"
     )
-    assert scorecard.tree_paths(every) == [rows[0], rows[1], rows[4], rows[5]]
+    assert pred["forda__b2"]["unstable_count"] == sg.PRED["forda__b2"]["unstable_count"]
+
+
+# --------------------------------------------------------------------------- the tree (RD-B10)
+
+
+def _with(v, **parts):
+    """``v`` with fields replaced: ``h1=``/``h2=``/``h5=`` a verdict string, ``l1=``/``loc=``
+    per-domain overrides of H4, ``inter=`` H3's interaction flag, ``anchor=`` an AnchorResult."""
+    out = v
+    for name in ("h1", "h2", "h5"):
+        if name in parts:
+            out = dataclasses.replace(
+                out, **{name: dataclasses.replace(getattr(v, name), verdict=parts[name])}
+            )
+    if "l1" in parts or "loc" in parts:
+        h4 = dataclasses.replace(
+            v.h4,
+            l1={**v.h4.l1, **parts.get("l1", {})},
+            localizing={**v.h4.localizing, **parts.get("loc", {})},
+        )
+        out = dataclasses.replace(out, h4=h4)
+    if "inter" in parts:
+        h3 = dataclasses.replace(v.h3, interaction_dominated=parts["inter"])
+        out = dataclasses.replace(out, h3=h3)
+    if "anchor" in parts:
+        out = dataclasses.replace(out, anchor=parts["anchor"])
+    return out
+
+
+def test_rd_b10_tree_rows(small):
+    """RD-B10: each 05:1175-1182 row reads its owners' verdict fields; RD-B7: every row that
+    holds, in the table's order."""
+    v = small[1]
+    paths = scorecard.tree_paths
+    assert len(ROWS) == 6 and paths(v) == [ROWS[2]]
+    # Row 1: a scoping-null domain AND anchor OK (05:1176); not without anchor OK.
+    scoping = {"l1": {"tab": "fails"}, "loc": {"tab": "scoping_null"}}
+    assert paths(_with(v, **scoping)) == [ROWS[0], ROWS[2]]
+    not_ok = dataclasses.replace(v.anchor, ok=False)
+    assert paths(_with(v, **scoping, anchor=not_ok)) == [ROWS[2]]
+    assert paths(_with(v, **scoping, anchor=None)) == [ROWS[2]]
+    # An indeterminate L1 is no failure: no row 1 (kills `any(l != "holds")` on L1).
+    assert paths(_with(v, l1={"ts": "indeterminate"})) == [ROWS[2]]
+    # Row 2: some domain's localizing call is the mechanism null.
+    assert paths(_with(v, loc={"audio": "mechanism_null"})) == [ROWS[1], ROWS[2]]
+    # Rows 3 and 4 split H1+H2-pass on H5: falsified and not supported both reach row 4.
+    assert paths(_with(v, h5="falsified")) == [ROWS[3]]
+    assert paths(_with(v, h5="not_supported")) == [ROWS[3]]
+    # Row 5 iff not both H1 and H2 pass (pr:1944); H1 alone failing is enough (kills h12 = H2).
+    for h1 in ("falsified", "not_supported"):
+        assert paths(_with(v, h1=h1)) == [ROWS[4]], h1
+    for h2 in ("falsified", "underpowered"):
+        assert paths(_with(v, h2=h2)) == [ROWS[4]], h2
+    # Row 4 needs H1 too: H1 failing with H5 not passing is mixed, not a demotion.
+    assert paths(_with(v, h1="falsified", h5="falsified")) == [ROWS[4]]
+    # Row 6: H3's own interaction flag, not its verdict (an ordering falsification is not it).
+    assert paths(_with(v, inter=True)) == [ROWS[2], ROWS[5]]
+    order_only = dataclasses.replace(v, h3=dataclasses.replace(v.h3, verdict="falsified"))
+    assert paths(order_only) == [ROWS[2]]
+    # Rows overlap: all that hold, in the table's order.
+    every = _with(
+        v,
+        l1={"tab": "fails"},
+        loc={"tab": "scoping_null", "ts": "mechanism_null"},
+        h2="underpowered",
+        inter=True,
+    )
+    assert paths(every) == [ROWS[0], ROWS[1], ROWS[4], ROWS[5]]
+
+
+def test_rd_b10_row4_names_the_deciding_controls(small):
+    """Under row 4 the scorecard names the control(s) that decided H5's non-pass."""
+    inputs, v = small
+    h5 = v.h5
+    falsified = dataclasses.replace(
+        h5, bound=MappingProxyType({**h5.bound, "C5": -0.01}), verdict="falsified"
+    )
+    assert robustness.deciding_controls(falsified) == ("C5",)
+    md = scorecard.render(dataclasses.replace(v, h5=falsified), inputs, interim=None)
+    assert ROWS[3] in md and "H5 is falsified, decided by C5 (" in md
+    weak = dataclasses.replace(
+        h5, delta_rho=MappingProxyType({**h5.delta_rho, "C4": 0.05}), verdict="not_supported"
+    )
+    assert robustness.deciding_controls(weak) == ("C4",)
+    md = scorecard.render(dataclasses.replace(v, h5=weak), inputs, interim=None)
+    assert "H5 is not supported, decided by C4 (Δρ̂ 0.0500" in md
+    assert robustness.deciding_controls(h5) == ()
+
+
+def test_rd_b10_anchor_selection(small):
+    """R-T20c: an anchor with no rows is read as dropped only for b3 (ladder item 1, 05:1183);
+    b1 missing beside b3 is refused; an anchor with rows but without its 3 slopes leaves anchor
+    OK not evaluable, row 1 then cannot hold, and the scorecard says why."""
+    inputs, v = small
+
+    def without(*cells, slopes_only=False):
+        runs = (
+            inputs.runs
+            if slopes_only
+            else {k: r for k, r in inputs.runs.items() if r.cell_id not in cells}
+        )
+        slopes = {c: s for c, s in inputs.slopes.items() if c not in cells}
+        return dataclasses.replace(
+            inputs, runs=MappingProxyType(runs), slopes=MappingProxyType(slopes)
+        )
+
+    anchor, notes = scorecard.anchor_selection(inputs)
+    assert anchor == v.anchor and notes == ()
+    # b3 dropped: anchor OK over b1 alone, and the note.
+    anchor, notes = scorecard.anchor_selection(without(B3))
+    assert set(anchor.ci) == {B1} and anchor.ok
+    assert notes == ("b3 anchor: no rows (read as dropped by ladder item 1; 05:1183)",)
+    # b1 missing while b3 has rows: no ladder item does that.
+    with pytest.raises(ValueError, match=rf"{B1}: no rows while {B3} has rows"):
+        scorecard.anchor_selection(without(B1))
+    # Rows but no 3 slopes: not evaluable, and why.
+    anchor, notes = scorecard.anchor_selection(without(B3, slopes_only=True))
+    assert anchor is None and len(notes) == 1 and notes[0].startswith(f"{B3}: rows, but not")
+    # No anchor rows at all (P6 never ran): not evaluable either.
+    anchor, notes = scorecard.anchor_selection(without(B1, B3))
+    assert anchor is None and notes == ("No anchor cell has rows: anchor OK is not evaluable.",)
+    # In the report: a scoping null with anchor OK not evaluable gets no row 1, and a reason.
+    nv = dataclasses.replace(
+        _with(v, l1={"tab": "fails"}, loc={"tab": "scoping_null"}, anchor=None),
+        anchor_notes=notes,
+    )
+    assert scorecard.tree_paths(nv) == [ROWS[2]]
+    md = scorecard.render(nv, inputs, interim=None)
+    assert "L1 fails in tab, but anchor OK is not evaluable" in md
+    assert "No anchor cell has rows: anchor OK is not evaluable." in md
+    dropped = dataclasses.replace(v, anchor_notes=(scorecard.ANCHOR_B3_DROPPED,))
+    assert scorecard.ANCHOR_B3_DROPPED in scorecard.render(dropped, inputs, interim=None)
 
 
 # --------------------------------------------------------------------------- interim
+
+
+def test_interim_is_p2_p3_only(grid, tmp_path, capsys):
+    """R-T20d: 05:1042 schedules the interim peeks at P2 and P3 only."""
+    assert scorecard.INTERIM_PHASES == ("p2", "p3")
+    paths = copy_grid(grid, tmp_path / "root")
+    for phase in ("p1", "p4", "p5", "p6", "p7"):
+        with pytest.raises(SystemExit) as e:
+            scorecard.main(["--interim", phase, "--root", str(paths.root)])
+        assert e.value.code == 2, phase
+        assert "invalid choice" in capsys.readouterr().err
+    assert not (paths.root / "results" / "interim").exists()
 
 
 def test_interim_refuses_scorecard_md(grid, tmp_path, capsys):
@@ -219,11 +356,28 @@ def test_interim_refuses_scorecard_md(grid, tmp_path, capsys):
     assert not (paths.root / "results" / "interim").exists()
 
 
-def test_interim_no_verdicts_stamped(grid, tmp_path, monkeypatch):
-    """G14: the P3 interim (TS and audio done, tabular not run) prints the benefit and sign
-    tables and ρ_dom of the complete domains, stamped, and evaluates no verdict."""
+def test_out_must_be_a_new_md(grid, small, tmp_path, capsys):
+    """``--out`` is a ``.md`` file that is neither an input nor an export."""
     paths = copy_grid(grid, tmp_path / "root")
-    drop_rows(paths, lambda r: r["domain"] != "tab")
+    results = paths.root / "results"
+    before = (results / "results.csv").read_bytes()
+    for out in (results / "results.csv", results / "benefit.csv", tmp_path / "report.txt"):
+        rc = scorecard.main(["--interim", "p2", "--root", str(paths.root), "--out", str(out)])
+        assert rc == 2 and "is not a .md file" in capsys.readouterr().err
+    assert (results / "results.csv").read_bytes() == before
+    inputs = small[0]
+    planted = dataclasses.replace(inputs, sources=(*inputs.sources, tmp_path / "input.md"))
+    why = scorecard._refuse_out(tmp_path / "input.md", planted, results)
+    assert why is not None and "an input or an export" in why
+    assert scorecard._refuse_out(tmp_path / "peek.md", inputs, results) is None
+
+
+def test_interim_no_verdicts_stamped(grid, tmp_path, monkeypatch):
+    """G14: the P3 interim (P2's TS and P3's AudioMNIST done; SpeechCommands, P4, and tabular,
+    P5, not run) prints the benefit and sign tables and ρ_dom of the complete domains, stamped,
+    and evaluates no verdict."""
+    paths = copy_grid(grid, tmp_path / "root")
+    drop_rows(paths, lambda r: r["domain"] != "tab" and r["dataset"] != "sc35")
 
     def boom(*a, **k):
         raise AssertionError("the interim evaluated a verdict")
@@ -239,6 +393,7 @@ def test_interim_no_verdicts_stamped(grid, tmp_path, monkeypatch):
         (robustness, "global_gate"),
         (robustness, "frac_eq"),
         (scorecard, "evaluate"),
+        (scorecard, "anchor_selection"),
     ):
         monkeypatch.setattr(mod, name, boom)
     assert scorecard.main(["--interim", "p3", "--root", str(paths.root)]) == 0
@@ -248,9 +403,10 @@ def test_interim_no_verdicts_stamped(grid, tmp_path, monkeypatch):
     assert md.startswith(f"# {scorecard.INTERIM_STAMP}")
     assert md.count(scorecard.INTERIM_STAMP) >= 2  # top and bottom: every output stamped
     assert "## Per-cell benefit" in md and "## Signs and resolvability" in md
-    assert "elecdev__b1" in md and "sc35__b3" in md
+    assert "| elecdev__b1 | ts |" in md and "| audiomnist__b3 | audio |" in md
+    assert "| sc35__b3 | audio |" not in md  # not complete: listed as pending, not tabled
     assert "| ts | 9 of 9 | 0.8667 |" in md
-    assert "| audio | 6 of 6 | 0.5429 |" in md
+    assert "| audio | 3 of 6 | pending |" in md
     assert "| tab | 0 of 9 | pending |" in md
     # No verdict, no tree, no export, no scorecard.md.
     assert "**pass**" not in md and "## Verdicts" not in md and "## Tree path" not in md
@@ -286,7 +442,7 @@ def test_cells_csv_mu_must_match(grid, tmp_path):
     for i, (col, cell, new) in enumerate(
         (
             ("unstable_count", "elecdev__b1", "9216.0"),  # == 9216 as a number, not as filed
-            ("unstable_count", "cifar100__b3", "1"),  # an anchor's copy is checked too
+            ("unstable_count", B3, "1"),  # an anchor's copy is checked too
             ("data_side_only", "forda__b1", "497"),  # a control column copy
         )
     ):
@@ -306,11 +462,11 @@ def test_cells_csv_mu_must_match(grid, tmp_path):
         load(paths)
 
 
-@pytest.mark.slow
-def test_mediator_slope_matches_rank_slope_e1(grid, final, tmp_path):
+def test_mediator_slope_matches_rank_slope_e1(grid, small, tmp_path):
     """B R3 / A G-A16: the slopes come from ``mediators.jsonl`` through ``trajectory_summary``,
-    and its ``one_epoch_slope`` must equal the rows' ``rank_slope_e1``."""
-    inputs = final[1]
+    and its ``one_epoch_slope`` must equal the rows' ``rank_slope_e1``; an Arm P run with rows
+    and no ``mediators.jsonl`` is refused."""
+    inputs = small[0]
     for cell in sg.GRID:
         assert inputs.slopes[cell] == pytest.approx(
             [sg.POSITIVE.slope[cell] + 0.01 * (s - 1) for s in range(3)], abs=1e-9
@@ -318,44 +474,36 @@ def test_mediator_slope_matches_rank_slope_e1(grid, final, tmp_path):
         assert inputs.c6[cell] == pytest.approx(
             [sg.POSITIVE.c6[cell] + 0.005 * (s - 1) for s in range(3)], abs=1e-9
         )
-    for anchor in ("cifar100__b1", "cifar100__b3"):
+    for anchor in (B1, B3):
         assert min(inputs.slopes[anchor]) > 0
     # One snapshot inside epochs 0-1 moved (epoch 0.25: off the window's centre, which OLS
     # ignores): the recomputed one-epoch slope no longer matches the rows' rank_slope_e1.
     paths = copy_grid(grid, tmp_path / "root")
-    med = paths.runs_root / "p3-sc35-b2-jepa-s1" / "mediators.jsonl"
+    run = "p4-sc35-b2-jepa-s1"
+    med = paths.runs_root / run / "mediators.jsonl"
     snaps = sg.snapshot_lines(med)
     assert snaps[1]["epoch_frac"] == 0.25
     snaps[1]["rankme_c"] += 0.5
     med.write_text("".join(sg.canonical_json(s) for s in snaps), encoding="utf-8")
-    with pytest.raises(ValueError, match=r"p3-sc35-b2-jepa-s1.*rank_slope_e1"):
+    with pytest.raises(ValueError, match=rf"{run}.*rank_slope_e1"):
+        load(paths)
+    med.unlink()
+    with pytest.raises(ValueError, match=rf"{run}: rows in results.csv but no .*mediators.jsonl"):
         load(paths)
 
 
-@pytest.mark.slow
-def test_exports_regenerated_not_read(grid, final, tmp_path):
+def test_exports_regenerated_not_read(small, tmp_path):
     """B C9: grid.csv, benefit.csv and predictors.csv are derived exports, regenerated from the
-    inputs on every run and never read back."""
-    _, inputs, _, root = final
-    results = root / "results"
-    first = {name: (results / name).read_bytes() for name in scorecard.EXPORTS}
-    out = tmp_path / "again"
-    out.mkdir()
-    paths = scorecard.exports(inputs, out)
-    assert [p.name for p in paths] == list(scorecard.EXPORTS)
-    assert {p.name: p.read_bytes() for p in paths} == first
-    # Deleted, then regenerated by a fresh read of the inputs, whatever stood in their place:
-    # byte for byte the same, and no export is among the files the inputs were read from.
-    copy = copy_grid(grid, tmp_path / "root")
-    for name in scorecard.EXPORTS:
-        (copy.root / "results" / name).write_text("garbage\n", encoding="utf-8")
-    again = load(copy)
-    assert not {p.name for p in again.sources} & set(scorecard.EXPORTS)
+    inputs on every run and never read back. (The slow test runs ``main`` over garbage in their
+    place: it is never read, and is replaced by these same bytes.)"""
+    inputs = small[0]
     assert not {p.name for p in inputs.sources} & set(scorecard.EXPORTS)
-    for name in scorecard.EXPORTS:
-        (copy.root / "results" / name).unlink()
-    regen = scorecard.exports(again, copy.root / "results")
-    assert {p.name: p.read_bytes() for p in regen} == first
+    first = {p.name: p.read_bytes() for p in scorecard.exports(inputs, tmp_path)}
+    assert list(first) == list(scorecard.EXPORTS)
+    for name in scorecard.EXPORTS:  # deleted, then regenerated: byte for byte the same
+        (tmp_path / name).unlink()
+    again = {p.name: p.read_bytes() for p in scorecard.exports(inputs, tmp_path)}
+    assert again == first
     # benefit.csv files both bootstrap variances (RD-B5) and the two scorecard columns.
     head = first["benefit.csv"].split(b"\n", 1)[0].decode().split(",")
     assert {"var_d_boot", "var_delta_boot", "delta_fix_status", "arm_r_n"} <= set(head)
@@ -364,77 +512,77 @@ def test_exports_regenerated_not_read(grid, final, tmp_path):
 # --------------------------------------------------------------------------- parked rulings
 
 
-@pytest.mark.slow
-def test_rd_c2_delta_fix_status_and_arm_r_count(grid, final, tmp_path):
+def test_rd_c2_delta_fix_status_and_arm_r_count(grid, small, tmp_path, monkeypatch):
     """Parked rulings 1 and 2. Δ_fix's None says why (diverged, or no continuation by ladder
     item 3), after the expected rows are checked complete; the Arm R floor carries its count,
-    and a floor over fewer than 3 runs is marked."""
-    v = final[2]
+    and a floor over fewer than 3 runs is marked. A run missing expected rows refuses the
+    exports and the final scorecard."""
+    v = small[1]
     paths = copy_grid(grid, tmp_path / "root")
     # Ladder item 3 on jannis__b2: amendment 2 drops seed 0's continuation, so no hfix rows.
-    run = "p4-jannis-b2-jepa-s0"
+    run = "p5-jannis-b2-jepa-s0"
     cfg = paths.runs_root / run / "config.yaml"
     text = cfg.read_text(encoding="utf-8")
     assert "hfix: true" in text and "amendment: 1" in text
     cfg.write_text(
         text.replace("hfix: true", "hfix: false").replace("amendment: 1", "amendment: 2")
     )
-    # One Arm R run of forda__b1 never ran.
+    partial = "p2-elecdev-b3-jepa-s0"
     drop_rows(
         paths,
         lambda r: (
             not (r["run_id"] == run and r["checkpoint"] == "hfix")
-            and r["run_id"] != "p2-forda-b1-rand-s2"
-        ),
-    )
-    inputs = load(paths)
-    assert inputs.delta_fix_status["jannis__b2"] == scorecard.DELTA_FIX_NO_CONTINUATION
-    assert inputs.delta_fix_status["helena__b1"] == scorecard.DELTA_FIX_DIVERGED
-    assert inputs.arm_r_n["forda__b1"] == 2 and inputs.arm_r_n["forda__b2"] == 3
-    out = tmp_path / "exports"
-    out.mkdir()
-    scorecard.exports(inputs, out)
-    rows = {r["cell_id"]: r for r in sg.read_csv(out / "benefit.csv")}
-    assert rows["jannis__b2"]["delta_fix"] == "" and rows["helena__b1"]["delta_fix"] == ""
-    assert rows["jannis__b2"]["delta_fix_status"] == scorecard.DELTA_FIX_NO_CONTINUATION
-    assert rows["forda__b1"]["arm_r_n"] == "2" and rows["forda__b2"]["arm_r_n"] == "3"
-    md = scorecard.render(v, inputs, interim=None)
-    assert "over 2 runs (< 3)" in md
-
-    # A run whose expected rows are incomplete refuses the export and the final scorecard.
-    partial = copy_grid(grid, tmp_path / "partial")
-    drop_rows(
-        partial,
-        lambda r: (
-            not (
-                r["run_id"] == "p2-elecdev-b3-jepa-s0"
-                and r["checkpoint"] == "hfix"
-                and r["endpoint"] == "knn20"
+            and r["run_id"] != "p2-forda-b1-rand-s2"  # one Arm R run of forda__b1 never ran
+            and not (  # and one expected row of a seed-0 continuation is missing
+                r["run_id"] == partial and r["checkpoint"] == "hfix" and r["endpoint"] == "knn20"
             )
         ),
     )
-    with pytest.raises(ValueError, match="p2-elecdev-b3-jepa-s0"):
-        scorecard.main(["--root", str(partial.root)])
-    assert not (partial.root / "results" / "scorecard.md").exists()
+    inputs = load(paths)
+    assert inputs.runs[partial].missing == 1 and inputs.runs[run].missing == 0
+    assert inputs.delta_fix_status["jannis__b2"] == scorecard.DELTA_FIX_NO_CONTINUATION
+    assert inputs.delta_fix_status["helena__b1"] == scorecard.DELTA_FIX_DIVERGED
+    assert inputs.arm_r_n["forda__b1"] == 2 and inputs.arm_r_n["forda__b2"] == 3
+    # The partial run refuses the exports and the final scorecard (parked ruling 1).
+    with pytest.raises(ValueError, match=rf"{partial} \(1 missing\)"):
+        scorecard.exports(inputs, tmp_path)
+    monkeypatch.setattr(scorecard, "load_inputs", lambda **kw: inputs)
+    with pytest.raises(ValueError, match=partial):
+        scorecard.main(["--root", str(paths.root)])
+    assert not (paths.root / "results" / "scorecard.md").exists()
+    # Once complete, Δ_fix's None is exported with its reason, the floor with its count.
+    state = dataclasses.replace(inputs.runs[partial], missing=0)
+    done = dataclasses.replace(inputs, runs=MappingProxyType({**inputs.runs, partial: state}))
+    out = tmp_path / "exports"
+    out.mkdir()
+    scorecard.exports(done, out)
+    rows = {r["cell_id"]: r for r in sg.read_csv(out / "benefit.csv")}
+    assert rows["jannis__b2"]["delta_fix"] == "" and rows["helena__b1"]["delta_fix"] == ""
+    assert rows["jannis__b2"]["delta_fix_status"] == scorecard.DELTA_FIX_NO_CONTINUATION
+    assert rows["helena__b1"]["delta_fix_status"] == scorecard.DELTA_FIX_DIVERGED
+    assert rows["forda__b1"]["arm_r_n"] == "2" and rows["forda__b2"]["arm_r_n"] == "3"
+    assert "over 2 runs (< 3)" in scorecard.render(v, done, interim=None)
 
 
-@pytest.mark.slow
-def test_rd_b9_header_from_readings(final, monkeypatch):
-    """X10/RD-B9: the header discloses the tie rule from the readings registry, not a copy."""
-    _, inputs, v, _ = final
+@pytest.mark.parametrize("rid", ["RD-B9", "RD-B10"])
+def test_readings_disclosed_from_the_registry(small, monkeypatch, rid):
+    """X10/RD-B9 (header) and RD-B10 (tree): quoted from the readings registry, never a copy."""
+    inputs, v = small
     real = frozen.READINGS
-    fake = {**real, "RD-B9": dataclasses.replace(real["RD-B9"], reading="SENTINEL TIE RULE")}
+    fake = {**real, rid: dataclasses.replace(real[rid], reading="SENTINEL READING")}
     monkeypatch.setattr(frozen, "READINGS", fake)
-    for md in (
-        scorecard.render(v, inputs, interim=None),
-        scorecard.render(None, inputs, interim="p2"),
-    ):
-        assert "SENTINEL TIE RULE" in md
-        assert real["RD-B9"].reading not in md
+    reports = [scorecard.render(v, inputs, interim=None)]
+    if rid == "RD-B9":  # the interim has the header, but no tree
+        reports.append(scorecard.render(None, inputs, interim="p2"))
+    for md in reports:
+        assert "SENTINEL READING" in md
+        assert real[rid].reading not in md
 
 
-def test_rd_b7_owner_cites_the_reading():
-    """X0.2: RD-B7 names this module as an owner, and its ID is at the code that applies it."""
-    assert "analysis/scorecard.py" in READINGS["RD-B7"].owners
+def test_tree_readings_cite_their_owner():
+    """X0.2: RD-B7 and RD-B10 name this module as an owner, and their IDs are at its code."""
     text = Path(scorecard.__file__).read_text(encoding="utf-8")
-    assert "RD-B7" in text and "def tree_paths" in text
+    for rid in ("RD-B7", "RD-B10"):
+        assert "analysis/scorecard.py" in READINGS[rid].owners, rid
+        assert rid in text, rid
+    assert "def tree_paths" in text

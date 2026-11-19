@@ -233,6 +233,8 @@ class H3Result:
     degenerate: tuple[str, ...]  # ruling: complete, s_pooled = 0; out of v̄ and the MS; byte order
     discarded_replicates: int  # a layout cell with s* = 0: no d scale in that replicate
     undefined_share_replicates: int  # every component 0 in the replicate (0/0 shares)
+    # σ²_BC > σ²_B + σ²_D on ``components`` (RD-B6's first falsifier; RD-B10's tree row 6)
+    interaction_dominated: bool
     verdict: H3Verdict
 
 
@@ -470,6 +472,13 @@ def _backbone_order(d: Mapping[Key, float]) -> tuple[Order, dict[str, float]]:
     return ("match" if descending else "mismatch"), alpha
 
 
+def _interaction_dominated(components: Mapping[str, float]) -> bool:
+    """σ²_BC > σ²_B + σ²_D on the zeroed components, a tie not dominant (RD-B9): H3's first
+    falsifier (RD-B6), and the scorecard's tree row 6 (RD-B10) through ``H3Result``."""
+    sig_b, sig_d, sig_bc = (components[k] for k in COMPONENTS)
+    return stats.above(sig_bc, sig_b + sig_d)
+
+
 def _h3_verdict(
     components: Mapping[str, float], order: Mapping[str, Order], *, h1_pass: bool
 ) -> H3Verdict:
@@ -479,11 +488,10 @@ def _h3_verdict(
     share >= 0.60 AND >= 2 matches; not estimable iff every component is 0 (b not falsifying, as
     the first branch already returned); not supported otherwise. An undefined order is neither.
     """
-    sig_b, sig_d, sig_bc = (components[k] for k in COMPONENTS)
     matches = sum(o == "match" for o in order.values())
     mismatches = sum(o == "mismatch" for o in order.values())
     # RD-B9: the real comparisons through the tie-aware helpers; the domain counts are exact.
-    if stats.above(sig_bc, sig_b + sig_d) or (mismatches >= 2 and h1_pass):
+    if _interaction_dominated(components) or (mismatches >= 2 and h1_pass):
         return "falsified"
     shares = _shares(components)
     if shares is None:
@@ -591,6 +599,7 @@ def h3(cells: Sequence[CellInput], *, h1_pass: bool, b: int = B_H3) -> H3Result:
         degenerate=degenerate,
         discarded_replicates=discarded,
         undefined_share_replicates=undefined,
+        interaction_dominated=_interaction_dominated(full),
         verdict=_h3_verdict(full, order, h1_pass=h1_pass),
     )
 
@@ -621,6 +630,12 @@ def _three_slopes(v: object, cell_id: str) -> np.ndarray:
         raise ValueError(f"{cell_id}: needs 3 finite early-rank slopes (Arm P seeds), got {v!r}")
     a.setflags(write=False)
     return a
+
+
+def seed_mean(v: object, cell_id: str) -> float:
+    """A cell's full-data slope: the mean of its 3 Arm P seeds' slopes, as H4 ranks it (and the
+    scorecard's ``predictors.csv`` reports it)."""
+    return float(_three_slopes(v, cell_id).mean())
 
 
 def _h4_layout(
@@ -731,7 +746,9 @@ def h4(
     layout = _h4_layout(cells, slopes)
     incomplete = _byte_order(c.cell_id for c in _grid(cells) if not c.benefit.complete)  # RD-B4
     point = {
-        dom.domain: _h4_stats([(c.cell_id, c.mu, float(c.slopes.mean()), c.d) for c in dom.cells])
+        dom.domain: _h4_stats(
+            [(c.cell_id, c.mu, seed_mean(c.slopes, c.cell_id), c.d) for c in dom.cells]
+        )
         for dom in layout
     }
     boot = {s: {dom: [] for dom in DOMAIN_ORDER} for s in H4_STATS}

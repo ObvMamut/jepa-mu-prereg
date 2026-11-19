@@ -270,6 +270,8 @@ EXPECTED_READINGS = {
         ),
         "verdict",
     ),
+    # Task 20 fix round 1 (R-T20b): the decision tree's rows, read once in the scorecard.
+    "RD-B10": (("analysis/scorecard.py",), "interpretation"),
     "RD-C1": ((), "seed"),
     "RD-C2": (
         (
@@ -301,14 +303,17 @@ GAPS = {
     # RD-B9 has no digest gap of its own: it amends B §6 T14 ("floating point at the thresholds"),
     # whose exact-landing guarantee the Task 29 review showed fails for pooled and tied values.
     "RD-B9": "B T14",
+    # RD-B10 has no digest gap either: it reads B R28's tree rows (05:1175-1182) field by field.
+    "RD-B10": "B R28",
     **{f"RD-C{n}": f"C G-{n}" for n in range(1, 6)},
     **{f"RD-D{n}": f"D G-{n}" for n in range(1, 9)},
 }
 
 
 def test_readings_registry_complete():
-    # The 27 readings of the plan, plus RD-B9 (Task X10a, filed after the Task 29 review).
-    assert len(EXPECTED_READINGS) == len(GAPS) == 28
+    # The 27 readings of the plan, plus RD-B9 (Task X10a, filed after the Task 29 review) and
+    # RD-B10 (Task 20 fix round 1, the tree rows).
+    assert len(EXPECTED_READINGS) == len(GAPS) == 29
     assert list(frozen.READINGS) == sorted(EXPECTED_READINGS)
     for rid, r in frozen.READINGS.items():
         owners, stakes = EXPECTED_READINGS[rid]
@@ -400,6 +405,18 @@ def test_readings_keep_their_pinned_detail():
             "The tolerance moves no threshold",
             "Integer counts compare exactly.",
             "Engineering pin; disclosed in the scorecard header.",
+        ],
+        # R-T20b: every row's condition, H5's two non-pass verdicts in row 4, and the disclosure.
+        "RD-B10": [
+            "row 1 iff some domain's L1 fails and anchor OK is true",
+            "row 2 iff some domain's H4 localizing call is mechanism_null",
+            "row 3 iff H1 and H2 pass and H5 passes",
+            "row 4 iff H1 and H2 pass and H5 does not pass (falsified or not supported)",
+            "naming the control(s) that decided it",
+            "row 5 iff not both H1 and H2 pass (pr:1944)",
+            "row 6 iff H3 is interaction-dominated",
+            "Rows are not exclusive and are listed in the table's order.",
+            "Engineering reading; disclosed in the scorecard.",
         ],
         "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],
         # D G-4, with R-T18c-e: every charged row-13 term is stated.

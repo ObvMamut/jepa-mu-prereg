@@ -10,10 +10,11 @@ Three things live here so the analysis, the gates and the scorecard cannot drift
   sha256 is not the one ``prereg/MANIFEST-v1.sha256`` lists. μ reaches the analysis through this
   CSV and nowhere else: this package imports nothing from ``jepa_mu.mu`` (digest B R2), and a
   guard test pins that.
-* **READINGS**: the 28 frozen readings (rulings X0.2, X0.3): the plan's 27 and RD-B9, the tie
-  rule at the thresholds (Task X10a). Each is a place where the frozen text admits two readings.
-  Each is implemented as its one recommended reading, with no flag, no config key and no second
-  code path, so the choice is visibly made before any grid data exist.
+* **READINGS**: the 29 frozen readings (rulings X0.2, X0.3): the plan's 27, RD-B9, the tie
+  rule at the thresholds (Task X10a), and RD-B10, the decision tree's rows (Task 20 fix round
+  1). Each is a place where the frozen text admits two readings. Each is implemented as its one
+  recommended reading, with no flag, no config key and no second code path, so the choice is
+  visibly made before any grid data exist.
   The owner modules carry the ID in a comment at the implementing code; the user page
   (``docs/superpowers/phase3-user-review.md``) lists them; amendment 1 files the confirmed set.
 
@@ -389,6 +390,22 @@ READINGS: Mapping[str, Reading] = _readings(
         "statistic ties a threshold exactly, which float rounding can otherwise break by one "
         "ulp. Integer counts compare exactly. Engineering pin; disclosed in the scorecard header.",
         "verdict",
+    ),
+    # Task 20 fix round 1 (R-T20b): the tree rows' conditions, read once, in the scorecard.
+    Reading(
+        "RD-B10",
+        "B R28",
+        ("analysis/scorecard.py",),
+        '05:1175-1182 names the tree\'s rows by their outcomes ("L1 fails", "H5 fails", '
+        '"Mixed", "interaction-dominated") but not the verdict fields each reads, and H5 has '
+        "three verdicts where the rows name two. When does each row hold?",
+        "The 05:1175–1182 tree rows hold as follows: row 1 iff some domain's L1 fails and anchor "
+        "OK is true; row 2 iff some domain's H4 localizing call is mechanism_null; row 3 iff H1 "
+        "and H2 pass and H5 passes; row 4 iff H1 and H2 pass and H5 does not pass (falsified or "
+        "not supported), naming the control(s) that decided it; row 5 iff not both H1 and H2 "
+        "pass (pr:1944); row 6 iff H3 is interaction-dominated. Rows are not exclusive and are "
+        "listed in the table's order. Engineering reading; disclosed in the scorecard.",
+        "interpretation",
     ),
     # ----- C: grid training (digest C) -----
     Reading(

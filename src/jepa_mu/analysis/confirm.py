@@ -261,7 +261,7 @@ def _clusters(used: Sequence[CellInput]) -> dict[str, list[tuple[CellInput, ...]
     }
 
 
-def _rho(cells: Sequence[CellInput]) -> float:
+def rho_dom(cells: Sequence[CellInput]) -> float:
     """Spearman(μ, d) over ``cells``; NaN (undefined) for a constant column or < 2 cells."""
     return stats.spearman([c.mu for c in cells], [c.benefit.d for c in cells])
 
@@ -320,9 +320,9 @@ def h1(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H1Result:
     used, incomplete = _usable(cells)
     clusters = _clusters(used)
     dom_cells = {dom: [c for cl in clusters[dom] for c in cl] for dom in DOMAIN_ORDER}
-    rho_dom = {dom: _rho(dom_cells[dom]) for dom in DOMAIN_ORDER}
+    per_domain = {dom: rho_dom(dom_cells[dom]) for dom in DOMAIN_ORDER}
     # G17: the one pooled() of the point and of every replicate; RD-B4: weights = cells used.
-    rho_pooled = stats.pooled(rho_dom, {dom: len(dom_cells[dom]) for dom in DOMAIN_ORDER})
+    rho_pooled = stats.pooled(per_domain, {dom: len(dom_cells[dom]) for dom in DOMAIN_ORDER})
 
     rng = stats.analysis_rng(AID["h1"])
     reps = np.empty(b)
@@ -343,11 +343,11 @@ def h1(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H1Result:
     else:  # no replicate has a defined domain: no CI, no band, nothing to be fragile about
         ci, band, fragile = (math.nan, math.nan), (math.nan, math.nan), False
     return H1Result(
-        rho_dom=MappingProxyType(rho_dom),
+        rho_dom=MappingProxyType(per_domain),
         rho_pooled=rho_pooled,
         ci=ci,
-        verdict=_h1_verdict(rho_dom, rho_pooled, ci[0]),
-        undefined=tuple(dom for dom in DOMAIN_ORDER if math.isnan(rho_dom[dom])),
+        verdict=_h1_verdict(per_domain, rho_pooled, ci[0]),
+        undefined=tuple(dom for dom in DOMAIN_ORDER if math.isnan(per_domain[dom])),
         dropped_replicates=b - int(kept.size),
         incomplete=incomplete,
         band=band,
@@ -367,7 +367,7 @@ def h1_leverage(cells: Sequence[CellInput]) -> Mapping[str, tuple[float, float]]
     out = {}
     for dom, clusters in _clusters(used).items():
         vals = [
-            _rho([c for j, cl in enumerate(clusters) if j != i for c in cl])
+            rho_dom([c for j, cl in enumerate(clusters) if j != i for c in cl])
             for i in range(len(clusters))
         ]
         vals = [v for v in vals if not math.isnan(v)]
@@ -378,7 +378,7 @@ def h1_leverage(cells: Sequence[CellInput]) -> Mapping[str, tuple[float, float]]
 # --------------------------------------------------------------------------- H2
 
 
-def _predicted(c: CellInput) -> bool:
+def predicted(c: CellInput) -> bool:
     """The filed H2 class (pr:965-967), read as filed and never recomputed from θ*."""
     v = c.row["h2_predicted_positive"]
     if v not in ("true", "false"):
@@ -386,7 +386,7 @@ def _predicted(c: CellInput) -> bool:
     return v == "true"
 
 
-def _true_sign(c: CellInput) -> bool:
+def true_sign(c: CellInput) -> bool:
     """A resolvable cell's true class, "benefit > 0" (Δ > 0), checked against its own hybrid
     interval, which excludes 0 on that side. RD-B9: both read through the tie-aware helpers, the
     same predicates ``benefit.hybrid_interval`` decides ``resolvable`` with."""
@@ -432,17 +432,17 @@ def h2(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H2Result:
         grid = _by_id([c for c in cells if c.domain == dom])
         if not grid:
             continue
-        preds = [_predicted(c) for c in grid]  # all grid cells, resolvable or not (pr:974-980)
+        preds = [predicted(c) for c in grid]  # all grid cells, resolvable or not (pr:974-980)
         res = [c for c in grid if c.benefit.resolvable]
         n_res[dom] = len(res)
         if all(preds) or not any(preds):
             excluded[dom] = "one_sided"
             continue
-        truth = [_true_sign(c) for c in res]
+        truth = [true_sign(c) for c in res]
         if all(truth) or not any(truth):  # the edge rule: BA undefined (pr:972-973)
             excluded[dom] = "edge"
             continue
-        strata[dom] = (np.array([_predicted(c) for c in res]), np.array(truth))
+        strata[dom] = (np.array([predicted(c) for c in res]), np.array(truth))
 
     ba = {dom: stats.balanced_accuracy(*st) for dom, st in strata.items()}
     rng = stats.analysis_rng(AID["h2"])

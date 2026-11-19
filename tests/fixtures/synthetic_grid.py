@@ -5,12 +5,14 @@ whose verdicts are known by construction". :func:`write` lays out a ``--root`` (
 way the real pipeline leaves it after P7, so the scorecard reads it exactly as it reads the real
 one:
 
-* ``results/cells.csv``: the 26 rows (24 grid cells and the 2 anchors, ``in_grid=false``), byte
-  order, ``position`` = row index (RD-D5), the D G-20 columns, then the μ and control columns
-  copied from ``predictions-v1.csv`` as filed (B C4);
+* ``results/cells.csv``: written by the grid generator's own ``runner.grid.cells_csv_bytes``
+  from a synthetic G3 record (``fixtures.grid_g3``): the 26 rows (24 grid cells and the 2
+  anchors, ``in_grid=false``), byte order, ``position`` = row index (RD-D5), ``CELLS_COLUMNS``,
+  with the predictions' μ and control columns copied as filed (B C4);
 * ``configs/runs/{run_id}.yaml`` and its byte copy ``runs/{run_id}/config.yaml`` for every run:
-  Arm P seeds 0-2, Arm S seeds 0-4 and Arm R seeds 0-2 per grid cell (TS in p2, audio in p3,
-  tabular in p4), and Arm P seeds 0-2 per anchor (p6); typed through the real resolver;
+  Arm P seeds 0-2, Arm S seeds 0-4 and Arm R seeds 0-2 per grid cell in its 05 §5 phase
+  (``runner.grid.cell_phase``: P2 TS, P3 AudioMNIST, P4 SpeechCommands, P5 tabular), and Arm P
+  seeds 0-2 per anchor (P6); typed through the real resolver;
 * ``runs/{run_id}/train_summary.json`` (``spe``, ``hfix_path``) for the trained runs,
   ``runs/{run_id}/mediators.jsonl`` for the Arm P runs, and ``runs/{run_id}/eval/primary.json``
   (the attentive probe's ``n_params``, G-A15) for the seed-0 grid primaries;
@@ -73,16 +75,19 @@ from types import MappingProxyType
 from typing import NamedTuple
 
 import numpy as np
+from fixtures.grid_g3 import synthetic_g3
 from fixtures.grid_root import ANCHOR_E, _horizon, make_root
 
 from jepa_mu.analysis import frozen
 from jepa_mu.analysis import results_io as rio
-from jepa_mu.analysis.p1 import _read_snapshots
+from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
+from jepa_mu.analysis.p1 import read_snapshots
 from jepa_mu.eval.lr_select import select_lr
 from jepa_mu.eval.protocol import KNN_KS, LAYER, PROBE_LRS, PROBE_SEEDS
 from jepa_mu.mediators.snapshots import Snapshot, trajectory_summary
 from jepa_mu.models.recipes import strict_yaml_load
 from jepa_mu.runner.budget import TABULAR_CAP_FLOOR
+from jepa_mu.runner.grid import cell_phase, cells_csv_bytes
 from jepa_mu.runner.plan import GRID_ANCHORS, GRID_CELLS_PRE_G3, parse_run_id, seed_cell_int
 from jepa_mu.runner.resolve import config_hash, dump_yaml, from_dict, resolve_dict, to_dict
 from jepa_mu.utils.hashing import canonical_json
@@ -90,8 +95,7 @@ from jepa_mu.utils.log import encode_csv_line, format_cell, jsonable
 
 PRED = MappingProxyType({r["cell_id"]: r for r in frozen.load_predictions()})
 GRID = tuple(c for c in sorted(GRID_CELLS_PRE_G3) if c not in GRID_ANCHORS)
-PHASE = MappingProxyType({"ts": "p2", "audio": "p3", "tab": "p4", "anchor": "p6"})
-SEEDS = MappingProxyType({"jepa": (0, 1, 2), "sup": (0, 1, 2, 3, 4), "rand": (0, 1, 2)})
+SEEDS = MappingProxyType({"jepa": P_SEEDS, "sup": S_SEEDS, "rand": R_SEEDS})
 SPE = 4  # steps per epoch: the 20 quarter snapshots of epochs 0-5 are steps 1..20
 TS = "2026-11-19T01:02:03.456Z"
 N_VAL, N_TEST, N_MED = 3241, 2000, 2048
@@ -102,33 +106,6 @@ _ZP = np.array([-1.0, 0.0, 1.0])  # sample SD 1
 _ZS = np.array([-2.0, -1.0, 0.0, 1.0, 2.0]) / math.sqrt(2.5)  # sample SD 1
 _JITTER = 0.02  # points: the probe seeds' spread around a run's accuracy (centred)
 N_PARAMS = MappingProxyType({"b1": 84_771, "b2": 101_234, "b3": 150_003})
-# results/cells.csv: D G-20's columns, then the μ, secondary and control columns of
-# predictions-v1.csv, copied as filed (05:152-155).
-CELLS_HEAD = (
-    "position",
-    "cell_id",
-    "domain",
-    "dataset",
-    "backbone",
-    "in_grid",
-    "n_test",
-    "epoch_cap",
-    "micro_batch_P",
-    "micro_batch_S",
-    "planned_gpu_h_P",
-    "planned_gpu_h_S",
-)
-CELLS_COPIED = (
-    "unstable_count",
-    "mu_max",
-    "frac_unstable",
-    "frac_unstable_eq",
-    "data_side_only",
-    "pred_side_only",
-    "c1_log_size",
-    "c2_spectral_slope",
-    "c3_mst_slope",
-)
 
 
 @dataclass(frozen=True)
@@ -224,28 +201,9 @@ class GridPaths(NamedTuple):
 
 
 def _write_cells(path: Path) -> None:
-    rows = []
-    for pos, cell in enumerate(sorted(GRID_CELLS_PRE_G3, key=str.encode)):
-        p = PRED[cell]
-        rows.append(
-            [
-                str(pos),
-                cell,
-                p["domain"],
-                p["dataset"],
-                p["backbone"],
-                "false" if cell in GRID_ANCHORS else "true",
-                str(N_TEST),
-                "",  # epoch_cap: synthetic, not read by the scorecard
-                "256",
-                "256",
-                "1.0",
-                "1.0",
-                *(p[c] for c in CELLS_COPIED),
-            ]
-        )
-    data = encode_csv_line(CELLS_HEAD + CELLS_COPIED) + b"".join(map(encode_csv_line, rows))
-    path.write_bytes(data)
+    """``results/cells.csv`` exactly as the grid generator writes it (``runner.grid``, Task 23):
+    ``CELLS_COLUMNS``, the predictions' columns copied as filed, from a synthetic G3 record."""
+    path.write_bytes(cells_csv_bytes(synthetic_g3()))
 
 
 # --------------------------------------------------------------------------- configs
@@ -335,7 +293,7 @@ def _write_mediators(run_dir: Path, early: float, one_epoch: float) -> dict[str,
         for s in _snapshots(early, one_epoch)
     ]
     path.write_bytes(b"".join(lines))
-    snaps = _read_snapshots(path)
+    snaps = read_snapshots(path)
     summary = trajectory_summary(snaps, SPE)
     return {
         "rank_slope_e1": format_cell(summary["one_epoch_slope"]),
@@ -520,7 +478,7 @@ def write(root: Path, *, design: Design) -> GridPaths:
         acc = _accuracies(0.0 if anchor else design.d[cell])
         for arm in ("jepa",) if anchor else ("jepa", "sup", "rand"):
             for seed in SEEDS[arm]:
-                run_id = f"{PHASE[dom]}-{ds}-{bb}-{arm}-s{seed}"
+                run_id = f"{cell_phase(dom, ds)}-{ds}-{bb}-{arm}-s{seed}"
                 run_dir, h = _run(root, run_id)
                 if arm == "jepa":
                     hfix = seed == 0  # amendment 1 freezes the seed-0 continuation on

@@ -81,7 +81,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from jepa_mu.analysis.p1 import _read_snapshots as read_snapshots
+from jepa_mu.analysis.p1 import read_snapshots
 from jepa_mu.analysis.results_io import (
     HFIX_FILE,
     MEDIATOR_COLUMNS,
