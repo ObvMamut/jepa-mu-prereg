@@ -460,8 +460,10 @@ def phase_projection(
       a running final, one with only failed attempts and a sweep do not enter. A run's GPU stage
       is inside its ledger ``wall_s`` (R5); its ``eval/gpu_stage.json`` ``wall_s`` moves to row 13,
       so it leaves the P/S numerator and joins the eval one. ``P_s0`` / ``P_s12`` are the P ratio
-      over seed-0 and seeds-1-2 runs. With no completed run a ratio is the planning rate 1.0
-      (``P_s0`` / ``P_s12`` then follow ``P``).
+      over the continuing finals (``horizon.hfix`` true) and the non-continuing ones (seeds 1-2,
+      and a seed-0 run that item 3 re-emitted), by the same bit as the remaining side (ruling
+      R-X12g). With no completed run a ratio is the planning rate 1.0 (``P_s0`` / ``P_s12`` then
+      follow ``P``).
     * A remaining P final is projected at its own ratio (ruling R-X12f): ``P_s0`` while it
       continues (a seed-0 final or anchor with ``horizon.hfix`` true), ``P_s12`` otherwise
       (seeds 1-2, and a seed-0 run once item 3 re-emitted it). Item 3's saving prices that move,
@@ -572,7 +574,8 @@ def phase_projection(
             eval_measured_h += wall if run.arm == "rand" else stage
             eval_planned_done_h += eval_h + att_h
             if is_final:
-                buckets = (key,) if key == "S" else ("P", "P_s0" if run.seed == 0 else "P_s12")
+                # R-X12g: measured by continuation, as the remaining side projects (R-X12f)
+                buckets = (key,) if key == "S" else ("P", "P_s0" if hfix else "P_s12")
                 for b in buckets:
                     measured[b] += wall - stage
                     planned[b] += cell[f"planned_gpu_h_{key}"]

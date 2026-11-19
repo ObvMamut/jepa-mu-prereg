@@ -622,12 +622,13 @@ READINGS: Mapping[str, Reading] = _readings(
         "One ratio per arm: the sum of measured `wall_s` over the sum planned, over completed "
         "grid finals only (sweeps use their arm's ratio, evaluation its own); planned values "
         "from `cells.csv`'s `planned_gpu_h_P/S` plus the remaining sweeps and phase smokes. "
-        "Each remaining Arm P final is projected at its own seed ratio: the seed-0 ratio while "
-        "it continues (`hfix: true`), the seeds-1-2 ratio otherwise, so an executed item 3 "
-        "removes exactly the saving it was priced at. "
+        "Arm P's ratio is split by continuation, measured and projected alike: the continuing "
+        "ratio (finals run with `hfix: true`) and the non-continuing ratio. Each remaining Arm P "
+        "final is projected at the continuing ratio while it continues, the non-continuing "
+        "ratio otherwise, so an executed item 3 removes exactly the saving it was priced at. "
         "Above 240 h propose the shortest ladder prefix reaching <= 240 h; after the full "
         'ladder, <= 300 h is "finish, disclose" and > 300 h is "stop; user rules". Item 3\'s '
-        "saving = remaining seed-0 P planned x (seed-0 ratio - seeds-1-2 ratio).",
+        "saving = remaining seed-0 P planned x (continuing ratio - non-continuing ratio).",
         "g3",
     ),
 )

@@ -1963,14 +1963,28 @@ How to read this section:
   measured `re_eval` wall before P3 (06 Flag 24).
 - **A queue restart overrides any post-run halt, the throughput verdict included.** The human
   reads the cause before restarting (06 §8.1).
-- **X12's residuals.** Its amendment-number concern is settled by R-X12a, and its crash-window
-  concern by R-X12c and R-X12e (item 29). Three things remain:
-  - R-X12g is parked. The measured P ratios are bucketed by seed, not by `hfix`, so a finished
-    seed-0 run that item 3 re-emitted biases `P_s0` non-conservatively. The figures are
-    identical until item 3 runs (ledger :358).
+- **X12's residuals.** Its amendment-number concern is settled by R-X12a, its crash-window
+  concern by R-X12c and R-X12e (item 29), and its ratio-bucketing concern by R-X12g (item 35).
+  Two things remain:
   - With `P_s0 < P_s12`, item 3's train saving is clamped at 0 (R-T9c), yet executing it raises
-    the projection by what the clamp left out (`budget.ladder_savings`; ledger :355). A parked
-    minor makes the gate line say when the clamp binds (ledger :359).
+    the projection by what the clamp left out (`budget.ladder_savings`; ledger :355). The gate
+    line now says when the clamp binds and how many hours it leaves out (item 37).
   - The phase smoke still fits one attentive epoch per Arm P shape after item 2
     (`smoke.probe_shape`, on `PROBE_ROWS` = 256 rows). The smoke checks shapes, not a run's
     protocol, and its cost is outside item 2's saving (ledger :316).
+
+### 10.4 The final fix round
+
+The final whole-branch review (79adaa8..bfa0d27) found no Critical issue, two Important ones
+and a set of Minors. One fix dispatch closed them, on the controller's rulings. Each line names
+its review item.
+
+35. *R-X12g, the measured P ratios by continuation* (review I1). **ACCEPT.** `phase_projection`
+    now measures a finished Arm P final into `P_s0` when its config has `hfix: true`, the bit the
+    remaining side already projected by (R-X12f), and into `P_s12` otherwise. Before, it used
+    the seed. A seed-0 final that item 3 re-emitted stops at the plateau, so it pulled the
+    continuing ratio down, the non-conservative direction, at exactly the gates where the ladder
+    is in play. RD-D8's filed text now says "the continuing ratio (finals run with
+    `hfix: true`)" and "the non-continuing ratio", before amendment 1 files it. The figures are
+    identical until item 3 runs, so no pinned G3 figure moved
+    (`test_rd_d8_measured_ratios_bucket_by_continuation`).

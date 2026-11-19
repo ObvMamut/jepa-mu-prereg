@@ -476,6 +476,21 @@ def test_rd_d8_ratios_completed_finals_only(tmp_path):
     )
 
 
+def test_rd_d8_measured_ratios_bucket_by_continuation(tmp_path):
+    # R-X12g: the measured P ratios are bucketed by continuation, as the remaining hours are
+    # (R-X12f). A done seed-0 final that ladder item 3 re-emitted (horizon.hfix false) stopped at
+    # the plateau like seeds 1-2, so its 6.5 h over 5.0 h planned joins the non-continuing ratio
+    # P_s12 with forda s1's 5.3 h; the continuing ratio P_s0 then has no completed run and falls
+    # back to the arm's ratio P.
+    cells, queues, runs, ledger = _world(tmp_path)
+    done_s0 = "p2-forda-b1-jepa-s0"
+    _configs(queues[0], (done_s0,), hfix_off=(done_s0,))
+    proj = budget.phase_projection(ledger, cells, queues, runs, smoke_h=0.0)
+    assert proj.ratios["P"] == pytest.approx(1.18)
+    assert proj.ratios["P_s12"] == pytest.approx((6.5 + 5.3) / 10.0)
+    assert proj.ratios["P_s0"] == proj.ratios["P"]  # no completed continuing final yet
+
+
 def test_rd_d8_exact_example(tmp_path):
     # done P finals 12.0 h measured (after moving the stage out) against 10.0 h planned -> 1.2; a
     # remaining sweep point planned at 2.0 h projects at 2.4 h; smoke_h 1.5 is added unscaled

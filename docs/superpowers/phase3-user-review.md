@@ -796,17 +796,23 @@ propose?
 **Recommendation.** Confirm the filed rule:
 
 - **The ratio.** One measured/planned ratio per arm, over completed grid finals.
-- **Arm P's finals at their own seed ratio** (ruling R-X12f, Task X12). A remaining P final is
-  projected at the seed-0 ratio while it continues (`hfix: true`), and at the seeds-1–2 ratio
-  otherwise. So executing ladder item 3 removes exactly the saving it was priced at (§9.4).
+- **Arm P's finals at their own continuation ratio** (rulings R-X12f and R-X12g, Task X12 and
+  the final fix round). Arm P's ratio is split in two: the continuing ratio, over finals that ran
+  with `hfix: true`, and the non-continuing ratio, over the others. A remaining P final is
+  projected at the continuing ratio while it continues (`hfix: true`), and at the non-continuing
+  ratio otherwise. A finished final is measured into the same two by the same bit. So executing
+  ladder item 3 removes exactly the saving it was priced at (§9.4).
 - **Above 240 h.** Propose the shortest ladder prefix that gets back to ≤ 240 h.
 - **After the whole ladder.** If the total is ≤ 300 h, finish and disclose; above 300 h, stop and
   you rule.
 
 **Why.** A ratio per arm separates Arm P's and Arm S's different epoch mixes. Within Arm P, the
-seed ratios separate seed 0's continuation from the plateau stop of seeds 1–2. Without that, item
-3's saving was priced but never applied, and later gates would escalate when they need not
-(ledger, R-X12f). The shortest prefix cuts the least science that restores the cap.
+two continuation ratios separate a run that continues to the cap from one that stops at the
+plateau. Without that, item 3's saving was priced but never applied, and later gates would
+escalate when they need not (ledger, R-X12f). Measuring by the same bit keeps a seed-0 final that
+item 3 re-emitted (it stops at the plateau, like seeds 1–2) out of the continuing ratio, which it
+would otherwise pull down (R-X12g). The shortest prefix cuts the least science that restores the
+cap.
 
 **Cost if wrong.** A science-cutting ladder item fires too early or too late. Ladder item 1 drops
 the b3 anchor first.
@@ -822,12 +828,14 @@ and how much ladder is proposed (05:1143-1144)?
 
 Reading: One ratio per arm: the sum of measured `wall_s` over the sum planned, over completed
 grid finals only (sweeps use their arm's ratio, evaluation its own); planned values from
-`cells.csv`'s `planned_gpu_h_P/S` plus the remaining sweeps and phase smokes. Each remaining Arm
-P final is projected at its own seed ratio: the seed-0 ratio while it continues (`hfix: true`),
-the seeds-1-2 ratio otherwise, so an executed item 3 removes exactly the saving it was priced
-at. Above 240 h propose the shortest ladder prefix reaching <= 240 h; after the full ladder, <=
-300 h is "finish, disclose" and > 300 h is "stop; user rules". Item 3's saving = remaining
-seed-0 P planned x (seed-0 ratio - seeds-1-2 ratio).
+`cells.csv`'s `planned_gpu_h_P/S` plus the remaining sweeps and phase smokes. Arm P's ratio is
+split by continuation, measured and projected alike: the continuing ratio (finals run with
+`hfix: true`) and the non-continuing ratio. Each remaining Arm P final is projected at the
+continuing ratio while it continues, the non-continuing ratio otherwise, so an executed item 3
+removes exactly the saving it was priced at. Above 240 h propose the shortest ladder prefix
+reaching <= 240 h; after the full ladder, <= 300 h is "finish, disclose" and > 300 h is "stop;
+user rules". Item 3's saving = remaining seed-0 P planned x (continuing ratio - non-continuing
+ratio).
 ```
 
 </details>
@@ -1581,10 +1589,11 @@ what if the machine crashes partway through one?
   from each P seed-0 run's `horizon.hfix`, item 2 from its `eval.attentive`, and item 1 from the
   P6 queue. Nothing is read from a flag file. So an item already done saves 0 at the next gate,
   and its dropped H_fix probe sets leave the planned evaluation.
-- **Item 3's saving is applied, not only priced (ruling R-X12f).** RD-D8 projects each remaining
-  P final at the seed-0 ratio while it continues (`hfix: true`), and at the seeds-1–2 ratio
-  otherwise. Executing item 3 therefore removes exactly the saving it was priced at. RD-D8's
-  filed text in §4 changed with this ruling.
+- **Item 3's saving is applied, not only priced (rulings R-X12f and R-X12g).** RD-D8 projects
+  each remaining P final at the continuing ratio while it continues (`hfix: true`), and at the
+  non-continuing ratio otherwise, and it measures each finished final into the same two ratios by
+  the same bit. Executing item 3 therefore removes exactly the saving it was priced at. RD-D8's
+  filed text in §4 changed with these rulings.
 
 **Why.** Frozen config bytes changed. Running on them before the amendment is filed would break
 the prereg's audit trail. The resume rule is narrow on purpose. The only drift that cannot be told
@@ -1592,15 +1601,17 @@ apart from a crash is a byte-exact copy of the call's own edit, and that is what
 anyway (ledger, X12 re-review 3: every cross-call crash order is refused or ends on clean bytes).
 
 **Cost if wrong.** A blocked queue that you unblock by filing the amendment. Two edges of the
-projection are known, and are parked for the final fix round:
+projection were known; the final fix round closed the first and made the second visible:
 
-- The measured P ratios are split by seed, not by `hfix` (ruling R-X12g). A finished seed-0 run
-  that item 3 re-emitted therefore biases `P_s0` in the non-conservative direction. The figures
-  are identical until item 3 runs.
+- The measured P ratios are now split by `hfix`, the same bit the projection uses (ruling
+  R-X12g), not by seed. Before the fix, a finished seed-0 run that item 3 re-emitted stopped at
+  the plateau yet counted in `P_s0`, which biased the continuing ratio down, the
+  non-conservative direction. It now counts in `P_s12`. The figures are identical until item 3
+  runs, so no pinned G3 figure moved (`test_rd_d8_measured_ratios_bucket_by_continuation`).
 - If `P_s0 < P_s12`, item 3's training saving is clamped at 0 (R-T9c), but executing it would
   raise the projection by what the clamp left out. Its H_fix probe-set saving can still make it
-  look worth proposing. A parked minor makes the gate line say when the clamp binds, and by how
-  much.
+  look worth proposing. The gate block's ladder line now says when the clamp binds, and how many
+  hours it leaves out: `remaining_s0_p × (P_s12 − P_s0)`.
 
 **Cost to change.** None. It is a safety interlock.
 
