@@ -57,10 +57,42 @@ The rules, and why
 * **Budget** (D22): ``wall_s`` is the attempt's ``CLOCK_MONOTONIC`` lifetime (suspend excluded,
   lost work included), ``cuda_gpu_s`` the child's CUDA-event seconds. An attempt that ended
   without a new checkpoint lost its work and is charged to ``reserve/lost``. A child that charges
-  itself (the thermal re-bench tool) is not charged twice.
+  itself (the thermal re-bench tool) is not charged twice. A GPU stage runs inside the train
+  child, so the attempt's ``wall_s`` already pays for it and nothing is added to ``cuda_gpu_s``
+  (R5).
 
-Not here (Phase 3 or later): ``results.csv`` rows (``commit_staged`` / ``re_eval`` are names
-only), the A10 throughput stop, ``depends_on`` tokens such as ``lr:{cell}:{arm}``.
+Phase 3 (plan Task 22)
+----------------------
+* **Uncharged rows** (X1, R10). The ``lrsel``, ``cap`` and ``p7-reeval`` bench rows run on the
+  CPU (:data:`BENCH_PATTERNS`, ``charged=False``). They launch with the GPU hidden whatever the
+  queue's ``--device``, and their attempts never reach ``budget.csv``: the wall time goes into
+  ``status.json`` and a ``note`` event (``what=uncharged_row``). The category ``uncharged`` is
+  accepted on these rows only. Their attempt numbers come from their own history, since the
+  ledger holds none of them.
+* **Evaluation actions** (R6, R9). After a train row's exit 0, and at startup for every row in
+  queue order, the queue runs the row's actions synchronously before the next launch, as its
+  :func:`rows_state` says. ``RE_EVAL`` is the CPU stage, ``nice -n 10 ... eval.stage cpu RUN_DIR``.
+  It runs in the queue's own process group, so a SIGKILLed queue takes it along. ``COMMIT_STAGED``
+  is ``results_io.commit_staged``. ``GC`` is ``cache_gc.gc_run``, done only on runs that have
+  expected rows (final, anchor, rand). Each action runs at most once per pass. A failure blocks the
+  row (cause ``re_eval``, ``commit_staged`` or ``gc``) and halts the queue. A run lock still held
+  (an orphan stage of a queue whose pid alone died) defers the row: it is not blocked and does
+  not halt, and the queue retries it before every launch. Its dependents wait, because
+  :func:`next_runnable` needs a dependency's rows committed (or a sweep point's record).
+* **Throughput** (C section 6 item 12, A10). After a CUDA grid train run's exit 0,
+  ``throughput.throughput_verdict`` compares the run with G3's reference rate. Below 75 % the row
+  is blocked with cause ``throughput`` and the queue halts. A table that cannot answer halts the
+  same way. The verdict is kept on the attempt's history entry, so it is acted on once.
+* **Resuming after a post-run halt.** A row blocked after its exit 0 (the four causes above) is
+  never relaunched, since its training is done. Restarting the queue is the human's go-ahead:
+  the row goes back to ``done`` (a ``note`` with ``what=unblocked``), and the queue retries its
+  remaining actions.
+* **``--root``** (R21). ``results_root`` holds ``configs/`` (the frozen grid configs) and
+  ``results/`` (``results.csv``, ``throughput_ref.csv``). It is passed as ``--root`` to every
+  train child, CPU row and stage. ``None`` means the repository, and then no ``--root`` is passed
+  at all, so a P1 argv is Phase 2's byte for byte.
+
+Not here: ``depends_on`` tokens such as ``lr:{cell}:{arm}`` (dependencies are run ids, R11).
 """
 
 from __future__ import annotations
@@ -80,12 +112,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from jepa_mu.analysis import results_io
+from jepa_mu.eval import cache_gc
+from jepa_mu.eval.protocol import CPU_PROBE_THREADS
 from jepa_mu.monitor import disk
 from jepa_mu.monitor.disk import DiskState
-from jepa_mu.runner import budget
+from jepa_mu.runner import budget, throughput
 from jepa_mu.runner import run as status_contract
 from jepa_mu.runner.plan import RUN_ID_RE
 from jepa_mu.runner.preflight import PreflightContext, preflight
+from jepa_mu.runner.resolve import ANCHOR_PHASE, CELL_PHASES, RunConfig
 from jepa_mu.runner.run import (
     EXIT_CKPT,
     EXIT_IDENTITY,
@@ -114,7 +150,10 @@ from jepa_mu.runner.run import (
     F_STATE,
     F_SUSP_OFFSET_START,
     RUN_LOCK_FILE,
+    SUMMARY_FILE,
+    RunLocked,
     StatusError,
+    acquire_run_lock,
     current_boot_id,
     pid_alive,
     pid_starttime,
@@ -125,15 +164,17 @@ from jepa_mu.runner.run import (
     try_exclusive_lock,
     write_status,
 )
+from jepa_mu.runner.sweep import POINT_FILE, read_frozen_config
 from jepa_mu.utils.log import (
     atomic_write_json,
     decode_csv_lines,
     event,
     fsync_dir,
+    jsonable,
     rows_as_dicts,
     utc_now,
 )
-from jepa_mu.utils.store import LockedCsv
+from jepa_mu.utils.store import DuplicateKeyError, LockedCsv
 
 # The lifecycle enum belongs to the status.json contract (runner.run); the queue re-exports it.
 STATES = status_contract.STATES
@@ -198,17 +239,34 @@ BLOCKING_CAUSES = frozenset(_REFUSALS.values())
 
 UV_RUN = ("uv", "run", "--frozen", "--offline", "--no-sync")
 # The operational flags child_command can pass, in the order it passes them.
-OPERATIONAL_FLAGS = ("--device", "--data-root", "--runs-root", "--budget")
-TRAIN_FLAGS = frozenset({"--device", "--data-root", "--runs-root"})  # runner.run's
+OPERATIONAL_FLAGS = ("--device", "--data-root", "--runs-root", "--budget", "--root")
+# runner.run's flags; its --root (R21) is Task 21's to add, and it is passed only when set.
+TRAIN_FLAGS = frozenset({"--device", "--data-root", "--runs-root", "--root"})
+
+# Phase 3: the evaluation actions (module docstring).
+STAGE_LOG = "stage.log"  # runs/{run_id}/stage.log: the CPU stage's stdout and stderr, appended
+STAGE_NICE = 10  # the CPU stage yields the CPU to the trainer feeding the GPU (R6)
+STAGE_THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+RESULTS_REL = Path("results/results.csv")  # under the --root (R21)
+GRID_PHASES = (*CELL_PHASES, ANCHOR_PHASE)  # the phases whose train rows have rows_state
+ROW_KINDS = ("final", "anchor", "rand")  # the grid kinds that commit rows, and are collected
+# A row blocked by one of these causes ended its attempt done: a restart resumes it (module
+# docstring), it is never relaunched.
+POST_RUN_CAUSES = frozenset({"throughput", RE_EVAL, COMMIT_STAGED, GC})
 
 
 @dataclass(frozen=True)
 class BenchCommand:
     """A bench row's tool: its argv after ``UV_RUN``, and the operational flags it accepts. Only
-    those are forwarded: a tool given a flag it does not define would exit 2 (usage)."""
+    those are forwarded: a tool given a flag it does not define would exit 2 (usage).
+
+    ``charged=False`` marks a CPU-only row (X1, R10). It launches with the GPU hidden and
+    ``finish`` never charges it. It is the only kind of row that may carry the category
+    ``uncharged``."""
 
     argv: tuple[str, ...]
     flags: frozenset[str]
+    charged: bool = True
 
 
 # The re-bench charges its own attempt (row3/rebench), so it takes the ledger path; the
@@ -223,8 +281,41 @@ BENCH_COMMANDS = {
     ),
 }
 
+_CPU_FLAGS = frozenset({"--root", "--runs-root"})
+_SWEEP_CLI = ("python", "-I", "-m", "jepa_mu.runner.sweep")
+# The grid's CPU rows (D G-12, R11), found by pattern after BENCH_COMMANDS: (pattern, argv of the
+# id). The phases are the cell phases p2-p5 exactly: P6 has no sweep and no cap (anchors only).
+BENCH_PATTERNS: tuple[tuple[re.Pattern[str], Callable[[str], tuple[str, ...]]], ...] = (
+    (
+        re.compile(r"^p[2-5]-lrsel-([a-z0-9]+)-(b[123])-(jepa|sup)$"),
+        lambda run_id: (*_SWEEP_CLI, "lrsel", run_id),
+    ),
+    (re.compile(r"^p[2-5]-cap-([a-z0-9]+)-(b[123])$"), lambda run_id: (*_SWEEP_CLI, "cap", run_id)),
+    (
+        re.compile(r"^p7-reeval$"),
+        lambda run_id: ("python", "-I", "-m", "jepa_mu.eval.stage", "reeval", "--phase", "p7"),
+    ),
+)
+
 _INT_RE = re.compile(r"\d+")
 _BENCH_ID_RE = re.compile(r"p[0-7](?:-[a-z0-9]+)+")
+
+
+def bench_command(run_id: str) -> BenchCommand | None:
+    """The command of bench row ``run_id``: the P1 dictionary first, then :data:`BENCH_PATTERNS`
+    (flags ``--root`` and ``--runs-root``, ``charged=False``); ``None`` for an unknown id."""
+    if run_id in BENCH_COMMANDS:
+        return BENCH_COMMANDS[run_id]
+    for pattern, argv in BENCH_PATTERNS:
+        if pattern.fullmatch(run_id):
+            return BenchCommand(argv(run_id), _CPU_FLAGS, charged=False)
+    return None
+
+
+def is_uncharged(row: QueueRow) -> bool:
+    """A CPU-only row: a bench row whose command has ``charged=False`` (X1, R10)."""
+    cmd = bench_command(row.run_id) if row.kind == "bench" else None
+    return cmd is not None and not cmd.charged
 
 
 # --------------------------------------------------------------------------- the queue file
@@ -245,10 +336,12 @@ def read_queue(path: Path) -> list[QueueRow]:
 
     Checked before anything runs, so a typo fails now and not after hours on the GPU: the header
     is exactly :data:`QUEUE_COLUMNS`; ``order`` strictly increases down the file; run ids are
-    unique (train rows: the 05 §2.3 grammar; bench rows: a ``p{phase}-...`` slug); ``kind`` is
-    ``train`` or ``bench``; ``max_resumes`` is an integer >= 0; ``budget_category`` is a ledger
-    category; ``depends_on`` is a ``;``-separated list of run ids of *earlier* rows (a dependency
-    on a later row could never run under the strict order)."""
+    unique (train rows: the 05 §2.3 grammar; bench rows: a ``p{phase}-...`` slug that
+    :func:`bench_command` knows); ``kind`` is ``train`` or ``bench``; ``max_resumes`` is an
+    integer >= 0; ``budget_category`` is a ledger category, or ``uncharged`` on a CPU-only bench
+    row only (R10); ``depends_on`` is a ``;``-separated list of run ids of *earlier* rows (a
+    dependency on a later row could never run under the strict order). The ``max_resumes``
+    values of 06 section 8.1 are the queue writer's (Task 23); the committed P1 queue predates them."""
     path = Path(path)
     with path.open(newline="", encoding="utf-8") as f:
         table = list(csv.reader(f))
@@ -277,7 +370,17 @@ def read_queue(path: Path) -> list[QueueRow]:
             raise ValueError(f"{where}: {run_id!r} is not a valid {kind} run id")
         if run_id in seen:
             raise ValueError(f"{where}: duplicate run_id {run_id}")
-        if d["budget_category"] not in budget.CATEGORIES:
+        if kind == "bench" and bench_command(run_id) is None:
+            raise ValueError(
+                f"{where}: no command known for bench row {run_id!r} (BENCH_COMMANDS, BENCH_PATTERNS)"
+            )
+        if d["budget_category"] == budget.UNCHARGED:
+            if kind != "bench" or bench_command(run_id).charged:
+                raise ValueError(
+                    f"{where}: budget category {budget.UNCHARGED!r} is for the CPU-only bench rows "
+                    f"(lrsel, cap, p7-reeval; R10), and {run_id} is charged"
+                )
+        elif d["budget_category"] not in budget.CATEGORIES:
             raise ValueError(
                 f"{where}: budget category {d['budget_category']!r} is not one of "
                 f"{sorted(budget.CATEGORIES)}"
@@ -294,16 +397,31 @@ def read_queue(path: Path) -> list[QueueRow]:
     return rows
 
 
-def next_runnable(rows: Sequence[QueueRow], states: Mapping[str, str]) -> QueueRow | None:
+def next_runnable(
+    rows: Sequence[QueueRow],
+    states: Mapping[str, str],
+    rows_state_of: Callable[[str], str] | None = None,
+) -> QueueRow | None:
     """The first row in frozen order that is runnable (``queued``, ``preflight``, ``blocked``,
     ``interrupted``; a run with no status is ``queued``) and whose dependencies are all done.
 
+    With ``rows_state_of`` (run id -> :func:`rows_state`), a dependency must also have its
+    evaluation finished. A final, anchor or rand run must have its rows ``committed``, and a sweep
+    point its point record. A dependency that expects nothing (``none``: P1, bench rows) keeps
+    Phase 2's rule, done alone.
+
     A row whose dependency failed is skipped, never reordered: it simply never becomes runnable,
     while rows that do not depend on the failure keep their places."""
+
+    def ready(dep: str) -> bool:
+        if states.get(dep, "queued") not in DONE_STATES:
+            return False
+        return rows_state_of is None or rows_state_of(dep) in ("none", "committed")
+
     for row in sorted(rows, key=lambda r: r.order):
         if states.get(row.run_id, "queued") not in RUNNABLE_STATES:
             continue
-        if all(states.get(dep, "queued") in DONE_STATES for dep in row.depends_on):
+        if all(ready(dep) for dep in row.depends_on):
             return row
     return None
 
@@ -372,6 +490,77 @@ def _rows_state_phase2(run_dir: Path) -> str:
     return "staged" if (Path(run_dir) / "rows.csv").is_file() else "none"
 
 
+def grid_config(row: QueueRow, *, root: Path) -> RunConfig | None:
+    """The frozen config of a grid train row (``root/configs/runs``, R21), or ``None`` for a row
+    with none to read (a bench row, a P0/P1 run). A missing or bad config is ``ConfigError``."""
+    if row.kind != "train" or row.run_id.split("-", 1)[0] not in GRID_PHASES:
+        return None
+    return read_frozen_config(row.run_id, root=root)
+
+
+def _staged_ids(path: Path) -> set[str] | None:
+    """The ``row_id`` cells of a staged ``rows.csv``; ``None`` when it cannot be read (then it
+    counts as staged, and ``COMMIT_STAGED`` names the fault)."""
+    try:
+        return {r["row_id"] for r in rows_as_dicts(decode_csv_lines(path.read_bytes()), path)}
+    except (ValueError, KeyError):  # UnicodeDecodeError is a ValueError
+        return None
+
+
+def rows_state(run_dir: Path, row: QueueRow, *, root: Path) -> str:
+    """R9: ``"staged" | "missing" | "committed" | "none"``, the state of a run's evaluation output.
+
+    * ``none``: nothing is expected. This covers a bench row, a P0/P1 run, and a grid kind
+      without rows. Nothing is read.
+    * A sweep point (C G-9): ``committed`` once its point record (``sweep.POINT_FILE``) exists,
+      else ``missing``. It never has rows.
+    * A final, anchor or rand run is ``staged`` while ``rows.csv`` holds a row that
+      ``results.csv`` lacks (an unreadable ``rows.csv`` counts as staged). Otherwise it is
+      ``missing`` while ``results_io.missing_rows`` finds an expected slot unfilled, else
+      ``committed``. Seed 0's diverged continuation (I2, RD-C2) is read from its
+      ``train_summary.json``, so its 6 empty hfix rows complete it.
+
+    ``root`` holds ``configs/`` and ``results/`` (R21). A bad config, ``results.csv`` or summary
+    raises (``ValueError``, ``KeyError``, ``OSError``): the caller halts for a human."""
+    cfg = grid_config(row, root=root)
+    if cfg is None:
+        return "none"
+    run_dir = Path(run_dir)
+    if cfg.run.kind == "sweep":
+        return "committed" if (run_dir / POINT_FILE).is_file() else "missing"
+    if cfg.run.kind not in ROW_KINDS:
+        return "none"
+    results = results_io.read_results(Path(root) / RESULTS_REL)
+    staged = run_dir / results_io.STAGED
+    if staged.is_file():
+        ids = _staged_ids(staged)
+        if ids is None or not ids <= {r["row_id"] for r in results}:
+            return "staged"
+    diverged = False
+    if cfg.horizon.hfix:  # only then is the summary read (results_io.hfix_diverged)
+        summary = json.loads((run_dir / SUMMARY_FILE).read_text(encoding="utf-8"))
+        diverged = results_io.hfix_diverged(cfg, summary)
+    expected = results_io.expected_rows(
+        row.run_id, kind=cfg.run.kind, hfix=cfg.horizon.hfix, hfix_diverged=diverged
+    )
+    return "missing" if results_io.missing_rows(results, expected) else "committed"
+
+
+def make_rows_state(rows: Mapping[str, QueueRow], *, root: Path) -> Callable[[Path], str]:
+    """:func:`rows_state` bound to the queue's rows (run id -> row) and root: the
+    ``reconcile(rows_state=)`` seam, ``Callable[[Path], str]`` (R9)."""
+
+    def state(run_dir: Path) -> str:
+        return rows_state(run_dir, rows[Path(run_dir).name], root=root)
+
+    return state
+
+
+def post_run_blocked(st: Mapping[str, Any]) -> bool:
+    """The status is of a row blocked after its attempt ended done (:data:`POST_RUN_CAUSES`)."""
+    return st.get(F_STATE) == "blocked" and st.get(F_CAUSE) in POST_RUN_CAUSES
+
+
 def reconcile(
     run_dir: Path,
     *,
@@ -403,7 +592,7 @@ def reconcile(
     running / evaluating    alive, beat age > hang_s              :data:`HANG_KILL`
     preflight, unfinished   lock held (beat age as above)         :data:`ADOPT` /
     launch                                                        :data:`HANG_KILL`
-    evaluating              dead, staged ``rows.csv``             :data:`COMMIT_STAGED`
+    evaluating              dead, staged ``rows.csv``             :data:`RE_EVAL` (re-run)
     running / evaluating    dead (or boot changed), ``last.pt``   :data:`RESUME`
                             or ``prev.pt`` present
     running / evaluating    dead, neither (``.tmp.pt`` is never   :data:`RESTART` (step 0,
@@ -422,9 +611,13 @@ def reconcile(
     (no status.json)        no run directory                      :data:`PREFLIGHT`
     ======================  ====================================  ==========================
 
-    ``rows_state(run_dir)`` returns ``"staged" | "missing" | "committed" | "none"``. The rows are
-    Phase-3 evaluation outputs: in Phase 2 only the action *names* exist; the queue performs no
-    ``commit_staged`` / ``re_eval`` / ``gc`` effect (``tools/gc.py`` collects ``prev.pt``).
+    ``rows_state(run_dir)`` returns ``"staged" | "missing" | "committed" | "none"``
+    (:func:`rows_state`; the default seam is Phase 2's, which only sees a ``rows.csv``). A
+    dead ``evaluating`` child with staged rows is ``RE_EVAL``: it may have staged before its
+    GPU work or sidecars finished, so those rows are re-made, never committed. A row blocked
+    after its attempt ended done (:func:`post_run_blocked`) reads as ``done``: its training
+    is over, and only its post-run actions remain. A P1 row expects no rows (``none``), so it
+    reconciles exactly as in Phase 2, and ``GC`` does nothing to it.
     A ``StatusError`` (an unreadable ``status.json``) propagates: a human must look.
     """
     run_dir = Path(run_dir)
@@ -433,7 +626,7 @@ def reconcile(
         if not run_dir.is_dir():
             return PREFLIGHT
         return LOCKED if lock_held(run_dir) else ORPHAN
-    state = st[F_STATE]
+    state = "done" if post_run_blocked(st) else st[F_STATE]
     launch_pending = state == "preflight" and unfinished_launch(st)
     if state in ("running", "evaluating") or launch_pending:
         boot = current_boot_id() if boot_id is None else boot_id
@@ -454,7 +647,7 @@ def reconcile(
         return ATTEMPT_RULE if state == "interrupted" else PREFLIGHT
     if state in ("running", "evaluating"):  # and dead
         if state == "evaluating" and rows_state(run_dir) == "staged":
-            return COMMIT_STAGED
+            return RE_EVAL
         ckpt = run_dir / "ckpt"
         has_ckpt = (ckpt / "last.pt").is_file() or (ckpt / "prev.pt").is_file()
         return RESUME if has_ckpt else RESTART
@@ -617,21 +810,25 @@ def child_command(
     data_root: Path | None = None,
     runs_root: Path | None = None,
     budget_path: Path | None = None,
+    results_root: Path | None = None,
 ) -> list[str]:
     """The child argv. Train rows: ``uv run --frozen --offline --no-sync python -I -m
     jepa_mu.runner.run <run_id>`` (digest 06 §1.5) plus the operational flags given. ``--no-sync``
     because a plain ``uv run`` would first repair the venv, and the child's own preflight (PF06)
-    must see the venv as it is (the Task 12 ruling for verify). Bench rows: their tool, with the
-    operational flags its :class:`BenchCommand` accepts. Train rows never get ``--budget``."""
+    must see the venv as it is (the Task 12 ruling for verify). Bench rows: their tool
+    (:func:`bench_command`), with the operational flags its :class:`BenchCommand` accepts. Train
+    rows never get ``--budget``. ``results_root`` is ``--root`` (R21): ``None`` passes nothing, so a
+    P1 row's argv is Phase 2's byte for byte."""
     if row.kind == "bench":
-        if row.run_id not in BENCH_COMMANDS:
+        cmd = bench_command(row.run_id)
+        if cmd is None:
             raise ValueError(f"no command known for bench row {row.run_id}")
-        cmd = BENCH_COMMANDS[row.run_id]
         argv, accepted = [*UV_RUN, *cmd.argv], cmd.flags
     else:
         argv = [*UV_RUN, "python", "-I", "-m", "jepa_mu.runner.run", row.run_id]
         accepted = TRAIN_FLAGS
-    values = dict(zip(OPERATIONAL_FLAGS, (device, data_root, runs_root, budget_path), strict=True))
+    given = (device, data_root, runs_root, budget_path, results_root)
+    values = dict(zip(OPERATIONAL_FLAGS, given, strict=True))
     for flag in OPERATIONAL_FLAGS:
         if flag in accepted and values[flag] is not None:
             argv += [flag, str(values[flag])]
@@ -662,6 +859,48 @@ def child_env(
     return env
 
 
+def cpu_stage_env(commit: str, *, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The CPU stage's environment: :func:`child_env` with the GPU hidden, plus the BLAS/OpenMP
+    thread counts pinned to ``CPU_PROBE_THREADS`` (4). ``eval.stage cpu`` refuses any other
+    probe thread count (G-A17), and fewer threads leave the cores to the trainer's data feed."""
+    threads = str(CPU_PROBE_THREADS)
+    return {
+        **child_env(commit, device="cpu", environ=environ),
+        **dict.fromkeys(STAGE_THREAD_VARS, threads),
+    }
+
+
+def stage_command(run_dir: Path, *, results_root: Path | None = None) -> list[str]:
+    """``RE_EVAL``'s argv: ``nice -n 10`` + ``UV_RUN python -I -m jepa_mu.eval.stage cpu RUN_DIR``,
+    plus ``--root ROOT`` when a root is given (R6, R21)."""
+    argv = ["nice", "-n", str(STAGE_NICE), *UV_RUN, "python", "-I", "-m", "jepa_mu.eval.stage"]
+    argv += ["cpu", str(run_dir)]
+    return argv if results_root is None else [*argv, "--root", str(results_root)]
+
+
+def default_stage_launcher(
+    repo_root: Path, commit: str, *, results_root: Path | None = None
+) -> Callable[[Path], subprocess.Popen]:
+    """Start the CPU stage of one run directory: cwd = repo root, :func:`cpu_stage_env`, stdin
+    closed, stdout+stderr appended to ``RUN_DIR/stage.log``. It is started WITHOUT a new session,
+    so it stays in the queue's process group. A SIGKILL of that group takes the stage along, and
+    a restarted queue never finds a second writer in the run directory."""
+    env = cpu_stage_env(commit)
+
+    def launch(run_dir: Path) -> subprocess.Popen:
+        with open(Path(run_dir) / STAGE_LOG, "ab") as log:
+            return subprocess.Popen(
+                stage_command(run_dir, results_root=results_root),
+                cwd=repo_root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+
+    return launch
+
+
 def default_launcher(
     repo_root: Path,
     commit: str,
@@ -670,22 +909,31 @@ def default_launcher(
     data_root: Path | None = None,
     runs_root: Path | None = None,
     budget_path: Path | None = None,
+    results_root: Path | None = None,
 ) -> Callable[[QueueRow], subprocess.Popen]:
     """Start a row's child with cwd = repo root, the minimal env, stdin closed, stdout+stderr
     appended to ``runs/{run_id}/child.log`` (a file, not the queue's terminal, so the child
-    survives the terminal closing), in a new session (its own process group)."""
+    survives the terminal closing), in a new session (its own process group). A CPU-only row
+    (:func:`is_uncharged`) gets ``child_env(device="cpu")`` whatever ``device`` is: it never sees
+    the GPU (X1)."""
     runs = Path(runs_root) if runs_root is not None else Path(repo_root) / "runs"
     env = child_env(commit, device=device)
+    cpu_env = child_env(commit, device="cpu")
 
     def launch(row: QueueRow) -> subprocess.Popen:
         argv = child_command(
-            row, device=device, data_root=data_root, runs_root=runs_root, budget_path=budget_path
+            row,
+            device=device,
+            data_root=data_root,
+            runs_root=runs_root,
+            budget_path=budget_path,
+            results_root=results_root,
         )
         with open(runs / row.run_id / CHILD_LOG, "ab") as log:
             return subprocess.Popen(
                 argv,
                 cwd=repo_root,
-                env=env,
+                env=cpu_env if is_uncharged(row) else env,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -725,6 +973,11 @@ class _Halt(Exception):
     """Stop the queue for a human; the message says why."""
 
 
+class _Deferred(Exception):
+    """A run's lock is held (an orphan stage, say) at an evaluation action: skip the row on this
+    pass, neither blocking it nor halting; the queue retries it before the next launch."""
+
+
 @dataclass
 class _Queue:
     rows: list[QueueRow]
@@ -747,10 +1000,18 @@ class _Queue:
     bench_timeout_s: float
     commit: str
     boot: str
+    root: Path  # --root: configs/ and results/ (R21)
+    stage_launch: Callable[[Path], subprocess.Popen]
     cooldown_from: Path | None = None
     _disk_level: str = "ok"
     _disk_t: float = field(default_factory=time.monotonic)
     _last_beat: dict[str, float] = field(default_factory=dict)  # run_id -> last readable mono_s
+    by_id: dict[str, QueueRow] = field(init=False)
+    deferred: dict[str, QueueRow] = field(default_factory=dict)  # rows whose run lock was held
+    _lock_noted: set[str] = field(default_factory=set)  # the held-lock note: once per row
+
+    def __post_init__(self) -> None:
+        self.by_id = {r.run_id: r for r in self.rows}
 
     # ----------------------------------------------------------------- small helpers
 
@@ -759,6 +1020,23 @@ class _Queue:
 
     def run_dir(self, row: QueueRow) -> Path:
         return self.runs_root / row.run_id
+
+    def rows_state_of(self, row: QueueRow) -> str:
+        """:func:`rows_state` of ``row``. A config, ``results.csv`` or summary it cannot read
+        halts the queue: a human must look before anything depends on it."""
+        try:
+            return rows_state(self.run_dir(row), row, root=self.root)
+        except (ValueError, KeyError, OSError) as e:  # ConfigError is a ValueError
+            raise _Halt(f"{row.run_id}: its evaluation rows cannot be read ({e})") from e
+
+    def next_attempt(self, row: QueueRow, run_dir: Path) -> int:
+        """The next attempt number. For a charged row it comes from the ledger. An uncharged row
+        has no ledger rows, so its number is 1 + the highest attempt in its own history."""
+        if not is_uncharged(row):
+            return budget.next_attempt(self.budget_path, row.run_id)
+        history = (read_status(run_dir) or {}).get(F_HISTORY) or []
+        done = [h["attempt"] for h in history if isinstance(h.get("attempt"), int)]
+        return 1 + max(done, default=0)
 
     def state_of(self, row: QueueRow) -> str:
         st = read_status(self.run_dir(row))
@@ -866,7 +1144,7 @@ class _Queue:
             return QUEUE_HALT
         if run_lock_held(run_dir):  # taken while the gate waited
             return self.halt_locked(row, run_dir)
-        attempt = budget.next_attempt(self.budget_path, row.run_id)
+        attempt = self.next_attempt(row, run_dir)
         susp0, mono0, start_utc = self.susp_offset(), time.monotonic(), utc_now()
         write_status(
             run_dir,
@@ -1101,7 +1379,12 @@ class _Queue:
             outcome = "interrupted" if progress else "lost"
         wall_s = max(0.0, wall_s)
         end_utc = utc_now()
-        if _charged(self.budget_path, row.run_id, attempt) is None:
+        if is_uncharged(row):  # X1, R10: CPU seconds never enter the GPU-hour ledger
+            event(
+                run_dir, "note", "queue", what="uncharged_row", attempt=attempt, wall_s=wall_s,
+                cause=cause,
+            )  # fmt: skip
+        elif _charged(self.budget_path, row.run_id, attempt) is None:
             budget.charge(
                 self.budget_path,
                 run_id=row.run_id,
@@ -1245,11 +1528,7 @@ class _Queue:
         launch whose child holds the run lock (it may not have written status yet)."""
         st = read_status(run_dir) or {}
         attempt = st.get(F_ATTEMPTS)
-        attempt = (
-            attempt
-            if isinstance(attempt, int)
-            else budget.next_attempt(self.budget_path, row.run_id)
-        )
+        attempt = attempt if isinstance(attempt, int) else self.next_attempt(row, run_dir)
         launch_mono = st.get(F_LAUNCH_MONO)
         start_utc = str(st.get(F_LAUNCH_UTC) or utc_now())
         same_boot = st.get(F_BOOT_ID) == self.boot
@@ -1294,8 +1573,247 @@ class _Queue:
             note=note,
         )
 
+    # ----------------------------------------------------------------- after an exit 0
+
+    def block_after_run(
+        self, row: QueueRow, run_dir: Path, cause: str, reason: str, **fields: Any
+    ) -> int:
+        """Block a row whose attempt ended done, and halt (:data:`POST_RUN_CAUSES`). The row is
+        never relaunched; a restart of the queue is the go-ahead that resumes it."""
+        write_status(
+            run_dir, state="blocked", cause=cause, blocked_reason=f"{reason} (human)", **fields
+        )
+        self.say(
+            row.run_id,
+            f"blocked ({cause}): {reason}; halting. Its training is done: once a human has looked, "
+            "restarting the queue retries only what is left after the run",
+        )
+        return QUEUE_HALT
+
+    def unblock(self, row: QueueRow, run_dir: Path, st: Mapping[str, Any]) -> None:
+        """The restart after a post-run halt is the human's go-ahead: back to ``done``, with the
+        attempt's own cause, then on to the actions still open."""
+        history = st.get(F_HISTORY) or []
+        if not history or history[-1].get("state") != "done":
+            raise _Halt(
+                f"{row.run_id}: blocked ({st.get(F_CAUSE)}), but its last attempt is not done"
+            )
+        write_status(run_dir, state="done", cause=history[-1].get("cause"), blocked_reason=None)
+        event(run_dir, "note", "queue", what="unblocked", cause=st.get(F_CAUSE))
+        self.say(row.run_id, f"was blocked ({st.get(F_CAUSE)}); resuming after the restart")
+
+    def post_run(self, row: QueueRow) -> int | None:
+        """A train row whose attempt ended done: the throughput guard, then the evaluation actions,
+        synchronously and before the next launch. Runs after every exit 0 and, at startup, for
+        every row in queue order. ``QUEUE_HALT`` when it blocked the row; else ``None``."""
+        if row.kind != "train":
+            return None
+        run_dir = self.run_dir(row)
+        st = read_status(run_dir) or {}
+        if post_run_blocked(st):
+            self.unblock(row, run_dir, st)
+        elif st.get(F_STATE) != "done":
+            return None
+        code = self.check_throughput(row, run_dir)
+        return code if code is not None else self.evaluate(row, run_dir)
+
+    def check_throughput(self, row: QueueRow, run_dir: Path) -> int | None:
+        """C section 6 item 12 (A10): a CUDA grid run's mean rate against G3's reference.
+        Below 75 % the row is blocked with cause ``throughput`` and the queue halts. A log,
+        summary or table that cannot answer (R-T19a, R-T19b) is recorded as an ``error``
+        verdict and halts the same way. It is never a queue crash.
+
+        The verdict goes into the attempt's history entry, in the same write as the block. So it
+        is acted on once: the restart after a halt (the go-ahead) finds it and does not ask
+        again. A crash before that write recomputes the same verdict, because
+        ``throughput_verdict`` is pure. P1 rows, CPU runs and Arm R are never checked."""
+        if row.run_id.split("-", 1)[0] not in GRID_PHASES:
+            return None
+        st = read_status(run_dir) or {}
+        history = list(st.get(F_HISTORY) or [])
+        if not history or history[-1].get("state") != "done" or "throughput" in history[-1]:
+            return None
+        try:
+            cfg = read_frozen_config(row.run_id, root=self.root)
+            if cfg.run.kind not in throughput.GUARDED_KINDS:  # Arm R trains nothing (R2)
+                return None
+            summary = json.loads((run_dir / SUMMARY_FILE).read_text(encoding="utf-8"))
+            table = self.root / throughput.THROUGHPUT_REF_REL
+            ref = throughput.ref_for(cfg, device_type=summary["device"], table=table)
+            if ref is None:  # not CUDA
+                return None
+            spe = summary["spe"]
+            if isinstance(spe, bool) or not isinstance(spe, int) or spe < 1:
+                raise ValueError(f"{run_dir / SUMMARY_FILE}: spe {spe!r} is not a positive integer")
+            ratio, halt = throughput.throughput_verdict(run_dir, ref, spe)
+            verdict: dict[str, Any] = {"ratio": ratio, "ref": ref, "spe": spe, "halt": halt}
+            why = f"run mean / reference = {ratio:.4f} < {throughput.HALT_FRACTION}"
+        except (ValueError, KeyError, TypeError, OSError) as e:  # ConfigError is a ValueError
+            verdict, halt = {"error": f"{type(e).__name__}: {e}", "halt": True}, True
+            why = f"the throughput check cannot answer ({verdict['error']})"
+        verdict = jsonable(verdict)  # a NaN ratio (no epoch logged) is recorded as null
+        history[-1] = {**history[-1], "throughput": verdict}
+        event(run_dir, "note", "queue", what="throughput", **verdict)
+        if not halt:
+            write_status(run_dir, history=history)
+            self.say(row.run_id, f"throughput ok: {verdict}")
+            return None
+        return self.block_after_run(row, run_dir, "throughput", why, history=history)
+
+    @contextlib.contextmanager
+    def run_lock(self, run_dir: Path) -> Iterator[None]:
+        """Hold the run lock for a write to a run with no live child; a holder is
+        :class:`_Deferred` (an orphan stage, or a run started by hand)."""
+        try:
+            fd = acquire_run_lock(run_dir, wait_s=1.0)
+        except RunLocked as e:
+            raise _Deferred from e
+        try:
+            yield
+        finally:
+            os.close(fd)  # releases the flock
+
+    def defer(self, row: QueueRow, run_dir: Path, action: str) -> None:
+        if row.run_id not in self._lock_noted:
+            self._lock_noted.add(row.run_id)
+            holder = run_lock_holder(run_dir)
+            event(run_dir, "note", "queue", what="re_eval_lock_held", action=action, holder=holder)
+            self.say(
+                row.run_id,
+                f"{action} skipped: {run_dir / RUN_LOCK_FILE} is held by pid {holder} (an orphan "
+                "stage?); its dependents wait, and it is retried before every launch",
+            )
+        self.deferred[row.run_id] = row
+
+    def evaluate(self, row: QueueRow, run_dir: Path) -> int | None:
+        """The evaluation actions of a done row, as its :func:`rows_state` says, until its rows
+        are committed. ``staged`` gives ``COMMIT_STAGED``, ``missing`` gives ``RE_EVAL``, and
+        ``committed`` on a final, anchor or rand run gives ``GC``. Sweeps, P1 and bench rows are
+        never collected. Each action runs at most once per call; a state that one run did not
+        change blocks the row (it would loop for ever). A held run lock defers the row."""
+        done: set[str] = set()
+        action = RE_EVAL
+        try:
+            while (rs := self.rows_state_of(row)) in ("staged", "missing"):
+                action = COMMIT_STAGED if rs == "staged" else RE_EVAL
+                if action in done:
+                    return self.block_after_run(
+                        row, run_dir, action, f"its rows are still {rs} after {action}"
+                    )
+                done.add(action)
+                code = (
+                    self.commit_rows(row, run_dir) if rs == "staged" else self.re_eval(row, run_dir)
+                )
+                if code is not None:
+                    return code
+            if rs == "committed" and self.collects(row):
+                action = GC
+                return self.collect(row, run_dir)
+            return None
+        except _Deferred:
+            self.defer(row, run_dir, action)
+            return None
+
+    def collects(self, row: QueueRow) -> bool:
+        """``GC`` applies: a final, anchor or rand run, the kinds with expected rows. A sweep
+        point is never collected."""
+        try:
+            cfg = grid_config(row, root=self.root)
+        except (ValueError, OSError) as e:  # ConfigError is a ValueError
+            raise _Halt(f"{row.run_id}: its config cannot be read ({e})") from e
+        return cfg is not None and cfg.run.kind in ROW_KINDS
+
+    def re_eval(self, row: QueueRow, run_dir: Path) -> int | None:
+        """``RE_EVAL``: the CPU stage, started in the queue's own process group, waited for.
+        The stage takes the run lock itself, so the queue only checks it first."""
+        if run_lock_held(run_dir):
+            raise _Deferred
+        if (head := self.head(self.repo_root)) != self.commit:  # the stage is code too
+            raise _Halt(f"{row.run_id}: HEAD {head} != queue start commit {self.commit}")
+        self.say(row.run_id, f"{RE_EVAL}: CPU stage (nice {STAGE_NICE}, GPU hidden)")
+        t0 = time.monotonic()
+        try:
+            proc = self.stage_launch(run_dir)
+        except OSError as e:
+            return self.block_after_run(row, run_dir, RE_EVAL, f"the CPU stage did not start: {e}")
+        if not self._in_queue_group(proc):
+            proc.kill()
+            proc.wait()
+            reason = (
+                "the stage launcher must start the CPU stage in the queue's own process group "
+                "(no new session), or a SIGKILLed queue would leave it running"
+            )
+            return self.block_after_run(row, run_dir, RE_EVAL, reason)
+        rc = proc.wait()
+        wall_s = time.monotonic() - t0
+        event(run_dir, "note", "queue", what=RE_EVAL, rc=rc, wall_s=wall_s)
+        if rc != 0:
+            return self.block_after_run(
+                row, run_dir, RE_EVAL, f"the CPU stage exited {rc} (see {run_dir / STAGE_LOG})"
+            )
+        self.say(row.run_id, f"{RE_EVAL}: CPU stage done in {wall_s:.0f} s")
+        return None
+
+    @staticmethod
+    def _in_queue_group(proc: subprocess.Popen) -> bool:
+        try:
+            return os.getpgid(proc.pid) == os.getpgrp()
+        except ProcessLookupError:
+            return True  # already gone and reaped: nothing is left running
+
+    def commit_rows(self, row: QueueRow, run_dir: Path) -> int | None:
+        """``COMMIT_STAGED``: ``results_io.commit_staged`` under the run lock."""
+        with self.run_lock(run_dir):
+            try:
+                n = results_io.commit_staged(run_dir, self.root / RESULTS_REL)
+            except (DuplicateKeyError, ValueError, OSError) as e:
+                reason = f"commit_staged refused {run_dir / results_io.STAGED}: {e}"
+                return self.block_after_run(row, run_dir, COMMIT_STAGED, reason)
+        event(run_dir, "note", "queue", what=COMMIT_STAGED, new_rows=n)
+        self.say(row.run_id, f"{COMMIT_STAGED}: {n} new rows in {self.root / RESULTS_REL}")
+        return None
+
+    def collect(self, row: QueueRow, run_dir: Path) -> int | None:
+        """``GC``: ``cache_gc.gc_run`` (arrays gone, ``meta.json`` kept, a ``gc`` event, state
+        ``gc``) under the run lock."""
+        with self.run_lock(run_dir):
+            try:
+                gone = cache_gc.gc_run(run_dir, source="queue")
+            except OSError as e:
+                return self.block_after_run(row, run_dir, GC, f"gc failed: {e}")
+        self.say(row.run_id, f"{GC}: {len(gone)} cached arrays removed; state gc")
+        return None
+
+    def retry_deferred(self) -> int | None:
+        """Before each launch: the rows a held run lock deferred, once more each."""
+        for row in list(self.deferred.values()):
+            del self.deferred[row.run_id]  # defer() puts it back if the lock is still held
+            code = self.post_run(row)
+            if code is not None:
+                return code
+        return None
+
+    def set_aside_staged(self, row: QueueRow, run_dir: Path) -> None:
+        """A dead ``evaluating`` child's ``rows.csv`` is renamed, never committed and never
+        deleted. The rows are re-made by the stage after the run's next exit 0."""
+        attempt = (read_status(run_dir) or {}).get(F_ATTEMPTS)
+        dst = run_dir / f"rows.stale-a{attempt}.csv"
+        n = 2
+        while dst.exists():
+            dst = run_dir / f"rows.stale-a{attempt}-{n}.csv"
+            n += 1
+        os.replace(run_dir / results_io.STAGED, dst)
+        fsync_dir(run_dir)
+        event(run_dir, "note", "queue", what="stale_rows_set_aside", path=dst.name, attempt=attempt)
+        self.say(row.run_id, f"the dead child's {results_io.STAGED} is set aside as {dst.name}")
+
+    # ----------------------------------------------------------------- startup
+
     def startup(self) -> int | None:
-        code = self.reconcile_record({r.run_id: r for r in self.rows})
+        """Finish the launch record's attempt, then reconcile every row in queue order (the D10
+        table), running each row's post-run actions before the next row and before any launch.
+        A row whose run lock is held at an evaluation action is skipped, not halted on."""
+        code = self.reconcile_record(self.by_id)
         if code is not None:
             return code
         for row in self.rows:
@@ -1306,6 +1824,7 @@ class _Queue:
                 now_mono=time.monotonic(),
                 boot_id=self.boot,
                 hang_s=self.hang_s,
+                rows_state=lambda d, row=row: self.rows_state_of(row),
             )
             if action == LOCKED:
                 return self.halt_locked(row, run_dir)
@@ -1314,19 +1833,44 @@ class _Queue:
                 write_status(run_dir, run_id=row.run_id, state="blocked", blocked_reason=reason)
                 self.say(row.run_id, f"blocked: {reason}; halting")
                 return QUEUE_HALT
-            if action in (COMMIT_STAGED, RE_EVAL):
-                self.say(row.run_id, f"{action}: a Phase-3 evaluation action; nothing done here")
-            elif action in (ADOPT, HANG_KILL, RESUME, RESTART):
+            # RE_EVAL on a dead evaluating child: set its rows aside, then finish the attempt like
+            # any dead child's (a relaunch follows; the stage re-runs after its exit 0).
+            rerun = action == RE_EVAL and (read_status(run_dir) or {}).get(F_STATE) == "evaluating"
+            if rerun:
+                self.set_aside_staged(row, run_dir)
+            if rerun or action in (ADOPT, HANG_KILL, RESUME, RESTART):
                 out = self.reconcile_status(row, run_dir, action)
                 if out.state == "blocked":  # a refusal: never fall through to a relaunch
                     return self.halt_blocked(row)
                 self.after(row, out)
+            code = self.post_run(row)
+            if code is not None:
+                return code
         return None
 
     # ----------------------------------------------------------------- main loop
 
     def loop(self) -> int:
-        while (row := next_runnable(self.rows, self.states())) is not None:
+        while True:
+            code = self.retry_deferred()
+            if code is not None:
+                return code
+            row = next_runnable(
+                self.rows, self.states(), lambda rid: self.rows_state_of(self.by_id[rid])
+            )
+            if row is None:
+                if not self.deferred:
+                    break
+                self.say(
+                    "-",
+                    f"nothing to launch while {sorted(self.deferred)} wait for their run lock; "
+                    f"re-check in {self.repreflight_s:g} s",
+                )
+                self.sleep(self.repreflight_s)
+                continue
+            # Defensive: startup unblocks every such row, or halts on it.
+            if post_run_blocked(read_status(self.run_dir(row)) or {}):
+                raise _Halt(f"{row.run_id}: blocked after its exit 0; it is never relaunched")
             if (head := self.head(self.repo_root)) != self.commit:
                 self.say(row.run_id, f"HEAD {head} != queue start commit {self.commit}; halting")
                 return QUEUE_HALT
@@ -1348,6 +1892,10 @@ class _Queue:
             if out.state == "blocked":
                 return self.halt_blocked(row)
             self.after(row, out)
+            if out.state == "done":
+                code = self.post_run(row)
+                if code is not None:
+                    return code
         states = self.states()
         left = {rid: s for rid, s in states.items() if s not in DONE_STATES}
         if left:
@@ -1382,19 +1930,26 @@ def run_queue(
     disk_every_s: float = DISK_CHECK_S,
     bench_timeout_s: float = BENCH_TIMEOUT_S,
     out: Callable[[str], None] | None = None,
+    results_root: Path | None = None,
+    stage_launch: Callable[[Path], subprocess.Popen] | None = None,
 ) -> int:
     """Run the queue to the end; return a ``QUEUE_*`` code (see the module docstring).
 
     ``launch(row)`` must return a ``Popen`` started with ``start_new_session=True``.
+    ``stage_launch(run_dir)`` starts the CPU stage in the queue's own process group (default:
+    :func:`default_stage_launcher`).
     ``preflight_fn(row)`` returns ``PREFLIGHT-FAIL`` lines (default: :func:`default_preflight`).
     ``commit`` is the queue's start commit when the caller has already read ``HEAD`` (default:
-    ``head(repo_root)`` now); every launch first checks ``head(repo_root)`` against it.
-    ``sleep`` is used for the long waits only (backoff, cooldown, re-preflight); supervision polls
-    with real time. Relative ``budget_path`` and ``runs_root`` resolve against ``repo_root``
-    (:func:`repo_path`)."""
+    ``head(repo_root)`` now); every launch and stage first checks ``head(repo_root)`` against it.
+    ``sleep`` is used for the long waits only (backoff, cooldown, re-preflight, a held run lock);
+    supervision polls with real time. ``results_root`` is the ``--root`` (R21), holding
+    ``configs/`` and ``results/``. ``None`` reads the queue's own ``repo_root``, which in
+    production is the repository. Relative ``budget_path``, ``runs_root`` and ``results_root``
+    resolve against ``repo_root`` (:func:`repo_path`)."""
     repo_root = Path(repo_root)
     runs_root = repo_path(runs_root, repo_root) or repo_root / "runs"
     budget_path = repo_path(budget_path, repo_root) or repo_root / "results" / "budget.csv"
+    results_root = repo_path(results_root, repo_root)
     say = out or _print
     runs_root.mkdir(parents=True, exist_ok=True)
     lock_fd = try_exclusive_lock(runs_root / LOCK_NAME)
@@ -1430,6 +1985,9 @@ def run_queue(
             bench_timeout_s=bench_timeout_s,
             commit=commit,
             boot=current_boot_id(),
+            root=results_root or repo_root,
+            stage_launch=stage_launch
+            or default_stage_launcher(repo_root, commit, results_root=results_root),
         )
         q.say("-", f"start: {len(rows)} rows from {queue_csv}, commit {commit}, pid {os.getpid()}")
         try:
@@ -1453,15 +2011,18 @@ def run_default(
     runs_root: Path | None = None,
     data_root: Path | None = None,
     budget_path: Path = Path("results/budget.csv"),
+    results_root: Path | None = None,
 ) -> int:
-    """The production entry (``tools/runqueue.py``): real launcher, preflight and clocks.
+    """The production entry (``tools/runqueue.py``): real launcher, stage, preflight and clocks.
 
     Relative paths resolve against ``repo_root`` (:func:`repo_path`), for the queue and its child
     alike. ``HEAD`` is read once, so the child's ``JEPA_MU_QUEUE_COMMIT``, the queue's PF02 and its
-    HEAD-moved check all compare against the same commit."""
+    HEAD-moved check all compare against the same commit. ``results_root`` (``--root``) reaches
+    the launcher and the queue alike; ``None`` is the repository, and no ``--root`` is passed."""
     repo_root = Path(repo_root)
     runs = repo_path(runs_root, repo_root)
     budget_abs = repo_path(budget_path, repo_root)
+    root = repo_path(results_root, repo_root)
     commit = git_head(repo_root)
     launch = default_launcher(
         repo_root,
@@ -1470,6 +2031,7 @@ def run_default(
         data_root=repo_path(data_root, repo_root),
         runs_root=runs,
         budget_path=budget_abs,
+        results_root=root,
     )
     return run_queue(
         queue_csv,
@@ -1478,6 +2040,7 @@ def run_default(
         runs_root=runs,
         budget_path=budget_abs,
         commit=commit,
+        results_root=root,
     )
 
 

@@ -7,10 +7,18 @@ stops beating, ignores SIGTERM or sleeps, as its per-attempt plan says. Nothing 
 touches the GPU, and no real queue, inhibitor or preflight is started. Waits that would last
 minutes in production (backoff, cooldown, re-preflight) go through an injected ``sleep`` that only
 records the delay, and supervision uses short ``hang_s`` / ``poll_s`` values.
+
+Phase 3 (plan Task 22) adds the evaluation actions. The CPU stage is a fake too (``FAKE_STAGE``),
+launched in the queue's own process group, never in a session of its own. Like ``eval.stage cpu``
+it takes the run lock, and it stages real ``results.csv`` rows (``results_io.stage_rows``, built by
+the results_io tests' own row builders). Grid configs live in a scratch ``--root``
+(``fixtures.grid_root``). A test that SIGKILLs a queue runs it in a subprocess (``DRIVER``) and
+waits on files the fakes write, never on ``pgrep``; every such wait is bounded by ``TIMEOUT_S``.
 """
 
 import fcntl
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -22,10 +30,16 @@ import time
 from pathlib import Path
 
 import pytest
+from fixtures.grid_g3 import synthetic_g3
+from fixtures.grid_root import grid_config, make_root
 
+from jepa_mu.analysis import results_io as rio
+from jepa_mu.eval.protocol import CPU_PROBE_THREADS
 from jepa_mu.monitor.disk import DiskState
 from jepa_mu.runner import budget
 from jepa_mu.runner import queue as q
+from jepa_mu.runner import throughput as tp
+from jepa_mu.runner.grid import grid_runs, queue_rows, write_grid
 from jepa_mu.runner.run import (
     BEAT_FIELDS,
     CHILD_STATES,
@@ -60,7 +74,9 @@ A, B, C = "p1-forda-b1-jepa-s0", "p1-elecdev-b1-jepa-s0", "p1-adult-b1-jepa-s0"
 # One fake child for every test. argv: <run_dir> <plan.json>. The plan is a list of behaviours,
 # one per launch (the last one repeats); the launch number is counted in <run_dir>/fake_launches.
 FAKE_CHILD = r"""
-import json, os, signal, subprocess, sys, time
+import time
+T0 = time.monotonic()  # CLOCK_MONOTONIC is system-wide: comparable with the queue's own clock
+import json, os, signal, subprocess, sys
 from pathlib import Path
 from jepa_mu.runner.run import acquire_run_lock, beat_writer, child_identity, write_status
 
@@ -70,6 +86,9 @@ counter = run_dir / "fake_launches"
 n = int(counter.read_text()) if counter.exists() else 0
 counter.write_text(str(n + 1))
 b = plan[min(n, len(plan) - 1)]
+for rel, text in b.get("files", {}).items():  # what a real child leaves: summary, log, cache
+    (run_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+    (run_dir / rel).write_text(text, encoding="utf-8")
 if b.get("lock"):
     LOCK_FD = acquire_run_lock(run_dir)  # as 14b's main() does first; held until exit
 if b.get("ignore_term"):
@@ -78,7 +97,7 @@ time.sleep(b.get("delay_start", 0))
 if not b.get("silent"):
     write_status(run_dir, state="running", **child_identity())
     beat = beat_writer(run_dir, 0.0)
-    beat({"epoch": 1, "step": 4, "img_per_s": 123.0, "cuda_gpu_s": 1.5})
+    beat({"epoch": 1, "step": 4, "img_per_s": 123.0, "cuda_gpu_s": b.get("gpu_s", 1.5)})
     if "ckpt_step" in b:
         beat({"ckpt_step": b["ckpt_step"]})
     if b.get("cooldown"):
@@ -103,10 +122,85 @@ if b.get("hang"):
 time.sleep(b.get("sleep", 0))
 if b.get("rc", 0) == 0 and not b.get("silent"):
     beat({"state": "evaluating"})
+    if "gpu_stage_s" in b:  # the GPU stage runs inside the child, before done (X1, R5)
+        time.sleep(b["gpu_stage_s"])
+        (run_dir / "eval").mkdir(exist_ok=True)
+        (run_dir / "eval" / "gpu_stage.json").write_text(json.dumps({"wall_s": b["gpu_stage_s"]}))
     beat({"state": "done"})
 if "exit_code" in b:  # the child's own record of its exit (14b writes it just before exiting)
     write_status(run_dir, exit_code=b["exit_code"], exit_cause=b.get("exit_cause"))
+if b.get("life"):
+    (run_dir / "fake_life.json").write_text(json.dumps({"t0": T0, "t1": time.monotonic()}))
 sys.exit(b.get("process_rc", b.get("rc", 0)))  # process_rc: how the process really ends
+"""
+
+# The CPU stage's stand-in. argv: <run_dir> <plan.json>; one behaviour per launch, counted in
+# <run_dir>/fake_stage_launches. Like ``eval.stage cpu`` it holds the run lock for its life. It
+# records its pid, group and environment, then stages rows, writes a sweep point record, waits for
+# a file that may never come (so a test can SIGKILL the queue mid-stage), and exits.
+FAKE_STAGE = r"""
+import json, os, sys, time
+from pathlib import Path
+from jepa_mu.runner.run import acquire_run_lock
+
+run_dir, plan_path = Path(sys.argv[1]), Path(sys.argv[2])
+plan = json.loads(plan_path.read_text())
+counter = run_dir / "fake_stage_launches"
+n = int(counter.read_text()) if counter.exists() else 0
+counter.write_text(str(n + 1))
+b = plan[min(n, len(plan) - 1)]
+LOCK_FD = acquire_run_lock(run_dir)
+names = ("CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+info = {"pid": os.getpid(), "pgid": os.getpgrp(), "env": {k: os.environ.get(k) for k in names}}
+(run_dir / "fake_stage.json.tmp").write_text(json.dumps(info))
+os.replace(run_dir / "fake_stage.json.tmp", run_dir / "fake_stage.json")
+if "rows" in b:
+    from jepa_mu.analysis.results_io import stage_rows
+    stage_rows(run_dir, json.loads(Path(b["rows"]).read_text()))
+if b.get("point"):
+    (run_dir / "eval").mkdir(exist_ok=True)
+    (run_dir / "eval" / "sweep_point.json").write_text("{}")
+while "wait_for" in b and not Path(b["wait_for"]).exists():
+    time.sleep(0.02)
+sys.exit(b.get("rc", 0))
+"""
+
+# A queue in a process of its own (argv: <config.json>), so a test can SIGKILL it: the fake child
+# for every row, and the REAL stage launcher (default_stage_launcher: cpu_stage_env, the queue's
+# own process group), only with the fake stage's argv in place of eval.stage's.
+DRIVER = r"""
+import json, subprocess, sys
+from pathlib import Path
+from jepa_mu.runner import queue as q
+
+cfg = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+tmp, runs = Path(cfg["tmp"]), Path(cfg["runs"])
+
+
+def plan(name):
+    path = tmp / name
+    if not path.exists():
+        path.write_text("[{}]", encoding="utf-8")
+    return str(path)
+
+
+def launch(row):
+    argv = [sys.executable, "-I", cfg["child"], str(runs / row.run_id),
+            plan(f"plan-{row.run_id}.json")]
+    return subprocess.Popen(argv, start_new_session=True)
+
+
+def stage_command(run_dir, *, results_root=None):
+    return [sys.executable, "-I", cfg["stage"], str(run_dir), plan(f"stage-{run_dir.name}.json")]
+
+
+q.stage_command = stage_command
+sys.exit(q.run_queue(
+    Path(cfg["queue"]), launch=launch, repo_root=Path(cfg["repo"]),
+    budget_path=Path(cfg["budget"]), results_root=Path(cfg["root"]),
+    preflight_fn=lambda row: [], head=lambda root: cfg["commit"], sleep=lambda s: None,
+    hang_s=600.0, poll_s=0.02, term_grace_s=1.0, out=lambda line: print(line, flush=True),
+))
 """
 
 
@@ -123,11 +217,17 @@ class Harness:
         self.budget = self.repo / "results" / "budget.csv"
         self.script = tmp / "fake_child.py"
         self.script.write_text(FAKE_CHILD, encoding="utf-8")
+        self.stage_script = tmp / "fake_stage.py"
+        self.stage_script.write_text(FAKE_STAGE, encoding="utf-8")
         self.plans: dict[str, list[dict]] = {}
+        self.stage_plans: dict[str, list[dict]] = {}
         self.launched: list[str] = []
+        self.staged: list[str] = []  # the run of each CPU-stage launch, in order
         self.procs: list[subprocess.Popen] = []
+        self.stage_procs: list[subprocess.Popen] = []
         self.sleeps: list[float] = []
         self.lines: list[str] = []
+        self.root: Path | None = None
 
     def queue_file(self, rows) -> Path:
         path = self.tmp / "queue.csv"
@@ -154,6 +254,45 @@ class Harness:
         self.launched.append(row.run_id)
         return self.spawn(row.run_id)
 
+    def write_plan(self, name: str, plan: list[dict]) -> Path:
+        path = self.tmp / name
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        return path
+
+    def stage_launch(self, run_dir: Path) -> subprocess.Popen:
+        """The CPU stage as the queue starts it: in the queue's own process group."""
+        self.staged.append(run_dir.name)
+        plan = self.write_plan(
+            f"stage-{run_dir.name}.json", self.stage_plans.get(run_dir.name, [{}])
+        )
+        p = subprocess.Popen(
+            [sys.executable, "-I", str(self.stage_script), str(run_dir), str(plan)]
+        )
+        self.stage_procs.append(p)
+        return p
+
+    def grid_root(self) -> Path:
+        """A scratch ``--root`` (R21): config layers, ``configs/runs/``, an empty ``results/``."""
+        self.root = make_root(self.tmp / "root")
+        return self.root
+
+    def results(self) -> list[dict[str, str]]:
+        return rio.read_results(self.root / "results" / "results.csv")
+
+    def rows_file(self, run_id: str, rows: list[dict[str, str]]) -> str:
+        path = self.tmp / f"rows-{run_id}.json"
+        path.write_text(json.dumps(rows), encoding="utf-8")
+        return str(path)
+
+    def done_run(self, run_id: str, **summary_over) -> Path:
+        """A run the queue finished earlier: status ``done`` with its attempt's history entry."""
+        run_dir = self.runs / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        entry = {"attempt": 1, "state": "done", "cause": "ok", "wall_s": 1.0, "outcome": "done"}
+        write_status(run_dir, run_id=run_id, state="done", attempts=1, cause="ok", history=[entry])
+        (run_dir / "train_summary.json").write_text(summary(**summary_over), encoding="utf-8")
+        return run_dir
+
     def run(self, queue_csv: Path, **kw) -> int:
         kw.setdefault("hang_s", 30.0)
         kw.setdefault("poll_s", 0.02)
@@ -162,10 +301,39 @@ class Harness:
         kw.setdefault("head", lambda root: COMMIT)
         kw.setdefault("sleep", self.sleeps.append)
         kw.setdefault("out", self.lines.append)
+        kw.setdefault("stage_launch", self.stage_launch)  # never the real eval.stage
+        if self.root is not None:
+            kw.setdefault("results_root", self.root)
         launch = kw.pop("launch", self.launch)
         return q.run_queue(
             queue_csv, launch=launch, repo_root=self.repo, budget_path=self.budget, **kw
         )
+
+    def driver(self, queue_csv: Path) -> subprocess.Popen:
+        """The queue in a process (and process group) of its own, which a test may SIGKILL."""
+        for run_id, plan in self.plans.items():
+            self.write_plan(f"plan-{run_id}.json", plan)
+        for run_id, plan in self.stage_plans.items():
+            self.write_plan(f"stage-{run_id}.json", plan)
+        script = self.tmp / "driver.py"
+        script.write_text(DRIVER, encoding="utf-8")
+        cfg = {
+            "tmp": str(self.tmp), "runs": str(self.runs), "child": str(self.script),
+            "stage": str(self.stage_script), "queue": str(queue_csv), "repo": str(self.repo),
+            "budget": str(self.budget), "root": str(self.root), "commit": COMMIT,
+        }  # fmt: skip
+        cfg_path = self.tmp / "driver.json"
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+        with (self.tmp / "driver.log").open("ab") as log:
+            p = subprocess.Popen(
+                [sys.executable, "-I", str(script), str(cfg_path)],
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            )  # fmt: skip
+        self.procs.append(p)
+        return p
+
+    def driver_log(self) -> str:
+        return (self.tmp / "driver.log").read_text(encoding="utf-8", errors="replace")[-4000:]
 
     def status(self, run_id: str) -> dict | None:
         return read_status(self.runs / run_id)
@@ -204,6 +372,10 @@ class Harness:
             p.wait()
             if p.stdout is not None:
                 p.stdout.close()
+        for p in self.stage_procs:  # in the test's own group: never killpg
+            if p.poll() is None:
+                p.kill()
+            p.wait()
 
 
 @pytest.fixture
@@ -224,6 +396,12 @@ def _wait_for(pred, timeout=10.0):
 
 def _history(h: Harness, run_id: str) -> list[dict]:
     return h.status(run_id)["history"]
+
+
+def summary(**over) -> str:
+    """A ``train_summary.json`` with the fields the queue reads (device, spe, hfix_path)."""
+    doc = {"stopped_by": "plateau", "epochs_trained": 2, "spe": 12, "device": "cpu"}
+    return json.dumps({**doc, **over})
 
 
 # --------------------------------------------------------------------------- queue file
@@ -495,7 +673,7 @@ def _status(state, **kw):
         (_status("running", mono_s=900.0), False, (), q.RESTART),
         (_status("running", mono_s=900.0, boot_id="old-boot"), True, ("ckpt/last.pt",), q.RESUME),
         (_status("running", mono_s=900.0, pid=None), True, (), q.RESTART),
-        (_status("evaluating", mono_s=900.0), False, ("rows.csv", "ckpt/last.pt"), q.COMMIT_STAGED),
+        (_status("evaluating", mono_s=900.0), False, ("rows.csv", "ckpt/last.pt"), q.RE_EVAL),
         (_status("evaluating", mono_s=900.0), False, ("ckpt/last.pt",), q.RESUME),
         (_status("interrupted"), False, ("ckpt/last.pt",), q.ATTEMPT_RULE),
         (_status("queued"), False, (), q.PREFLIGHT),
@@ -892,7 +1070,8 @@ def test_beat_writer(tmp_path):
 def test_queue_imports_stay_light():
     code = (
         "import sys, jepa_mu.runner.queue, jepa_mu.runner.run;"
-        "bad = [m for m in ('torch', 'numpy', 'jepa_mu.train.loop') if m in sys.modules];"
+        "heavy = ('torch', 'numpy', 'jepa_mu.train.loop', 'jepa_mu.eval.stage', 'jepa_mu.eval.cache');"
+        "bad = [m for m in heavy if m in sys.modules];"
         "sys.exit(1 if bad else 0)"
     )
     r = subprocess.run(
@@ -1006,11 +1185,13 @@ def test_runqueue_inhibited_runs_the_queue():
 
     argv = ["--queue", str(P1A), "--lid", "allow", "--device", "cpu", "--runs-root", "/tmp/r"]
     argv += ["--budget", "/tmp/r/budget.csv"]  # a CPU queue needs a scratch ledger
+    argv += ["--root", "/tmp/r/root"]  # and a scratch results/ (R21)
     env = {"JEPA_MU_INHIBITED": "1"}
     assert tool.main(argv, environ=env, which=lambda n: None, execvpe=no_exec, run=fake_run) == 0
     ((queue_csv, kw),) = calls
     assert queue_csv == P1A
     assert (kw["device"], kw["runs_root"], kw["repo_root"]) == ("cpu", Path("/tmp/r"), REPO)
+    assert kw["results_root"] == Path("/tmp/r/root")
 
 
 def test_runqueue_refuses_a_cpu_queue_on_the_real_ledger(tmp_path, capsys):
@@ -1043,7 +1224,8 @@ def test_runqueue_refuses_a_cpu_queue_on_the_real_ledger(tmp_path, capsys):
 
     env = {"JEPA_MU_INHIBITED": "1"}
     scratch = str(tmp_path / "budget.csv")
-    assert tool.main([*base, "--budget", scratch], environ=env, run=fake_run) == 0
+    root = ["--root", str(tmp_path / "root")]  # a CPU queue also needs a scratch --root (R21)
+    assert tool.main([*base, "--budget", scratch, *root], environ=env, run=fake_run) == 0
     cuda = ["--queue", str(P1A), "--lid", "allow", "--device", "cuda"]
     assert tool.main(cuda, environ=env, run=fake_run) == 0
     assert [kw["budget_path"] for kw in calls] == [Path(scratch), Path("results/budget.csv")]
@@ -1430,19 +1612,21 @@ def test_run_default_reads_head_once_and_resolves_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(q, "run_queue", run_queue)
     rc = q.run_default(
         Path("q.csv"), repo_root=tmp_path, device="cpu", runs_root=Path("rr"),
-        data_root=Path("dd"), budget_path=Path("b.csv"),
+        data_root=Path("dd"), budget_path=Path("b.csv"), results_root=Path("root"),
     )  # fmt: skip
     assert rc == 0
     assert heads == [tmp_path]  # one read: env, PF02 and the HEAD-moved check share it
     assert got["launcher"] == (
         "e" * 40,
         {"device": "cpu", "data_root": tmp_path / "dd", "runs_root": tmp_path / "rr",
-         "budget_path": tmp_path / "b.csv"},
+         "budget_path": tmp_path / "b.csv", "results_root": tmp_path / "root"},
     )  # fmt: skip
     assert got["queue"] == {
         "launch": "LAUNCH", "repo_root": tmp_path, "runs_root": tmp_path / "rr",
-        "budget_path": tmp_path / "b.csv", "commit": "e" * 40,
+        "budget_path": tmp_path / "b.csv", "commit": "e" * 40, "results_root": tmp_path / "root",
     }  # fmt: skip
+    q.run_default(Path("q.csv"), repo_root=tmp_path)  # no root: R21's None, forwarded as None
+    assert got["launcher"][1]["results_root"] is None and got["queue"]["results_root"] is None
 
 
 def test_given_start_commit_is_the_one_checked(h):
@@ -1450,3 +1634,741 @@ def test_given_start_commit_is_the_one_checked(h):
     assert h.run(qf, commit="e" * 40) == q.QUEUE_HALT  # head() says c..., the start was e...
     assert h.launched == []
     assert any("!= queue start commit" in ln for ln in h.lines)
+
+
+# --------------------------------------------------------------------------- Phase 3 (Task 22)
+# Evaluation actions, uncharged CPU rows, bench patterns, --root, the throughput halt.
+
+T = "p2-forda-b1-jepa-s1"  # an Arm P grid final, seed 1: 17 rows (linear, kNN, retrieval)
+T2 = "p2-forda-b1-jepa-s2"
+SW = "p2-forda-b1-jepa-s0-lrA"  # an Arm P sweep point: a point record, never rows
+LRSEL, CAP, P7 = "p2-lrsel-forda-b1-jepa", "p2-cap-forda-b1", "p7-reeval"
+TIMEOUT_S = 900  # the guard on every wait for another process (the resume tests' convention)
+NEVER = "never-created"  # the file a fake stage waits for until the test kills it
+
+
+def _test_module(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, REPO / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# The results_io tests' row builders: one source of valid rows for any grid run.
+_RIO = _test_module("_queue_rio_rows", "tests/analysis/test_analysis_results_io.py")
+
+
+def jepa_rows(run_id: str) -> list[dict[str, str]]:
+    """Arm P seed >= 1 (a grid final or an anchor): linear, kNN, retrieval = 17 rows."""
+    return _RIO.primary_set(run_id) + _RIO.retrieval_rows(run_id)
+
+
+def plain_rows(run_id: str) -> list[dict[str, str]]:
+    """Arm S or Arm R: linear and kNN = 15 rows."""
+    return _RIO.primary_set(run_id)
+
+
+def diverged_seed0_rows(run_id: str) -> list[dict[str, str]]:
+    """The P seed-0 final whose continuation diverged (RD-C2, R15): 29 primary + 6 hfix rows."""
+    attentive = _RIO.probe_rows(run_id, _RIO.VAL_A, _RIO.TEST, endpoint="attentive")
+    return jepa_rows(run_id) + attentive + _RIO.diverged_hfix_rows(run_id)
+
+
+def _cpu_row(order, run_id, depends_on=()):
+    return _row(order, run_id, kind="bench", depends_on=depends_on, max_resumes=1,
+                category=budget.UNCHARGED)  # fmt: skip
+
+
+def _grid_row(order, run_id, depends_on=(), category="row4/ts-p"):
+    return _row(order, run_id, depends_on=depends_on, category=category)
+
+
+def _notes(h: Harness, run_id: str, what: str) -> list[dict]:
+    return [e for e in h.events(run_id) if e["kind"] == "note" and e.get("what") == what]
+
+
+def _dead(pid: int) -> bool:
+    return not pid_alive(pid, pid_starttime(pid) or -1)
+
+
+# ----------------------------------------------------------------- the queue file
+
+
+def test_read_queue_p1a_unchanged():
+    """X0.4, I3: the committed p1a.csv reads as committed. The max_resumes rule (bench 1, train
+    3) is Task 23's queue_rows to write, not read_queue's to enforce: p1-rebench has 0 and 49
+    train rows have 1."""
+    rows = q.read_queue(P1A)
+    assert len(rows) == 53
+    assert {r.run_id: r.max_resumes for r in rows}["p1-rebench"] == 0
+    assert sum(1 for r in rows if r.kind == "train" and r.max_resumes == 1) == 49
+    assert all(q.bench_command(r.run_id).charged for r in rows if r.kind == "bench")
+    assert budget.UNCHARGED not in {r.budget_category for r in rows}
+
+
+@pytest.mark.parametrize(
+    ("line", "match"),
+    [
+        (f"0,{LRSEL},bench,,1,uncharged", None),
+        (f"0,{CAP},bench,,1,uncharged", None),
+        (f"0,{P7},bench,,1,uncharged", None),
+        ("0,p1-rebench,bench,,0,uncharged", "uncharged"),  # a GPU bench row is charged
+        ("0,p1-evaltiming,bench,,1,uncharged", "uncharged"),
+        (f"0,{T},train,,3,uncharged", "uncharged"),  # a train row holds the GPU slot
+        (f"0,{LRSEL},bench,,1,reserve/tuning", None),  # any ledger category reads (it is unused)
+        (f"0,{LRSEL},bench,,1,row99/bogus", "row99/bogus"),
+        ("0,p2-audit,bench,,1,row13/eval", "no command"),  # R4: no per-phase audit row
+        ("0,p6-lrsel-cifar100-b1-jepa,bench,,1,uncharged", "no command"),  # p[2-5] only
+    ],
+)
+def test_read_queue_uncharged_only_for_cpu_bench(tmp_path, line, match):
+    """R10, as the brief pins it: ``uncharged`` is accepted only on a bench row whose command is
+    ``charged=False``; any other category must be a ledger category. A CPU-only row is never
+    charged whatever it says (``test_uncharged_row_attempts_and_notes``); the grid writer gives
+    it ``uncharged``. An unknown bench id is refused when the file is read."""
+    path = tmp_path / "q.csv"
+    path.write_text(GOOD_HEADER + line + "\n", encoding="utf-8")
+    if match is None:
+        (row,) = q.read_queue(path)
+        assert row.budget_category == line.rsplit(",", 1)[1]
+        assert q.bench_command(row.run_id).charged is False and q.is_uncharged(row)
+    else:
+        with pytest.raises(ValueError, match=match):
+            q.read_queue(path)
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        {"swaps": {"sc35": "sc35b"}},
+        {"swaps": {"sc35": "sc35b"}, "dropped": "adult", "sweep_points": 3},
+    ],
+    ids=["l0", "l1_3pt"],
+)
+def test_generated_queues_valid(tmp_path, variant):
+    """I5 (moved from Task 23): every P2-P7 queue that ``write_grid`` writes (a synthetic G3
+    record, ``fixtures.grid_g3``) reads back with read_queue, row for row as ``queue_rows`` made
+    it. Its CPU rows, exactly, are uncharged with max_resumes 1 (X1, R10; 06 section 8.1); every
+    train row has its frozen config on disk."""
+    g3 = synthetic_g3(**variant)
+    out, results = tmp_path / "configs", tmp_path / "results"
+    write_grid(g3, out_root=out, results_root=results)
+    runs = grid_runs(g3)
+    written = sorted(p.name for p in (out / "queues").iterdir())
+    assert written == [f"{phase}a.csv" for phase in ("p2", "p3", "p4", "p5", "p6", "p7")]
+    for name in written:
+        phase = name[:2]
+        rows = q.read_queue(out / "queues" / name)
+        assert rows, name
+        assert [(r.run_id, r.kind, ";".join(r.depends_on), str(r.max_resumes), r.budget_category)
+                for r in rows] == [
+            (r["run_id"], r["kind"], r["depends_on"], r["max_resumes"], r["budget_category"])
+            for r in queue_rows(phase, runs.get(phase, {}))
+        ], name  # fmt: skip
+        for row in rows:
+            assert (row.budget_category == budget.UNCHARGED) == q.is_uncharged(row), row
+            assert row.max_resumes == (1 if row.kind == "bench" else 3), row
+            if row.kind == "train":
+                assert (out / "runs" / f"{row.run_id}.yaml").is_file(), row
+    p7 = q.read_queue(out / "queues" / "p7a.csv")
+    assert p7 == [q.QueueRow(0, P7, "bench", (), 1, budget.UNCHARGED)]
+
+
+# ----------------------------------------------------------------- bench commands and argv
+
+
+def test_bench_regex_lookup():
+    """R11, D G-12: the CPU rows are found by pattern (flags --root and --runs-root, never
+    charged); the P1 dictionary is looked up first and is Phase 2's, byte for byte."""
+    sweep = ("python", "-I", "-m", "jepa_mu.runner.sweep")
+    ops = frozenset({"--root", "--runs-root"})
+    want = {
+        LRSEL: (*sweep, "lrsel", LRSEL),
+        "p5-lrsel-helena-b3-sup": (*sweep, "lrsel", "p5-lrsel-helena-b3-sup"),
+        "p3-cap-audiomnist-b2": (*sweep, "cap", "p3-cap-audiomnist-b2"),
+        P7: ("python", "-I", "-m", "jepa_mu.eval.stage", "reeval", "--phase", "p7"),
+    }
+    for rid, argv in want.items():
+        assert q.bench_command(rid) == q.BenchCommand(argv, ops, charged=False), rid
+        assert q._BENCH_ID_RE.fullmatch(rid)
+    unknown = (
+        "p6-lrsel-cifar100-b1-jepa", "p1-lrsel-forda-b1-jepa", "p2-lrsel-forda-b4-jepa",
+        "p2-lrsel-forda-b1-rand", "p2-cap-forda-b1-jepa", "p7-reeval-x", "p6-reeval",
+        "p2-audit", "p1-otherbench",
+    )  # fmt: skip
+    for rid in unknown:
+        assert q.bench_command(rid) is None, rid
+        with pytest.raises(ValueError, match="no command"):
+            q.child_command(_row(0, rid, kind="bench"))
+    assert [p.pattern for p, _ in q.BENCH_PATTERNS] == [
+        r"^p[2-5]-lrsel-([a-z0-9]+)-(b[123])-(jepa|sup)$",
+        r"^p[2-5]-cap-([a-z0-9]+)-(b[123])$",
+        r"^p7-reeval$",
+    ]
+    assert q.BENCH_COMMANDS == {
+        "p1-rebench": q.BenchCommand(
+            ("python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu"), frozenset({"--budget"})
+        ),
+        "p1-evaltiming": q.BenchCommand(
+            ("python", "-I", "tools/eval_timing.py", "--i-confirm-gpu"),
+            frozenset({"--device", "--data-root", "--runs-root"}),
+        ),
+    }
+    assert all(q.bench_command(k) is v and v.charged for k, v in q.BENCH_COMMANDS.items())
+
+
+def _phase2_argv(row, *, device=None, data_root=None, runs_root=None, budget_path=None):
+    """Phase 2's child_command (08dcc0b), restated: the argv every P1 row keeps (X0.4, R21)."""
+    bench = {
+        "p1-rebench": (("python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu"),
+                       {"--budget"}),
+        "p1-evaltiming": (("python", "-I", "tools/eval_timing.py", "--i-confirm-gpu"),
+                          {"--device", "--data-root", "--runs-root"}),
+    }  # fmt: skip
+    if row.kind == "bench":
+        tail, accepted = bench[row.run_id]
+    else:
+        tail = ("python", "-I", "-m", "jepa_mu.runner.run", row.run_id)
+        accepted = {"--device", "--data-root", "--runs-root"}
+    argv = ["uv", "run", "--frozen", "--offline", "--no-sync", *tail]
+    for flag, v in (("--device", device), ("--data-root", data_root),
+                    ("--runs-root", runs_root), ("--budget", budget_path)):  # fmt: skip
+        if flag in accepted and v is not None:
+            argv += [flag, str(v)]
+    return argv
+
+
+def test_child_command_root():
+    """R21: with a root, a train row and every charged=False pattern get --root (and --runs-root);
+    a P1 bench row gets exactly the flags it gets today. With none, every committed P1 row's argv
+    is Phase 2's, byte for byte."""
+    ops = {"device": "cpu", "data_root": Path("/d"), "runs_root": Path("/r"),
+           "budget_path": Path("/b")}  # fmt: skip
+    root = Path("/scratch/root")
+    train = q.child_command(_grid_row(5, T), **ops, results_root=root)
+    assert train[5:] == ["python", "-I", "-m", "jepa_mu.runner.run", T, "--device", "cpu",
+                         "--data-root", "/d", "--runs-root", "/r", "--root", "/scratch/root"]  # fmt: skip
+    lrsel = q.child_command(_cpu_row(4, LRSEL), **ops, results_root=root)
+    assert lrsel[5:] == ["python", "-I", "-m", "jepa_mu.runner.sweep", "lrsel", LRSEL,
+                         "--runs-root", "/r", "--root", "/scratch/root"]  # fmt: skip
+    p7 = q.child_command(_cpu_row(9, P7), **ops, results_root=root)
+    assert p7[5:] == ["python", "-I", "-m", "jepa_mu.eval.stage", "reeval", "--phase", "p7",
+                      "--runs-root", "/r", "--root", "/scratch/root"]  # fmt: skip
+    rebench = q.child_command(_row(0, "p1-rebench", kind="bench"), **ops, results_root=root)
+    assert rebench[5:] == ["python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu",
+                           "--budget", "/b"]  # fmt: skip
+    evaltiming = _row(3, "p1-evaltiming", kind="bench")
+    assert q.child_command(evaltiming, **ops, results_root=root) == _phase2_argv(evaltiming, **ops)
+    assert q.child_command(_cpu_row(4, LRSEL))[5:] == lrsel[5:11]  # nothing set, nothing passed
+    combos = itertools.product((None, "cpu", "cuda"), (None, Path("/d")), (None, Path("/r")),
+                               (None, Path("/b")))  # fmt: skip
+    combos = list(combos)
+    for row in q.read_queue(P1A):
+        for device, data_root, runs_root, budget_path in combos:
+            kw = {"device": device, "data_root": data_root, "runs_root": runs_root,
+                  "budget_path": budget_path}  # fmt: skip
+            assert q.child_command(row, **kw) == _phase2_argv(row, **kw), (row.run_id, kw)
+            assert q.child_command(row, **kw, results_root=None) == _phase2_argv(row, **kw)
+
+
+class _FakePopen:
+    """Records ``subprocess.Popen``'s argv and keyword arguments; starts nothing. The tests
+    monkeypatch a fresh ``calls`` list in."""
+
+    calls: list = None
+
+    def __init__(self, argv, **kw):
+        type(self).calls.append((list(argv), kw))
+        self.pid = 0
+
+
+def test_uncharged_env_hides_gpu(tmp_path, monkeypatch):
+    """X1: a CPU-only row runs under child_env(device="cpu") whatever the queue's device, so it
+    never sees the GPU; a train row and a P1 bench row keep the queue's environment."""
+    monkeypatch.setattr(_FakePopen, "calls", [])
+    monkeypatch.setattr(q.subprocess, "Popen", _FakePopen)
+    runs, root = tmp_path / "runs", tmp_path / "root"
+    rows = [_cpu_row(0, LRSEL), _cpu_row(1, CAP), _cpu_row(2, P7), _grid_row(3, T),
+            _row(4, "p1-rebench", kind="bench", category="row3/rebench")]  # fmt: skip
+    for row in rows:
+        (runs / row.run_id).mkdir(parents=True)
+    launch = q.default_launcher(tmp_path, COMMIT, device="cuda", runs_root=runs, results_root=root)
+    for row in rows:
+        launch(row)
+    envs = [kw["env"] for _, kw in _FakePopen.calls]
+    assert [e.get("CUDA_VISIBLE_DEVICES") for e in envs] == ["", "", "", None, None]
+    assert envs[0] == q.child_env(COMMIT, device="cpu")
+    assert envs[3] == q.child_env(COMMIT, device="cuda")
+    assert all(kw["start_new_session"] for _, kw in _FakePopen.calls)  # rows: their own group
+    lrsel_argv, _ = _FakePopen.calls[0]
+    assert lrsel_argv[-4:] == ["--runs-root", str(runs), "--root", str(root)]
+    train_argv, _ = _FakePopen.calls[3]
+    assert train_argv[-6:] == ["--device", "cuda", "--runs-root", str(runs), "--root", str(root)]
+
+
+def test_cpu_stage_env(tmp_path, monkeypatch):
+    """RE_EVAL: ``nice -n 10`` + ``eval.stage cpu RUN_DIR [--root ROOT]`` (R6) under
+    cpu_stage_env: the GPU hidden and the probe threads pinned to CPU_PROBE_THREADS = 4. The
+    default launcher starts it in the queue's own process group, never a new session."""
+    assert CPU_PROBE_THREADS == 4
+    environ = {"HOME": "/h", "PATH": "/p", "SECRET": "x"}
+    env = q.cpu_stage_env(COMMIT, environ=environ)
+    threads = {"OMP_NUM_THREADS": "4", "MKL_NUM_THREADS": "4", "OPENBLAS_NUM_THREADS": "4"}
+    assert env == {**q.child_env(COMMIT, device="cpu", environ=environ), **threads}
+    assert env["CUDA_VISIBLE_DEVICES"] == "" and "SECRET" not in env
+    run_dir = tmp_path / "runs" / T
+    assert q.stage_command(run_dir) == ["nice", "-n", "10", *q.UV_RUN, "python", "-I", "-m",
+                                        "jepa_mu.eval.stage", "cpu", str(run_dir)]  # fmt: skip
+    root = tmp_path / "root"
+    with_root = q.stage_command(run_dir, results_root=root)
+    assert with_root == [*q.stage_command(run_dir), "--root", str(root)]
+    monkeypatch.setattr(_FakePopen, "calls", [])
+    monkeypatch.setattr(q.subprocess, "Popen", _FakePopen)
+    run_dir.mkdir(parents=True)
+    q.default_stage_launcher(tmp_path, COMMIT, results_root=root)(run_dir)
+    ((argv, kw),) = _FakePopen.calls
+    assert argv == with_root
+    assert kw["env"] == q.cpu_stage_env(COMMIT) and kw["cwd"] == tmp_path
+    assert not kw.get("start_new_session", False)  # it dies with a SIGKILLed queue group
+    assert kw["stdin"] == subprocess.DEVNULL and (run_dir / q.STAGE_LOG).is_file()
+
+
+def test_runqueue_cpu_needs_scratch_root(tmp_path, capsys):
+    """R21: ``--device cpu`` with the default root (or any spelling of the repository) exits 2,
+    as with the real ledger: a CPU queue must not write results/ or configs/derived/. With a
+    scratch --root and --budget it proceeds, and the root reaches run_queue as results_root."""
+    tool = _load_tool("runqueue")
+
+    def no_exec(*a):
+        raise AssertionError("must not re-exec a refused queue")
+
+    def no_run(*a, **kw):
+        raise AssertionError("must not run a refused queue")
+
+    base = ["--queue", str(P1A), "--lid", "allow", "--device", "cpu",
+            "--budget", str(tmp_path / "budget.csv")]  # fmt: skip
+    for extra in ([], ["--root", str(REPO)], ["--root", "."], ["--root", "results/.."]):
+        capsys.readouterr()
+        rc = tool.main([*base, *extra], environ={}, which=lambda n: "/x", execvpe=no_exec,
+                       run=no_run)  # fmt: skip
+        err = capsys.readouterr().err
+        assert rc == 2, extra
+        assert "--root" in err and "results" in err and "scratch" in err
+    calls = []
+
+    def fake_run(queue_csv, **kw):
+        calls.append(kw)
+        return 0
+
+    env = {"JEPA_MU_INHIBITED": "1"}
+    assert tool.main([*base, "--root", str(tmp_path / "root")], environ=env, run=fake_run) == 0
+    cuda = ["--queue", str(P1A), "--lid", "allow", "--device", "cuda"]
+    assert tool.main(cuda, environ=env, run=fake_run) == 0
+    assert [kw["results_root"] for kw in calls] == [tmp_path / "root", None]
+
+
+# ----------------------------------------------------------------- rows_state and reconcile
+
+
+def test_rows_state_contract(tmp_path):
+    """R9, I2: one case per kind and state, through make_rows_state (the reconcile seam)."""
+    root, runs = make_root(tmp_path / "root"), tmp_path / "runs"
+    p0, s3, r0 = "p2-forda-b1-jepa-s0", "p2-forda-b1-sup-s3", "p2-forda-b1-rand-s0"
+    a6 = "p6-cifar100-b1-jepa-s1"
+    grid = (T, p0, s3, r0, a6, SW)
+    for rid in grid:
+        grid_config(root, rid)
+        (runs / rid).mkdir(parents=True)
+    rows = [_grid_row(i, rid) for i, rid in enumerate(grid)] + [
+        _row(10, A), _cpu_row(11, LRSEL), _cpu_row(12, CAP), _cpu_row(13, P7),
+        _row(14, "p1-rebench", kind="bench", max_resumes=0, category="row3/rebench"),
+    ]  # fmt: skip
+    rs = q.make_rows_state({r.run_id: r for r in rows}, root=root)
+    results = root / "results" / "results.csv"
+
+    def commit(rid, batch):
+        rio.stage_rows(runs / rid, batch)
+        rio.commit_staged(runs / rid, results)
+
+    # A final: nothing yet -> missing; staged -> staged; partly committed -> missing; all in ->
+    # committed (rows.csv stays on disk, but every row of it is in results.csv).
+    assert rs(runs / T) == "missing"
+    rio.stage_rows(runs / T, _RIO.primary_set(T))
+    assert rs(runs / T) == "staged"
+    rio.commit_staged(runs / T, results)
+    assert rs(runs / T) == "missing"  # linear + kNN in; the 2 retrieval rows still expected
+    rio.stage_rows(runs / T, jepa_rows(T))
+    assert rs(runs / T) == "staged"  # 2 of its rows are not in results.csv yet
+    rio.commit_staged(runs / T, results)
+    assert rs(runs / T) == "committed"
+    assert q.rows_state(runs / T, rows[0], root=root) == "committed"
+    # Arm S, Arm R and an anchor, each against its own expected set.
+    for rid, batch in ((s3, plain_rows(s3)), (r0, plain_rows(r0)), (a6, jepa_rows(a6))):
+        assert rs(runs / rid) == "missing", rid
+        commit(rid, batch)
+        assert rs(runs / rid) == "committed", rid
+    # I2, RD-C2: seed 0 diverged with no hfix.pt, as its summary says; 6 empty hfix rows complete
+    # it. Read as a finished continuation instead, its 9 val + 3 test hfix rows are missing.
+    (runs / p0 / "train_summary.json").write_text(summary(hfix_path=None), encoding="utf-8")
+    commit(p0, diverged_seed0_rows(p0))
+    assert rs(runs / p0) == "committed"
+    (runs / p0 / "train_summary.json").write_text(summary(hfix_path="hfix.pt"), encoding="utf-8")
+    assert rs(runs / p0) == "missing"
+    # A sweep point: its point record, never rows.
+    assert rs(runs / SW) == "missing"
+    (runs / SW / "eval").mkdir()
+    (runs / SW / "eval" / "sweep_point.json").write_text("{}", encoding="utf-8")
+    assert rs(runs / SW) == "committed"
+    # P1 and bench rows: none, and nothing is read (this root holds no P1 config).
+    for rid in (A, LRSEL, CAP, P7, "p1-rebench"):
+        assert rs(runs / rid) == "none", rid
+
+
+def test_reconcile_evaluating_dead_staged_reruns(h, tmp_path):
+    """The table edit: evaluating + dead + staged is RE_EVAL (re-run the stage: the dead child
+    may have staged before its GPU work finished), not COMMIT_STAGED; done + staged still is. A
+    row blocked after its exit 0 (throughput, a failed stage) reconciles as done.
+
+    Through the queue: the dead attempt is finished (a crash), the stale rows.csv is set aside
+    (renamed, never committed, never deleted), the run is relaunched to finish its GPU stage, and
+    after its exit 0 the CPU stage runs again."""
+    run_dir = tmp_path / A
+    run_dir.mkdir()
+    write_status(run_dir, **_status("evaluating", mono_s=900.0))
+    kw = {"pid_alive": lambda p, s: False, "now_mono": NOW, "boot_id": BOOT}
+    assert q.reconcile(run_dir, rows_state=lambda d: "staged", **kw) == q.RE_EVAL
+    for rs in ("missing", "committed", "none"):
+        assert q.reconcile(run_dir, rows_state=lambda d, rs=rs: rs, **kw) == q.RESTART
+    for st in ({"state": "done"}, {"state": "blocked", "cause": "re_eval"}):
+        write_status(run_dir, **st)
+        assert q.reconcile(run_dir, rows_state=lambda d: "staged", **kw) == q.COMMIT_STAGED
+        assert q.reconcile(run_dir, rows_state=lambda d: "missing", **kw) == q.RE_EVAL
+        assert q.reconcile(run_dir, rows_state=lambda d: "committed", **kw) == q.GC
+    write_status(run_dir, state="blocked", cause="usage")  # a refusal: still a human's
+    assert q.reconcile(run_dir, rows_state=lambda d: "missing", **kw) == q.PREFLIGHT
+
+    grid_config(h.grid_root(), T)
+    tdir = h.runs / T
+    (tdir / "ckpt").mkdir(parents=True)
+    (tdir / "ckpt" / "last.pt").write_bytes(b"x")
+    rio.stage_rows(tdir, jepa_rows(T))
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    now = time.monotonic()
+    write_status(
+        tdir, run_id=T, state="evaluating", pid=dead.pid, pid_starttime=1,
+        boot_id=current_boot_id(), attempts=1, launch_mono=now - 50.0,
+        launch_utc="2026-11-19T00:00:00.000Z", mono_s=now - 20.0,
+        susp_offset_start=suspend_offset(), ckpt_step=10, ckpt_step_max=10,
+    )  # fmt: skip
+    h.plans[T] = [{"files": {"train_summary.json": summary()}}]
+    h.stage_plans[T] = [{"rows": h.rows_file(T, jepa_rows(T))}]
+    assert h.run(h.queue_file([_grid_row(0, T)])) == q.QUEUE_OK
+    first, second = _history(h, T)
+    assert (first["attempt"], first["cause"], first["state"]) == (1, "crash", "interrupted")
+    assert (second["attempt"], second["state"]) == (2, "done")
+    assert h.launched == [T] and h.staged == [T]  # relaunched once; the stage re-run once
+    assert (tdir / "rows.stale-a1.csv").is_file()
+    assert _notes(h, T, "stale_rows_set_aside")
+    assert h.status(T)["state"] == "gc" and len(h.results()) == 17
+
+
+# ----------------------------------------------------------------- the evaluation actions
+
+
+def test_reeval_commit_gc_order_and_restart(h):
+    """RE_EVAL -> COMMIT_STAGED -> GC. A queue SIGKILLed after its stage staged the rows commits
+    them and then collects the run on restart, without a second stage; a sweep point gets its
+    record and is never collected."""
+    grid_config(h.grid_root(), SW)
+    grid_config(h.root, T)
+    cache = {"features/primary/train.npy": "x", "features/primary/meta.json": "{}"}
+    qf = h.queue_file([_grid_row(0, SW, category="reserve/tuning"), _grid_row(1, T)])
+    h.plans[SW] = [{"files": {"train_summary.json": summary(), **cache}}]
+    h.plans[T] = [{"files": {"train_summary.json": summary(), **cache}}]
+    h.stage_plans[SW] = [{"point": True}]
+    h.stage_plans[T] = [{"rows": h.rows_file(T, jepa_rows(T)), "wait_for": str(h.tmp / NEVER)}]
+    queue = h.driver(qf)
+    staged = h.runs / T / rio.STAGED
+    assert _wait_for(lambda: staged.exists() or queue.poll() is not None, TIMEOUT_S), h.driver_log()
+    assert queue.poll() is None, h.driver_log()
+    stage = json.loads((h.runs / T / "fake_stage.json").read_text())
+    os.killpg(queue.pid, signal.SIGKILL)  # after staging, before COMMIT_STAGED
+    assert queue.wait(timeout=60) == -signal.SIGKILL
+    assert _wait_for(lambda: _dead(stage["pid"]), 60)
+    assert h.status(T)["state"] == "done" and h.results() == []
+
+    assert h.run(qf) == q.QUEUE_OK
+    assert h.launched == [] and h.staged == []  # done; the staged rows committed, no new stage
+    assert (h.runs / T / "fake_stage_launches").read_text() == "1"
+    kinds = [(e["kind"], e.get("what")) for e in h.events(T)]
+    assert kinds.index(("note", "commit_staged")) < kinds.index(("gc", None))
+    assert h.status(T)["state"] == "gc" and len(h.results()) == 17
+    assert not (h.runs / T / "features/primary/train.npy").exists()
+    assert (h.runs / T / "features/primary/meta.json").exists()  # gc keeps the meta
+    assert h.status(SW)["state"] == "done"  # a sweep is never collected
+    assert (h.runs / SW / "eval" / "sweep_point.json").exists()
+    assert (h.runs / SW / "features/primary/train.npy").exists()
+    assert "gc" not in [e["kind"] for e in h.events(SW)]
+
+
+def test_reeval_failure_blocks_and_halts(h):
+    """A non-zero stage exit blocks the row (cause re_eval) and halts; no later row launches.
+    The restart is the human's go-ahead: the run's training is done, so it is never relaunched;
+    its stage is retried."""
+    grid_config(h.grid_root(), T)
+    qf = h.queue_file([_grid_row(0, T), _row(1, B)])
+    h.plans[T] = [{"files": {"train_summary.json": summary()}}]
+    h.stage_plans[T] = [{"rc": 1}, {"rows": h.rows_file(T, jepa_rows(T))}]
+    assert h.run(qf) == q.QUEUE_HALT
+    st = h.status(T)
+    assert (st["state"], st["cause"]) == ("blocked", "re_eval")
+    assert "exited 1" in st["blocked_reason"] and q.STAGE_LOG in st["blocked_reason"]
+    assert h.launched == [T] and h.staged == [T]
+    assert _history(h, T)[-1]["state"] == "done"  # the attempt itself stays done
+
+    assert h.run(qf) == q.QUEUE_OK
+    assert h.launched == [T, B] and h.staged == [T, T]
+    assert h.status(T)["state"] == "gc" and len(h.results()) == 17
+    assert [(r["run_id"], r["attempt"]) for r in h.ledger()] == [(T, "1"), (B, "1")]
+    assert _notes(h, T, "unblocked")
+
+
+def test_stage_in_its_own_session_is_refused(h):
+    """The stage must stay in the queue's process group, or a SIGKILLed queue would leave it
+    running beside the next one: a launcher that starts a session is refused, its child killed."""
+    grid_config(h.grid_root(), T)
+    h.done_run(T)
+    procs = []
+
+    def own_session(run_dir):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                             start_new_session=True)  # fmt: skip
+        procs.append(p)
+        return p
+
+    assert h.run(h.queue_file([_grid_row(0, T)]), stage_launch=own_session) == q.QUEUE_HALT
+    assert procs[0].wait(timeout=10) == -signal.SIGKILL
+    st = h.status(T)
+    assert (st["state"], st["cause"]) == ("blocked", "re_eval")
+    assert "session" in st["blocked_reason"]
+
+
+def test_reeval_lock_held_skips(h):
+    """An orphan stage (only the queue pid died) still holds the run lock. RE_EVAL then starts
+    no stage, leaves the row done (neither blocked nor halting) and writes a note; each later
+    pass retries it before the next launch. Once the lock is released the next pass commits the
+    orphan's staged rows, or, with none staged, re-runs the stage. With nothing else to launch,
+    the queue waits (re-checking every 300 s) instead of ending."""
+    grid_config(h.grid_root(), T)
+    run_dir = h.done_run(T)
+    holder = h.hold_lock(run_dir)
+    seen = {}
+
+    def launch(row):
+        seen.update(state=h.status(T)["state"], staged=list(h.staged))
+        holder.kill()  # the orphan finishes: its rows are staged, its lock is gone
+        holder.wait()
+        rio.stage_rows(run_dir, jepa_rows(T))
+        return h.launch(row)
+
+    assert h.run(h.queue_file([_grid_row(0, T), _row(1, B)]), launch=launch) == q.QUEUE_OK
+    assert seen == {"state": "done", "staged": []}
+    (note,) = _notes(h, T, "re_eval_lock_held")  # once, though it was skipped on two passes
+    assert note["action"] == q.RE_EVAL
+    assert h.staged == []  # the orphan's rows were committed, not made again
+    assert h.status(T)["state"] == "gc" and len(h.results()) == 17
+
+    grid_config(h.root, T2)
+    holder2 = h.hold_lock(h.done_run(T2))
+    h.stage_plans[T2] = [{"rows": h.rows_file(T2, jepa_rows(T2))}]
+    h.sleeps.clear()
+
+    def sleep(s):
+        h.sleeps.append(s)
+        holder2.kill()
+        holder2.wait()
+
+    assert h.run(h.queue_file([_grid_row(0, T2)]), sleep=sleep) == q.QUEUE_OK
+    assert h.sleeps == [q.REPREFLIGHT_S] and h.staged == [T2]
+    assert h.status(T2)["state"] == "gc"
+
+
+def test_reeval_dies_with_queue(h):
+    """The stage runs in the queue's own process group (no start_new_session), so a SIGKILL of
+    that group leaves no stage behind to race a restarted queue on the same run directory."""
+    grid_config(h.grid_root(), T)
+    h.plans[T] = [{"files": {"train_summary.json": summary()}}]
+    h.stage_plans[T] = [{"wait_for": str(h.tmp / NEVER)}]
+    queue = h.driver(h.queue_file([_grid_row(0, T)]))
+    marker = h.runs / T / "fake_stage.json"
+    assert _wait_for(lambda: marker.exists() or queue.poll() is not None, TIMEOUT_S), h.driver_log()
+    assert queue.poll() is None, h.driver_log()
+    stage = json.loads(marker.read_text())
+    assert stage["pgid"] == os.getpgid(queue.pid) == queue.pid
+    assert stage["env"] == {"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "4",
+                            "MKL_NUM_THREADS": "4", "OPENBLAS_NUM_THREADS": "4"}  # fmt: skip
+    os.killpg(queue.pid, signal.SIGKILL)
+    assert queue.wait(timeout=60) == -signal.SIGKILL
+    assert _wait_for(lambda: not q.group_alive(queue.pid), 60)
+    assert _dead(stage["pid"])
+
+
+def test_dependents_need_committed_rows(tmp_path):
+    """A dependency on a final (anchor, rand) row is ready when it is done AND its rows are
+    committed; on a sweep point, when its point record exists; a P1 dependency keeps Phase 2's
+    rule (done)."""
+    root, runs = make_root(tmp_path / "root"), tmp_path / "runs"
+    s_pt, s_sel = "p2-forda-b1-sup-s0-lrA", "p2-lrsel-forda-b1-sup"
+    for rid in (T, s_pt):
+        grid_config(root, rid)
+        (runs / rid).mkdir(parents=True)
+    rows = [_grid_row(0, T), _cpu_row(1, CAP, depends_on=[T]),
+            _grid_row(2, s_pt, category="reserve/tuning"), _cpu_row(3, s_sel, depends_on=[s_pt]),
+            _row(4, A), _row(5, B, depends_on=[A])]  # fmt: skip
+    rs = q.make_rows_state({r.run_id: r for r in rows}, root=root)
+
+    def of(rid):
+        return rs(runs / rid)
+
+    def first(subset, states, **kw):
+        row = q.next_runnable(subset, states, **kw)
+        return None if row is None else row.run_id
+
+    p_rows = rows[:2]
+    assert first(p_rows, {T: "done"}, rows_state_of=of) is None
+    rio.stage_rows(runs / T, jepa_rows(T))
+    assert first(p_rows, {T: "done"}, rows_state_of=of) is None  # staged is not committed
+    assert first(p_rows, {T: "done"}) == CAP  # Phase 2's rule alone would have released it
+    rio.commit_staged(runs / T, root / "results" / "results.csv")
+    assert first(p_rows, {T: "done"}, rows_state_of=of) == CAP
+    assert first(p_rows, {T: "gc"}, rows_state_of=of) == CAP
+    assert first(p_rows, {T: "running"}, rows_state_of=of) is None  # rows alone are not done
+    s_rows = rows[2:4]
+    assert first(s_rows, {s_pt: "done"}, rows_state_of=of) is None
+    (runs / s_pt / "eval").mkdir()
+    (runs / s_pt / "eval" / "sweep_point.json").write_text("{}", encoding="utf-8")
+    assert first(s_rows, {s_pt: "done"}, rows_state_of=of) == s_sel
+    assert first(rows[4:], {A: "done"}, rows_state_of=of) == B
+
+
+# ----------------------------------------------------------------- the throughput halt
+
+
+def test_throughput_halt(h):
+    """C §6 item 12: 2 epochs x 12 x 256 / (4.0 + 5.0) s = 682.67 img/s against a 1000 img/s
+    reference is a ratio of 0.6827 < 0.75, so the queue halts before the next launch with cause
+    throughput. The verdict is recorded on the attempt, so the restart (the human's go-ahead)
+    acts on it once and never retrains. A CPU run is unchecked; a table that cannot answer
+    (R-T19a) blocks the row the same way, never a queue crash."""
+    root = h.grid_root()
+    s0, r0 = "p2-forda-b1-sup-s0", "p2-forda-b1-rand-s0"
+    for rid in (T, T2, s0, r0):
+        grid_config(root, rid)
+    (root / tp.THROUGHPUT_REF_REL).write_text(
+        ",".join(tp.REF_COLUMNS) + "\nforda,b1,jepa,256,1000.0,25,timing\n", encoding="utf-8"
+    )
+    log = "epoch,step,t_train_s\n1,12,4.0\n2,24,5.0\n"
+    cuda = {"train_log.csv": log, "train_summary.json": summary(device="cuda", spe=12)}
+    h.plans[T] = [{"files": cuda}]
+    h.stage_plans[T] = [{"rows": h.rows_file(T, jepa_rows(T))}]
+    qf = h.queue_file([_grid_row(0, T), _row(1, B)])
+    assert h.run(qf) == q.QUEUE_HALT
+    st = h.status(T)
+    assert (st["state"], st["cause"]) == ("blocked", "throughput")
+    verdict = st["history"][-1]["throughput"]
+    assert verdict["ratio"] == pytest.approx(0.6827, abs=5e-5)
+    assert (verdict["halt"], verdict["ref"], verdict["spe"]) == (True, 1000.0, 12)
+    assert h.launched == [T] and h.staged == []  # stopped before anything else ran
+    (note,) = _notes(h, T, "throughput")
+    assert note["halt"] is True
+    assert h.run(qf) == q.QUEUE_OK  # the go-ahead: no second halt on the same verdict
+    assert h.launched == [T, B] and h.staged == [T]
+    assert h.status(T)["state"] == "gc" and len(_notes(h, T, "throughput")) == 1
+
+    cpu = {**cuda, "train_summary.json": summary(device="cpu", spe=12)}  # the same slow log
+    h.plans[T2] = [{"files": cpu}]
+    h.stage_plans[T2] = [{"rows": h.rows_file(T2, jepa_rows(T2))}]
+    assert h.run(h.queue_file([_grid_row(0, T2)])) == q.QUEUE_OK
+    assert "throughput" not in _history(h, T2)[-1] and _notes(h, T2, "throughput") == []
+
+    h.stage_plans[r0] = [{"rows": h.rows_file(r0, plain_rows(r0))}]  # Arm R: no summary, no log
+    assert h.run(h.queue_file([_grid_row(0, r0, category="row13/eval")])) == q.QUEUE_OK
+    assert "throughput" not in _history(h, r0)[-1] and h.status(r0)["state"] == "gc"
+
+    h.plans[s0] = [{"files": cuda}]  # the table has no (forda, b1, sup, 256) row
+    h.stage_plans[s0] = [{"rows": h.rows_file(s0, plain_rows(s0))}]
+    qf = h.queue_file([_grid_row(0, s0, category="row5/ts-s"), _row(1, C)])
+    assert h.run(qf) == q.QUEUE_HALT
+    st = h.status(s0)
+    assert (st["state"], st["cause"]) == ("blocked", "throughput")
+    assert "no row" in st["history"][-1]["throughput"]["error"]
+    assert h.run(qf) == q.QUEUE_OK
+    assert h.status(s0)["state"] == "gc" and h.launched[-1] == C
+
+
+# ----------------------------------------------------------------- uncharged rows and R5
+
+
+def test_uncharged_row_attempts_and_notes(h):
+    """R10: an uncharged row never reaches budget.csv, so its attempt numbers come from its own
+    history (the ledger has none to count): a retry is attempt 2, never a second attempt 1. A
+    CPU-only row that carries a ledger category is not charged either."""
+    h.plans[LRSEL] = [{"silent": True, "rc": 1}, {"silent": True}]
+    h.plans[CAP] = [{"silent": True}]
+    cap = _row(1, CAP, kind="bench", max_resumes=1, category="reserve/tuning")
+    assert h.run(h.queue_file([_cpu_row(0, LRSEL), cap])) == q.QUEUE_OK
+    first, second = _history(h, LRSEL)
+    assert [(e["attempt"], e["state"]) for e in (first, second)] == [
+        (1, "interrupted"), (2, "done"),
+    ]  # fmt: skip
+    assert h.ledger() == []
+    notes = [(n["attempt"], n["wall_s"]) for n in _notes(h, LRSEL, "uncharged_row")]
+    assert notes == [(1, first["wall_s"]), (2, second["wall_s"])]
+    assert [e["state"] for e in _history(h, CAP)] == ["done"] and _notes(h, CAP, "uncharged_row")
+
+
+@pytest.mark.slow
+def test_cpu_rows_never_charged_gpu_stage_in_wall(h):
+    """Review Focus 3 (R5, R10, X1): one budget.csv row per train attempt. Its wall_s covers the
+    child's whole life, its 30 s GPU stage included, and its cuda_gpu_s is the trainer's 100 with
+    nothing added. Zero rows for lrsel, cap, p7-reeval and every RE_EVAL / COMMIT_STAGED / GC,
+    even across a queue SIGKILLed mid-RE_EVAL and restarted."""
+    grid_config(h.grid_root(), T)
+    qf = h.queue_file([_cpu_row(0, LRSEL), _grid_row(1, T, depends_on=[LRSEL]),
+                       _cpu_row(2, CAP, depends_on=[T]), _cpu_row(3, P7)])  # fmt: skip
+    for rid in (LRSEL, CAP, P7):
+        h.plans[rid] = [{"silent": True}]
+    h.plans[T] = [{"gpu_s": 100.0, "gpu_stage_s": 30.0, "life": True,
+                   "files": {"train_summary.json": summary()}}]  # fmt: skip
+    h.stage_plans[T] = [{"wait_for": str(h.tmp / NEVER)}, {"rows": h.rows_file(T, jepa_rows(T))}]
+    t0 = time.monotonic()
+    queue = h.driver(qf)
+    marker = h.runs / T / "fake_stage.json"
+    assert _wait_for(lambda: marker.exists() or queue.poll() is not None, TIMEOUT_S), h.driver_log()
+    assert queue.poll() is None, h.driver_log()
+    stage = json.loads(marker.read_text())
+    os.killpg(queue.pid, signal.SIGKILL)  # mid-RE_EVAL; the stage is in the group and dies too
+    assert queue.wait(timeout=60) == -signal.SIGKILL
+    assert _wait_for(lambda: _dead(stage["pid"]), 60)
+    assert [(r["run_id"], r["attempt"]) for r in h.ledger()] == [(T, "1")]  # charged first
+    assert h.status(T)["state"] == "done"
+
+    assert h.run(qf) == q.QUEUE_OK  # the restart re-runs the stage, commits, collects, goes on
+    assert h.launched == [CAP, P7] and h.staged == [T]
+    (row,) = h.ledger()
+    assert (row["run_id"], row["attempt"], row["category"], row["outcome"]) == (
+        T, "1", "row4/ts-p", "done",
+    )  # fmt: skip
+    assert float(row["cuda_gpu_s"]) == 100.0  # the trainer's cap clock, nothing added (R5)
+    life = json.loads((h.runs / T / "fake_life.json").read_text())
+    gpu_stage = json.loads((h.runs / T / "eval" / "gpu_stage.json").read_text())
+    assert gpu_stage["wall_s"] == 30.0
+    assert time.monotonic() - t0 > float(row["wall_s"]) >= life["t1"] - life["t0"] >= 30.0
+    for rid in (LRSEL, CAP, P7):  # wall time in status/history and a note, never the ledger
+        (entry,) = _history(h, rid)
+        (note,) = _notes(h, rid, "uncharged_row")
+        assert entry["state"] == "done"
+        assert (note["attempt"], note["wall_s"]) == (1, entry["wall_s"])
+    assert (h.runs / T / "fake_stage_launches").read_text() == "2"
+    assert h.status(T)["state"] == "gc" and len(h.results()) == 17

@@ -22,7 +22,11 @@ inhibited: do not use them while a queue runs.
 CPU rehearsal uses ``--device cpu``); ``--budget`` is the GPU-hour ledger. A CPU run's meter
 counts CPU seconds, and the ledger has no device column, so ``--device cpu`` is refused (exit 2)
 while ``--budget`` is the real ledger, ``results/budget.csv`` (the default): pass a scratch
-``--budget`` for a rehearsal. See ``jepa_mu.runner.queue`` for what the queue does.
+``--budget`` for a rehearsal. ``--root DIR`` (R21) holds the ``configs/`` and ``results/`` that
+every child, CPU row and stage reads and writes (default: the repository, with no ``--root``
+passed on). A CPU queue must not write the real ``results/`` or ``configs/derived/``, so
+``--device cpu`` is also refused (exit 2) unless ``--root`` names a scratch tree. See
+``jepa_mu.runner.queue`` for what the queue does.
 """
 
 from __future__ import annotations
@@ -53,6 +57,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     ap.add_argument("--runs-root", type=Path, default=None)
     ap.add_argument("--data-root", type=Path, default=None)
     ap.add_argument("--budget", type=Path, default=REAL_LEDGER)
+    ap.add_argument("--root", type=Path, default=None,
+                    help="holds configs/ and results/ (default: the repository; R21)")  # fmt: skip
     return ap.parse_args(list(argv))
 
 
@@ -93,6 +99,14 @@ def main(
             file=sys.stderr,
         )
         return 2
+    if args.device == "cpu" and (args.root is None or _same_file(REPO_ROOT / args.root, REPO_ROOT)):
+        print(
+            "refusing --device cpu with the repository as --root: a CPU queue must never append "
+            "to the real results/results.csv or write configs/derived/. Pass a scratch --root "
+            "(e.g. --root /tmp/scratch-root, holding configs/ and results/).",
+            file=sys.stderr,
+        )
+        return 2
     environ = os.environ if environ is None else environ
     if environ.get(INHIBITED_ENV) != "1":
         cmd = inhibit_argv(args.lid, argv, which=which)
@@ -117,6 +131,7 @@ def main(
         runs_root=args.runs_root,
         data_root=args.data_root,
         budget_path=args.budget,
+        results_root=args.root,
     )
 
 

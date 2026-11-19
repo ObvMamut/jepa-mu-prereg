@@ -50,13 +50,14 @@ def out(tmp_path) -> Path:
 
 
 def test_write_set_writes_configs_queue_and_sorted_manifest(out):
-    bench = {**_rows("p1-bench")[0], "kind": "bench", "max_resumes": "0"}
+    # a bench id read_queue knows (Task 22 refuses an unknown one when the file is read)
+    bench = {**_rows("p1-rebench")[0], "kind": "bench", "max_resumes": "0"}
     written = _put(out, "p1x", ["p1-b-b1-jepa-s0", "p1-a-b1-jepa-s0"], extra=[bench])
     assert [p.name for p in written] == ["p1-b-b1-jepa-s0.yaml", "p1-a-b1-jepa-s0.yaml", "p1x.csv"]
     text = (out / "queues" / "p1x.csv").read_text("utf-8")
     assert text.splitlines()[:3] == [
         "order,run_id,kind,depends_on,max_resumes,budget_category",
-        "0,p1-bench,bench,,0,row1/timing",
+        "0,p1-rebench,bench,,0,row1/timing",
         "1,p1-b-b1-jepa-s0,train,,3,row1/timing",
     ]
     cfg = (out / "runs" / "p1-a-b1-jepa-s0.yaml").read_bytes()

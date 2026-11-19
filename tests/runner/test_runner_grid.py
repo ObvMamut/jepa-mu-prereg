@@ -4,14 +4,11 @@ and the two amendment-gated re-emits (plan Task 23; D T-12, T-14 to T-16; RD-C4,
 The G3 record is synthetic (``fixtures.grid_g3``): the generator reads G3's decisions, never P1's
 rates. Pinned counts are D section 6's.
 
-Ruling R-T23a. ``queue.read_queue`` accepts the category ``uncharged`` (the lrsel, cap and
-p7-reeval bench rows, R10) only from Task 22 on, and ``genset.plan_set`` checks every queue text
-with ``read_queue`` before any write (ruling 3). Until Task 22 lands, ``write_grid`` therefore
-refuses the P2-P5 and P7 queues and writes nothing. The tests that need the real grid on disk are
-under ``needs_t22``: ``xfail(strict=True, raises=PendingTask22)``, where exactly that refusal (and
-no other) becomes ``PendingTask22``. Task 22 removes the marker. The pure parts, P6 (anchors only,
-no uncharged row) end to end, and the write's atomicity on a grid whose bench rows carry a
-category today's reader accepts (``_charged_bench``) are tested now.
+Ruling R-T23a. ``genset.plan_set`` checks every queue text with ``queue.read_queue`` before any
+write (ruling 3). ``read_queue`` accepts the category ``uncharged`` on the lrsel, cap and
+p7-reeval bench rows (R10, Task 22), so ``write_grid`` writes the real P2-P7 queues. The write's
+atomicity is also tested on a grid whose bench rows carry a ledger category instead
+(``_charged_bench``).
 """
 
 import contextlib
@@ -57,33 +54,6 @@ TOOL = REPO / "tools" / "gen_configs.py"
 PHASES = ("p2", "p3", "p4", "p5", "p6", "p7")
 TRAIN = PHASES[:-1]
 SC_B = {"sc35": "sc35b"}  # L0-B, the central choice
-T22_REFUSAL = "budget category 'uncharged' is not one of"  # today's read_queue, before Task 22
-
-
-class PendingTask22(Exception):
-    """Today's ``read_queue`` refused an ``uncharged`` bench row: Task 22's R10 is not in yet."""
-
-
-def needs_t22(test):
-    """R-T23a: the test needs Task 22. Exactly the ``uncharged`` refusal becomes PendingTask22,
-    which is the one outcome the strict xfail accepts; any other error, or a pass, fails it."""
-
-    @functools.wraps(test)
-    def wrapper(*args, **kwargs):
-        try:
-            return test(*args, **kwargs)
-        except ValueError as e:
-            if T22_REFUSAL in str(e):
-                raise PendingTask22(str(e)) from e
-            raise
-
-    return pytest.mark.xfail(
-        strict=True,
-        raises=PendingTask22,
-        reason="R-T23a: read_queue accepts the `uncharged` lrsel/cap/p7-reeval rows only from "
-        "Task 22 (R10); until then plan_set's read_queue check (ruling 3) refuses the P2-P5 and "
-        "P7 queues before any write. Task 22 removes this marker.",
-    )(wrapper)
 
 
 def _tool(*argv: str) -> subprocess.CompletedProcess:
@@ -118,16 +88,13 @@ def _main(*argv: str) -> subprocess.CompletedProcess:
 
 
 def _ok(r: subprocess.CompletedProcess) -> None:
-    """A tool run that must succeed. The ``uncharged`` refusal is re-raised as the ValueError
-    ``needs_t22`` turns into PendingTask22; anything else fails the test outright."""
-    if r.returncode == 1 and T22_REFUSAL in r.stderr:
-        raise ValueError(r.stderr)
+    """A tool run that must succeed."""
     assert r.returncode == 0, r.stderr
 
 
 def _charged_bench(monkeypatch):
-    """Give the grid's bench rows a category today's ``read_queue`` accepts, so a whole grid can
-    be planned and written before Task 22 (for the write's atomicity, not its bytes)."""
+    """Give the grid's bench rows a ledger category instead of ``uncharged`` (``read_queue``
+    accepts either on a CPU-only row), for the write's atomicity, not its bytes."""
     real = grid.queue_rows
 
     def rows(phase, runs):
@@ -161,7 +128,7 @@ def _cells_file(path: Path, g3) -> Path:
 
 def _p6_on_disk(root: Path, g3=None):
     """``root/configs`` + ``root/results`` holding cells.csv and the P6 set, written exactly as
-    ``write_grid`` writes them (P6's queue has no uncharged row, so this works before Task 22)."""
+    ``write_grid`` writes them."""
     g3 = synthetic_g3(swaps=SC_B) if g3 is None else g3
     out, results = root / "configs", root / "results"
     _cells_file(results / "cells.csv", g3)
@@ -635,7 +602,6 @@ def test_write_grid_is_all_or_nothing(tmp_path, monkeypatch):
     assert _tree(tmp_path / "grid") == reference
 
 
-@needs_t22
 def test_write_grid_writes_every_phase_once(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -662,7 +628,6 @@ def test_write_grid_writes_every_phase_once(tmp_path):
     assert _tree(tmp_path) == snap
 
 
-@needs_t22
 def test_grid_generation_leaves_p1_bytes(tmp_path):
     # Review Focus 4 (X0.4): the generator and the widened schema leave every P1 byte as it is
     root = tmp_path / "repo"
@@ -810,7 +775,6 @@ def test_rd_c5_override_resumes_after_a_crash(tmp_path, monkeypatch):
     assert _tree(tmp_path / "crash") == _tree(tmp_path / "clean")
 
 
-@needs_t22
 def test_rd_c5_override_reemits_the_sweep_too(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -872,7 +836,6 @@ def test_ladder_drop_hfix(tmp_path):
     assert _tree(out) == after
 
 
-@needs_t22
 def test_ladder_drop_hfix_leaves_earlier_phases(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -943,7 +906,6 @@ def test_amendment_draft_never_under_prereg(tmp_path):
     assert not (REPO / "prereg" / "amendment-1-draft").exists()
 
 
-@needs_t22
 def test_amendment_draft_readings_verbatim(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -999,7 +961,6 @@ def test_gen_configs_usage_errors(tmp_path):
     assert not (tmp_path / "configs").exists()
 
 
-@needs_t22
 def test_gen_configs_grid_cli(tmp_path):
     from jepa_mu.analysis.g3 import g3_json_bytes
 
