@@ -56,6 +56,7 @@ from threadpoolctl import threadpool_limits
 from torch import nn
 from torch.nn import functional as F
 
+from jepa_mu.eval.lr_select import select_lr  # used below and re-exported; torch-free home (R-T5a)
 from jepa_mu.eval.protocol import (
     BN_MOMENTUM,
     PROBE_BATCH,
@@ -258,18 +259,6 @@ class ProbeResult:
     n_val: int
     test_correct: tuple[int, ...] | None
     n_test: int | None
-
-
-def select_lr(val_correct: Mapping[float, Sequence[int]]) -> float:
-    """The LR with the largest sum of val correct-counts over seeds; ties go to the smaller LR."""
-    best_lr, best = None, -1
-    for lr in sorted(val_correct):
-        total = sum(int(c) for c in val_correct[lr])
-        if total > best:
-            best_lr, best = lr, total
-    if best_lr is None:
-        raise ValueError("no learning rates to choose from")
-    return best_lr
 
 
 @contextmanager
