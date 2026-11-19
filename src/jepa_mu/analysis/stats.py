@@ -23,7 +23,9 @@ The pieces
   correlate: it is *undefined* (NaN, no warning), and the callers drop that domain and renormalize
   the pooling weights (:func:`pooled`, G17).
 * **Percentiles** are ``np.percentile(..., method="linear")`` (pr:1884), and :func:`pctl` refuses
-  NaN instead of passing an undefined bound into a verdict (G10).
+  NaN instead of passing an undefined bound into a verdict (G10). Its one extension: when the two
+  order statistics it interpolates are equal, the percentile is that value, even an infinite one
+  (a degenerate d* of ±inf, G10), where numpy's arithmetic computes inf - inf.
 * **Streams.** :func:`analysis_rng` is the only door to analysis randomness, keyed
   ``[20261118, 900, analysis_id, *extra]`` (pr:1857-1878). 900 is the analysis namespace: a
   training key has a cell id (0-25) in that slot, so the two families cannot collide.
@@ -31,8 +33,8 @@ The pieces
   :func:`resample_cell` is the two-stage cluster bootstrap of §10.4: training seeds per arm, then
   each resampled run's probe seeds (RD-B3).
 * **Balanced accuracy** for H2, with the bootstrap stratified on the true classes (RD-B1).
-* **Small closed forms**: Hedges' exact J, the Welch-Satterthwaite df, Cohen's d with the
-  degenerate-denominator rule, H3's expected mean squares, the Spearman-Brown step and the 30
+* **Small closed forms**: Hedges' exact J, the Welch-Satterthwaite df, the sums-of-squares
+  s_pooled, Cohen's d with the degenerate-denominator rule, H3's expected mean squares, the Spearman-Brown step and the 30
   disattenuation splits of the global gate, and the report-only order-statistic band.
 
 Floating point at the thresholds. H1 compares ρ with 0.5 and 0, H2 compares BA with 0.75. The
@@ -144,9 +146,17 @@ def pctl(x: ArrayLike, q: float) -> float:
     **``q`` is a percent in [0, 100]**, as numpy takes it: ``pctl(ba, 2.5)`` is the 2.5% bound.
     (:func:`order_band` takes a fraction instead: ``order_band(b, 0.025)``.)
 
-    Raises ``ValueError`` if ``x`` holds a NaN, or if the result is NaN: linear interpolation
-    towards +inf computes ``inf - inf`` when the fraction is >= 0.5. An undefined bound must not
-    pass silently into a verdict; the callers drop undefined replicates and count them.
+    The linear rule interpolates the sorted values at ``floor(h)`` and ``ceil(h)``, with
+    ``h = (n - 1) q/100`` (one value when ``h`` is an integer), as ``a + (b - a) t``. **When those
+    two neighbours are equal, the percentile is that value exactly**, including both +inf or both
+    -inf: numpy's arithmetic then computes ``inf - inf = NaN``, but every point between two equal
+    values is that value (a degenerate d* of ±inf, G10). On every input where numpy's result is not
+    NaN, this function returns numpy's result unchanged (bit for bit: ``a + 0 t == a``).
+
+    Raises ``ValueError`` if ``x`` holds a NaN, or if the result is NaN for unequal neighbours
+    (``-inf`` and ``+inf``, or one infinite neighbour on the far side of the fraction): that bound
+    is undefined, and an undefined bound must not pass silently into a verdict; the callers drop
+    undefined replicates and count them.
     """
     a = np.asarray(x, dtype=np.float64)
     if np.isnan(a).any():
@@ -154,6 +164,11 @@ def pctl(x: ArrayLike, q: float) -> float:
     with np.errstate(invalid="ignore"):
         v = float(np.percentile(a, q, method="linear"))
     if math.isnan(v):
+        s = np.sort(a, axis=None)
+        h = (s.size - 1) * (q / 100.0)  # numpy's "linear" virtual index, the same expression
+        lo, hi = s[math.floor(h)], s[math.ceil(h)]
+        if lo == hi:  # equal neighbours, both +inf or both -inf: the value itself
+            return float(lo)
         raise ValueError(f"pctl: the {q}th percentile is NaN (inf - inf in the interpolation)")
     return v
 
@@ -467,18 +482,41 @@ SPLITS: tuple[tuple[Seeds, Seeds, Seeds, Seeds], ...] = tuple(
 )
 
 
+def pooled_sd(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
+    """``s_pooled = sqrt((SS_P + SS_S) / (n_P + n_S - 2))`` from sums of squares (pr:1786; G10).
+
+    The runs are the **last axis** of each input (per-run accuracies, points), so one call serves
+    a single cell (1-D) and a stack of bootstrap replicates ((B, n_P) with (B, n_S)); the leading
+    shapes must agree. This equals ``sqrt(((n_P - 1) s_P² + (n_S - 1) s_S²) / (n_P + n_S - 2))``
+    with ddof=1 variances, but a one-run arm contributes ``SS = 0`` instead of a NaN variance, so
+    the 1P+3S split half gets ``sqrt(SS_S / 2)``. The one home of this arithmetic: ``half_d`` and
+    ``benefit`` both call it. Needs >= 1 run per arm and >= 3 in all. Returns a float for 1-D
+    input.
+    """
+    p, s = np.asarray(acc_p, dtype=np.float64), np.asarray(acc_s, dtype=np.float64)
+    if p.ndim < 1 or s.ndim < 1 or p.shape[:-1] != s.shape[:-1]:
+        raise ValueError(f"pooled_sd: run axes must be last, got shapes {p.shape} and {s.shape}")
+    n_p, n_s = p.shape[-1], s.shape[-1]
+    if n_p < 1 or n_s < 1 or n_p + n_s < 3:
+        raise ValueError(f"pooled_sd needs >= 1 run per arm and >= 3 in all, got {n_p} and {n_s}")
+    ss = ((p - p.mean(axis=-1, keepdims=True)) ** 2).sum(axis=-1) + (
+        (s - s.mean(axis=-1, keepdims=True)) ** 2
+    ).sum(axis=-1)
+    out = np.sqrt(ss / (n_p + n_s - 2))
+    return float(out) if out.ndim == 0 else out
+
+
 def half_d(acc_p: np.ndarray, acc_s: np.ndarray) -> float:
     """d on one split half, from its per-run accuracies (1-D, points; digest B G10, T13).
 
-    ``s_pooled = sqrt((SS_P + SS_S) / (n_P + n_S - 2))`` from sums of squares, so the 1P+3S half
-    gets ``sqrt(SS_S / 2)``; a ddof=1 variance of the one-run P arm would be NaN. A zero
-    ``s_pooled`` follows :func:`cohen_d`.
+    ``s_pooled`` is :func:`pooled_sd`, from sums of squares, so the 1P+3S half gets
+    ``sqrt(SS_S / 2)``; a ddof=1 variance of the one-run P arm would be NaN. A zero ``s_pooled``
+    follows :func:`cohen_d`.
     """
     p, s = _vector(acc_p, "acc_p"), _vector(acc_s, "acc_s")
     if p.size < 1 or s.size < 1 or p.size + s.size < 3 or not np.isfinite([*p, *s]).all():
         raise ValueError("half_d needs finite runs, >= 1 per arm and >= 3 in all")
-    ss = float(((p - p.mean()) ** 2).sum() + ((s - s.mean()) ** 2).sum())
-    return cohen_d(float(p.mean() - s.mean()), math.sqrt(ss / (p.size + s.size - 2)))
+    return cohen_d(float(p.mean() - s.mean()), pooled_sd(p, s))
 
 
 # --------------------------------------------------------------------------- MC fragility

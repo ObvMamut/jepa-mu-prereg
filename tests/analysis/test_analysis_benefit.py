@@ -230,6 +230,18 @@ def cells_csv(dropped=()):
 FRAC_P = ACC_P / 100.0
 FRAC_S = ACC_S / 100.0
 
+# R-T11a: ``cell_benefit``'s per-cell context is required, never defaulted. The tests that call it
+# on a bare CellRuns pass this one explicitly; each value states a fact about that test cell: it
+# is unflagged, has no hfix measurement, no kNN rows, no Arm R runs and no attentive rows.
+CTX = {
+    "cell_id": "t4",
+    "flagged_k": 0,
+    "delta_fix": None,
+    "knn_d": dict.fromkeys(KNN_KS, math.nan),
+    "arm_r_floor": None,
+    "attentive_delta": None,
+}
+
 
 class _Counter:
     """Counts calls to ``stats.analysis_rng`` and forwards them, recording the keys."""
@@ -265,7 +277,7 @@ def t4():
     counter = _Counter()
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(stats, "analysis_rng", counter)
-        res = benefit.cell_benefit(stats.CellRuns(ACC_P, ACC_S), 9)
+        res = benefit.cell_benefit(stats.CellRuns(ACC_P, ACC_S), 9, **CTX)
     return res, counter.calls
 
 
@@ -330,7 +342,7 @@ def test_hybrid_edges():
 
     # A constant cell: every bootstrap arm mean equals the observed one, so SE = 0.
     const = benefit.cell_benefit(
-        stats.CellRuns(np.full((3, 3), 72.0), np.full((5, 3), 70.0)), 4, b=200
+        stats.CellRuns(np.full((3, 3), 72.0), np.full((5, 3), 70.0)), 4, b=200, **CTX
     )
     assert const.complete and const.label == "unresolvable" and const.resolvable is False
     assert const.delta_se == 0.0 and math.isnan(const.delta_df)
@@ -343,7 +355,7 @@ def test_hybrid_edges():
     # Equal run means but varying probe seeds: SE > 0, yet df is undefined (both s = 0).
     p = np.tile([71.0, 72.0, 73.0], (3, 1))
     s = np.tile([69.0, 70.0, 71.0], (5, 1))
-    flat_runs = benefit.cell_benefit(stats.CellRuns(p, s), 4, b=200)
+    flat_runs = benefit.cell_benefit(stats.CellRuns(p, s), 4, b=200, **CTX)
     assert flat_runs.delta_se > 0 and math.isnan(flat_runs.delta_df)
     assert flat_runs.label == "unresolvable" and not flat_runs.resolvable
 
@@ -354,7 +366,7 @@ def test_hybrid_edges():
 def test_rd_b4_incomplete_label(monkeypatch):
     """RD-B4 (B G4): a partial cell gets its partial Δ and d, NaN CIs, and draws nothing (I14)."""
     counter = _no_randomness(monkeypatch)
-    res = benefit.cell_benefit(stats.CellRuns(ACC_P[:2], ACC_S), 9)
+    res = benefit.cell_benefit(stats.CellRuns(ACC_P[:2], ACC_S), 9, **CTX)
     assert counter.calls == []
     assert res.label == "incomplete" and res.complete is False and res.resolvable is False
     rp, rs = ACC_P[:2].mean(axis=1), ACC_S.mean(axis=1)
@@ -369,11 +381,33 @@ def test_rd_b4_incomplete_label(monkeypatch):
         assert math.isnan(x)
 
     # One P run: s_P is undefined, and s_pooled comes from sums of squares (G10), here s_S.
-    one = benefit.cell_benefit(stats.CellRuns(ACC_P[:1], ACC_S), 9)
+    one = benefit.cell_benefit(stats.CellRuns(ACC_P[:1], ACC_S), 9, **CTX)
     assert counter.calls == []
     assert one.label == "incomplete" and math.isnan(one.s_p)
     assert abs(one.s_pooled - rs.std(ddof=1)) < 1e-12
     assert abs(one.d - one.delta / one.s_pooled) < 1e-12
+
+
+def test_cell_benefit_context_required():
+    """R-T11a: no silent context defaults. Each context argument is required and checked."""
+    runs = stats.CellRuns(ACC_P[:2], ACC_S)  # incomplete: no bootstrap, so the test is fast
+    for name in CTX:
+        partial = {k: v for k, v in CTX.items() if k != name}
+        with pytest.raises(TypeError, match=name):
+            benefit.cell_benefit(runs, 9, **partial)
+    with pytest.raises(TypeError, match="cell_id"):
+        benefit.cell_benefit(runs, 9, **{**CTX, "cell_id": ""})
+    with pytest.raises(ValueError, match="flagged_k"):
+        benefit.cell_benefit(runs, 9, **{**CTX, "flagged_k": 4})
+    with pytest.raises(ValueError, match="knn_d"):
+        benefit.cell_benefit(runs, 9, **{**CTX, "knn_d": {10: 0.5}})  # every k, NaN if undefined
+    for name in ("delta_fix", "arm_r_floor", "attentive_delta"):
+        with pytest.raises(TypeError, match=name):
+            benefit.cell_benefit(runs, 9, **{**CTX, name: "1.0"})
+    # None is a legal explicit value (RD-C2: diverged, or ladder item 3 with no hfix).
+    got = benefit.cell_benefit(runs, 9, **{**CTX, "delta_fix": 1.25, "arm_r_floor": 11.0})
+    assert got.delta_fix == 1.25 and got.arm_r_floor == 11.0 and got.attentive_delta is None
+    assert got.cell_id == "t4" and set(got.knn_d) == set(KNN_KS)
 
 
 def test_rd_b4_cell_without_an_arm(tmp_path, monkeypatch):
@@ -523,6 +557,8 @@ def _input(cell_id, d, knn, *, complete=True):
         flagged_k=0,
         delta_fix=None,
         knn_d=knn,
+        arm_r_floor=None,
+        attentive_delta=None,
     )
     p = PRED[cell_id]
     return benefit.CellInput(
@@ -593,6 +629,16 @@ def test_attentive_delta(tmp_path, monkeypatch):
     # A P seed-0 run with attentive rows but no sidecar refuses: n_params is reported with it.
     with pytest.raises(KeyError):
         benefit.attentive_delta(results, {"p2-forda-b1-jepa-s0": sidecars["p2-forda-b1-jepa-s0"]})
+    # M3: the sidecar run id is the one the validated P seed-0 rows name; attentive rows under
+    # another run id than the linear rows they are differenced against refuse.
+    moved = [
+        {**r, "run_id": "p2-forda-b1-jepa-s0-other"}
+        if r["endpoint"] == "attentive" and r["cell_id"] == "forda__b1"
+        else r
+        for r in results
+    ]
+    with pytest.raises(ValueError, match="own linear rows"):
+        benefit.attentive_delta(moved, sidecars)
 
 
 # --------------------------------------------------------------------------- inputs and exports
@@ -656,3 +702,48 @@ def test_benefit_and_grid_tables(tmp_path):
     lin = [r for r in grid if r["endpoint"] == "linear" and r["checkpoint"] == "primary"]
     assert all(r["probe_lr"] == repr(select_lr(VAL)) for r in lin)
     assert abs(lin[0]["top1_acc"] - FRAC_P[0][0]) < 1e-15
+
+
+def test_benefit_csv_floor_and_attentive_columns(tmp_path):
+    """R-T11c, 04 §7.8 item 2 with §3.2 and §3.3: the per-cell Arm R floor and attentive delta,
+    in points like Δ's arm means; report-only, so neither enters d, a CI, the hybrid or v_bar."""
+    rand = np.array([[0.10, 0.11, 0.12], [0.13, 0.13, 0.13], [0.09, 0.10, 0.11]])
+    att = [0.75, 0.76, 0.74]
+    plain = write_read(tmp_path / "a", cell_rows("forda__b1", FRAC_P, FRAC_S))
+    full = write_read(
+        tmp_path / "b", cell_rows("forda__b1", FRAC_P, FRAC_S, rand=rand, attentive=att)
+    )
+    two = write_read(tmp_path / "c", cell_rows("forda__b1", FRAC_P, FRAC_S, rand=rand[:2]))
+    # Arm R floor: the mean over the R runs of acc(r) = (11 + 13 + 10) / 3 points; 2 runs: 12.
+    assert abs(benefit.cell_arm_r_floor(full, "forda__b1") - 34 / 3) < 1e-9
+    assert abs(benefit.cell_arm_r_floor(two, "forda__b1") - 12.0) < 1e-9
+    assert benefit.cell_arm_r_floor(plain, "forda__b1") is None
+    # Attentive: P seed 0's 75.0 - mean(71.20, 71.45, 71.05) = 3.766667 points.
+    assert abs(benefit.cell_attentive_delta(full, "forda__b1") - (75.0 - 213.7 / 3)) < 1e-9
+    assert benefit.cell_attentive_delta(plain, "forda__b1") is None
+
+    preds = frozen.load_predictions()
+    (a,) = [c for c in benefit.cell_inputs(plain, cells_csv(), preds) if c.cell_id == "forda__b1"]
+    (b,) = [c for c in benefit.cell_inputs(full, cells_csv(), preds) if c.cell_id == "forda__b1"]
+    assert abs(b.benefit.arm_r_floor - 34 / 3) < 1e-9
+    assert abs(b.benefit.attentive_delta - 3.766667) < TOL
+    # Report-only: every other field, d, CIs, hybrid and v_bar included, is unchanged.
+    assert dataclasses.replace(b.benefit, arm_r_floor=None, attentive_delta=None) == a.benefit
+    np.testing.assert_array_equal(b.runs.acc_p, a.runs.acc_p)  # Arm R never joins a table
+    np.testing.assert_array_equal(b.runs.acc_s, a.runs.acc_s)
+
+    (row,) = benefit.benefit_table([b])
+    assert row["arm_r_floor"] == b.benefit.arm_r_floor
+    assert row["attentive_delta"] == b.benefit.attentive_delta
+    (empty,) = benefit.benefit_table([a])
+    assert empty["arm_r_floor"] is None and empty["attentive_delta"] is None
+    # The names 04 §3.2 / §3.3 give, in §7.8's order: kNN ranks, attentive delta, Arm R floor,
+    # then the fixed-horizon sensitivity delta_fix.
+    assert benefit.BENEFIT_COLUMNS[-6:] == (
+        "knn10_d",
+        "knn20_d",
+        "knn200_d",
+        "attentive_delta",
+        "arm_r_floor",
+        "delta_fix",
+    )

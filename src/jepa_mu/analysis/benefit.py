@@ -68,11 +68,18 @@ Context that never feeds a verdict
   are empty (``note=hfix_diverged``) and Δ_fix is None, reported as missing.
 * **kNN d (G9)**: for k in (10, 20, 200), d computed from the one kNN accuracy per run, and its
   within-domain Spearman against the linear d (:func:`knn_rho`). "Ranks only" (pr:1752).
-* **The attentive delta (G9)**: per domain, the mean over its cells of (attentive - linear) at
-  the P seed-0 primary, with the probe's parameter count (pr:1755-1761).
+* **The attentive delta (G9)**: per cell, Arm P seed 0's (attentive - linear) test top-1 at the
+  primary; per domain, the mean of that over its cells, with the probe's parameter count
+  (pr:1755-1761, 04 §3.2). "Context only; never an input to H1-H5."
+* **The Arm R floor** (04 §3.3): per cell, the mean over its Arm R runs (random-init encoders,
+  up to 3) of the linear test top-1, "reported per cell next to Arms P and S": it puts every
+  benefit against "any features at all".
 
-These three are **point estimates and draw nothing**: no analysis id exists for their CIs, and
-drawing randomness without a frozen id is what pr:1858-1859 forbids.
+All of these are **point estimates and draw nothing**: no analysis id exists for their CIs, and
+drawing randomness without a frozen id is what pr:1858-1859 forbids. They are carried in
+:class:`CellBenefit` for ``benefit.csv`` (04 §7.8 item 2) and never enter Δ, d, a CI, the hybrid
+or v-bar. The per-cell context is a required argument of :func:`cell_benefit`, never a default,
+so a benefit cannot silently claim "not flagged" or "no Δ_fix" for a cell nobody looked at.
 
 Inputs and outputs
 ------------------
@@ -141,6 +148,9 @@ class CellBenefit:
     flagged_k: int  # RD-A3: Arm P primaries flagged degenerate, 0..3
     delta_fix: float | None  # RD-C2: None when seed 0's hfix is missing
     knn_d: Mapping[int, float]  # G9: point estimates only, keyed by k
+    # Report-only endpoint variants of benefit.csv (04 §7.8 item 2), points, None when absent:
+    arm_r_floor: float | None  # 04 §3.3: mean over the Arm R runs of the linear primary top-1
+    attentive_delta: float | None  # 04 §3.2: Arm P seed 0's (attentive - linear) primary top-1
 
 
 @dataclass(frozen=True)
@@ -207,12 +217,17 @@ def _position(cell: str, cell_id: str) -> int:
 # --------------------------------------------------------------------------- reading rows
 
 
+class _Run(NamedTuple):
+    run_id: str
+    values: tuple[float | None, ...]  # points, one per probe seed (one for kNN); None if empty
+
+
 def _run_values(
     results: Sequence[Mapping[str, str]], cell_id: str, endpoint: str, checkpoint: str
-) -> dict[str, dict[int, tuple[float | None, ...]]]:
-    """``{arm: {seed: values}}`` for Arm P and Arm S of ``cell_id``: the test top-1 of
-    ``endpoint`` at ``checkpoint``, in points, one value per probe seed (0-2) for the probed
-    endpoints and one value for kNN. An empty value (RD-C2's rows) is None.
+) -> dict[str, dict[int, _Run]]:
+    """``{arm: {seed: _Run}}`` for Arms P, S and R of ``cell_id``: the test top-1 of ``endpoint``
+    at ``checkpoint``, in points, one value per probe seed (0-2) for the probed endpoints and one
+    value for kNN, with the run id the values came from. An empty value (RD-C2's rows) is None.
 
     Raises ``ValueError`` if a run has some probe seeds but not all, or if one (arm, seed) has rows
     under two run ids (the same cell trained in two phases).
@@ -226,7 +241,6 @@ def _run_values(
             or r["endpoint"] != endpoint
             or r["checkpoint"] != checkpoint
             or r["metric"] != "top1_acc"
-            or r["arm"] not in _ARMS
         ):
             continue
         run = r["run_id"]
@@ -234,27 +248,26 @@ def _run_values(
             raise ValueError(f"{run} {endpoint} {checkpoint}: probe seed {r['probe_seed']} twice")
         by_run[run][r["probe_seed"]] = r["value"]
         arm_seed[run] = (r["arm"], int(r["train_seed"]))
-    out: dict[str, dict[int, tuple[float | None, ...]]] = {arm: {} for arm in _ARMS}
-    owner: dict[tuple[str, int], str] = {}
+    out: dict[str, dict[int, _Run]] = {arm: {} for arm in _ARM_ORDER}
     for run, vals in sorted(by_run.items()):
         if set(vals) != set(want):
             raise ValueError(
                 f"{run} {endpoint} {checkpoint}: probe seeds {sorted(vals)}, expected {list(want)}"
             )
         arm, seed = arm_seed[run]
-        if (arm, seed) in owner:
+        if seed in out[arm]:
             raise ValueError(
                 f"{cell_id}: {arm} seed {seed} has {endpoint} rows under two run ids "
-                f"({owner[(arm, seed)]}, {run})"
+                f"({out[arm][seed].run_id}, {run})"
             )
-        owner[(arm, seed)] = run
-        out[arm][seed] = tuple(None if vals[s] == "" else POINTS * float(vals[s]) for s in want)
+        values = tuple(None if vals[s] == "" else POINTS * float(vals[s]) for s in want)
+        out[arm][seed] = _Run(run, values)
     return out
 
 
-def _table(runs: Mapping[int, tuple[float | None, ...]], what: str) -> np.ndarray:
+def _table(runs: Mapping[int, _Run], what: str) -> np.ndarray:
     """The runs as a (seeds in order, values) array; an empty value is refused."""
-    rows = [runs[k] for k in sorted(runs)]
+    rows = [runs[k].values for k in sorted(runs)]
     if any(v is None for row in rows for v in row):
         raise ValueError(f"{what}: an empty value where a measurement is required")
     return np.array(rows, dtype=np.float64)
@@ -314,17 +327,17 @@ def cell_flagged_k(results: Sequence[Mapping[str, str]], cell_id: str) -> int:
 def _point(rp: np.ndarray, rs: np.ndarray) -> _Point:
     """Δ, s_P, s_S, s_pooled, d and J·d from the per-run accuracies of each arm (1-D, points).
 
-    s_pooled comes from sums of squares, ``sqrt((SS_P + SS_S) / (n_P + n_S - 2))``, so an arm with
-    one run contributes 0 rather than NaN (G10); s of a one-run arm is NaN (undefined). d follows
-    ``stats.cohen_d``'s degenerate-denominator rule; it is NaN only when s_pooled is.
+    s_pooled is ``stats.pooled_sd``, from sums of squares, so an arm with one run contributes 0
+    rather than NaN (G10); s of a one-run arm is NaN (undefined), and s_pooled is NaN with fewer
+    than 3 runs in all. d follows ``stats.cohen_d``'s degenerate-denominator rule; it is NaN only
+    when s_pooled is.
     """
     n_p, n_s = rp.size, rs.size
     delta = float(rp.mean() - rs.mean())
-    ss_p, ss_s = float(((rp - rp.mean()) ** 2).sum()), float(((rs - rs.mean()) ** 2).sum())
-    s_p = math.sqrt(ss_p / (n_p - 1)) if n_p >= 2 else math.nan
-    s_s = math.sqrt(ss_s / (n_s - 1)) if n_s >= 2 else math.nan
+    s_p = float(np.std(rp, ddof=1)) if n_p >= 2 else math.nan
+    s_s = float(np.std(rs, ddof=1)) if n_s >= 2 else math.nan
     m = n_p + n_s - 2
-    s_pooled = math.sqrt((ss_p + ss_s) / m) if m >= 1 else math.nan
+    s_pooled = stats.pooled_sd(rp, rs) if m >= 1 else math.nan
     d = math.nan if math.isnan(s_pooled) else float(stats.cohen_d(delta, s_pooled))
     jd = stats.hedges_j(m) * d if m >= 2 else math.nan
     return _Point(delta, s_p, s_s, s_pooled, d, jd)
@@ -357,39 +370,43 @@ def hybrid_interval(
     return Hybrid(se, df, lo, hi, True, lo > 0 or hi < 0)
 
 
-def _bound(x: np.ndarray, q: float) -> float:
-    """``stats.pctl(x, q)``, except when both order statistics it interpolates are equal.
-
-    Then the linear percentile is that value exactly, and for a d* of ±inf (G10: a replicate
-    whose s* is 0) it is that infinity, where numpy's interpolation computes inf - inf = NaN and
-    ``pctl`` refuses. For finite neighbours the two agree bit for bit. Mixed infinite neighbours
-    (-inf and +inf) still raise: that bound is undefined.
-    """
-    s = np.sort(x)
-    h = (s.size - 1) * (q / 100.0)  # numpy's "linear" index
-    lo, hi = s[math.floor(h)], s[math.ceil(h)]
-    return float(lo) if lo == hi else stats.pctl(x, q)
-
-
 def _ci(x: np.ndarray) -> tuple[float, float]:
-    return _bound(x, 2.5), _bound(x, 97.5)
+    """The percentile 95% CI. A d* of ±inf (G10) passes through ``stats.pctl``'s one rule: equal
+    neighbours give that value, so an all-+inf tail gives +inf, and (-inf, +inf) raises."""
+    return stats.pctl(x, 2.5), stats.pctl(x, 97.5)
 
 
 # --------------------------------------------------------------------------- one cell
 
 
 def _context(
-    cell_id: str, flagged_k: int, delta_fix: float | None, knn_d: Mapping[int, float] | None
+    cell_id: str,
+    flagged_k: int,
+    delta_fix: float | None,
+    knn_d: Mapping[int, float],
+    arm_r_floor: float | None,
+    attentive_delta: float | None,
 ) -> dict:
-    if not isinstance(cell_id, str):
-        raise TypeError(f"cell_id must be a str, got {cell_id!r}")
-    if delta_fix is not None and not isinstance(delta_fix, float):
-        raise TypeError(f"delta_fix must be a float or None, got {delta_fix!r}")
+    """The per-cell context, checked: every field explicit (R-T11a), none defaulted."""
+    if not isinstance(cell_id, str) or not cell_id:
+        raise TypeError(f"cell_id must be a non-empty str, got {cell_id!r}")
+    optional = {
+        "delta_fix": delta_fix,
+        "arm_r_floor": arm_r_floor,
+        "attentive_delta": attentive_delta,
+    }
+    for name, v in optional.items():
+        if v is not None and not isinstance(v, float):
+            raise TypeError(f"{name} must be a float or None (explicitly), got {v!r}")
+    if not isinstance(knn_d, Mapping) or set(knn_d) != set(KNN_KS):
+        raise ValueError(
+            f"knn_d must map exactly the k of {KNN_KS} (NaN if undefined), got {knn_d!r}"
+        )
     return {
         "cell_id": cell_id,
         "flagged_k": _int_in(flagged_k, 0, N_P, "flagged_k"),
-        "delta_fix": delta_fix,
-        "knn_d": MappingProxyType({int(k): float(v) for k, v in (knn_d or {}).items()}),
+        "knn_d": MappingProxyType({k: float(knn_d[k]) for k in KNN_KS}),
+        **{name: None if v is None else float(v) for name, v in optional.items()},
     }
 
 
@@ -416,25 +433,32 @@ def cell_benefit(
     runs: CellRuns,
     cell_position: int,
     *,
+    cell_id: str,
+    flagged_k: int,
+    delta_fix: float | None,
+    knn_d: Mapping[int, float],
+    arm_r_floor: float | None,
+    attentive_delta: float | None,
     b: int = B_MAIN,
-    cell_id: str = "",
-    flagged_k: int = 0,
-    delta_fix: float | None = None,
-    knn_d: Mapping[int, float] | None = None,
 ) -> CellBenefit:
     """The benefit of one cell (module docstring), bootstrapped on ``analysis_rng(1, position)``.
 
     ``b`` replicates, each one ``stats.resample_cell`` call (RD-B2's order, RD-B3's nesting).
     RD-B4: an incomplete cell gets its partial Δ and d, CIs and variances NaN, and draws nothing
-    (I14): ``analysis_rng`` is not even called. The keyword-only context (``cell_id``,
-    ``flagged_k``, ``delta_fix``, ``knn_d``) is carried through unchanged; :func:`cell_inputs`
-    fills it from the rows, and the statistics never depend on it (RD-A3: a flag changes nothing).
+    (I14): ``analysis_rng`` is not even called.
+
+    The per-cell context is **required**, with no defaults (R-T11a): ``cell_id``; ``flagged_k``
+    (RD-A3, 0..3); ``delta_fix`` (RD-C2; None is a legal explicit value: diverged, or no hfix);
+    ``knn_d`` (exactly the k of ``KNN_KS``, NaN where undefined); ``arm_r_floor`` and
+    ``attentive_delta`` (None when absent). It is carried through unchanged; :func:`cell_inputs`
+    fills it from the rows, and no statistic depends on it (a flag changes nothing, and the floor
+    and the attentive delta never enter d, a CI, the hybrid or v-bar).
     """
     if not isinstance(runs, CellRuns):
         raise TypeError(f"runs must be a stats.CellRuns, got {type(runs).__name__}")
     position = _int_in(cell_position, 0, math.inf, "cell_position")
     b = _int_in(b, 2, math.inf, "b")
-    ctx = _context(cell_id, flagged_k, delta_fix, knn_d)
+    ctx = _context(cell_id, flagged_k, delta_fix, knn_d, arm_r_floor, attentive_delta)
     pt = _point(runs.acc_p.mean(axis=1), runs.acc_s.mean(axis=1))
     if not runs.complete:
         # RD-B4 (B G4): no d as defined (n_P = 3, n_S = 5 are pinned), so the partial numbers
@@ -451,8 +475,7 @@ def cell_benefit(
         run_s[r] = rep.acc_s.mean(axis=1)
     mean_p, mean_s = run_p.mean(axis=1), run_s.mean(axis=1)
     delta_star = mean_p - mean_s
-    ss = ((run_p - mean_p[:, None]) ** 2).sum(axis=1) + ((run_s - mean_s[:, None]) ** 2).sum(axis=1)
-    d_star = stats.cohen_d(delta_star, np.sqrt(ss / (N_P + N_S - 2)))  # G10 for s* = 0
+    d_star = stats.cohen_d(delta_star, stats.pooled_sd(run_p, run_s))  # G10 for s* = 0
 
     hy = hybrid_interval(
         pt.delta, float(np.var(mean_p, ddof=1)), float(np.var(mean_s, ddof=1)), pt.s_p, pt.s_s
@@ -494,7 +517,7 @@ def delta_fix(results: Sequence[Mapping[str, str]], cell_id: str) -> float | Non
         raise ValueError(f"{cell_id}: hfix rows other than Arm P seed 0's")
     if not hfix["jepa"]:
         return None
-    vals = hfix["jepa"][0]
+    vals = hfix["jepa"][0].values
     if all(v is None for v in vals):
         return None  # RD-C2: diverged, no H_fix checkpoint
     if any(v is None for v in vals):
@@ -529,6 +552,44 @@ def cell_knn_d(results: Sequence[Mapping[str, str]], cell_id: str) -> dict[int, 
         rs = _table(vals["sup"], f"{cell_id} knn{k} Arm S")[:, 0]
         out[k] = _point(rp, rs).d
     return out
+
+
+def cell_arm_r_floor(results: Sequence[Mapping[str, str]], cell_id: str) -> float | None:
+    """04 §3.3: the Arm R floor, the mean over the cell's Arm R runs (up to 3) of acc(r), the
+    linear primary test top-1 averaged over probe seeds, in points (the units of Δ's arm means).
+
+    Report-only (benefit.csv, 04 §7.8 item 2), a point estimate; None when no Arm R run has rows.
+    It never enters Δ or d: Arm R is "any features at all", not a comparator arm.
+    """
+    rand = _run_values(results, cell_id, "linear", "primary")["rand"]
+    if not rand:
+        return None
+    return float(_table(rand, f"{cell_id} Arm R").mean(axis=1).mean())
+
+
+def _attentive(results: Sequence[Mapping[str, str]], cell_id: str) -> tuple[str, float] | None:
+    """``(run id, attentive - linear)`` of the cell's Arm P seed-0 primary, in points, each the
+    mean over probe seeds 0-2; None without attentive rows. The run id is the one the validated
+    attentive and linear rows name (they must name the same run)."""
+    att = _run_values(results, cell_id, "attentive", "primary")
+    if not any(att.values()):
+        return None
+    if att["sup"] or att["rand"] or set(att["jepa"]) != {0}:
+        raise ValueError(f"{cell_id}: attentive rows other than Arm P seed 0's primary")
+    lin = _run_values(results, cell_id, "linear", "primary")["jepa"]
+    a = att["jepa"][0]
+    if 0 not in lin or lin[0].run_id != a.run_id:
+        raise ValueError(f"{cell_id}: {a.run_id}'s attentive rows need its own linear rows")
+    diff = _table({0: a}, f"{cell_id} attentive").mean() - _table({0: lin[0]}, cell_id).mean()
+    return a.run_id, float(diff)
+
+
+def cell_attentive_delta(results: Sequence[Mapping[str, str]], cell_id: str) -> float | None:
+    """04 §3.2, per cell: Arm P seed 0's (attentive - linear) primary test top-1, in points, each
+    the mean over probe seeds 0-2. Report-only (benefit.csv, 04 §7.8 item 2), a point estimate;
+    None when the cell has no attentive rows. :func:`attentive_delta` is its domain mean."""
+    got = _attentive(results, cell_id)
+    return None if got is None else got[1]
 
 
 # --------------------------------------------------------------------------- the grid
@@ -570,17 +631,19 @@ def cell_inputs(
                 )
         position = _position(row["position"], cid)
         runs = cell_runs(results, cid)
-        flagged = cell_flagged_k(results, cid)  # RD-A3
-        fix = delta_fix(results, cid)  # RD-C2
+        context = {
+            "cell_id": cid,
+            "flagged_k": cell_flagged_k(results, cid),  # RD-A3
+            "delta_fix": delta_fix(results, cid),  # RD-C2
+            "knn_d": dict.fromkeys(KNN_KS, math.nan) if runs is None else cell_knn_d(results, cid),
+            "arm_r_floor": cell_arm_r_floor(results, cid),
+            "attentive_delta": cell_attentive_delta(results, cid),
+        }
         if runs is None:
-            knn = dict.fromkeys(KNN_KS, math.nan)
             nan_point = _Point(*(math.nan,) * len(_Point._fields))
-            ben = _no_bootstrap(nan_point, False, "incomplete", _context(cid, flagged, fix, knn))
+            ben = _no_bootstrap(nan_point, False, "incomplete", _context(**context))
         else:
-            knn = cell_knn_d(results, cid)
-            ben = cell_benefit(
-                runs, position, cell_id=cid, flagged_k=flagged, delta_fix=fix, knn_d=knn
-            )
+            ben = cell_benefit(runs, position, **context)
         out.append(
             CellInput(
                 cell_id=cid,
@@ -622,26 +685,26 @@ def attentive_delta(
     """B G9, pr:1755-1761: per domain, the mean over its cells of (attentive - linear) test top-1
     at the Arm P seed-0 primary, each the mean over probe seeds 0-2 (points); a point estimate.
 
-    The cells are those with attentive rows. ``sidecars`` maps each such run id to its
+    The cells are those with attentive rows; each cell's term is :func:`cell_attentive_delta`.
+    ``sidecars`` maps the Arm P seed-0 run id that the validated rows name to that run's
     ``runs/{run_id}/eval/primary.json`` contents (G-A15), whose ``["attentive"]["n_params"]`` is
     the probe's parameter count, reported alongside (probe capacity is itself a confounder). A
     missing sidecar is a ``KeyError``. Domains without such a cell are absent from the result.
     Context only: never an input to H1-H5.
     """
-    runs: dict[str, tuple[str, str]] = {}  # cell_id -> (P seed-0 run id, domain)
-    for r in results:
-        if r["endpoint"] == "attentive" and r["metric"] == "top1_acc":
-            runs.setdefault(r["cell_id"], (r["run_id"], r["domain"]))
+    cells = {
+        r["cell_id"]: r["domain"]
+        for r in results
+        if r["endpoint"] == "attentive" and r["metric"] == "top1_acc"
+    }
     deltas: dict[str, list[float]] = defaultdict(list)
     n_params: dict[str, dict[str, int]] = defaultdict(dict)
-    for cid, (run_id, dom) in sorted(runs.items()):
-        att = _run_values(results, cid, "attentive", "primary")["jepa"]
-        lin = _run_values(results, cid, "linear", "primary")["jepa"]
-        if set(att) != {0} or 0 not in lin:
-            raise ValueError(f"{cid}: attentive rows need P seed 0's attentive and linear rows")
-        a = _table(att, f"{cid} attentive")[0]
-        lp = _table({0: lin[0]}, f"{cid} linear")[0]
-        deltas[dom].append(float(a.mean() - lp.mean()))
+    for cid, dom in sorted(cells.items()):
+        got = _attentive(results, cid)
+        if got is None:  # unreachable: the cell has attentive test rows
+            raise ValueError(f"{cid}: attentive rows vanished")
+        run_id, diff = got
+        deltas[dom].append(diff)
         n = sidecars[run_id]["attentive"]["n_params"]
         n_params[dom][cid] = _int_in(n, 1, math.inf, f"{run_id} attentive n_params")
     return {
@@ -687,8 +750,12 @@ BENEFIT_COLUMNS: tuple[str, ...] = (
     "var_d_boot",
     "var_delta_boot",
     "v_bar",
-    "delta_fix",
+    # 04 §7.8 item 2's endpoint variants, in its order: kNN ranks, attentive delta, Arm R floor,
+    # the fixed-horizon sensitivity. Report-only: none of them enters a column above.
     *(f"knn{k}_d" for k in KNN_KS),
+    "attentive_delta",
+    "arm_r_floor",
+    "delta_fix",
 )
 
 GRID_COLUMNS: tuple[str, ...] = (
@@ -715,6 +782,8 @@ def benefit_table(inputs: Sequence[CellInput]) -> list[dict]:
     The hybrid's columns keep the prereg's names (``delta_se``, ``delta_df``,
     ``delta_hybrid_lo``, ``delta_hybrid_hi``, pr:1803-1804); both bootstrap variances are filed
     (RD-B5); ``flagged`` is ``flagged_k >= 1`` (RD-A3); ``delta_fix`` is None when missing (RD-C2).
+    The endpoint variants of 04 §7.8 item 2 are the ``knn{k}_d`` columns, ``attentive_delta``
+    (04 §3.2, per cell) and ``arm_r_floor`` (04 §3.3), all report-only and None when absent.
     """
     out = []
     for c in inputs:
@@ -749,8 +818,10 @@ def benefit_table(inputs: Sequence[CellInput]) -> list[dict]:
                 "var_d_boot": b.var_d_boot,
                 "var_delta_boot": b.var_delta_boot,
                 "v_bar": b.v_bar,
+                **{f"knn{k}_d": b.knn_d[k] for k in KNN_KS},
+                "attentive_delta": b.attentive_delta,
+                "arm_r_floor": b.arm_r_floor,
                 "delta_fix": b.delta_fix,
-                **{f"knn{k}_d": b.knn_d.get(k, math.nan) for k in KNN_KS},
             }
         )
     return out

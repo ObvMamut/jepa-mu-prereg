@@ -132,6 +132,71 @@ def test_pctl_linear():
     assert stats.pctl(x, 2.5) == float(np.percentile(x, 2.5, method="linear"))
 
 
+def test_pctl_bit_identical_to_numpy():
+    """R-T11b: on finite data the equal-neighbour rule changes nothing, bit for bit."""
+    x = _key_rng(7).normal(size=10_000)
+    for q in (2.5, 50, 97.5):
+        assert stats.pctl(x, q) == float(np.percentile(x, q, method="linear")), q
+    # Ties at the neighbours (equal finite values) are numpy's a + 0 t == a, the same rule.
+    t = np.repeat([1.0, 2.0, 3.0], 4000)
+    for q in (2.5, 50, 97.5):
+        assert stats.pctl(t, q) == float(np.percentile(t, q, method="linear")), q
+
+
+def test_pctl_equal_infinite_neighbours():
+    """R-T11b, G10: equal neighbours give that value exactly, ±inf included; (-inf, +inf) and a
+    NaN input still raise."""
+    inf = math.inf
+    with np.errstate(invalid="ignore"):  # numpy alone computes inf - inf here
+        assert math.isnan(np.percentile([inf] * 10_000, 50, method="linear"))
+    for q in (2.5, 50, 97.5):
+        assert stats.pctl([inf] * 10_000, q) == inf
+        assert stats.pctl([-inf] * 7, q) == -inf
+    # A +inf tail (d* of replicates whose s* is 0): the upper bound is +inf, the lower numpy's.
+    x = np.concatenate([np.linspace(0.0, 1.0, 9000), np.full(1000, inf)])
+    assert stats.pctl(x, 97.5) == inf
+    assert stats.pctl(x, 2.5) == float(np.percentile(x, 2.5, method="linear"))
+    with pytest.raises(ValueError, match="NaN"):
+        stats.pctl([-inf] * 5 + [inf] * 5, 50)  # neighbours -inf and +inf: undefined
+    with pytest.raises(ValueError, match="NaN"):
+        stats.pctl([0.1, math.nan, 0.3], 50)
+
+
+def test_pooled_sd_sums_of_squares():
+    """M2: one sums-of-squares s_pooled, bit-identical to the formula half_d and benefit used."""
+    rng = _key_rng(11)
+    p, s = rng.normal(70.0, 1.0, 3), rng.normal(69.0, 1.0, 5)
+    ss = float(((p - p.mean()) ** 2).sum() + ((s - s.mean()) ** 2).sum())
+    assert stats.pooled_sd(p, s) == math.sqrt(ss / 6)
+    # The ddof=1 form of pr:1786, to rounding.
+    ddof1 = math.sqrt((2 * p.var(ddof=1) + 4 * s.var(ddof=1)) / 6)
+    assert abs(stats.pooled_sd(p, s) - ddof1) < 1e-12
+    # Stacked replicates, runs on the last axis: the vectorized form benefit used, bitwise.
+    bp, bs = rng.normal(70.0, 1.0, (50, 3)), rng.normal(69.0, 1.0, (50, 5))
+    got = stats.pooled_sd(bp, bs)
+    ssv = ((bp - bp.mean(axis=1)[:, None]) ** 2).sum(axis=1) + (
+        (bs - bs.mean(axis=1)[:, None]) ** 2
+    ).sum(axis=1)
+    np.testing.assert_array_equal(got, np.sqrt(ssv / 6))
+    assert all(got[i] == stats.pooled_sd(bp[i], bs[i]) for i in range(50))
+    # half_d on every split of T4's run means equals its old inline formula, bit for bit.
+    rp, rs = ACC_P.mean(axis=1), ACC_S.mean(axis=1)
+    for a_p, a_s, b_p, b_s in stats.SPLITS:
+        for hp, hs in ((rp[list(a_p)], rs[list(a_s)]), (rp[list(b_p)], rs[list(b_s)])):
+            ss = float(((hp - hp.mean()) ** 2).sum() + ((hs - hs.mean()) ** 2).sum())
+            old = stats.cohen_d(
+                float(hp.mean() - hs.mean()), math.sqrt(ss / (hp.size + hs.size - 2))
+            )
+            assert stats.half_d(hp, hs) == old
+    # G10: a one-run arm contributes SS = 0, so the 1P+3S half gets sqrt(SS_S / 2).
+    s3 = np.array([69.0, 70.4, 68.2])
+    assert stats.pooled_sd([72.0], s3) == math.sqrt(float(((s3 - s3.mean()) ** 2).sum()) / 2)
+    with pytest.raises(ValueError, match=">= 3"):
+        stats.pooled_sd([72.0], [69.0])
+    with pytest.raises(ValueError, match="last"):
+        stats.pooled_sd(np.ones((2, 3)), np.ones((3, 5)))
+
+
 # --------------------------------------------------------------------------- streams (R10)
 
 
