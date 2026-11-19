@@ -214,9 +214,15 @@ def _zip_problem(path: Path) -> str | None:
     the process is OOM-killed. ``zipfile.testzip`` reads the file once and catches both first.
 
     Shared by the loader (before ``torch.load``) and by ``save_checkpoint`` (before it rotates
-    ``last`` over ``prev``). A zipfile warning ("Overlapped entries", "Empty unicode path extra
-    field") cannot come from a file torch wrote, so it is folded into the reason, and the file
-    counts as damaged.
+    ``last`` over ``prev``).
+
+    Damage is decided only by zipfile's own failures: an exception, or ``testzip()`` naming a
+    bad member. Warnings never decide it. The recording window catches every warning in the
+    process (a ``ResourceWarning`` from an unrelated object collected inside it, a
+    ``DeprecationWarning`` from another thread), and calling a healthy ``last`` damaged would
+    resume from an older ``prev`` or refuse the run. Once damage is established, the warnings
+    zipfile itself issued are appended to the reason. Every other recorded warning is re-issued
+    after the window, so the window never swallows anyone else's warning.
     """
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -232,9 +238,14 @@ def _zip_problem(path: Path) -> str | None:
             problem = f"{type(exc).__name__}: {exc}"
         else:
             problem = None if bad is None else f"BadZipFile: CRC-32 mismatch in member {bad!r}"
-    if caught:
-        noted = "; ".join(f"{w.category.__name__}: {w.message}" for w in caught)
-        problem = f"{problem}; zipfile warned: {noted}" if problem else f"zipfile warned: {noted}"
+    own = [w for w in caught if problem is not None and w.filename == zipfile.__file__]
+    if own:
+        problem += "; zipfile warned: " + "; ".join(
+            f"{w.category.__name__}: {w.message}" for w in own
+        )
+    for w in caught:
+        if not any(w is o for o in own):
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno, source=w.source)
     return problem
 
 

@@ -366,15 +366,41 @@ def test_crc32_writing_off_is_refused(tmp_path):
     assert not (tmp_path / "ckpt" / "last.pt").exists()
 
 
-def test_zipfile_warning_counts_as_damage(tmp_path, monkeypatch):
+def test_unrelated_warning_never_marks_damage(tmp_path, monkeypatch):
+    save_checkpoint(tmp_path, _payload(step=4))
+    real_testzip = zipfile.ZipFile.testzip
+
+    def testzip_with_foreign_warning(self):
+        warnings.warn("x", DeprecationWarning, stacklevel=1)  # from this file, not zipfile's
+        return real_testzip(self)
+
+    monkeypatch.setattr(zipfile.ZipFile, "testzip", testzip_with_foreign_warning)
+    with pytest.warns(DeprecationWarning, match="^x$"):  # re-issued, not swallowed
+        save_checkpoint(tmp_path, _payload(step=8))  # healthy last: rotates normally
+    with pytest.warns(DeprecationWarning, match="^x$"):
+        got = load_checkpoint(tmp_path, IDENT)
+    assert got["counters"]["step"] == 8 and got[LOADED_FROM] == "last"
+    prev = torch.load(tmp_path / "ckpt" / "prev.pt", map_location="cpu", weights_only=False)
+    assert prev["counters"]["step"] == 4
+
+
+def test_zipfile_warnings_annotate_established_damage(tmp_path, monkeypatch):
     save_checkpoint(tmp_path, _payload())
 
-    def warning_testzip(self):
-        warnings.warn("Overlapped entries: 'archive/data.pkl' (possible zip bomb)", stacklevel=1)
+    def damaged_testzip(self):
+        warnings.warn_explicit("Empty unicode path extra field (0x7075)", UserWarning,
+                               zipfile.__file__, 1)  # fmt: skip
+        warnings.warn("unrelated", DeprecationWarning, stacklevel=1)
+        return "archive/data.pkl"
 
-    monkeypatch.setattr(zipfile.ZipFile, "testzip", warning_testzip)
-    with pytest.raises(CheckpointCorrupt, match="zipfile warned: UserWarning: Overlapped"):
+    monkeypatch.setattr(zipfile.ZipFile, "testzip", damaged_testzip)
+    damage = "CRC-32 mismatch.*zipfile warned: UserWarning: Empty unicode"
+    with (
+        pytest.warns(DeprecationWarning, match="unrelated"),
+        pytest.raises(CheckpointCorrupt, match=damage) as e,
+    ):
         load_checkpoint(tmp_path, IDENT)
+    assert "unrelated" not in str(e.value)  # only zipfile's own warnings join the reason
 
 
 def test_save_rejects_incomplete_payload(tmp_path):
