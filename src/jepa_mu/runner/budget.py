@@ -274,6 +274,9 @@ LADDER_ITEMS = (1, 2, 3, 4)
 # The cells.csv columns RD-D8 reads (D G-20; G3 publishes them, nothing is re-derived here):
 # planned_gpu_h_P/S per final, planned_sweep_point_h_P/S per sweep point (R-T9a),
 # planned_eval_ckpt_h per probed checkpoint and planned_att_h for the attentive delta (R-T9b).
+# planned_eval_ckpt_h is GPU-stage scope (R-T9i): the extraction plus the audit views of one probed
+# checkpoint. The linear and kNN fits run in the CPU stage, which is uncharged (X1), so they are
+# not in it; the attentive cost is planned_att_h.
 _CELL_COLUMNS = (
     "planned_gpu_h_P",
     "planned_gpu_h_S",
@@ -288,10 +291,16 @@ _CELL_COLUMNS = (
 class Projection:
     """RD-D8's phase-gate numbers. ``remaining`` is planned GPU-h by ratio key (``P``, ``S``,
     ``eval`` and the unscaled ``smoke``); ``ratios`` has ``P``, ``S``, ``eval``, ``P_s0`` (the P
-    ratio over seed-0 finals) and ``P_s12`` (over seeds 1-2). ``remaining_s0_p`` is the remaining
-    seed-0 P planned GPU-h (ladder item 3's basis); ``ladder_basis`` is the remaining planned
-    GPU-h each other ladder item removes, by item number (1, 2 and 4). The mappings are
-    read-only."""
+    ratio over seed-0 finals) and ``P_s12`` (over seeds 1-2).
+
+    Ladder bases, all from the same done/remaining classification. ``remaining_s0_p`` is the
+    remaining P seed-0 planned train GPU-h, ``cifar100__b3`` excluded (item 1 comes first in every
+    prefix, so item 3 must not count b3 again). ``ladder_basis`` is the remaining planned train
+    (or attentive) GPU-h each item removes, by item number: 1 (b3, priced at the P ratio), 2 (the
+    attentive deltas, eval ratio) and 4 (0). ``ladder_eval_basis`` is the remaining planned
+    GPU-stage eval GPU-h priced at the eval ratio: item 1 (b3's probed checkpoints) and item 3
+    (the hfix checkpoint each remaining P seed-0 run would no longer probe, R-T9f). The mappings
+    are read-only."""
 
     spent: float
     remaining: Mapping[str, float]
@@ -299,9 +308,10 @@ class Projection:
     ratios: Mapping[str, float]
     remaining_s0_p: float
     ladder_basis: Mapping[int, float]
+    ladder_eval_basis: Mapping[int, float]
 
     def __post_init__(self) -> None:
-        for name in ("remaining", "ratios", "ladder_basis"):
+        for name in ("remaining", "ratios", "ladder_basis", "ladder_eval_basis"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
 
 
@@ -365,7 +375,11 @@ def _read_cells(cells_csv: Path) -> dict[str, dict[str, Any]]:
             if missing:
                 raise ValueError(f"{cells_csv}: no column(s) {missing}")
             cell: dict[str, Any] = {c: float(r[c]) for c in _CELL_COLUMNS}
-            cell["in_grid"] = r["in_grid"].strip().lower() == "true"
+            if r["in_grid"] not in ("true", "false"):
+                raise ValueError(
+                    f"{cells_csv}: {r['cell_id']} in_grid {r['in_grid']!r}, not true/false"
+                )
+            cell["in_grid"] = r["in_grid"] == "true"
             cell["domain"] = r["domain"]
             out[r["cell_id"]] = cell
     return out
@@ -383,8 +397,9 @@ def phase_projection(
 
     Everything planned is read from ``cells.csv``, where G3 published it as the same all-in
     quantity as its test (ii) (05:1031-1033); nothing is re-derived. ``queues`` are every grid
-    phase's queue file: a ``cells.csv`` ``in_grid`` cell with no final in them raises, because a
-    partial list would silently drop work.
+    phase's queue file: an ``in_grid`` cell or a ``domain == "anchor"`` cell of ``cells.csv`` with
+    no final in them raises, because a partial list (say, without ``p6a.csv``) would silently drop
+    work.
 
     * **Completed** = the ledger holds a row of this run with outcome ``done``; its measured hours
       are all its ledger rows (failed, interrupted and lost attempts included). Every other queue
@@ -399,16 +414,21 @@ def phase_projection(
     * A remaining sweep point is planned at its cell's ``planned_sweep_point_h_P/S`` and projected
       with its arm's ratio (R-T9a).
     * Eval (R-T9b, RD-D4): a run's planned eval = ``probed_checkpoints`` x ``planned_eval_ckpt_h``
-      of its cell, plus ``planned_att_h`` for a P seed-0 grid (``in_grid``) final. ``ratios["eval"]``
-      = sum of every completed final's, anchor's and rand's ``gpu_stage.json`` ``wall_s`` over the
-      sum of their planned eval (1.0 with none; a missing file raises, R-T9e). A sweep's stage
-      stays in ``reserve/tuning`` and is not in it.
+      of its cell, plus ``planned_att_h`` for a P seed-0 grid (``in_grid``) final.
+      ``planned_eval_ckpt_h`` is GPU-stage scope (R-T9i): extraction plus audit views; the linear
+      and kNN fits are the uncharged CPU stage (X1). ``ratios["eval"]`` = measured over planned of
+      the completed runs (1.0 with none). Measured is every completed final's and anchor's
+      ``gpu_stage.json`` ``wall_s`` (a missing file raises, R-T9e), and for a rand run its whole
+      ledger ``wall_s``: Arm R is an eval-only child, so all of it is row 13 (R-T9h; its stage file
+      is still required and bounded). A sweep's stage stays in ``reserve/tuning``.
     * ``smoke_h``, the phase smokes still to run (G-18), is added unscaled.
     * ``spent`` is everything in the ledger, every category: the 300 h budget is one pot.
-    * ``remaining_s0_p`` and ``ladder_basis`` come from the same classification (item 1: the
-      remaining ``cifar100__b3`` anchor runs, priced at the P ratio; item 2: the remaining
-      ``planned_att_h``, at the eval ratio; item 4: 0, the held-out confirmation is never queued
-      at a phase gate)."""
+    * ``remaining_s0_p``, ``ladder_basis`` and ``ladder_eval_basis`` come from the same
+      classification: item 1 = the remaining ``cifar100__b3`` runs' planned train (P ratio) plus
+      their probed checkpoints (eval ratio, R-T9g); item 2 = the remaining ``planned_att_h``
+      (eval ratio); item 3 = the remaining P seed-0 runs other than b3 (continuation, plus one
+      hfix checkpoint of the run's own cell each, R-T9f); item 4 = 0, the held-out confirmation is
+      never queued at a phase gate."""
     if not math.isfinite(smoke_h) or smoke_h < 0:
         raise ValueError(f"smoke_h must be a finite non-negative number, got {smoke_h!r}")
     from jepa_mu.runner.queue import read_queue  # lazy: queue.py imports this module
@@ -425,7 +445,8 @@ def phase_projection(
     measured = {"P": 0.0, "S": 0.0, "P_s0": 0.0, "P_s12": 0.0}
     planned = dict(measured)
     remaining = {"P": 0.0, "S": 0.0, "eval": 0.0}
-    remaining_s0_p = anchor_b3_h = remaining_att_h = 0.0
+    remaining_s0_p = s0_probe_h = remaining_att_h = 0.0
+    anchor_b3_h = anchor_b3_eval_h = 0.0
     eval_measured_h = eval_planned_done_h = 0.0
     finals_seen: set[str] = set()
     seen: set[str] = set()
@@ -461,14 +482,17 @@ def phase_projection(
                 if is_final:
                     plan_h = cell[f"planned_gpu_h_{key}"]
                     remaining[key] += plan_h
-                    if key == "P" and run.seed == 0:
-                        remaining_s0_p += plan_h
                     if run.cell_id == ANCHOR_LADDER_CELL and cell["domain"] == "anchor":
-                        anchor_b3_h += plan_h
+                        anchor_b3_h += plan_h  # item 1; not item 3 again (item 1 applies first)
+                        anchor_b3_eval_h += eval_h
+                    elif key == "P" and run.seed == 0:
+                        remaining_s0_p += plan_h
+                        s0_probe_h += cell["planned_eval_ckpt_h"]  # its hfix checkpoint
                 continue
             wall = wall_h.get(row.run_id, 0.0)
             stage = _stage_h(runs_root / row.run_id, row.run_id, wall)
-            eval_measured_h += stage
+            # a rand run is an eval-only child (X2): all its ledgered time is row 13 (R-T9h)
+            eval_measured_h += wall if run.arm == "rand" else stage
             eval_planned_done_h += eval_h + att_h
             if is_final:
                 buckets = (key,) if key == "S" else ("P", "P_s0" if run.seed == 0 else "P_s12")
@@ -477,8 +501,10 @@ def phase_projection(
                     planned[b] += cell[f"planned_gpu_h_{key}"]
 
     for cell_id, cell in cells.items():
-        if cell["in_grid"] and cell_id not in finals_seen:
-            raise ValueError(f"{cell_id} is in_grid in {cells_csv} but has no final in the queues")
+        if (cell["in_grid"] or cell["domain"] == "anchor") and cell_id not in finals_seen:
+            raise ValueError(
+                f"{cell_id} (in_grid or anchor) in {cells_csv} has no final in the queues"
+            )
 
     def ratio(k: str, fallback: float) -> float:
         return measured[k] / planned[k] if planned[k] > 0 else fallback
@@ -491,8 +517,15 @@ def phase_projection(
     spent = spent_h(budget_csv)
     # Item 4 (the optional held-out confirmation) is never queued at a phase gate: 0 (T-17).
     basis = {1: anchor_b3_h, 2: remaining_att_h, 4: 0.0}
+    eval_basis = {1: anchor_b3_eval_h, 3: s0_probe_h}
     return Projection(
-        spent, remaining, project(spent, remaining, ratios), ratios, remaining_s0_p, basis
+        spent,
+        remaining,
+        project(spent, remaining, ratios),
+        ratios,
+        remaining_s0_p,
+        basis,
+        eval_basis,
     )
 
 
@@ -500,16 +533,20 @@ def ladder_savings(proj: Projection) -> tuple[float, ...]:
     """The projected saving of each ladder item (05 section 5.6), items 1-4 in order, all from
     ``proj`` (R-T9d).
 
-    Item 3 (drop the seed-0 continuations) saves ``remaining_s0_p`` x (``P_s0`` - ``P_s12``)
-    (RD-D8), clamped at 0 (R-T9c): a negative gap means no saving. Every other item saves the
-    remaining planned GPU-h of the runs it removes (``ladder_basis``) x its ratio: P for items 1
-    and 4, eval for item 2."""
-    ratios = proj.ratios
+    * Item 1 (drop the b3 anchor): its remaining planned train x the P ratio, plus its probed
+      checkpoints' planned eval x the eval ratio (R-T9g).
+    * Item 2 (drop the attentive deltas): the remaining ``planned_att_h`` x the eval ratio.
+    * Item 3 (drop the seed-0 continuations, 05:1052-1055): ``remaining_s0_p`` x (``P_s0`` -
+      ``P_s12``), clamped at 0 (R-T9c), plus the hfix probe sets no longer taken: one checkpoint's
+      planned eval per remaining P seed-0 run x the eval ratio (R-T9f). The b3 runs are in item 1.
+    * Item 4: 0 at a phase gate."""
+    r = proj.ratios
     return (
-        proj.ladder_basis[1] * ratios["P"],
-        proj.ladder_basis[2] * ratios["eval"],
-        max(0.0, proj.remaining_s0_p * (ratios["P_s0"] - ratios["P_s12"])),
-        proj.ladder_basis[4] * ratios["P"],
+        proj.ladder_basis[1] * r["P"] + proj.ladder_eval_basis[1] * r["eval"],
+        proj.ladder_basis[2] * r["eval"],
+        max(0.0, proj.remaining_s0_p * (r["P_s0"] - r["P_s12"]))
+        + proj.ladder_eval_basis[3] * r["eval"],
+        proj.ladder_basis[4] * r["P"],
     )
 
 
