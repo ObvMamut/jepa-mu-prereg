@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import torch
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "jepa_mu"
@@ -200,3 +201,13 @@ def test_no_phase2_imports_predict():
     r = _python_I(_IMPORT_ALL % (THREAD_PINS,), *modules, env=env)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"predict": False, "pins": []}
+
+
+def test_cpu_optimizer_step_does_not_init_cuda():
+    # torch's optimizer health check calls torch.accelerator.current_stream(), which creates a
+    # CUDA context whenever a GPU is visible; tests/conftest.py hides the GPU from the suite.
+    p = torch.nn.Parameter(torch.ones(3))
+    opt = torch.optim.AdamW([p], lr=1e-3)
+    p.sum().backward()
+    opt.step()
+    assert not torch.cuda.is_initialized()

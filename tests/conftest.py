@@ -1,7 +1,29 @@
-"""Fixtures shared across test packages."""
+"""Fixtures and guards shared across test packages.
+
+**No CUDA in the test suite.** Phase 2 runs nothing on the GPU before the user's checkpoint, and
+``make check`` must not touch it either. On this machine a plain CPU ``torch.optim.AdamW.step()``
+initializes a CUDA context: torch's ``_accelerator_graph_capture_health_check`` calls
+``torch.accelerator.current_stream()``, which lazily creates one whenever a GPU is visible. Hiding
+the GPU from the test process (``CUDA_VISIBLE_DEVICES=""``) before anything queries CUDA keeps
+every test on the CPU, and the session guard below fails the run if CUDA got initialized anyway.
+Set ``JEPA_MU_ALLOW_CUDA_TESTS=1`` to opt out (only for ``-m gpu`` runs after the user checkpoint).
+"""
+
+import os
+
+if os.environ.get("JEPA_MU_ALLOW_CUDA_TESTS") != "1":
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 import pytest
 import torch
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_cuda_initialized():
+    """Fail the session if any test initialized CUDA (see the module docstring)."""
+    yield
+    if os.environ.get("JEPA_MU_ALLOW_CUDA_TESTS") != "1":
+        assert not torch.cuda.is_initialized(), "a test initialized CUDA; the suite must stay CPU"
 
 
 @pytest.fixture
