@@ -7,9 +7,12 @@ with the loop's 17 columns, and a ``mediators.jsonl`` written through ``utils.lo
 write, so these tests pin what ``analysis.p1`` reads without importing the loop or the runner.
 The builders live in ``tests/fixtures/p1_runs.py`` (plan Task 7), shared with the G3 tests. Task 7
 adds the S-pilot reader, A14's late window (RD-D6, attempts per R18) and ``p1_complete``.
+``analysis.p1`` imports ``runner.run`` (for ``read_status``) and ``runner.queue`` (for
+``read_queue``); ``runner/*`` must never import ``analysis`` (an import cycle).
 """
 
 import csv
+import json
 import math
 from pathlib import Path
 
@@ -211,9 +214,30 @@ def test_rd_d6_late_window(tmp_path):
     d = attempts_dir(tmp_path, TIMING_RUN, [[120.0] * 20 + [130.0] * 10])
     assert p1.late_window_epoch_s(d) == 130.0
     assert round(120.0 / 0.85, 2) == 141.18  # the path the late window replaces
-    # The window is [lo, hi), epochs wholly inside: the same walls with hi = 3570 drop epoch 29.
+    # Epoch 29 ends at exactly 3570 and is kept when hi = 3570 (end <= hi); nothing fits a window
+    # shorter than one epoch (epoch 21 spans 2400-2530).
     assert p1.late_window_epoch_s(d, 2400.0, 3570.0) == 130.0
-    assert p1.late_window_epoch_s(d, 2400.0, 2500.0) is None  # epoch 21 ends at 2530
+    assert p1.late_window_epoch_s(d, 2400.0, 2500.0) is None
+
+
+def test_rd_d6_window_edges(tmp_path):
+    """An epoch is in the window iff start >= lo and end <= hi on the attempt's clock. Epoch 20
+    (200 s) spans 2280-2480 and straddles lo; epoch 22 ends at exactly hi = 2720 and is kept;
+    epoch 23 (300 s, 2720-3020) runs past hi. Only epochs 21 (100 s) and 22 (140 s) count, so the
+    median is 120.0; admitting the straddler or epoch 23 would give 140.0."""
+    d = attempts_dir(tmp_path, TIMING_RUN, [[120.0] * 19 + [200.0, 100.0, 140.0, 300.0]])
+    assert p1.late_window_epoch_s(d, 2400.0, 2720.0) == 120.0
+
+
+def test_rd_d6_pooled_attempts(tmp_path):
+    """RD-D6, controller ruling: when several attempts qualify, their window epochs are pooled.
+    Both attempts qualify (lo = 100 s) with three window epochs each, at 130 s and at 150 s: the
+    pooled median is 140.0, which a first-attempt (130.0) or last-attempt (150.0) reading would
+    not give. (Short walls and a small lo keep the equal counts exact.)"""
+    d = attempts_dir(
+        tmp_path, TIMING_RUN, [[100.0, 130.0, 130.0, 130.0], [100.0, 150.0, 150.0, 150.0]]
+    )
+    assert p1.late_window_epoch_s(d, 100.0, 10_000.0) == 140.0
 
 
 def test_rd_d6_empty_window_none(tmp_path):
@@ -280,7 +304,8 @@ def test_s_pilot_censoring(tmp_path):
         best_epoch=1,
     )
     assert p1.s_pilot_summary(diverged).censored
-    for stop in ("epoch_cap", "hard_ceiling", "compute_cap"):
+    # D G-1/G-19: censored = stopped_by != "plateau", for every other StopReason.
+    for stop in ("epoch_cap", "hard_ceiling", "compute_cap", "max_steps", "manual"):
         d = s_pilot_dir(
             tmp_path / stop, rid, stopped_by=stop, walls=[1.0], gpus=[1.0], best_epoch=1
         )
@@ -291,6 +316,24 @@ def test_s_pilot_censoring(tmp_path):
     )
     got = p1.s_pilot_summary(empty)
     assert got.censored and got.best_epoch is None and math.isnan(got.wall_per_cuda)
+
+
+def test_s_pilot_validates_stop_and_epochs(tmp_path):
+    rid = "p1-adult-b1-sup-s0"
+    bogus = s_pilot_dir(
+        tmp_path / "a", rid, stopped_by="bogus", walls=[1.0], gpus=[1.0], best_epoch=1
+    )
+    with pytest.raises(ValueError, match="stopped_by"):
+        p1.s_pilot_summary(bogus)
+    for k, bad in enumerate((3.5, "3", True)):
+        d = s_pilot_dir(
+            tmp_path / f"b{k}", rid, stopped_by="plateau", walls=[1.0], gpus=[1.0], best_epoch=1
+        )
+        path = d / "train_summary.json"
+        summary = json.loads(path.read_text(encoding="utf-8"))
+        atomic_write_json(path, summary | {"epochs_trained": bad})
+        with pytest.raises(TypeError, match="epochs_trained"):
+            p1.s_pilot_summary(d)
 
 
 def test_s_pilot_refuses_non_s_runs_and_missing_columns(tmp_path):

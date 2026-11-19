@@ -4,9 +4,11 @@ the R16 eval-timing pass (digest 05 §1.6-§1.8, 06 §2.2; plan Task 15a; ruling
 P1 produces no endpoints. It measures what gate 3 needs to plan the grid on *this* GPU, and it
 runs the G2 smoke pair. This module turns finished P1 run directories into those numbers. It only
 reads run directories (no log is repaired, nothing is trained), and it imports neither the
-training loop nor the runner's entry point: they write the files below, and their formats are the
-contract. (``p1_complete`` reads the queue files and ``status.json`` through the runner's own
-readers, so a state is never re-parsed here.)
+training loop: they write the files below, and their formats are the contract. The runner's
+passive modules are imported (``runner.budget``, ``runner.resolve``, ``runner.plan``), and so are
+``runner.queue.read_queue`` and ``runner.run.read_status``, for ``p1_complete``: a state is read
+through the runner's own readers, never re-parsed here. The dependency runs one way: ``runner/*``
+must never import ``analysis`` (an import cycle).
 
 What a run directory holds (what is read here)
 ----------------------------------------------
@@ -150,6 +152,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
+from typing import get_args
 
 import torch
 
@@ -164,6 +167,7 @@ from jepa_mu.runner.queue import DONE_STATES, read_queue
 from jepa_mu.runner.resolve import CONFIGS, RunConfig, read_run_config, repo_path
 from jepa_mu.runner.run import read_status
 from jepa_mu.train.data import TrainData
+from jepa_mu.train.stopping import StopReason
 from jepa_mu.utils.log import atomic_write_bytes, complete_lines, encode_csv_line, format_cell
 from jepa_mu.utils.seeding import Arm
 
@@ -363,11 +367,12 @@ def steady_state_epoch_s(train_log: Sequence[Mapping[str, str]]) -> dict:
 
 # --------------------------------------------------------------------------- S pilot (G-19)
 
-# G-19: a pilot is censored (its plateau epoch was never reached) when it stopped by anything but
-# the plateau rule. A pilot can only plateau-stop at or after W_ep + patience (pr:1997-1998), so
-# "stopped before the plateau window" needs no branch of its own. Divergence is censored too: the
-# epochs it did train say nothing about where the plateau would have been.
-CENSORED_STOPS = frozenset({"epoch_cap", "hard_ceiling", "compute_cap", "diverged"})
+# G-19 / D G-1: a pilot is censored (its plateau epoch was never reached) iff it stopped by anything
+# but the plateau rule. A pilot can only plateau-stop at or after W_ep + patience (pr:1997-1998),
+# so "stopped before the plateau window" needs no branch of its own. Divergence is censored too:
+# the epochs it did train say nothing about where the plateau would have been. An unknown
+# ``stopped_by`` raises rather than defaulting to either side.
+STOP_REASONS = frozenset(get_args(StopReason))
 
 
 @dataclass(frozen=True)
@@ -405,13 +410,20 @@ def s_pilot_summary(run_dir: Path) -> SPilot:
     best = summary["best_epoch"]
     if best is not None and (isinstance(best, bool) or not isinstance(best, int)):
         raise ValueError(f"{run_dir}: best_epoch must be an int or null, got {best!r}")
+    stopped_by, epochs = summary["stopped_by"], summary["epochs_trained"]
+    if stopped_by not in STOP_REASONS:
+        raise ValueError(
+            f"{run_dir}: stopped_by {stopped_by!r} is not one of {sorted(STOP_REASONS)}"
+        )
+    if isinstance(epochs, bool) or not isinstance(epochs, int):
+        raise TypeError(f"{run_dir}: epochs_trained must be an int, got {epochs!r}")
     gpu_total = sum(gpu)
     return SPilot(
         slot=rid.dataset,
-        stopped_by=str(summary["stopped_by"]),
-        epochs_trained=int(summary["epochs_trained"]),
+        stopped_by=stopped_by,
+        epochs_trained=epochs,
         best_epoch=best,
-        censored=summary["stopped_by"] in CENSORED_STOPS,
+        censored=stopped_by != "plateau",
         epoch_wall_s=wall,
         gpu_s_epoch=gpu,
         wall_per_cuda=sum(wall) / gpu_total if gpu_total > 0 else math.nan,
@@ -455,6 +467,8 @@ def late_window_epoch_s(run_dir: Path, lo: float = 2400.0, hi: float = 3600.0) -
     """
     window: list[float] = []
     for walls in _attempt_walls(Path(run_dir)):
+        # A14's qualifying rule, stated explicitly. The window filter below implies it (an epoch
+        # with start >= lo needs the attempt to have run at least lo), so this only short-cuts.
         if sum(walls) < lo:
             continue
         start = 0.0
