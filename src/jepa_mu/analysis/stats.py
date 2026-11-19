@@ -128,6 +128,8 @@ def pooled(rhos: Mapping[str, float], weights: Mapping[str, int]) -> float:
     """
     num, den = [], 0
     for dom, rho in rhos.items():
+        if dom not in weights:
+            raise KeyError(f"domain {dom!r} has no weight")  # a typo must never pass, even if NaN
         if math.isnan(rho):
             continue  # undefined: dropped (pr:764-780, G17), whatever its weight
         w = _int_at_least(weights[dom], 1, f"the weight of {dom}")

@@ -112,6 +112,8 @@ def test_pooled_renormalizes():
     assert math.isnan(stats.pooled({"ts": math.nan, "audio": math.nan}, w))
     with pytest.raises(KeyError):
         stats.pooled({"ts": 0.6, "speech": 0.1}, w)
+    with pytest.raises(KeyError):  # a mistyped domain fails even when its ρ is undefined
+        stats.pooled({"ts": 0.6, "speech": math.nan}, w)
     # An undefined domain is dropped before its weight is looked at: a domain left with no usable
     # cell (weight 0) and ρ undefined does not stop the pooled value of the rest.
     zero_w = stats.pooled({"ts": 0.6, "audio": math.nan, "tab": 0.3}, {**w, "audio": 0})
