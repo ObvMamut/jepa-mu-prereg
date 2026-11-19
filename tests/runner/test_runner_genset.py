@@ -334,6 +334,58 @@ def test_supersede_needs_a_higher_amendment_and_keeps_the_old_bytes(out):
     assert (third / GRID_MANIFEST).read_bytes() == snap[f"runs/{GRID_MANIFEST}"]
     assert (third / f"{ids[0]}.yaml").read_bytes() == snap[f"runs/{ids[0]}.yaml"]
     assert (record / f"{ids[0]}.yaml").read_bytes() == old
+    # R-T23d: each record still checks, through the overlay (a later record, else the live file)
+    assert genset.verify_record(out, 2, GRID_MANIFEST) == 2
+    assert genset.verify_record(out, 3, GRID_MANIFEST) == 2
+    (record / f"{ids[0]}.yaml").write_bytes(b"tampered\n")
+    with pytest.raises(ValueError, match=r"1 pin\(s\) do not hold.*" + ids[0]):
+        genset.verify_record(out, 2, GRID_MANIFEST)
+    assert genset.verify_record(out, 3, GRID_MANIFEST) == 2  # amendment 3's record holds its own
+    with pytest.raises(ValueError, match="no record"):
+        genset.verify_record(out, 4, GRID_MANIFEST)
+
+
+def test_supersede_numbers_only_grow(out):
+    # Minor 6: amendment N must be above every amendment that superseded configs of the same
+    # manifest; the same N again may only finish what it recorded (a resume)
+    ids = ("p2-a-b1-jepa-s0", "p2-b-b1-jepa-s0")
+    _grid_put(out, _grid_cfgs(1, *ids))
+    first = _grid_cfgs(3, ids[0], lr=0.003)
+    _grid_put(out, {**first, **_grid_cfgs(1, ids[1])}, supersede={ids[0]}, amendment=3)
+    snap = _tree(out)
+    with pytest.raises(ValueError, match="below amendment 3"):  # ids[1] is at 1, but 3 acted
+        _grid_put(
+            out, {**first, **_grid_cfgs(2, ids[1], lr=0.003)}, supersede={ids[1]}, amendment=2
+        )
+    with pytest.raises(ValueError, match="already superseded"):  # 3 is closed to new changes
+        _grid_put(
+            out, {**first, **_grid_cfgs(3, ids[1], lr=0.003)}, supersede={ids[1]}, amendment=3
+        )
+    assert _tree(out) == snap
+    _grid_put(out, {**first, **_grid_cfgs(4, ids[1], lr=0.003)}, supersede={ids[1]}, amendment=4)
+    assert genset.record_amendments(out, GRID_MANIFEST) == [3, 4]
+
+
+def test_plan_set_writes_nothing_and_apply_set_completes_it(out):
+    # R-T23b: every refusal and every byte in the plan; the writes in apply_set, idempotent
+    cfgs, rows = _grid_cfgs(1, "p2-a-b1-jepa-s0"), _rows("p2-a-b1-jepa-s0", cat="row4/ts-p")
+    plan = genset.plan_set("p2a", cfgs, rows, out_root=out, manifest=GRID_MANIFEST)
+    assert not out.exists()
+    assert [p.relative_to(out).as_posix() for p, _ in plan.writes] == [
+        "runs/p2-a-b1-jepa-s0.yaml",
+        "queues/p2a.csv",
+    ]
+    assert genset.apply_set(plan) == [p for p, _ in plan.writes]
+    assert (out / "runs" / GRID_MANIFEST).read_bytes() == plan.manifest[1]
+    snap = _tree(out)
+    assert genset.apply_set(plan) == [] and _tree(out) == snap  # applied again: nothing to do
+    # R-T23f: a set that pins nothing (P7's one bench row) writes no manifest
+    bench = {**_rows("p7-reeval")[0], "kind": "bench", "max_resumes": "1"}
+    p7 = genset.plan_set("p7a", {}, [bench], out_root=out, manifest="MANIFEST-p7.sha256")
+    assert p7.manifest is None
+    genset.apply_set(p7)
+    assert not (out / "runs" / "MANIFEST-p7.sha256").exists()
+    assert (out / "queues" / "p7a.csv").exists()
 
 
 def test_supersede_never_touches_a_p1_config_or_an_append_set(out):

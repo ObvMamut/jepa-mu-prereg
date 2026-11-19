@@ -9,18 +9,23 @@
     uv run --frozen python -I tools/gen_configs.py --micro-batch-override CELL:ARM:N --amendment N
     uv run --frozen python -I tools/gen_configs.py --ladder-drop-hfix PHASE [...] --amendment N
 
-``grid`` (Task 23) is G3's grid: ``results/cells.csv``, every P2-P6 config, the queues
-``configs/queues/p{2..7}a.csv``, the manifests ``configs/runs/MANIFEST-p{2..7}.sha256`` and the
-amendment-1 draft under ``results/g3/amendment-1-draft/``. It never writes ``prereg/``
+``grid`` (Task 23) is G3's grid, written all or nothing: ``results/cells.csv``, every P2-P6
+config, the queues ``configs/queues/p{2..7}a.csv``, the manifests
+``configs/runs/MANIFEST-p{2..6}.sha256`` (P7 has no config, so no manifest) and the amendment-1
+draft under ``results/g3/amendment-1-draft/``. It never writes ``prereg/``
 (``jepa_mu.runner.grid``). ``--layers-root DIR`` reads the layers from DIR instead of
 ``configs`` (R22: the rehearsal's scratch datasets layer); ``--results-root DIR`` (default
-``results``) is where cells.csv and the draft go.
+``results``) is where cells.csv and the drafts go.
 
 ``--micro-batch-override`` (RD-C5) re-emits a whole (cell, arm) set at a lower micro-batch, and
 ``--ladder-drop-hfix`` (C G-15, ladder item 3) the named phases' seed-0 P configs without the
 continuation, skipping any run already started under ``--runs-root`` (default ``runs``). Both
-supersede committed configs, so both need ``--amendment N`` above the configs' own; the old bytes
-go to ``configs/runs/superseded/amendment-N/``.
+supersede committed configs, so both need ``--amendment N`` above the configs' own and every
+filed amendment; the old bytes go to ``configs/runs/superseded/amendment-N/``. Both redraft
+``results/amendment-N-draft/MANIFEST-v1.N.sha256.draft`` and print that PF05 refuses every queue
+row until amendment N is filed and tagged. The override also prints the set's runs that already
+have a run directory: retiring them (A09, ``runs/{id}`` to ``runs/{id}.failed.{n}``) before the
+set re-runs is the executor's job.
 
 ``p1a`` writes the 51 run configs (smoke pair, timing, shape pass, R16 shape run) and
 ``configs/queues/p1a.csv``. ``p1b`` writes the 8 Arm S plateau pilots and ``configs/queues/p1b.csv``
@@ -84,10 +89,46 @@ def _grid_modes(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         )
     if args.amendment is not None and not amending:
         ap.error("--amendment N is only allowed with --micro-batch-override or --ladder-drop-hfix")
-    if args.runs_root is not None and args.ladder_drop_hfix is None:
-        ap.error("--runs-root is only allowed with --ladder-drop-hfix")
+    if args.runs_root is not None and not amending:
+        ap.error("--runs-root is only allowed with --micro-batch-override or --ladder-drop-hfix")
     if args.phase not in P1_PHASES and (args.tab_caps is not None or args.retry or args.alternate):
         ap.error("--tab-caps, --retry and --alternate are P1 flags (--phase p1*)")
+
+
+def _p1_flags(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if (args.phase == "p1b") and args.tab_caps is None:
+        ap.error("--tab-caps PATH is required with --phase p1b")
+    if args.tab_caps is not None and args.phase not in ("p1b", "p1c"):
+        ap.error("--tab-caps PATH is only allowed with --phase p1b or p1c")
+    if (args.phase == "p1mb") != bool(args.retry):
+        ap.error("--retry RUN_ID:N is required with --phase p1mb and only allowed there")
+    if (args.phase == "p1c") != bool(args.alternate):
+        ap.error("--alternate SLUG is required with --phase p1c and only allowed there")
+
+
+def _p1_main(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    if args.phase in ("p1mb", "p1c"):
+        if args.phase == "p1mb":
+            written = p1.write_p1mb(_retries(ap, args.retry), out_root=args.out)
+        else:
+            caps = None if args.tab_caps is None else p1.read_tab_caps(args.tab_caps)
+            written = p1.write_p1c(args.alternate, out_root=args.out, tab_caps=caps)
+        n = len(genset.read_manifest(repo_path(args.out) / "runs" / p1.MANIFEST_NAME))
+        print(
+            f"{args.phase}: {len(written)} files written under {args.out}; "
+            f"{p1.MANIFEST_NAME} now has {n} entries"
+        )
+        return 0
+    if args.phase == "p1a":
+        g = p1.write_p1a(args.out)
+    else:
+        g = p1.write_p1b(p1.read_tab_caps(args.tab_caps), args.out)
+    print(
+        f"{args.phase}: {len(g.written)} files written, {len(g.unchanged)} unchanged "
+        f"({len(g.configs)} run configs + 1 queue) under {args.out}; "
+        f"{p1.MANIFEST_NAME} rewritten with {g.manifest_entries} entries"
+    )
+    return 0
 
 
 def _grid_main(args: argparse.Namespace) -> int:
@@ -107,25 +148,32 @@ def _grid_main(args: argparse.Namespace) -> int:
             f"amendment-1 draft at {draft.parent} (approve it before filing it under prereg/)"
         )
         return 0
+    runs = Path("runs") if args.runs_root is None else args.runs_root
+    common = {"amendment": args.amendment, "out_root": args.out, "results_root": results}
     if args.micro_batch_override is not None:
-        written = grid.micro_batch_override(
-            args.micro_batch_override,
-            amendment=args.amendment,
-            out_root=args.out,
-            results_root=results,
-        )
+        r = grid.micro_batch_override(args.micro_batch_override, runs_root=runs, **common)
         what = f"micro-batch override {args.micro_batch_override}"
+        if r.started:
+            started = (
+                f"started runs of the re-emitted set: {' '.join(r.started)}. The executor "
+                f"retires each before the set re-runs (A09): rename {runs}/{{id}} to "
+                f"{runs}/{{id}}.failed.{{n}}. A done row is never relaunched, so a finished "
+                "run at the old micro-batch would sit beside re-runs at the new one (RD-C5)"
+            )
+        else:
+            started = "no run of the re-emitted set has a run directory"
     else:
-        runs = Path("runs") if args.runs_root is None else args.runs_root
-        written = grid.drop_continuation(
-            args.ladder_drop_hfix,
-            amendment=args.amendment,
-            out_root=args.out,
-            results_root=results,
-            runs_root=runs,
-        )
+        r = grid.drop_continuation(args.ladder_drop_hfix, runs_root=runs, **common)
         what = f"continuation dropped in {' '.join(args.ladder_drop_hfix)}"
-    print(f"amendment {args.amendment}, {what}: {len(written)} files written under {args.out}")
+        started = (
+            f"started runs that keep their continuation: {' '.join(r.started)}"
+            if r.started
+            else "no continuing run had started"
+        )
+    print(f"amendment {r.amendment}, {what}: {len(r.written)} files written under {args.out}")
+    print(started)
+    print(f"draft prereg manifest: {r.draft}")
+    print(r.pf05)
     return 0
 
 
@@ -142,56 +190,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--layers-root", type=Path, metavar="DIR", help="grid: the layers (R22)")
     ap.add_argument("--results-root", type=Path, metavar="DIR", help="grid, amendments")
     ap.add_argument("--amendment", type=int, metavar="N", help="the amendment modes")
-    ap.add_argument("--runs-root", type=Path, metavar="DIR", help="--ladder-drop-hfix only")
+    ap.add_argument("--runs-root", type=Path, metavar="DIR", help="the amendment modes")
     ap.add_argument("--out", type=Path, default=Path("configs"), metavar="DIR")
     args = ap.parse_args(argv)
     _grid_modes(ap, args)
-    if args.phase not in P1_PHASES:
-        try:
-            return _grid_main(args)
-        except p1.UsageRefusal as e:
-            print(f"gen_configs: {e}", file=sys.stderr)
-            return 2
-        except (ConfigError, FileExistsError, ValueError, TypeError, OSError) as e:
-            print(f"gen_configs: {e}", file=sys.stderr)
-            return 1
-    if (args.phase == "p1b") and args.tab_caps is None:
-        ap.error("--tab-caps PATH is required with --phase p1b")
-    if args.tab_caps is not None and args.phase not in ("p1b", "p1c"):
-        ap.error("--tab-caps PATH is only allowed with --phase p1b or p1c")
-    if (args.phase == "p1mb") != bool(args.retry):
-        ap.error("--retry RUN_ID:N is required with --phase p1mb and only allowed there")
-    if (args.phase == "p1c") != bool(args.alternate):
-        ap.error("--alternate SLUG is required with --phase p1c and only allowed there")
+    p1_mode = args.phase in P1_PHASES
+    if p1_mode:
+        _p1_flags(ap, args)
     try:
-        if args.phase == "p1a":
-            g = p1.write_p1a(args.out)
-        elif args.phase == "p1b":
-            g = p1.write_p1b(p1.read_tab_caps(args.tab_caps), args.out)
-        else:
-            if args.phase == "p1mb":
-                written = p1.write_p1mb(_retries(ap, args.retry), out_root=args.out)
-            else:
-                caps = None if args.tab_caps is None else p1.read_tab_caps(args.tab_caps)
-                written = p1.write_p1c(args.alternate, out_root=args.out, tab_caps=caps)
-            n = len(genset.read_manifest(repo_path(args.out) / "runs" / p1.MANIFEST_NAME))
-            print(
-                f"{args.phase}: {len(written)} files written under {args.out}; "
-                f"{p1.MANIFEST_NAME} now has {n} entries"
-            )
-            return 0
+        return _p1_main(ap, args) if p1_mode else _grid_main(args)
     except p1.UsageRefusal as e:
         print(f"gen_configs: {e}", file=sys.stderr)
         return 2
     except (ConfigError, FileExistsError, ValueError, TypeError, OSError) as e:
         print(f"gen_configs: {e}", file=sys.stderr)
         return 1
-    print(
-        f"{args.phase}: {len(g.written)} files written, {len(g.unchanged)} unchanged "
-        f"({len(g.configs)} run configs + 1 queue) under {args.out}; "
-        f"{p1.MANIFEST_NAME} rewritten with {g.manifest_entries} entries"
-    )
-    return 0
 
 
 if __name__ == "__main__":

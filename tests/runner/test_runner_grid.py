@@ -5,15 +5,20 @@ The G3 record is synthetic (``fixtures.grid_g3``): the generator reads G3's deci
 rates. Pinned counts are D section 6's.
 
 Ruling R-T23a. ``queue.read_queue`` accepts the category ``uncharged`` (the lrsel, cap and
-p7-reeval bench rows, R10) only from Task 22 on, and ``genset.write_set`` validates its own queue
-text with ``read_queue`` before any write (ruling 3). Until Task 22 lands, ``write_grid`` therefore
-refuses the P2-P5 and P7 queues and writes nothing. The tests that need a full ``write_grid`` are
-``xfail(strict=True, raises=ValueError)`` under ``NEEDS_T22``; Task 22 removes the marker. The pure
-parts, and P6 (anchors only, no uncharged row) end to end, are tested now.
+p7-reeval bench rows, R10) only from Task 22 on, and ``genset.plan_set`` checks every queue text
+with ``read_queue`` before any write (ruling 3). Until Task 22 lands, ``write_grid`` therefore
+refuses the P2-P5 and P7 queues and writes nothing. The tests that need the real grid on disk are
+under ``needs_t22``: ``xfail(strict=True, raises=PendingTask22)``, where exactly that refusal (and
+no other) becomes ``PendingTask22``. Task 22 removes the marker. The pure parts, P6 (anchors only,
+no uncharged row) end to end, and the write's atomicity on a grid whose bench rows carry a
+category today's reader accepts (``_charged_bench``) are tested now.
 """
 
+import contextlib
 import csv
+import functools
 import hashlib
+import importlib.util
 import io
 import shutil
 import subprocess
@@ -50,18 +55,39 @@ from jepa_mu.runner.resolve import (
 REPO = Path(__file__).resolve().parents[2]
 TOOL = REPO / "tools" / "gen_configs.py"
 PHASES = ("p2", "p3", "p4", "p5", "p6", "p7")
+TRAIN = PHASES[:-1]
 SC_B = {"sc35": "sc35b"}  # L0-B, the central choice
+T22_REFUSAL = "budget category 'uncharged' is not one of"  # today's read_queue, before Task 22
 
-NEEDS_T22 = pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="R-T23a: read_queue accepts the `uncharged` lrsel/cap/p7-reeval rows only from Task 22 "
-    "(R10); until then write_set's own read_queue check (ruling 3) refuses the P2-P5 and P7 "
-    "queues before any write. Task 22 removes this marker.",
-)
+
+class PendingTask22(Exception):
+    """Today's ``read_queue`` refused an ``uncharged`` bench row: Task 22's R10 is not in yet."""
+
+
+def needs_t22(test):
+    """R-T23a: the test needs Task 22. Exactly the ``uncharged`` refusal becomes PendingTask22,
+    which is the one outcome the strict xfail accepts; any other error, or a pass, fails it."""
+
+    @functools.wraps(test)
+    def wrapper(*args, **kwargs):
+        try:
+            return test(*args, **kwargs)
+        except ValueError as e:
+            if T22_REFUSAL in str(e):
+                raise PendingTask22(str(e)) from e
+            raise
+
+    return pytest.mark.xfail(
+        strict=True,
+        raises=PendingTask22,
+        reason="R-T23a: read_queue accepts the `uncharged` lrsel/cap/p7-reeval rows only from "
+        "Task 22 (R10); until then plan_set's read_queue check (ruling 3) refuses the P2-P5 and "
+        "P7 queues before any write. Task 22 removes this marker.",
+    )(wrapper)
 
 
 def _tool(*argv: str) -> subprocess.CompletedProcess:
+    """The real entrypoint: ``python -I tools/gen_configs.py`` (about 2 s of imports a call)."""
     return subprocess.run(
         [sys.executable, "-I", str(TOOL), *map(str, argv)],
         capture_output=True,
@@ -71,12 +97,46 @@ def _tool(*argv: str) -> subprocess.CompletedProcess:
     )
 
 
+@functools.cache
+def _tool_module():
+    spec = importlib.util.spec_from_file_location("gen_configs_under_test", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _main(*argv: str) -> subprocess.CompletedProcess:
+    """The tool's ``main`` in this process, as ``_tool`` reports it: exit code, stdout, stderr.
+    For the argument cases, which would otherwise pay the subprocess's imports each."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = _tool_module().main([str(a) for a in argv])
+        except SystemExit as e:
+            rc = e.code
+    return subprocess.CompletedProcess(argv, rc, out.getvalue(), err.getvalue())
+
+
 def _ok(r: subprocess.CompletedProcess) -> None:
-    """A tool run that must succeed. Its one known refusal before Task 22 is re-raised as the
-    ValueError ``NEEDS_T22`` expects; anything else fails the test outright."""
-    if r.returncode == 1 and "'uncharged'" in r.stderr:
+    """A tool run that must succeed. The ``uncharged`` refusal is re-raised as the ValueError
+    ``needs_t22`` turns into PendingTask22; anything else fails the test outright."""
+    if r.returncode == 1 and T22_REFUSAL in r.stderr:
         raise ValueError(r.stderr)
     assert r.returncode == 0, r.stderr
+
+
+def _charged_bench(monkeypatch):
+    """Give the grid's bench rows a category today's ``read_queue`` accepts, so a whole grid can
+    be planned and written before Task 22 (for the write's atomicity, not its bytes)."""
+    real = grid.queue_rows
+
+    def rows(phase, runs):
+        return [
+            {**r, "budget_category": "reserve/tuning"} if r["kind"] == "bench" else r
+            for r in real(phase, runs)
+        ]
+
+    monkeypatch.setattr(grid, "queue_rows", rows)
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -114,6 +174,12 @@ def _p6_on_disk(root: Path, g3=None):
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _sha256sum_c(root: Path, manifest: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["sha256sum", "-c", manifest], cwd=root, capture_output=True, text=True, check=False
+    )
 
 
 @pytest.fixture(scope="module")
@@ -249,6 +315,22 @@ def test_cells_rows_refuses_a_malformed_record():
     )
     with pytest.raises(ValueError, match="anchor"):  # 05 P6: the anchors are in_grid = false
         cells_rows(replace(g3, cells=anchor_in))
+    # the cells must be the record's own: the pre-G3 list under g3.swaps (Minor 7)
+    with pytest.raises(ValueError, match="sc35b"):
+        cells_rows(replace(synthetic_g3(swaps=SC_B), swaps={}))
+    with pytest.raises(ValueError, match="sc35c"):
+        cells_rows(replace(synthetic_g3(swaps=SC_B), swaps={"sc35": "sc35c"}))
+    # out of the grid: exactly the anchors and the dropped slot's three cells
+    l1 = synthetic_g3(dropped="adult")
+    with pytest.raises(ValueError, match="adult__b1"):
+        cells_rows(replace(l1, dropped=None))
+    with pytest.raises(ValueError, match="helena__b"):
+        cells_rows(replace(l1, dropped="helena"))
+    with pytest.raises(ValueError, match="cifar100"):
+        cells_rows(replace(g3, dropped="cifar100"))
+    one_out = tuple(replace(c, in_grid=False) if c.cell_id == "forda__b2" else c for c in g3.cells)
+    with pytest.raises(ValueError, match="forda__b2"):
+        cells_rows(replace(g3, cells=one_out))
 
 
 # --------------------------------------------------------------------------- queues (D T-14 - T-16)
@@ -482,15 +564,12 @@ def test_micro_batch_per_cell_and_arm():
 
 def test_write_grid_refuses_before_any_write(tmp_path, monkeypatch):
     # ruling 3, across phases: every queue is checked before cells.csv or any config is written.
-    # The bench rows take a category today's read_queue accepts, so that the one refusal is the
-    # bad row planted in the LAST phase's queue (this test does not depend on Task 22).
-    real = grid.queue_rows
+    # The one refusal is the bad row planted in the LAST phase's queue.
+    _charged_bench(monkeypatch)
+    charged = grid.queue_rows
 
     def bad_p7(phase, runs):
-        rows = [
-            {**r, "budget_category": "reserve/tuning"} if r["kind"] == "bench" else r
-            for r in real(phase, runs)
-        ]
+        rows = charged(phase, runs)
         if phase == "p7":
             rows[0] = {**rows[0], "budget_category": "row99/bogus"}
         return rows
@@ -502,7 +581,61 @@ def test_write_grid_refuses_before_any_write(tmp_path, monkeypatch):
     assert _tree(tmp_path) == {}
 
 
-@NEEDS_T22
+@pytest.mark.slow  # 11-12 s: five whole-grid writes, two of them refused and one crashed
+def test_write_grid_is_all_or_nothing(tmp_path, monkeypatch):
+    # R-T23b: a conflict in any phase leaves the tree byte-unchanged; a crash part-way leaves a
+    # prefix that the same call completes, byte for byte as an uninterrupted write
+    _charged_bench(monkeypatch)
+    g3 = synthetic_g3(swaps=SC_B)
+    out, results = tmp_path / "grid" / "configs", tmp_path / "grid" / "results"
+    (out / "runs").mkdir(parents=True)
+    stale = out / "runs" / "p5-helena-b1-jepa-s9.yaml"  # a p5 config that no queue lists
+    stale.write_text("x: 1\n", encoding="utf-8")
+    snap = _tree(tmp_path)
+    with pytest.raises(ValueError, match="p5-helena-b1-jepa-s9"):
+        write_grid(g3, out_root=out, results_root=results)
+    assert _tree(tmp_path) == snap
+    stale.unlink()
+    edited = out / "runs" / "p4-sc35b-b1-jepa-s0.yaml"  # a hand-edited p4 config
+    edited.write_text("edited: true\n", encoding="utf-8")
+    snap = _tree(tmp_path)
+    with pytest.raises(FileExistsError, match="p4-sc35b-b1-jepa-s0"):
+        write_grid(g3, out_root=out, results_root=results)
+    assert _tree(tmp_path) == snap
+    edited.unlink()
+
+    clean = tmp_path / "clean"
+    write_grid(g3, out_root=clean / "configs", results_root=clean / "results")
+    reference = _tree(clean)
+    # R-T23f: P7 pins nothing, so it has no manifest; every manifest written checks
+    assert "configs/runs/MANIFEST-p7.sha256" not in reference
+    for phase in TRAIN:
+        r = _sha256sum_c(clean, f"configs/runs/MANIFEST-{phase}.sha256")
+        assert r.returncode == 0 and r.stdout.count(": OK\n") == len(r.stdout.splitlines())
+
+    real = genset.atomic_write_bytes
+
+    def crash_at_p4_queue(path, data):
+        if Path(path).name == "p4a.csv":
+            raise OSError("simulated crash")
+        real(path, data)
+
+    monkeypatch.setattr(genset, "atomic_write_bytes", crash_at_p4_queue)
+    with pytest.raises(OSError, match="simulated crash"):
+        write_grid(g3, out_root=out, results_root=results)
+    partial = _tree(tmp_path / "grid")
+    assert {k for k in partial if k.startswith("configs/queues/")} == {
+        "configs/queues/p2a.csv",
+        "configs/queues/p3a.csv",
+    }
+    assert not any(k.startswith(("configs/runs/p5-", "configs/runs/p6-")) for k in partial)
+    assert all(reference[k] == v for k, v in partial.items())  # a prefix of the clean write
+    monkeypatch.setattr(genset, "atomic_write_bytes", real)
+    write_grid(g3, out_root=out, results_root=results)
+    assert _tree(tmp_path / "grid") == reference
+
+
+@needs_t22
 def test_write_grid_writes_every_phase_once(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -515,10 +648,12 @@ def test_write_grid_writes_every_phase_once(tmp_path):
         assert [{k: r[k] for k in genset.ROW_FIELDS} for r in rows] == queue_rows(
             phase, runs.get(phase, {})
         )
+    assert not (out / "runs" / "MANIFEST-p7.sha256").exists()  # R-T23f
+    for phase in TRAIN:
         pins = genset.read_manifest(out / "runs" / f"MANIFEST-{phase}.sha256")
-        assert set(pins) == {f"configs/runs/{rid}.yaml" for rid in runs.get(phase, {})}
-        for rel, digest in pins.items():
-            assert _sha(tmp_path / rel) == digest
+        assert set(pins) == {f"configs/runs/{rid}.yaml" for rid in runs[phase]}
+        r = _sha256sum_c(tmp_path, f"configs/runs/MANIFEST-{phase}.sha256")
+        assert r.returncode == 0 and r.stdout.count(": OK\n") == len(pins), r.stdout
     snap = _tree(tmp_path)
     assert write_grid(g3, out_root=out, results_root=results) == []  # a repeat is a no-op
     assert _tree(tmp_path) == snap
@@ -527,7 +662,7 @@ def test_write_grid_writes_every_phase_once(tmp_path):
     assert _tree(tmp_path) == snap
 
 
-@NEEDS_T22
+@needs_t22
 def test_grid_generation_leaves_p1_bytes(tmp_path):
     # Review Focus 4 (X0.4): the generator and the widened schema leave every P1 byte as it is
     root = tmp_path / "repo"
@@ -544,13 +679,7 @@ def test_grid_generation_leaves_p1_bytes(tmp_path):
         layers_root=root / "configs",
         results_root=root / "results",
     )
-    r = subprocess.run(
-        ["sha256sum", "-c", "configs/runs/MANIFEST-p1.sha256"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    r = _sha256sum_c(root, "configs/runs/MANIFEST-p1.sha256")
     assert r.returncode == 0 and r.stdout.count(": OK\n") == len(r.stdout.splitlines()), r.stdout
     after = _tree(root / "configs")
     assert {rel: after[rel] for rel in p1_before} == p1_before
@@ -566,15 +695,25 @@ def test_grid_generation_leaves_p1_bytes(tmp_path):
 # --------------------------------------------------------------------------- RD-C5, ladder item 3
 
 
+def _draft_pins(results: Path, n: int) -> dict[str, str]:
+    """Amendment n's draft prereg manifest, less the MANIFEST-v1 lines it carries verbatim."""
+    draft = genset.read_manifest(results / f"amendment-{n}-draft" / f"MANIFEST-v1.{n}.sha256.draft")
+    v1 = genset.read_manifest(REPO / "prereg" / "MANIFEST-v1.sha256")
+    assert {k: draft[k] for k in v1} == v1
+    return {k: v for k, v in draft.items() if k not in v1}
+
+
 def test_rd_c5_override_needs_amendment(tmp_path):
     # RD-C5 [frozen reading]: an OOM that recurs at the G3 micro-batch re-runs the WHOLE
     # (cell, arm) set at a lower one, under a new amendment number; never without one
     out, results = _p6_on_disk(tmp_path)
-    r = _tool("--micro-batch-override", "cifar100__b1:jepa:128", "--out", out)
+    runs_root = tmp_path / "runs"
+    (runs_root / "p6-cifar100-b1-jepa-s1").mkdir(parents=True)  # started at the old batch
+    r = _tool("--micro-batch-override", "cifar100__b1:jepa:128", "--out", out)  # the real tool
     assert r.returncode == 2 and "--amendment" in r.stderr
-    before = _tree(out)
+    before, everything = _tree(out), _tree(tmp_path)
     ids = [f"p6-cifar100-b1-jepa-s{k}" for k in (0, 1, 2)]
-    common = ("--out", out, "--results-root", results)
+    common = ("--out", out, "--results-root", results, "--runs-root", runs_root)
     for argv, why in (
         (("cifar100__b1:jepa:128", "--amendment", "1"), "amendment"),  # not above 1
         (("cifar100__b1:jepa:256", "--amendment", "2"), "lower"),  # not a fallback
@@ -582,11 +721,17 @@ def test_rd_c5_override_needs_amendment(tmp_path):
         (("cifar100__b1:sup:128", "--amendment", "2"), "sup"),  # the anchor trains Arm P only
         (("cifar100__b1-jepa-128", "--amendment", "2"), "CELL:ARM:N"),
     ):
-        r = _tool("--micro-batch-override", *argv, *common)
+        r = _main("--micro-batch-override", *argv, *common)
         assert r.returncode == 2 and why in r.stderr, (argv, r.stderr)
-        assert _tree(out) == before
-    r = _tool("--micro-batch-override", "cifar100__b1:jepa:128", "--amendment", "2", *common)
+        assert _tree(tmp_path) == everything
+    r = _main("--micro-batch-override", "cifar100__b1:jepa:128", "--amendment", "2", *common)
     assert r.returncode == 0, r.stderr
+    # R-T23e: the set's started run, and what the executor does with it; R-T23d (c): PF05
+    assert "p6-cifar100-b1-jepa-s1" in r.stdout and ".failed.{n}" in r.stdout
+    assert (
+        "PF05 refuses every queue row until amendment 2 is filed and tagged (prereg-v1.2)"
+        in r.stdout
+    )
     after = _tree(out)
     record = "runs/superseded/amendment-2"
     for rid in ids:
@@ -602,42 +747,77 @@ def test_rd_c5_override_needs_amendment(tmp_path):
     }
     untouched.pop("runs/MANIFEST-p6.sha256")
     assert {k: after[k] for k in untouched} == untouched  # b3's configs and the queue
-    pins = genset.read_manifest(out / "runs" / "MANIFEST-p6.sha256")
-    assert all(_sha(tmp_path / rel) == digest for rel, digest in pins.items())
-    old_pins = genset.read_manifest(
-        out / "runs" / "superseded" / "amendment-2" / "MANIFEST-p6.sha256"
-    )
-    assert {rel for rel in pins if pins[rel] != old_pins[rel]} == {
-        f"configs/runs/{rid}.yaml" for rid in ids
+    assert _sha256sum_c(tmp_path, "configs/runs/MANIFEST-p6.sha256").returncode == 0
+    # R-T23d (a): the old manifest still checks, through its record
+    assert genset.verify_record(out, 2, "MANIFEST-p6.sha256") == 6
+    assert _sha256sum_c(tmp_path, f"configs/{record}/MANIFEST-p6.sha256").returncode != 0
+    # R-T23d (c): amendment 2's draft prereg manifest pins the new per-phase manifest and records
+    pins = _draft_pins(results, 2)
+    assert set(pins) == {
+        "configs/runs/MANIFEST-p6.sha256",
+        f"configs/{record}/MANIFEST-p6.sha256",
+        *(f"configs/{record}/{rid}.yaml" for rid in ids),
     }
-    r = _tool("--micro-batch-override", "cifar100__b1:jepa:128", "--amendment", "2", *common)
+    assert all(_sha(tmp_path / rel) == digest for rel, digest in pins.items())
+
+    r = _main("--micro-batch-override", "cifar100__b1:jepa:128", "--amendment", "2", *common)
     assert r.returncode == 0 and _tree(out) == after  # the same amendment again: a no-op
-    written = micro_batch_override(
-        "cifar100__b3:jepa:64", amendment=3, out_root=out, results_root=results
+    b3 = micro_batch_override(
+        "cifar100__b3:jepa:64", amendment=3, out_root=out, results_root=results, runs_root=runs_root
     )
-    assert sorted(p.name for p in written if p.parent == out / "runs") == [
+    assert (b3.amendment, b3.started) == (3, ())
+    assert sorted(p.name for p in b3.written if p.parent == out / "runs") == [
         f"p6-cifar100-b3-jepa-s{k}.yaml" for k in (0, 1, 2)
     ]
+    # each record still checks with a later amendment's on top
+    assert genset.verify_record(out, 2, "MANIFEST-p6.sha256") == 6
+    assert genset.verify_record(out, 3, "MANIFEST-p6.sha256") == 6
+    assert set(_draft_pins(results, 3)) == {
+        "configs/runs/MANIFEST-p6.sha256",
+        "configs/runs/superseded/amendment-3/MANIFEST-p6.sha256",
+        *(f"configs/runs/superseded/amendment-3/p6-cifar100-b3-jepa-s{k}.yaml" for k in (0, 1, 2)),
+    }
 
 
-@NEEDS_T22
+def test_rd_c5_override_resumes_after_a_crash(tmp_path, monkeypatch):
+    # Minor 1: a crash between the config writes and the manifest rewrite leaves live configs
+    # their pins do not match; the same call again finishes the supersede, byte for byte
+    spec, n = "cifar100__b1:jepa:128", 2
+    runs_root = tmp_path / "runs"
+    clean_out, clean_results = _p6_on_disk(tmp_path / "clean")
+    micro_batch_override(
+        spec, amendment=n, out_root=clean_out, results_root=clean_results, runs_root=runs_root
+    )
+    out, results = _p6_on_disk(tmp_path / "crash")
+    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    real = genset.atomic_write_bytes
+
+    def crash(path, data):
+        if Path(path) == out / "runs" / "MANIFEST-p6.sha256":
+            raise OSError("simulated crash before the manifest rewrite")
+        real(path, data)
+
+    monkeypatch.setattr(genset, "atomic_write_bytes", crash)
+    with pytest.raises(OSError, match="simulated crash"):
+        micro_batch_override(spec, amendment=n, **common)
+    monkeypatch.setattr(genset, "atomic_write_bytes", real)
+    assert _sha256sum_c(tmp_path / "crash", "configs/runs/MANIFEST-p6.sha256").returncode != 0
+    snap = _tree(tmp_path / "crash")
+    with pytest.raises(ValueError, match="interrupted supersede of amendment 3"):
+        micro_batch_override(spec, amendment=3, **common)  # only amendment 2 may resume it
+    assert _tree(tmp_path / "crash") == snap
+    micro_batch_override(spec, amendment=n, **common)
+    assert _tree(tmp_path / "crash") == _tree(tmp_path / "clean")
+
+
+@needs_t22
 def test_rd_c5_override_reemits_the_sweep_too(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
     write_grid(g3, out_root=out, results_root=results)
     before = _tree(out)
-    _ok(
-        _tool(
-            "--micro-batch-override",
-            "forda__b1:sup:128",
-            "--amendment",
-            "2",
-            "--out",
-            out,
-            "--results-root",
-            results,
-        )
-    )
+    argv = ("forda__b1:sup:128", "--amendment", "2", "--out", out, "--results-root", results)
+    _ok(_main("--micro-batch-override", *argv, "--runs-root", tmp_path / "runs"))
     after = _tree(out)
     record = "runs/superseded/amendment-2/"
     changed = {k for k in after if not k.startswith(record) and before.get(k) != after[k]}
@@ -649,6 +829,7 @@ def test_rd_c5_override_reemits_the_sweep_too(tmp_path):
         record + k.removeprefix("runs/") for k in changed
     }
     assert after["queues/p2a.csv"] == before["queues/p2a.csv"]
+    assert genset.verify_record(out, 2, "MANIFEST-p2.sha256") == len(grid_runs(g3)["p2"])
 
 
 def test_ladder_drop_hfix(tmp_path):
@@ -658,19 +839,19 @@ def test_ladder_drop_hfix(tmp_path):
     runs_root = tmp_path / "runs"
     (runs_root / "p6-cifar100-b1-jepa-s0").mkdir(parents=True)  # started: it keeps its hfix
     before = _tree(out)
+    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
     with pytest.raises(ValueError, match="amendment"):
-        drop_continuation(
-            ["p6"], amendment=1, out_root=out, results_root=results, runs_root=runs_root
-        )
+        drop_continuation(["p6"], amendment=1, **common)
     with pytest.raises(ValueError, match="p1"):
-        drop_continuation(
-            ["p1"], amendment=2, out_root=out, results_root=results, runs_root=runs_root
-        )
+        drop_continuation(["p1"], amendment=2, **common)
     assert _tree(out) == before
-    written = drop_continuation(
-        ["p6"], amendment=2, out_root=out, results_root=results, runs_root=runs_root
-    )
-    assert out / "runs" / "p6-cifar100-b3-jepa-s0.yaml" in written
+    r = _main("--ladder-drop-hfix", "p6", "--out", out)
+    assert r.returncode == 2 and "--amendment" in r.stderr
+    argv = ("p6", "--amendment", "2", "--out", out, "--results-root", results)
+    r = _main("--ladder-drop-hfix", *argv, "--runs-root", runs_root)
+    assert r.returncode == 0, r.stderr
+    assert "keep their continuation: p6-cifar100-b1-jepa-s0" in r.stdout
+    assert "PF05 refuses every queue row until amendment 2 is filed and tagged" in r.stdout
     after = _tree(out)
     changed = {k for k in before if after[k] != before[k]}
     assert changed == {"runs/p6-cifar100-b3-jepa-s0.yaml", "runs/MANIFEST-p6.sha256"}
@@ -681,21 +862,17 @@ def test_ladder_drop_hfix(tmp_path):
         after["runs/superseded/amendment-2/p6-cifar100-b3-jepa-s0.yaml"]
         == before["runs/p6-cifar100-b3-jepa-s0.yaml"]
     )
+    assert genset.verify_record(out, 2, "MANIFEST-p6.sha256") == 6
+    assert "configs/runs/MANIFEST-p6.sha256" in _draft_pins(results, 2)
     # a run with only a retired attempt (.failed.1) has started too; a repeat is a no-op
     shutil.rmtree(runs_root / "p6-cifar100-b1-jepa-s0")
     (runs_root / "p6-cifar100-b1-jepa-s0.failed.1").mkdir()
-    assert (
-        drop_continuation(
-            ["p6"], amendment=2, out_root=out, results_root=results, runs_root=runs_root
-        )
-        == []
-    )
+    again = drop_continuation(["p6"], amendment=2, **common)
+    assert (again.written, again.started) == ((), ("p6-cifar100-b1-jepa-s0",))
     assert _tree(out) == after
-    r = _tool("--ladder-drop-hfix", "p6", "--out", out)
-    assert r.returncode == 2 and "--amendment" in r.stderr
 
 
-@NEEDS_T22
+@needs_t22
 def test_ladder_drop_hfix_leaves_earlier_phases(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -731,9 +908,33 @@ def test_amendment_text_carries_every_reading_verbatim():
     for r in READINGS.values():
         assert r.reading in text and r.question in text and f"### {r.rid} " in text, r.rid
     assert f"{len(READINGS)} frozen readings" in text
-    for needle in ("L1-B", "sc35 -> sc35b", "adult", "TODO(user)", "DRAFT"):
+    for needle in ("L1-B", "sc35 -> sc35b", "adult", "A07"):
         assert needle in text, needle
     assert text == grid.amendment_text(g3)  # deterministic: no timestamp in the bytes
+
+
+def test_amendment_draft_bytes_are_final(tmp_path):
+    # R-T23c: nothing is left to fill in (the approval is the A07 ledger line), so the bytes
+    # the draft manifest pins are the bytes that get filed
+    g3 = synthetic_g3(swaps=SC_B, dropped="adult")
+    files = [("results/cells.csv", "0" * 64), ("configs/queues/p2a.csv", "1" * 64)]
+    md, manifest = grid.amendment_draft_bytes(g3, files=files)
+    text = md.decode("utf-8")
+    assert "TODO(" not in text and "____" not in text
+    (tmp_path / "m.sha256").write_bytes(manifest)
+    pins = genset.read_manifest(tmp_path / "m.sha256")
+    assert pins[grid.AMENDMENT_PATH] == hashlib.sha256(md).hexdigest()
+    v1 = genset.read_manifest(REPO / "prereg" / "MANIFEST-v1.sha256")
+    assert {k: pins[k] for k in v1} == v1
+    assert set(pins) - set(v1) == {grid.AMENDMENT_PATH, *dict(files)}
+    assert [line.split("  ")[1] for line in manifest.decode().splitlines()] == sorted(pins)
+    # the executor's facts, rendered from g3.json: the longest epoch, the walk, the slot costs
+    assert "120.5 s" in text
+    assert "| L1-B | 170.5 | 205.25 | True |" in text
+    assert "| adult | 20.0 |" in text
+    assert "no grid run has started" in text
+    with pytest.raises(ValueError, match="already pinned"):  # MANIFEST-v1's lines never move
+        grid.amendment_draft_bytes(g3, files=[("prereg/predictions-v1.csv", "2" * 64)])
 
 
 def test_amendment_draft_never_under_prereg(tmp_path):
@@ -742,7 +943,7 @@ def test_amendment_draft_never_under_prereg(tmp_path):
     assert not (REPO / "prereg" / "amendment-1-draft").exists()
 
 
-@NEEDS_T22
+@needs_t22
 def test_amendment_draft_readings_verbatim(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -752,6 +953,7 @@ def test_amendment_draft_readings_verbatim(tmp_path):
     md = grid.draft_amendment(g3, out_dir=draft, out_root=out, results_root=results)
     assert md == draft / "amendment-1-g3-grid-freeze.md"
     text = md.read_text("utf-8")
+    assert "TODO(" not in text
     for r in READINGS.values():
         assert r.reading in text, r.rid
     manifest = genset.read_manifest(draft / "MANIFEST-v1.1.sha256.draft")
@@ -762,7 +964,7 @@ def test_amendment_draft_readings_verbatim(tmp_path):
     assert set(new) == {
         "results/cells.csv",
         *(f"configs/queues/{p}a.csv" for p in PHASES),
-        *(f"configs/runs/MANIFEST-{p}.sha256" for p in PHASES),
+        *(f"configs/runs/MANIFEST-{p}.sha256" for p in TRAIN),  # R-T23f: no MANIFEST-p7
     }
     for rel, digest in new.items():
         assert _sha(tmp_path / rel) == digest, rel
@@ -776,21 +978,28 @@ def test_amendment_draft_readings_verbatim(tmp_path):
 
 
 def test_gen_configs_usage_errors(tmp_path):
+    r = _tool("--out", tmp_path / "configs")  # the real entrypoint, once
+    assert r.returncode == 2 and "--phase" in r.stderr
     for argv, why in (
         (("--phase", "grid"), "--g3"),
         (("--phase", "p1a", "--g3", tmp_path / "g3.json"), "--g3"),
         (("--phase", "p1a", "--amendment", "2"), "--amendment"),
+        (("--phase", "grid", "--g3", tmp_path / "g3.json", "--runs-root", tmp_path), "--runs-root"),
         (("--ladder-drop-hfix", "p6"), "--amendment"),
         (("--micro-batch-override", "x:jepa:128"), "--amendment"),
+        (
+            ("--micro-batch-override", "x:jepa:128", "--tab-caps", tmp_path, "--amendment", "2"),
+            "P1",
+        ),
         (("--phase", "p1a", "--micro-batch-override", "x:jepa:128", "--amendment", "2"), "not"),
         ((), "--phase"),
     ):
-        r = _tool(*argv, "--out", tmp_path / "configs")
+        r = _main(*argv, "--out", tmp_path / "configs")
         assert r.returncode == 2 and why in r.stderr, (argv, r.stderr)
     assert not (tmp_path / "configs").exists()
 
 
-@NEEDS_T22
+@needs_t22
 def test_gen_configs_grid_cli(tmp_path):
     from jepa_mu.analysis.g3 import g3_json_bytes
 

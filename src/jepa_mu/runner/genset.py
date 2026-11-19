@@ -19,6 +19,11 @@ Files, relative to ``out_root`` (the ``configs`` directory), and what a set owns
 The queue's columns are :data:`QUEUE_COLUMNS`. A caller gives rows *without* ``order``; this
 module numbers them from 0 (or from where an appended queue stops).
 
+A set is planned, then applied (R-T23b): :func:`plan_set` runs every refusal below and computes
+every byte, writing nothing; :func:`apply_set` writes them. :func:`write_set` is the two in a row.
+A caller writing several sets at once (``runner.grid.write_grid``) plans them all first, so a
+refusal in any leaves every file as it was.
+
 Refusals, all before the first write (a refused call leaves every file as it was)
 -------------------------------------------------------------------------------
 * **A queue the runner would refuse** (Task 23, controller ruling 3). The queue text this call
@@ -55,10 +60,20 @@ ladder item 3's dropped continuation (C G-15). Their bytes change, which the rul
   superseded (X0.4). A whole-file set only: ``append`` sets are never superseded.
 * The old bytes are **moved** to ``runs/superseded/amendment-{N}/{run_id}.yaml``, and the
   manifest as it stood before amendment N first touched it to
-  ``runs/superseded/amendment-{N}/{manifest}``. Nothing is deleted. Amendments are append-only
-  (05 section 4.4), and the old bytes are evidence: the amendment-1 manifest pins the old
-  per-phase manifest, which pins the old configs, and both stay checkable. The manifest then pins
-  the new bytes.
+  ``runs/superseded/amendment-{N}/{manifest}``, after the configs' records. Nothing is deleted:
+  amendments are append-only (05 section 4.4), and the old bytes are evidence. The live manifest
+  then pins the new bytes.
+* What stays checkable, and how (R-T23d). The prereg manifest of the earlier amendment (e.g.
+  ``MANIFEST-v1.1``) pins the old per-phase manifest, whose bytes are now the record's: hash the
+  record. The record's own lines name the *live* paths, so ``sha256sum -c`` of the record fails
+  on every replaced config; :func:`verify_record` is its check, reading each pinned file from
+  the record that holds it, else from the live file. The chain only holds once amendment N's own
+  prereg manifest pins the new per-phase manifest: until then PF05 (``verify --hash-only``)
+  refuses every queue row, since the filed manifest's pin of the per-phase manifest no longer
+  holds.
+* Numbers only grow. N must be above every amendment that already superseded configs of the
+  same manifest. The same N again is only the resume of an interrupted supersede, and may finish
+  only the changes it recorded.
 * A config that is already as given is left alone, so a repeated call is a no-op. A changed
   config not named in ``supersede`` is still refused.
 """
@@ -69,6 +84,7 @@ import io
 import re
 import tempfile
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from jepa_mu.models.recipes import strict_yaml_load
@@ -82,6 +98,7 @@ SUPERSEDED = "superseded"  # under runs/: amendment-{N}/ holds what amendment N 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _PHASE_RE = re.compile(r"[a-z0-9]+")
 _MANIFEST_RE = re.compile(r"MANIFEST-(.+)\.sha256")
+_RECORD_DIR_RE = re.compile(r"amendment-([1-9][0-9]*)")
 
 
 def read_manifest(path: Path) -> dict[str, str]:
@@ -164,7 +181,62 @@ def _amendment_of(path: Path) -> object:
     return run.get("amendment") if isinstance(run, Mapping) else None
 
 
-def write_set(
+def _record_dirs(out_root: Path) -> dict[int, Path]:
+    """``{N: runs/superseded/amendment-N}`` for every record directory present."""
+    root = repo_path(out_root) / "runs" / SUPERSEDED
+    found = {}
+    for d in root.iterdir() if root.is_dir() else []:
+        if d.is_dir() and (m := _RECORD_DIR_RE.fullmatch(d.name)):
+            found[int(m.group(1))] = d
+    return dict(sorted(found.items()))
+
+
+def record_amendments(out_root: Path, manifest: str) -> list[int]:
+    """The amendments, ascending, whose record directory holds ``manifest``'s record: those
+    that superseded configs ``manifest`` pins."""
+    return [n for n, d in _record_dirs(out_root).items() if (d / manifest).is_file()]
+
+
+def verify_record(out_root: Path, amendment: int, manifest: str) -> int:
+    """Check ``manifest`` as it stood before amendment ``amendment`` (its record in
+    ``runs/superseded/amendment-{N}/``); return the number of pins checked (R-T23d).
+
+    The record's paths name the live files, so a plain ``sha256sum -c`` of it fails on every
+    config an amendment replaced. This is the overlay check: each pinned file is read from the
+    first record directory, at amendment N or above, that holds it (the bytes as they stood
+    before that amendment, unchanged since N since no record in between holds them), else from
+    the live file. Raises ``ValueError`` on a missing record or any pin that does not hold."""
+    out_root = repo_path(out_root)
+    base, dirs = out_root.parent, _record_dirs(out_root)
+    record = out_root / "runs" / SUPERSEDED / f"amendment-{amendment}" / manifest
+    if not record.is_file():
+        raise ValueError(f"{record}: no record of {manifest} for amendment {amendment}")
+    later = [d for n, d in dirs.items() if n >= amendment]
+    pins, bad = read_manifest(record), []
+    for rel, digest in pins.items():
+        name = Path(rel).name
+        held = next((d / name for d in later if (d / name).is_file()), base / rel)
+        if not held.is_file() or sha256_file(held) != digest:
+            bad.append(f"{rel} (read from {_rel(held, base)})")
+    if bad:
+        raise ValueError(f"{record}: {len(bad)} pin(s) do not hold: {bad}")
+    return len(pins)
+
+
+@dataclass(frozen=True)
+class SetPlan:
+    """What :func:`apply_set` writes for one set, every byte computed by :func:`plan_set`.
+
+    ``writes`` is in write order: superseded records first (the old bytes are kept before
+    anything replaces them), then configs, then the queue. ``manifest`` is written last, and is
+    None when its bytes do not change or the set pins nothing (P7, R-T23f)."""
+
+    phase: str
+    writes: tuple[tuple[Path, bytes], ...]
+    manifest: tuple[Path, bytes] | None
+
+
+def plan_set(
     phase: str,
     configs: Mapping[str, dict],
     queue_rows: Sequence[Mapping[str, str]],
@@ -174,19 +246,18 @@ def write_set(
     append: bool = False,
     supersede: Collection[str] = (),
     amendment: int | None = None,
-) -> list[Path]:
-    """Write one set (module docstring); return the files written now: configs, the queue and any
-    superseded record.
+) -> SetPlan:
+    """Run every refusal of one set (module docstring) against the disk as it is now and compute
+    every byte the set would write; write nothing (R-T23b).
 
     ``phase`` names the queue (``queues/{phase}.csv``); ``configs`` maps each run id to its fully
     resolved config dict (``resolve.to_dict`` output), dumped with ``resolve.dump_yaml``;
     ``queue_rows`` holds a ``ROW_FIELDS`` mapping per row, and its ``train`` rows must be exactly
-    the ``configs``. ``manifest`` is the manifest's file name under ``runs/``. The manifest is
-    rewritten (sorted, ``sha256sum`` format) only if its text changes, and is not in the result.
-    ``supersede`` names the configs whose committed bytes amendment ``amendment`` replaces (module
-    docstring, "Superseding"). Raises ``ValueError`` or ``FileExistsError``, having written
-    nothing.
-    """
+    the ``configs``. ``manifest`` is the manifest's file name under ``runs/``, rewritten (sorted,
+    ``sha256sum`` format) only if its text changes. A set that pins nothing writes no manifest:
+    an empty one fails ``sha256sum -c``. ``supersede`` names the configs whose committed bytes
+    amendment ``amendment`` replaces (module docstring, "Superseding"). Raises ``ValueError`` or
+    ``FileExistsError``."""
     if not _PHASE_RE.fullmatch(phase):
         raise ValueError(f"phase {phase!r} is not a name [a-z0-9]+")
     named = _MANIFEST_RE.fullmatch(manifest)
@@ -259,11 +330,11 @@ def write_set(
     in_other = sorted({r["run_id"] for r in rows} & {r["run_id"] for r in other_rows})
     if in_other:
         raise ValueError(f"{phase}: {in_other} are already in another phase's queue")
-    check_queue_text(queue_bytes.decode(), queue_path)  # ruling 3: before any write
+    check_queue_text(queue_bytes.decode(), queue_path)  # ruling 3
     others_train = _train_ids(other_rows)
     carried = {i for i in (others_train | prior_ids) if i.startswith(f"{prefix}-")} - mine
 
-    # --- refusals: nothing has been written yet ---
+    # --- refusals ---
     known_ids = mine | carried
     if stale := sorted(
         p.name for p in runs_dir.glob(f"{prefix}-*.yaml") if p.stem not in known_ids
@@ -297,8 +368,46 @@ def write_set(
     digests = {_rel(p, base): hashlib.sha256(t.encode()).hexdigest() for p, t in texts.items()}
     if append and (moved := sorted(r for r in mine_rel & set(pinned) if pinned[r] != digests[r])):
         raise ValueError(f"{manifest_path}: refusing to change the existing pin of {moved}")
+    records = _supersede_records(texts, configs, supersede, amendment, out_root, manifest)
+    if old_bytes is not None and not append and old_bytes != queue_bytes:
+        raise FileExistsError(
+            f"{queue_path} exists with different content; refusing to overwrite "
+            "a generated file (delete it deliberately to regenerate)"
+        )
+
+    # --- the bytes, in write order ---
+    writes = [(p, data) for p, data in records.items() if not p.exists()]
+    writes += [(p, t.encode()) for p, t in texts.items() if not _holds(p, t.encode())]
+    if old_bytes != queue_bytes:
+        writes.append((queue_path, queue_bytes))
+    entries = kept | digests
+    # sha256sum format sorted by path, as hashing.write_sha256_manifest writes it
+    lines = "".join(f"{entries[r]}  {r}\n" for r in sorted(entries)).encode()
+    if not lines and manifest_path.exists():
+        raise ValueError(f"{manifest_path}: this call would leave it empty; refusing")
+    changed = bool(lines) and not _holds(manifest_path, lines)
+    return SetPlan(phase, tuple(writes), (manifest_path, lines) if changed else None)
+
+
+def _holds(path: Path, data: bytes) -> bool:
+    return path.exists() and path.read_bytes() == data
+
+
+def _supersede_records(
+    texts: Mapping[Path, str],
+    configs: Mapping[str, dict],
+    supersede: frozenset[str],
+    amendment: int | None,
+    out_root: Path,
+    manifest: str,
+) -> dict[Path, bytes]:
+    """``{record: the old bytes it keeps}`` for every config this call changes, refusing any
+    change that is not an amendment-gated supersede (module docstring, "Superseding"). The
+    manifest's own record comes last, so its presence marks a supersede whose config records
+    are all kept."""
+    runs_dir = out_root / "runs"
     record_dir = runs_dir / SUPERSEDED / f"amendment-{amendment}"
-    records: dict[Path, bytes] = {}  # superseded record -> the bytes it keeps
+    records: dict[Path, bytes] = {}
     for path, text in texts.items():
         if not path.exists() or path.read_bytes() == text.encode():
             continue
@@ -329,34 +438,70 @@ def write_set(
         if record.exists() and record.read_bytes() != old:
             raise FileExistsError(f"{record} exists with other bytes than {path}'s; refusing")
         records[record] = old
-    manifest_record = record_dir / manifest
-    if records and manifest_path.exists() and not manifest_record.exists():
-        records[manifest_record] = manifest_path.read_bytes()  # before amendment N touched it
-    if old_bytes is not None and not append and old_bytes != queue_bytes:
-        raise FileExistsError(
-            f"{queue_path} exists with different content; refusing to overwrite "
-            "a generated file (delete it deliberately to regenerate)"
+    if not records:
+        return records
+    # Amendment numbers only grow per manifest (05 section 4.4; Minor 6). The same number again
+    # is only the resume of an interrupted supersede: the manifest's record is written after the
+    # configs', so every config it may still change already has its record.
+    done = record_amendments(out_root, manifest)
+    if done and amendment < done[-1]:
+        raise ValueError(
+            f"amendment {amendment} is below amendment {done[-1]}, which already superseded "
+            f"configs of {manifest}: a new change needs a number above {done[-1]}"
         )
+    if (
+        done
+        and amendment == done[-1]
+        and (new := sorted(r.name for r in records if not r.exists()))
+    ):
+        raise ValueError(
+            f"amendment {amendment} already superseded configs of {manifest}: {new} need a "
+            f"number above {amendment}"
+        )
+    manifest_path, manifest_record = runs_dir / manifest, record_dir / manifest
+    if manifest_path.exists() and not manifest_record.exists():
+        records[manifest_record] = manifest_path.read_bytes()  # before amendment N touched it
+    return records
 
-    # --- writes ---
+
+def apply_set(plan: SetPlan) -> list[Path]:
+    """Write what :func:`plan_set` computed, in its order and the manifest last; return the files
+    written (not the manifest). A file that already holds its planned bytes is skipped, so a plan
+    applied after a crash part-way completes byte for byte."""
     written: list[Path] = []
-    for record, old in records.items():  # the old bytes first: a crash here loses nothing
-        if not record.exists():
-            record.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_bytes(record, old)
-            written.append(record)
-    for path, text in texts.items():
-        if not path.exists() or path.read_bytes() != text.encode():  # new, or superseded
+    for path, data in plan.writes:
+        if not _holds(path, data):
             path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_bytes(path, text.encode())
+            atomic_write_bytes(path, data)
             written.append(path)
-    if old_bytes != queue_bytes:
-        queue_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(queue_path, queue_bytes)
-        written.append(queue_path)
-    entries = kept | digests
-    # sha256sum format sorted by path, as hashing.write_sha256_manifest writes it
-    lines = "".join(f"{entries[r]}  {r}\n" for r in sorted(entries)).encode()
-    if not manifest_path.exists() or manifest_path.read_bytes() != lines:
-        atomic_write_bytes(manifest_path, lines)
+    if plan.manifest is not None and not _holds(*plan.manifest):
+        path, data = plan.manifest
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(path, data)
     return written
+
+
+def write_set(
+    phase: str,
+    configs: Mapping[str, dict],
+    queue_rows: Sequence[Mapping[str, str]],
+    *,
+    out_root: Path,
+    manifest: str,
+    append: bool = False,
+    supersede: Collection[str] = (),
+    amendment: int | None = None,
+) -> list[Path]:
+    """``apply_set(plan_set(...))``: one set, every refusal before the first write. Returns the
+    files written now: configs, the queue and any superseded record (not the manifest)."""
+    plan = plan_set(
+        phase,
+        configs,
+        queue_rows,
+        out_root=out_root,
+        manifest=manifest,
+        append=append,
+        supersede=supersede,
+        amendment=amendment,
+    )
+    return apply_set(plan)

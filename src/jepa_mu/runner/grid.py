@@ -10,10 +10,11 @@ What it writes (Stage B of the freeze, prereg section 1; 05 section 2.4, D G-12,
 * ``results/cells.csv``: the 26 cells (:func:`cells_rows`).
 * ``configs/runs/p{2..6}-*.yaml``: the frozen layer of every grid run (:func:`grid_runs`).
 * ``configs/queues/p{2..7}a.csv``: one queue per phase (:func:`queue_rows`).
-* ``configs/runs/MANIFEST-p{2..7}.sha256``: the per-phase pins PF07 checks.
+* ``configs/runs/MANIFEST-p{2..6}.sha256``: the per-phase pins PF07 checks. P7 has none
+  (R-T23f): it has no config, only its bench row, and an empty manifest fails ``sha256sum -c``.
 * ``results/g3/amendment-1-draft/``: the amendment-1 draft and its draft manifest
-  (:func:`draft_amendment`, R16). It never writes ``prereg/``. The user approves the draft, then
-  the controller files it and tags ``prereg-v1.1``.
+  (:func:`draft_amendment`, R16), final bytes. It never writes ``prereg/``. The user approves
+  the draft (the A07 ledger line), then the controller files it and tags ``prereg-v1.1``.
 
 **cells.csv (RD-D5, R19, G-20).** One row per cell of the post-swap, pre-drop 26-row list, sorted
 by ``cell_id`` in byte order. ``position`` is the row index, stated explicitly. An L1-dropped
@@ -55,21 +56,29 @@ The ``lrsel``, ``cap`` and ``p7-reeval`` rows run on the CPU and are never charg
 their category is ``uncharged``. P7 is that one ``p7-reeval`` row (R4). ``max_resumes`` is 1 for
 a bench row and 3 for a train row (06 section 8.1). The categories are ``budget.category_for``'s.
 
-**Writing (C3, ruling 3).** :func:`write_grid` validates every phase's queue text with
-``queue.read_queue`` before writing anything. It then writes ``cells.csv`` first and types every
-config through ``from_dict`` against that file, so a swapped-in cell such as ``sc35b`` keys on
-its post-swap position. Each phase then goes through ``genset.write_set``, which refuses any
-changed byte. A refusal in one phase leaves the phases already written complete and pinned; a
-repeated call with the same record is a no-op.
+**Writing (C3, ruling 3, R-T23b).** :func:`write_grid` is all or nothing. It checks
+``cells.csv``, types every config through ``from_dict`` against the bytes ``cells.csv`` holds
+(so a swapped-in cell such as ``sc35b`` keys on its post-swap position), and plans all six
+phases with ``genset.plan_set`` against the disk as it was before the call: every refusal,
+``read_queue``'s of each queue included, comes before the first write. The grid's ids and
+manifest prefixes are disjoint per phase, so no plan depends on another's writes. Only then does
+it write ``cells.csv`` and apply the plans, p2 to p7. A crash part-way leaves a prefix that a
+re-run completes byte for byte; a repeated call with the same record is a no-op.
 
 **Re-emits under a later amendment (ruling 4).** Two amendments change configs that are already
 committed, under the same run ids. Both go through ``genset.write_set``'s supersede, which needs
 an amendment number above the original's and moves the old bytes to
-``configs/runs/superseded/amendment-{N}/``.
+``configs/runs/superseded/amendment-{N}/``. Each redrafts amendment N's prereg manifest
+(``MANIFEST-v1.N.sha256.draft``): the per-phase manifest it changed is pinned by the filed
+prereg manifest, so PF05 refuses every queue row until amendment N is filed and tagged
+(``prereg-v1.N``). A supersede interrupted by a crash resumes when the same call runs again.
 
 * RD-C5 [frozen reading], :func:`micro_batch_override`: an OOM that recurs at the G3 micro-batch
-  re-runs the *whole* (cell, arm) set, sweep included, at a lower micro-batch. Retiring the old
-  run directories for the re-execution is the queue's job, not this module's.
+  re-runs the *whole* (cell, arm) set, sweep included, at a lower micro-batch. It returns the
+  set's runs that already have a run directory. Retiring them (A09: ``runs/{id}`` becomes
+  ``runs/{id}.failed.{n}``) is the executor's job, and it must come first: a ``done`` row is
+  never relaunched, so a finished run at the old micro-batch would otherwise sit beside re-runs
+  at the new one, which RD-C5 forbids.
 * C G-15, ladder item 3, :func:`drop_continuation`: the named phases' seed-0 P runs lose the
   continuation. A run that has already started keeps its config, because nothing changes
   mid-run.
@@ -84,6 +93,7 @@ import hashlib
 import re
 import tempfile
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
@@ -181,8 +191,9 @@ _SPEC_RE = re.compile(r"([a-z0-9]+__b[123]):(jepa|sup):(\d+)")
 
 
 def _cells(g3: G3Result) -> list[G3Cell]:
-    """``g3.cells`` in byte order of ``cell_id``, checked: 26 distinct cells (R19), both anchors
-    present and out of the grid (05 P6)."""
+    """``g3.cells`` in byte order of ``cell_id``, checked against the rest of the record: 26
+    distinct cells (R19), exactly the pre-G3 list with ``g3.swaps`` applied, and out of the grid
+    exactly the two anchors (05 P6) and the dropped slot's three cells."""
     cells = sorted(g3.cells, key=lambda c: c.cell_id.encode())
     ids = [c.cell_id for c in cells]
     if len(set(ids)) != len(ids):
@@ -194,10 +205,24 @@ def _cells(g3: G3Result) -> list[G3Cell]:
             f"g3.cells has {len(cells)} cells, want {len(GRID_CELLS_PRE_G3)}: the post-swap, "
             "pre-drop list (R19)"
         )
-    for anchor in GRID_ANCHORS:
-        cell = next((c for c in cells if c.cell_id == anchor), None)
-        if cell is None or cell.in_grid:
-            raise ValueError(f"anchor {anchor} must be one of the 26 cells, with in_grid false")
+    want = set()
+    for cell_id in GRID_CELLS_PRE_G3:
+        dataset, backbone = cell_id.split("__")
+        want.add(f"{g3.swaps.get(dataset, dataset)}__{backbone}")
+    if set(ids) != want:
+        raise ValueError(
+            f"g3.cells is not the pre-G3 list under swaps {dict(g3.swaps)}: extra "
+            f"{sorted(set(ids) - want)}, missing {sorted(want - set(ids))}"
+        )
+    dropped = {f"{g3.dropped}__b{k}" for k in (1, 2, 3)} if g3.dropped else set()
+    if not dropped <= set(ids) or dropped & set(GRID_ANCHORS):
+        raise ValueError(f"g3.dropped {g3.dropped!r} is not a grid slot of g3.cells")
+    out = {c.cell_id for c in cells if not c.in_grid}
+    if out != set(GRID_ANCHORS) | dropped:
+        raise ValueError(
+            f"g3.cells has {sorted(out)} out of the grid, want the anchors {list(GRID_ANCHORS)} "
+            f"and the dropped slot's cells {sorted(dropped)}"
+        )
     return cells
 
 
@@ -466,6 +491,10 @@ def _manifest_name(phase: str) -> str:
     return f"MANIFEST-{phase}.sha256"
 
 
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def write_grid(
     g3: G3Result,
     *,
@@ -473,83 +502,194 @@ def write_grid(
     layers_root: Path = CONFIGS,
     results_root: Path = REPO_ROOT / "results",
 ) -> list[Path]:
-    """Write G3's grid (module docstring, "Writing"); return the files written now, cells.csv
-    first. ``out_root`` is the configs directory written to (``runs/``, ``queues/``),
-    ``layers_root`` the one the layers are read from, ``results_root`` where ``cells.csv`` goes.
-    Refuses any changed byte (``FileExistsError``) and any queue ``read_queue`` would refuse
-    (``ValueError``), the latter before anything is written."""
+    """Write G3's grid, all or nothing (module docstring, "Writing"); return the files written
+    now, cells.csv first. ``out_root`` is the configs directory written to (``runs/``,
+    ``queues/``), ``layers_root`` the one the layers are read from, ``results_root`` where
+    ``cells.csv`` goes. Every refusal comes before the first write: ``FileExistsError`` for a
+    file that exists with other bytes, ``ValueError`` for anything ``genset.plan_set`` refuses
+    (a queue ``read_queue`` would refuse included)."""
     out_root, results_root = repo_path(out_root), repo_path(results_root)
-    cells_bytes = cells_csv_bytes(g3)
+    cells_csv, cells_bytes = results_root / "cells.csv", cells_csv_bytes(g3)
+    if cells_csv.exists() and cells_csv.read_bytes() != cells_bytes:
+        raise FileExistsError(
+            f"{cells_csv} exists with other bytes: the grid is frozen once, at G3 (refusing)"
+        )
     runs = grid_runs(g3, layers_root=layers_root)
-    queues = {phase: queue_rows(phase, runs.get(phase, {})) for phase in GRID_PHASES}
-    for phase, rows in queues.items():  # ruling 3, for every phase before the first write
-        genset.check_queue_text(genset.queue_text(rows), out_root / "queues" / f"{phase}a.csv")
-    cells_csv = results_root / "cells.csv"
-    written: list[Path] = []
-    if cells_csv.exists():
-        if cells_csv.read_bytes() != cells_bytes:
-            raise FileExistsError(
-                f"{cells_csv} exists with other bytes: the grid is frozen once, at G3 (refusing)"
-            )
-    else:
-        cells_csv.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(cells_csv, cells_bytes)
-        written.append(cells_csv)
-    for phase, phase_runs in runs.items():  # C3: typed against the file just written
-        for run_id, cfg in phase_runs.items():
-            if to_dict(from_dict(cfg, cells_csv=cells_csv)) != cfg:
-                raise ValueError(f"{run_id}: does not round-trip through from_dict")
-    for phase in GRID_PHASES:
-        written += genset.write_set(
+    with tempfile.TemporaryDirectory(prefix="grid-c3-") as tmp:
+        typing_csv = Path(tmp) / "cells.csv"  # the bytes cells.csv holds once written (C3)
+        typing_csv.write_bytes(cells_bytes)
+        for phase_runs in runs.values():
+            for run_id, cfg in phase_runs.items():
+                if to_dict(from_dict(cfg, cells_csv=typing_csv)) != cfg:
+                    raise ValueError(f"{run_id}: does not round-trip through from_dict")
+    plans = [  # R-T23b: every phase planned against the disk as it was before the call
+        genset.plan_set(
             f"{phase}a",
             runs.get(phase, {}),
-            queues[phase],
+            queue_rows(phase, runs.get(phase, {})),
             out_root=out_root,
             manifest=_manifest_name(phase),
         )
+        for phase in GRID_PHASES
+    ]
+    written: list[Path] = []
+    if not cells_csv.exists():
+        cells_csv.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(cells_csv, cells_bytes)
+        written.append(cells_csv)
+    for plan in plans:  # p2 to p7: a crash leaves a prefix that a re-run completes
+        written += genset.apply_set(plan)
     return written
 
 
 # --------------------------------------------------------------------------- re-emits (ruling 4)
 
 
+@dataclass(frozen=True)
+class Reemit:
+    """What a re-emit under amendment ``amendment`` did.
+
+    ``written``: the files written now (``genset.apply_set``'s). ``started``: for
+    :func:`micro_batch_override`, the re-emitted set's runs that have a run directory, which the
+    executor must retire before the set re-runs (A09); for :func:`drop_continuation`, the runs
+    that kept their continuation because they had started. ``draft``: amendment N's draft prereg
+    manifest."""
+
+    amendment: int
+    written: tuple[Path, ...]
+    started: tuple[str, ...]
+    draft: Path
+
+    @property
+    def pf05(self) -> str:
+        n = self.amendment
+        return (
+            f"PF05 refuses every queue row until amendment {n} is filed and tagged (prereg-v1.{n})"
+        )
+
+
+_FILED_RE = re.compile(r"MANIFEST-v1((?:\.\d+)*)\.sha256")
+
+
+def _filed(prereg_root: Path) -> list[tuple[tuple[int, ...], Path]]:
+    """The filed prereg manifests, oldest first: ``MANIFEST-v1`` is (), ``-v1.0.1`` (0, 1),
+    ``-v1.1`` (1,). The first number of the suffix is the amendment's (prereg:364-381)."""
+    out = []
+    for path in repo_path(prereg_root).glob("MANIFEST-v1*.sha256"):
+        if m := _FILED_RE.fullmatch(path.name):
+            out.append((tuple(int(x) for x in m.group(1).split(".")[1:]), path))
+    return sorted(out)
+
+
+def _check_unfiled(amendment: object, prereg_root: Path) -> int:
+    """A re-emit's amendment number: at least 2, and above every amendment already filed."""
+    if type(amendment) is not int or amendment < 2:
+        raise UsageRefusal(f"amendment {amendment!r}: want a number >= 2 (amendment 1 is G3's)")
+    if filed := [p.name for v, p in _filed(prereg_root) if v and v[0] >= amendment]:
+        raise UsageRefusal(
+            f"amendment {amendment} is not above the amendments already filed ({filed}): a new "
+            "change needs a new number"
+        )
+    return amendment
+
+
+def _manifest_bytes(base: Mapping[str, str], new: Mapping[str, str], *, replace: bool) -> bytes:
+    """A prereg manifest: ``base`` with ``new``'s lines, sorted by path, ``sha256sum`` format.
+    Without ``replace`` a path of ``new`` that ``base`` already pins is refused."""
+    if not replace and (clash := sorted(set(new) & set(base))):
+        raise ValueError(f"{clash} are already pinned by the base manifest")
+    entries = {**base, **new}
+    return "".join(f"{entries[r]}  {r}\n" for r in sorted(entries)).encode("utf-8")
+
+
+def draft_manifest(
+    amendment: int,
+    *,
+    out_root: Path,
+    results_root: Path = REPO_ROOT / "results",
+    prereg_root: Path = PREREG,
+) -> Path:
+    """Write amendment N's draft prereg manifest; return its path,
+    ``results_root/amendment-{N}-draft/MANIFEST-v1.{N}.sha256.draft`` (R-T23d).
+
+    It is the newest filed prereg manifest with the current pin of every per-phase grid manifest
+    (``configs/runs/MANIFEST-p{2..6}.sha256``) and of every record amendment N keeps
+    (``configs/runs/superseded/amendment-{N}/``), paths relative to the directory that holds
+    ``out_root``. Amendment N is not filed yet, and may still grow (a ladder drop over two
+    phases is two re-emits), so the draft is rewritten from the files each time. The executor
+    files it, with amendment N's own text pinned in it, as ``prereg/MANIFEST-v1.{N}.sha256``."""
+    _check_unfiled(amendment, prereg_root)
+    out_root, results_root = repo_path(out_root), repo_path(results_root)
+    base = out_root.parent
+    filed = _filed(prereg_root)
+    if not filed:
+        raise ValueError(f"{prereg_root}: no filed prereg manifest to build on")
+    new = {}
+    for phase in TRAIN_PHASES:
+        if (path := out_root / "runs" / _manifest_name(phase)).is_file():
+            new[path.relative_to(base).as_posix()] = _sha(path)
+    records = out_root / "runs" / genset.SUPERSEDED / f"amendment-{amendment}"
+    for path in sorted(records.iterdir()) if records.is_dir() else []:
+        new[path.relative_to(base).as_posix()] = _sha(path)
+    data = _manifest_bytes(genset.read_manifest(filed[-1][1]), new, replace=True)
+    path = results_root / f"amendment-{amendment}-draft" / f"MANIFEST-v1.{amendment}.sha256.draft"
+    if not path.exists() or path.read_bytes() != data:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(path, data)
+    return path
+
+
 def _phase_set(
-    phase: str, out_root: Path, cells_csv: Path
+    phase: str, out_root: Path, cells_csv: Path, amendment: int
 ) -> tuple[dict[str, dict], list[dict[str, str]]]:
     """A written phase's configs (typed, canonical) and queue rows (no ``order``). Every config
-    must match its pin: a re-emit starts from the committed bytes, never from an edit."""
+    must match its pin: a re-emit starts from the committed bytes, never from an edit. The one
+    exception is amendment ``amendment``'s own interrupted supersede (a crash before the manifest
+    was rewritten): a live config that states that amendment, whose record under
+    ``superseded/amendment-{N}/`` holds exactly the pinned bytes. The re-run then resumes it."""
     queue = out_root / "queues" / f"{phase}a.csv"
     if not queue.exists():
         raise UsageRefusal(f"{queue} does not exist: generate the grid first (--phase grid)")
     rows = [{k: r[k] for k in genset.ROW_FIELDS} for r in genset.read_queue_rows(queue)]
     pins = genset.read_manifest(out_root / "runs" / _manifest_name(phase))
+    records = out_root / "runs" / genset.SUPERSEDED / f"amendment-{amendment}"
     configs = {}
     for r in rows:
         if r["kind"] != "train":
             continue
         path = out_root / "runs" / f"{r['run_id']}.yaml"
-        rel = path.relative_to(out_root.parent).as_posix()
-        data = path.read_bytes()
-        if pins.get(rel) != hashlib.sha256(data).hexdigest():
-            raise ValueError(f"{path} is not pinned as it is in {_manifest_name(phase)}")
-        configs[r["run_id"]] = to_dict(from_dict(strict_yaml_load(path), cells_csv=cells_csv))
+        pin = pins.get(path.relative_to(out_root.parent).as_posix())
+        doc = strict_yaml_load(path)
+        if pin != _sha(path):
+            record = records / path.name
+            resumed = (
+                record.is_file()
+                and _sha(record) == pin
+                and doc["run"].get("amendment") == amendment
+            )
+            if not resumed:
+                raise ValueError(
+                    f"{path} is not pinned as it is in {_manifest_name(phase)}, and is no "
+                    f"interrupted supersede of amendment {amendment}: restore it"
+                )
+        configs[r["run_id"]] = to_dict(from_dict(doc, cells_csv=cells_csv))
     return configs, rows
 
 
-def _reemit(
+def _plan_reemit(
     phase: str,
-    configs: dict[str, dict],
+    configs: Mapping[str, dict],
     rows: list[dict[str, str]],
     changed: Mapping[str, dict],
     *,
     amendment: int,
     out_root: Path,
     cells_csv: Path,
-) -> list[Path]:
+) -> genset.SetPlan:
     new = dict(configs)
     for run_id, cfg in changed.items():
         new[run_id] = to_dict(from_dict(cfg, cells_csv=cells_csv))  # the resolver's last word
-    return genset.write_set(
+    return genset.plan_set(
         f"{phase}a",
         new,
         rows,
@@ -560,15 +700,12 @@ def _reemit(
     )
 
 
-def _check_amendment(amendment: object, configs: Mapping[str, dict], ids: Sequence[str]) -> int:
-    if type(amendment) is not int or amendment < 2:
-        raise UsageRefusal(f"amendment {amendment!r}: want a number >= 2 (amendment 1 is G3's)")
+def _check_amendment(amendment: int, configs: Mapping[str, dict], ids: Sequence[str]) -> None:
     if low := [i for i in ids if not configs[i]["run"]["amendment"] < amendment]:
         frozen = sorted({configs[i]["run"]["amendment"] for i in low})
         raise UsageRefusal(
             f"amendment {amendment} must be above the amendment(s) {frozen} that froze {low[:3]}"
         )
-    return amendment
 
 
 def micro_batch_override(
@@ -577,14 +714,22 @@ def micro_batch_override(
     amendment: int,
     out_root: Path,
     results_root: Path = REPO_ROOT / "results",
-) -> list[Path]:
+    runs_root: Path = REPO_ROOT / "runs",
+    prereg_root: Path = PREREG,
+) -> Reemit:
     """RD-C5 [frozen reading]: ``CELL:ARM:N`` (e.g. ``forda__b1:sup:128``) re-emits the WHOLE
     (cell, arm) set, its sweep points and every final (an anchor's three runs), at micro-batch
     N, under amendment ``amendment``. An OOM that recurs at the G3 micro-batch is answered for
     every seed at once, never for the failing seed only: seeds at different micro-batches are
     not one protocol (pr:1968). N is a fallback below the current micro-batch (``MB_VALUES``);
-    the amendment must exceed each config's. Returns the files written (``genset.write_set``);
-    a repeat of an applied override is a no-op. Argument errors raise ``UsageRefusal``."""
+    the amendment must exceed each config's and every filed one. A repeat is a no-op, and a
+    repeat after a crash finishes the supersede.
+
+    ``Reemit.started`` lists the set's runs that already have a run directory under
+    ``runs_root``. Retiring them is the executor's job, before the set re-runs (A09:
+    ``runs/{id}`` becomes ``runs/{id}.failed.{n}``): a ``done`` row is never relaunched, so a
+    finished run at the old micro-batch would sit beside re-runs at N, the mix RD-C5 forbids.
+    Argument errors raise ``UsageRefusal``."""
     m = _SPEC_RE.fullmatch(spec)
     if m is None:
         raise UsageRefusal(
@@ -593,12 +738,13 @@ def micro_batch_override(
     cell_id, arm, n = m.group(1), m.group(2), int(m.group(3))
     if n not in MB_VALUES:
         raise UsageRefusal(f"{spec}: micro-batch {n}, want a lower fallback, one of {MB_VALUES}")
+    _check_unfiled(amendment, prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     cells_csv = results_root / "cells.csv"
     for phase in TRAIN_PHASES:
         if not (out_root / "queues" / f"{phase}a.csv").exists():
             continue
-        configs, rows = _phase_set(phase, out_root, cells_csv)
+        configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
         ids = [
             i for i in configs if parse_run_id(i).cell_id == cell_id and parse_run_id(i).arm == arm
         ]
@@ -606,21 +752,25 @@ def micro_batch_override(
             break
     else:
         raise UsageRefusal(f"{spec}: no ({cell_id}, {arm}) runs in any grid queue under {out_root}")
-    current = {configs[i]["trainer"]["micro_batch"] for i in ids}
-    applied = current == {n} and {configs[i]["run"]["amendment"] for i in ids} == {amendment}
-    if applied:
-        return []  # this override is already in place: nothing to supersede
-    if any(not n < mb for mb in current):
-        raise UsageRefusal(f"{spec}: {n} is not lower than the set's micro-batch {sorted(current)}")
-    _check_amendment(amendment, configs, ids)
-    changed = {}
+    target = {}
     for i in ids:
         cfg = to_dict(from_dict(configs[i], cells_csv=cells_csv))
         cfg["trainer"]["micro_batch"], cfg["run"]["amendment"] = n, amendment
-        changed[i] = cfg
-    return _reemit(
-        phase, configs, rows, changed, amendment=amendment, out_root=out_root, cells_csv=cells_csv
+        target[i] = cfg
+    pending = [i for i in ids if configs[i] != target[i]]  # not yet at (N, this amendment)
+    current = sorted({configs[i]["trainer"]["micro_batch"] for i in pending})
+    if any(not n < mb for mb in current):
+        raise UsageRefusal(f"{spec}: {n} is not lower than the set's micro-batch {current}")
+    _check_amendment(amendment, configs, pending)
+    plan = _plan_reemit(
+        phase, configs, rows, target, amendment=amendment, out_root=out_root, cells_csv=cells_csv
     )
+    written = genset.apply_set(plan)
+    started = tuple(i for i in ids if (repo_path(runs_root) / i).exists())
+    draft = draft_manifest(
+        amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
+    )
+    return Reemit(amendment, tuple(written), started, draft)
 
 
 def _started(runs_root: Path, run_id: str) -> bool:
@@ -635,42 +785,47 @@ def drop_continuation(
     out_root: Path,
     results_root: Path = REPO_ROOT / "results",
     runs_root: Path = REPO_ROOT / "runs",
-) -> list[Path]:
+    prereg_root: Path = PREREG,
+) -> Reemit:
     """Ladder item 3 (C G-15; 05 section 5.6): in each of ``phases`` (p2-p6), every seed-0 P run
     that still continues (a P final or an anchor with ``hfix: true``) is re-emitted with
     ``hfix: false`` under amendment ``amendment``, so seed 0 stops at its plateau like seeds 1-2.
-    A run already started under ``runs_root`` keeps its config (nothing changes mid-run), and so
-    does every phase not named. Returns the files written."""
+    A run already started under ``runs_root`` keeps its config (nothing changes mid-run; they
+    are ``Reemit.started``), and so does every phase not named. Every phase is planned before
+    the first write."""
     if not phases or set(phases) - set(TRAIN_PHASES):
         raise UsageRefusal(f"phases {list(phases)}: want grid phases from {TRAIN_PHASES}")
-    if type(amendment) is not int or amendment < 2:
-        raise UsageRefusal(f"amendment {amendment!r}: want a number >= 2 (amendment 1 is G3's)")
+    _check_unfiled(amendment, prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
-    sets = {phase: _phase_set(phase, out_root, cells_csv) for phase in dict.fromkeys(phases)}
-    written: list[Path] = []
-    for phase, (configs, rows) in sets.items():
-        ids = [
-            i for i, cfg in configs.items() if cfg["horizon"]["hfix"] and not _started(runs_root, i)
-        ]
-        if not ids:
-            continue
+    plans, kept = [], []
+    for phase in dict.fromkeys(phases):
+        configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
+        continuing = [i for i, cfg in configs.items() if cfg["horizon"]["hfix"]]
+        kept += [i for i in continuing if _started(runs_root, i)]
+        ids = [i for i in continuing if not _started(runs_root, i)]
         _check_amendment(amendment, configs, ids)
         changed = {}
         for i in ids:
             cfg = to_dict(from_dict(configs[i], cells_csv=cells_csv))
             cfg["horizon"]["hfix"], cfg["run"]["amendment"] = False, amendment
             changed[i] = cfg
-        written += _reemit(
-            phase,
-            configs,
-            rows,
-            changed,
-            amendment=amendment,
-            out_root=out_root,
-            cells_csv=cells_csv,
+        plans.append(
+            _plan_reemit(
+                phase,
+                configs,
+                rows,
+                changed,
+                amendment=amendment,
+                out_root=out_root,
+                cells_csv=cells_csv,
+            )
         )
-    return written
+    written = [path for plan in plans for path in genset.apply_set(plan)]
+    draft = draft_manifest(
+        amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
+    )
+    return Reemit(amendment, tuple(written), tuple(kept), draft)
 
 
 # --------------------------------------------------------------------------- amendment 1
@@ -687,41 +842,57 @@ _CELL_TABLE = (
     "planned_gpu_h_P",
     "planned_gpu_h_S",
 )  # the amendment's cells table: a view of cells.csv, which carries the rest
+_SC_TABLE = (
+    "cell_id",
+    "planned_gpu_h_P",
+    "planned_gpu_h_S",
+    "planned_sweep_point_h_P",
+    "planned_sweep_point_h_S",
+)
 
 
 def _num(v: float) -> str:
     return format_cell(float(v))
 
 
+def _table(columns: Sequence[str], rows: Sequence[Mapping[str, str]]) -> list[str]:
+    return [
+        "| " + " | ".join(columns) + " |",
+        "|" + "---|" * len(columns),
+        *("| " + " | ".join(r[c] for c in columns) + " |" for r in rows),
+    ]
+
+
 def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> str:
-    """The amendment-1 draft's markdown (R16; prereg section 2, 05 section 4.4): what G3
-    changed, the rule that authorized it, the record, every frozen reading verbatim from
-    ``analysis.frozen.READINGS`` (X0.3), the files it freezes (``(path, sha256)`` pairs) and the
-    lines left to the executor and the user. No timestamp: the bytes are the record's."""
+    """Amendment 1's markdown, final bytes (R16, R-T23c; prereg section 2, 05 section 4.4): what
+    G3 changed, the rule that authorized it, the record as ``g3.json`` holds it, every frozen
+    reading verbatim from ``analysis.frozen.READINGS`` (X0.3) and the files it freezes
+    (``(path, sha256)`` pairs). Nothing is left to fill in: the approval is the user's A07
+    ledger line, never an edit of this file, whose sha256 MANIFEST-v1.1 pins. No timestamp."""
     filed = {r["cell_id"]: r for r in load_predictions()}
     rows = cells_rows(g3)
     sc = g3.swaps.get("sc35", "sc35")
     swaps = ", ".join(f"{a} -> {b}" for a, b in sorted(g3.swaps.items())) or "none"
     caps = ", ".join(f"{s} {c}" for s, c in sorted(g3.caps.items())) or "none"
     one = ", ".join(g3.one_class_domains) or "none"
+    lrs = ", ".join(f"{x} = {SWEEP_LRS[x]!r}" for x in SWEEP_SUFFIXES[: g3.sweep_points])
+    sweep_3pt = "not recorded" if g3.sweep_3pt_h is None else f"{_num(g3.sweep_3pt_h)} GPU-h"
     out = [
-        "# Amendment 1: the gate-3 grid freeze (DRAFT)",
+        "# Amendment 1: the gate-3 grid freeze",
         "",
         (
-            "**Status: DRAFT.** Generated by `tools/gen_configs.py --phase grid` from "
-            "`results/g3/g3.json`. It takes effect only after the user approves it in writing, "
-            "as its own ledger line (date, approver, amendment number; A07). The controller then "
-            f"files it as `{AMENDMENT_PATH}`, files `{DRAFT_MANIFEST}` as "
-            "`prereg/MANIFEST-v1.1.sha256`, and tags `prereg-v1.1` (D G-14). It changes no "
-            "Stage A file."
+            "Generated by `tools/gen_configs.py --phase grid` from `results/g3/g3.json`. It takes "
+            "effect once the user approves it: the approval is its own ledger line (date, "
+            "approver, amendment number; A07), never an edit of this file, whose bytes "
+            f"`MANIFEST-v1.1` pins. The controller then files it as `{AMENDMENT_PATH}`, files "
+            f"`{DRAFT_MANIFEST}` as `prereg/MANIFEST-v1.1.sha256`, and tags `prereg-v1.1` "
+            "(D G-14). It changes no Stage A file."
         ),
         "",
         "## What changed (Stage B, prereg section 1)",
         "",
         f"- Combination chosen: **{g3.choice}**.",
-        f"- Sweep grid: {g3.sweep_points} points, "
-        + ", ".join(f"{x} = {SWEEP_LRS[x]!r}" for x in SWEEP_SUFFIXES[: g3.sweep_points])
-        + ".",
+        f"- Sweep grid: {g3.sweep_points} points, {lrs}.",
         f"- Dropped slot (L1): {g3.dropped or 'none'}.",
         f"- Swaps: {swaps}.",
         f"- Tabular time-caps (epochs): {caps}.",
@@ -729,9 +900,7 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
         f"- Thermal discount D: {_num(g3.d_factor)}.",
         f"- Longest measured epoch of a grid run: {_num(g3.longest_epoch_s)} s.",
         f"- Remaining phase smokes (P2-P6, G-18): {_num(g3.smoke_h)} GPU-h.",
-        "- L0-A's 3-point sweep estimate (the 25 h cut): "
-        + ("not recorded" if g3.sweep_3pt_h is None else f"{_num(g3.sweep_3pt_h)} GPU-h")
-        + ".",
+        f"- L0-A's 3-point sweep estimate (the 25 h cut): {sweep_3pt}.",
         "",
         "### Every combination tried (pr:2338-2342)",
         "",
@@ -756,9 +925,7 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
         "",
         "### The 26 cells (`results/cells.csv`; positions per RD-D5)",
         "",
-        "| " + " | ".join(_CELL_TABLE) + " |",
-        "|" + "---|" * len(_CELL_TABLE),
-        *("| " + " | ".join(r[c] for c in _CELL_TABLE) + " |" for r in rows),
+        *_table(_CELL_TABLE, rows),
         "",
         '### The SpeechCommands record (prereg, "the gate-3 record")',
         "",
@@ -775,7 +942,14 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
             for cid in (f"{sc}__b{k}" for k in (1, 2, 3))
         ),
         "",
-        "TODO(executor): the measured s/epoch and the projected block cost, from the G3 report.",
+        (
+            f"Measured at P1 and projected by G3: the longest epoch of a grid run is "
+            f"{_num(g3.longest_epoch_s)} s, and the `{sc}` cells' planned GPU-hours (one final "
+            "and one sweep point of each arm) are below. The whole grid's projected cost is "
+            "the combination table above."
+        ),
+        "",
+        *_table(_SC_TABLE, [r for r in rows if r["dataset"] == sc]),
         "",
         "## Why, and which pre-listed rule authorized it",
         "",
@@ -787,10 +961,7 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
         "",
         "## What had already been observed at the time",
         "",
-        (
-            "TODO(executor): state it. At G3 that is P1's measurements and nothing else: no grid "
-            "run has started, so no benefit data exists."
-        ),
+        ("P1's measurements and nothing else: no grid run has started, so no benefit data exists."),
         "",
         f"## The frozen readings ({len(READINGS)} frozen readings; X0.2, X0.3)",
         "",
@@ -816,27 +987,27 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
     out += [
         "## The files this amendment freezes",
         "",
-        "Besides everything `prereg/MANIFEST-v1.sha256` pins, `MANIFEST-v1.1` pins this file and:",
+        (
+            "Besides everything `prereg/MANIFEST-v1.sha256` pins, `MANIFEST-v1.1` pins this file "
+            "and the files below. P7 has no manifest: it has no config, only its bench row "
+            "(R-T23f)."
+        ),
         "",
         "```",
         *(f"{digest}  {rel}" for rel, digest in files),
         "```",
         "",
-        "## Approval",
-        "",
-        "TODO(user): approved by ________ on ________ (the ledger line, A07).",
-        "",
     ]
     return "\n".join(out)
 
 
-def _write_once(path: Path, data: bytes) -> None:
-    if path.exists():
-        if path.read_bytes() != data:
-            raise FileExistsError(f"{path} exists with other bytes; refusing to overwrite it")
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_bytes(path, data)
+def amendment_draft_bytes(g3: G3Result, *, files: Sequence[tuple[str, str]]) -> tuple[bytes, bytes]:
+    """Amendment 1's two draft files: the markdown, and MANIFEST-v1.1, which is every line of
+    ``prereg/MANIFEST-v1.sha256`` plus the markdown (pinned at ``prereg/``, where it is filed)
+    and ``files``, sorted by path. Pure: no file is written."""
+    text = amendment_text(g3, files=files).encode("utf-8")
+    new = {AMENDMENT_PATH: hashlib.sha256(text).hexdigest(), **dict(files)}
+    return text, _manifest_bytes(genset.read_manifest(MANIFEST_V1), new, replace=False)
 
 
 def draft_amendment(
@@ -847,13 +1018,12 @@ def draft_amendment(
     results_root: Path = REPO_ROOT / "results",
 ) -> Path:
     """R16 (D G-14): write ``out_dir/amendment-1-g3-grid-freeze.md`` and
-    ``out_dir/MANIFEST-v1.1.sha256.draft``; return the amendment's path. The draft manifest is
-    every line of ``prereg/MANIFEST-v1.sha256``, plus the amendment (at ``prereg/``, where it
-    is filed once approved), ``results/cells.csv``, ``configs/queues/p{2..7}a.csv`` and
-    ``configs/runs/MANIFEST-p{2..7}.sha256``. It is sorted by path, with paths relative to the
-    directory that holds ``out_root``. ``out_dir`` may never be under ``prereg/``. ``cells.csv``
-    must be this record's, and every grid file must exist (``write_grid`` first). A repeat is a
-    no-op; other bytes are refused."""
+    ``out_dir/MANIFEST-v1.1.sha256.draft`` (:func:`amendment_draft_bytes`); return the
+    amendment's path. ``files`` are ``results/cells.csv``, ``configs/queues/p{2..7}a.csv`` and
+    ``configs/runs/MANIFEST-p{2..6}.sha256`` (P7 has none, R-T23f), relative to the directory
+    that holds ``out_root``. ``out_dir`` may never be under ``prereg/``. ``cells.csv`` must be
+    this record's, and every grid file must exist (``write_grid`` first). A repeat is a no-op;
+    other bytes are refused, both files checked before either is written."""
     out_dir, out_root = repo_path(out_dir), repo_path(out_root)
     for prereg in (PREREG, out_root.parent / "prereg"):  # the repository's, or a copy's
         if out_dir.resolve().is_relative_to(prereg.resolve()):
@@ -866,7 +1036,7 @@ def draft_amendment(
     paths = [
         cells_csv,
         *(out_root / "queues" / f"{p}a.csv" for p in GRID_PHASES),
-        *(out_root / "runs" / _manifest_name(p) for p in GRID_PHASES),
+        *(out_root / "runs" / _manifest_name(p) for p in TRAIN_PHASES),
     ]
     files = []
     for path in paths:
@@ -874,20 +1044,15 @@ def draft_amendment(
             raise ValueError(f"{path} is missing: run write_grid first")
         if not path.resolve().is_relative_to(base.resolve()):
             raise ValueError(f"{path} is not under {base}, the manifest's root")
-        rel = path.resolve().relative_to(base.resolve()).as_posix()
-        files.append((rel, hashlib.sha256(path.read_bytes()).hexdigest()))
-    text = amendment_text(g3, files=files).encode("utf-8")
-    entries = genset.read_manifest(MANIFEST_V1)
-    new = {AMENDMENT_PATH: hashlib.sha256(text).hexdigest(), **dict(files)}
-    if clash := sorted(set(new) & set(entries)):
-        raise ValueError(f"{clash} are already pinned by {MANIFEST_V1.name}")
-    entries |= new
-    manifest = "".join(f"{entries[r]}  {r}\n" for r in sorted(entries)).encode("utf-8")
+        files.append((path.resolve().relative_to(base.resolve()).as_posix(), _sha(path)))
+    text, manifest = amendment_draft_bytes(g3, files=files)
     md = out_dir / AMENDMENT_FILE
     pairs = ((md, text), (out_dir / DRAFT_MANIFEST, manifest))
     for path, data in pairs:  # both checked before either is written
         if path.exists() and path.read_bytes() != data:
             raise FileExistsError(f"{path} exists with other bytes; refusing to overwrite it")
     for path, data in pairs:
-        _write_once(path, data)
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(path, data)
     return md
