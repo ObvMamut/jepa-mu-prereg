@@ -32,6 +32,10 @@ PF05    the gate-1 hash check: ``jepa_mu.mu.verify --hash-only`` in a clean ``en
 PF06    installed packages == ``uv.lock`` (check 1), and the interpreter is the repo's venv.
 PF07    the run's config bytes match its entry in the config manifest (P1:
         ``configs/runs/MANIFEST-p1.sha256``, ruling R19), and that manifest is committed.
+PF07b   the run's derived layer (Phase 3; D G-11, plan R20): when ``required_derived`` of its
+        typed config is non-empty (a P final, an S sweep point, an S final),
+        ``configs/derived/{id}.json`` holds exactly those keys and its sha256 is its
+        ``results/derived.csv`` row's. Vacuous for P1, P sweeps, anchors and Arm R.
 PF08    the disk watchdog is not at ``halt``.
 PF09    on AC power: some power supply has ``type == "Mains"`` and ``online == "1"``.
 PF10    the GPU is idle: ``nvidia-smi --query-compute-apps=pid`` prints nothing. A plain
@@ -76,6 +80,8 @@ from jepa_mu.runner.env import (
     tail_text,
 )
 from jepa_mu.runner.plan import RUN_ID_RE
+from jepa_mu.runner.resolve import REPO_ROOT, ConfigError, derived_path, repo_path, required_derived
+from jepa_mu.runner.sweep import DERIVED_REL, SweepError, derived_record, read_frozen_config
 from jepa_mu.utils.hashing import sha256_file
 
 CLEAN_SCOPE = ("src", "tools", "tests", "configs/base.yaml", "configs/datasets",
@@ -417,6 +423,60 @@ def _pf07_run_config(ctx: PreflightContext) -> list[str]:
     return lines
 
 
+def _pf07b_details(run_id: str, root: Path) -> list[str]:
+    """PF07b's finding for ``run_id`` under ``root`` (it holds ``configs/`` and ``results/``,
+    R21): at most one line, the first failing condition in this order: the config cannot be
+    typed (so whether it needs a derived file is unknown: fail closed), the derived file is
+    missing, its keys or values are not the kind's (``merge_derived``), it has no
+    ``derived.csv`` row, its sha256 is not the row's.
+
+    The config is read typed with root's own ``results/cells.csv`` (``read_frozen_config``),
+    so a G3-swapped cell under a scratch root passes ``_check``; PF07 still hashes bytes only.
+    Which kinds need a file is ``required_derived`` (R20), never "a field is null": a P
+    final's ``compute_cap_gpu_s`` is null by design.
+    """
+    if not RUN_ID_RE.fullmatch(run_id):
+        return [f"run id {run_id!r} does not match the run-id grammar (05:115)"]
+    root = repo_path(root)
+    try:
+        cfg = read_frozen_config(run_id, root=root)
+    except ConfigError as e:
+        return [f"cannot type configs/runs/{run_id}.yaml, so its derived layer is unknown: {e}"]
+    required = required_derived(cfg)
+    if not required:
+        return []
+    path = derived_path(run_id, root)
+    rel = path.relative_to(root)
+    if not path.is_file():
+        return [f"{rel} is missing: a {cfg.run.kind} {cfg.run.arm} run takes {sorted(required)}"]
+    try:
+        read_frozen_config(run_id, root=root, derived=path)
+    except ConfigError as e:
+        return [str(e)]
+    try:
+        record = derived_record(run_id, root=root)
+    except SweepError as e:
+        return [str(e)]
+    if record is None:
+        return [f"{rel} has no row in {DERIVED_REL}"]
+    if (got := sha256_file(path)) != record["sha256"]:
+        return [f"sha256({rel})={got} != {record['sha256']} in {DERIVED_REL}"]
+    return []
+
+
+def _pf07b_derived(ctx: PreflightContext) -> list[str]:
+    if ctx.run_id is None:
+        return []
+    return _pf07b_details(ctx.run_id, ctx.repo_root)
+
+
+def pf07b(run_id: str, *, root: Path = REPO_ROOT) -> list[str]:
+    """PF07b on its own, as ``PREFLIGHT-FAIL PF07b <detail>`` lines (``[]`` = clear): the CPU
+    rehearsal's driver calls it for every train row under its scratch ``root``, since a CPU
+    child's own preflight is test-skipped (I17)."""
+    return [_fail_line("PF07b", d) for d in _pf07b_details(run_id, root)]
+
+
 def _pf08_disk(ctx: PreflightContext) -> list[str]:
     try:
         state = ctx.disk_check(ctx.repo_root)
@@ -501,6 +561,7 @@ CHECKS: dict[str, Callable[[PreflightContext], list[str]]] = {
     "PF05": _pf05_verify,
     "PF06": _pf06_packages,
     "PF07": _pf07_run_config,
+    "PF07b": _pf07b_derived,
     "PF08": _pf08_disk,
     "PF09": _pf09_ac_power,
     "PF10": _pf10_gpu_idle,
@@ -523,8 +584,9 @@ def preflight(ctx: PreflightContext) -> list[str]:
     refusal, so it cannot be mistaken for one.
     """
     found = {pf_id: CHECKS[pf_id](ctx) for pf_id in EVAL_ORDER}
-    return [
-        f"PREFLIGHT-FAIL {pf_id} {' | '.join(detail.splitlines())}"
-        for pf_id in CHECKS
-        for detail in found[pf_id]
-    ]
+    return [_fail_line(pf_id, detail) for pf_id in CHECKS for detail in found[pf_id]]
+
+
+def _fail_line(pf_id: str, detail: str) -> str:
+    """One report line; a multi-line detail is joined with `` | `` (one failure, one line)."""
+    return f"PREFLIGHT-FAIL {pf_id} {' | '.join(detail.splitlines())}"

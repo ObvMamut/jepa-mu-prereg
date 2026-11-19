@@ -19,9 +19,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from fixtures.cells import write_cells
+from fixtures.grid_root import copy_p1_config, grid_config, make_root
 
 from jepa_mu.monitor.disk import DiskState
-from jepa_mu.runner import env
+from jepa_mu.runner import env, plan
 from jepa_mu.runner import preflight as pf
 from jepa_mu.runner.env import (
     LOCK_CHECKED,
@@ -33,6 +35,7 @@ from jepa_mu.runner.env import (
     nvidia_query,
     record_baseline,
 )
+from jepa_mu.runner.plan import GRID_CELLS_PRE_G3
 from jepa_mu.runner.preflight import (
     CHECKS,
     PreflightContext,
@@ -41,6 +44,8 @@ from jepa_mu.runner.preflight import (
     verify_argv,
     verify_manifest_arg,
 )
+from jepa_mu.runner.resolve import ConfigError, derived_path, read_run_config
+from jepa_mu.runner.sweep import derived_table, write_derived
 from jepa_mu.utils.hashing import canonical_json, sha256_file
 
 REPO = Path(__file__).resolve().parents[2]
@@ -545,6 +550,80 @@ def test_pf07_run_config_vs_manifest(tmp_path):
     assert "nope.sha256" in line
 
 
+# --------------------------------------------------------------------------- PF07b (derived layer)
+
+# R20: which kinds take a derived file, and a valid one for each that does
+NEEDS_DERIVED = {
+    "p2-forda-b1-jepa-s1": {"lr": 1e-3},  # P final
+    "p2-forda-b1-sup-s0-lrB": {"compute_cap_gpu_s": 1200.5},  # S sweep (R3: cap_S itself)
+    "p2-forda-b1-sup-s2": {"lr": 3e-4, "compute_cap_gpu_s": 1200.5},  # S final
+}
+# P1, P sweep, anchor, rand: none takes a derived file
+VACUOUS = ("p1-forda-b1-jepa-s0", "p2-forda-b1-jepa-s0-lrA", "p6-cifar100-b1-jepa-s0",
+           "p2-forda-b1-rand-s0")  # fmt: skip
+
+
+def _record(rid: str, fields: dict, root: Path) -> Path:
+    write_derived(rid, fields, written_by="test", inputs_sha256="0" * 64, root=root)
+    return derived_path(rid, root)
+
+
+def test_pf07b_per_kind(tmp_path):
+    # C1 / D G-11: a train row whose kind takes a derived file (R20) needs it, holding exactly
+    # those keys, with the sha256 its derived.csv row records; one line per failing run
+    root = make_root(tmp_path / "root")
+    copy_p1_config(root, VACUOUS[0])
+    for rid in (*VACUOUS[1:], *NEEDS_DERIVED):
+        grid_config(root, rid)
+    for rid in VACUOUS:  # no derived file, and none needed
+        assert pf.pf07b(rid, root=root) == [], rid
+        assert CHECKS["PF07b"](ctx_for(root, run_id=rid)) == [], rid
+    assert CHECKS["PF07b"](ctx_for(root)) == []  # no run: nothing to check
+    for rid, fields in NEEDS_DERIVED.items():
+        (line,) = pf.pf07b(rid, root=root)
+        assert line.startswith("PREFLIGHT-FAIL PF07b ") and "missing" in line, line
+        (detail,) = CHECKS["PF07b"](ctx_for(root, run_id=rid))
+        assert line == f"PREFLIGHT-FAIL PF07b {detail}"
+        path = _record(rid, fields, root)
+        assert pf.pf07b(rid, root=root) == [], rid
+        good = path.read_bytes()
+        # same keys, other bytes: the derived.csv row no longer matches
+        path.write_text(json.dumps({k: v * 2 for k, v in fields.items()}) + "\n", encoding="utf-8")
+        (line,) = pf.pf07b(rid, root=root)
+        assert line.startswith("PREFLIGHT-FAIL PF07b ") and "sha256" in line, line
+        # a key outside required_derived (its sha recorded or not, the line is about the keys)
+        extra = {**fields, "lr": 1e-3} if "lr" not in fields else {**fields, "heartbeat_s": 1.0}
+        path.write_text(json.dumps(extra) + "\n", encoding="utf-8")
+        (line,) = pf.pf07b(rid, root=root)
+        assert line.startswith("PREFLIGHT-FAIL PF07b ") and "keys" in line, line
+        path.write_bytes(good)
+        assert pf.pf07b(rid, root=root) == []
+    # a file with no derived.csv row, and a config PF07b cannot type, fail closed too
+    table = derived_table(root).path
+    table.write_text(table.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    (line,) = pf.pf07b("p2-forda-b1-jepa-s1", root=root)
+    assert "derived.csv" in line
+    for rid in ("p2-forda-b1-jepa-s2", "../../etc/passwd"):
+        (line,) = pf.pf07b(rid, root=root)
+        assert line.startswith("PREFLIGHT-FAIL PF07b "), line
+
+
+def test_pf07b_swapped_cell_scratch_root(tmp_path, monkeypatch):
+    # PF07b types the config with root's cells.csv: a G3-swapped cell (sc35 -> sc35b, RD-D5)
+    # under a scratch --root passes _check, where the repo's default path would refuse it
+    root = make_root(tmp_path / "root")
+    swapped = [c.replace("sc35__", "sc35b__") for c in GRID_CELLS_PRE_G3]
+    write_cells(root / "results" / "cells.csv", swapped)
+    rid = "p4-sc35b-b1-jepa-s0"
+    cfg_path = grid_config(root, rid)
+    _record(rid, {"lr": 1e-3}, root)
+    assert pf.pf07b(rid, root=root) == []
+    monkeypatch.setattr(plan, "CELLS_CSV", tmp_path / "absent" / "cells.csv")
+    with pytest.raises(ConfigError, match="run.cell_int"):
+        read_run_config(cfg_path, root=root / "configs")
+    assert pf.pf07b(rid, root=root) == []  # still: root's cells.csv, not the default
+
+
 # --------------------------------------------------------------------------- PF08 / PF09 / PF10 / PF11
 
 
@@ -615,8 +694,9 @@ def test_pf11_fingerprint(tmp_path):
 @pytest.fixture
 def clone(tmp_path):
     """A clean clone of this checkout's HEAD: the real tag, manifest, prereg and uv.lock, with
-    ``.venv`` linked to the running interpreter's prefix (PF06), a committed run config and its
-    manifest (PF07), and a baseline recorded with the fake GPU (PF11)."""
+    ``.venv`` linked to the running interpreter's prefix (PF06), the committed P1 run config and
+    a test manifest of it (PF07; PF07b types the config, so it is the real one), and a baseline
+    recorded with the fake GPU (PF11)."""
     dst = tmp_path / "repo"
     head = git(REPO, "rev-parse", "HEAD").strip()
     subprocess.run(
@@ -625,7 +705,7 @@ def clone(tmp_path):
     )  # fmt: skip
     git(dst, "checkout", "-q", "--detach", head)
     (dst / ".venv").symlink_to(Path(sys.prefix).resolve(), target_is_directory=True)
-    cfg = write(dst / "configs" / "runs" / f"{RUN_ID}.yaml", "run: test\n")
+    cfg = dst / "configs" / "runs" / f"{RUN_ID}.yaml"  # committed (MANIFEST-p1)
     write(dst / TEST_MANIFEST, f"{sha256_file(cfg)}  configs/runs/{RUN_ID}.yaml\n")
     # -f: the repo's unanchored `runs/` ignore rule also matches configs/runs/ (see report)
     git(dst, "add", "-f", str(cfg), str(dst / TEST_MANIFEST))
@@ -691,8 +771,8 @@ def test_verify_runs_after_everything_it_could_touch(clone, tmp_path):
 
 def test_check_ids_in_spec_order():
     assert list(CHECKS) == [
-        "PF01", "PF02", "PF03", "PF04", "PF04b", "PF05", "PF06", "PF07", "PF08", "PF09", "PF10",
-        "PF11",
+        "PF01", "PF02", "PF03", "PF04", "PF04b", "PF05", "PF06", "PF07", "PF07b", "PF08", "PF09",
+        "PF10", "PF11",
     ]  # fmt: skip
     assert pf.TAG == "prereg-v1" and pf.TAG_COMMIT == "8051120b2a9126be18909a6e428120b18c9b2bf3"
     assert pf.CLEAN_SCOPE == (
