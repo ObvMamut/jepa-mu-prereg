@@ -162,8 +162,8 @@ READINGS: Mapping[str, Reading] = _readings(
         "RD-A3",
         "A G-A3",
         ("eval/rows.py", "analysis/benefit.py"),
-        'The prereg flags "a cell ... iff its MRR" is degenerate, but each cell (and each anchor '
-        "backbone) has 3 Arm P runs, each with its own audit. How does one cell flag come from "
+        "The prereg flags a cell degenerate iff its MRR is below the null's 99.9th percentile, "
+        "but each cell (and each anchor backbone) has 3 Arm P runs, each with its own audit. How does one cell flag come from "
         "three run audits?",
         "Per run: `status=flagged_degenerate` on every row of that run's primary checkpoint "
         "(linear, kNN, attentive, retrieval); hfix rows stay `ok`, because the audit reads only "
@@ -470,7 +470,7 @@ READINGS: Mapping[str, Reading] = _readings(
         "re-sort the list, or inherit the replaced slot's position?",
         "The literal row index (0-based) in `results/cells.csv`, sorted by `cell_id` in byte "
         "order, over the full 26-row list after any swap and before any drop, stored in an "
-        "explicit `position` column (pr:2071-2074). `seed_cell_int` reads it for p2 to p7 and "
+        "explicit `position` column (pr:2071-2075). `seed_cell_int` reads it for p2 to p7 and "
         "falls back to `GRID_CELLS_PRE_G3` when no `cells.csv` exists. Free to change before "
         "P2, impossible after: every grid seed stream depends on it.",
         "seed",
