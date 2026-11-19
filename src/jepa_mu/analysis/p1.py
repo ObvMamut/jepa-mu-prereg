@@ -4,7 +4,9 @@ the R16 eval-timing pass (digest 05 §1.6-§1.8, 06 §2.2; plan Task 15a; ruling
 P1 produces no endpoints. It measures what gate 3 needs to plan the grid on *this* GPU, and it
 runs the G2 smoke pair. This module turns finished P1 run directories into those numbers. It only
 reads run directories (no log is repaired, nothing is trained), and it imports neither the
-training loop nor the runner: they write the files below, and their formats are the contract.
+training loop nor the runner's entry point: they write the files below, and their formats are the
+contract. (``p1_complete`` reads the queue files and ``status.json`` through the runner's own
+readers, so a state is never re-parsed here.)
 
 What a run directory holds (what is read here)
 ----------------------------------------------
@@ -86,7 +88,8 @@ is ``runner.budget.tabular_time_cap`` over its three families' Arm P (``jepa``) 
 "projected full-protocol epoch time, validation included" of the epoch-cap row (pr:1970), at the
 chosen micro-batch; ``None`` = below 50 epochs = infeasible. A14's late-window clause (a timing
 pass >= 40 min uses its own late throughput instead of / D) is not applied here: the 30-epoch
-tabular timing runs are far shorter, and gate 3 owns the projection.
+tabular timing runs are far shorter, and gate 3 owns the projection. ``late_window_epoch_s``
+below is the reader gate 3 calls for it (RD-D6); it changes none of the numbers computed here.
 
 G2 (prereg §6.2, verbatim)
 --------------------------
@@ -156,7 +159,10 @@ from jepa_mu.mediators.snapshots import SLOPE_EPOCHS, Snapshot, snapshot_steps, 
 from jepa_mu.models.encoders import build_encoder
 from jepa_mu.models.recipes import RECIPE_NAMES, load_recipe
 from jepa_mu.runner.budget import tabular_time_cap
+from jepa_mu.runner.plan import parse_run_id
+from jepa_mu.runner.queue import DONE_STATES, read_queue
 from jepa_mu.runner.resolve import CONFIGS, RunConfig, read_run_config, repo_path
+from jepa_mu.runner.run import read_status
 from jepa_mu.train.data import TrainData
 from jepa_mu.utils.log import atomic_write_bytes, complete_lines, encode_csv_line, format_cell
 from jepa_mu.utils.seeding import Arm
@@ -253,7 +259,7 @@ def _peak(summary: Mapping) -> int | None:
     return v
 
 
-def _config(run_dir: Path) -> RunConfig:
+def _refuse_phase_smoke(run_dir: Path) -> None:
     meta = run_dir / META
     if meta.is_file():
         steps = _read_json(meta).get(SMOKE_STEPS_KEY)
@@ -263,6 +269,10 @@ def _config(run_dir: Path) -> RunConfig:
                 "was cut by runner.run --smoke-steps), not a P1 measurement; analyse the P1 runs "
                 "root, never a runs/smoke root"
             )
+
+
+def _config(run_dir: Path) -> RunConfig:
+    _refuse_phase_smoke(run_dir)
     cfg = read_run_config(run_dir / CONFIG)
     if cfg.run.run_id != run_dir.name:
         raise ValueError(f"{run_dir}: config.yaml is run {cfg.run.run_id!r}, not the directory's")
@@ -349,6 +359,128 @@ def steady_state_epoch_s(train_log: Sequence[Mapping[str, str]]) -> dict:
     (all epochs), ``mean_1_5_s`` (epochs 1-5), ``max_s`` (the longest epoch), ``n_epochs``.
     """
     return _summarize(_epoch_walls(train_log))
+
+
+# --------------------------------------------------------------------------- S pilot (G-19)
+
+# G-19: a pilot is censored (its plateau epoch was never reached) when it stopped by anything but
+# the plateau rule. A pilot can only plateau-stop at or after W_ep + patience (pr:1997-1998), so
+# "stopped before the plateau window" needs no branch of its own. Divergence is censored too: the
+# epochs it did train say nothing about where the plateau would have been.
+CENSORED_STOPS = frozenset({"epoch_cap", "hard_ceiling", "compute_cap", "diverged"})
+
+
+@dataclass(frozen=True)
+class SPilot:
+    """One Arm S plateau pilot (``p1-{slot}-b1-sup-s0``), as gate 3 reads it.
+
+    ``wall_per_cuda`` is Σ``epoch_wall_s`` / Σ``gpu_s_epoch``: how much longer the budget clock
+    (suspend-excluded wall) runs than the trainer's CUDA meter, per epoch of this pilot. It is
+    NaN for a pilot that logged no epoch (a first-epoch divergence): there is no ratio to take.
+    """
+
+    slot: str
+    stopped_by: str
+    epochs_trained: int
+    best_epoch: int | None
+    censored: bool
+    epoch_wall_s: tuple[float, ...]
+    gpu_s_epoch: tuple[float, ...]
+    wall_per_cuda: float
+
+
+def s_pilot_summary(run_dir: Path) -> SPilot:
+    """Read a finished Arm S pilot directory. Raises on a missing file or column, on a phase-smoke
+    directory, and on a run that is not an Arm S run; a pilot that never finished (3 failed
+    attempts: no ``train_summary.json``) is the caller's G-19 block, so it raises too."""
+    run_dir = Path(run_dir)
+    _refuse_phase_smoke(run_dir)
+    rid = parse_run_id(run_dir.name)
+    if rid.arm != "sup":
+        raise ValueError(f"{run_dir}: not an Arm S run (arm {rid.arm!r})")
+    summary = _read_json(run_dir / SUMMARY)
+    rows = _read_csv(run_dir / TRAIN_LOG, ("epoch", "epoch_wall_s", "gpu_s_epoch"))
+    wall = tuple(_seconds(r, "epoch_wall_s", run_dir.name) for r in rows)
+    gpu = tuple(_seconds(r, "gpu_s_epoch", run_dir.name) for r in rows)
+    best = summary["best_epoch"]
+    if best is not None and (isinstance(best, bool) or not isinstance(best, int)):
+        raise ValueError(f"{run_dir}: best_epoch must be an int or null, got {best!r}")
+    gpu_total = sum(gpu)
+    return SPilot(
+        slot=rid.dataset,
+        stopped_by=str(summary["stopped_by"]),
+        epochs_trained=int(summary["epochs_trained"]),
+        best_epoch=best,
+        censored=summary["stopped_by"] in CENSORED_STOPS,
+        epoch_wall_s=wall,
+        gpu_s_epoch=gpu,
+        wall_per_cuda=sum(wall) / gpu_total if gpu_total > 0 else math.nan,
+    )
+
+
+# --------------------------------------------------------------------------- A14 late window
+
+
+def _attempt_walls(run_dir: Path) -> list[list[float]]:
+    """``epoch_wall_s`` per attempt, in log order (R18).
+
+    ``train_log.csv`` has no attempt column (loop.py), so ``attempt_start`` events delimit the
+    attempts: a log row belongs to the latest attempt started at or before its ``ts_utc``. A log
+    with no ``attempt_start`` at all (no events file) is one attempt; rows stamped before the
+    first start (a log older than its events) share one group of their own. Timestamps are
+    fixed-width UTC ISO-8601 with ``Z`` (``utils.log.utc_now``), so they compare as strings.
+    """
+    rows = _read_csv(run_dir / TRAIN_LOG, ("epoch_wall_s", "ts_utc"))
+    path = run_dir / EVENTS
+    lines = complete_lines(path.read_bytes()) if path.is_file() else []
+    starts = sorted(e["ts_utc"] for e in map(json.loads, lines) if e.get("kind") == "attempt_start")
+    groups: dict[int, list[float]] = {}
+    for r in rows:
+        k = sum(1 for t in starts if t <= r["ts_utc"])  # 0 = before the first attempt_start
+        groups.setdefault(k, []).append(_seconds(r, "epoch_wall_s", run_dir.name))
+    return [groups[k] for k in sorted(groups)]
+
+
+def late_window_epoch_s(run_dir: Path, lo: float = 2400.0, hi: float = 3600.0) -> float | None:
+    """A14's late-throughput epoch time of a long timing pass (RD-D6), or ``None`` for ÷ D.
+
+    One reading, no switch. A run qualifies through an attempt whose Σ``epoch_wall_s`` is at
+    least ``lo`` (a resume restarts the thermal clock, so two 1,500 s attempts do not make a
+    3,000 s pass). Within a qualifying attempt, an epoch is *wholly inside* the window when its
+    span on the attempt's own cumulative wall clock lies inside ``[lo, hi)``. The value is the
+    median ``epoch_wall_s`` of those epochs, with **no further ÷ D** (the late clock is already
+    the hot machine). ``None`` when no attempt qualifies or the window holds no whole epoch: the
+    caller then projects with ÷ D as before. If several attempts qualify their window epochs are
+    pooled (the run-level median of equally valid hot-clock epochs).
+    """
+    window: list[float] = []
+    for walls in _attempt_walls(Path(run_dir)):
+        if sum(walls) < lo:
+            continue
+        start = 0.0
+        for w in walls:
+            end = start + w
+            if start >= lo and end <= hi:
+                window.append(w)
+            start = end
+    return statistics.median(window) if window else None
+
+
+# --------------------------------------------------------------------------- P1 completeness
+
+
+def p1_complete(runs_root: Path, queues: Sequence[Path]) -> list[str]:
+    """Run ids of the rows in ``queues`` that are not ``done`` or ``gc`` under ``runs_root``
+    (queue order, each id once). ``[]`` means P1 is complete and G3 may run. A run with no
+    ``status.json`` has not started, so it is listed."""
+    runs_root = Path(runs_root)
+    pending: list[str] = []
+    for queue in queues:
+        for row in read_queue(Path(queue)):
+            status = read_status(runs_root / row.run_id)
+            if (status is None or status["state"] not in DONE_STATES) and row.run_id not in pending:
+                pending.append(row.run_id)
+    return pending
 
 
 # --------------------------------------------------------------------------- shape pass

@@ -5,147 +5,62 @@ run.py copy), a ``train_summary.json``, a ``train_log.csv`` written through ``ut
 with the loop's 17 columns, and a ``mediators.jsonl`` written through ``utils.log.JsonlLog`` as
 ``asdict(Snapshot) | {"encoder": "online"}``. Those are the formats the parallel tasks (9, 14b)
 write, so these tests pin what ``analysis.p1`` reads without importing the loop or the runner.
+The builders live in ``tests/fixtures/p1_runs.py`` (plan Task 7), shared with the G3 tests. Task 7
+adds the S-pilot reader, A14's late window (RD-D6, attempts per R18) and ``p1_complete``.
 """
 
 import csv
 import math
-import shutil
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
+from fixtures.p1_runs import (
+    LOG_COLUMNS,
+    MUHI,
+    MULO,
+    REPO,
+    S0,
+    SMOKE_SPE,
+    TIMING_RUN,
+    attempts_dir,
+    drop_snapshot,
+    log_row,
+    make_run_dir,
+    s_pilot_dir,
+    set_state,
+    shape_dir,
+    smoke_dir,
+    snap,
+    timing_dir,
+    write_log,
+    write_mediators,
+    write_queue_file,
+    write_stop,
+    write_summary,
+)
 
 from jepa_mu.analysis import p1
 from jepa_mu.data.masks import MASK_SPECS
 from jepa_mu.data.tokenizers import TOKENIZER_SPECS
-from jepa_mu.mediators.snapshots import Snapshot, snapshot_steps
+from jepa_mu.mediators.snapshots import snapshot_steps
 from jepa_mu.models.encoders import build_encoder
 from jepa_mu.models.recipes import load_recipe
 from jepa_mu.runner.budget import tabular_time_cap
 from jepa_mu.train.checkpoint import write_weights
 from jepa_mu.train.data import SplitTensors, TrainData
-from jepa_mu.utils.log import CsvLog, JsonlLog, atomic_write_json, event
+from jepa_mu.train.loop import TRAIN_LOG_COLUMNS
+from jepa_mu.utils.log import atomic_write_json, event
 
-REPO = Path(__file__).resolve().parents[2]
-RUN_CONFIGS = REPO / "configs" / "runs"
 GIB = 2**30
 CPU = torch.device("cpu")
-MULO, MUHI = "p1-cifar100-b1-jepa-s0-mulo", "p1-cifar100-b1-jepa-s0-muhi"
-SMOKE_SPE = 175  # cifar100: 45,000 train rows // 256
-
-# The loop's train_log.csv columns (Task 9 brief / Task 15a addendum), in order.
-LOG_COLUMNS = (
-    "epoch", "step", "lr", "train_loss", "val_metric", "improved", "best_epoch", "gpu_s_epoch",
-    "gpu_s_cum", "epoch_wall_s", "img_per_s", "t_train_s", "t_val_s", "t_snap_s", "t_ckpt_s",
-    "t_other_s", "ts_utc",
-)  # fmt: skip
 
 
-# --------------------------------------------------------------------------- fixtures
-
-
-def _run_dir(root: Path, run_id: str) -> Path:
-    d = root / run_id
-    d.mkdir(parents=True)
-    shutil.copyfile(RUN_CONFIGS / f"{run_id}.yaml", d / "config.yaml")
-    return d
-
-
-def _log_row(epoch: int, step: int, wall: float, **over) -> dict:
-    row = {c: 0.0 for c in LOG_COLUMNS}
-    row.update(
-        epoch=epoch, step=step, lr=1e-3, train_loss=1.0, val_metric=1.0, improved=False,
-        best_epoch=1, epoch_wall_s=wall, ts_utc="2026-11-19T00:00:00Z",
-    )  # fmt: skip
-    row.update(over)
-    return row
-
-
-def _write_log(run_dir: Path, rows: list[dict]) -> None:
-    log = CsvLog(run_dir / "train_log.csv", LOG_COLUMNS)
-    for r in rows:
-        log.append(r)
-
-
-def _write_summary(run_dir: Path, *, stopped_by: str, epochs: int, steps: int, spe: int,
-                   peak: int | None = None) -> None:  # fmt: skip
-    atomic_write_json(
-        run_dir / "train_summary.json",
-        {
-            "stopped_by": stopped_by,
-            "epochs_trained": epochs,
-            "steps": steps,
-            "best_epoch": epochs,
-            "gpu_s": 1.0,
-            "peak_vram_bytes": peak,
-            "resumed": False,
-            "spe": spe,
-        },
-    )
-
-
-def _write_stop(run_dir: Path, *, stopped_by: str, epoch: int, step: int, ckpt_s: float,
-                final_snapshot_s: float) -> None:  # fmt: skip
-    """The loop's stop order (Task 9 ruling): row, stop-time checkpoint, final snapshot, stop."""
-    event(run_dir, "checkpoint", "trainer", epoch=epoch, step=step, duration_s=ckpt_s)
-    event(run_dir, "stop", "trainer", stopped_by=stopped_by, epoch=epoch, step=step,
-          ckpt_s=ckpt_s, final_snapshot_s=final_snapshot_s)  # fmt: skip
-
-
-def _snap(step: int, spe: int, sv_c, rankme_c: float, roles: tuple[str, ...] = ()) -> Snapshot:
-    sv_c = tuple(float(v) for v in sv_c)
-    return Snapshot(
-        step=step,
-        epoch_frac=step / spe,
-        roles=roles or (("init",) if step == 0 else ("quarter",)),
-        sv=sv_c,
-        sv_c=sv_c,
-        rankme=rankme_c,
-        rankme_c=rankme_c,
-        n_rows=2048,
-        probe_set_hash="medprobe-sha",
-    )
-
-
-def _write_mediators(run_dir: Path, snaps) -> None:
-    log = JsonlLog(run_dir / "mediators.jsonl")
-    for s in snaps:
-        log.append(asdict(s) | {"encoder": "online"})
-
-
-S0 = np.arange(16, 0, -1, dtype=np.float64)  # step-0 centred spectrum, descending
-
-
-def _spectrum_with_count(c: int) -> np.ndarray:
-    """Descending spectrum with exactly ``c`` modes above S0 (kappa = 1, strict)."""
-    return np.concatenate([2.0 * S0[:c], 0.5 * S0[c:]])
-
-
-def _smoke_dir(root: Path, run_id: str, *, slope: float, count: int, epochs: int = 75,
-               nan_val_epoch: int | None = None, class_agrees: bool | None = True,
-               stopped_by: str = "epoch_cap") -> Path:  # fmt: skip
-    """A smoke run: centred RankMe = 10 + slope * step/spe on the early window, and the realized
-    count at the end of epoch 5 equal to ``count``."""
-    d = _run_dir(root, run_id)
-    spe = SMOKE_SPE
-    _write_summary(d, stopped_by=stopped_by, epochs=epochs, steps=epochs * spe, spe=spe)
-    rows = []
-    for e in range(1, epochs + 1):
-        val = math.nan if e == nan_val_epoch else 1.0 / e
-        rows.append(_log_row(e, e * spe, 60.0, val_metric=val))
-    _write_log(d, rows)
-    snaps = []
-    for step in snapshot_steps(spe, epochs * spe):
-        sv = _spectrum_with_count(count) if step == 5 * spe else S0
-        snaps.append(_snap(step, spe, sv, 10.0 + slope * (step / spe)))
-    _write_mediators(d, snaps)
-    atomic_write_json(d / "step0_mu.json", {"run_id": run_id, "class_agrees": class_agrees})
-    return d
-
-
-# --------------------------------------------------------------------------- steady state
+def test_fixture_log_columns_are_the_loops():
+    """tests/fixtures/p1_runs.py restates the loop's columns (it must not import the loop to
+    stay a plain format fixture); this pins the restatement to the real tuple."""
+    assert LOG_COLUMNS == TRAIN_LOG_COLUMNS
 
 
 def test_steady_state():
@@ -196,8 +111,8 @@ def test_choose_micro_batch():
 
 
 def test_g2_verdict_pass(tmp_path):
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
     v = p1.g2_verdict(lo, hi)
     assert v.passed and v.reasons == () and v.notes == ()
     assert v.finished == {"mulo": True, "muhi": True}
@@ -207,23 +122,23 @@ def test_g2_verdict_pass(tmp_path):
 
 
 def test_g2_verdict_equal_slopes_fail(tmp_path):
-    lo = _smoke_dir(tmp_path, MULO, slope=0.3, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.3, count=12)
+    lo = smoke_dir(tmp_path, MULO, slope=0.3, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.3, count=12)
     v = p1.g2_verdict(lo, hi)
     assert not v.passed
     assert v.reasons == ("slope_not_greater",)  # a tie is a fail (strict)
 
 
 def test_g2_verdict_equal_counts_fail(tmp_path):
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=5)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=5)
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=5)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=5)
     v = p1.g2_verdict(lo, hi)
     assert not v.passed and v.reasons == ("count_not_greater",)
 
 
 def test_g2_verdict_74_epochs_fail(tmp_path):
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12, epochs=74)
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12, epochs=74)
     v = p1.g2_verdict(lo, hi)
     assert not v.passed
     assert v.finished == {"mulo": True, "muhi": False}
@@ -232,8 +147,8 @@ def test_g2_verdict_74_epochs_fail(tmp_path):
 
 
 def test_g2_verdict_nan_val_loss_fail(tmp_path):
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3, nan_val_epoch=40)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3, nan_val_epoch=40)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
     v = p1.g2_verdict(lo, hi)
     assert not v.passed and v.finished["mulo"] is False
     assert set(v.reasons) == {"not_finished_mulo", "nonfinite_loss_mulo"}
@@ -241,41 +156,33 @@ def test_g2_verdict_nan_val_loss_fail(tmp_path):
 
 def test_g2_verdict_requires_the_epoch_cap_stop(tmp_path):
     """75 logged epochs are not enough: the run must have stopped at its fixed horizon."""
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12, stopped_by="diverged")
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12, stopped_by="diverged")
     v = p1.g2_verdict(lo, hi)
     assert not v.passed and set(v.reasons) == {"not_finished_muhi", "not_epoch_cap_muhi"}
 
 
 def test_g2_verdict_class_disagreement_never_gates(tmp_path):
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12, class_agrees=False)
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12, class_agrees=False)
     v = p1.g2_verdict(lo, hi)
     assert v.class_agrees == {"mulo": True, "muhi": False}
     assert v.passed and v.reasons == ()
 
 
 def test_g2_verdict_refuses_swapped_dirs(tmp_path):
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
     with pytest.raises(ValueError, match="mulo"):
         p1.g2_verdict(hi, lo)
-
-
-def _drop_snapshot(run_dir: Path, step: int) -> None:
-    path = run_dir / "mediators.jsonl"
-    lines = path.read_text().splitlines(keepends=True)
-    kept = [ln for ln in lines if f'"step":{step},' not in ln]
-    assert len(kept) == len(lines) - 1
-    path.write_text("".join(kept))
 
 
 def test_g2_verdict_missing_epoch5_snapshot_is_undefined(tmp_path):
     """A count with no epoch-5 snapshot is undefined (None), never 0, and fails the gate; the
     short slope is only a note."""
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
-    _drop_snapshot(hi, 5 * SMOKE_SPE)
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
+    drop_snapshot(hi, 5 * SMOKE_SPE)
     v = p1.g2_verdict(lo, hi)
     assert not v.passed and v.counts["muhi"] is None
     assert v.reasons == ("count_undefined_muhi",)
@@ -285,28 +192,155 @@ def test_g2_verdict_missing_epoch5_snapshot_is_undefined(tmp_path):
 def test_g2_verdict_short_slope_is_a_note_not_a_reason(tmp_path):
     """Frozen §6.2 gates on finished, slope and count only: a 20-point slope that is still
     greater, with valid counts that are greater, passes and is noted for the ledger."""
-    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
-    _drop_snapshot(hi, snapshot_steps(SMOKE_SPE, 5 * SMOKE_SPE)[7])  # a quarter step, not 0 or 5
+    lo = smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
+    drop_snapshot(hi, snapshot_steps(SMOKE_SPE, 5 * SMOKE_SPE)[7])  # a quarter step, not 0 or 5
     v = p1.g2_verdict(lo, hi)
     assert v.passed and v.reasons == ()
     assert v.notes == ("slope_points_muhi",)
     assert v.slopes["muhi"] == pytest.approx(0.5) and v.counts == {"mulo": 3, "muhi": 12}
 
 
+# --------------------------------------------------------------------------- A14 late window
+
+
+def test_rd_d6_late_window(tmp_path):
+    """RD-D6 (D T-19): epochs 1-20 at 120 s and 21-30 at 130 s (3,700 s in all). Epochs 21-29
+    lie wholly inside [2400, 3600) (epoch 30 ends at 3700), so the value is their median, 130.0,
+    with no further division by D (the D path would give 120/0.85 = 141.18)."""
+    d = attempts_dir(tmp_path, TIMING_RUN, [[120.0] * 20 + [130.0] * 10])
+    assert p1.late_window_epoch_s(d) == 130.0
+    assert round(120.0 / 0.85, 2) == 141.18  # the path the late window replaces
+    # The window is [lo, hi), epochs wholly inside: the same walls with hi = 3570 drop epoch 29.
+    assert p1.late_window_epoch_s(d, 2400.0, 3570.0) == 130.0
+    assert p1.late_window_epoch_s(d, 2400.0, 2500.0) is None  # epoch 21 ends at 2530
+
+
+def test_rd_d6_empty_window_none(tmp_path):
+    """A 2,400 s run qualifies (sum >= lo) but no epoch starts at or after 2400 s: None, so the
+    caller divides by D."""
+    d = attempts_dir(tmp_path, TIMING_RUN, [[100.0] * 24])
+    assert p1.late_window_epoch_s(d) is None
+    # A run short of lo does not qualify either.
+    short = attempts_dir(tmp_path, "p1-adult-b1-jepa-s0", [[100.0] * 23])
+    assert p1.late_window_epoch_s(short) is None
+
+
+def test_rd_d6_per_attempt(tmp_path):
+    """R18: two attempts of 1,500 s each (3,000 s of log in all) are no 40-minute pass: a resume
+    restarts the thermal clock, so neither attempt qualifies. The same 3,000 s in one attempt
+    does."""
+    two = attempts_dir(tmp_path, TIMING_RUN, [[100.0] * 15, [100.0] * 15])
+    assert p1.late_window_epoch_s(two) is None
+    one = attempts_dir(tmp_path, "p1-adult-b1-jepa-s0", [[100.0] * 30])
+    assert p1.late_window_epoch_s(one) == 100.0
+
+
+def test_rd_d6_attempt_clock_is_the_attempts_own(tmp_path):
+    """The window is on the qualifying attempt's own cumulative time: a short first attempt must
+    not shift the second attempt's epochs into or out of [2400, 3600)."""
+    d = attempts_dir(tmp_path, TIMING_RUN, [[50.0] * 4, [120.0] * 20 + [130.0] * 10])
+    assert p1.late_window_epoch_s(d) == 130.0
+
+
+def test_late_window_without_events_is_one_attempt(tmp_path):
+    d = make_run_dir(tmp_path, TIMING_RUN)
+    write_log(d, [log_row(e, e, 100.0) for e in range(1, 31)])
+    assert p1.late_window_epoch_s(d) == 100.0
+
+
+def test_late_window_needs_its_columns(tmp_path):
+    d = make_run_dir(tmp_path, TIMING_RUN)
+    (d / "train_log.csv").write_text("epoch,epoch_wall_s\n1,1.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="ts_utc"):
+        p1.late_window_epoch_s(d)
+
+
+# --------------------------------------------------------------------------- S pilot
+
+
+def test_s_pilot_censoring(tmp_path):
+    """G-19: anything but a plateau stop is censored, divergence included."""
+    rid = "p1-adult-b1-sup-s0"
+    plateau = s_pilot_dir(
+        tmp_path / "a", rid, stopped_by="plateau", walls=[10.0, 12.0, 14.0],
+        gpus=[8.0, 8.0, 8.0], best_epoch=2,
+    )  # fmt: skip
+    got = p1.s_pilot_summary(plateau)
+    assert not got.censored and (got.slot, got.stopped_by) == ("adult", "plateau")
+    assert (got.epochs_trained, got.best_epoch) == (3, 2)
+    assert got.epoch_wall_s == (10.0, 12.0, 14.0) and got.gpu_s_epoch == (8.0, 8.0, 8.0)
+    assert got.wall_per_cuda == pytest.approx(36.0 / 24.0)
+    diverged = s_pilot_dir(
+        tmp_path / "b",
+        rid,
+        stopped_by="diverged",
+        walls=[10.0, 11.0],
+        gpus=[8.0, 8.0],
+        best_epoch=1,
+    )
+    assert p1.s_pilot_summary(diverged).censored
+    for stop in ("epoch_cap", "hard_ceiling", "compute_cap"):
+        d = s_pilot_dir(
+            tmp_path / stop, rid, stopped_by=stop, walls=[1.0], gpus=[1.0], best_epoch=1
+        )
+        assert p1.s_pilot_summary(d).censored
+    # A pilot that diverged before logging an epoch has no ratio, and no best epoch.
+    empty = s_pilot_dir(
+        tmp_path / "c", rid, stopped_by="diverged", walls=[], gpus=[], best_epoch=None
+    )
+    got = p1.s_pilot_summary(empty)
+    assert got.censored and got.best_epoch is None and math.isnan(got.wall_per_cuda)
+
+
+def test_s_pilot_refuses_non_s_runs_and_missing_columns(tmp_path):
+    p = s_pilot_dir(
+        tmp_path, "p1-adult-b1-sup-s0", stopped_by="plateau", walls=[1.0], gpus=[1.0], best_epoch=1
+    )
+    (p / "train_log.csv").write_text("epoch,epoch_wall_s\n1,1.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="gpu_s_epoch"):
+        p1.s_pilot_summary(p)
+    jepa = timing_dir(tmp_path, TIMING_RUN, 10)
+    with pytest.raises(ValueError, match="not an Arm S run"):
+        p1.s_pilot_summary(jepa)
+
+
+# --------------------------------------------------------------------------- completeness
+
+
+def test_p1_complete(tmp_path):
+    """One running row among done and gc rows: only its id comes back (queue order); a row with
+    no status at all has not started and is listed too."""
+    q1 = write_queue_file(
+        tmp_path / "a.csv",
+        [("p1-adult-b1-jepa-s0", "row1/timing"), ("p1-forda-b1-jepa-s0", "row1/timing")],
+    )
+    q2 = write_queue_file(tmp_path / "b.csv", [("p1-helena-b1-jepa-s0", "row1/timing")])
+    runs = tmp_path / "runs"
+    set_state(runs, "p1-adult-b1-jepa-s0", "done")
+    set_state(runs, "p1-forda-b1-jepa-s0", "running")
+    set_state(runs, "p1-helena-b1-jepa-s0", "gc")
+    assert p1.p1_complete(runs, [q1, q2]) == ["p1-forda-b1-jepa-s0"]
+    set_state(runs, "p1-forda-b1-jepa-s0", "done")
+    assert p1.p1_complete(runs, [q1, q2]) == []
+    (runs / "p1-helena-b1-jepa-s0" / "status.json").unlink()
+    assert p1.p1_complete(runs, [q1, q2]) == ["p1-helena-b1-jepa-s0"]
+    assert p1.p1_complete(runs, [q2, q2]) == ["p1-helena-b1-jepa-s0"]  # each id once
+
+
 # --------------------------------------------------------------------------- shape pass
 
 
 def test_shape_rate_scales_steps_to_the_epoch(tmp_path):
-    d = _run_dir(tmp_path, "p1-sc35-b2-jepa-s0-shape")  # spe 331 > 200: steps are scaled
-    _write_summary(d, stopped_by="max_steps", epochs=0, steps=200, spe=331, peak=int(1.5 * GIB))
+    d = make_run_dir(tmp_path, "p1-sc35-b2-jepa-s0-shape")  # spe 331 > 200: steps are scaled
+    write_summary(d, stopped_by="max_steps", epochs=0, steps=200, spe=331, peak=int(1.5 * GIB))
     # Row 1 holds no checkpoint (there is no epoch 0) and times the 2 cadence snapshots only.
-    _write_log(d, [_log_row(1, 200, 29.0, t_train_s=20.0, t_val_s=5.0, t_snap_s=2.0,
+    write_log(d, [log_row(1, 200, 29.0, t_train_s=20.0, t_val_s=5.0, t_snap_s=2.0,
                             t_ckpt_s=0.0, t_other_s=2.0)])  # fmt: skip
     # step 0 (outside every row), quarters 83 and 166, then the final snapshot at the stop
-    _write_mediators(d, [_snap(0, 331, S0, 10.0), _snap(83, 331, S0, 10.0),
-                         _snap(166, 331, S0, 10.0), _snap(200, 331, S0, 10.0, ("final",))])  # fmt: skip
-    _write_stop(d, stopped_by="max_steps", epoch=1, step=200, ckpt_s=1.5, final_snapshot_s=0.9)
+    write_mediators(d, [snap(0, 331, S0, 10.0), snap(83, 331, S0, 10.0),
+                         snap(166, 331, S0, 10.0), snap(200, 331, S0, 10.0, ("final",))])  # fmt: skip
+    write_stop(d, stopped_by="max_steps", epoch=1, step=200, ckpt_s=1.5, final_snapshot_s=0.9)
     r = p1.shape_rate(d)
     assert r["n_steps"] == 200 and r["n_snapshots"] == 2 and r["spe"] == 331
     assert r["per_step_s"] == pytest.approx(22.0 / 200)
@@ -318,21 +352,21 @@ def test_shape_rate_scales_steps_to_the_epoch(tmp_path):
 
 def test_shape_rate_counts_merged_cadence_records_and_falls_back_to_the_final(tmp_path):
     # spe 12: quarters 3, 6, 9, 12; the final snapshot merges into the step-12 record.
-    d = _run_dir(tmp_path, "p1-forda-b2-jepa-s0-shape")
-    _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
-    _write_log(d, [_log_row(1, 12, 4.0, t_train_s=1.2, t_val_s=0.4, t_snap_s=2.0)])
+    d = make_run_dir(tmp_path, "p1-forda-b2-jepa-s0-shape")
+    write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
+    write_log(d, [log_row(1, 12, 4.0, t_train_s=1.2, t_val_s=0.4, t_snap_s=2.0)])
     roles = {0: ("init",), 12: ("quarter", "final")}
-    _write_mediators(d, [_snap(s, 12, S0, 10.0, roles.get(s, ())) for s in (0, 3, 6, 9, 12)])
-    _write_stop(d, stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.3, final_snapshot_s=0.0)
+    write_mediators(d, [snap(s, 12, S0, 10.0, roles.get(s, ())) for s in (0, 3, 6, 9, 12)])
+    write_stop(d, stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.3, final_snapshot_s=0.0)
     r = p1.shape_rate(d)
     assert r["n_snapshots"] == 4 and r["snap_s"] == pytest.approx(0.5)
     assert r["epoch_s"] == pytest.approx(1.2 + 0.4 + 0.5 + 0.3)
     # An epoch with no cadence snapshot is charged the stop event's final snapshot instead.
-    e = _run_dir(tmp_path / "b", "p1-sc35-b2-jepa-s0-shape")
-    _write_summary(e, stopped_by="max_steps", epochs=0, steps=200, spe=331)
-    _write_log(e, [_log_row(1, 200, 20.0, t_train_s=20.0)])
-    _write_mediators(e, [_snap(0, 331, S0, 10.0), _snap(200, 331, S0, 10.0, ("final",))])
-    _write_stop(e, stopped_by="max_steps", epoch=1, step=200, ckpt_s=1.0, final_snapshot_s=0.7)
+    e = make_run_dir(tmp_path / "b", "p1-sc35-b2-jepa-s0-shape")
+    write_summary(e, stopped_by="max_steps", epochs=0, steps=200, spe=331)
+    write_log(e, [log_row(1, 200, 20.0, t_train_s=20.0)])
+    write_mediators(e, [snap(0, 331, S0, 10.0), snap(200, 331, S0, 10.0, ("final",))])
+    write_stop(e, stopped_by="max_steps", epoch=1, step=200, ckpt_s=1.0, final_snapshot_s=0.7)
     r = p1.shape_rate(e)
     assert r["n_snapshots"] == 0 and r["snap_s"] == pytest.approx(0.7)
 
@@ -341,9 +375,9 @@ def test_shape_rate_replayed_stop_takes_the_stop_checkpoint_time_from_its_event(
     # A child killed between its stopping checkpoint and ``done`` restarts and replays only the
     # stop: that stop event carries ckpt_s 0.0 and replayed True, and the real write time stays
     # in the first process's ``checkpoint`` event (reason "stop").
-    d = _run_dir(tmp_path, "p1-forda-b2-sup-s0-shape")
-    _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
-    _write_log(d, [_log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
+    d = make_run_dir(tmp_path, "p1-forda-b2-sup-s0-shape")
+    write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
+    write_log(d, [log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
     event(d, "checkpoint", "trainer", epoch=1, step=6, reasons=["cadence"], duration_s=9.0)
     event(d, "checkpoint", "trainer", epoch=1, step=12, reasons=["stop"], duration_s=0.25)
     event(d, "stop", "trainer", stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.25,
@@ -354,9 +388,9 @@ def test_shape_rate_replayed_stop_takes_the_stop_checkpoint_time_from_its_event(
     assert r["ckpt_s"] > 0 and r["ckpt_s"] == 0.25
     assert r["epoch_s"] == pytest.approx(1.2 + 0.5 + 0.25)
     # A replayed stop with no stop checkpoint event to take the time from fails loudly.
-    e = _run_dir(tmp_path / "b", "p1-forda-b2-sup-s0-shape")
-    _write_summary(e, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
-    _write_log(e, [_log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
+    e = make_run_dir(tmp_path / "b", "p1-forda-b2-sup-s0-shape")
+    write_summary(e, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
+    write_log(e, [log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
     event(e, "stop", "trainer", stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.0,
           final_snapshot_s=0.0, replayed=True)  # fmt: skip
     with pytest.raises(ValueError, match="stop checkpoint"):
@@ -364,36 +398,21 @@ def test_shape_rate_replayed_stop_takes_the_stop_checkpoint_time_from_its_event(
 
 
 def test_shape_rate_sup_has_no_snapshot_and_refuses_partial_runs(tmp_path):
-    d = _run_dir(tmp_path, "p1-forda-b2-sup-s0-shape")  # spe 12 <= 200: one whole epoch
-    _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
-    _write_log(d, [_log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
+    d = make_run_dir(tmp_path, "p1-forda-b2-sup-s0-shape")  # spe 12 <= 200: one whole epoch
+    write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
+    write_log(d, [log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
     with pytest.raises(ValueError, match="stop event"):
         p1.shape_rate(d)  # the stop-time checkpoint is only in the stop event: fail loudly
-    _write_stop(d, stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.25, final_snapshot_s=0.0)
+    write_stop(d, stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.25, final_snapshot_s=0.0)
     r = p1.shape_rate(d)
     assert r["snap_s"] == 0.0 and r["n_snapshots"] == 0 and r["peak_vram_bytes"] is None
     assert r["epoch_s"] == pytest.approx(1.2 + 0.5 + 0.25)
-    _write_summary(d, stopped_by="max_steps", epochs=0, steps=7, spe=12)
+    write_summary(d, stopped_by="max_steps", epochs=0, steps=7, spe=12)
     with pytest.raises(ValueError, match="steps"):
         p1.shape_rate(d)
 
 
 # --------------------------------------------------------------------------- rates file
-
-
-def _timing_dir(root: Path, run_id: str, spe: int, wall: float = 10.0) -> Path:
-    d = _run_dir(root, run_id)
-    _write_summary(d, stopped_by="epoch_cap", epochs=30, steps=30 * spe, spe=spe)
-    _write_log(d, [_log_row(e, e * spe, wall + (2.0 if e <= 5 else 0.0)) for e in range(1, 31)])
-    return d
-
-
-def _shape_dir(root: Path, run_id: str, spe: int, t_train: float) -> Path:
-    d = _run_dir(root, run_id)
-    _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=spe, spe=spe)
-    _write_log(d, [_log_row(1, spe, t_train + 1.0, t_train_s=t_train, t_val_s=1.0)])
-    _write_stop(d, stopped_by="epoch_cap", epoch=1, step=spe, ckpt_s=0.5, final_snapshot_s=0.0)
-    return d
 
 
 def _rates(path: Path) -> list[dict[str, str]]:
@@ -403,14 +422,14 @@ def _rates(path: Path) -> list[dict[str, str]]:
 
 def test_p1_rates_keying_and_idempotent_rewrite(tmp_path):
     runs = tmp_path / "runs"
-    _timing_dir(runs, "p1-forda-b1-jepa-s0", spe=12)
-    _shape_dir(runs, "p1-forda-b2-sup-s0-shape", spe=12, t_train=4.0)
-    lo = _run_dir(runs, MULO)
-    hi = _run_dir(runs, MUHI)
+    timing_dir(runs, "p1-forda-b1-jepa-s0", spe=12)
+    shape_dir(runs, "p1-forda-b2-sup-s0-shape", spe=12, t_train=4.0)
+    lo = make_run_dir(runs, MULO)
+    hi = make_run_dir(runs, MUHI)
     for d, wall in ((lo, 50.0), (hi, 70.0)):
-        _write_summary(d, stopped_by="epoch_cap", epochs=75, steps=75 * SMOKE_SPE, spe=SMOKE_SPE)
-        _write_log(d, [_log_row(e, e * SMOKE_SPE, wall) for e in range(1, 76)])
-    _run_dir(runs, "p1-adult-b1-jepa-s0")  # config copied, no summary: still running -> skipped
+        write_summary(d, stopped_by="epoch_cap", epochs=75, steps=75 * SMOKE_SPE, spe=SMOKE_SPE)
+        write_log(d, [log_row(e, e * SMOKE_SPE, wall) for e in range(1, 76)])
+    make_run_dir(runs, "p1-adult-b1-jepa-s0")  # config copied, no summary: still running -> skipped
     out = tmp_path / "results" / "p1_rates.csv"
 
     assert p1.p1_rates(runs, out) == out
@@ -441,8 +460,8 @@ def test_p1_rates_keying_and_idempotent_rewrite(tmp_path):
     p1.p1_rates(runs, out)
     assert out.read_bytes() == first
     adult = runs / "p1-adult-b1-jepa-s0"
-    _write_summary(adult, stopped_by="epoch_cap", epochs=30, steps=30 * 137, spe=137)
-    _write_log(adult, [_log_row(e, e * 137, 8.0) for e in range(1, 31)])
+    write_summary(adult, stopped_by="epoch_cap", epochs=30, steps=30 * 137, spe=137)
+    write_log(adult, [log_row(e, e * 137, 8.0) for e in range(1, 31)])
     p1.p1_rates(runs, out)
     again = _rates(out)
     assert len(again) == 4
@@ -457,8 +476,8 @@ def test_phase_smoke_runs_are_refused(tmp_path):
     cut: no P1 measurement. ``p1_rates``, ``shape_rate`` and ``g2_verdict`` refuse it by name and
     write nothing; a normal run's meta.json, which has no such key, changes nothing."""
     runs = tmp_path / "runs"
-    _timing_dir(runs, "p1-forda-b1-jepa-s0", spe=12)
-    shape = _shape_dir(runs, "p1-forda-b2-sup-s0-shape", spe=12, t_train=4.0)
+    timing_dir(runs, "p1-forda-b1-jepa-s0", spe=12)
+    shape = shape_dir(runs, "p1-forda-b2-sup-s0-shape", spe=12, t_train=4.0)
     atomic_write_json(shape / "meta.json", {"run_id": shape.name, "starts": []})
     assert len(_rates(p1.p1_rates(runs, tmp_path / "ok.csv"))) == 2
     atomic_write_json(shape / "meta.json", {"run_id": shape.name, "starts": [], "smoke_steps": 50})
@@ -467,8 +486,8 @@ def test_phase_smoke_runs_are_refused(tmp_path):
     assert not (tmp_path / "smoke.csv").exists()
     with pytest.raises(ValueError, match="smoke_steps=50"):
         p1.shape_rate(shape)
-    lo = _smoke_dir(tmp_path / "g2", MULO, slope=0.1, count=3)
-    hi = _smoke_dir(tmp_path / "g2", MUHI, slope=0.5, count=12)
+    lo = smoke_dir(tmp_path / "g2", MULO, slope=0.1, count=3)
+    hi = smoke_dir(tmp_path / "g2", MUHI, slope=0.5, count=12)
     assert p1.g2_verdict(lo, hi).passed
     atomic_write_json(hi / "meta.json", {"smoke_steps": 4})
     with pytest.raises(ValueError, match="a phase-smoke run"):
@@ -542,7 +561,7 @@ def two_threads():
 
 @pytest.mark.usefixtures("tf32_off", "two_threads")
 def test_eval_timing_seconds_only(tmp_path, monkeypatch):
-    d = _run_dir(tmp_path, MULO)
+    d = make_run_dir(tmp_path, MULO)
     spec = TOKENIZER_SPECS["cifar100"]
     torch.manual_seed(0)
     enc = build_encoder(load_recipe("b1", root=REPO / "configs" / "backbones"), spec)
