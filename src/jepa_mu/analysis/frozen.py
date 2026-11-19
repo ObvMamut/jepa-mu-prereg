@@ -161,7 +161,7 @@ READINGS: Mapping[str, Reading] = _readings(
     Reading(
         "RD-A3",
         "A G-A3",
-        ("eval/rows.py", "analysis/benefit.py"),
+        ("eval/rows.py", "analysis/benefit.py", "analysis/results_io.py"),
         "The prereg flags a cell degenerate iff its MRR is below the null's 99.9th percentile, "
         "but each cell (and each anchor backbone) has 3 Arm P runs, each with its own audit. How does one cell flag come from "
         "three run audits?",
@@ -204,7 +204,7 @@ READINGS: Mapping[str, Reading] = _readings(
     Reading(
         "RD-A8",
         "A G-A8",
-        ("eval/stage.py", "eval/rows.py"),
+        ("eval/stage.py", "eval/rows.py", "analysis/results_io.py"),
         'The spec says non-finite features are "probed like any other", but a NaN poisons batch '
         "norm and makes the argmax arbitrary. What does a checkpoint with non-finite features get?",
         "If any value in any split of the checkpoint's cache is non-finite: linear, kNN and "

@@ -230,10 +230,10 @@ def test_theta_star_reproduces_filed():
 EXPECTED_READINGS = {
     # rid: (owners under src/jepa_mu/, stakes)
     "RD-A2": (("eval/retrieval_audit.py",), "interpretation"),
-    "RD-A3": (("eval/rows.py", "analysis/benefit.py"), "interpretation"),
+    "RD-A3": (("eval/rows.py", "analysis/benefit.py", "analysis/results_io.py"), "interpretation"),
     "RD-A4": (("eval/retrieval_audit.py",), "interpretation"),
     "RD-A7": (("eval/attentive.py",), "interpretation"),
-    "RD-A8": (("eval/stage.py", "eval/rows.py"), "values"),
+    "RD-A8": (("eval/stage.py", "eval/rows.py", "analysis/results_io.py"), "values"),
     "RD-A9": (("eval/retrieval_audit.py",), "interpretation"),
     "RD-B1": (("analysis/stats.py", "analysis/confirm.py"), "verdict"),
     "RD-B2": (

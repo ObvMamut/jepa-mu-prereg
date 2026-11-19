@@ -664,8 +664,9 @@ def commit_staged(run_dir: Path, results_csv: Path = RESULTS_CSV) -> int:
     if not table or tuple(table[0]) != COLUMNS:
         found = tuple(table[0]) if table else None
         raise ValueError(f"{path}: header {found} != results.csv COLUMNS")
-    rows = sorted(rows_as_dicts(table, path), key=_order)
-    _check_batch(run_dir, rows)
+    rows = rows_as_dicts(table, path)
+    _check_batch(run_dir, rows)  # validate first: _order assumes known checkpoints
+    rows = sorted(rows, key=_order)
     results = _ResultsTable(
         results_csv, precheck=lambda existing: _check_against(existing, rows, results_csv)
     )
