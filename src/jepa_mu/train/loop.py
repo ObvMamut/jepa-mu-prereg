@@ -95,6 +95,17 @@ Grid horizons (Phase 3; digest C G-6 to G-8)
   again at the same e_p; once it lands, the record is kept. A divergence, before or after e_p,
   leaves no ``hfix.pt`` (RD-C2).
 
+Throughput guard (Phase 3; digest C G-13)
+-----------------------------------------
+A grid run on CUDA is given ``throughput_ref``, the pilot's training img/s for its cell shape
+(``runner.throughput.ref_for``). P1 and CPU runs get None, so they have no guard, and the loop
+refuses a reference for any kind outside the grid. After each row is appended,
+``ThroughputGuard`` reads that row's ``img_per_s`` and ``epoch_wall_s``. It logs a
+``throughput_alert`` once the epochs have run below 0.6 x ref for more than 30 min (06:516-518).
+It is an alert only, never a stop, and it is never checkpointed: it changes no row, weight or
+checkpoint byte, and the time it takes to write its event falls in the next row's ``t_other_s``.
+The queue's 75% run-mean stop is ``runner.throughput.throughput_verdict``.
+
 Timing columns (P1 measures them; R13)
 --------------------------------------
 Each ``train_log.csv`` row covers the wall-clock window since the previous row was appended:
@@ -131,7 +142,7 @@ from torch import Tensor, nn
 
 from jepa_mu.mediators.snapshots import snapshot_steps as cadence_steps
 from jepa_mu.mediators.snapshots import take_snapshot
-from jepa_mu.runner.resolve import config_hash, repo_path
+from jepa_mu.runner.resolve import GRID_KINDS, config_hash, repo_path
 from jepa_mu.train.checkpoint import (
     CKPT_DIR,
     LAST,
@@ -380,6 +391,51 @@ class _Beat:
             self.fn(fields)
 
 
+THROUGHPUT_ALERT_FRACTION = 0.6  # 06:516-518: "falls below 60% of the pilot-measured rate"
+THROUGHPUT_WINDOW_S = 1800.0  # "... for > 30 min"
+
+
+class ThroughputGuard:
+    """The 60% throughput alert (06:516-518; digest C G-13), fed one logged epoch at a time.
+
+    An epoch is *slow* when its ``img_per_s`` is below 0.6 x ``ref``. The trailing run of
+    consecutive slow epochs is an *episode*, and its span is the sum of their ``epoch_wall_s``.
+    That is wall-clock time, so validation, snapshots and checkpoints count toward the 30 min.
+    ``observe`` returns ``{epoch, ratio, window_s, ref}`` at the first epoch whose span exceeds
+    1800 s, and the loop logs it as a ``throughput_alert`` event. Here ``ratio`` is that epoch's
+    ``img_per_s / ref`` and ``window_s`` is the span. Every other call returns None.
+
+    One alert per episode. An epoch that is not slow ends the episode (a NaN rate is not below
+    anything), and the next slow run is a new one.
+
+    An alert only: it never stops the run (05:1036, "06's 60% alert is a logged alert only"). The
+    stop is the queue's 75% run-mean rule, ``runner.throughput``. The guard's state is
+    process-local and never checkpointed. A resumed process starts with no episode, so a run
+    that crashed during a slow spell alerts again once the new process has been slow for 30 min.
+    """
+
+    def __init__(self, ref: float) -> None:
+        ref = float(ref)
+        if not (math.isfinite(ref) and ref > 0):
+            raise ValueError(f"throughput ref {ref!r} must be a positive finite img/s")
+        self.ref = ref
+        self.slow_below = THROUGHPUT_ALERT_FRACTION * ref
+        self.window_s = THROUGHPUT_WINDOW_S
+        self.span_s = 0.0  # the current episode's summed epoch_wall_s (0: no episode)
+        self.alerted = False  # the current episode has alerted
+
+    def observe(self, epoch: int, img_per_s: float, epoch_wall_s: float) -> dict | None:
+        if not img_per_s < self.slow_below:  # not slow, NaN included: the episode ends
+            self.span_s, self.alerted = 0.0, False
+            return None
+        self.span_s += epoch_wall_s
+        if self.alerted or not self.span_s > self.window_s:
+            return None
+        self.alerted = True
+        return {"epoch": epoch, "ratio": img_per_s / self.ref, "window_s": self.span_s,
+                "ref": self.ref}  # fmt: skip
+
+
 def _cadence_roles(step: int, spe: int) -> tuple[str, ...]:
     """``init`` for step 0, ``quarter`` up to epoch 5, ``every5`` after (mediators.snapshots)."""
     if step == 0:
@@ -403,6 +459,7 @@ def run_training(
     device: torch.device,
     identity: Identity,
     beat: Callable[[dict], None],
+    throughput_ref: float | None = None,
 ) -> RunOutcome:
     """Train ``arm`` on ``data`` in ``run_dir`` until a stopping rule fires; fresh or resumed.
 
@@ -415,21 +472,30 @@ def run_training(
     ``cfg.heartbeat_s`` it receives ``{epoch, step, cuda_gpu_s[, img_per_s]}``, and right after
     every checkpoint, unthrottled, ``{epoch, step, ckpt_step}``; never any key outside
     ``BEAT_KEYS``.
+
+    ``throughput_ref`` (img/s, ``runner.throughput.ref_for``) turns on the ``ThroughputGuard``
+    alert for a grid run on CUDA. None, the default, means no guard: P1 and CPU runs. A
+    reference for a kind outside the grid is refused (C G-13: "no guard runs on P1").
     """
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     with _determinism_warnings_to_events(run_dir):
-        return _Training(cfg, run_dir, arm, data, device, identity, beat).run()
+        return _Training(cfg, run_dir, arm, data, device, identity, beat, throughput_ref).run()
 
 
 class _Training:
     """One process's share of a run; ``run_training`` is its only caller."""
 
-    def __init__(self, cfg, run_dir, arm, data, device, identity, beat) -> None:
+    def __init__(self, cfg, run_dir, arm, data, device, identity, beat, throughput_ref) -> None:
         self.cfg, self.run_dir, self.arm, self.data = cfg, run_dir, arm, data
         self.device, self.identity = torch.device(device), identity
         self.beat = _Beat(beat, cfg.heartbeat_s)
         h = cfg.horizon
+        if throughput_ref is not None and cfg.run.kind not in GRID_KINDS:
+            raise ValueError(f"throughput_ref is for grid runs only (C G-13: no guard runs on "
+                             f"P1), but run.kind is {cfg.run.kind!r}")  # fmt: skip
+        # C G-13: the 60% alert. Process-local, an alert only (ThroughputGuard).
+        self.guard = ThroughputGuard(throughput_ref) if throughput_ref is not None else None
         if arm.name != cfg.arm.name:
             raise ValueError(f"arm {arm.name!r} does not run a {cfg.arm.name!r} config")
         if torch.device(arm.device) != self.device:
@@ -770,6 +836,11 @@ class _Training:
             "ts_utc": utc_now(),
         })  # fmt: skip
         self.window_start = time.perf_counter()
+        # C G-13: the guard reads the row just logged; writing its event falls in t_other_s.
+        if self.guard is not None:
+            alert = self.guard.observe(e, self.img_per_s, wall)
+            if alert is not None:
+                event(self.run_dir, "throughput_alert", SOURCE, **alert)
         if diverged:
             self._nonfinite("val_metric", e, self.step, value)
             return reason
