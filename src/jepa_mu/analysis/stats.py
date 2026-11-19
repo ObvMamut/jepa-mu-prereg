@@ -1,0 +1,468 @@
+"""Statistics primitives every H1-H5 verdict is computed through (plan Task 6; digest B).
+
+Spec: prereg §10.4 (the benefit metric) and §10.6 (the statistical analysis plan); digest B R10-R12,
+G1-G3 (RD-B1-RD-B3), G4 (RD-B4), G10, G17, with the pinned values of its §6 (T1-T5, T8, T9, T13,
+T14); the controller rulings §2. This module holds only primitives. The per-cell benefit, the
+hybrid interval and v-bar are built from them in ``benefit.py``; the hypotheses in ``confirm.py``,
+``secondary.py`` and ``robustness.py``.
+
+Why the primitives live in one place
+------------------------------------
+A bootstrap CI is a function of its random stream *and* of the order in which a replicate consumes
+it. The prereg pins the stream (one ``SeedSequence`` per analysis id) and "replicates outermost,
+domains TS, audio, tabular", but not the order of the dataset, run and probe draws inside a
+replicate, and on a synthetic grid two honest orders put H1's pooled lower bound on opposite sides
+of 0 (digest B G2). So the order is pinned here, once, in code (RD-B2), before any grid data
+exist, and every analysis resamples a cell through the same :func:`resample_cell`. Changing it
+after the data arrive would be indistinguishable from shopping for a seed.
+
+The pieces
+----------
+* **Ranks.** Spearman is the Pearson correlation of average ranks (ties averaged), never the
+  ``1 - 6 Σd²`` shortcut, which is wrong under ties (pr:1889). A constant input has no ranks to
+  correlate: it is *undefined* (NaN, no warning), and the callers drop that domain and renormalize
+  the pooling weights (:func:`pooled`, G17).
+* **Percentiles** are ``np.percentile(..., method="linear")`` (pr:1884), and :func:`pctl` refuses
+  NaN instead of passing an undefined bound into a verdict (G10).
+* **Streams.** :func:`analysis_rng` is the only door to analysis randomness, keyed
+  ``[20261118, 900, analysis_id, *extra]`` (pr:1857-1878). 900 is the analysis namespace: a
+  training key has a cell id (0-25) in that slot, so the two families cannot collide.
+* **Cells.** :class:`CellRuns` holds one cell's test accuracies (runs x probe seeds, points).
+  :func:`resample_cell` is the two-stage cluster bootstrap of §10.4: training seeds per arm, then
+  each resampled run's probe seeds (RD-B3).
+* **Balanced accuracy** for H2, with the bootstrap stratified on the true classes (RD-B1).
+* **Small closed forms**: Hedges' exact J, the Welch-Satterthwaite df, Cohen's d with the
+  degenerate-denominator rule, H3's expected mean squares, the Spearman-Brown step and the 30
+  disattenuation splits of the global gate, and the report-only order-statistic band.
+
+Floating point at the thresholds. H1 compares ρ with 0.5 and 0, H2 compares BA with 0.75. The
+forms used here land exactly on those values when the exact answer does (digest B T14): Pearson
+divides by ``sqrt(sxx * syy)``, never ``sqrt(sxx) * sqrt(syy)``, and BA is one integer ratio.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import NamedTuple
+
+import numpy as np
+from numpy.typing import ArrayLike
+from scipy import stats as _sps
+
+from jepa_mu.analysis.frozen import AID
+from jepa_mu.eval.protocol import ANALYSIS_NS, PROBE_SEEDS
+
+# The study's root entropy, the first element of every analysis key (pr:1857). It is the same
+# value as ``utils.seeding.ROOT`` (a test pins that); this module does not import the training
+# seeding module, whose keys are a separate family.
+ANALYSIS_ROOT = 20261118
+
+N_P = 3  # Arm P training seeds per cell (pr:1786)
+N_S = 5  # Arm S training seeds per cell
+N_PROBE = len(PROBE_SEEDS)  # probe seeds per run (pr §10.2)
+
+# How many integers each analysis id appends to its key (pr:1874-1878): ids 1 and 9 append the
+# cell's position in results/cells.csv, id 8 appends that position and the run's seed index, and
+# every other id draws one stream with no suffix. Checked, so no caller can mint a new stream.
+_EXTRA_LEN = {AID["cell"]: 1, AID["anchor"]: 1, AID["audit"]: 2}
+
+
+def _int_at_least(x: object, lo: int, what: str) -> int:
+    """``x`` as an int if it is an integer (not a bool) >= ``lo``; ValueError otherwise."""
+    if isinstance(x, bool) or not isinstance(x, (int, np.integer)) or x < lo:
+        raise ValueError(f"{what} must be an int >= {lo}, got {x!r}")
+    return int(x)
+
+
+# --------------------------------------------------------------------------- ranks
+
+
+def _vector(x: ArrayLike, name: str) -> np.ndarray:
+    a = np.asarray(x, dtype=np.float64)
+    if a.ndim != 1:
+        raise ValueError(f"{name} must be 1-D, got shape {a.shape}")
+    if np.isnan(a).any():
+        raise ValueError(f"{name} has NaN; drop undefined values explicitly before ranking")
+    return a
+
+
+def rank_avg(x: ArrayLike) -> np.ndarray:
+    """Average ranks, 1-based (ties share the mean of the ranks they span; pr:1853).
+
+    ±inf ranks as the extreme value (a degenerate d, G10). NaN raises: an undefined value is the
+    caller's to drop, never silently ranked.
+    """
+    return _sps.rankdata(_vector(x, "x"), method="average")
+
+
+def spearman(x: ArrayLike, y: ArrayLike) -> float:
+    """Spearman's ρ as the Pearson correlation of average ranks (pr:1889; digest B R12, T1, T14).
+
+    Returns NaN, without a warning, when either input is constant (or has fewer than 2 values):
+    such a correlation is undefined, and the frozen rules drop the domain (pr:764-780). The
+    denominator is ``sqrt(sxx * syy)`` so that a permutation with exact ρ = 0.5 computes to 0.5.
+    """
+    rx, ry = rank_avg(x), rank_avg(y)
+    if rx.shape != ry.shape:
+        raise ValueError(f"x and y differ in length: {rx.size} vs {ry.size}")
+    if rx.size < 2 or rx.min() == rx.max() or ry.min() == ry.max():
+        return math.nan
+    xm, ym = rx - rx.mean(), ry - ry.mean()
+    r = float((xm * ym).sum()) / math.sqrt(float((xm * xm).sum()) * float((ym * ym).sum()))
+    return min(1.0, max(-1.0, r))
+
+
+def pooled(rhos: Mapping[str, float], weights: Mapping[str, int]) -> float:
+    """The weighted mean of the defined per-domain ρ, weights renormalized over them (G17).
+
+    ``(9 ρ_TS + 6 ρ_AU + 9 ρ_TAB) / 24`` on the full grid (pr:1892). A NaN ρ (an undefined domain)
+    is dropped and the weights of the others are renormalized (pr:764-780); with no defined domain
+    the result is NaN. One function serves the point estimate and every replicate, so the two
+    cannot disagree. ``weights`` counts the cells each domain actually uses (RD-B4).
+    """
+    num, den = [], 0
+    for dom, rho in rhos.items():
+        w = _int_at_least(weights[dom], 1, f"the weight of {dom}")
+        if not math.isnan(rho):
+            num.append(w * float(rho))
+            den += w
+    return math.fsum(num) / den if den else math.nan
+
+
+def pctl(x: ArrayLike, q: float) -> float:
+    """``np.percentile(x, q, method="linear")``, q in percent; raises on NaN (pr:1884, G10).
+
+    Raises ``ValueError`` if ``x`` holds a NaN, or if the result is NaN: linear interpolation
+    towards +inf computes ``inf - inf`` when the fraction is >= 0.5. An undefined bound must not
+    pass silently into a verdict; the callers drop undefined replicates and count them.
+    """
+    a = np.asarray(x, dtype=np.float64)
+    if np.isnan(a).any():
+        raise ValueError("pctl: input has NaN")
+    with np.errstate(invalid="ignore"):
+        v = float(np.percentile(a, q, method="linear"))
+    if math.isnan(v):
+        raise ValueError(f"pctl: the {q}th percentile is NaN (inf - inf in the interpolation)")
+    return v
+
+
+# --------------------------------------------------------------------------- streams
+
+
+def analysis_rng(aid: int, *extra: int) -> np.random.Generator:
+    """The analysis stream ``default_rng(SeedSequence([20261118, 900, aid, *extra]))`` (pr:1857).
+
+    ``aid`` must be one of the frozen ``frozen.AID`` values, and ``extra`` must have the length
+    pr:1874-1878 pins for it (1 for ids 1 and 9, 2 for id 8, else 0), all non-negative ints.
+    """
+    aid = _int_at_least(aid, 0, "analysis_id")
+    if aid not in AID.values():
+        raise ValueError(f"analysis_id {aid} is not one of the frozen ids {sorted(AID.values())}")
+    want = _EXTRA_LEN.get(aid, 0)
+    if len(extra) != want:
+        raise ValueError(
+            f"analysis_id {aid} takes {want} key suffix element(s) (pr:1874-1878), got {extra}"
+        )
+    suffix = [_int_at_least(e, 0, "a key element (non-negative)") for e in extra]
+    key = [ANALYSIS_ROOT, ANALYSIS_NS, aid, *suffix]
+    return np.random.default_rng(np.random.SeedSequence(key))
+
+
+# --------------------------------------------------------------------------- cells
+
+
+@dataclass(frozen=True, eq=False)
+class CellRuns:
+    """One cell's test top-1 accuracies in points: rows are training seeds, columns probe seeds.
+
+    ``acc_p`` is (n_P, 3) with 1 <= n_P <= 3, ``acc_s`` is (n_S, 3) with 1 <= n_S <= 5. Fewer runs
+    than 3 and 5 are accepted (a run that failed and could not be completed): such a cell is not
+    :attr:`complete`, gets a partial Δ and d labelled "incomplete", and is never resampled (RD-B4).
+    The arrays are copied and made read-only. Equality is identity (``eq=False``): elementwise
+    array comparison has no single truth value.
+    """
+
+    acc_p: np.ndarray
+    acc_s: np.ndarray
+
+    def __post_init__(self) -> None:
+        for name, cap in (("acc_p", N_P), ("acc_s", N_S)):
+            a = np.array(getattr(self, name), dtype=np.float64)
+            if a.ndim != 2 or a.shape[1] != N_PROBE or not 1 <= a.shape[0] <= cap:
+                raise ValueError(f"{name} must be (1..{cap}, {N_PROBE}), got shape {a.shape}")
+            if not np.isfinite(a).all():
+                raise ValueError(f"{name} must be finite")
+            a.setflags(write=False)
+            object.__setattr__(self, name, a)
+
+    @property
+    def complete(self) -> bool:
+        """Every seed is present: shapes exactly (3, 3) and (5, 3) (pr:1813)."""
+        return self.acc_p.shape == (N_P, N_PROBE) and self.acc_s.shape == (N_S, N_PROBE)
+
+
+class CellDraw(NamedTuple):
+    """One replicate's indices for one cell, in the order they were drawn (RD-B2)."""
+
+    ip: np.ndarray  # (3,) the resampled Arm P runs
+    jp: np.ndarray  # (3, 3) row k: the probe seeds of resampled P slot k
+    i_s: np.ndarray  # (5,) the resampled Arm S runs
+    j_s: np.ndarray  # (5, 3) row k: the probe seeds of resampled S slot k
+
+
+def resample_cell_draw(rng: np.random.Generator, cell: CellRuns) -> tuple[CellRuns, CellDraw]:
+    """:func:`resample_cell`, also returning the indices it drew.
+
+    H4 and H5 resample a per-run quantity (the early-rank slope, C6) with the same ``ip`` as d
+    (RD-B2), so they need the indices; every caller still goes through this one draw.
+    """
+    # RD-B4 / I14: an incomplete cell raises BEFORE its first draw, so it consumes nothing in any
+    # replicate of any analysis, and dropping it leaves every other cell's draws unchanged.
+    if not cell.complete:
+        raise ValueError(
+            f"incomplete cell (P {cell.acc_p.shape}, S {cell.acc_s.shape}) is never resampled"
+        )
+    # RD-B2: the pinned order, P runs, P probes, S runs, S probes, with exactly these calls.
+    # `integers(0, n, n)` draws the same values as `choice(n, n)`, and one (k, 3) call the same as
+    # k size-3 calls (digest B T4), so the order is unambiguous across equivalent spellings.
+    ip = rng.integers(0, N_P, N_P)
+    jp = rng.integers(0, N_PROBE, (N_P, N_PROBE))
+    i_s = rng.integers(0, N_S, N_S)
+    j_s = rng.integers(0, N_PROBE, (N_S, N_PROBE))
+    # RD-B3: two-stage, probe seeds nested. Resampled slot k takes run ip[k], then resamples that
+    # run's own probe seeds with jp[k] (independently per slot, so a run drawn twice gets two
+    # independent probe resamples, pr:1885). The run means therefore move; they are never held
+    # fixed, as a training-seeds-only bootstrap would.
+    boot = CellRuns(cell.acc_p[ip[:, None], jp], cell.acc_s[i_s[:, None], j_s])
+    return boot, CellDraw(ip, jp, i_s, j_s)
+
+
+def resample_cell(rng: np.random.Generator, cell: CellRuns) -> CellRuns:
+    """One two-stage bootstrap replicate of a complete cell (pr §10.4; RD-B2, RD-B3, RD-B4).
+
+    Draws, in this order: ``ip = integers(0,3,3)``, ``jp = integers(0,3,(3,3))``,
+    ``iS = integers(0,5,5)``, ``jS = integers(0,3,(5,3))``. Raises ``ValueError`` on an incomplete
+    cell before drawing anything.
+    """
+    return resample_cell_draw(rng, cell)[0]
+
+
+# --------------------------------------------------------------------------- effect sizes
+
+
+def hedges_j(df: int) -> float:
+    """Hedges' exact small-sample factor ``J(m) = Γ(m/2) / (√(m/2) Γ((m-1)/2))`` (pr:1787).
+
+    J(6) = 0.8686266878274125; the usual ``1 - 3/(4m - 1)`` (0.8696) is not used.
+    """
+    df = _int_at_least(df, 2, "df")
+    return math.exp(math.lgamma(df / 2) - math.lgamma((df - 1) / 2)) / math.sqrt(df / 2)
+
+
+def welch_df(var_p: float, n_p: int, var_s: float, n_s: int) -> float:
+    """Welch-Satterthwaite df on the per-run means (pr:1799-1800).
+
+    ``(a + b)² / (a²/(n_p - 1) + b²/(n_s - 1))`` with ``a = var_p/n_p`` and ``b = var_s/n_s``
+    (sample variances, ddof=1). Both variances 0 leave it undefined: NaN, and the hybrid interval
+    then makes the cell unresolvable (G10).
+    """
+    n_p, n_s = _int_at_least(n_p, 2, "n_p"), _int_at_least(n_s, 2, "n_s")
+    for v in (var_p, var_s):
+        if not math.isfinite(v) or v < 0:
+            raise ValueError(f"variances must be finite and >= 0, got {v!r}")
+    a, b = var_p / n_p, var_s / n_s
+    den = a * a / (n_p - 1) + b * b / (n_s - 1)
+    return (a + b) ** 2 / den if den > 0 else math.nan
+
+
+def cohen_d(delta: ArrayLike, s_pooled: ArrayLike) -> float | np.ndarray:
+    """``d = Δ / s_pooled``, with G10's rule for a zero denominator.
+
+    ``s_pooled = 0`` gives ``copysign(inf, Δ)``, or 0.0 when Δ = 0 (rather than NaN): ranks handle
+    ±inf, so a replicate whose resampled runs coincide still has a d. Works elementwise on arrays;
+    returns a float for scalar input.
+    """
+    dl = np.asarray(delta, dtype=np.float64)
+    s = np.asarray(s_pooled, dtype=np.float64)
+    if np.isnan(dl).any() or np.isnan(s).any() or (s < 0).any():
+        raise ValueError("cohen_d: delta and s_pooled must be non-NaN, s_pooled >= 0")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        d = np.where(s > 0, dl / s, np.where(dl == 0, 0.0, np.copysign(np.inf, dl)))
+    return float(d) if d.ndim == 0 else d
+
+
+# --------------------------------------------------------------------------- balanced accuracy
+
+
+def _binary(x: ArrayLike, name: str) -> np.ndarray:
+    a = np.asarray(x)
+    if a.ndim != 1 or not np.isin(a, (0, 1)).all():
+        raise ValueError(f"{name} must be a 1-D array of 0 or 1 (bool), got {a!r}")
+    return a.astype(bool)
+
+
+def _strata(pred: ArrayLike, truth: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
+    """``(hit_pos, hit_neg)``: per true positive, predicted positive; per true negative, predicted
+    negative; each in input order. Raises unless both true classes are present."""
+    p, t = _binary(pred, "pred"), _binary(truth, "truth")
+    if p.shape != t.shape:
+        raise ValueError(f"pred and truth differ in length: {p.size} vs {t.size}")
+    if t.all() or not t.any():
+        raise ValueError("balanced accuracy needs both true classes (benefit > 0 and <= 0)")
+    return p[t], ~p[~t]
+
+
+def _ba(tp, n_pos: int, tn, n_neg: int):
+    # ½ (TP/n_pos + TN/n_neg) as one integer ratio: a single correctly rounded division, so an
+    # exact BA of 3/4 computes to exactly 0.75 (digest B T14).
+    return (tp * n_neg + tn * n_pos) / (2 * n_pos * n_neg)
+
+
+def balanced_accuracy(pred: ArrayLike, truth: ArrayLike) -> float:
+    """``½ (TPR + TNR)`` with "benefit > 0" (``truth`` True) as the positive class (pr:1909).
+
+    ``pred`` and ``truth`` are aligned 0/1 (or bool) vectors. Raises ``ValueError`` if either true
+    class is empty: such a domain is excluded by the edge rule (pr:972-985) before any BA.
+    """
+    hit_pos, hit_neg = _strata(pred, truth)
+    return float(_ba(int(hit_pos.sum()), hit_pos.size, int(hit_neg.sum()), hit_neg.size))
+
+
+def stratified_ba(
+    rng: np.random.Generator, pred: ArrayLike, truth: ArrayLike, b: int
+) -> np.ndarray:
+    """``b`` stratified-bootstrap replicates of :func:`balanced_accuracy` (pr:1911; RD-B1, RD-B2).
+
+    The inputs are one domain's resolvable cells in ``cell_id`` order. Raises before drawing if a
+    true class is empty, so an undefined domain consumes nothing.
+    """
+    hit_pos, hit_neg = _strata(pred, truth)
+    b = _int_at_least(b, 1, "b")
+    n_pos, n_neg = hit_pos.size, hit_neg.size
+    tp = np.empty(b, dtype=np.int64)
+    tn = np.empty(b, dtype=np.int64)
+    # RD-B1: the strata are the TRUE classes (benefit > 0 or not), not the predicted ones. Then
+    # TPR* and TNR* are defined in every replicate, and a one-predicted-class domain gives
+    # BA* = 0.5 in each, as "scored as filed: balanced accuracy 0.5, CI {0.5}" requires.
+    # RD-B2: per replicate, the positives `integers(0, n_pos, n_pos)`, then the negatives. One
+    # replicate at a time, so a caller interleaving domains per replicate (b = 1 per call) draws
+    # exactly what this loop draws for a single domain.
+    for r in range(b):
+        tp[r] = hit_pos[rng.integers(0, n_pos, n_pos)].sum()
+        tn[r] = hit_neg[rng.integers(0, n_neg, n_neg)].sum()
+    return _ba(tp, n_pos, tn, n_neg)
+
+
+# --------------------------------------------------------------------------- H3
+
+
+def ems_decomposition(d: np.ndarray, v_bar: float) -> dict:
+    """H3's expected-mean-squares random-effects estimator on a balanced grid (pr:1059-1067).
+
+    ``d`` is (n_B, n_D): rows backbones, columns datasets, one d per cell (two-way layout without
+    replication). With row means r̄_b, column means c̄_c and grand mean m::
+
+        MS_B  = n_D Σ_b (r̄_b - m)² / (n_B - 1)
+        MS_D  = n_B Σ_c (c̄_c - m)² / (n_D - 1)
+        MS_BC = Σ (d_bc - r̄_b - c̄_c + m)² / ((n_B - 1)(n_D - 1))
+        σ²_B = (MS_B - MS_BC)/n_D,  σ²_D = (MS_D - MS_BC)/n_B,  σ²_BC = MS_BC - v̄
+
+    ``v_bar`` is the known within-cell error stratum (RD-B5 fixes which variance). A negative
+    component is set to 0 and reported: the result holds the zeroed ``sigma2_*`` values, their
+    unzeroed values under ``raw``, and the names that were zeroed under ``zeroed``.
+    """
+    y = np.asarray(d, dtype=np.float64)
+    if y.ndim != 2 or min(y.shape) < 2 or not np.isfinite(y).all():
+        raise ValueError(f"d must be a finite (n_B >= 2, n_D >= 2) grid, got shape {y.shape}")
+    if not math.isfinite(v_bar) or v_bar < 0:
+        raise ValueError(f"v_bar must be finite and >= 0, got {v_bar!r}")
+    n_b, n_d = y.shape
+    m, rb, cd = y.mean(), y.mean(axis=1), y.mean(axis=0)
+    ms_b = float(n_d * ((rb - m) ** 2).sum() / (n_b - 1))
+    ms_d = float(n_b * ((cd - m) ** 2).sum() / (n_d - 1))
+    resid = y - rb[:, None] - cd[None, :] + m
+    ms_bc = float((resid**2).sum() / ((n_b - 1) * (n_d - 1)))
+    raw = {
+        "sigma2_b": (ms_b - ms_bc) / n_d,
+        "sigma2_d": (ms_d - ms_bc) / n_b,
+        "sigma2_bc": ms_bc - v_bar,
+    }
+    return {
+        "ms_b": ms_b,
+        "ms_d": ms_d,
+        "ms_bc": ms_bc,
+        "n_b": n_b,
+        "n_d": n_d,
+        "v_bar": float(v_bar),
+        **{k: max(0.0, v) for k, v in raw.items()},
+        "raw": raw,
+        "zeroed": tuple(k for k, v in raw.items() if v < 0),
+    }
+
+
+# --------------------------------------------------------------------------- global gate
+
+
+def spearman_brown(r_bar: float) -> float:
+    """``R̂ = 2 r̄ / (1 + r̄)``, the split-half reliability stepped up to the full set (pr:1904).
+
+    R̂ <= 0 means "not estimable" (the caller's rule); r̄ = -1 gives -inf, the limit.
+    """
+    if not -1.0 <= r_bar <= 1.0:
+        raise ValueError(f"r_bar must be in [-1, 1], got {r_bar!r}")
+    return -math.inf if r_bar == -1.0 else 2.0 * r_bar / (1.0 + r_bar)
+
+
+# The 30 pinned disjoint seed splits of the global gate's disattenuation (pr:1902-1908): 3 ways to
+# pick the single P seed x 10 ways to pick 3 of the 5 S seeds. Each entry is
+# (A_P, A_S, B_P, B_S) = (1P; 3S) | (2P; 2S), P outer and S inner in itertools order, so
+# SPLITS[0] = ((0,), (0, 1, 2), (1, 2), (3, 4)). R̂ uses their mean, so the order carries no weight.
+Seeds = tuple[int, ...]
+SPLITS: tuple[tuple[Seeds, Seeds, Seeds, Seeds], ...] = tuple(
+    (
+        (p,),
+        s3,
+        tuple(i for i in range(N_P) if i != p),
+        tuple(i for i in range(N_S) if i not in s3),
+    )
+    for p in range(N_P)
+    for s3 in itertools.combinations(range(N_S), 3)
+)
+
+
+def half_d(acc_p: np.ndarray, acc_s: np.ndarray) -> float:
+    """d on one split half, from its per-run accuracies (1-D, points; digest B G10, T13).
+
+    ``s_pooled = sqrt((SS_P + SS_S) / (n_P + n_S - 2))`` from sums of squares, so the 1P+3S half
+    gets ``sqrt(SS_S / 2)``; a ddof=1 variance of the one-run P arm would be NaN. A zero
+    ``s_pooled`` follows :func:`cohen_d`.
+    """
+    p, s = _vector(acc_p, "acc_p"), _vector(acc_s, "acc_s")
+    if p.size < 1 or s.size < 1 or p.size + s.size < 3 or not np.isfinite([*p, *s]).all():
+        raise ValueError("half_d needs finite runs, >= 1 per arm and >= 3 in all")
+    ss = float(((p - p.mean()) ** 2).sum() + ((s - s.mean()) ** 2).sum())
+    return cohen_d(float(p.mean() - s.mean()), math.sqrt(ss / (p.size + s.size - 2)))
+
+
+# --------------------------------------------------------------------------- MC fragility
+
+
+def order_band(b: int, q: float) -> tuple[int, int]:
+    """The order-statistic band around the q-quantile of ``b`` replicates (RD-B2, report only).
+
+    ``(floor(bq - z√(bq(1-q))), ceil(bq + z√(bq(1-q))))`` with ``z = norm.ppf(0.975)``: the
+    normal-approximation 95% range of Binomial(b, q), the number of replicates that fall below the
+    true q-quantile. If a threshold lies between the sorted replicates at these two ranks, another
+    stream could put the bound on its other side, so the bound is flagged "MC-fragile". It is
+    reported, never decided on, and draws nothing. ``q`` is a fraction (0.025, 0.10), unlike
+    :func:`pctl`'s percent. (10000, 0.025) -> (219, 281); (10000, 0.10) -> (941, 1059).
+    """
+    b = _int_at_least(b, 1, "b")
+    if not 0.0 < q < 1.0:
+        raise ValueError(f"q must be a fraction in (0, 1), got {q!r}")
+    z = float(_sps.norm.ppf(0.975))
+    centre, half = b * q, z * math.sqrt(b * q * (1.0 - q))
+    return math.floor(centre - half), math.ceil(centre + half)
