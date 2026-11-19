@@ -399,6 +399,20 @@ def test_gpu_stage_seconds_move_to_row13(tmp_path):
     assert proj.spent == pytest.approx(1.0 + 6.6 + 5.4 + 1.0 + 0.5 + 0.05)  # nothing is added
 
 
+def test_gpu_stage_h_is_the_row13_line(tmp_path):
+    """R5's reporting line (R-T24d): the stages inside the done finals' own rows (0.1 + 0.1 h),
+    read through ``_stage_h``. Not the sweep's (reserve/tuning), not Arm R's (its whole wall is
+    row13/eval already), not a final that is not done. A done final's stage is required."""
+    _, _, runs, ledger = _world(tmp_path)
+    assert budget.gpu_stage_h(ledger, runs) == pytest.approx(0.2)
+    assert budget.gpu_stage_h(tmp_path / "none.csv", runs) == 0.0
+    assert "reserve/tuning" not in budget.STAGE_ROWS and "row13/eval" not in budget.STAGE_ROWS
+    assert {"row4/ts-p", "row11/tab-s", "row12/anchor"} <= budget.STAGE_ROWS
+    (runs / "p2-forda-b1-jepa-s1" / "eval" / "gpu_stage.json").unlink()
+    with pytest.raises(FileNotFoundError, match="p2-forda-b1-jepa-s1"):
+        budget.gpu_stage_h(ledger, runs)
+
+
 def test_rd_d8_ratios_completed_finals_only(tmp_path):
     cells, queues, runs, ledger = _world(tmp_path)
     proj = budget.phase_projection(ledger, cells, queues, runs, smoke_h=1.5)

@@ -142,8 +142,20 @@ def _ts(cell: str) -> datetime:
     return datetime.fromisoformat(cell)
 
 
-def _is_busy(row: Mapping[str, str]) -> bool:
+def is_busy(row: Mapping[str, str]) -> bool:
+    """A sample under load (utilization >= 50 %): the only samples any thermal figure reads (an
+    idle GPU sits cool at 210 MHz and says nothing about throttling)."""
     return row["utilization_gpu"] != "" and float(row["utilization_gpu"]) >= BUSY_UTIL_PCT
+
+
+def throttled_count(rows: Sequence[Mapping[str, str]]) -> int:
+    """The busy samples among ``rows`` with software or hardware thermal slowdown active: the
+    count behind ``summarize``'s ``throttle_pct`` and the weekly report's throttled minutes."""
+    return sum(
+        1
+        for r in rows
+        if is_busy(r) and (r["sw_thermal_slowdown"] == "1" or r["hw_thermal_slowdown"] == "1")
+    )
 
 
 def summarize(rows: Sequence[Mapping[str, str]]) -> dict[str, Any]:
@@ -166,14 +178,12 @@ def summarize(rows: Sequence[Mapping[str, str]]) -> dict[str, Any]:
             "hw_thermal_max_span_s": None,
             "cooldown_requested": False,
         }
-    busy = [r for r in rows if _is_busy(r)]
-    throttled = sum(
-        1 for r in busy if r["sw_thermal_slowdown"] == "1" or r["hw_thermal_slowdown"] == "1"
-    )
+    busy = [r for r in rows if is_busy(r)]
+    throttled = throttled_count(busy)
     clocks = [float(r["clocks_sm_mhz"]) for r in busy if r["clocks_sm_mhz"] != ""]
     max_span, start, last = 0.0, None, None
     for r in rows:
-        if _is_busy(r) and r["hw_thermal_slowdown"] == "1":
+        if is_busy(r) and r["hw_thermal_slowdown"] == "1":
             now = _ts(r["timestamp_utc"])
             if last is not None and (now - last).total_seconds() > MAX_SAMPLE_GAP_S:
                 start = None  # a suspend or a sidecar restart: the stretch is not continuous

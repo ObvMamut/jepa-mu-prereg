@@ -6,6 +6,7 @@ lines, and neither the functions nor the tool touch ``results/gate-ledger.md`` (
 mtime are checked, the repository's and a scratch root's).
 """
 
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -17,7 +18,7 @@ import pytest
 from fixtures.grid_root import grid_config, make_root
 from fixtures.p1_runs import MUHI, MULO, set_state, smoke_dir, write_queue_file
 
-from jepa_mu.analysis import g3, gate_blocks, scoop
+from jepa_mu.analysis import benefit, frozen, g3, gate_blocks, scoop, stats
 from jepa_mu.analysis.g3 import G3Cell, G3Result, G3Row, TabCheck
 from jepa_mu.analysis.p1 import G2Verdict, g2_verdict
 from jepa_mu.monitor import weekly
@@ -132,7 +133,7 @@ def _completeness() -> dict:
 def _weekly_report(sweep: scoop.ScoopSweep | None) -> weekly.WeeklyReport:
     spent = dict.fromkeys(CATEGORIES, 0.0) | {"row1/timing": 6.0, "row4/ts-p": 12.5}
     return weekly.WeeklyReport(
-        thermal=weekly.ThermalWeek(80.0, 88.75, 20.0 / 60.0, 1500 / 1800),
+        thermal=weekly.ThermalWeek(80.0, 88.75, 20.0 / 60.0, 1500 / 1800, 6),
         spent=spent,
         projection=_proj(),
         disk=DiskState("ok", 400 * 10**9, 20 * 10**9, "free 400.0 GB, usage 20.0 GB"),
@@ -140,6 +141,7 @@ def _weekly_report(sweep: scoop.ScoopSweep | None) -> weekly.WeeklyReport:
         start=NOW - timedelta(days=7),
         end=NOW,
         thermal_missing={"p2-forda-b1-jepa-s1": 17},
+        stage_h=0.25,
     )
 
 
@@ -221,7 +223,20 @@ def test_g2_block_fields(tmp_path):
     assert "`reserve/tuning`" not in text  # rows 1-3 only
     assert "3.400 h" in text  # the smoke pair, 2 x 1.7 h
     assert "2.000 h of 10 GPU-h" in text and "escalation due: no" in text
-    assert "0.1" in text and "0.5" in text and "3" in text and "12" in text
+    lines = text.splitlines()  # the verdict's numbers, each on its own rendered line
+    for line in (
+        "  - finished 75 epochs with finite losses: mulo yes, muhi yes",
+        "  - early-rank slope, epochs 0-5 (muhi must exceed mulo): muhi 0.5, mulo 0.1",
+        "  - realized unstable count at epoch 5 (muhi must exceed mulo): muhi 12, mulo 3",
+        "  - fail reasons: none",
+        "  - non-gating notes (recorded, never gate): slope_points_mulo",
+        (
+            "  - `class_agrees` (recorded; never gates, never a reason to re-seed, 05:604-608): "
+            "mulo True, muhi None"
+        ),
+        "    - `row2/smoke-pair`: 3.400 h",
+    ):
+        assert line in lines, line
     assert "slope_points_mulo" in text  # a note, recorded, never gating
     assert "which reading the debugging supports" in text and TODO in text
 
@@ -281,8 +296,33 @@ def test_g3_block_fields():
                 "| L0-C | 162.050 | 185.900 | pass |"):  # fmt: skip
         assert row in text
     assert "headroom (i) 4.875 h, (ii) 38.208 h" in text
-    assert "48.250 h > 25 h: the 2-point sweep at every level" in text
+    # the record's sweep grid, never re-derived from the estimate and the cut (minor 11)
+    assert (
+        "the 25 h test (pr:2323-2328): L0-A's 3-point sweep estimate 48.250 h against the 25 h "
+        "cut; the record's sweep grid: 2 points" in text
+    )
+    three = gate_blocks.g3_block(dataclasses.replace(r, sweep_points=3))
+    assert "the record's sweep grid: 3 points" in three and "3-point sweep;" in three
     assert "`sc35` -> `sc35b`" in text
+    # the SC record (D:420, pr:2175-2178): SC-B's filed μ, verbatim from predictions-v1.csv
+    pred = frozen.PREDICTIONS
+    assert (
+        "SC record (pr:2175-2178): SC-B, `sc35b`, chosen with the grid at L0-B (test (i) "
+        "175.125 GPU-h)" in text
+    )
+    assert f"sha256 `{hashlib.sha256(pred.read_bytes()).hexdigest()}`" in text
+    lines = text.splitlines()
+    for row in (
+        "    | `sc35b__b1` | alternate | 0.99994802475 | 98298.890625 | 61.4285395769 | true |",
+        "    | `sc35b__b2` | alternate | 1 | 131072 | 416787.256606 | true |",
+        "    | `sc35b__b3` | alternate | 0.998664975166 | 261794.03125 | 1793079.73233 | false |",
+    ):
+        assert row in lines, row
+    assert "`sc35__b1`" not in text and "`sc35c__b1`" not in text  # the chosen candidate only
+    sc_a = dataclasses.replace(r, choice="L0-A", swaps={})
+    assert "SC-A, `sc35`," in gate_blocks.g3_block(sc_a)
+    with pytest.raises(ValueError, match="SC-A"):  # choice and swaps must agree
+        gate_blocks.g3_block(dataclasses.replace(r, choice="L0-A"))
     assert "adult 20.000 h, helena 20.000 h, jannis 19.000 h" in text
     assert "dropped: none" in text
     assert "helena: infeasible (time_cap_lt_50)" in text
@@ -295,6 +335,27 @@ def test_g3_block_fields():
     assert inputs.strip() in text
     assert "amendment-1" in text and TODO in text
     assert "inputs.sha256 not given" in gate_blocks.g3_block(r)
+
+
+def test_g3_block_names_the_dropped_slot():
+    """Minor 10: an L1-dropped slot's cells are "no (dropped `slug`)", naming ``g3.dropped``; an
+    out-of-grid cell that is neither an anchor nor the dropped slot is an inconsistent record."""
+    r = dataclasses.replace(
+        _g3(),
+        rows=(*_g3().rows, G3Row("L1-B", 170.0, 190.0, True)),
+        choice="L1-B",
+        dropped="helena",
+        cells=(*_g3().cells, _cell("helena__b1", in_grid=False)),
+    )
+    text = gate_blocks.g3_block(r)
+    assert "    | `helena__b1` | no (dropped `helena`) | 256 | 256 | 300 |" in text.splitlines()
+    assert "| `cifar100__b1` | no (anchor) |" in text
+    assert "- **Outcome:** pass: L1-B (2-point sweep; dropped helena)" in text
+    stray = dataclasses.replace(r, cells=(*r.cells, _cell("jannis__b1", in_grid=False)))
+    with pytest.raises(ValueError, match=r"jannis__b1 is out of the grid.*'helena'"):
+        gate_blocks.g3_block(stray)
+    with pytest.raises(ValueError, match="dropped slot is None"):
+        gate_blocks.g3_block(dataclasses.replace(stray, dropped=None, choice="L0-B"))
 
 
 # --------------------------------------------------------------------------- G4
@@ -367,7 +428,38 @@ def test_phase_block_within_cap_and_breach():
     assert plan.action == "stop_user_rules" and "the grid stops; the user rules" in text
 
 
-def test_phase_completeness(tmp_path):
+def _lin(run_id: str, probe_seed: int, value: float) -> dict[str, str]:
+    """The fields ``benefit`` reads of one linear primary test row (fractions, as stored)."""
+    arm, seed = run_id.split("-")[3], run_id.split("-")[4][1:]
+    return {"run_id": run_id, "cell_id": "forda__b1", "arm": arm, "train_seed": seed,
+            "endpoint": "linear", "checkpoint": "primary", "metric": "top1_acc",
+            "probe_seed": str(probe_seed), "value": repr(value)}  # fmt: skip
+
+
+def test_arm_seed_sd_is_benefits_s_p():
+    """R-T24b: per-run means (over probe seeds) 70, 72, 74 pts give s_P = 2.00 pts, ddof=1, the
+    same as benefit's own reading of ``cell_runs``; one run gives NaN; benefit's refusals hold
+    (a run with partial probe seeds, an empty value)."""
+    rows = []
+    for seed, mean in ((0, 0.70), (1, 0.72), (2, 0.74)):
+        rid = f"p2-forda-b1-jepa-s{seed}"
+        rows += [_lin(rid, 0, mean - 0.01), _lin(rid, 1, mean), _lin(rid, 2, mean + 0.01)]
+    rows += [_lin("p2-forda-b1-sup-s0", k, 0.60) for k in range(3)]
+    sd = benefit.arm_seed_sd(rows, "forda__b1")
+    assert sd["jepa"] == pytest.approx(2.0, abs=1e-9)
+    assert math.isnan(sd["sup"])  # one Arm S run: undefined
+    acc_p = benefit.cell_runs(rows, "forda__b1").acc_p
+    assert sd["jepa"] == math.sqrt(stats.var1(stats.arm_mean(acc_p)))  # bit for bit
+    assert benefit.arm_seed_sd(rows, "adult__b1") == {}  # no rows: no arm
+    with pytest.raises(ValueError, match=r"probe seeds \['0', '1'\]"):
+        benefit.arm_seed_sd([*rows, *[_lin("p2-forda-b1-sup-s1", k, 0.6) for k in (0, 1)]],
+                            "forda__b1")  # fmt: skip
+    empty = [{**r, "value": ""} if r["run_id"].endswith("jepa-s2") else r for r in rows]
+    with pytest.raises(ValueError, match="empty value"):
+        benefit.arm_seed_sd(empty, "forda__b1")
+
+
+def test_phase_completeness(tmp_path, monkeypatch):
     """Item 1 (05 §5.5): status done and every expected row present (``results_io``'s
     ``expected_rows``/``missing_rows``); flags (RD-A3's flagged_k) and the per-arm seed SD from
     ``results.csv``."""
@@ -402,6 +494,18 @@ def test_phase_completeness(tmp_path):
     }
     assert c["flagged"] == {"forda__b1": 0}
     assert c["seed_sd"] == {"forda__b1": {}}
+    # item 3 is benefit's own helper (R-T24b), called per final's cell, never a second formula
+    calls = []
+
+    def spy(results, cell_id):
+        calls.append(cell_id)
+        return {"jepa": 2.0}
+
+    monkeypatch.setattr(benefit, "arm_seed_sd", spy)
+    assert gate_blocks.phase_completeness(queue, runs, root=root)["seed_sd"] == {
+        "forda__b1": {"jepa": 2.0}
+    }
+    assert calls == ["forda__b1"]
     proj = _proj()
     text = gate_blocks.phase_block("p4", proj, ladder_plan(proj.total, ladder_savings(proj)), c, "")
     assert "0 of 4 runs complete" in text

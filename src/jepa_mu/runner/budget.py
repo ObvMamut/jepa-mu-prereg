@@ -367,6 +367,30 @@ def _stage_h(run_dir: Path, run_id: str, wall_h: float) -> float:
     return stage
 
 
+# The rows whose completed runs carry a GPU stage that R5 reports under row 13: the grid finals'
+# and the anchors'. Arm R's row13/eval is row 13 already (R-T9h), a sweep's stage stays in
+# reserve/tuning, and P1 kinds and the phase smokes run no stage.
+STAGE_ROWS = frozenset({*_FINAL_CATEGORY.values(), "row12/anchor"})
+
+
+def gpu_stage_h(budget_csv: Path, runs_root: Path) -> float:
+    """R5's row-13 reporting line: the GPU-stage hours inside the ledgered ``wall_s`` of every
+    completed run charged to a ``STAGE_ROWS`` category, each its ``_stage_h`` (the same reading,
+    refusals and bound as ``phase_projection``'s eval numerator). They stay charged to the run's
+    own row; the reports only show them under row 13. A run is completed when the ledger holds a
+    row of it with outcome ``done``; its ledgered hours are all its rows, as in RD-D8."""
+    wall_h: dict[str, float] = {}
+    done: set[str] = set()
+    for r in _ledger(budget_csv).read():
+        if r["category"] not in STAGE_ROWS:
+            continue
+        wall_h[r["run_id"]] = wall_h.get(r["run_id"], 0.0) + float(r["wall_s"]) / 3600.0
+        if r["outcome"] == "done":
+            done.add(r["run_id"])
+    runs_root = Path(runs_root)
+    return sum((_stage_h(runs_root / rid, rid, wall_h[rid]) for rid in sorted(done)), 0.0)
+
+
 def _read_cells(cells_csv: Path) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     with Path(cells_csv).open(newline="", encoding="utf-8") as f:

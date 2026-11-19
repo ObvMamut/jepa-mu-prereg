@@ -20,8 +20,14 @@ them back from the review):
   From December 2026 on it finds nothing new by construction; q8 is the freshness query.
 * "(20 newest)" (q3) and "(30)" (q7) are ``max_results``; every query is sorted by submission
   date, newest first (review 1: "sorted by submission date").
-* q8's window starts at the previous sweep's date (review 1's own, 2026-11-09, until a sweep
-  exists here) and ends now.
+* q8's window starts ``Q8_OVERLAP`` (7 days) before the previous sweep's date (review 1's own,
+  2026-11-09, until a sweep exists here) and ends now (R-T24c, superseding G-17's literal "starts
+  at the previous sweep's date"). Why: arXiv dates a paper by its v1 ``submittedDate``, but lists
+  it only once it is announced, a day or more later (a Friday-to-Monday submission is announced
+  the following week). A paper submitted before the previous sweep and announced after it falls
+  outside a window that starts at that sweep, and G-17's contract is that no scoop is missed
+  silently. The overlap is re-fetched every week and ``new_hits`` drops what an earlier sweep
+  already returned, so the cost is a few repeated entries.
 * A window is appended to the base string as `` AND submittedDate:[A TO B]``, in UTC (arXiv's
   submittedDate is GMT, to the minute).
 * Plus an ``id_list=2610.02344`` request: the μ paper's current version (review 1: "still v1").
@@ -32,7 +38,9 @@ uncapped query whose ``totalResults`` exceeds 200 (truncated): a scoop must neve
 silently. ``counts`` are arXiv's ``totalResults``.
 
 Network. Only the free, keyless arXiv Atom API (``export.arxiv.org/api/query``), 3 s apart as
-arXiv asks, with a generic User-Agent and nothing about the user in any request. ``sweep`` takes
+arXiv asks, with a neutral User-Agent (no project or user name) and nothing about the user in any
+request; a dropped or malformed HTTP response is a refusal (``OSError``), never a partial sweep.
+``sweep`` takes
 ``fetch`` as an argument: the tests feed it fixture XML and never touch the network (rulings §3);
 only ``tools/scoop_sweep.py`` and ``tools/weekly.py --scoop``, run by hand, pass ``http_fetch``.
 There is no scheduler (D G-16; the user's standing rule against unrequested scheduled work).
@@ -48,6 +56,7 @@ sweep, and it is never overwritten: a second sweep on the same UTC date is refus
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import shutil
@@ -57,19 +66,20 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
 
 from jepa_mu.utils.log import atomic_write_bytes, atomic_write_json
 
 API_URL = "https://export.arxiv.org/api/query"  # keyless and free (rulings §3)
-USER_AGENT = "jepa-mu-scoop/1.0"  # generic on purpose: no name, no address
+USER_AGENT = "atom-client/1.0"  # neutral on purpose: no project, no name, no address
 WATCHED_ID = "2610.02344"  # the μ paper: its version is checked at every sweep (05:871-875)
 ID_LIST = "id_list"  # the version check's file stem and sha256 key
 REVIEW1_DATE = date(2026, 11, 9)  # review 1's live sweep: q8's start until a sweep exists here
 YEAR_2026 = "202601010000"  # "2026-only" (q2, q5)
 Q6_WINDOW = ("202609010000", "202611302359")  # review 1's "Sep-Nov 2026", fixed
+Q8_OVERLAP = timedelta(days=7)  # q8 starts this long before the previous sweep (R-T24c)
 MAX_RESULTS = 200  # every query not capped below; above it a sweep refuses (truncated)
 CAPPED: Mapping[str, int] = MappingProxyType({"q3": 20, "q7": 30})  # "(20 newest)", "(30)"
 SLEEP_S = 3.0  # arXiv's API etiquette: 3 s between calls
@@ -149,7 +159,7 @@ def queries(prev_date: date, now: datetime) -> list[dict[str, str]]:
         "q2": (YEAR_2026, end),
         "q5": (YEAR_2026, end),
         "q6": Q6_WINDOW,
-        "q8": (f"{prev_date:%Y%m%d}0000", end),
+        "q8": (f"{prev_date - Q8_OVERLAP:%Y%m%d}0000", end),  # the announcement lag (R-T24c)
     }
     out = []
     for qid, base in QUERIES:
@@ -182,13 +192,18 @@ def id_list_url(arxiv_id: str = WATCHED_ID) -> str:
 
 
 def http_fetch(url: str, *, timeout_s: float = 60.0) -> bytes:
-    """GET one arXiv Atom API URL (the only host this sends to) with a generic User-Agent. The
-    live path, used by the tools by hand; never by the tests (rulings §3)."""
+    """GET one arXiv Atom API URL (the only host this sends to) with a neutral User-Agent. The
+    live path, used by the tools by hand; never by the tests (rulings §3). A connection error is
+    urllib's ``OSError``; a dropped or malformed response (``http.client.HTTPException``, such as
+    ``IncompleteRead``, which is not an ``OSError``) is re-raised as one, so the tools refuse it."""
     if not url.startswith(API_URL + "?"):
         raise ValueError(f"only the arXiv Atom API ({API_URL}) is fetched, not {url!r}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return resp.read()
+    except http.client.HTTPException as e:
+        raise OSError(f"{url}: a dropped or malformed HTTP response ({e!r})") from e
 
 
 # --------------------------------------------------------------------------- parsing

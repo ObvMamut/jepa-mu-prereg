@@ -8,9 +8,10 @@ Phase 3.
 """
 
 import hashlib
+import http.client
 import re
 import urllib.parse
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -114,15 +115,14 @@ def test_queries_transcribed():
             "window": "",
         },
         {
+            # R-T24c: 7 days before the previous sweep (2026-11-12), for the announcement lag
             "id": "q8",
-            "search_query": f'all:"JEPA" AND submittedDate:[202611120000 TO {end}]',
+            "search_query": f'all:"JEPA" AND submittedDate:[202611050000 TO {end}]',
             "max_results": "200",
-            "window": f"[202611120000 TO {end}]",
+            "window": f"[202611050000 TO {end}]",
         },
     ]
     # `now` in another zone is the same instant: the windows are UTC (arXiv's submittedDate is GMT)
-    from datetime import timedelta, timezone
-
     paris = NOW.astimezone(timezone(timedelta(hours=1)))
     assert scoop.queries(date(2026, 11, 12), paris) == qs
     with pytest.raises(ValueError, match="timezone"):
@@ -159,6 +159,37 @@ def test_api_url():
     }
     with pytest.raises(ValueError, match="arXiv Atom API"):
         scoop.http_fetch("https://example.org/")
+
+
+def test_http_fetch_user_agent_and_dropped_response(monkeypatch):
+    """A neutral User-Agent (no project or user name); a dropped response (IncompleteRead, an
+    ``http.client.HTTPException`` and not an ``OSError``) is re-raised as the ``OSError`` the
+    tools refuse. ``urlopen`` is replaced: no network."""
+    sent = []
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            raise http.client.IncompleteRead(b"<feed", 100)
+
+    def urlopen(req, timeout):
+        sent.append(req)
+        return Resp()
+
+    monkeypatch.setattr(scoop.urllib.request, "urlopen", urlopen)
+    url = scoop.id_list_url()
+    with pytest.raises(OSError, match="dropped or malformed"):
+        scoop.http_fetch(url)
+    (req,) = sent
+    ua = req.get_header("User-agent")
+    assert ua == "atom-client/1.0" == scoop.USER_AGENT
+    assert "jepa" not in ua.lower() and "@" not in ua
+    assert req.header_items() == [("User-agent", ua)]  # nothing else about the client is sent
 
 
 # --------------------------------------------------------------------------- parsing
@@ -244,10 +275,10 @@ def test_sweep_on_fixtures(tmp_path):
         served = _fix(n if n in ("q8", "id_list") else "q1")
         assert (day / f"{n}.xml").read_bytes() == served  # the raw response, byte for byte
         assert s.xml_sha256[n] == hashlib.sha256(served).hexdigest()
-    # no earlier sweep: q8's window starts at review 1's sweep, 2026-11-09
+    # no earlier sweep: q8's window starts 7 days before review 1's sweep (2026-11-09)
     assert (
         s.queries[7]["search_query"]
-        == 'all:"JEPA" AND submittedDate:[202611090000 TO 202611190830]'
+        == 'all:"JEPA" AND submittedDate:[202611020000 TO 202611190830]'
     )
     assert s.queries == tuple(scoop.queries(scoop.REVIEW1_DATE, NOW))
     assert s.counts == {**{f"q{k}": 1 for k in range(1, 8)}, "q8": 3}
@@ -260,13 +291,75 @@ def test_sweep_on_fixtures(tmp_path):
     with pytest.raises(FileExistsError, match="2026-11-19"):
         scoop.sweep(out, fetch=FakeArxiv(), sleep_s=0.0, now=NOW)
 
-    # A week later: q8 starts at the previous sweep's date, nothing seen before is new.
+    # A week later: q8 starts 7 days before the previous sweep, nothing seen before is new.
     later = datetime(2026, 11, 26, 9, 0, tzinfo=UTC)
     s2 = scoop.sweep(out, fetch=FakeArxiv(), sleep_s=0.0, now=later)
-    assert s2.queries[7]["window"] == "[202611190000 TO 202611260900]"
+    assert s2.queries[7]["window"] == "[202611120000 TO 202611260900]"
     assert s2.new == ()
     assert scoop.latest_sweep(out) == s2
     assert [x.date for x in scoop.read_sweeps(out)] == [date(2026, 11, 19), date(2026, 11, 26)]
+
+
+def _atom(entries: list[tuple[str, str, date]]) -> bytes:
+    """An Atom feed of ``(id with version, title, v1 submitted date)`` entries."""
+    body = "".join(
+        f"<entry><id>http://arxiv.org/abs/{i}</id><published>{d}T12:00:00Z</published>"
+        f"<title>{t}</title></entry>"
+        for i, t, d in entries
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+        '<opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">'
+        f"{len(entries)}</opensearch:totalResults>{body}</feed>"
+    ).encode()
+
+
+class LaggedArxiv(FakeArxiv):
+    """q8 as arXiv serves it: the papers of ``CATALOG`` whose v1 ``submittedDate`` lies in the
+    query's window and that are announced by ``now``; every other query is empty."""
+
+    # (id, title, v1 submitted, announced): B is submitted on a Friday, announced the Tuesday after
+    CATALOG = (
+        ("2699.00011v1", "Paper A, announced the next day", date(2026, 11, 10), date(2026, 11, 11)),
+        ("2699.00012v1", "Paper B, submitted on a Friday", date(2026, 11, 13), date(2026, 11, 17)),
+    )
+
+    def __init__(self, now: datetime):
+        super().__init__(other=EMPTY)
+        self.now = now
+
+    def __call__(self, url: str) -> bytes:
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        sq = qs.get("search_query", [""])[0]
+        if not sq.startswith('all:"JEPA"'):
+            return super().__call__(url)
+        self.urls.append(url)
+        lo, hi = re.search(r"submittedDate:\[(\d{12}) TO (\d{12})\]", sq).groups()
+        hits = [
+            (i, t, sub)
+            for i, t, sub, announced in self.CATALOG
+            if lo <= f"{sub:%Y%m%d}0000" <= hi and announced <= self.now.date()
+        ]
+        return _atom(sorted(hits, key=lambda h: h[2], reverse=True))
+
+
+def test_q8_overlap_catches_the_announcement_lag(tmp_path):
+    """R-T24c: arXiv filters by v1 submittedDate but lists a paper only once it is announced. B is
+    submitted on Friday 11-13, before Monday's sweep (11-16), and announced on Tuesday 11-17, so
+    Monday's sweep cannot see it. A window starting at Monday's date would miss it for good; q8
+    starts 7 days earlier, so the next sweep finds it, and A, seen on Monday, is deduped."""
+    out = tmp_path / "scoop"
+    monday = datetime(2026, 11, 16, 8, 0, tzinfo=UTC)
+    s1 = scoop.sweep(out, fetch=LaggedArxiv(monday), sleep_s=0.0, now=monday)
+    assert [h.arxiv_id for h in s1.hits if h.query_id == "q8"] == ["2699.00011"]
+
+    nxt = datetime(2026, 11, 23, 8, 0, tzinfo=UTC)
+    s2 = scoop.sweep(out, fetch=LaggedArxiv(nxt), sleep_s=0.0, now=nxt)
+    assert s2.queries[7]["window"] == "[202611090000 TO 202611230800]"
+    assert [h.arxiv_id for h in s2.hits if h.query_id == "q8"] == ["2699.00012", "2699.00011"]
+    assert [h.arxiv_id for h in s2.new] == ["2699.00012"]  # A was Monday's: not new again
+    # the literal G-17 window, from Monday's date, excludes B's submission date
+    assert f"{LaggedArxiv.CATALOG[1][2]:%Y%m%d}0000" < f"{s1.date:%Y%m%d}0000"
 
 
 def test_sweep_refuses_incomplete_responses(tmp_path):

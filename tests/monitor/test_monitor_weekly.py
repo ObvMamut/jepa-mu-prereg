@@ -8,22 +8,26 @@ state. Without ``--scoop`` the tool never calls ``fetch`` (no network in tests, 
 import importlib.util
 import json
 import math
+import urllib.parse
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fixtures.grid_root import grid_config, make_root
 
+from jepa_mu.analysis import g3, scoop
 from jepa_mu.analysis import results_io as rio
-from jepa_mu.analysis import scoop
 from jepa_mu.eval.protocol import LAYER
-from jepa_mu.monitor import weekly
+from jepa_mu.monitor import gpu_log, weekly
 from jepa_mu.monitor.disk import DiskState
 from jepa_mu.monitor.gpu_log import GPU_COLUMNS
+from jepa_mu.runner import budget as budget_mod
 from jepa_mu.runner import plan
 from jepa_mu.runner.budget import CATEGORIES, Projection, charge
 from jepa_mu.utils.log import CsvLog, encode_csv_line
 
 REPO = Path(__file__).resolve().parents[2]
+FIX = REPO / "tests" / "fixtures" / "scoop"
 START = datetime(2026, 11, 12, tzinfo=UTC)
 END = START + timedelta(days=7)
 BASELINE = {"D": 0.9, "cold_sm_clock_mhz": 1800}
@@ -79,6 +83,11 @@ def test_thermal_week_t18(tmp_path):
     assert round(tw.throttled_min, 4) == 0.3333
     assert tw.derate == pytest.approx(1500 / 1800, abs=1e-12)
     assert round(tw.derate, 4) == 0.8333
+    assert tw.n_busy == 6 and tw.busy_h == pytest.approx(60.0 / 3600.0)  # the load behind it
+    # the throttle count is gpu_log's own, shared with summarize's throttle_pct
+    window = [r for r in weekly._rows(tmp_path / "all.csv") if r["utilization_gpu"] == "97"]
+    assert gpu_log.throttled_count(window) == 2
+    assert gpu_log.summarize(window)["throttle_pct"] == pytest.approx(100.0 * 2 / 6)
 
 
 def test_thermal_week_empty_and_unusable_inputs(tmp_path):
@@ -86,7 +95,7 @@ def test_thermal_week_empty_and_unusable_inputs(tmp_path):
     baseline: derate NaN. A naive datetime is refused (the log is UTC)."""
     tw = weekly.thermal_week(tmp_path / "absent.csv", BASELINE, START, END)
     assert math.isnan(tw.median_c) and math.isnan(tw.p95_c) and math.isnan(tw.derate)
-    assert tw.throttled_min == 0.0
+    assert tw.throttled_min == 0.0 and tw.n_busy == 0 and tw.busy_h == 0.0
     log = _gpu_log(tmp_path / "all.csv")
     later = END + timedelta(days=30)
     tw = weekly.thermal_week(log, BASELINE, later, later + timedelta(days=7))
@@ -227,6 +236,13 @@ def test_weekly_report_scope(tmp_path, monkeypatch, capsys):
         seen.append(r)
         return state
 
+    # R5: a done final's GPU stage (0.1 h) is inside its row's 0.5 h, reported under row 13
+    charge(budget, run_id="p2-forda-b1-jepa-s0", attempt=1, category="row4/ts-p", wall_s=1800.0,
+           cuda_gpu_s=1000.0, start_utc=_ts(START), end_utc=_ts(START), outcome="done",
+           code_commit="abcdef0")  # fmt: skip
+    stage = root / "runs" / "p2-forda-b1-jepa-s0" / "eval"
+    stage.mkdir(parents=True)
+    (stage / "gpu_stage.json").write_text(json.dumps({"wall_s": 360.0}))
     rep = weekly.weekly(
         budget, log, BASELINE, now=END, projection=None, disk_check=disk_check, root=root
     )
@@ -236,6 +252,7 @@ def test_weekly_report_scope(tmp_path, monkeypatch, capsys):
     assert rep.projection is None and rep.scoop is None
     assert rep.disk is state and seen == [root]
     assert rep.thermal_missing == {}
+    assert rep.stage_h == pytest.approx(0.1) == budget_mod.gpu_stage_h(budget, root / "runs")
     proj = _proj()
     rep = weekly.weekly(
         budget, log, BASELINE, now=END, projection=proj, disk_check=disk_check, root=root
@@ -258,5 +275,162 @@ def test_weekly_report_scope(tmp_path, monkeypatch, capsys):
     text = capsys.readouterr().out
     assert "Weekly summary" in text and "TODO(user)" in text
     assert "80.0" in text and "88.75" in text and "0.8333" in text
+    assert "over 6 busy samples (0.02 h)" in text
+    assert "of which GPU eval stages: 0.100 h (R5: reported under row 13" in text
     assert "no sweep this week" in text
     assert sorted(p.relative_to(root) for p in root.rglob("*")) == before  # it wrote nothing
+
+    # --scoop sweeps today; --now re-renders a past week: both is a usage error, before any fetch
+    with pytest.raises(SystemExit) as exc:
+        tool.main(["--root", str(root), "--scoop", "--now", "2026-11-19T00:00:00Z"])
+    assert exc.value.code == 2
+    assert "use one or the other" in capsys.readouterr().err
+    assert sorted(p.relative_to(root) for p in root.rglob("*")) == before
+
+
+def _fetch(url: str) -> bytes:
+    """The scoop fixtures, as ``tests/analysis/test_analysis_scoop.py`` serves them."""
+    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    if "id_list" in qs:
+        return (FIX / "id_list.xml").read_bytes()
+    jepa = qs["search_query"][0].startswith('all:"JEPA"')
+    return (FIX / ("q8.xml" if jepa else "q1.xml")).read_bytes()
+
+
+def test_report_at_takes_the_weeks_latest_sweep(tmp_path):
+    """Minor 5: ``report_at`` shows the latest saved sweep dated after ``now - 7 d`` (UTC date)
+    and up to ``now``: a sweep on the boundary day belongs to the week before, never to two."""
+    root = tmp_path / "root"
+    sc = root / weekly.SCOOP
+    state = DiskState("ok", 400 * 10**9, 1, "free 400.0 GB")
+    for day in (12, 13, 15):
+        scoop.sweep(sc, fetch=_fetch, sleep_s=0.0, now=datetime(2026, 11, day, 9, tzinfo=UTC))
+
+    def pick(now: datetime):
+        s = weekly.report_at(root, now=now, disk_check=lambda r: state).scoop
+        return None if s is None else s.date.day
+
+    assert pick(datetime(2026, 11, 19, 0, 0, tzinfo=UTC)) == 15  # (11-12, 11-19]: 13 and 15
+    assert pick(datetime(2026, 11, 22, 0, 0, tzinfo=UTC)) is None  # (11-15, 11-22]: 15 is lo
+    assert pick(datetime(2026, 11, 21, 23, 59, tzinfo=UTC)) == 15  # (11-14, 11-21]
+    assert pick(datetime(2026, 11, 14, 0, 0, tzinfo=UTC)) == 13  # (11-07, 11-14]: 15 is later
+    given = scoop.read_sweep(sc / "2026-11-12")
+    assert weekly.report_at(root, now=END, scoop=given, disk_check=lambda r: state).scoop == given
+
+
+# --------------------------------------------------------------------------- the grid projection
+
+# One in-grid cell (forda__b1, both arms) and the two P6 anchors: 2 x 1 + 2 = 4 smoke shapes.
+P2_IDS = ("p2-forda-b1-jepa-s0", "p2-forda-b1-sup-s0")
+P6_IDS = ("p6-cifar100-b1-jepa-s0", "p6-cifar100-b3-jepa-s0")
+SMOKE_H = 4.0  # G3's projection of every P2-P6 smoke
+
+
+def _cells_csv(root: Path) -> None:
+    """The 26 pre-G3 cells as G3 publishes them (G-20); only forda__b1 is in the grid, so the
+    other 23 have no runs. ``phase_projection`` reads ``domain`` only to tell the anchors."""
+    cols = (
+        "position,cell_id,domain,dataset,backbone,in_grid,planned_gpu_h_P,planned_gpu_h_S,"
+        "planned_sweep_point_h_P,planned_sweep_point_h_S,planned_eval_ckpt_h,planned_att_h"
+    )
+    lines = [cols]
+    for i, cid in enumerate(sorted(plan.GRID_CELLS_PRE_G3, key=str.encode)):
+        ds, bb = cid.split("__")
+        dom = "anchor" if cid in plan.GRID_ANCHORS else "ts"
+        lines.append(f"{i},{cid},{dom},{ds},{bb},{str(cid == 'forda__b1').lower()},5,4,1,1,0.1,0.2")
+    (root / "results" / "cells.csv").write_text("\n".join(lines) + "\n")
+
+
+def _queue(path: Path, run_ids: tuple[str, ...]) -> None:
+    lines = ["order,run_id,kind,depends_on,max_resumes,budget_category"]
+    for i, rid in enumerate(run_ids):
+        r = plan.parse_run_id(rid)
+        kind = "anchor" if r.phase == "p6" else "final"
+        cat = budget_mod.category_for(
+            kind, r.arm, "anchor" if kind == "anchor" else "ts", r.dataset
+        )
+        lines.append(f"{i},{rid},train,,3,{cat}")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _grid_root(tmp_path: Path) -> Path:
+    """A scratch root after G3: cells.csv, g3.json, the grid configs and the five queues."""
+    root = make_root(tmp_path / "root")
+    _cells_csv(root)
+    for rid in (*P2_IDS, *P6_IDS):
+        grid_config(root, rid)
+    qdir = root / "configs" / "queues"
+    qdir.mkdir()
+    for phase in ("p2", "p3", "p4", "p5", "p6"):
+        _queue(qdir / f"{phase}a.csv", {"p2": P2_IDS, "p6": P6_IDS}.get(phase, ()))
+    (root / "results" / "g3").mkdir()
+    (root / weekly.G3_JSON).write_bytes(g3.g3_json_bytes(_g3_record()))
+    return root
+
+
+def _g3_record() -> g3.G3Result:
+    def cell(cid: str) -> g3.G3Cell:
+        anchor = cid in plan.GRID_ANCHORS
+        return g3.G3Cell(cid, not anchor, 1000, 200, 256, 0 if anchor else 256,
+                         5.0, 0.0 if anchor else 4.0, 1.0, 1.0, 0.1, 0.2)  # fmt: skip
+
+    return g3.G3Result(
+        rows=(g3.G3Row("L0-A", 100.0, 120.0, True),),
+        choice="L0-A",
+        sweep_points=3,
+        dropped=None,
+        swaps={},
+        cells=tuple(cell(c) for c in ("cifar100__b1", "cifar100__b3", "forda__b1")),
+        caps={},
+        one_class_domains=(),
+        h2_domains_max=4,
+        d_factor=0.85,
+        tab=(),
+        longest_epoch_s=100.0,
+        smoke_h=SMOKE_H,
+    )
+
+
+def _smoke_result(root: Path, phase: str, passed) -> None:
+    d = root / "results" / "smoke"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{phase}.json").write_text(json.dumps({"phase": phase, "pass": passed}))
+
+
+def test_grid_projection_smoke_term_per_phase(tmp_path):
+    """R-T24a: the projection's smoke term is G3's smoke_h for the P2-P6 smokes not yet passed,
+    by shape count (P2 2 of 4, P6 2 of 4); a passed smoke is in ``spent`` and never added again."""
+    root = _grid_root(tmp_path)
+    runs = root / "runs"
+    proj = weekly.grid_projection(root, runs)
+    assert proj.remaining["smoke"] == SMOKE_H  # nothing smoked yet: all of it
+    assert proj.spent == 0.0
+    # P2's smoke passed (1.5 h ledgered): only P3-P6's share remains, so it is counted once
+    charge(root / weekly.BUDGET_CSV, run_id="p2-smoke", attempt=1, category="reserve/phase-smoke",
+           wall_s=1.5 * 3600, cuda_gpu_s=3000.0, start_utc=_ts(START), end_utc=_ts(START),
+           outcome="done", code_commit="abcdef0")  # fmt: skip
+    _smoke_result(root, "p2", True)
+    proj = weekly.grid_projection(root, runs)
+    assert proj.spent == pytest.approx(1.5)
+    assert proj.remaining["smoke"] == pytest.approx(SMOKE_H * 2 / 4)
+    # P6's smoke failed: still to run (its attempts stay in spent)
+    _smoke_result(root, "p6", False)
+    assert weekly.grid_projection(root, runs).remaining["smoke"] == pytest.approx(2.0)
+    _smoke_result(root, "p6", True)
+    assert weekly.grid_projection(root, runs).remaining["smoke"] == 0.0
+    assert g3.remaining_smoke_h(SMOKE_H, 1, root=root) == 0.0
+
+    # The report reads the same root: the tools have no override (X0.2).
+    rep = weekly.report_at(root, now=END, disk_check=lambda r: DiskState("ok", 1, 1, "ok"))
+    assert rep.projection == weekly.grid_projection(root, runs)
+
+    # Refusals: a non-boolean pass; queues whose shapes are not the 2n + 2 G3 priced.
+    _smoke_result(root, "p3", "yes")
+    with pytest.raises(ValueError, match="not a boolean"):
+        weekly.grid_projection(root, runs)
+    (root / "results" / "smoke" / "p3.json").unlink()
+    with pytest.raises(ValueError, match=r"hold 4 smoke shapes .* priced 6"):
+        g3.remaining_smoke_h(SMOKE_H, 2, root=root)
+    (root / "configs" / "queues" / "p4a.csv").unlink()
+    with pytest.raises(FileNotFoundError, match="p4a.csv"):
+        weekly.grid_projection(root, runs)

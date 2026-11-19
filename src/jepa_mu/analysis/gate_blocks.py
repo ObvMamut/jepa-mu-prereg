@@ -20,7 +20,8 @@ Who fills what (D's table): **T** is rendered here; **U** is the user's; **X** i
   verdict's Outcome line never reads as a ruling, so ``analysis.g3.g2_ledger_outcome`` refuses
   an unedited block (G3 waits for the user).
 * **G3** (entry 8): T: (i) and (ii) per combination, the 25 h sweep test, slot costs, swaps, TAB
-  ID, the choice and dropped slug, the sweep grid, micro-batch per (cell, arm), tabular caps,
+  ID, the choice and dropped slug, the sweep grid (the record's, never re-derived), the SC record
+  with the filed ``sc35x__b*`` μ (pr:2175-2178), micro-batch per (cell, arm), tabular caps,
   one-class domains and "H2 scores at most N", D, the longest epoch, the input and output
   sha256s. X/U: the amendment-1 draft, the approval line.
 * **G4** (entry 9): T: the exact query strings, the date and windows, counts, XML sha256s,
@@ -29,8 +30,9 @@ Who fills what (D's table): **T** is rendered here; **U** is the user's; **X** i
 * **Phase gate**: T: 05 §5.5 items 1-7 (completeness, audit flags, seed SD above 4 pts, the
   RD-D8 projection and ladder proposal, pointers to the thermal and scoop blocks, the P2/P3
   interim). U: ladder amendments, the variance and throughput reviews.
-* **Weekly**: T: the thermal week, spent per category and the projection, the disk check, the
-  sweep if one ran this week. U: the derate trend; scoop or clean. It is not an entry: the ledger
+* **Weekly**: T: the thermal week and the busy samples behind it, spent per category, R5's
+  row-13 line (the GPU eval stages inside it) and the projection, the disk check, the sweep if
+  one ran this week. U: the derate trend; scoop or clean. It is not an entry: the ledger
   appends it under the phase gate that covers its week.
 
 ``phase_completeness`` gathers item 1-3's inputs for the tool from the phase queue, the run
@@ -43,13 +45,21 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import statistics
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
-from jepa_mu.analysis.g3 import SWEEP_CUT_H, TEST_I_H, TEST_II_H, G3Result, g3_json_bytes
+from jepa_mu.analysis.frozen import PREDICTIONS, load_predictions
+from jepa_mu.analysis.g3 import (
+    SC_SLUG,
+    SC_SOURCE,
+    SWEEP_CUT_H,
+    TEST_I_H,
+    TEST_II_H,
+    G3Result,
+    g3_json_bytes,
+)
 from jepa_mu.analysis.p1 import G2Verdict
 from jepa_mu.analysis.scoop import WATCHED_ID, ScoopSweep
 from jepa_mu.monitor.weekly import WeeklyReport, spent_by_category
@@ -239,10 +249,65 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
 # --------------------------------------------------------------------------- G3 (entry 8)
 
 
-def g3_block(g3: G3Result, *, inputs_sha256: str | None = None) -> str:
+def _sc_record(g3: G3Result, chosen_i_h: float, predictions_csv: Path) -> list[str]:
+    """pr:2175-2178's SC record: the chosen candidate and its cells' already-filed μ, verbatim
+    from ``predictions-v1.csv`` (read through ``frozen.load_predictions``, which checks the file
+    against the freeze manifest), marked as *the* audio predictions."""
+    letter = g3.choice.split("-")[1]
+    slug = SC_SLUG[letter]
+    if g3.swaps.get(SC_SOURCE, SC_SOURCE) != slug:
+        raise ValueError(
+            f"g3 record: choice {g3.choice} is SC-{letter} ({slug}), but swaps give "
+            f"{SC_SOURCE} -> {g3.swaps.get(SC_SOURCE, SC_SOURCE)}"
+        )
+    rows = [r for r in load_predictions(predictions_csv) if r["dataset"] == slug]
+    if not rows:
+        raise ValueError(f"{predictions_csv}: no filed prediction for {slug}")
+    sha = hashlib.sha256(Path(predictions_csv).read_bytes()).hexdigest()
+    lines = _list(
+        [
+            (
+                f"SC record (pr:2175-2178): SC-{letter}, `{slug}`, chosen with the grid at "
+                f"{g3.choice} (test (i) {chosen_i_h:.3f} GPU-h); its already-filed μ, verbatim "
+                f"from `{_display(predictions_csv)}` (sha256 `{sha}`), are *the* audio predictions:"
+            )
+        ]
+    )
+    lines += [
+        "",
+        "    | cell | role | frac_unstable | unstable_count | mu_max | H2 predicted positive |",
+        "    |---|---|---|---|---|---|",
+        *(
+            f"    | `{r['cell_id']}` | {r['role']} | {r['frac_unstable']} | "
+            f"{r['unstable_count']} | {r['mu_max']} | {r['h2_predicted_positive']} |"
+            for r in rows
+        ),
+        "",
+    ]
+    return lines
+
+
+def _grid_label(g3: G3Result, cell_id: str, in_grid: bool) -> str:
+    if in_grid:
+        return "yes"
+    if cell_id in GRID_ANCHORS:
+        return "no (anchor)"
+    if g3.dropped is None or cell_id.split("__")[0] != g3.dropped:
+        raise ValueError(
+            f"g3 record: {cell_id} is out of the grid, but it is no anchor and the record's "
+            f"dropped slot is {g3.dropped!r}"
+        )
+    return f"no (dropped `{g3.dropped}`)"
+
+
+def g3_block(
+    g3: G3Result, *, inputs_sha256: str | None = None, predictions_csv: Path = PREDICTIONS
+) -> str:
     """The G3 entry (module docstring) from the G3 record. ``inputs_sha256`` is the text of
     ``results/g3/inputs.sha256`` (the tool passes it); g3.json's own sha256 is computed from the
-    record (``write_g3`` writes exactly ``g3_json_bytes``)."""
+    record (``write_g3`` writes exactly ``g3_json_bytes``). ``predictions_csv`` is the filed
+    predictions the SC record quotes (the frozen file; a copy must match its manifest sha256).
+    The sweep grid is the record's ``sweep_points``, never re-derived here from the 25 h cut."""
     chosen = {r.combo: r for r in g3.rows}[g3.choice]
     details = ["  - the two tests per combination tried, in walk order (pr:2303-2342):", ""]
     details += [
@@ -255,12 +320,7 @@ def g3_block(g3: G3Result, *, inputs_sha256: str | None = None) -> str:
         ),
         "",
     ]
-    if g3.sweep_3pt_h is None:
-        cut = "L0-A's 3-point sweep estimate: not recorded"
-    elif g3.sweep_3pt_h > SWEEP_CUT_H:
-        cut = f"{g3.sweep_3pt_h:.3f} h > {SWEEP_CUT_H:g} h: the 2-point sweep at every level"
-    else:
-        cut = f"{g3.sweep_3pt_h:.3f} h <= {SWEEP_CUT_H:g} h: the 3-point sweep (2-point at L2)"
+    est = "not recorded" if g3.sweep_3pt_h is None else f"{g3.sweep_3pt_h:.3f} h"
     tab = "; ".join(
         f"{t.slot}: feasible" if t.feasible else f"{t.slot}: infeasible ({t.reason})"
         for t in g3.tab
@@ -272,8 +332,10 @@ def g3_block(g3: G3Result, *, inputs_sha256: str | None = None) -> str:
                 f"{g3.choice} headroom (i) {TEST_I_H - chosen.test_i_h:.3f} h, "
                 f"(ii) {TEST_II_H - chosen.test_ii_h:.3f} h"
             ),
-            f"the 25 h test (pr:2323-2328), L0-A's 3-point sweep: {cut}",
-            f"sweep grid: {g3.sweep_points} points",
+            (
+                f"the 25 h test (pr:2323-2328): L0-A's 3-point sweep estimate {est} against the "
+                f"{SWEEP_CUT_H:g} h cut; the record's sweep grid: {g3.sweep_points} points"
+            ),
             (
                 f"slot costs (pr:2313-2318): {costs or 'none recorded'}; "
                 f"dropped: {g3.dropped or 'none'}"
@@ -293,22 +355,17 @@ def g3_block(g3: G3Result, *, inputs_sha256: str | None = None) -> str:
                 f"{g3.longest_epoch_s:.1f} s (05:618); P2-P6 phase smokes projected "
                 f"{g3.smoke_h:.3f} GPU-h (G-18)"
             ),
-            "micro-batch per (cell, arm), fixed at G3 (A21):",
         ]
     )
+    details += _sc_record(g3, chosen.test_i_h, predictions_csv)
+    details += _list(["micro-batch per (cell, arm), fixed at G3 (A21):"])
     details += [
         "",
         "    | cell | in grid | micro-batch P | micro-batch S | epoch cap |",
         "    |---|---|---|---|---|",
     ]
     for cell in g3.cells:
-        where = (
-            "yes"
-            if cell.in_grid
-            else "no (anchor)"
-            if cell.cell_id in GRID_ANCHORS
-            else "no (dropped)"
-        )
+        where = _grid_label(g3, cell.cell_id, cell.in_grid)
         mb_s = cell.micro_batch_S or "-"
         details.append(
             f"    | `{cell.cell_id}` | {where} | {cell.micro_batch_P} | {mb_s} | {cell.epoch_cap} |"
@@ -595,28 +652,6 @@ def phase_block(
     return _text([*entry, "", *check])
 
 
-def _seed_sd(results: list[dict[str, str]], cell_id: str) -> dict[str, float]:
-    """Per trained arm with rows: the sample SD (ddof=1) over training seeds of each run's mean
-    linear test top-1 at the primary, in points (``benefit``'s s_P / s_S); NaN with one run."""
-    from jepa_mu.analysis.benefit import POINTS
-
-    acc: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for r in results:
-        if (
-            r["cell_id"] == cell_id
-            and r["arm"] in TRAINED_ARMS
-            and (r["endpoint"], r["checkpoint"], r["metric"]) == ("linear", "primary", "top1_acc")
-            and r["value"] != ""
-        ):
-            acc[r["arm"]][r["run_id"]].append(POINTS * float(r["value"]))
-    out = {}
-    for arm in TRAINED_ARMS:
-        if arm in acc:
-            means = [statistics.fmean(v) for v in acc[arm].values()]
-            out[arm] = statistics.stdev(means) if len(means) >= 2 else math.nan
-    return out
-
-
 def phase_completeness(queue_csv: Path, runs_root: Path, *, root: Path = REPO_ROOT) -> dict:
     """``phase_block``'s ``completeness`` for the phase queue ``queue_csv`` (05 §5.5 items 1-3).
 
@@ -624,11 +659,12 @@ def phase_completeness(queue_csv: Path, runs_root: Path, *, root: Path = REPO_RO
       every key ``results_io.expected_rows`` gives it (the config's kind and hfix, the summary's
       ``hfix_diverged``), else ``"missing k of n rows"``, its state, or ``"not started"``.
     * ``flagged``: each final's cell -> ``benefit.cell_flagged_k`` (RD-A3).
-    * ``seed_sd``: each final's cell -> arm -> the seed SD in points (``_seed_sd``).
+    * ``seed_sd``: each final's cell -> arm -> the seed SD in points, ``benefit.arm_seed_sd`` (the
+      s_P and s_S of ``benefit``, with its refusals: a run with partial probe seeds raises).
 
     ``root`` holds ``configs/`` (the frozen layers the run configs are typed against) and
     ``results/`` (``results.csv``, ``cells.csv``)."""
-    from jepa_mu.analysis.benefit import cell_flagged_k
+    from jepa_mu.analysis.benefit import arm_seed_sd, cell_flagged_k
     from jepa_mu.analysis.results_io import (
         expected_rows,
         hfix_diverged,
@@ -661,11 +697,8 @@ def phase_completeness(queue_csv: Path, runs_root: Path, *, root: Path = REPO_RO
         if status["state"] not in DONE_STATES:
             runs[row.run_id] = status["state"]
             continue
-        cfg = read_run_config(
-            run_dir / RUN_CONFIG,
-            root=root / "configs",
-            cells_csv=cells_csv if cells_csv.exists() else None,
-        )
+        # root's own cells.csv path even when absent (pre-G3 list): None means the repository's
+        cfg = read_run_config(run_dir / RUN_CONFIG, root=root / "configs", cells_csv=cells_csv)
         summary = json.loads((run_dir / SUMMARY_FILE).read_text(encoding="utf-8"))
         expected = expected_rows(
             row.run_id,
@@ -680,7 +713,7 @@ def phase_completeness(queue_csv: Path, runs_root: Path, *, root: Path = REPO_RO
     return {
         "runs": runs,
         "flagged": {c: cell_flagged_k(results, c) for c in cells},
-        "seed_sd": {c: _seed_sd(results, c) for c in cells},
+        "seed_sd": {c: arm_seed_sd(results, c) for c in cells},
     }
 
 
@@ -715,7 +748,7 @@ def weekly_block(report: WeeklyReport) -> str:
             "- **Thermal** (06 §5.3; busy samples of `results/gpu_log_all.csv`): median "
             f"{f(t.median_c, '.2f')} C, p95 {f(t.p95_c, '.2f')} C, throttled "
             f"{f(t.throttled_min, '.4f')} min, derate {f(t.derate, '.4f')} (median busy SM clock / "
-            "the re-bench's cold clock)"
+            f"the re-bench's cold clock), over {t.n_busy} busy samples ({t.busy_h:.2f} h)"
         ),
         *_list(
             [
@@ -734,6 +767,15 @@ def weekly_block(report: WeeklyReport) -> str:
         ),
         *_list((f"`{c}`: {_h(h)}" for c, h in spent.items())),
         *_list([f"{'every other' if spent else 'every'} category ({len(zero)}): 0.000 h"]),
+        *_list(
+            [
+                (
+                    f"of which GPU eval stages: {report.stage_h:.3f} h (R5: reported under row "
+                    "13; charged to each final's and anchor's own row, "
+                    "`runner.budget.gpu_stage_h`)"
+                )
+            ]
+        ),
     ]
     p = report.projection
     if p is None:

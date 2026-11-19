@@ -98,7 +98,8 @@ from jepa_mu.runner.queue import DONE_STATES, read_queue
 from jepa_mu.runner.resolve import CONFIGS, REPO_ROOT, repo_path
 from jepa_mu.runner.run import read_status
 from jepa_mu.runner.smoke import CATEGORY as PHASE_SMOKE_CATEGORY
-from jepa_mu.runner.smoke import smoke_targets
+from jepa_mu.runner.smoke import RESULTS as SMOKE_RESULTS
+from jepa_mu.runner.smoke import smoke_shapes, smoke_targets
 from jepa_mu.utils.hashing import sha256_file
 from jepa_mu.utils.log import atomic_write_bytes, encode_csv_line
 
@@ -336,6 +337,44 @@ def smoke_projection_h(spent_smoke_h: float, n_grid_cells: int) -> float:
     the two anchors, 2n + 2 (P2 18, P3 6, P4 6, P5 18 or 12 at L1, P6 2: 50 at L0, 44 at L1)."""
     shapes = len(ARMS) * n_grid_cells + len(GRID_ANCHORS)
     return spent_smoke_h * shapes / p1_smoke_shapes()
+
+
+GRID_SMOKE_PHASES = ("p2", "p3", "p4", "p5", "p6")  # the phases smoke_projection_h prices
+
+
+def phase_smoked(phase: str, *, root: Path = REPO_ROOT) -> bool:
+    """R-T24a: ``root/results/smoke/{phase}.json`` exists with ``pass`` true. A failed or aborted
+    smoke is still to run (its spent attempts stay in the ledger, so in RD-D8's ``spent``)."""
+    path = Path(root) / SMOKE_RESULTS / f"{phase}.json"
+    if not path.is_file():
+        return False
+    passed = json.loads(path.read_text(encoding="utf-8")).get("pass")
+    if passed is not True and passed is not False:  # the JSON literal itself (1 is not true)
+        raise ValueError(f"{path}: 'pass' is {passed!r}, not a boolean")
+    return passed
+
+
+def remaining_smoke_h(smoke_h: float, n_grid_cells: int, *, root: Path = REPO_ROOT) -> float:
+    """R-T24a: the part of G3's ``smoke_h`` (``smoke_projection_h``, every P2-P6 smoke) still to
+    run, the RD-D8 projection's unscaled ``smoke`` term:
+    ``smoke_h * sum(n(p) for p not smoked) / sum(n(p))``, n(p) the shapes of phase p's queue under
+    ``root`` (``runner.smoke.smoke_shapes``) and "smoked" ``phase_smoked``.
+
+    Why per phase: a smoke that ran is in ``spent`` already (``phase_projection`` sums the whole
+    ledger), so adding all of ``smoke_h`` again counts it twice, and the extra hours can turn a
+    ``none`` ladder plan into ``propose`` and drop the b3 anchor. Refuses (``ValueError``) unless
+    the queues hold exactly the 2n + 2 shapes ``smoke_projection_h`` priced, so the fraction is of
+    the same shapes; a missing queue file raises ``FileNotFoundError``."""
+    shapes = {p: len(smoke_shapes(p, root=root)) for p in GRID_SMOKE_PHASES}
+    total = sum(shapes.values())
+    priced = len(ARMS) * n_grid_cells + len(GRID_ANCHORS)
+    if total != priced:
+        raise ValueError(
+            f"the P2-P6 queues under {root} hold {total} smoke shapes {shapes}, but G3's smoke_h "
+            f"priced {priced} (2 x {n_grid_cells} in-grid cells + {len(GRID_ANCHORS)} anchors)"
+        )
+    todo = sum(n for p, n in shapes.items() if not phase_smoked(p, root=root))
+    return smoke_h * todo / total
 
 
 # --------------------------------------------------------------------------- micro-batches (X6)

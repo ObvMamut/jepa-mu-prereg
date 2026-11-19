@@ -4,10 +4,9 @@ Task 24; digest D G-15).
     uv run --frozen python -I tools/gate_block.py g2     [--root DIR] [--runs-root DIR]
     uv run --frozen python -I tools/gate_block.py g3     [--root DIR]
     uv run --frozen python -I tools/gate_block.py g4     [--root DIR] [--date YYYY-MM-DD]
-    uv run --frozen python -I tools/gate_block.py phase  PHASE [--interim FILE] [--smoke-h H]
+    uv run --frozen python -I tools/gate_block.py phase  PHASE [--interim FILE]
                                                          [--root DIR] [--runs-root DIR]
-    uv run --frozen python -I tools/gate_block.py weekly [--now ISO] [--smoke-h H]
-                                                         [--root DIR] [--runs-root DIR]
+    uv run --frozen python -I tools/gate_block.py weekly [--now ISO] [--root DIR] [--runs-root DIR]
 
 It prints and writes nothing: it never appends to ``results/gate-ledger.md``, tags or switches
 (D §0 item 7). The user fills the TODO(user) lines and appends the block in the entry's commit.
@@ -15,13 +14,15 @@ It prints and writes nothing: it never appends to ``results/gate-ledger.md``, ta
 Inputs under ``ROOT`` (default: the repository; ``--runs-root`` defaults to ``ROOT/runs``):
 
 * ``g2``: the smoke pair's run directories, ``results/budget.csv``, ``results/p1/p1_rates.csv``.
-* ``g3``: ``results/g3/g3.json`` and ``results/g3/inputs.sha256`` (``tools/g3.py`` wrote them).
+* ``g3``: ``results/g3/g3.json`` and ``results/g3/inputs.sha256`` (``tools/g3.py`` wrote them);
+  the SC record quotes the repository's frozen ``prereg/predictions-v1.csv``.
 * ``g4``: the latest sweep under ``results/scoop/`` (or ``--date``'s); ``tools/scoop_sweep.py``
   runs one. No network here.
 * ``phase``: ``configs/queues/PHASEa.csv`` and every grid queue, ``results/{budget,cells,results}
   .csv``, the run statuses; ``--interim`` is the stamped P2/P3 interim
-  (``python -I -m jepa_mu.analysis.scorecard --interim PHASE``). ``--smoke-h`` is the phase smokes
-  still to run (G-18), default G3's projection of all of them.
+  (``python -I -m jepa_mu.analysis.scorecard --interim PHASE``). The smoke term is G3's
+  ``smoke_h`` for the P2-P6 smokes not yet passed (``results/smoke/{phase}.json``; R-T24a), with
+  no hand override.
 * ``weekly``: as ``tools/weekly.py`` without ``--scoop`` (a sweep already recorded this week is
   included).
 
@@ -79,7 +80,7 @@ def render(args: argparse.Namespace) -> str:
         return gate_blocks.g4_block(sweep)
     if args.kind == "phase":
         queue = _need(root / weekly.QUEUES / f"{args.phase}a.csv", "no such phase queue")
-        proj = weekly.grid_projection(root, runs_root, smoke_h=args.smoke_h)
+        proj = weekly.grid_projection(root, runs_root)
         if proj is None:
             raise FileNotFoundError(f"{root / weekly.CELLS_CSV}: a phase gate comes after G3")
         interim = args.interim.read_text(encoding="utf-8") if args.interim is not None else ""
@@ -87,7 +88,7 @@ def render(args: argparse.Namespace) -> str:
         plan = ladder_plan(proj.total, ladder_savings(proj))
         return gate_blocks.phase_block(args.phase, proj, plan, completeness, interim)
     now = args.now if args.now is not None else datetime.now(UTC)
-    report = weekly.report_at(root, now=now, runs_root=runs_root, smoke_h=args.smoke_h)
+    report = weekly.report_at(root, now=now, runs_root=runs_root)
     return gate_blocks.weekly_block(report)
 
 
@@ -104,12 +105,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     phase = sub.add_parser("phase", parents=[common], help="a phase gate and its checklist")
     phase.add_argument("phase", choices=gate_blocks.GATE_PHASES)
     phase.add_argument("--interim", type=Path, default=None, help="the P2/P3 stamped interim")
-    phase.add_argument("--smoke-h", type=float, default=None, help="phase smokes still to run")
     wk = sub.add_parser("weekly", parents=[common], help="the weekly summary")
     wk.add_argument(
         "--now", type=weekly.utc_time, default=None, help="the week's end, ...Z (default: now)"
     )
-    wk.add_argument("--smoke-h", type=float, default=None, help="phase smokes still to run")
     args = ap.parse_args(argv)
     try:
         text = render(args)

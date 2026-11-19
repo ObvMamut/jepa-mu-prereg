@@ -16,18 +16,24 @@ The thermal week (06:530-533, D T-18), over the samples of ``results/gpu_log_all
   cool at 210 MHz and says nothing about the training load;
 * ``median_c`` and ``p95_c``: the median and the 95th percentile (linear interpolation, numpy's
   default) of their temperatures;
-* ``throttled_min``: busy samples with software or hardware thermal slowdown active, 10 s each
-  (the sidecar's cadence), in minutes;
+* ``throttled_min``: busy samples with software or hardware thermal slowdown active
+  (``gpu_log.throttled_count``), 10 s each (the sidecar's cadence), in minutes;
 * ``derate``: the median busy SM clock (``gpu_log.summarize``'s) over the re-bench's cold clock
   ``cold_sm_clock_mhz`` (06:514-515). A worsening derate across weeks is the early warning that
-  slowdown will eat the reserve; the trend is read across the ledger's weekly blocks.
+  slowdown will eat the reserve; the trend is read across the ledger's weekly blocks;
+* ``n_busy`` (and ``busy_h``, 10 s each): how much load the figures above rest on, so a week of
+  a few busy minutes is not read like a week of training.
 
 Undefined values are NaN (no busy sample; no cold clock), never a guess.
 
-The budget block is ``runner.budget.spent_h`` per ledger category, every ``CATEGORIES`` key, and
-the G-8 projection (``runner.budget.phase_projection``), which exists only after G3 wrote
-``results/cells.csv``. The disk block is ``monitor.disk.check``. ``thermal_missing`` counts the
-``results.csv`` rows of CUDA-trained runs whose thermal cells are empty: such a run's summary had
+The budget block is ``runner.budget.spent_h`` per ledger category, every ``CATEGORIES`` key; R5's
+row-13 line, ``runner.budget.gpu_stage_h`` (the finals' and anchors' GPU stages, charged to their
+own rows and reported under row 13); and the G-8 projection (``runner.budget.phase_projection``),
+which exists only after G3 wrote ``results/cells.csv``. Its unscaled smoke term is
+``analysis.g3.remaining_smoke_h`` (R-T24a): G3's ``smoke_h`` for the P2-P6 smokes not yet passed,
+never a hand-set number (X0.2). The disk block is ``monitor.disk.check``. ``thermal_missing``
+counts the ``results.csv`` rows of CUDA-trained runs whose thermal cells are empty: such a run's
+summary had
 ``thermal`` None-valued (no busy sample to report, typically a sidecar that logged nothing), and
 that cannot be recovered once ``train_summary.json`` is final. Arm R trains nothing and is exempt
 (Task 17); a CPU run has no GPU to report.
@@ -49,8 +55,8 @@ import numpy as np
 from jepa_mu.analysis.scoop import ScoopSweep, read_sweeps
 from jepa_mu.monitor import disk
 from jepa_mu.monitor.disk import DiskState
-from jepa_mu.monitor.gpu_log import _is_busy, summarize
-from jepa_mu.runner.budget import CATEGORIES, Projection, phase_projection, spent_h
+from jepa_mu.monitor.gpu_log import is_busy, summarize, throttled_count
+from jepa_mu.runner.budget import CATEGORIES, Projection, gpu_stage_h, phase_projection, spent_h
 from jepa_mu.runner.plan import REPO_ROOT
 from jepa_mu.utils.log import decode_csv_lines, rows_as_dicts
 
@@ -72,20 +78,26 @@ GRID_QUEUE_GLOB = "p[2-7]a.csv"  # every grid phase's queue (phase_projection ne
 
 @dataclass(frozen=True)
 class ThermalWeek:
-    """One week's thermal summary (module docstring); NaN where undefined."""
+    """One week's thermal summary (module docstring); NaN where undefined. ``n_busy`` is the
+    busy samples the figures rest on."""
 
     median_c: float
     p95_c: float
     throttled_min: float
     derate: float
+    n_busy: int
+
+    @property
+    def busy_h(self) -> float:
+        return self.n_busy * SAMPLE_S / 3600.0
 
 
 @dataclass(frozen=True)
 class WeeklyReport:
     """D G-16's three blocks plus the optional sweep. ``spent`` has every ``CATEGORIES`` key in
     sorted order (0.0 when nothing is charged there); ``projection`` is None before G3;
-    ``[start, end)`` is the thermal window; ``thermal_missing`` is run id -> rows (module
-    docstring)."""
+    ``[start, end)`` is the thermal window; ``thermal_missing`` is run id -> rows; ``stage_h`` is
+    R5's row-13 line, the GPU-stage hours inside ``spent`` (module docstring)."""
 
     thermal: ThermalWeek
     spent: Mapping[str, float]
@@ -95,6 +107,7 @@ class WeeklyReport:
     start: datetime
     end: datetime
     thermal_missing: Mapping[str, int]
+    stage_h: float
 
     def __post_init__(self) -> None:
         for name in ("spent", "thermal_missing"):
@@ -137,19 +150,16 @@ def thermal_week(
     window = [
         r for r in _rows(gpu_log_all) if start <= datetime.fromisoformat(r["timestamp_utc"]) < end
     ]
-    busy = [r for r in window if _is_busy(r)]
+    busy = [r for r in window if is_busy(r)]
     temps = [float(r["temperature_gpu"]) for r in busy if r["temperature_gpu"] != ""]
-    # The throttle flags gpu_log.summarize's throttle_pct counts, on the same busy samples.
-    throttled = sum(
-        1 for r in busy if r["sw_thermal_slowdown"] == "1" or r["hw_thermal_slowdown"] == "1"
-    )
     clock = summarize(window)["median_sm_clock_mhz"]
     cold = _cold_clock(baseline)
     return ThermalWeek(
         median_c=float(statistics.median(temps)) if temps else math.nan,
         p95_c=float(np.percentile(temps, P95, method="linear")) if temps else math.nan,
-        throttled_min=throttled * SAMPLE_S / 60.0,
+        throttled_min=throttled_count(window) * SAMPLE_S / 60.0,  # summarize's throttle count
         derate=clock / cold if clock is not None and cold is not None else math.nan,
+        n_busy=len(busy),
     )
 
 
@@ -203,11 +213,13 @@ def weekly(
     root: Path = REPO_ROOT,
     runs_root: Path | None = None,
 ) -> WeeklyReport:
-    """D G-16: the thermal week ending ``now``, spent per category, ``projection`` as given
-    (None before G3), ``disk_check(root)``, ``scoop`` as given, and the empty-thermal row count
-    over ``root/results/results.csv`` (summaries under ``runs_root``, default ``root/runs``)."""
+    """D G-16: the thermal week ending ``now``, spent per category and R5's GPU-stage hours,
+    ``projection`` as given (None before G3), ``disk_check(root)``, ``scoop`` as given, and the
+    empty-thermal row count over ``root/results/results.csv`` (run directories under
+    ``runs_root``, default ``root/runs``)."""
     _aware(now, "now")
     root = Path(root)
+    runs_root = root / "runs" if runs_root is None else Path(runs_root)
     start = now - WEEK
     return WeeklyReport(
         thermal=thermal_week(gpu_log_all, baseline, start, now),
@@ -217,29 +229,27 @@ def weekly(
         scoop=scoop,
         start=start,
         end=now,
-        thermal_missing=thermal_missing(
-            root / RESULTS_CSV, root / "runs" if runs_root is None else runs_root
-        ),
+        thermal_missing=thermal_missing(root / RESULTS_CSV, runs_root),
+        stage_h=gpu_stage_h(budget_csv, runs_root),
     )
 
 
 # --------------------------------------------------------------------------- the tools' inputs
 
 
-def grid_projection(
-    root: Path, runs_root: Path, *, smoke_h: float | None = None
-) -> Projection | None:
+def grid_projection(root: Path, runs_root: Path) -> Projection | None:
     """``runner.budget.phase_projection`` over every grid queue under ``root/configs/queues``;
-    None before G3 (no ``root/results/cells.csv``). ``smoke_h`` (the phase smokes still to run,
-    G-18) defaults to G3's ``smoke_h``, all P2-P6 smokes: an upper bound once some have run."""
+    None before G3 (no ``root/results/cells.csv``). The smoke term is
+    ``analysis.g3.remaining_smoke_h`` of G3's record and the queues and smoke results under
+    ``root`` (R-T24a): the P2-P6 smokes not yet passed."""
     root = Path(root)
     cells = root / CELLS_CSV
     if not cells.exists():
         return None
-    if smoke_h is None:
-        from jepa_mu.analysis.g3 import read_g3  # lazy: g3 pulls in the whole G3 stack
+    from jepa_mu.analysis.g3 import read_g3, remaining_smoke_h  # lazy: the whole G3 stack
 
-        smoke_h = read_g3(root / G3_JSON).smoke_h
+    g3 = read_g3(root / G3_JSON)
+    smoke_h = remaining_smoke_h(g3.smoke_h, sum(c.in_grid for c in g3.cells), root=root)
     queues = sorted((root / QUEUES).glob(GRID_QUEUE_GLOB))
     if not queues:
         raise FileNotFoundError(f"{root / QUEUES}: no grid queue ({GRID_QUEUE_GLOB})")
@@ -251,12 +261,13 @@ def report_at(
     *,
     now: datetime,
     runs_root: Path | None = None,
-    smoke_h: float | None = None,
     scoop: ScoopSweep | None = None,
     disk_check: Callable[[Path], DiskState] = disk.check,
 ) -> WeeklyReport:
     """``weekly`` on the files under ``root`` (each at its writer's default path). ``scoop``
-    defaults to the latest saved sweep dated inside the week, if any: no network here."""
+    defaults to the latest saved sweep dated inside the week, if any: no network here. Inside
+    means after the UTC date of ``now - WEEK`` and up to ``now``'s, so a sweep belongs to one
+    weekly report only, the earliest whose week covers it."""
     root = Path(root)
     runs_root = root / "runs" if runs_root is None else Path(runs_root)
     baseline_path = root / BASELINE
@@ -266,14 +277,14 @@ def report_at(
     if scoop is None:
         _aware(now, "now")
         lo, hi = (now - WEEK).astimezone(UTC).date(), now.astimezone(UTC).date()
-        week = [s for s in read_sweeps(root / SCOOP) if lo <= s.date <= hi]  # sweeps are UTC-dated
+        week = [s for s in read_sweeps(root / SCOOP) if lo < s.date <= hi]  # sweeps are UTC-dated
         scoop = week[-1] if week else None
     return weekly(
         root / BUDGET_CSV,
         root / GPU_LOG_ALL,
         baseline,
         now=now,
-        projection=grid_projection(root, runs_root, smoke_h=smoke_h),
+        projection=grid_projection(root, runs_root),
         disk_check=disk_check,
         scoop=scoop,
         root=root,

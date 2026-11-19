@@ -304,6 +304,24 @@ def cell_runs(
     )
 
 
+def arm_seed_sd(results: Sequence[Mapping[str, str]], cell_id: str) -> dict[str, float]:
+    """The seed SD of each trained arm of ``cell_id`` that has linear primary rows, in points:
+    ``{"jepa": s_P, "sup": s_S}``, exactly ``_point``'s s_P and s_S on the runs that exist (each
+    run's mean over its probe seeds, then ``sqrt(stats.var1)`` over training seeds, ddof=1); NaN
+    for an arm with one run. 05 §5.5 item 3's variance check reads it at every phase gate, so a
+    partial grid is the normal case here, unlike in ``cell_benefit``.
+
+    Keeps ``_run_values``' and ``_table``'s refusals (``ValueError``): a run with some probe seeds
+    but not all, one (arm, seed) under two run ids, an empty value."""
+    vals = _run_values(results, cell_id, "linear", "primary")
+    out: dict[str, float] = {}
+    for arm in _ARMS:
+        if vals[arm]:
+            acc = np.atleast_1d(stats.arm_mean(_table(vals[arm], f"{cell_id} {arm}")))
+            out[arm] = math.sqrt(stats.var1(acc)) if acc.size >= 2 else math.nan
+    return out
+
+
 def cell_flagged_k(results: Sequence[Mapping[str, str]], cell_id: str) -> int:
     """RD-A3: how many of ``cell_id``'s Arm P primaries are flagged degenerate (0..3).
 

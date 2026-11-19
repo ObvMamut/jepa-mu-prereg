@@ -231,16 +231,26 @@ class SmokeTarget:
 # --------------------------------------------------------------------------- the shape list
 
 
-def _shape_of(run_id: str) -> Shape:
-    cfg = read_run_config(CONFIGS / "runs" / f"{run_id}.yaml")
+def _shape_of(run_id: str, root: Path | None = None) -> Shape:
+    if root is None:
+        cfg = read_run_config(CONFIGS / "runs" / f"{run_id}.yaml")
+    else:  # another tree: its own configs, typed against its own layers and grid positions
+        # (its own cells.csv path even when absent: None would mean the repository's file)
+        cfg = read_run_config(
+            Path(root) / CONFIGS / "runs" / f"{run_id}.yaml",
+            root=Path(root) / CONFIGS,
+            cells_csv=Path(root) / "results" / "cells.csv",
+        )
     return (cfg.run.pool_slug, cfg.run.backbone, cfg.run.arm)
 
 
-def _targets_from_rows(phase: str, rows: Sequence[q.QueueRow]) -> list[SmokeTarget]:
+def _targets_from_rows(
+    phase: str, rows: Sequence[q.QueueRow], root: Path | None = None
+) -> list[SmokeTarget]:
     by_shape: dict[Shape, list[q.QueueRow]] = {}
     for row in rows:
         if row.kind == "train":
-            by_shape.setdefault(_shape_of(row.run_id), []).append(row)
+            by_shape.setdefault(_shape_of(row.run_id, root), []).append(row)
     targets = []
     for shape, members in by_shape.items():
         shaped = [r for r in members if parse_run_id(r.run_id).suffix == "shape"]
@@ -256,17 +266,20 @@ def _targets_from_rows(phase: str, rows: Sequence[q.QueueRow]) -> list[SmokeTarg
     return targets
 
 
-def smoke_targets(phase: str) -> list[SmokeTarget]:
-    """The phase's shapes with their base runs (module docstring)."""
-    path = repo_path(CONFIGS / "queues" / f"{phase}a.csv")
+def smoke_targets(phase: str, *, root: Path | None = None) -> list[SmokeTarget]:
+    """The phase's shapes with their base runs (module docstring), from the repository's queue
+    file and run configs, or, when ``root`` is given, from ``root/configs/queues/{phase}a.csv``
+    and ``root/configs/runs/`` (a report run on another tree counts that tree's shapes)."""
+    rel = CONFIGS / "queues" / f"{phase}a.csv"
+    path = repo_path(rel) if root is None else Path(root) / rel
     if not path.is_file():
         raise FileNotFoundError(f"{path}: no queue file for phase {phase!r}")
-    return _targets_from_rows(phase, q.read_queue(path))
+    return _targets_from_rows(phase, q.read_queue(path), root)
 
 
-def smoke_shapes(phase: str) -> list[Shape]:
+def smoke_shapes(phase: str, *, root: Path | None = None) -> list[Shape]:
     """The unique ``(pool_slug, backbone, arm)`` the phase trains, first-appearance order."""
-    return [t.shape for t in smoke_targets(phase)]
+    return [t.shape for t in smoke_targets(phase, root=root)]
 
 
 # --------------------------------------------------------------------------- children
