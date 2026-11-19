@@ -1,10 +1,87 @@
 """``runner.run``: the training child of the queue (06 §8.1; digest 06 §1.5-§1.6; rulings R17, R18).
 
 This file holds the contract between the child and the supervising queue (``runner.queue``): the
-exit codes, the ``status.json`` schema and its writers, and the heartbeat. ``main()``, which runs
-preflight, writes ``meta.json`` and dispatches the arm, comes in Task 14b. The module's top level
-must stay free of torch and of ``train.*``: the queue imports these helpers, and the queue process
-must never hold a CUDA context (it would fail its own GPU-idle preflight, PF10).
+exit codes, the ``status.json`` schema and its writers, and the heartbeat; and :func:`main`, the
+one production entry point every training run goes through::
+
+    python -I -m jepa_mu.runner.run <run_id> [--preflight-only] [--device cuda|cpu]
+                                             [--data-root P] [--runs-root P]
+
+The module's top level must stay free of torch and of ``train.*``: the queue imports these
+helpers, and the queue process must never hold a CUDA context (it would fail its own GPU-idle
+preflight, PF10). ``main`` imports them only after it has set the process environment.
+
+What ``main`` does, in order (and why that order)
+-------------------------------------------------
+1. **Take the run lock** (``runs/<id>/.run.lock``, below) before anything else. A child that
+   cannot take it prints ``PREFLIGHT-FAIL RUNLOCK <detail>`` and exits 3 *without writing*: the
+   holder is the run's writer.
+2. **Set the process environment before torch is imported**: ``CUBLAS_WORKSPACE_CONFIG=:4096:8``
+   (cuBLAS reads it when CUDA initializes, so it cannot be set later), and for ``--device cpu``
+   ``CUDA_VISIBLE_DEVICES=""``: on this machine even a CPU optimizer step creates a CUDA context
+   while a GPU is visible.
+3. **Preflight** (``runner.preflight``, PF01-PF11, plus the child's own RUNCFG check below).
+   ``PF02``'s expected commit is the queue's start commit (``JEPA_MU_QUEUE_COMMIT``) when the
+   queue launched the child, else ``HEAD``. Every failure is printed, one line each; any line
+   means exit 3.
+4. **Start status** ``running`` with the child's identity (pid, start time, process group, boot
+   id, suspend offset), right after the preflight: the queue's hang clock started at its launch
+   write, so this first sign of life must land within ``hang_s`` (300 s).
+5. **The run's files**: ``config.yaml`` (a copy of ``configs/runs/<id>.yaml``; the copy is what
+   the run reads, 05 §3), and ``meta.json`` (commit, config hash, environment fingerprint and
+   its fields, GPU and driver from ``nvidia-smi`` on CUDA only, tag, manifest hash, boot id,
+   kernel, start time; one entry per process start under ``starts``, because a resumed run may
+   legitimately run under a later commit, 02 §8.2).
+6. **The GPU sidecar** (``monitor.gpu_log``), on CUDA only, in the child's own process group so
+   the queue's ``killpg`` takes it too.
+7. **Train**: ``cfg.arm.name`` picks the arm (``jepa`` -> ``JepaArm``, ``sup`` -> ``SupArm``),
+   built ``fresh`` iff the run has no checkpoint, then ``train.loop.run_training`` with the
+   heartbeat :func:`beat_writer`.
+8. **Finish**: ``train_summary.json`` (every ``RunOutcome`` field, ``spe``, the thermal summary on
+   CUDA, Arm S's ``plateau_epoch`` / ``share_of_ceiling``), then status ``evaluating`` and
+   ``done``. P1 has no evaluation stage, so ``evaluating`` is passed through at once; Phase 3
+   fills it.
+
+Exceptions become exit codes (R17): a returned ``RunOutcome`` (``diverged`` included) is 0,
+``IdentityMismatch`` 4, ``torch.OutOfMemoryError`` 5, ``CheckpointCorrupt`` 6, a config that
+cannot be read or an arm with no trainer 2. Anything else propagates: Python exits 1, a crash.
+On *every* exit after the lock, the child's last act is to record ``exit_code`` and
+``exit_cause`` (and its final ``cuda_gpu_s`` when known) in ``status.json``; for a crash that
+happens on the way out, before the exception propagates. The success record is the same write
+as state ``done``, so the two can never disagree.
+
+The run-directory config check (RUNCFG)
+---------------------------------------
+PF07 proves that ``configs/runs/<id>.yaml`` is the pinned file, but a restarted run reads its
+*copy* in the run directory. If the committed file changed after the run started (a regenerated
+config, committed with a new manifest), PF07 passes and the checkpoint identity, which hashes
+the copy, matches too: the run would resume under the old bytes while its id names the new
+ones. So the child adds one preflight line of its own: ``PREFLIGHT-FAIL RUNCFG`` when an
+existing copy is not byte-identical to the committed config. A human decides (keep the old run
+under another name, or restore the config).
+
+The test-only preflight skip
+----------------------------
+The real preflight cannot pass in a test (it runs ``nvidia-smi``, wants AC power, a clean tree
+and a recorded baseline), so the end-to-end test needs a way past it. It is an environment
+variable, ``JEPA_MU_TEST_SKIP_PREFLIGHT=cpu-only-test``, which three things keep away from
+production: the queue starts every child with a minimal whitelisted environment
+(``runner.queue.child_env``) that never carries it; it is honoured only with ``--device cpu``,
+and on a CUDA run it is itself a refusal (``PREFLIGHT-FAIL TESTSKIP``, exit 3), so no GPU run
+can ever skip its checks; and a skipped run says so in ``meta.json`` (``"preflight":
+"skipped-test-only"``), on stderr and in ``events.jsonl``. It skips the whole preflight,
+RUNCFG included, which is what lets the test train a shrunk copy of a committed config. In-
+process tests inject ``main(..., preflight_fn=...)`` instead, a parameter no command line can
+reach.
+
+``--preflight-only`` runs the same checks, prints them and exits 0 or 3. It takes no lock and
+writes nothing, not even the run directory: an empty run directory would make the queue halt on
+an "orphan" (``runner.queue.reconcile``).
+
+Known residual (accepted, controller ruling for Task 14b): a ``SIGKILL`` of the queue while the
+child is still starting its interpreter, before it has taken the run lock, can cost one extra
+*counted* attempt, because nothing on disk yet shows that the child is alive. It can never
+produce two trainers: whichever child comes second fails to take the lock and refuses.
 
 Exit codes (R17)
 ----------------
@@ -70,16 +147,38 @@ beating while the main thread sits in a hung CUDA call, and the hang would never
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import dataclasses
 import fcntl
 import json
 import math
 import os
+import platform
+import subprocess
+import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from jepa_mu.utils.log import atomic_write_json, utc_now
+from jepa_mu.runner.plan import RUN_ID_RE
+from jepa_mu.runner.preflight import PreflightContext, preflight
+from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.log import (
+    atomic_write_bytes,
+    atomic_write_json,
+    complete_lines,
+    decode_csv_lines,
+    event,
+    rows_as_dicts,
+    utc_now,
+)
+
+if TYPE_CHECKING:
+    import torch
+
+    from jepa_mu.runner.resolve import RunConfig
 
 EXIT_OK, EXIT_USAGE, EXIT_PREFLIGHT, EXIT_IDENTITY, EXIT_OOM, EXIT_CKPT = 0, 2, 3, 4, 5, 6
 
@@ -423,3 +522,514 @@ def run_lock_holder(run_dir: Path) -> int | None:
     except (FileNotFoundError, UnicodeDecodeError):
         return None
     return int(text) if text.isdigit() else None
+
+
+# --------------------------------------------------------------------------- the entry point
+
+RUN_CONFIG = "config.yaml"
+META_FILE = "meta.json"
+SUMMARY_FILE = "train_summary.json"
+GPU_LOG = "gpu_log.csv"
+GPU_LOG_ALL = Path("results/gpu_log_all.csv")  # every run's sidecar rows, as the re-bench writes
+DEFAULT_MANIFEST = "prereg/MANIFEST-v1.sha256"  # the gate-1 freeze manifest until an amendment
+SOURCE = "runner"  # the ``source`` of the events main writes
+# utils.seeding's pin. Restated here because seeding imports torch, which must come after it is
+# set; main checks the two are equal once torch is in.
+CUBLAS_WORKSPACE_CONFIG = ":4096:8"
+TEST_SKIP_ENV, TEST_SKIP_VALUE = "JEPA_MU_TEST_SKIP_PREFLIGHT", "cpu-only-test"
+PREFLIGHT_PASSED, PREFLIGHT_SKIPPED = "passed", "skipped-test-only"
+TRAINABLE_ARMS = ("jepa", "sup")  # Arm R (rand) is Phase 3 (R1)
+EXIT_CRASH = 1  # what Python exits with on an uncaught exception
+EXIT_INTERRUPTED = 130  # SIGINT (Ctrl-C) on a run started by hand: 128 + 2
+REFUSAL_CODES = frozenset({EXIT_USAGE, EXIT_PREFLIGHT, EXIT_IDENTITY, EXIT_CKPT})
+SIDECAR_STOP_S = 30.0
+
+
+@dataclasses.dataclass(frozen=True)
+class Trained:
+    """What one training call returns to :func:`main`: the loop's ``RunOutcome``, the run's
+    steps per epoch, and arm-specific ``train_summary.json`` fields (Arm S's)."""
+
+    outcome: Any  # train.loop.RunOutcome (not imported here: it imports torch)
+    spe: int
+    summary_extra: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+
+
+def _one_line(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def set_process_env(device: str) -> None:
+    """Step 2: what must be in the environment before torch is imported (module docstring)."""
+    os.environ["CUBLAS_WORKSPACE_CONFIG"] = CUBLAS_WORKSPACE_CONFIG
+    if device == "cpu":
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+
+
+def preflight_context(
+    run_id: str, repo_root: Path, environ: Mapping[str, str] | None = None
+) -> PreflightContext:
+    """The launch preflight's context for ``run_id``: PF02 against the queue's start commit when
+    the queue launched this process (``JEPA_MU_QUEUE_COMMIT``), else ``HEAD``; PF07 against the
+    phase's config manifest ``configs/runs/MANIFEST-{phase}.sha256`` (P1: ruling R19)."""
+    from jepa_mu.runner.queue import QUEUE_COMMIT_ENV, git_head
+
+    environ = os.environ if environ is None else environ
+    phase = run_id.split("-", 1)[0]
+    return PreflightContext(
+        repo_root=Path(repo_root),
+        run_id=run_id,
+        expected_commit=environ.get(QUEUE_COMMIT_ENV) or git_head(repo_root),
+        config_manifest=Path(f"configs/runs/MANIFEST-{phase}.sha256"),
+    )
+
+
+def run_dir_checks(run_dir: Path, run_id: str, repo_root: Path) -> list[str]:
+    """RUNCFG (module docstring): an existing run-directory copy must still be byte-identical
+    to the committed config. No copy yet, or no committed config (PF07 reports that): no line."""
+    copy = Path(run_dir) / RUN_CONFIG
+    source = Path(repo_root) / "configs" / "runs" / f"{run_id}.yaml"
+    if not copy.is_file() or not source.is_file() or copy.read_bytes() == source.read_bytes():
+        return []
+    line = (
+        f"PREFLIGHT-FAIL RUNCFG {copy} (sha256 {sha256_file(copy)[:12]}) differs from "
+        f"configs/runs/{run_id}.yaml (sha256 {sha256_file(source)[:12]}): the committed config "
+        "changed after this run started; keep the old run under another name or restore the "
+        "config"
+    )
+    return [line]
+
+
+def child_preflight(
+    run_id: str,
+    run_dir: Path,
+    repo_root: Path,
+    device: str,
+    preflight_fn: Callable[[PreflightContext], list[str]],
+    environ: Mapping[str, str] | None = None,
+) -> tuple[list[str], str]:
+    """``(failure lines, how)``: the launch preflight plus RUNCFG, or the test-only skip.
+
+    ``how`` is :data:`PREFLIGHT_PASSED` or :data:`PREFLIGHT_SKIPPED` when there is no line. The
+    skip (module docstring) is honoured only as exactly ``TEST_SKIP_VALUE`` on ``--device cpu``;
+    any other use of the variable is itself a refusal, so it can never quietly skip a GPU run."""
+    environ = os.environ if environ is None else environ
+    skip = environ.get(TEST_SKIP_ENV)
+    if skip is not None:
+        if skip == TEST_SKIP_VALUE and device == "cpu":
+            return [], PREFLIGHT_SKIPPED
+        line = (
+            f"PREFLIGHT-FAIL TESTSKIP {TEST_SKIP_ENV}={skip!r} is set; the test-only skip is "
+            f"honoured only as {TEST_SKIP_VALUE!r} with --device cpu"
+        )
+        return [line], "refused"
+    lines = [
+        *preflight_fn(preflight_context(run_id, repo_root, environ)),
+        *run_dir_checks(run_dir, run_id, repo_root),
+    ]
+    return lines, PREFLIGHT_PASSED
+
+
+def record_exit(run_dir: Path, run_id: str, code: int, cause: str, **fields: Any) -> dict:
+    """The child's last act (R17): ``exit_code`` and ``exit_cause`` (plus ``fields``, e.g. the
+    final state and ``cuda_gpu_s``) merged into ``status.json`` in one write.
+
+    A run started by hand that ends before its start status (a refused preflight) has no
+    ``status.json``. It gets one here, ``blocked`` for a refusal and ``interrupted`` otherwise,
+    because a run directory with no status makes the queue halt on an "orphan"."""
+    if read_status(run_dir) is None:
+        if code in REFUSAL_CODES:
+            first = {F_STATE: "blocked", F_BLOCKED_REASON: cause}
+        else:
+            first = {F_STATE: "interrupted"}
+        fields = {F_RUN_ID: run_id, **first, **fields}
+    return write_status(run_dir, exit_code=code, exit_cause=cause, **fields)
+
+
+class _Beats:
+    """The heartbeat handed to the loop: :func:`beat_writer`, plus a memory of the last values
+    the loop sent, so an attempt that ends in a refusal or an OOM can still record its
+    ``cuda_gpu_s`` (the writer itself may have rate-limited the last beat away)."""
+
+    def __init__(self, writer: Callable[[Mapping[str, Any]], None]) -> None:
+        self.writer = writer
+        self.last: dict[str, Any] = {}
+
+    def __call__(self, fields: Mapping[str, Any]) -> None:
+        self.last.update(fields)
+        self.writer(fields)
+
+
+@contextlib.contextmanager
+def gpu_sidecar(
+    run_dir: Path,
+    run_id: str,
+    device: torch.device,
+    *,
+    repo_root: Path,
+    popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+) -> Iterator[subprocess.Popen | None]:
+    """Step 6: ``monitor.gpu_log`` beside a CUDA run, nothing on the CPU. It stays in the
+    child's process group (no new session), so a hang kill of the group takes it too; it also
+    exits by itself when its parent changes. Stopped with SIGTERM (then SIGKILL after
+    :data:`SIDECAR_STOP_S`) when training ends, however it ends."""
+    if device.type != "cuda":
+        yield None
+        return
+    all_log = Path(repo_root) / GPU_LOG_ALL
+    all_log.parent.mkdir(parents=True, exist_ok=True)
+    argv = [sys.executable, "-I", "-m", "jepa_mu.monitor.gpu_log", "--run-dir", str(run_dir),
+            "--run-id", run_id, "--all-log", str(all_log)]  # fmt: skip
+    proc = popen(argv, stdin=subprocess.DEVNULL)
+    try:
+        yield proc
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=SIDECAR_STOP_S)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def thermal_summary(run_dir: Path) -> dict:
+    """``monitor.gpu_log.summarize`` over the run's ``gpu_log.csv`` (empty when there is none)."""
+    from jepa_mu.monitor.gpu_log import summarize
+
+    path = Path(run_dir) / GPU_LOG
+    rows = rows_as_dicts(decode_csv_lines(path.read_bytes()), path) if path.exists() else []
+    return summarize(rows)
+
+
+def attempt_gpu_s(run_dir: Path, outcome: Any) -> float | None:
+    """This attempt's metered seconds: the run's cumulative ``outcome.gpu_s`` minus what the
+    checkpoint it resumed from had counted (the loop's ``resume`` event; one per process, and
+    ``events.jsonl`` is never rewound, so the last one is this attempt's). ``None`` if a resumed
+    run has no ``resume`` event, which leaves the last beat's value in ``status.json``."""
+    from jepa_mu.train.loop import EVENTS
+    from jepa_mu.train.loop import SOURCE as TRAINER
+
+    if not outcome.resumed:
+        return float(outcome.gpu_s)
+    path = Path(run_dir) / EVENTS
+    rows = [json.loads(ln) for ln in complete_lines(path.read_bytes())] if path.exists() else []
+    resumes = [r for r in rows if r.get("kind") == "resume" and r.get("source") == TRAINER]
+    if not resumes:
+        return None
+    return max(0.0, float(outcome.gpu_s) - float(resumes[-1]["gpu_s"]))
+
+
+def write_meta(
+    run_dir: Path,
+    *,
+    run_id: str,
+    config_path: Path,
+    device: torch.device,
+    code_commit: str,
+    preflight_how: str,
+    fresh: bool,
+    repo_root: Path,
+    nvidia: Callable[[Sequence[str]], dict[str, str]] | None = None,
+) -> dict:
+    """``meta.json`` (06 §4, digest 06 §1.5): the run's provenance at this process start.
+
+    The GPU name and driver come from ``nvidia-smi`` (NVML, no CUDA context) on a CUDA run only;
+    on the CPU they are ``null``, and so they are in the fingerprint's fields, which then
+    describe the CPU environment (it never matches a GPU baseline, by design). The kernel, host
+    and boot id are context outside the fingerprint (06 §1.3). The top level describes this
+    start; ``starts`` keeps one compact record per process start, because a resumed run may
+    run under a later commit (02 §8.2: only ``code_commit`` may change on resume)."""
+    from jepa_mu.runner.env import GPU_FIELDS, env_fingerprint, fingerprint_fields, nvidia_query
+    from jepa_mu.runner.preflight import newest_prereg_tag, verify_manifest_arg
+    from jepa_mu.runner.resolve import config_hash
+
+    run_dir, repo_root = Path(run_dir), Path(repo_root)
+    if device.type == "cuda":
+        gpu = (nvidia or nvidia_query)(GPU_FIELDS)
+    else:
+        gpu = dict.fromkeys(GPU_FIELDS)
+    fields = fingerprint_fields(repo_root, nvidia=lambda _fields: gpu)
+    manifest = verify_manifest_arg(repo_root) or DEFAULT_MANIFEST
+    start = {
+        "start_utc": utc_now(),
+        "attempt": (read_status(run_dir) or {}).get(F_ATTEMPTS),
+        "pid": os.getpid(),
+        "boot_id": current_boot_id(),
+        "kernel": platform.release(),
+        "code_commit": code_commit,
+        "env_fingerprint": env_fingerprint(fields),
+        "device": device.type,
+        "fresh": bool(fresh),
+        "preflight": preflight_how,
+    }
+    path = run_dir / META_FILE
+    earlier = json.loads(path.read_text(encoding="utf-8"))["starts"] if path.exists() else []
+    meta = {
+        "run_id": run_id,
+        **start,
+        "config_hash": config_hash(config_path),
+        "env_fields": fields,
+        "gpu": gpu["name"],
+        "driver": gpu["driver_version"],
+        "tag": newest_prereg_tag(repo_root),
+        "manifest": manifest,
+        "manifest_sha256": sha256_file(repo_root / manifest),
+        "hostname": platform.node(),
+        "starts": [*earlier, start],
+    }
+    atomic_write_json(path, meta)
+    return meta
+
+
+def train_arm(
+    cfg: RunConfig,
+    run_dir: Path,
+    *,
+    config_path: Path,
+    data_root: Path,
+    device: torch.device,
+    beat: Callable[[Mapping[str, Any]], None],
+    code_commit: str,
+    fresh: bool,
+) -> Trained:
+    """Step 7: build the config's arm (``fresh`` iff the run has no checkpoint) and train it.
+    Arm S is imported only when it runs (``train.supervised``)."""
+    from jepa_mu.train.data import load_train_data
+    from jepa_mu.train.loop import make_identity, run_training
+
+    data = load_train_data(cfg.run.pool_slug, cfg.run.dataset, data_root)
+    if cfg.arm.name == "jepa":
+        from jepa_mu.train.jepa import JepaArm
+
+        arm = JepaArm(cfg, data, device=device, fresh=fresh)
+        val_masks_sha256 = arm.val_masks_sha256
+    elif cfg.arm.name == "sup":
+        from jepa_mu.train.supervised import SupArm
+
+        arm = SupArm(cfg, data, device=device, fresh=fresh)
+        val_masks_sha256 = None  # Arm S validates top-1 on unmasked inputs: no masks
+    else:
+        raise ValueError(f"arm {cfg.arm.name!r} has no trainer (main refuses it, exit 2)")
+    identity = make_identity(
+        cfg, config_path, val_masks_sha256=val_masks_sha256, code_commit=code_commit
+    )
+    outcome = run_training(cfg, run_dir, arm, data, device=device, identity=identity, beat=beat)
+    extra: dict[str, Any] = {}
+    if cfg.arm.name == "sup":
+        from jepa_mu.train.supervised import sup_summary_fields
+
+        extra = dict(sup_summary_fields(outcome, cfg))
+    return Trained(outcome=outcome, spe=data.spe, summary_extra=extra)
+
+
+class _Child:
+    """Steps 3-8 of one process's share of a run, after the lock and the environment."""
+
+    def __init__(
+        self,
+        args: argparse.Namespace,
+        run_dir: Path,
+        *,
+        preflight_fn: Callable[[PreflightContext], list[str]],
+        train_fn: Callable[..., Trained],
+    ) -> None:
+        self.args, self.run_id, self.run_dir = args, args.run_id, run_dir
+        self.preflight_fn, self.train_fn = preflight_fn, train_fn
+        self.beats: _Beats | None = None
+
+    def gpu_fields(self) -> dict[str, Any]:
+        """The attempt's last known ``cuda_gpu_s`` (empty when the loop never beat one)."""
+        if self.beats is None or F_CUDA_GPU_S not in self.beats.last:
+            return {}
+        return {F_CUDA_GPU_S: self.beats.last[F_CUDA_GPU_S]}
+
+    def run(self) -> tuple[int, str, dict[str, Any]]:
+        """``(exit code, exit cause, final status fields)``; a crash raises."""
+        from jepa_mu.runner.resolve import REPO_ROOT
+
+        run_id, run_dir = self.run_id, self.run_dir
+        lines, how = child_preflight(
+            run_id, run_dir, REPO_ROOT, self.args.device, self.preflight_fn
+        )
+        if lines:
+            for line in lines:
+                print(line, flush=True)
+            event(run_dir, "preflight_fail", SOURCE, lines=lines)
+            return EXIT_PREFLIGHT, " | ".join(lines), {}
+        write_status(run_dir, run_id=run_id, state="running", **child_identity())
+        if how == PREFLIGHT_SKIPPED:
+            print(f"runner.run: WARNING preflight skipped ({TEST_SKIP_ENV}; CPU test only)",
+                  file=sys.stderr, flush=True)  # fmt: skip
+            event(run_dir, "note", SOURCE, what="preflight skipped (test only)", env=TEST_SKIP_ENV)
+        return self.train(REPO_ROOT, how)
+
+    def config(self, repo_root: Path) -> tuple[RunConfig, Path]:
+        """Step 5a: copy the committed config into the run directory (first start only; RUNCFG
+        has checked an existing copy) and read the copy, which is what the run trains on."""
+        from jepa_mu.runner.resolve import read_run_config
+
+        copy = self.run_dir / RUN_CONFIG
+        if not copy.exists():
+            source = Path(repo_root) / "configs" / "runs" / f"{self.run_id}.yaml"
+            atomic_write_bytes(copy, source.read_bytes())
+        return read_run_config(copy), copy
+
+    def train(self, repo_root: Path, how: str) -> tuple[int, str, dict[str, Any]]:
+        import torch
+
+        from jepa_mu.data.registry import DEFAULT_DATA_ROOT
+        from jepa_mu.runner.queue import git_head
+        from jepa_mu.runner.resolve import ConfigError, repo_path
+        from jepa_mu.train.checkpoint import CheckpointCorrupt, IdentityMismatch
+        from jepa_mu.train.loop import has_checkpoint
+        from jepa_mu.utils.seeding import CUBLAS_WORKSPACE_CONFIG as PINNED
+
+        if PINNED != CUBLAS_WORKSPACE_CONFIG or os.environ.get("CUBLAS_WORKSPACE_CONFIG") != PINNED:
+            raise RuntimeError(f"CUBLAS_WORKSPACE_CONFIG must be {PINNED!r} before torch loads")
+        run_id, run_dir, args = self.run_id, self.run_dir, self.args
+        try:
+            cfg, config_path = self.config(repo_root)
+        except (ConfigError, OSError) as e:
+            return EXIT_USAGE, _one_line(f"usage: config: {e}"), {}
+        if cfg.run.run_id != run_id:
+            return EXIT_USAGE, f"usage: {config_path} is run {cfg.run.run_id}, not {run_id}", {}
+        if cfg.arm.name not in TRAINABLE_ARMS:
+            return EXIT_USAGE, f"usage: arm {cfg.arm.name!r} has no trainer in Phase 2 (R1)", {}
+        device = torch.device(args.device)
+        fresh = not has_checkpoint(run_dir)
+        commit = git_head(repo_root)
+        write_meta(run_dir, run_id=run_id, config_path=config_path, device=device,
+                   code_commit=commit, preflight_how=how, fresh=fresh,
+                   repo_root=repo_root)  # fmt: skip
+        self.beats = _Beats(beat_writer(run_dir, cfg.heartbeat_s))
+        data_root = repo_path(args.data_root) if args.data_root else DEFAULT_DATA_ROOT
+        with gpu_sidecar(run_dir, run_id, device, repo_root=repo_root):
+            try:
+                trained = self.train_fn(
+                    cfg,
+                    run_dir,
+                    config_path=config_path,
+                    data_root=data_root,
+                    device=device,
+                    beat=self.beats,
+                    code_commit=commit,
+                    fresh=fresh,
+                )
+            except IdentityMismatch as e:
+                return EXIT_IDENTITY, _one_line(f"identity: {e}"), self.gpu_fields()
+            except CheckpointCorrupt as e:
+                return EXIT_CKPT, _one_line(f"ckpt_corrupt: {e}"), self.gpu_fields()
+            except torch.OutOfMemoryError as e:
+                event(run_dir, "oom", SOURCE, detail=_one_line(str(e)))
+                return EXIT_OOM, _one_line(f"oom: {e}"), self.gpu_fields()
+        return self.finish(cfg, device, trained)
+
+    def finish(
+        self, cfg: RunConfig, device: torch.device, trained: Trained
+    ) -> tuple[int, str, dict[str, Any]]:
+        """Step 8: ``train_summary.json``, ``meta.json``'s ``end_utc``, status ``evaluating``;
+        ``done`` is written with the exit record (:func:`record_exit`), in one write."""
+        out, run_dir = trained.outcome, self.run_dir
+        thermal = thermal_summary(run_dir) if device.type == "cuda" else None
+        primary = out.primary_path
+        if primary is not None and Path(primary).parent == run_dir:
+            primary = Path(primary).name  # relative: the run directory may be moved
+        end_utc = utc_now()
+        summary = {
+            **dataclasses.asdict(out),
+            "primary_path": primary,
+            "run_id": self.run_id,
+            "kind": cfg.run.kind,
+            "spe": trained.spe,
+            "device": device.type,
+            "end_utc": end_utc,
+            "thermal": thermal,
+            **trained.summary_extra,
+        }
+        atomic_write_json(run_dir / SUMMARY_FILE, summary)
+        meta_path = run_dir / META_FILE
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        atomic_write_json(meta_path, {**meta, "end_utc": end_utc})
+        write_status(run_dir, state="evaluating")
+        fields: dict[str, Any] = {F_STATE: "done"}
+        gpu_s = attempt_gpu_s(run_dir, out)
+        fields.update({F_CUDA_GPU_S: gpu_s} if gpu_s is not None else self.gpu_fields())
+        if thermal is not None and thermal["cooldown_requested"]:
+            fields[F_COOLDOWN] = True
+            event(run_dir, "cooldown_requested", SOURCE, **thermal)
+        return EXIT_OK, f"finished: stopped_by={out.stopped_by}", fields
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="python -I -m jepa_mu.runner.run",
+        description="Run one training run: lock, preflight, train, record (exit codes: R17).",
+    )
+    ap.add_argument("run_id", help="a run id (05 §2.3), e.g. p1-forda-b1-jepa-s0")
+    ap.add_argument("--preflight-only", action="store_true",
+                    help="run the preflight, print its lines, exit 0 or 3; writes nothing")  # fmt: skip
+    ap.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    ap.add_argument("--data-root", type=Path, default=None,
+                    help="processed data (default <repo>/data); relative = to the repo root")  # fmt: skip
+    ap.add_argument("--runs-root", type=Path, default=None,
+                    help="run directories (default <repo>/runs); relative = to the repo root")  # fmt: skip
+    return ap
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    preflight_fn: Callable[[PreflightContext], list[str]] = preflight,
+    train_fn: Callable[..., Trained] | None = None,
+) -> int:
+    """The training child: lock, environment, preflight, train, record (module docstring).
+
+    ``preflight_fn`` and ``train_fn`` are test seams that no command line reaches; production
+    uses ``runner.preflight.preflight`` and :func:`train_arm`. A usage error from the command
+    line exits 2 through argparse, before any file is touched."""
+    from jepa_mu.runner.resolve import REPO_ROOT, repo_path
+
+    ap = _parser()
+    args = ap.parse_args(argv)
+    if not RUN_ID_RE.fullmatch(args.run_id):
+        ap.error(f"{args.run_id!r} is not a run id (05 §2.3)")
+    run_dir = repo_path(args.runs_root if args.runs_root is not None else "runs") / args.run_id
+    if args.preflight_only:
+        lines = [
+            *preflight_fn(preflight_context(args.run_id, REPO_ROOT)),
+            *run_dir_checks(run_dir, args.run_id, REPO_ROOT),
+        ]
+        for line in lines:
+            print(line, flush=True)
+        return EXIT_PREFLIGHT if lines else EXIT_OK
+    run_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        acquire_run_lock(run_dir)  # never closed: the kernel drops the lock when this process ends
+    except RunLocked as e:
+        print(f"PREFLIGHT-FAIL RUNLOCK {e}", flush=True)
+        return EXIT_PREFLIGHT  # the holder is the run's writer: write nothing
+    set_process_env(args.device)
+    child = _Child(args, run_dir, preflight_fn=preflight_fn, train_fn=train_fn or train_arm)
+    try:
+        code, cause, fields = child.run()
+    except KeyboardInterrupt:
+        code, cause, fields = EXIT_INTERRUPTED, "interrupted by SIGINT", child.gpu_fields()
+    except BaseException as e:
+        try:
+            record_exit(run_dir, args.run_id, EXIT_CRASH,
+                        _one_line(f"crash: {type(e).__name__}: {e}"), **child.gpu_fields())  # fmt: skip
+        except (OSError, ValueError) as record_error:  # StatusError is a ValueError
+            # The crash itself is what must surface; the failed record is only reported.
+            print(f"runner.run: could not record the crash in {STATUS_FILE}: {record_error!r}",
+                  file=sys.stderr, flush=True)  # fmt: skip
+        raise
+    record_exit(run_dir, args.run_id, code, cause, **fields)
+    return code
+
+
+if __name__ == "__main__":
+    # Run the canonical module, not this ``__main__`` copy: the queue and the trainer import
+    # ``jepa_mu.runner.run`` by name, and two copies would hold two sets of classes.
+    from jepa_mu.runner.run import main as _main
+
+    raise SystemExit(_main())

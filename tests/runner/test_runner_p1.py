@@ -353,14 +353,33 @@ def test_queue_p1a(p1a):
         "max_resumes": "0",
         "budget_category": "row3/rebench",
     }
-    assert [r["order"] for r in rows] == [str(i) for i in range(52)]
-    assert [r["run_id"] for r in rows[1:]] == [str(r.run_id) for r in p1a]
-    for row, run in zip(rows[1:], p1a, strict=True):
+    # R16: the eval-timing pass right after the smoke pair, on both smoke runs' weights.
+    assert rows[3] == {
+        "order": "3",
+        "run_id": "p1-evaltiming",
+        "kind": "bench",
+        "depends_on": "p1-cifar100-b1-jepa-s0-mulo;p1-cifar100-b1-jepa-s0-muhi",
+        "max_resumes": "1",
+        "budget_category": "row1/eval",
+    }
+    assert [r["order"] for r in rows] == [str(i) for i in range(53)]
+    trains = rows[1:3] + rows[4:]
+    assert [r["run_id"] for r in trains] == [str(r.run_id) for r in p1a]
+    for row, run in zip(trains, p1a, strict=True):
         assert row["kind"] == "train" and row["depends_on"] == ""
         assert (row["max_resumes"], row["budget_category"]) == (
             str(run.max_resumes),
             run.budget_category,
         )
+
+
+def test_eval_timing_row(pair, p1a):
+    smoke = tuple(str(r.run_id) for r in p1a if r.kind == "smoke")
+    assert p1.SMOKE_RUN_IDS == smoke == tuple(str(r.run_id) for r in p1._smoke_runs(pair))
+    assert p1.EVAL_TIMING_ROW == ("p1-evaltiming", "bench", ";".join(smoke), 1, "row1/eval")
+    # Only a queue that holds the smoke pair gets the row (p1b has none).
+    pilots = p1b_runs(TAB_CAPS, SPE)
+    assert "p1-evaltiming" not in p1.queue_csv(pilots, rebench=False)
 
 
 def test_gen_refuses_overwrite(tmp_path):

@@ -197,8 +197,12 @@ _REFUSALS = {
 BLOCKING_CAUSES = frozenset(_REFUSALS.values())
 
 UV_RUN = ("uv", "run", "--frozen", "--offline", "--no-sync")
-# bench rows: run_id -> command after UV_RUN (the tool charges its own attempt, row3/rebench)
-BENCH_COMMANDS = {"p1-rebench": ("python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu")}
+# bench rows: run_id -> command after UV_RUN. The re-bench charges its own attempt (row3/rebench);
+# the eval-timing pass (R16) does not, so finish() charges it like any other attempt.
+BENCH_COMMANDS = {
+    "p1-rebench": ("python", "-I", "tools/thermal_rebench.py", "--i-confirm-gpu"),
+    "p1-evaltiming": ("python", "-I", "tools/eval_timing.py", "--i-confirm-gpu"),
+}
 
 _INT_RE = re.compile(r"\d+")
 _BENCH_ID_RE = re.compile(r"p[0-7](?:-[a-z0-9]+)+")

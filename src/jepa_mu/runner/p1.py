@@ -27,11 +27,16 @@ the slot's planned P cap: TS 300, AudioMNIST 100, SC 80, and the time-cap for ta
 rows get ``max_resumes`` 1, because a crash that recurs on one re-run makes the slot infeasible
 (A12). Every other run gets the default 3 (06 §8.1). The thermal re-bench (ruling R14) is queue row
 0, ``p1-rebench``, ``kind`` ``bench``. It is not a run, so it has no config. Its ``max_resumes``
-is 0, since a restarted re-bench no longer starts on a cold GPU.
+is 0, since a restarted re-bench no longer starts on a cold GPU. The R16 eval-timing pass
+(``tools/eval_timing.py``) is the bench row ``p1-evaltiming`` right after the smoke pair: it
+times extraction and the linear probe fits on both smoke runs' weights, ``max_resumes`` 1,
+charged to ``row1/eval``.
 
 Queue CSV (``configs/queues/p1a.csv``, ``p1b.csv``): ``order,run_id,kind,depends_on,
 max_resumes,budget_category``; ``kind`` is ``bench`` or ``train``. ``depends_on`` is a
-``;``-joined run-id list, and it is empty for every P1 row: the order alone sequences P1.
+``;``-joined run-id list. The order sequences P1; the one dependency is ``p1-evaltiming`` on the
+two smoke runs, whose ``primary.pt`` it reads, so a failed smoke run holds it back instead of
+letting it fail on a missing file. Every train row's ``depends_on`` is empty.
 
 The generator. ``write_p1a`` and ``write_p1b`` each write one phase, then rewrite
 ``configs/runs/MANIFEST-p1.sha256`` (``sha256sum`` format, paths relative to the repository
@@ -98,6 +103,12 @@ MANIFEST_NAME = "MANIFEST-p1.sha256"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 QUEUE_COLUMNS = ("order", "run_id", "kind", "depends_on", "max_resumes", "budget_category")
 REBENCH_ROW = ("p1-rebench", "bench", "", 0, "row3/rebench")  # ruling R14; not a run
+# The smoke pair's run ids, by suffix ("mulo", "muhi"): what smoke_pair.json's ``pair`` names.
+SMOKE_RUN_IDS = tuple(
+    str(RunId("p1", ANCHOR, SMOKE_BACKBONE, "jepa", 0, s)) for s in SMOKE_SUFFIXES
+)
+# Ruling R16: the eval-timing pass on both smoke runs' primary.pt; not a run, no config.
+EVAL_TIMING_ROW = ("p1-evaltiming", "bench", ";".join(SMOKE_RUN_IDS), 1, "row1/eval")
 
 
 @dataclass(frozen=True)
@@ -291,12 +302,18 @@ def run_fields(r: P1Run, rows: Sequence[str]) -> dict:
 
 
 def queue_csv(runs: Sequence[P1Run], *, rebench: bool) -> str:
-    """The queue file text; with ``rebench`` the thermal re-bench is row 0."""
+    """The queue file text; with ``rebench`` the thermal re-bench is row 0. When ``runs`` holds
+    the smoke pair, the eval-timing row follows the later of the two (R16)."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(QUEUE_COLUMNS)
     rows = [REBENCH_ROW] if rebench else []
-    rows += [(str(r.run_id), "train", "", r.max_resumes, r.budget_category) for r in runs]
+    ids = [str(r.run_id) for r in runs]
+    after = max(ids.index(i) for i in SMOKE_RUN_IDS) if set(SMOKE_RUN_IDS) <= set(ids) else None
+    for i, r in enumerate(runs):
+        rows.append((str(r.run_id), "train", "", r.max_resumes, r.budget_category))
+        if i == after:
+            rows.append(EVAL_TIMING_ROW)
     for order, row in enumerate(rows):
         w.writerow((order, *row))
     return buf.getvalue()

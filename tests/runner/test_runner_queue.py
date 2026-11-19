@@ -231,13 +231,14 @@ def _history(h: Harness, run_id: str) -> list[dict]:
 
 def test_read_queue_parses_p1a():
     rows = q.read_queue(P1A)
-    assert len(rows) == 52
+    assert len(rows) == 53
     assert rows[0] == q.QueueRow(0, "p1-rebench", "bench", (), 0, "row3/rebench")
-    assert rows[1] == q.QueueRow(
-        1, "p1-cifar100-b1-jepa-s0-mulo", "train", (), 3, "row2/smoke-pair"
-    )
-    assert [r.order for r in rows] == list(range(52))
-    assert {r.kind for r in rows[1:]} == {"train"}
+    mulo, muhi = "p1-cifar100-b1-jepa-s0-mulo", "p1-cifar100-b1-jepa-s0-muhi"
+    assert rows[1] == q.QueueRow(1, mulo, "train", (), 3, "row2/smoke-pair")
+    assert rows[3] == q.QueueRow(3, "p1-evaltiming", "bench", (mulo, muhi), 1, "row1/eval")
+    assert [r.order for r in rows] == list(range(53))
+    bench = {r.run_id for r in rows if r.kind == "bench"}
+    assert bench == {"p1-rebench", "p1-evaltiming"} <= set(q.BENCH_COMMANDS)
     assert {r.budget_category for r in rows} <= budget.CATEGORIES
 
 
@@ -913,6 +914,9 @@ def test_child_command_and_env():
     assert argv[-6:] == ["--device", "cpu", "--data-root", "/d", "--runs-root", "/r"]
     bench = q.child_command(_row(0, "p1-rebench", kind="bench"), budget_path=Path("/b.csv"))
     assert bench[-4:] == ["tools/thermal_rebench.py", "--i-confirm-gpu", "--budget", "/b.csv"]
+    evaltiming = q.child_command(_row(3, "p1-evaltiming", kind="bench"), budget_path=Path("/b"))
+    assert evaltiming[5:] == ["python", "-I", "tools/eval_timing.py", "--i-confirm-gpu",
+                              "--budget", "/b"]  # fmt: skip
     with pytest.raises(ValueError):
         q.child_command(_row(0, "p1-otherbench", kind="bench"))
     env = q.child_env(COMMIT, device="cpu", environ={"HOME": "/h", "PATH": "/p", "SECRET": "x"})
@@ -1023,8 +1027,9 @@ def test_status_tool(tmp_path, capsys):
     tool = _load_tool("status")
     assert tool.main(["--queue", str(P1A), "--runs-root", str(tmp_path)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert len(out) == 53
+    assert len(out) == 54  # the header and the 53 rows
     assert out[1].split()[:3] == ["0", "p1-rebench", "queued"]
+    assert out[4].split()[:3] == ["3", "p1-evaltiming", "queued"]
 
 
 # --------------------------------------------------------------------------- one trainer per run
