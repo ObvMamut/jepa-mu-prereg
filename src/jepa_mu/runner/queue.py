@@ -1819,7 +1819,9 @@ class _Queue:
     def stop_stage(self, row: QueueRow, proc: subprocess.Popen) -> int:
         """A stage past ``stage_timeout_s`` (R-T22a): ``SIGTERM``, then ``SIGKILL`` after
         ``term_grace_s``. Both go to its pid, never to a group: the stage is in the queue's own
-        group. Returns its exit code."""
+        group. Relies on ``uv run`` forwarding SIGTERM to the python stage (verified with uv
+        0.10.2; uv is not pinned by ``uv.lock``); a stage that survives still holds its run lock,
+        which the deferral bound (ii) then halts on. Returns its exit code."""
         self.say(
             row.run_id,
             f"{RE_EVAL}: CPU stage past {self.stage_timeout_s:g} s: SIGTERM to pid {proc.pid}, "

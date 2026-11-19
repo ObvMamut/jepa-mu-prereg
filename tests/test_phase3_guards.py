@@ -253,8 +253,28 @@ def test_results_io_closure_stays_off_the_run_path():
     import of it can never close a cycle, nor pull the trainer or μ into the queue process.
     Only ``if TYPE_CHECKING:`` bodies are left out: they never run (results_io names
     ``runner.resolve.RunConfig`` there, for its annotations)."""
+    seen = _closure(RESULTS_IO)
+    assert {RESULTS_IO, "jepa_mu.runner.plan"} <= seen
+    bad = sorted(
+        m for m in seen if any(m == f or m.startswith(f + ".") for f in NOT_UNDER_RESULTS_IO)
+    )
+    assert not bad, f"analysis.results_io reaches the run path: {bad}"
+
+
+def test_run_path_never_reaches_runner_grid():
+    """Rule (a)'s exemption stays offline: ``runner.grid`` imports ``analysis.g3``, which imports
+    ``runner.queue``, so the queue or the run child importing ``grid`` (even lazily) would make
+    the generator part of the run path. Same static closure as rule (b)."""
+    for start in ("jepa_mu.runner.queue", "jepa_mu.runner.run"):
+        assert GRID not in _closure(start), f"{start} reaches {GRID}"
+
+
+def _closure(start: str) -> set[str]:
+    """The static import closure of ``start``: every ``jepa_mu`` import, function-level ones too,
+    followed transitively with each module's parent packages; ``if TYPE_CHECKING:`` bodies are
+    left out, since they never run."""
     seen: set[str] = set()
-    todo = [RESULTS_IO]
+    todo = [start]
     while todo:
         module = todo.pop()
         if module in seen:
@@ -267,11 +287,7 @@ def test_results_io_closure_stays_off_the_run_path():
             p.read_text(encoding="utf-8"), module, p.name == "__init__.py", type_checking=False
         )
         todo += [_module_of(n) for n, _ in names if n.startswith("jepa_mu.") and _module_of(n)]
-    assert {RESULTS_IO, "jepa_mu.runner.plan"} <= seen
-    bad = sorted(
-        m for m in seen if any(m == f or m.startswith(f + ".") for f in NOT_UNDER_RESULTS_IO)
-    )
-    assert not bad, f"analysis.results_io reaches the run path: {bad}"
+    return seen
 
 
 @pytest.mark.parametrize(
