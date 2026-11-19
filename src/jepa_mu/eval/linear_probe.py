@@ -40,7 +40,8 @@ any device; ``fit`` is its one-LR, linear-head case and is bitwise what it alway
 
 **One hazard, kept as a loud error.** BatchNorm in train mode cannot normalise a batch of one row.
 With ``drop_last=False`` that happens when ``n % batch == 1``. Dropping or padding that row would
-change the frozen protocol, so ``fit`` raises instead; the caller then decides (an amendment, not
+change the frozen protocol, so ``fit`` raises instead (and so does ``fit_heads`` for every head,
+BatchNorm or not: one n-eligibility rule across heads); the caller then decides (an amendment, not
 a silent choice).
 """
 
@@ -48,7 +49,6 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import cast
 
 import numpy as np
 import torch
@@ -72,7 +72,8 @@ _EVAL_CHUNK = 8192  # rows per forward at val/test; BN is in eval mode, so chunk
 CPU = torch.device("cpu")
 Rngs = tuple[torch.Generator, np.random.Generator]
 # (in_dim, n_classes, init generator) -> an untrained head on the CPU. The generator is the probe
-# seed's own; a factory must draw every init value from it and never from torch's global RNG.
+# seed's own: a factory must draw every init value from it, and the head's forward must be
+# deterministic and never use torch's global RNG (see ``fit_heads``).
 HeadFactory = Callable[[int, int, torch.Generator], nn.Module]
 
 
@@ -161,6 +162,16 @@ def fit_heads(
     ``x`` is ``(n, d)`` or ``(n, T, d)`` float32 and stays on the host; each batch is moved to
     ``device`` (a no-op on the CPU), and so is each head after its init. Heads are returned in
     train mode, as ``fit`` always did (``correct`` evals them).
+
+    **What a head must be.** Its forward pass must be deterministic and must not draw from torch's
+    global RNG (so no dropout unless it carries its own explicit generator): the fit's epoch
+    orders and init come only from ``rngs``, and a head that consumed the global stream would make
+    the fit depend on whatever ran before it. (``nn.Linear``'s constructor still draws from the
+    global stream before ``_init_linear`` overwrites its values; that is how ``fit`` has always
+    behaved and it never affects a fit's output.)
+
+    **One n-eligibility rule for every head.** ``n % batch == 1`` is refused for all heads, with
+    or without BatchNorm, so a probe's eligibility never depends on which head is fitted.
     """
     xt, yt = _as_tensors(x, y)
     n, d = xt.shape[0], xt.shape[-1]
@@ -171,6 +182,8 @@ def fit_heads(
         )
     if not lrs:
         raise ValueError("no learning rates to fit")
+    if len(set(lrs)) != len(lrs):
+        raise ValueError(f"duplicate learning rates {list(lrs)}: the result is keyed by LR")
     streams = [rngs() for _ in lrs]
     if not all(_same_rngs(streams[0], s) for s in streams[1:]):
         raise ValueError("rngs() must return identical fresh streams for every LR (G10)")
@@ -217,7 +230,9 @@ def fit(
     heads = fit_heads(
         linear_head, z_tr, y_tr, n_classes, (lr,), lambda: rngs, epochs=epochs, batch=batch
     )
-    return cast(LinearProbe, heads[lr])
+    head = heads[lr]
+    assert isinstance(head, LinearProbe)  # linear_head built it
+    return head
 
 
 @torch.no_grad()
@@ -303,17 +318,9 @@ def run_protocol(
             def rngs(probe_seed: int = probe_seed) -> Rngs:
                 return probe_rngs(cell, arm, seed, probe_seed)
 
-            if make_head is linear_head and device == CPU:
-                # The frozen protocol's own path: one fit per LR. Bitwise equal to the lockstep
-                # path below (test_lockstep_equals_sequential), kept so the 9-fit protocol is
-                # literally what it always was.
-                fitted: Mapping[float, nn.Module] = {
-                    lr: fit(z["train"], y["train"], n_classes, lr, rngs()) for lr in PROBE_LRS
-                }
-            else:
-                fitted = fit_heads(
-                    make_head, z["train"], y["train"], n_classes, PROBE_LRS, rngs, device=device
-                )
+            fitted = fit_heads(
+                make_head, z["train"], y["train"], n_classes, PROBE_LRS, rngs, device=device
+            )
             for lr in PROBE_LRS:
                 heads[(lr, probe_seed)] = fitted[lr]
                 val[lr].append(correct(fitted[lr], z["val"], y["val"]))
