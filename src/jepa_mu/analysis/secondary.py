@@ -434,10 +434,11 @@ def _decompose(d: Mapping[Key, float], v_bar: float) -> dict:
 
 
 def _shares(components: Mapping[str, float]) -> dict[str, float] | None:
-    """Each (zeroed) component over their sum, and the main-effect share; None at sum 0."""
-    total = math.fsum(components[k] for k in COMPONENTS)
-    if stats.at_most(total, 0.0):  # RD-B9 (with RD-B6's "<= 0"): a sum within TIE_EPS of 0 is 0
+    """Each (zeroed) component over their sum, and the main-effect share; None when every
+    component is 0 (RD-B6's "every component <= 0", each read with RD-B9's tie)."""
+    if all(stats.at_most(components[k], 0.0) for k in COMPONENTS):  # RD-B6 + RD-B9, per component
         return None
+    total = math.fsum(components[k] for k in COMPONENTS)
     main = components["sigma2_b"] + components["sigma2_d"]
     return {"main": main / total, **{k: components[k] / total for k in COMPONENTS}}
 
@@ -646,7 +647,8 @@ def _h4_layout(
             for c in dcells
             if c.benefit.complete
         ]
-        datasets = sorted({h.dataset for h in usable}, key=str.encode)  # RD-B4/I14: a dataset with no complete cell leaves the resampling before any draw  # fmt: skip
+        # RD-B4/I14: a dataset with no complete cell leaves the resampling before any draw
+        datasets = sorted({h.dataset for h in usable}, key=str.encode)
         by_ds = tuple(
             tuple(sorted((h for h in usable if h.dataset == ds), key=lambda h: h.backbone))
             for ds in datasets

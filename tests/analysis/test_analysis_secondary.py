@@ -778,6 +778,15 @@ def test_rd_b9_h3_components_within_band_are_zero():
     orders = dict.fromkeys(frozen.DOMAIN_ORDER, "match")
     assert secondary._shares(comp) is None
     assert secondary._h3_verdict(comp, orders, h1_pass=False) == "not_estimable"
+    # per component, not on the sum: each of these ties 0 though the sum exceeds TIE_EPS
+    for tied in (
+        {"sigma2_b": 8e-10, "sigma2_d": 8e-10, "sigma2_bc": 8e-10},
+        {"sigma2_b": 9e-10, "sigma2_d": 0.0, "sigma2_bc": 9e-10},
+    ):
+        assert math.fsum(tied.values()) > frozen.TIE_EPS
+        assert secondary._shares(tied) is None
+        assert secondary._h3_verdict(tied, orders, h1_pass=False) == "not_estimable"
+    assert secondary._shares({"sigma2_b": 2e-9, "sigma2_d": 0.0, "sigma2_bc": 0.0}) is not None
 
 
 def test_rd_b9_h3b_near_tie_is_mismatch():
