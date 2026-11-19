@@ -239,3 +239,115 @@ def test_queue_text_and_manifest_reader(tmp_path):
     bad.write_text(f"{'0' * 64} one-space\n", encoding="utf-8")
     with pytest.raises(ValueError, match="malformed"):
         read_manifest(bad)
+
+
+# --------------------------------------------------------------------------- Task 23 (rulings 3, 4)
+
+
+def test_write_set_validates_its_own_queue_before_any_write(out):
+    """Ruling 3: the queue text a call would leave behind must pass ``queue.read_queue`` before
+    the first write. A set the runner's reader refuses would otherwise sit in ``queues/`` and
+    block every later generator call, P1 included (each call reads every other queue)."""
+    bogus = _rows("p1-a-b1-jepa-s0", cat="row99/bogus")
+    with pytest.raises(ValueError, match=r"p1x\.csv.*row99/bogus"):
+        write_set("p1x", _cfgs("p1-a-b1-jepa-s0"), bogus, out_root=out, manifest=MANIFEST)
+    assert not out.exists() or _tree(out) == {}  # no config, no queue, no manifest
+    bad_dep = [{**_rows("p1-a-b1-jepa-s0")[0], "depends_on": "p1-later"}]
+    with pytest.raises(ValueError, match="p1-later"):
+        write_set("p1x", _cfgs("p1-a-b1-jepa-s0"), bad_dep, out_root=out, manifest=MANIFEST)
+    assert not out.exists() or _tree(out) == {}
+    _put(out, "p1y", ["p1-b-b1-jepa-s0"])  # later sets are unaffected
+    snap = _tree(out)
+    with pytest.raises(ValueError, match="row99/bogus"):  # an appended row is checked too
+        write_set(
+            "p1y",
+            _cfgs("p1-b-b1-jepa-s0", "p1-c-b1-jepa-s0"),
+            [*_rows("p1-b-b1-jepa-s0"), *_rows("p1-c-b1-jepa-s0", cat="row99/bogus")],
+            out_root=out,
+            manifest=MANIFEST,
+            append=True,
+        )
+    assert _tree(out) == snap
+
+
+GRID_MANIFEST = "MANIFEST-p2.sha256"
+
+
+def _grid_cfgs(amendment: int, *ids: str, lr: float = 0.001) -> dict[str, dict]:
+    return {i: {"run": {"run_id": i, "amendment": amendment}, "lr": lr} for i in ids}
+
+
+def _grid_put(out: Path, cfgs: dict[str, dict], **kw):
+    rows = _rows(*cfgs, cat="row4/ts-p")
+    return write_set("p2a", cfgs, rows, out_root=out, manifest=GRID_MANIFEST, **kw)
+
+
+def test_supersede_needs_a_higher_amendment_and_keeps_the_old_bytes(out):
+    """Ruling 4: a committed config changes only through an explicit, amendment-gated supersede.
+    The old bytes move to ``runs/superseded/amendment-{N}/``, the manifest as it stood before
+    amendment N first touched it is kept there too, and the manifest pins the new bytes."""
+    ids = ("p2-a-b1-jepa-s0", "p2-b-b1-jepa-s0")
+    _grid_put(out, _grid_cfgs(1, *ids))
+    runs = out / "runs"
+    old = (runs / f"{ids[0]}.yaml").read_bytes()
+    old_manifest = (runs / GRID_MANIFEST).read_bytes()
+    new = {**_grid_cfgs(2, ids[0], lr=0.003), **_grid_cfgs(1, ids[1])}  # same queue order
+    snap = _tree(out)
+    with pytest.raises(FileExistsError, match=ids[0]):  # never silently: no supersede named
+        _grid_put(out, new)
+    for kw, match in (
+        ({"supersede": {ids[0]}}, "amendment"),  # no amendment number
+        ({"supersede": {ids[0]}, "amendment": 1}, "amendment"),  # not above the original's 1
+        ({"supersede": {"p2-zzz-b1-jepa-s0"}, "amendment": 2}, "p2-zzz"),  # not in the set
+    ):
+        with pytest.raises(ValueError, match=match):
+            _grid_put(out, new, **kw)
+        assert _tree(out) == snap
+    with pytest.raises(ValueError, match="run.amendment"):  # the config must name amendment 2
+        _grid_put(out, {**new, **_grid_cfgs(1, ids[0], lr=0.003)}, supersede={ids[0]}, amendment=2)
+    assert _tree(out) == snap
+    written = _grid_put(out, new, supersede={ids[0]}, amendment=2)
+    record = runs / "superseded" / "amendment-2"
+    assert sorted(p.relative_to(out).as_posix() for p in written) == [
+        f"runs/{ids[0]}.yaml",
+        f"runs/superseded/amendment-2/{GRID_MANIFEST}",
+        f"runs/superseded/amendment-2/{ids[0]}.yaml",
+    ]
+    assert (record / f"{ids[0]}.yaml").read_bytes() == old
+    assert (record / GRID_MANIFEST).read_bytes() == old_manifest
+    pins = read_manifest(runs / GRID_MANIFEST)
+    for i in ids:
+        digest = hashlib.sha256((runs / f"{i}.yaml").read_bytes()).hexdigest()
+        assert pins[f"configs/runs/{i}.yaml"] == digest
+    assert pins[f"configs/runs/{ids[0]}.yaml"] != hashlib.sha256(old).hexdigest()
+    snap = _tree(out)
+    assert _grid_put(out, new, supersede={ids[0]}, amendment=2) == []  # idempotent
+    assert _tree(out) == snap
+    # A second supersede of the same config needs an amendment above 2. Amendment 3's record
+    # keeps the manifest as amendment 2 left it; amendment 2's record is untouched.
+    with pytest.raises(ValueError, match="amendment"):
+        again = {**new, **_grid_cfgs(2, ids[0], lr=0.0003)}
+        _grid_put(out, again, supersede={ids[0]}, amendment=2)
+    assert _tree(out) == snap
+    _grid_put(out, {**new, **_grid_cfgs(3, ids[0], lr=0.0003)}, supersede={ids[0]}, amendment=3)
+    third = runs / "superseded" / "amendment-3"
+    assert (third / GRID_MANIFEST).read_bytes() == snap[f"runs/{GRID_MANIFEST}"]
+    assert (third / f"{ids[0]}.yaml").read_bytes() == snap[f"runs/{ids[0]}.yaml"]
+    assert (record / f"{ids[0]}.yaml").read_bytes() == old
+
+
+def test_supersede_never_touches_a_p1_config_or_an_append_set(out):
+    _put(out, "p1x", ["p1-a-b1-jepa-s0"])  # a P1 config carries no run.amendment (R1)
+    snap = _tree(out)
+    edited = {"p1-a-b1-jepa-s0": {"run": {"run_id": "p1-a-b1-jepa-s0", "amendment": 2}}}
+    common = {
+        "out_root": out,
+        "manifest": MANIFEST,
+        "supersede": {"p1-a-b1-jepa-s0"},
+        "amendment": 2,
+    }
+    with pytest.raises(ValueError, match="no run.amendment"):
+        write_set("p1x", edited, _rows("p1-a-b1-jepa-s0"), **common)
+    with pytest.raises(ValueError, match="append"):
+        write_set("p1x", edited, _rows("p1-a-b1-jepa-s0"), append=True, **common)
+    assert _tree(out) == snap

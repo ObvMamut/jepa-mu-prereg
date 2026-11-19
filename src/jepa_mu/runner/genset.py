@@ -21,9 +21,13 @@ module numbers them from 0 (or from where an appended queue stops).
 
 Refusals, all before the first write (a refused call leaves every file as it was)
 -------------------------------------------------------------------------------
+* **A queue the runner would refuse** (Task 23, controller ruling 3). The queue text this call
+  would leave behind is read with ``queue.read_queue`` first. Every call reads every other queue,
+  so a set the runner refuses, once written, would block every later generator call, P1's
+  included.
 * **A file whose bytes would change.** A config or queue that exists with other bytes is refused,
   never overwritten: changing a pinned file is a deliberate delete, never a side effect. An
-  identical file is a no-op.
+  identical file is a no-op. The one exception is a supersede (below).
 * **An id that another phase's queue holds** (C G-14: "all other phases"), whatever its kind: the
   id of every row this call queues, bench rows included, against every row of every other queue.
   "Other phases" are the other ``queues/*.csv`` files.
@@ -38,21 +42,43 @@ Refusals, all before the first write (a refused call leaves every file as it was
 the S pilots when their time-caps exist; ``p1mb``: one retry at a time). The queue file then keeps
 its existing bytes and gains the rows it did not have: a row already there must match exactly
 (an identical re-call is a no-op), and an existing manifest line is never changed.
+
+Superseding a committed config (Task 23, controller ruling 4)
+--------------------------------------------------------------
+A grid config is frozen under an amendment (``run.amendment``, D G-21). Two later amendments
+re-emit configs that already exist, under the same run ids: RD-C5's micro-batch override and
+ladder item 3's dropped continuation (C G-15). Their bytes change, which the rule above refuses.
+``supersede`` (run ids) with ``amendment`` (N) is the one explicit, amendment-gated way through:
+
+* N must be above the ``run.amendment`` of every config it replaces, and the new config must
+  carry ``run.amendment: N``. A config with no amendment (every P1 config, R1) is never
+  superseded (X0.4). A whole-file set only: ``append`` sets are never superseded.
+* The old bytes are **moved** to ``runs/superseded/amendment-{N}/{run_id}.yaml``, and the
+  manifest as it stood before amendment N first touched it to
+  ``runs/superseded/amendment-{N}/{manifest}``. Nothing is deleted. Amendments are append-only
+  (05 section 4.4), and the old bytes are evidence: the amendment-1 manifest pins the old
+  per-phase manifest, which pins the old configs, and both stay checkable. The manifest then pins
+  the new bytes.
+* A config that is already as given is left alone, so a repeated call is a no-op. A changed
+  config not named in ``supersede`` is still refused.
 """
 
 import csv
 import hashlib
 import io
 import re
-from collections.abc import Mapping, Sequence
+import tempfile
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
+from jepa_mu.models.recipes import strict_yaml_load
 from jepa_mu.runner.queue import QUEUE_COLUMNS, read_queue
 from jepa_mu.runner.resolve import dump_yaml, repo_path
 from jepa_mu.utils.hashing import sha256_file
 from jepa_mu.utils.log import atomic_write_bytes
 
 ROW_FIELDS = QUEUE_COLUMNS[1:]  # what a caller gives per row; ``order`` is this module's
+SUPERSEDED = "superseded"  # under runs/: amendment-{N}/ holds what amendment N replaced
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _PHASE_RE = re.compile(r"[a-z0-9]+")
 _MANIFEST_RE = re.compile(r"MANIFEST-(.+)\.sha256")
@@ -82,6 +108,22 @@ def queue_text(
     for i, row in enumerate(rows, first_order):
         w.writerow((i, *(row[k] for k in ROW_FIELDS)))
     return buf.getvalue()
+
+
+def check_queue_text(text: str, path: Path) -> None:
+    """Refuse ``text`` as the queue file ``path`` unless ``queue.read_queue`` accepts it (ruling
+    3): ``ValueError`` naming ``path``. ``read_queue`` reads files, so the text goes to a scratch
+    file outside the set first. That file is not one of the set's files."""
+    with tempfile.TemporaryDirectory(prefix="genset-") as tmp:
+        scratch = Path(tmp) / Path(path).name
+        scratch.write_text(text, encoding="utf-8")
+        try:
+            read_queue(scratch)
+        except ValueError as e:
+            raise ValueError(
+                f"{path}: queue.read_queue refuses the queue this call would write: "
+                f"{str(e).replace(str(scratch), path.name)}"
+            ) from None
 
 
 def read_queue_rows(path: Path) -> list[dict[str, str]]:
@@ -116,6 +158,12 @@ def _rel(path: Path, base: Path) -> str:
     return path.relative_to(base).as_posix()
 
 
+def _amendment_of(path: Path) -> object:
+    """The ``run.amendment`` a committed config file states (None when it states none)."""
+    run = strict_yaml_load(path).get("run")
+    return run.get("amendment") if isinstance(run, Mapping) else None
+
+
 def write_set(
     phase: str,
     configs: Mapping[str, dict],
@@ -124,15 +172,20 @@ def write_set(
     out_root: Path,
     manifest: str,
     append: bool = False,
+    supersede: Collection[str] = (),
+    amendment: int | None = None,
 ) -> list[Path]:
-    """Write one set (module docstring); return the config and queue files written now.
+    """Write one set (module docstring); return the files written now: configs, the queue and any
+    superseded record.
 
     ``phase`` names the queue (``queues/{phase}.csv``); ``configs`` maps each run id to its fully
     resolved config dict (``resolve.to_dict`` output), dumped with ``resolve.dump_yaml``;
     ``queue_rows`` holds a ``ROW_FIELDS`` mapping per row, and its ``train`` rows must be exactly
     the ``configs``. ``manifest`` is the manifest's file name under ``runs/``. The manifest is
     rewritten (sorted, ``sha256sum`` format) only if its text changes, and is not in the result.
-    Raises ``ValueError`` or ``FileExistsError``, having written nothing.
+    ``supersede`` names the configs whose committed bytes amendment ``amendment`` replaces (module
+    docstring, "Superseding"). Raises ``ValueError`` or ``FileExistsError``, having written
+    nothing.
     """
     if not _PHASE_RE.fullmatch(phase):
         raise ValueError(f"phase {phase!r} is not a name [a-z0-9]+")
@@ -140,6 +193,17 @@ def write_set(
     if named is None:
         raise ValueError(f"manifest {manifest!r}: want MANIFEST-<prefix>.sha256")
     prefix = named.group(1)
+    supersede = frozenset(supersede)
+    if supersede or amendment is not None:
+        if append:
+            raise ValueError(f"{phase}: an append set is never superseded (ruling 4)")
+        if type(amendment) is not int or amendment < 2:
+            raise ValueError(
+                f"{phase}: superseding {sorted(supersede)} needs an amendment number >= 2 "
+                f"(amendment 1 froze the grid), got {amendment!r}"
+            )
+        if unknown := sorted(supersede - set(configs)):
+            raise ValueError(f"{phase}: supersede names {unknown}, which are not in the set")
     out_root = repo_path(out_root)
     runs_dir, queues_dir, base = out_root / "runs", out_root / "queues", out_root.parent
     manifest_path, queue_path = runs_dir / manifest, queues_dir / f"{phase}.csv"
@@ -195,6 +259,7 @@ def write_set(
     in_other = sorted({r["run_id"] for r in rows} & {r["run_id"] for r in other_rows})
     if in_other:
         raise ValueError(f"{phase}: {in_other} are already in another phase's queue")
+    check_queue_text(queue_bytes.decode(), queue_path)  # ruling 3: before any write
     others_train = _train_ids(other_rows)
     carried = {i for i in (others_train | prior_ids) if i.startswith(f"{prefix}-")} - mine
 
@@ -232,12 +297,41 @@ def write_set(
     digests = {_rel(p, base): hashlib.sha256(t.encode()).hexdigest() for p, t in texts.items()}
     if append and (moved := sorted(r for r in mine_rel & set(pinned) if pinned[r] != digests[r])):
         raise ValueError(f"{manifest_path}: refusing to change the existing pin of {moved}")
+    record_dir = runs_dir / SUPERSEDED / f"amendment-{amendment}"
+    records: dict[Path, bytes] = {}  # superseded record -> the bytes it keeps
     for path, text in texts.items():
-        if path.exists() and path.read_bytes() != text.encode():
+        if not path.exists() or path.read_bytes() == text.encode():
+            continue
+        if path.stem not in supersede:
             raise FileExistsError(
                 f"{path} exists with different content; refusing to overwrite "
-                "a generated file (delete it deliberately to regenerate)"
+                "a generated file (delete it deliberately to regenerate, or supersede it "
+                "under an amendment)"
             )
+        old_amendment = _amendment_of(path)
+        new_amendment = configs[path.stem].get("run", {}).get("amendment")
+        if type(old_amendment) is not int:
+            raise ValueError(
+                f"{path} has no run.amendment ({old_amendment!r}): a config frozen outside an "
+                "amendment (every P1 config) is never superseded (X0.4)"
+            )
+        if not old_amendment < amendment:
+            raise ValueError(
+                f"{path}: amendment {amendment} cannot supersede a config frozen under "
+                f"amendment {old_amendment}; it needs a higher number"
+            )
+        if new_amendment != amendment:
+            raise ValueError(
+                f"{path.stem}: the new config says run.amendment {new_amendment!r}, not the "
+                f"amendment {amendment} that supersedes it"
+            )
+        record, old = record_dir / path.name, path.read_bytes()
+        if record.exists() and record.read_bytes() != old:
+            raise FileExistsError(f"{record} exists with other bytes than {path}'s; refusing")
+        records[record] = old
+    manifest_record = record_dir / manifest
+    if records and manifest_path.exists() and not manifest_record.exists():
+        records[manifest_record] = manifest_path.read_bytes()  # before amendment N touched it
     if old_bytes is not None and not append and old_bytes != queue_bytes:
         raise FileExistsError(
             f"{queue_path} exists with different content; refusing to overwrite "
@@ -246,8 +340,13 @@ def write_set(
 
     # --- writes ---
     written: list[Path] = []
+    for record, old in records.items():  # the old bytes first: a crash here loses nothing
+        if not record.exists():
+            record.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(record, old)
+            written.append(record)
     for path, text in texts.items():
-        if not path.exists():
+        if not path.exists() or path.read_bytes() != text.encode():  # new, or superseded
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_bytes(path, text.encode())
             written.append(path)

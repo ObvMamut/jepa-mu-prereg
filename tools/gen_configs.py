@@ -1,10 +1,26 @@
-"""Generate the committed P1 run configs, their manifest and the queues (05 §1.5; C G-14, D G-7).
+"""Generate the committed run configs, their manifests and the queues (05 §1.5; C G-14, D G-7).
 
     uv run --frozen python -I tools/gen_configs.py --phase p1a
     uv run --frozen python -I tools/gen_configs.py --phase p1b --tab-caps PATH
     uv run --frozen python -I tools/gen_configs.py --phase p1mb --retry RUN_ID:N [--retry ...]
     uv run --frozen python -I tools/gen_configs.py --phase p1c --alternate SLUG [--alternate ...]
     uv run --frozen python -I tools/gen_configs.py --phase p1c --alternate SLUG --tab-caps PATH
+    uv run --frozen python -I tools/gen_configs.py --phase grid --g3 results/g3/g3.json
+    uv run --frozen python -I tools/gen_configs.py --micro-batch-override CELL:ARM:N --amendment N
+    uv run --frozen python -I tools/gen_configs.py --ladder-drop-hfix PHASE [...] --amendment N
+
+``grid`` (Task 23) is G3's grid: ``results/cells.csv``, every P2-P6 config, the queues
+``configs/queues/p{2..7}a.csv``, the manifests ``configs/runs/MANIFEST-p{2..7}.sha256`` and the
+amendment-1 draft under ``results/g3/amendment-1-draft/``. It never writes ``prereg/``
+(``jepa_mu.runner.grid``). ``--layers-root DIR`` reads the layers from DIR instead of
+``configs`` (R22: the rehearsal's scratch datasets layer); ``--results-root DIR`` (default
+``results``) is where cells.csv and the draft go.
+
+``--micro-batch-override`` (RD-C5) re-emits a whole (cell, arm) set at a lower micro-batch, and
+``--ladder-drop-hfix`` (C G-15, ladder item 3) the named phases' seed-0 P configs without the
+continuation, skipping any run already started under ``--runs-root`` (default ``runs``). Both
+supersede committed configs, so both need ``--amendment N`` above the configs' own; the old bytes
+go to ``configs/runs/superseded/amendment-N/``.
 
 ``p1a`` writes the 51 run configs (smoke pair, timing, shape pass, R16 shape run) and
 ``configs/queues/p1a.csv``. ``p1b`` writes the 8 Arm S plateau pilots and ``configs/queues/p1b.csv``
@@ -31,8 +47,11 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from jepa_mu.runner import genset, p1
+from jepa_mu.analysis.g3 import read_g3
+from jepa_mu.runner import genset, grid, p1
 from jepa_mu.runner.resolve import ConfigError, repo_path
+
+P1_PHASES = ("p1a", "p1b", "p1mb", "p1c")
 
 
 def _retries(ap: argparse.ArgumentParser, specs: Sequence[str]) -> dict[str, int]:
@@ -47,14 +66,95 @@ def _retries(ap: argparse.ArgumentParser, specs: Sequence[str]) -> dict[str, int
     return retries
 
 
+def _grid_modes(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Refuse a flag the mode does not take (exit 2), before anything is read or written."""
+    grid_mode = args.phase == "grid"
+    amending = args.micro_batch_override is not None or args.ladder_drop_hfix is not None
+    if grid_mode and args.g3 is None:
+        ap.error("--g3 PATH (results/g3/g3.json) is required with --phase grid")
+    for flag, value in (("--g3", args.g3), ("--layers-root", args.layers_root)):
+        if value is not None and not grid_mode:
+            ap.error(f"{flag} is only allowed with --phase grid")
+    if args.results_root is not None and not (grid_mode or amending):
+        ap.error("--results-root is only allowed with --phase grid and the amendment modes")
+    if amending and args.amendment is None:
+        ap.error(
+            "--amendment N is required: --micro-batch-override and --ladder-drop-hfix change "
+            "frozen configs, which only a new amendment may do (RD-C5, ruling 4)"
+        )
+    if args.amendment is not None and not amending:
+        ap.error("--amendment N is only allowed with --micro-batch-override or --ladder-drop-hfix")
+    if args.runs_root is not None and args.ladder_drop_hfix is None:
+        ap.error("--runs-root is only allowed with --ladder-drop-hfix")
+    if args.phase not in P1_PHASES and (args.tab_caps is not None or args.retry or args.alternate):
+        ap.error("--tab-caps, --retry and --alternate are P1 flags (--phase p1*)")
+
+
+def _grid_main(args: argparse.Namespace) -> int:
+    results = Path("results") if args.results_root is None else args.results_root
+    if args.phase == "grid":
+        g3 = read_g3(repo_path(args.g3))
+        layers = Path("configs") if args.layers_root is None else args.layers_root
+        written = grid.write_grid(g3, out_root=args.out, layers_root=layers, results_root=results)
+        draft = grid.draft_amendment(
+            g3,
+            out_dir=repo_path(results) / grid.DRAFT_DIR,
+            out_root=args.out,
+            results_root=results,
+        )
+        print(
+            f"grid: {g3.choice}, {len(written)} files written under {args.out} and {results}; "
+            f"amendment-1 draft at {draft.parent} (approve it before filing it under prereg/)"
+        )
+        return 0
+    if args.micro_batch_override is not None:
+        written = grid.micro_batch_override(
+            args.micro_batch_override,
+            amendment=args.amendment,
+            out_root=args.out,
+            results_root=results,
+        )
+        what = f"micro-batch override {args.micro_batch_override}"
+    else:
+        runs = Path("runs") if args.runs_root is None else args.runs_root
+        written = grid.drop_continuation(
+            args.ladder_drop_hfix,
+            amendment=args.amendment,
+            out_root=args.out,
+            results_root=results,
+            runs_root=runs,
+        )
+        what = f"continuation dropped in {' '.join(args.ladder_drop_hfix)}"
+    print(f"amendment {args.amendment}, {what}: {len(written)} files written under {args.out}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="tools/gen_configs.py", description=__doc__.split("\n")[0])
-    ap.add_argument("--phase", choices=("p1a", "p1b", "p1mb", "p1c"), required=True)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--phase", choices=(*P1_PHASES, "grid"))
+    mode.add_argument("--micro-batch-override", metavar="CELL:ARM:N", help="RD-C5")
+    mode.add_argument("--ladder-drop-hfix", nargs="+", metavar="PHASE", help="C G-15, item 3")
     ap.add_argument("--tab-caps", type=Path, metavar="PATH", help="p1b, p1c: tabular time-caps")
     ap.add_argument("--retry", action="append", default=[], metavar="RUN_ID:N", help="p1mb only")
     ap.add_argument("--alternate", action="append", default=[], metavar="SLUG", help="p1c only")
+    ap.add_argument("--g3", type=Path, metavar="PATH", help="grid: results/g3/g3.json")
+    ap.add_argument("--layers-root", type=Path, metavar="DIR", help="grid: the layers (R22)")
+    ap.add_argument("--results-root", type=Path, metavar="DIR", help="grid, amendments")
+    ap.add_argument("--amendment", type=int, metavar="N", help="the amendment modes")
+    ap.add_argument("--runs-root", type=Path, metavar="DIR", help="--ladder-drop-hfix only")
     ap.add_argument("--out", type=Path, default=Path("configs"), metavar="DIR")
     args = ap.parse_args(argv)
+    _grid_modes(ap, args)
+    if args.phase not in P1_PHASES:
+        try:
+            return _grid_main(args)
+        except p1.UsageRefusal as e:
+            print(f"gen_configs: {e}", file=sys.stderr)
+            return 2
+        except (ConfigError, FileExistsError, ValueError, TypeError, OSError) as e:
+            print(f"gen_configs: {e}", file=sys.stderr)
+            return 1
     if (args.phase == "p1b") and args.tab_caps is None:
         ap.error("--tab-caps PATH is required with --phase p1b")
     if args.tab_caps is not None and args.phase not in ("p1b", "p1c"):
