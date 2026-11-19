@@ -2,7 +2,7 @@
 
 Spec: prereg §5 H5 (pr:1105-1115), §8 (the H5 test, pr:1581-1617), §10.6 (the global gate and
 ``frac_unstable_eq``, pr:1902-1932; analysis ids 6 and 7); 04 §7.5; digest B R23-R25, G2 (RD-B2),
-G4 (RD-B4), G8 (RD-B8), G10, §6 T13; the controller rulings §2. All three are **secondary or
+G4 (RD-B4), G8 (RD-B8), G10, §6 T13 and T14 as RD-B9 amends it; the controller rulings §2. All three are **secondary or
 exploratory**: none enters the confirmatory family {H1, H2} (pr:1933).
 
 H5: does μ beat the trivial baselines?
@@ -59,6 +59,19 @@ and then the control's is undefined as well.
 
 A degenerate d* (G10) is **not** a reason to discard: a resampled cell whose runs coincide has
 s* = 0 and d* = ±inf, and ranks handle ±inf. Only an undefined (constant) correlation is dropped.
+A replicate's d* is ``stats.cell_d`` on the resampled per-run means (``stats.arm_mean``), the one
+d* of a resampled cell that H1 uses too (X10c); a constant arm is exact there (X10b).
+
+Ties at the thresholds (RD-B9)
+------------------------------
+Δρ̂ and its bound are differences of pooled rationals, and a Spearman with tied ranks is
+irrational, so a statistic that ties a threshold exactly can compute one ulp to the wrong side
+(3/5 − 1/2 computes as 0.09999999999999998; an exact Δρ* of 0 as 1.1e-16). Every decisive
+comparison here therefore goes through ``stats.at_least`` / ``above`` / ``at_most``, which count
+``|x − θ| <= 1e-9`` as a tie and let the prereg's own inequality settle it: "bound <= 0" and
+"Δρ̂ >= 0.10" include the tie, "bound > 0", "R̂ > 0" and "|ρ_dis| > 1" exclude it, "ρ_global >=
+0.7" includes it. The MC-fragile flag asks the bound's own decision at both band ends, so it uses
+the same helper. Integer counts (replicates, splits) compare exactly.
 
 The order-statistic band (RD-B2, report only)
 ----------------------------------------------
@@ -237,20 +250,16 @@ def _layout(cells: Sequence[CellInput]) -> tuple[_Domain, ...]:
     return tuple(out)
 
 
-def _d(runs: CellRuns) -> float:
-    """d of one (resampled) cell, as ``benefit`` defines it: Δ of the per-run accuracies over
-    their sums-of-squares s_pooled, with G10's rule for s = 0 (d = ±inf, or 0 when Δ = 0)."""
-    rp, rs = runs.acc_p.mean(axis=1), runs.acc_s.mean(axis=1)
-    return float(stats.cohen_d(float(rp.mean() - rs.mean()), stats.pooled_sd(rp, rs)))
-
-
 def _replicate(rng: np.random.Generator, layout: tuple[_Domain, ...]) -> dict[str, list[_Copy]]:
     """One nested-cluster replicate, consuming ``rng`` in RD-B2's order (ids 6 and 7).
 
     RD-B2: per domain (TS, audio, tab), ``pick = integers(0, n_ds, n_ds)`` over its datasets in
     byte order; then, per copy in pick order, ``resample_cell_draw`` on its cells in b1, b2, b3
     order. Every copy draws afresh, so a dataset drawn twice gets independent seed resamples.
-    RD-B4: an incomplete cell is not in ``layout`` and draws nothing.
+    RD-B4: an incomplete cell is not in ``layout`` and draws nothing. Each copy's d* is
+    ``stats.cell_d``, the one d* of a resampled cell (X10c), on its per-run means
+    (``stats.arm_mean``, exact for a run whose resampled probe seeds agree, X10b); a zero s*
+    gives ±inf (G10).
     """
     out: dict[str, list[_Copy]] = {}
     for dom in layout:
@@ -259,7 +268,8 @@ def _replicate(rng: np.random.Generator, layout: tuple[_Domain, ...]) -> dict[st
         for k in rng.integers(0, n_ds, n_ds):
             for cell in dom.datasets[k]:
                 boot, draw = stats.resample_cell_draw(rng, cell.runs)
-                copies.append(_Copy(cell, _d(boot), draw.ip))
+                d = stats.cell_d(stats.arm_mean(boot.acc_p), stats.arm_mean(boot.acc_s))
+                copies.append(_Copy(cell, float(d), draw.ip))
         out[dom.name] = copies
     return out
 
@@ -281,17 +291,19 @@ def _paired(
 
 
 # H5's two decisive comparisons (pr:1591-1592), one place each, shared by the verdict and the
-# MC-fragile flag. A NaN (an undefined comparison) makes both False.
+# MC-fragile flag. RD-B9: through the tie-aware helpers, so a tie at a threshold falls on the side
+# the prereg's inequality puts it. A NaN (an undefined comparison) makes both False.
 
 
 def _falsifies(bound: float) -> bool:
-    """A control falsifies H5 iff its lower bound is <= 0 (pr:1591)."""
-    return bound <= 0.0
+    """A control falsifies H5 iff its lower bound is <= 0 (pr:1591); RD-B9: a tie at 0 counts."""
+    return stats.at_most(bound, 0.0)
 
 
 def _clears(delta: float, bound: float) -> bool:
-    """A control is beaten iff "Δρ̂_c >= 0.10 and a lower bound > 0" (pr:1591-1592)."""
-    return delta >= H5_MARGIN and bound > 0.0
+    """A control is beaten iff "Δρ̂_c >= 0.10 and a lower bound > 0" (pr:1591-1592). RD-B9:
+    Δρ̂ tying 0.10 counts; a bound tying 0 does not."""
+    return stats.at_least(delta, H5_MARGIN) and stats.above(bound, 0.0)
 
 
 def _finite(x: object, what: str) -> float:
@@ -419,13 +431,14 @@ def h5(
             continue
         bound[n] = stats.pctl(s, H5_BOUND_PCTL)
         # RD-B2, report only: the replicate values at the order-statistic band's ranks around
-        # the 10% bound; fragile iff the bound's own decision differs at the two ends.
+        # the 10% bound; fragile iff the bound's own decision (RD-B9's helper, in _falsifies)
+        # differs at the two ends.
         lo, hi = stats.order_band(s.size, H5_BOUND_PCTL / 100.0)
         lo, hi = max(lo, 0), min(hi, s.size - 1)
         band[n] = (float(s[lo]), float(s[hi]))
         fragile[n] = _falsifies(band[n][0]) != _falsifies(band[n][1])
 
-    # pr:1591-1592. A NaN bound or Δρ̂ (an undefined comparison) meets neither clause.
+    # pr:1591-1592, ties by RD-B9. A NaN bound or Δρ̂ (an undefined comparison) meets neither.
     if any(_falsifies(bound[n]) for n in CONTROLS):
         verdict: Verdict = "falsified"
     elif all(_clears(delta[n], bound[n]) for n in CONTROLS):
@@ -451,26 +464,31 @@ def disattenuate(rho_obs: float, r_bar: float) -> tuple[float | None, float | No
 
     R̂ = 2r̄/(1 + r̄) (``stats.spearman_brown``); R̂ <= 0 is "not estimable": ``(None, None,
     False)``. Otherwise ρ_dis = ρ_obs/√R̂, reported as is, and flagged iff |ρ_dis| > 1. A NaN
-    ρ_obs gives a NaN ρ_dis, unflagged.
+    ρ_obs gives a NaN ρ_dis, unflagged. RD-B9: both are "> θ", so a tie (R̂ at 0, |ρ_dis| at 1)
+    does not count: an R̂ within 1e-9 of 0 is not estimable, a |ρ_dis| within 1e-9 of 1 is not
+    flagged.
     """
     r_hat = stats.spearman_brown(r_bar)
-    if not r_hat > 0.0:
+    if not stats.above(r_hat, 0.0):
         return None, None, False
     rho_dis = rho_obs / math.sqrt(r_hat)
-    return r_hat, rho_dis, abs(rho_dis) > 1.0
+    return r_hat, rho_dis, stats.above(abs(rho_dis), 1.0)
 
 
 def global_gate(cells: Sequence[CellInput]) -> GlobalGate:
     """The global Spearman over every complete grid cell and its disattenuated companion.
 
-    RD-B4: incomplete cells are dropped. Passes at ρ_global >= 0.7. R̂ uses the 30 pinned
+    RD-B4: incomplete cells are dropped. Passes at ρ_global >= 0.7 (RD-B9: a tie at 0.7 passes;
+    an undefined ρ_global does not). R̂ uses the 30 pinned
     ``stats.SPLITS``; a split with an undefined half-grid Spearman (a constant half, e.g. every
     half-d ±inf) is discarded and counted, and with no split left R̂ is not estimable. Draws
     nothing.
     """
     full = [c for dom in _layout(cells) for c in dom.cells]
     rho = stats.spearman([c.mu for c in full], [c.benefit.d for c in full])
-    per_run = [(c.runs.acc_p.mean(axis=1), c.runs.acc_s.mean(axis=1)) for c in full]
+    # acc(r), each run's mean over its probe seeds, as benefit computes it (exact on agreeing
+    # seeds, X10b); half_d is cell_d on the half (X10c).
+    per_run = [(stats.arm_mean(c.runs.acc_p), stats.arm_mean(c.runs.acc_s)) for c in full]
     split_r: list[float] = []
     for a_p, a_s, b_p, b_s in stats.SPLITS:
         half_a = [stats.half_d(p[list(a_p)], s[list(a_s)]) for p, s in per_run]
@@ -484,7 +502,7 @@ def global_gate(cells: Sequence[CellInput]) -> GlobalGate:
         r_hat, rho_dis, flagged = None, None, False
     return GlobalGate(
         rho_global=rho,
-        passed=rho >= GLOBAL_RHO,
+        passed=stats.at_least(rho, GLOBAL_RHO),
         r_hat=r_hat,
         rho_dis=rho_dis,
         flagged=flagged,

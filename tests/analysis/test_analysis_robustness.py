@@ -549,7 +549,6 @@ def pooled_exact(s_by_dom) -> Fraction:
     return sum(n[k] * exact_rho(n[k], s) for k, s in s_by_dom.items()) / 24
 
 
-@pytest.mark.xfail(strict=True, reason="X10 pending: the RD-B9 tie helpers (stats.at_least)")
 def test_h5_exact_margin_tie_passes(monkeypatch):
     """RD-B9 (X10a): Δρ̂ = ρ_pooled(μ) − |ρ_pooled(C2)| = 3/5 − 1/2 = 1/10 exactly, which floats
     compute as 0.09999999999999998. The prereg's ">= 0.10" holds at a tie, so H5 passes."""
@@ -559,10 +558,10 @@ def test_h5_exact_margin_tie_passes(monkeypatch):
     cells, controls, c6 = tie_grid(monkeypatch, mu_s, c2_s)
     res = robustness.h5(cells, controls, c6, b=20)
     assert abs(res.delta_rho["C2"] - 0.1) < 1e-15 and res.bound["C2"] == res.delta_rho["C2"]
+    assert res.delta_rho["C2"] < frozen.H5_MARGIN  # the raw ">=" would miss it: the tie bites
     assert res.verdict == "pass"
 
 
-@pytest.mark.xfail(strict=True, reason="X10 pending: the RD-B9 tie helpers (stats.at_most)")
 def test_h5_exact_zero_bound_falsifies(monkeypatch):
     """RD-B9 (X10a): μ and C2 differ per domain but pool to 95/112 both, so every Δρ* is exactly
     0, which floats compute as about 1.1e-16. The prereg's "bound <= 0" holds at a tie, so H5 is
@@ -573,7 +572,35 @@ def test_h5_exact_zero_bound_falsifies(monkeypatch):
     cells, controls, c6 = tie_grid(monkeypatch, mu_s, c2_s)
     res = robustness.h5(cells, controls, c6, b=20)
     assert abs(res.bound["C2"]) < 1e-15
+    assert res.bound["C2"] > 0.0  # the raw "<= 0" would miss it: the tie bites
     assert res.verdict == "falsified" and res.mc_fragile["C2"] is False
+
+
+def test_rd_b9_global_gate_ties(monkeypatch):
+    """RD-B9 on the global gate. R̂ "> 0" and |ρ_dis| "> 1" exclude a tie: an R̂ of ~2e-12 is not
+    estimable, a |ρ_dis| 1e-12 above 1 is not flagged (the raw comparisons said otherwise).
+    ρ_global ">= 0.7" includes one: a ρ_global computed 1e-12 below 0.7 passes."""
+    r_bar = 1e-12
+    assert stats.spearman_brown(r_bar) > 0.0
+    assert robustness.disattenuate(0.5, r_bar) == (None, None, False)
+    r_hat = stats.spearman_brown(0.55)
+    r_hat_out, rho_dis, flagged = robustness.disattenuate(math.sqrt(r_hat) * (1 + 1e-12), 0.55)
+    assert r_hat_out == r_hat and rho_dis > 1.0 and flagged is False
+    _, rho_dis, flagged = robustness.disattenuate(-math.sqrt(r_hat) * (1 + 1e-12), 0.55)
+    assert rho_dis < -1.0 and flagged is False
+
+    cells = random_grid(61)
+    real = stats.spearman
+    calls = []
+
+    def first_low(x, y):  # the gate's first Spearman is ρ_global (μ with d); the splits follow
+        calls.append(None)
+        return frozen.GLOBAL_RHO - 1e-12 if len(calls) == 1 else real(x, y)
+
+    monkeypatch.setattr(stats, "spearman", first_low)
+    gate = robustness.global_gate(cells)
+    assert gate.rho_global < frozen.GLOBAL_RHO and gate.passed is True
+    assert len(calls) == 1 + len(stats.SPLITS)
 
 
 def test_dstar_inf_is_ranked_not_discarded():
