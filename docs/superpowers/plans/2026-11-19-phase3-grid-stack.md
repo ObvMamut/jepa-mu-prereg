@@ -705,7 +705,7 @@ def attentive_head(d: int, n_classes: int, gen: torch.Generator) -> AttentivePro
 
 **Files:** Create `src/jepa_mu/analysis/benefit.py`. Test: `tests/analysis/test_analysis_benefit.py`.
 
-**Interfaces — Consumes:** Task 5 `read_results`; Task 6 `CellRuns`, `resample_cell`, `hedges_j`, `welch_df`, `pctl`, `analysis_rng`; Task 1 `load_predictions`, `B_MAIN`.
+**Interfaces — Consumes:** Task 5 `read_results`; Task 6 `CellRuns`, `resample_cell`, `cohen_d` (G10's degenerate-d rule: never re-implement it), `hedges_j`, `welch_df`, `pctl`, `analysis_rng`; Task 1 `load_predictions`, `B_MAIN`.
 
 **Interfaces — Produces:**
 ```python
@@ -856,7 +856,7 @@ def h2(cells, *, b: int = B_MAIN) -> H2Result
 
 **Files:** Create `src/jepa_mu/analysis/secondary.py`. Test: `tests/analysis/test_analysis_secondary.py`.
 
-**Interfaces — Consumes:** Task 11 `CellInput`; Task 6 `ems_decomposition`, `resample_cell`, `spearman`, `pooled`, `pctl`, `analysis_rng`; Task 1 `T_B`, thresholds.
+**Interfaces — Consumes:** Task 11 `CellInput`; Task 6 `ems_decomposition`, `h3_components` (Task 6 owns it; Task 14 consumes, never re-implements), `resample_cell`, `resample_cell_draw`/`CellDraw` (the shared `ip` for H4's slope and d, RD-B2), `spearman`, `pooled`, `pctl`, `analysis_rng`; Task 1 `T_B`, thresholds.
 
 **Interfaces — Produces:**
 ```python
@@ -872,7 +872,9 @@ class H4Result:
     undefined_replicates: int; verdict: Literal["pass", "scoping_null", "mechanism_null", "not_supported"]
 @dataclass(frozen=True)
 class AnchorResult: ci: Mapping[str, tuple[float, float]]; ok: bool
-def h3_components(ms_b: float, ms_d: float, ms_bc: float, v_bar: float, n_b: int, n_d: int) -> dict
+# h3_components is provided by Task 6 (analysis/stats.py); Task 14 builds the unbalanced-grid mean squares (RD-B4) and calls it.
+# Replicates with ±inf d* or a constant split-half vector raise in Task 6's primitives: Task 14/29 count and discard them.
+def h3_components(ms_b: float, ms_d: float, ms_bc: float, v_bar: float, n_b: int, n_d: int) -> dict  # from Task 6
 def h3(cells, *, h1_pass: bool, b: int = B_H3) -> H3Result
     # analysis_rng(4); no dataset draw; resample_cell on every complete grid cell, domain then cell_id order (RD-B2);
     # RD-B4: MS values computed without incomplete cells, which are listed in `incomplete` and disclosed;
@@ -907,7 +909,7 @@ Split from Task 14 (R14); placed here for reading order.
 
 **Files:** Create `src/jepa_mu/analysis/robustness.py`. Test: `tests/analysis/test_analysis_robustness.py`.
 
-**Interfaces — Consumes:** Task 11 `CellInput`; Task 6 `resample_cell`, `spearman`, `pooled`, `spearman_brown`, `SPLITS`, `half_d`, `pctl`, `analysis_rng`; Task 1 thresholds; the predictions control columns.
+**Interfaces — Consumes:** Task 11 `CellInput`; Task 6 `resample_cell`, `resample_cell_draw`/`CellDraw` (the shared `ip` for H5's slope, C6 and d, RD-B2), `spearman`, `pooled`, `spearman_brown`, `SPLITS`, `half_d`, `pctl`, `analysis_rng`; Task 1 thresholds; the predictions control columns.
 
 **Interfaces — Produces:**
 ```python
