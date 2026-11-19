@@ -100,7 +100,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
-from jepa_mu.analysis.g3 import SC_SOURCE, G3Cell, G3Result
+from jepa_mu.analysis.g3 import G3Cell, G3Result, sc_record_lines
 from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
 from jepa_mu.models.recipes import strict_yaml_load
 from jepa_mu.runner import genset
@@ -872,20 +872,6 @@ _CELL_TABLE = (
     "planned_gpu_h_P",
     "planned_gpu_h_S",
 )  # the amendment's cells table: a view of cells.csv, which carries the rest
-_SC_FILED = (
-    "cell_id",
-    "role",
-    "unstable_count",
-    "frac_unstable",
-    "mu_max",
-    "h2_predicted_positive",
-)  # the SC record's filed-mu table: columns of predictions-v1.csv, verbatim
-_S_PRICED = {  # how the walk priced Arm S (ScRecord.s_priced_by; g3_cost.s_run_h, RD-D1)
-    "epoch": "each S final is min(the S pilot's stop epoch x its s/epoch, cap_S_proj_wall)",
-    "cap_S_proj_wall": (
-        "the S pilot is censored, so every S final costs cap_S_proj_wall and no S epoch is read"
-    ),
-}
 
 
 def _num(v: float) -> str:
@@ -897,61 +883,6 @@ def _table(columns: Sequence[str], rows: Sequence[Mapping[str, str]]) -> list[st
         "| " + " | ".join(columns) + " |",
         "|" + "---|" * len(columns),
         *("| " + " | ".join(r[c] for c in columns) + " |" for r in rows),
-    ]
-
-
-def _sc_record(g3: G3Result) -> list[str]:
-    """The gate-3 SC record (amendment 1, pr:2174-2177; R-X11), quoted from ``g3.sc`` and never
-    re-derived: the candidate, the re-budgeted whole-grid total as judged, the projected block
-    cost, the measured s/epoch the walk priced with (a dash for Arm S on the cap path), then the
-    candidate's already-filed mu, verbatim from predictions-v1.csv (``frozen.load_predictions``
-    checks the file against the freeze manifest), marked as *the* audio predictions. The record
-    must name the swaps' candidate and carry the chosen row's (i)/(ii)."""
-    rec = g3.sc
-    swapped = g3.swaps.get(SC_SOURCE, SC_SOURCE)
-    if rec.candidate != swapped:
-        raise ValueError(
-            f"g3 record: the SC record's candidate is {rec.candidate}, but the swaps give "
-            f"{SC_SOURCE} -> {swapped}"
-        )
-    judged = [(r.test_i_h, r.test_ii_h) for r in g3.rows if r.combo == g3.choice]
-    if judged != [(rec.test_i_h, rec.grid_total_h)]:
-        raise ValueError(
-            f"g3 record: the SC record's (i)/(ii) are {_num(rec.test_i_h)}/"
-            f"{_num(rec.grid_total_h)} GPU-h, but {g3.choice} was judged at "
-            f"{', '.join(f'{_num(i)}/{_num(ii)}' for i, ii in judged) or 'no row'}"
-        )
-    filed = [r for r in load_predictions() if r["dataset"] == rec.candidate]
-    return [
-        '### The SpeechCommands record (prereg, "the gate-3 record"; pr:2174-2177)',
-        "",
-        "Quoted from `g3.json`'s `sc` record, as the walk judged and priced it:",
-        "",
-        f"- Chosen candidate: `{rec.candidate}`.",
-        (
-            "- Re-budgeted whole-grid total, the two-threshold test as judged (pr:2157-2161): "
-            f"(i) {_num(rec.test_i_h)} GPU-h, (ii) {_num(rec.grid_total_h)} GPU-h."
-        ),
-        (
-            f"- Projected block cost: {_num(rec.block_h)} GPU-h (its three cells' marginal "
-            "all-in, R-T28c)."
-        ),
-        (
-            "- Measured s/epoch per backbone/arm, as the walk priced it (Arm P: `Rates.epoch_s`; "
-            f"Arm S priced by `{rec.s_priced_by}`: {_S_PRICED[rec.s_priced_by]}; RD-D2 for "
-            "SC-B/C):"
-        ),
-        "",
-        "| backbone/arm | s/epoch |",
-        "|---|---|",
-        *(f"| {k} | {'—' if s is None else _num(s)} |" for k, s in rec.s_per_epoch.items()),
-        "",
-        (
-            f"The already-filed mu values of the `{rec.candidate}` cells, verbatim from "
-            "`prereg/predictions-v1.csv`, are *the* audio predictions:"
-        ),
-        "",
-        *_table(_SC_FILED, filed),
     ]
 
 
@@ -1017,7 +948,9 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
         "",
         *_table(_CELL_TABLE, rows),
         "",
-        *_sc_record(g3),
+        '### The SpeechCommands record (prereg, "the gate-3 record")',
+        "",
+        *sc_record_lines(g3),  # the one renderer, shared with the G3 gate block (X0.2)
         "",
         "## Why, and which pre-listed rule authorized it",
         "",

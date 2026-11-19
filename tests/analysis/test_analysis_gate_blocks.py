@@ -322,23 +322,30 @@ def test_g3_block_fields():
     # the gate-3 SC record (amendment 1, pr:2174-2177; R-X11): the candidate, the re-budgeted
     # whole-grid total as judged (R-X11b), the block cost and the priced s/epoch (R-X11a) from
     # g3.sc, then SC-B's filed μ, verbatim from predictions-v1.csv
+    # R-T23g: analysis.g3.sc_record_lines, the amendment-1 draft's renderer too, nested here
     pred = frozen.PREDICTIONS
     lines = text.splitlines()
-    assert (
-        "  - SC record (pr:2174-2177): SC-B, `sc35b`, chosen with the grid at L0-B; re-budgeted "
-        "whole-grid total (the two-threshold test as judged, pr:2157-2161): (i) 175.125 GPU-h, "
-        "(ii) 201.792 GPU-h; projected block cost 36.762 GPU-h (its 3 cells' marginal all-in, "
-        "R-T28c); s/epoch as the walk priced it (Arm P `Rates.epoch_s`; Arm S "
-        "`g3_cost.s_epoch_wall_s`: b1 the S pilot's median epoch / D, b2/b3 the S shape rows; "
-        "RD-D2 for SC-B/C):" in lines
-    )
-    for row in (
+    block = "\n".join(g3.sc_record_lines(r, indent="  "))
+    assert f"\n{block}\n\n  - micro-batch per (cell, arm)" in text
+    for line in (
+        "  - SC record (pr:2174-2177): SC-B, `sc35b`, chosen with the grid at L0-B.",
+        (
+            "  - re-budgeted whole-grid total, the two-threshold test as judged (pr:2157-2161): "
+            "(i) 175.125 GPU-h, (ii) 201.792 GPU-h."
+        ),
+        "  - projected block cost: 36.762 GPU-h (its 3 cells' marginal all-in, R-T28c).",
+        (
+            "  - measured s/epoch, as the walk priced it (Arm P `Rates.epoch_s`; Arm S priced by "
+            "`epoch`: min(stop epoch × s/epoch, cap_S_proj_wall) (RD-D1), its s/epoch "
+            "`g3_cost.s_epoch_wall_s`: b1 the S pilot's median epoch / D, b2/b3 the S shape rows; "
+            "RD-D2 for SC-B/C):"
+        ),
         "    | backbone | Arm P s/epoch | Arm S s/epoch |",
         "    | b1 | 116.900 | 15.500 |",
         "    | b2 | 118.250 | 15.750 |",
         "    | b3 | 121.500 | 16.000 |",
     ):
-        assert row in lines, row
+        assert line in lines, line
     # R-X11a: a censored S pilot prices every S final at cap_S_proj_wall: no S epoch, the path named
     capped = dataclasses.replace(
         r.sc,
@@ -346,9 +353,10 @@ def test_g3_block_fields():
         s_per_epoch={k: None if k.endswith("/sup") else s for k, s in r.sc.s_per_epoch.items()},
     )
     cap_lines = gate_blocks.g3_block(dataclasses.replace(r, sc=capped)).splitlines()
-    assert "    | b1 | 116.900 | - |" in cap_lines
+    assert "    | b1 | 116.900 | — |" in cap_lines
     assert any(
-        "Arm S none: the censored S pilot prices every S final at cap_S_proj_wall (RD-D1)" in x
+        "Arm S priced by `cap_S_proj_wall`: the censored S pilot prices every S final at "
+        "cap_S_proj_wall, so no S epoch is read (RD-D1)" in x
         for x in cap_lines
     )
     # R-X11b: the record's (i) and (ii) are the chosen row's, or the record is inconsistent

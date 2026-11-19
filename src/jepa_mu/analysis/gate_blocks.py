@@ -22,8 +22,9 @@ Who fills what (D's table): **T** is rendered here; **U** is the user's; **X** i
 * **G3** (entry 8): T: (i) and (ii) per combination, the 25 h sweep test, slot costs, swaps, TAB
   ID, the choice and dropped slug, the sweep grid (the record's, never re-derived), the SC record
   (the record's ``sc``: candidate, priced s/epoch, block cost, the re-budgeted whole-grid total
-  as judged; R-X11) with the
-  filed ``sc35x__b*`` μ (pr:2174-2177), micro-batch per (cell, arm), tabular caps,
+  as judged; R-X11) with the filed ``sc35x__b*`` μ (pr:2174-2177), as
+  ``analysis.g3.sc_record_lines`` renders it for the amendment-1 draft too (X0.2), micro-batch
+  per (cell, arm), tabular caps,
   one-class domains and "H2 scores at most N", D, the longest epoch, the input and output
   sha256s. X/U: the amendment-1 draft, the approval line.
 * **G4** (entry 9): T: the exact query strings, the date and windows, counts, XML sha256s,
@@ -52,16 +53,14 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
-from jepa_mu.analysis.frozen import PREDICTIONS, load_predictions
+from jepa_mu.analysis.frozen import PREDICTIONS
 from jepa_mu.analysis.g3 import (
-    SC_SLUG,
-    SC_SOURCE,
     SWEEP_CUT_H,
     TEST_I_H,
     TEST_II_H,
     G3Result,
-    G3Row,
     g3_json_bytes,
+    sc_record_lines,
 )
 from jepa_mu.analysis.p1 import G2Verdict
 from jepa_mu.analysis.scoop import WATCHED_ID, ScoopSweep
@@ -78,7 +77,7 @@ from jepa_mu.runner.budget import (
     ladder_savings,
 )
 from jepa_mu.runner.p1 import SMOKE_RUN_IDS
-from jepa_mu.runner.plan import BACKBONES, GRID_ANCHORS, REPO_ROOT, parse_run_id
+from jepa_mu.runner.plan import GRID_ANCHORS, REPO_ROOT, parse_run_id
 
 TODO = "TODO(user)"
 G2_ROWS = ("row1/", "row2/", "row3/")  # the ED rows spent before G2 (D's table, entry 7)
@@ -252,88 +251,6 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
 # --------------------------------------------------------------------------- G3 (entry 8)
 
 
-def _sc_record(g3: G3Result, chosen: G3Row, predictions_csv: Path) -> list[str]:
-    """The gate-3 SC record (amendment 1, pr:2174-2177): the record's ``sc`` (R-X11: the chosen
-    candidate, the re-budgeted whole-grid total as judged, the projected block cost, the s/epoch
-    its runs were priced at), then its cells' already-filed μ, verbatim from
-    ``predictions-v1.csv`` (read through ``frozen.load_predictions``, which checks the file
-    against the freeze manifest), marked as *the* audio predictions. The choice, the swaps and
-    ``sc`` must name the same candidate, and ``sc``'s (i)/(ii) must be ``chosen``'s."""
-    letter = g3.choice.split("-")[1]
-    slug = SC_SLUG[letter]
-    if g3.swaps.get(SC_SOURCE, SC_SOURCE) != slug:
-        raise ValueError(
-            f"g3 record: choice {g3.choice} is SC-{letter} ({slug}), but swaps give "
-            f"{SC_SOURCE} -> {g3.swaps.get(SC_SOURCE, SC_SOURCE)}"
-        )
-    if g3.sc.candidate != slug:
-        raise ValueError(
-            f"g3 record: choice {g3.choice} is SC-{letter} (`{slug}`), but the SC record's "
-            f"candidate is `{g3.sc.candidate}`"
-        )
-    if (g3.sc.test_i_h, g3.sc.grid_total_h) != (chosen.test_i_h, chosen.test_ii_h):
-        raise ValueError(
-            f"g3 record: the SC record's (i)/(ii) are {g3.sc.test_i_h:.3f}/"
-            f"{g3.sc.grid_total_h:.3f} GPU-h, but {chosen.combo} was judged at "
-            f"{chosen.test_i_h:.3f}/{chosen.test_ii_h:.3f}"
-        )
-    rows = [r for r in load_predictions(predictions_csv) if r["dataset"] == slug]
-    if not rows:
-        raise ValueError(f"{predictions_csv}: no filed prediction for {slug}")
-    sha = hashlib.sha256(Path(predictions_csv).read_bytes()).hexdigest()
-    if g3.sc.s_priced_by == "epoch":
-        s_how = (
-            "Arm S `g3_cost.s_epoch_wall_s`: b1 the S pilot's median epoch / D, b2/b3 the S shape "
-            "rows"
-        )
-    else:  # the censored pilot: s_run_h never reads an S epoch
-        s_how = "Arm S none: the censored S pilot prices every S final at cap_S_proj_wall (RD-D1)"
-    lines = _list(
-        [
-            (
-                f"SC record (pr:2174-2177): SC-{letter}, `{slug}`, chosen with the grid at "
-                f"{g3.choice}; re-budgeted whole-grid total (the two-threshold test as judged, "
-                f"pr:2157-2161): (i) {g3.sc.test_i_h:.3f} GPU-h, (ii) {g3.sc.grid_total_h:.3f} "
-                f"GPU-h; projected block cost {g3.sc.block_h:.3f} GPU-h (its 3 cells' marginal "
-                f"all-in, R-T28c); s/epoch as the walk priced it (Arm P `Rates.epoch_s`; {s_how}; "
-                "RD-D2 for SC-B/C):"
-            )
-        ]
-    )
-
-    def s(v: float | None) -> str:
-        return "-" if v is None else f"{v:.3f}"
-
-    epoch = g3.sc.s_per_epoch
-    lines += [
-        "",
-        "    | backbone | Arm P s/epoch | Arm S s/epoch |",
-        "    |---|---|---|",
-        *(f"    | {b} | {s(epoch[f'{b}/jepa'])} | {s(epoch[f'{b}/sup'])} |" for b in BACKBONES),
-        "",
-    ]
-    lines += _list(
-        [
-            (
-                f"its already-filed μ, verbatim from `{_display(predictions_csv)}` (sha256 "
-                f"`{sha}`), are *the* audio predictions:"
-            )
-        ]
-    )
-    lines += [
-        "",
-        "    | cell | role | frac_unstable | unstable_count | mu_max | H2 predicted positive |",
-        "    |---|---|---|---|---|---|",
-        *(
-            f"    | `{r['cell_id']}` | {r['role']} | {r['frac_unstable']} | "
-            f"{r['unstable_count']} | {r['mu_max']} | {r['h2_predicted_positive']} |"
-            for r in rows
-        ),
-        "",
-    ]
-    return lines
-
-
 def _grid_label(g3: G3Result, cell_id: str, in_grid: bool) -> str:
     if in_grid:
         return "yes"
@@ -404,7 +321,7 @@ def g3_block(
             ),
         ]
     )
-    details += _sc_record(g3, chosen, predictions_csv)
+    details += [*sc_record_lines(g3, predictions_csv, indent="  "), ""]  # one renderer (X0.2)
     details += _list(["micro-batch per (cell, arm), fixed at G3 (A21):"])
     details += [
         "",

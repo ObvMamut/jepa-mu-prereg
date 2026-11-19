@@ -28,7 +28,7 @@ import yaml
 from fixtures.grid_g3 import synthetic_g3
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
-from jepa_mu.analysis.g3 import SC_EPOCH_KEYS
+from jepa_mu.analysis.g3 import SC_EPOCH_KEYS, sc_record_lines
 from jepa_mu.runner import budget, genset, grid
 from jepa_mu.runner.grid import (
     CELLS_COLUMNS,
@@ -976,27 +976,46 @@ def _sc_record(g3, **changes):
 
 
 def test_amendment_draft_quotes_the_sc_record():
-    # R-X11, pr:2174-2177: the gate-3 record is g3.sc's values, quoted (distinct values here, so
-    # a re-derived figure shows), and the chosen cells' already-filed mu, *the* audio predictions
-    epochs = {k: 100.0 + i + 0.125 for i, k in enumerate(SC_EPOCH_KEYS)}
+    # R-X11, pr:2174-2177; R-T23g: the draft prints analysis.g3.sc_record_lines, the G3 gate
+    # block's renderer too: g3.sc's values quoted (one distinct value per backbone/arm, so a
+    # re-derived or misplaced figure shows), then the chosen cells' already-filed μ, marked as
+    # *the* audio predictions
+    epochs = {k: 100.125 + i for i, k in enumerate(SC_EPOCH_KEYS)}
     g3 = _sc_record(synthetic_g3(swaps=SC_B, dropped="adult"), s_per_epoch=epochs, block_h=41.375)
     md, _ = grid.amendment_draft_bytes(g3, files=[])
     text = md.decode("utf-8")
     assert "TODO(" not in text
-    for needle in (
-        "- Chosen candidate: `sc35b`.",
-        "(i) 170.5 GPU-h",
-        "(ii) 205.25 GPU-h",
-        "- Projected block cost: 41.375 GPU-h",
-        "Arm S priced by `epoch`",
-        "| backbone/arm | s/epoch |",
-        *(f"| {k} | {v!r} |" for k, v in epochs.items()),
-        "are *the* audio predictions",
+    block = "\n".join(sc_record_lines(g3))
+    assert (
+        f'### The SpeechCommands record (prereg, "the gate-3 record")\n\n{block}\n\n## Why' in text
+    )
+    lines = text.splitlines()
+    for line in (
+        "- SC record (pr:2174-2177): SC-B, `sc35b`, chosen with the grid at L1-B.",
+        (
+            "- re-budgeted whole-grid total, the two-threshold test as judged (pr:2157-2161): "
+            "(i) 170.500 GPU-h, (ii) 205.250 GPU-h."
+        ),
+        "- projected block cost: 41.375 GPU-h (its 3 cells' marginal all-in, R-T28c).",
+        "  | backbone | Arm P s/epoch | Arm S s/epoch |",
+        "  | b1 | 100.125 | 101.125 |",  # b1/jepa, b1/sup
+        "  | b2 | 102.125 | 103.125 |",
+        "  | b3 | 104.125 | 105.125 |",
     ):
-        assert needle in text, needle
+        assert line in lines, line
+    assert any(
+        x.startswith("- measured s/epoch, as the walk priced it")
+        and "Arm S priced by `epoch`: min(stop epoch × s/epoch, cap_S_proj_wall)" in x
+        for x in lines
+    )
+    sha = _sha(REPO / "prereg" / "predictions-v1.csv")
+    assert (
+        f"- its already-filed μ, verbatim from `prereg/predictions-v1.csv` (sha256 `{sha}`), are "
+        "*the* audio predictions:" in lines
+    )
     rows = {
         r["cell_id"]: (
-            f"| {r['cell_id']} | {r['role']} | {r['unstable_count']} | {r['frac_unstable']} "
+            f"  | `{r['cell_id']}` | {r['role']} | {r['frac_unstable']} | {r['unstable_count']} "
             f"| {r['mu_max']} | {r['h2_predicted_positive']} |"
         )
         for r in load_predictions()
@@ -1004,18 +1023,22 @@ def test_amendment_draft_quotes_the_sc_record():
     }
     assert len(rows) == 9
     for cid, row in rows.items():  # verbatim, and only the chosen candidate's
-        assert (row in text) == cid.startswith("sc35b__"), row
+        assert (row in lines) == cid.startswith("sc35b__"), row
     # the cap path: no Arm S epoch was read, so its s/epoch is a dash, never a number
     cap = {k: None if k.endswith("/sup") else v for k, v in epochs.items()}
     capped = _sc_record(g3, s_priced_by="cap_S_proj_wall", s_per_epoch=cap)
-    text = grid.amendment_text(capped)
-    assert "Arm S priced by `cap_S_proj_wall`" in text
-    for k, v in cap.items():
-        assert f"| {k} | {'—' if v is None else repr(v)} |" in text, k
+    lines = grid.amendment_text(capped).splitlines()
+    assert any(
+        "Arm S priced by `cap_S_proj_wall`: the censored S pilot prices every S final at "
+        "cap_S_proj_wall, so no S epoch is read (RD-D1)" in x
+        for x in lines
+    )
+    for b, jepa in (("b1", "100.125"), ("b2", "102.125"), ("b3", "104.125")):
+        assert f"  | {b} | {jepa} | — |" in lines, b
     # a record that does not match the choice is refused, never rendered
-    with pytest.raises(ValueError, match="sc35c"):
+    with pytest.raises(ValueError, match="SC record's candidate is `sc35c`"):
         grid.amendment_text(_sc_record(g3, candidate="sc35c"))
-    with pytest.raises(ValueError, match="205.25"):
+    with pytest.raises(ValueError, match=r"are 170\.500/199\.000 GPU-h, but L1-B was judged at"):
         grid.amendment_text(_sc_record(g3, grid_total_h=199.0))
 
 

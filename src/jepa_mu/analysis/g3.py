@@ -49,7 +49,8 @@ combination; this module makes the decisions on top of those prices, in the prer
    (G-18). The gate-3 SC record (amendment 1, pr:2174-2177; R-X11, ``ScRecord``): the chosen
    candidate, the s/epoch its runs were priced at, its block cost (R-T28c's marginal all-in) and
    the re-budgeted whole-grid total, the chosen row's (i) and (ii) as judged (pr:2157-2161).
-   ``write_g3`` writes it once, with its inputs' hashes and the
+   ``sc_record_lines`` is its one rendering, which the amendment-1 draft and the G3 gate block
+   both print. ``write_g3`` writes it once, with its inputs' hashes and the
    throughput reference (R12, C G-13); ``read_g3`` is its exact inverse.
 
 P1 completeness (D G-10, controller ruling 2). G3 runs only once every P1 row is done
@@ -77,7 +78,7 @@ from typing import Any, Literal, get_args
 
 import yaml
 
-from jepa_mu.analysis.frozen import DOMAIN_ORDER
+from jepa_mu.analysis.frozen import DOMAIN_ORDER, PREDICTIONS, load_predictions
 from jepa_mu.analysis.g3_cost import (
     REF_COLUMNS,
     SC_VARIANTS,
@@ -1265,3 +1266,103 @@ def write_g3(
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_bytes(path, data)
     return [p for p, _ in outputs]
+
+
+# --------------------------------------------------------------------------- the SC record, rendered
+
+_S_PRICED_LABEL: Mapping[str, str] = MappingProxyType(
+    {
+        "epoch": (
+            "min(stop epoch × s/epoch, cap_S_proj_wall) (RD-D1), its s/epoch "
+            "`g3_cost.s_epoch_wall_s`: b1 the S pilot's median epoch / D, b2/b3 the S shape rows"
+        ),
+        "cap_S_proj_wall": (
+            "the censored S pilot prices every S final at cap_S_proj_wall, so no S epoch is read "
+            "(RD-D1)"
+        ),
+    }
+)  # how the walk priced Arm S, per ScRecord.s_priced_by (g3_cost.s_run_h)
+
+
+def sc_record_lines(
+    result: G3Result, predictions: Path = PREDICTIONS, *, indent: str = ""
+) -> list[str]:
+    """The gate-3 SC record (amendment 1, pr:2174-2177; R-X11) as markdown lines: the one
+    rendering that the amendment-1 draft (``runner.grid``) and the G3 gate block
+    (``gate_blocks``) both print (X0.2: one renderer, one set of checks).
+
+    ``result.sc``'s values are quoted, never re-derived: the chosen candidate, the re-budgeted
+    whole-grid total as judged (pr:2157-2161), the projected block cost (R-T28c) and the s/epoch
+    the walk priced with, per backbone and arm, "—" where none was read (Arm S on the cap path).
+    Then come the candidate's already-filed μ, verbatim from ``predictions``, marked as *the*
+    audio predictions. ``frozen.load_predictions`` checks that file against the freeze manifest.
+
+    The record must agree with itself, or nothing is rendered (``ValueError``). The choice names
+    one of ``result.rows``, the swaps and ``result.sc`` both name the choice's SC candidate, and
+    ``result.sc``'s (i) and (ii) are that row's. Every non-blank line is prefixed with
+    ``indent``, so the block can nest in a list."""
+    sc, rows = result.sc, {r.combo: r for r in result.rows}
+    if result.choice not in rows:
+        raise ValueError(f"g3 record: choice {result.choice} is none of the rows {list(rows)}")
+    chosen = rows[result.choice]
+    letter = result.choice.rpartition("-")[2]
+    if letter not in SC_SLUG:
+        raise ValueError(f"g3 record: choice {result.choice} names no SC candidate")
+    slug, swapped = SC_SLUG[letter], result.swaps.get(SC_SOURCE, SC_SOURCE)
+    if swapped != slug:
+        raise ValueError(
+            f"g3 record: choice {result.choice} is SC-{letter} (`{slug}`), but the swaps give "
+            f"{SC_SOURCE} -> {swapped}"
+        )
+    if sc.candidate != slug:
+        raise ValueError(
+            f"g3 record: choice {result.choice} is SC-{letter} (`{slug}`), but the SC record's "
+            f"candidate is `{sc.candidate}`"
+        )
+    if (sc.test_i_h, sc.grid_total_h) != (chosen.test_i_h, chosen.test_ii_h):
+        raise ValueError(
+            f"g3 record: the SC record's (i)/(ii) are {sc.test_i_h:.3f}/{sc.grid_total_h:.3f} "
+            f"GPU-h, but {chosen.combo} was judged at {chosen.test_i_h:.3f}/"
+            f"{chosen.test_ii_h:.3f}"
+        )
+    filed = [r for r in load_predictions(predictions) if r["dataset"] == slug]
+    if not filed:
+        raise ValueError(f"{predictions}: no filed prediction for {slug}")
+
+    def s(key: str) -> str:
+        v = sc.s_per_epoch[key]
+        return "—" if v is None else f"{v:.3f}"
+
+    lines = [
+        (
+            f"- SC record (pr:2174-2177): SC-{letter}, `{slug}`, chosen with the grid at "
+            f"{result.choice}."
+        ),
+        (
+            "- re-budgeted whole-grid total, the two-threshold test as judged (pr:2157-2161): "
+            f"(i) {sc.test_i_h:.3f} GPU-h, (ii) {sc.grid_total_h:.3f} GPU-h."
+        ),
+        f"- projected block cost: {sc.block_h:.3f} GPU-h (its 3 cells' marginal all-in, R-T28c).",
+        (
+            "- measured s/epoch, as the walk priced it (Arm P `Rates.epoch_s`; Arm S priced by "
+            f"`{sc.s_priced_by}`: {_S_PRICED_LABEL[sc.s_priced_by]}; RD-D2 for SC-B/C):"
+        ),
+        "",
+        "  | backbone | Arm P s/epoch | Arm S s/epoch |",
+        "  |---|---|---|",
+        *(f"  | {b} | {s(f'{b}/jepa')} | {s(f'{b}/sup')} |" for b in BACKBONES),
+        "",
+        (
+            f"- its already-filed μ, verbatim from `{_display(predictions)}` (sha256 "
+            f"`{sha256_file(predictions)}`), are *the* audio predictions:"
+        ),
+        "",
+        "  | cell | role | frac_unstable | unstable_count | mu_max | H2 predicted positive |",
+        "  |---|---|---|---|---|---|",
+        *(
+            f"  | `{r['cell_id']}` | {r['role']} | {r['frac_unstable']} | {r['unstable_count']} "
+            f"| {r['mu_max']} | {r['h2_predicted_positive']} |"
+            for r in filed
+        ),
+    ]
+    return [f"{indent}{line}" if line else line for line in lines]
