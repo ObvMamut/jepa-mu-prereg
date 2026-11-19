@@ -551,8 +551,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     - *The eval-timing row (R16).* `p1-evaltiming` is the bench row that runs
       `tools/eval_timing.py --i-confirm-gpu`, which calls `analysis.p1.eval_timing` on both
       smoke runs' `primary.pt` and writes the seconds to `results/p1/eval_timing.json`. It is
-      the queue's only dependency: it reads both smoke runs' weights, so a failed smoke run
-      holds it back instead of letting it fail on a missing file. It writes no `status.json`
+      the only queue row with a `depends_on`: it reads both smoke runs' weights, so a failed
+      smoke run holds it back instead of letting it fail on a missing file. It writes no `status.json`
       heartbeat (like the re-bench), the queue's bench timeout supervises it, and the queue
       charges its wall time to `row1/eval`; the tool charges nothing itself.
     - *Which flags a bench row gets (14b M1).* Each bench row's tool is declared in

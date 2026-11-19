@@ -40,8 +40,16 @@ can quietly fix what the preflight is about to check.
    `uv run --frozen --offline --no-sync python -I tools/env_baseline.py --record`.
    It writes `results/env_baseline.json`, which the preflight (PF11) compares against at every
    launch. Until it exists, every GPU launch is refused, the smoke included.
-4. **The P1 smoke, the first time the code touches the GPU:**
+4. **The P1 smoke, the first time the code touches the GPU.** First note the GPU's idle
+   temperature (you need it for step 5): `nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader`.
+   Then:
    `uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device cuda --i-confirm-gpu`.
+   - *Prerequisites, which the real preflight checks:* the laptop is on AC power (PF09);
+     nothing else is using the GPU (PF10); and there are no modified, untracked or ignored
+     files in `src/`, `tools/`, `tests/`, `prereg/`, `configs/` (whose `configs/runs/` is
+     hash-checked instead, PF07), `pyproject.toml`, `uv.lock`, `.python-version` or
+     `Makefile` (PF01). If one fails, the smoke prints the `PREFLIGHT-FAIL` line that names the
+     check, creates nothing, and exits 3.
    - *What it does:* for each of P1's 50 model shapes it runs about 50 training steps through
      the real run entry point and the real preflight, kills the run as soon as its first
      checkpoint exists, and checks that the restart resumes and finishes with finite numbers
@@ -66,8 +74,21 @@ can quietly fix what the preflight is about to check.
      the smoke and the queue, or while the queue runs (it stops before its next launch when
      `HEAD` moves). A note in `results/` or `docs/` can be written and committed afterwards;
      those paths are outside the preflight's clean-tree check.
-5. **The P1 queue** (item 7 decides how it is started; item 4 decides `--lid`):
-   `uv run --frozen --offline --no-sync python -I tools/runqueue.py --queue configs/queues/p1a.csv --lid inhibit`.
+   - *Re-running after a failed smoke on the same commit:* move its run directories away
+     first, `mv runs/smoke/p1-<commit12> runs/smoke/p1-<commit12>.failed-1` (any other place
+     works too), because the smoke refuses to reuse an existing run directory: a leftover
+     checkpoint would turn the kill-and-resume into a replay. The new run **overwrites**
+     `results/smoke/p1.json`, so copy that file first if you want to keep the failed result.
+5. **Let the GPU cool before the queue.** Start the queue only once
+   `nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader` reads within 2 °C of the idle
+   value from step 4 (≈ 15–30 min is a guess, not a measurement). *Why:* the queue's first row
+   is the thermal re-bench, which must start on a cold GPU; a warm start makes its "cold"
+   window warm, biasing D = late/cold toward "no throttling", and D sizes the tabular epoch
+   caps. No code enforces this; it is on you.
+6. **The P1 queue** (item 7 decides how it is started; item 4 decides `--lid`):
+   `uv run --frozen --offline --no-sync python -I tools/runqueue.py --queue configs/queues/p1a.csv --lid inhibit`
+   (while the first row runs, in a second terminal: `elogind-inhibit --list`, item 4's check
+   that the lid inhibitor was granted).
    Watch it with `uv run --frozen --offline --no-sync python -I tools/status.py --queue configs/queues/p1a.csv`.
 
 P1 is ≈ **15.6 GPU-h** estimated (the ~10.4 GPU-h of timing runs, smoke pair and re-bench plus

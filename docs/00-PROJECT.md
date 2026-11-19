@@ -118,20 +118,36 @@ prefix, `uv run --frozen --offline --no-sync python -I`, which never changes the
    `uv run --frozen --offline --no-sync python -I tools/env_baseline.py --record`, after
    step 3, so that the baseline is the environment P1 actually runs on (06 §1.3). Until it
    exists, PF11 refuses every launch.
-5. **The P1 smoke test**, the code's first GPU contact, on the exact commit that will run P1:
+5. **The P1 smoke test**, the code's first GPU contact, on the exact commit that will run P1.
+   First note the idle GPU temperature (`nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader`),
+   then run
    `uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device cuda --i-confirm-gpu`.
-   For each of the 50 P1 shapes, about 50 steps through the real entry point and preflight,
-   a kill on the first checkpoint and a checked resume; then one probe per shape and the GPU
-   bitwise resume test. **≈ 0.5–2 GPU-h** (estimate, unmeasured: 50 shapes × ~50 steps + a
-   resume replay + per-child start-up, then the probes and the GPU determinism test), charged
-   to `reserve/phase-smoke`; P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of the 300 GPU-h budget. A CUDA determinism warning on any shape, or a failed GPU determinism test, fails the
-   smoke; that is a finding for the user (accept the residue with a ledger entry, or replace
-   the op), not a smoke bug. Write the smoke's commit into the gate ledger, but commit
-   that entry, and anything else, only after the P1 queue ends: the queue stops when `HEAD`
-   moves, and `results/` is outside the preflight's clean-tree check (06 §7.2).
-6. **The P1 queues**, started by hand (06 §8.1; review page item 7):
+   Prerequisites, checked by the real preflight: AC power (PF09), nothing else on the GPU
+   (PF10), no modified, untracked or ignored files in `src/`, `tools/`, `tests/`, `prereg/`,
+   `configs/` (`configs/runs/` is hash-checked by PF07 instead), `pyproject.toml`, `uv.lock`,
+   `.python-version` or `Makefile` (PF01); a refusal prints the failing check and creates
+   nothing. For each of the 50 P1 shapes, about 50 steps through the real entry point and
+   preflight, a kill on the first checkpoint and a checked resume; then one probe per shape
+   and the GPU bitwise resume test. **≈ 0.5–2 GPU-h** (estimate, unmeasured: 50 shapes × ~50
+   steps + a resume replay + per-child start-up, then the probes and the GPU determinism
+   test), charged to `reserve/phase-smoke`; P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of the 300
+   GPU-h budget. A CUDA determinism warning on any shape, or a failed GPU determinism test,
+   fails the smoke; that is a finding for the user (accept the residue with a ledger entry,
+   or replace the op), not a smoke bug. To re-run a failed smoke on the same commit, first
+   `mv runs/smoke/p1-<commit12> runs/smoke/p1-<commit12>.failed-1` (it refuses an existing
+   run directory); the re-run overwrites `results/smoke/p1.json`, so copy that first to keep
+   it. Write the smoke's commit into the gate ledger, but commit that entry, and anything
+   else, only after the P1 queue ends: the queue stops when `HEAD` moves, and `results/` is
+   outside the preflight's clean-tree check (06 §7.2).
+6. **Let the GPU cool.** Start the queue only once the same `nvidia-smi` reading is within
+   2 °C of the idle value from step 5 (≈ 15–30 min is a guess, not a measurement). The
+   queue's first row is the thermal re-bench, which must start cold: a warm start makes its
+   "cold" window warm, biasing D = late/cold toward "no throttling", and D sizes the tabular
+   epoch caps. No code enforces this.
+7. **The P1 queues**, started by hand (06 §8.1; review page item 7):
    `uv run --frozen --offline --no-sync python -I tools/runqueue.py --queue configs/queues/p1a.csv --lid inhibit`
-   (or `--lid allow`, item 4). P1 is ≈ 15.6 GPU-h estimated (5.2 % of 300); `p1b`, the plateau
+   (or `--lid allow`, item 4; while the first row runs, in a second terminal:
+   `elogind-inhibit --list`). P1 is ≈ 15.6 GPU-h estimated (5.2 % of 300); `p1b`, the plateau
    pilots, follows once the tabular time-caps are measured. An out-of-memory run has no
    scripted micro-batch fallback; it is a manual step of about 1 h (review page item 12).
 
