@@ -125,6 +125,9 @@ class TrainData:
     val: SplitTensors
     medprobe_idx: np.ndarray  # int64 indices into the train split (snapshot probe set, 03 §5.3)
     n_classes: int
+    # sha256 of medprobe.json: manifest["split_sha256"]["medprobe"], which load_index verified.
+    # The mediator snapshots carry it as ``probe_set_hash`` (controller ruling).
+    medprobe_sha256: str
 
     @property
     def spe(self) -> int:
@@ -182,6 +185,7 @@ def load_train_data(pool_slug: str, data_slug: str, data_root: Path) -> TrainDat
         val=splits["val"],
         medprobe_idx=registry.load_index(data_slug, "medprobe", data_root),
         n_classes=n_classes,
+        medprobe_sha256=manifest["split_sha256"]["medprobe"],
     )
 
 

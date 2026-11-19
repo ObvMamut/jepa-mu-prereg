@@ -80,6 +80,9 @@ def _assert_tree_equal(a, b, where: str) -> None:
     if isinstance(a, torch.Tensor):
         assert isinstance(b, torch.Tensor) and a.dtype == b.dtype, where
         assert torch.equal(a, b), where
+    elif isinstance(a, np.ndarray):
+        assert isinstance(b, np.ndarray) and a.dtype == b.dtype, where
+        assert np.array_equal(a, b), where
     elif isinstance(a, dict):
         assert isinstance(b, dict) and a.keys() == b.keys(), where
         for k in a:
@@ -144,16 +147,23 @@ def test_resume_equivalence_two_processes(tmp_path):
         stops = [e for e in JsonlLog(res / "events.jsonl").rows() if e["kind"] == "stop"]
         resumes = [e for e in JsonlLog(res / "events.jsonl").rows() if e["kind"] == "resume"]
         assert len(stops) == 1 and len(resumes) == 1, run_id
-        assert (resumes[0]["from"], resumes[0]["epoch"], resumes[0]["step"]) == ("last", 2, 8)
+        assert (resumes[0]["loaded_from"], resumes[0]["epoch"], resumes[0]["step"]) == (
+            "last", 2, 8,
+        )  # fmt: skip
 
         for name in ("init.pt", "primary.pt", "ckpt/best.pt"):
             _assert_tree_equal(_weights(ref / name), _weights(res / name), f"{run_id}:{name}")
-        a = torch.load(ref / "ckpt" / "last.pt", map_location="cpu", weights_only=False)
-        b = torch.load(res / "ckpt" / "last.pt", map_location="cpu", weights_only=False)
-        for key in ("weights", "best_weights", "optimizer", "counters", "stopper", "flags"):
-            _assert_tree_equal(a[key], b[key], f"{run_id}:last.pt[{key}]")
-        assert a["rng"]["gens"] == b["rng"]["gens"] and a["rng"]["arm"] == b["rng"]["arm"]
-        assert a["snapshot_cursor"] == b["snapshot_cursor"] and a["sv_c0"] == b["sv_c0"]
+        # last.pt is the stopping checkpoint (epoch 4); prev.pt the forced one (epoch 2),
+        # which the resumed run's own last.pt rotated over (the killed process wrote it).
+        for ckpt in ("last.pt", "prev.pt"):
+            a = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+            b = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+            keys = ("weights", "best_weights", "optimizer", "counters", "stopper", "flags", "rng")
+            for key in keys:  # rng: torch CPU, numpy legacy, python, both generators, the arm's
+                _assert_tree_equal(a[key], b[key], f"{run_id}:{ckpt}[{key}]")
+            assert a["snapshot_cursor"] == b["snapshot_cursor"] and a["sv_c0"] == b["sv_c0"]
+            assert a["primary"] == b["primary"]
+        assert set(a["rng"]) >= {"torch_cpu", "numpy_legacy", "python", "gens", "arm"}
 
         rows_ref = CsvLog(ref / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
         rows_res = CsvLog(res / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
@@ -163,6 +173,7 @@ def test_resume_equivalence_two_processes(tmp_path):
         ], run_id
         gpu = [float(row["gpu_s_cum"]) for row in rows_res]
         assert gpu == sorted(gpu) and resumes[0]["gpu_s"] <= gpu[2], "GPU-s went backwards"
+        b = torch.load(res / "ckpt" / "last.pt", map_location="cpu", weights_only=False)
         assert b["gpu_s"] >= gpu[-1]
 
         med_ref = [[m[f] for f in fields] for m in JsonlLog(ref / "mediators.jsonl").rows()]

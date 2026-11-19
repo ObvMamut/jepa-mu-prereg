@@ -64,7 +64,7 @@ import math
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -261,9 +261,10 @@ class JepaArm:
         return StepOut(loss=loss, grad_norm=norm, n_samples=n)
 
     @torch.no_grad()
-    def validate(self) -> float:
+    def validate(self, on_batch: Callable[[], None]) -> float:
         """Mean over the fixed draws of the mean per-sample loss over the full validation split
-        (02:173-188, A22): eval mode, the current teacher once per batch for every draw."""
+        (02:173-188, A22): eval mode, the current teacher once per batch for every draw.
+        ``on_batch()`` runs after each validation batch (the loop's heartbeat, K17)."""
         modes = [(m, m.training) for m in (self.encoder, self.predictor)]
         self.encoder.eval()
         self.predictor.eval()
@@ -280,6 +281,7 @@ class JepaArm:
                         per = jepa_per_sample_loss(self.encoder, self.predictor, targets, v, idx,
                                                    fill=self.fill)  # fmt: skip
                         sums[d] += per.double().sum()
+                on_batch()
             per_draw = (sums / len(val)).tolist()
             return math.fsum(per_draw) / len(per_draw)
         finally:
@@ -328,6 +330,9 @@ def write_step0_mu(arm: JepaArm, cfg: RunConfig, run_dir: Path, mu_root: Path = 
     r = np.asarray(cell["r_modes"], dtype=np.float64)
     t = ps.t[0]
     t_valid = t[~np.isnan(t)]
+    if t_valid.size == 0:
+        raise ValueError(f"{cfg.run.run_id}: all {t.size} predictor modes are excluded (D7) at "
+                         f"step 0, so the step-0 mu record has no modes to count")  # fmt: skip
     count = unstable_count(r, t)
     smoke = json.loads((mu_root / "smoke_pair.json").read_text("utf-8"))
     slug = cfg.run.mu_cell.split("__")[0]

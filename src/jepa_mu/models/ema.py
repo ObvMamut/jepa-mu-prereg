@@ -26,7 +26,13 @@ from torch import nn
 
 
 def ema_momentum(k: int, total: int, m0: float, m_end: float) -> float:
-    """m_k = m0 + (m_end - m0) * k / total, for step k = 0, 1, ...; ``total`` is the cap's steps."""
+    """m_k = m0 + (m_end - m0) * k / total, for step k = 0, 1, ...; ``total`` is the schedule's
+    steps S. Past the schedule (k >= S, a run trained beyond its horizon) m holds at ``m_end``,
+    the same rule as ``train.optim.lr_at`` holding eta_min, so m never overshoots 1."""
+    if k < 0 or total < 1:
+        raise ValueError(f"need k >= 0 and total >= 1, got k={k}, total={total}")
+    if k >= total:
+        return m_end
     return m0 + (m_end - m0) * k / total
 
 

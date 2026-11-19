@@ -513,6 +513,7 @@ def test_eval_timing_seconds_only(tmp_path, monkeypatch):
         val=split(24),
         medprobe_idx=np.arange(40, dtype=np.int64),
         n_classes=100,
+        medprobe_sha256="0" * 64,
     )
     calls = []
     real = p1.run_protocol

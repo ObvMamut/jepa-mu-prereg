@@ -25,17 +25,18 @@ One run, in order::
     for each epoch e = 1, 2, ...:
         for each step k:  set_lr(lr_at(k)); meter.start(); arm.train_step; meter.stop();
                           beat; snapshot if k + 1 is a cadence step (outside the meter)
-        gpu_s += meter.epoch_total(); validate; stopper.update (+ best-weights copy)
+        gpu_s += meter.epoch_total(); validate (beat per val batch); stopper.update
         append the train_log.csv row; decide the stop; checkpoint if forced, due or stopping
     stop: final snapshot, primary snapshot, primary.pt, the stop event
 
 The stop order is a controller ruling: validate, the row, the stopping checkpoint, then the
 ``final`` snapshot (step = the last step), ``primary.pt`` and the ``stop`` event, for every stop
-reason, a mid-epoch ``max_steps`` stop included. The final and primary snapshots follow the
-snapshots module's one-record-per-step rule: when a mediator row already exists at their step
-(a cadence step; the primary of a best epoch <= 5), the role is added to that row and the probe
-set is not embedded twice. On resume, rows past the cursor go, and stop roles merged into kept
-rows are stripped, so the replayed stop phase adds them exactly once.
+reason, a mid-epoch ``max_steps`` stop included. ``mediators.jsonl`` is append-only (controller
+ruling): a stop-time role whose step is already embedded (a cadence step; the primary of a best
+epoch <= 5; a primary at the final step) is an appended *copy* of that step's first-logged
+record with ``roles`` replaced, so the probe set is never embedded twice and no record is ever
+rewritten. ``trajectory_summary`` keeps the first-logged record per step, so the copies change
+no summary. Each stop record carries exactly one role, ``final`` or ``primary``.
 
 Why the loader comes before the device move (controller ruling). Loader workers use the fork
 start method on purpose: they share the large token tensors copy-on-write. Forking a process
@@ -58,9 +59,10 @@ Crash safety (02 §8.4)
 * **Data order** (R7): one stream-1 generator per run, captured after the epoch's last batch and
   before the next ``iter(loader)``, which (with workers) already draws the next permutation.
 * **Logs** (R9, D21): on resume ``train_log.csv`` keeps the rows with ``epoch <= ckpt epoch``
-  and ``mediators.jsonl`` the cadence rows with ``step <= snapshot_cursor``; the primary and
-  final rows (written only after the last checkpoint) always go. Then the run appends again.
-  ``events.jsonl`` is never rewound; the ``resume`` event lists what was dropped.
+  and ``mediators.jsonl`` the cadence rows with ``step <= snapshot_cursor``; the stop records
+  (``final`` / ``primary``, written only after the last checkpoint) always go, so a replayed
+  stop phase appends them exactly once. Then the run appends again. ``events.jsonl`` is never
+  rewound; the ``resume`` event lists what was dropped.
 * **A finished stop** is replayed, not re-trained: a checkpoint written when stopping carries
   ``primary.stop_epoch``, and a restart from it goes straight to the stop phase. Its reason is
   recomputed from the restored state, which is the state the decision was made on.
@@ -80,8 +82,8 @@ step loop including data waits, ``t_snap_s`` the cadence snapshots, ``t_val_s`` 
 *previous* boundary (a row must be on disk before its own checkpoint, see above; controller
 ruling: B_e = the moment row e is appended, B_0 = the loop start after all fresh-start or resume
 work, ``epoch_wall_s(e) = B_e - B_{e-1}``). Every ``checkpoint`` event carries its own
-``duration_s``; the ``stop`` event carries the stopping checkpoint's ``duration_s`` (0 if none)
-plus the stop phase's snapshot and weight-file time, so nothing is unaccounted, and R13's median
+``duration_s``; the ``stop`` event carries the stopping checkpoint's duration as ``ckpt_s`` (0
+if none) plus the stop phase's snapshot and weight-file time, so nothing is unaccounted, and R13's median
 over epochs 6..N includes checkpoint I/O without a join. ``gpu_s_*`` are the meter's brackets
 around ``train_step`` (CUDA events on the GPU, ``perf_counter`` on the CPU twin). Resume
 equivalence compares every column outside ``TIMING_COLUMNS``.
@@ -92,8 +94,6 @@ from __future__ import annotations
 import contextlib
 import copy
 import dataclasses
-import hashlib
-import json
 import math
 import re
 import time
@@ -103,12 +103,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-import numpy as np
 import torch
 from torch import Tensor, nn
 
-from jepa_mu.mediators.snapshots import ROLES, take_snapshot
 from jepa_mu.mediators.snapshots import snapshot_steps as cadence_steps
+from jepa_mu.mediators.snapshots import take_snapshot
 from jepa_mu.runner.resolve import config_hash, repo_path
 from jepa_mu.train.checkpoint import (
     CKPT_DIR,
@@ -127,17 +126,8 @@ from jepa_mu.train.checkpoint import (
 from jepa_mu.train.data import BATCH, EpochBatches, TrainData, make_loader
 from jepa_mu.train.optim import lr_at, set_lr, warmup_epochs
 from jepa_mu.train.stopping import PlateauStopper, StopReason, compute_cap_stop, patience_for
-from jepa_mu.utils.hashing import canonical_json, sha256_file
-from jepa_mu.utils.log import (
-    CsvLog,
-    JsonlLog,
-    atomic_write_bytes,
-    complete_lines,
-    event,
-    fsync_dir,
-    jsonable,
-    utc_now,
-)
+from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.log import CsvLog, JsonlLog, event, fsync_dir, utc_now
 from jepa_mu.utils.seeding import (
     ARM_BY_NAME,
     ROOT,
@@ -209,7 +199,7 @@ class ArmSpec(Protocol):
     run starts from scratch (no ``ckpt/last.pt`` or ``ckpt/prev.pt``: ``has_checkpoint``).
 
     * ``name``: ``"jepa"`` or ``"sup"`` (must equal ``cfg.arm.name``); ``metric_mode``: the
-      plateau direction of ``validate()`` (P: validation loss, ``"min"``; S: top-1, ``"max"``).
+      plateau direction of ``validate`` (P: validation loss, ``"min"``; S: top-1, ``"max"``).
     * ``optimizer``: the AdamW the arm steps; the loop sets its LR before every step and
       checkpoints its state.
     * ``modules()``: every module whose weights the run saves (trainable and EMA), by a fixed
@@ -217,7 +207,9 @@ class ArmSpec(Protocol):
     * ``train_step(values, y, k)``: one optimizer step ``k`` (0-based) on a CPU batch; moves it
       to the device, draws whatever it draws for all rows before any micro-batch split, and
       raises ``Diverged`` on a non-finite loss or grad norm before stepping.
-    * ``validate()``: the plateau metric over the full validation split (modes restored).
+    * ``validate(on_batch)``: the plateau metric over the full validation split (modes
+      restored), calling ``on_batch()`` once per validation batch: the loop passes its
+      throttled heartbeat, so a long validation keeps beating (06 §1.6, K17).
     * ``extra_state()`` / ``load_extra_state(d)``: arm-private resumable state (Arm P: its mask
       generator), saved in the checkpoint's ``rng`` group. ``load_extra_state`` is called only
       on a resume.
@@ -229,6 +221,7 @@ class ArmSpec(Protocol):
     name: str
     metric_mode: Literal["min", "max"]
     optimizer: torch.optim.Optimizer
+    device: torch.device  # what it was built for; run_training refuses any other
 
     def modules(self) -> dict[str, nn.Module]: ...
 
@@ -236,7 +229,7 @@ class ArmSpec(Protocol):
 
     def train_step(self, values: Tensor, y: Tensor, k: int) -> StepOut: ...
 
-    def validate(self) -> float: ...
+    def validate(self, on_batch: Callable[[], None]) -> float: ...
 
     def extra_state(self) -> dict: ...
 
@@ -333,12 +326,6 @@ class _Beat:
             self.fn(fields)
 
 
-def _probe_hash(idx: np.ndarray) -> str:
-    """sha256 of the medprobe indices as little-endian int64 (the probe set's content hash;
-    ``TrainData`` holds the hash-checked indices, not the file)."""
-    return hashlib.sha256(np.ascontiguousarray(idx, dtype="<i8").tobytes()).hexdigest()
-
-
 def _cadence_roles(step: int, spe: int) -> tuple[str, ...]:
     """``init`` for step 0, ``quarter`` up to epoch 5, ``every5`` after (mediators.snapshots)."""
     if step == 0:
@@ -348,15 +335,6 @@ def _cadence_roles(step: int, spe: int) -> tuple[str, ...]:
 
 def _weights_of(arm: ArmSpec) -> dict[str, dict[str, Tensor]]:
     return {name: state_to_cpu(m.state_dict()) for name, m in arm.modules().items()}
-
-
-def _jsonl_line(row: dict) -> bytes:
-    """One mediators.jsonl line as ``JsonlLog.append`` encodes it, without its newline (the
-    form ``complete_lines`` returns)."""
-    line = canonical_json(jsonable(row)).encode("utf-8")
-    if not line.endswith(b"\n") or b"\n" in line[:-1]:
-        raise ValueError("canonical_json must give exactly one newline-terminated line")
-    return line[:-1]
 
 
 # --------------------------------------------------------------------------- the run
@@ -400,6 +378,9 @@ class _Training:
         h = cfg.horizon
         if arm.name != cfg.arm.name:
             raise ValueError(f"arm {arm.name!r} does not run a {cfg.arm.name!r} config")
+        if torch.device(arm.device) != self.device:
+            raise ValueError(f"the arm was built for device {arm.device}, but run_training was "
+                             f"given {self.device}; build both from the same device")  # fmt: skip
         if cfg.trainer.batch != BATCH:
             raise ValueError(f"trainer.batch {cfg.trainer.batch} != the pinned {BATCH}")
         # lr_at and warmup_epochs implement W = max(3·spe, rhu(0.05·S)) with these two pins.
@@ -433,7 +414,7 @@ class _Training:
         self.med = JsonlLog(run_dir / MEDIATORS) if self.mediators else None
         if self.mediators:
             self.probe_values = data.train.values[torch.from_numpy(data.medprobe_idx)]
-            self.probe_hash = _probe_hash(data.medprobe_idx)
+            self.probe_hash = data.medprobe_sha256  # sha256 of medprobe.json (ruling)
         # Run state: exactly what a checkpoint carries.
         self.step = 0  # optimizer steps completed
         self.epoch = 0  # epoch boundaries reached
@@ -581,7 +562,7 @@ class _Training:
             raise CheckpointCorrupt(f"{step0} is missing or differs from the checkpoint's sha256")
         dropped = self._rewind(epoch=self.epoch, cursor=self.cursor)
         saved_commit = ckpt["identity"]["code_commit"]
-        event(self.run_dir, "resume", SOURCE, **{"from": loaded_from}, epoch=self.epoch,
+        event(self.run_dir, "resume", SOURCE, loaded_from=loaded_from, epoch=self.epoch,
               step=self.step, gpu_s=self.gpu_s, snapshot_cursor=self.cursor,
               code_commit_saved=saved_commit, code_commit=self.identity.code_commit,
               **dropped)  # fmt: skip
@@ -594,45 +575,30 @@ class _Training:
 
         rows = [int(r["epoch"]) for r in self.log.rows() if not keep_row(r)]
         self.log.rewind(keep_row)
-        dropped, stripped = self._rewind_mediators(cursor)
-        return {
-            "dropped_train_log_epochs": rows,
-            "dropped_mediator_steps": dropped,
-            "stripped_stop_roles_steps": stripped,
-        }
+        dropped = self._rewind_mediators(cursor)
+        return {"dropped_train_log_epochs": rows, "dropped_mediator_steps": dropped}
 
-    def _rewind_mediators(self, cursor: int | None) -> tuple[list[int], list[int]]:
-        """Keep the cadence rows with ``step <= cursor``; drop the rest. A kept row that a stop
-        phase merged a ``primary`` / ``final`` role into gets those roles stripped (the stop
-        phase that follows re-adds them); a row that is only a stop row goes."""
-        if self.med is None or not self.med.path.exists():
-            return [], []
-        out, dropped, stripped = [], [], []
-        for line in complete_lines(self.med.path.read_bytes()):
-            row = json.loads(line)
-            roles = row["roles"]
-            if cursor is None or row["step"] > cursor or not set(roles) - STOP_ROLES:
-                dropped.append(row["step"])
-                continue
-            if STOP_ROLES & set(roles):
-                stripped.append(row["step"])
-                line = _jsonl_line({**row, "roles": [r for r in roles if r not in STOP_ROLES]})
-            out.append(line)
-        if dropped or stripped:
-            atomic_write_bytes(self.med.path, b"".join(ln + b"\n" for ln in out))
-        return dropped, stripped
+    def _rewind_mediators(self, cursor: int | None) -> list[int]:
+        """Keep the cadence records with ``step <= cursor``; drop every later record and every
+        stop record (``final`` / ``primary`` only). Returns the dropped records' steps."""
+        if self.med is None:
+            return []
 
-    def _add_role(self, step: int, role: str) -> bool:
-        """Add ``role`` to the first-logged mediator row at ``step`` (the snapshots module's
-        rule: one record per step, first-logged wins), rewriting the file atomically. False if
-        no row has that step. Only this trainer writes mediators.jsonl."""
-        lines = complete_lines(self.med.path.read_bytes()) if self.med.path.exists() else []
-        for i, line in enumerate(lines):
-            row = json.loads(line)
+        def keep(row: dict) -> bool:
+            cadence = bool(set(row["roles"]) - STOP_ROLES)
+            return cursor is not None and row["step"] <= cursor and cadence
+
+        dropped = [r["step"] for r in self.med.rows() if not keep(r)]
+        self.med.rewind(keep)
+        return dropped
+
+    def _copy_record(self, step: int, role: str) -> bool:
+        """Append a copy of the first-logged mediator record at ``step`` with ``roles = (role,)``
+        (append-only ruling; the same weights at the same step, so no second embedding). False
+        if no record has that step."""
+        for row in self.med.rows():
             if row["step"] == step:
-                roles = set(row["roles"]) | {role}
-                lines[i] = _jsonl_line({**row, "roles": [r for r in ROLES if r in roles]})
-                atomic_write_bytes(self.med.path, b"".join(ln + b"\n" for ln in lines))
+                self.med.append({**row, "roles": [role]})
                 return True
         return False
 
@@ -674,7 +640,7 @@ class _Training:
         self.gpu_s += gpu_epoch
         self._heartbeat(e)
         t0 = time.perf_counter()
-        value = float(arm.validate())
+        value = float(arm.validate(lambda: self._heartbeat(e)))  # beat per val batch (K17)
         t_val = time.perf_counter() - t0
         self.epoch = e
         diverged = not math.isfinite(value)
@@ -820,8 +786,9 @@ class _Training:
     def _stop(self, reason: StopReason) -> RunOutcome:
         """The stop phase, after the epoch's row and the stopping checkpoint (controller ruling:
         validate, row, checkpoint, then here): the ``final`` snapshot, the ``primary`` snapshot,
-        ``primary.pt``, the ``stop`` event. A snapshot whose step already has a mediator row
-        (a cadence step) adds its role to that row instead of embedding the probe set again.
+        ``primary.pt``, the ``stop`` event. A snapshot whose step already has a mediator record
+        is an appended copy of that record with its own role (``final_snapshot_s`` /
+        ``primary_snapshot_s`` 0.0), not a second embedding.
 
         Primary weights (02 §1.4, R8): the best-validation weights; with no improvement ever
         the final weights; after a divergence with no finite validation, ``init.pt``.
@@ -841,13 +808,13 @@ class _Training:
         final_s = primary_s = 0.0
         if self.mediators:
             t1 = time.perf_counter()
-            if not self._add_role(self.step, "final"):
+            if not self._copy_record(self.step, "final"):
                 self._snapshot(self.step, ("final",))
                 final_s = time.perf_counter() - t1
             t1 = time.perf_counter()
-            # Every row at a step holds the online encoder at that step, so a row at p_step
-            # already embeds the primary weights.
-            if not self._add_role(p_step, "primary"):
+            # Every record at a step holds the online encoder at that step, so a record at
+            # p_step already embeds the primary weights.
+            if not self._copy_record(p_step, "primary"):
                 enc = copy.deepcopy(arm.online_encoder())
                 name = next(n for n, m in arm.modules().items() if m is arm.online_encoder())
                 enc.load_state_dict(primary[name])
@@ -858,7 +825,7 @@ class _Training:
             write_weights(self._ckpt_dir() / BEST_PT, self.best_weights)  # no stop checkpoint
         peak = torch.cuda.max_memory_allocated(self.device) if self.device.type == "cuda" else None
         event(run_dir, "stop", SOURCE, stopped_by=reason, epoch=self.epoch, step=self.step,
-              ckpt_s=self.stop_ckpt_s, duration_s=self.stop_ckpt_s, final_snapshot_s=final_s,
+              ckpt_s=self.stop_ckpt_s, final_snapshot_s=final_s,
               primary_snapshot_s=primary_s, t_stop_s=time.perf_counter() - t0,
               best_epoch=self.stopper.best_epoch, primary=source, primary_step=p_step,
               gpu_s=self.gpu_s, replayed=self.stop_replayed,
