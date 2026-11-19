@@ -122,18 +122,25 @@ def pooled(rhos: Mapping[str, float], weights: Mapping[str, int]) -> float:
     is dropped and the weights of the others are renormalized (pr:764-780); with no defined domain
     the result is NaN. One function serves the point estimate and every replicate, so the two
     cannot disagree. ``weights`` counts the cells each domain actually uses (RD-B4).
+
+    An undefined domain is dropped before its weight is read, so a domain with no usable cell
+    (weight 0) and an undefined ρ is simply left out. A defined ρ needs a positive int weight.
     """
     num, den = [], 0
     for dom, rho in rhos.items():
+        if math.isnan(rho):
+            continue  # undefined: dropped (pr:764-780, G17), whatever its weight
         w = _int_at_least(weights[dom], 1, f"the weight of {dom}")
-        if not math.isnan(rho):
-            num.append(w * float(rho))
-            den += w
+        num.append(w * float(rho))
+        den += w
     return math.fsum(num) / den if den else math.nan
 
 
 def pctl(x: ArrayLike, q: float) -> float:
-    """``np.percentile(x, q, method="linear")``, q in percent; raises on NaN (pr:1884, G10).
+    """``np.percentile(x, q, method="linear")``; raises on NaN (pr:1884, G10).
+
+    **``q`` is a percent in [0, 100]**, as numpy takes it: ``pctl(ba, 2.5)`` is the 2.5% bound.
+    (:func:`order_band` takes a fraction instead: ``order_band(b, 0.025)``.)
 
     Raises ``ValueError`` if ``x`` holds a NaN, or if the result is NaN: linear interpolation
     towards +inf computes ``inf - inf`` when the fraction is >= 0.5. An undefined bound must not
@@ -359,6 +366,31 @@ def stratified_ba(
 # --------------------------------------------------------------------------- H3
 
 
+def h3_components(ms_b: float, ms_d: float, ms_bc: float, v_bar: float, n_b: int, n_d: int) -> dict:
+    """H3's variance components from the mean squares, negatives set to 0 and reported.
+
+    ``σ²_B = (MS_B - MS_BC)/n_D``, ``σ²_D = (MS_D - MS_BC)/n_B``, ``σ²_BC = MS_BC - v̄``
+    (pr:1059-1067). ``v_bar`` is the known within-cell error stratum (RD-B5 fixes which variance).
+    The result holds the zeroed ``sigma2_b``, ``sigma2_d`` and ``sigma2_bc``, their unzeroed values
+    under ``raw``, and under ``zeroed`` the names that were < 0. This is the one place the
+    component arithmetic lives: :func:`ems_decomposition` and the H3 analysis both call it.
+    """
+    for name, v in (("ms_b", ms_b), ("ms_d", ms_d), ("ms_bc", ms_bc), ("v_bar", v_bar)):
+        if not math.isfinite(v) or v < 0:
+            raise ValueError(f"{name} must be finite and >= 0, got {v!r}")
+    n_b, n_d = _int_at_least(n_b, 2, "n_b"), _int_at_least(n_d, 2, "n_d")
+    raw = {
+        "sigma2_b": (ms_b - ms_bc) / n_d,
+        "sigma2_d": (ms_d - ms_bc) / n_b,
+        "sigma2_bc": ms_bc - v_bar,
+    }
+    return {
+        **{k: max(0.0, v) for k, v in raw.items()},
+        "raw": raw,
+        "zeroed": tuple(k for k, v in raw.items() if v < 0),
+    }
+
+
 def ems_decomposition(d: np.ndarray, v_bar: float) -> dict:
     """H3's expected-mean-squares random-effects estimator on a balanced grid (pr:1059-1067).
 
@@ -368,28 +400,25 @@ def ems_decomposition(d: np.ndarray, v_bar: float) -> dict:
         MS_B  = n_D Σ_b (r̄_b - m)² / (n_B - 1)
         MS_D  = n_B Σ_c (c̄_c - m)² / (n_D - 1)
         MS_BC = Σ (d_bc - r̄_b - c̄_c + m)² / ((n_B - 1)(n_D - 1))
-        σ²_B = (MS_B - MS_BC)/n_D,  σ²_D = (MS_D - MS_BC)/n_B,  σ²_BC = MS_BC - v̄
 
-    ``v_bar`` is the known within-cell error stratum (RD-B5 fixes which variance). A negative
-    component is set to 0 and reported: the result holds the zeroed ``sigma2_*`` values, their
-    unzeroed values under ``raw``, and the names that were zeroed under ``zeroed``.
+    The components then come from :func:`h3_components`. The result holds ``ms_b``, ``ms_d``,
+    ``ms_bc``, ``n_b``, ``n_d``, ``v_bar`` and everything :func:`h3_components` returns.
+
+    **The caller screens the grid.** Every d must be finite: a replicate with a ±inf d* (G10, a
+    resampled cell whose s* is 0) raises ``ValueError`` by design, and the H3 analysis counts and
+    discards such replicates rather than letting inf - inf into a mean square. A grid with an
+    incomplete cell is not balanced; its mean squares without that cell (RD-B4) are computed by
+    the H3 analysis, which then calls :func:`h3_components` itself.
     """
     y = np.asarray(d, dtype=np.float64)
     if y.ndim != 2 or min(y.shape) < 2 or not np.isfinite(y).all():
         raise ValueError(f"d must be a finite (n_B >= 2, n_D >= 2) grid, got shape {y.shape}")
-    if not math.isfinite(v_bar) or v_bar < 0:
-        raise ValueError(f"v_bar must be finite and >= 0, got {v_bar!r}")
     n_b, n_d = y.shape
     m, rb, cd = y.mean(), y.mean(axis=1), y.mean(axis=0)
     ms_b = float(n_d * ((rb - m) ** 2).sum() / (n_b - 1))
     ms_d = float(n_b * ((cd - m) ** 2).sum() / (n_d - 1))
     resid = y - rb[:, None] - cd[None, :] + m
     ms_bc = float((resid**2).sum() / ((n_b - 1) * (n_d - 1)))
-    raw = {
-        "sigma2_b": (ms_b - ms_bc) / n_d,
-        "sigma2_d": (ms_d - ms_bc) / n_b,
-        "sigma2_bc": ms_bc - v_bar,
-    }
     return {
         "ms_b": ms_b,
         "ms_d": ms_d,
@@ -397,9 +426,7 @@ def ems_decomposition(d: np.ndarray, v_bar: float) -> dict:
         "n_b": n_b,
         "n_d": n_d,
         "v_bar": float(v_bar),
-        **{k: max(0.0, v) for k, v in raw.items()},
-        "raw": raw,
-        "zeroed": tuple(k for k, v in raw.items() if v < 0),
+        **h3_components(ms_b, ms_d, ms_bc, v_bar, n_b, n_d),
     }
 
 
@@ -410,6 +437,11 @@ def spearman_brown(r_bar: float) -> float:
     """``R̂ = 2 r̄ / (1 + r̄)``, the split-half reliability stepped up to the full set (pr:1904).
 
     R̂ <= 0 means "not estimable" (the caller's rule); r̄ = -1 gives -inf, the limit.
+
+    **The caller screens the splits.** r̄ must be a number in [-1, 1]. A split whose half-grid d
+    vector is constant has an undefined Spearman (NaN), and a NaN r̄ raises ``ValueError`` by
+    design: the global gate counts and discards such splits before averaging, rather than letting
+    an undefined correlation into R̂.
     """
     if not -1.0 <= r_bar <= 1.0:
         raise ValueError(f"r_bar must be in [-1, 1], got {r_bar!r}")
@@ -453,12 +485,15 @@ def half_d(acc_p: np.ndarray, acc_s: np.ndarray) -> float:
 def order_band(b: int, q: float) -> tuple[int, int]:
     """The order-statistic band around the q-quantile of ``b`` replicates (RD-B2, report only).
 
+    **``q`` is a fraction in (0, 1)**: ``order_band(10_000, 0.025)`` for the 2.5% bound.
+    (:func:`pctl` takes a percent instead: ``pctl(x, 2.5)``.)
+
     ``(floor(bq - z√(bq(1-q))), ceil(bq + z√(bq(1-q))))`` with ``z = norm.ppf(0.975)``: the
     normal-approximation 95% range of Binomial(b, q), the number of replicates that fall below the
     true q-quantile. If a threshold lies between the sorted replicates at these two ranks, another
     stream could put the bound on its other side, so the bound is flagged "MC-fragile". It is
-    reported, never decided on, and draws nothing. ``q`` is a fraction (0.025, 0.10), unlike
-    :func:`pctl`'s percent. (10000, 0.025) -> (219, 281); (10000, 0.10) -> (941, 1059).
+    reported, never decided on, and draws nothing. (10000, 0.025) -> (219, 281);
+    (10000, 0.10) -> (941, 1059).
     """
     b = _int_at_least(b, 1, "b")
     if not 0.0 < q < 1.0:

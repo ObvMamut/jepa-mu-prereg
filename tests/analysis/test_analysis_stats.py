@@ -112,6 +112,13 @@ def test_pooled_renormalizes():
     assert math.isnan(stats.pooled({"ts": math.nan, "audio": math.nan}, w))
     with pytest.raises(KeyError):
         stats.pooled({"ts": 0.6, "speech": 0.1}, w)
+    # An undefined domain is dropped before its weight is looked at: a domain left with no usable
+    # cell (weight 0) and ρ undefined does not stop the pooled value of the rest.
+    zero_w = stats.pooled({"ts": 0.6, "audio": math.nan, "tab": 0.3}, {**w, "audio": 0})
+    assert abs(zero_w - (9 * 0.6 + 9 * 0.3) / 18) < 1e-15
+    # A defined ρ still needs a positive weight.
+    with pytest.raises(ValueError, match="weight of audio"):
+        stats.pooled({"ts": 0.6, "audio": 0.2}, {**w, "audio": 0})
 
 
 # --------------------------------------------------------------------------- percentiles
@@ -385,6 +392,40 @@ def test_ems_decomposition_t18():
     out = stats.ems_decomposition(d, 0.359567)  # RD-B5's v̄
     assert abs(out["sigma2_bc"] - 1.13095) < 1e-5
     assert out["zeroed"] == ("sigma2_b", "sigma2_d")
+
+
+def test_h3_components_t18():
+    """B T18 from its mean squares alone: the shared component-and-zeroing path."""
+    out = stats.h3_components(0.447819, 1.106164, 1.490517, 3.089428, 3, 8)
+    assert out["zeroed"] == ("sigma2_b", "sigma2_d", "sigma2_bc")
+    assert out["sigma2_b"] == out["sigma2_d"] == out["sigma2_bc"] == 0.0
+    assert out["raw"]["sigma2_b"] == pytest.approx((0.447819 - 1.490517) / 8, abs=1e-15)
+    assert out["raw"]["sigma2_d"] == pytest.approx((1.106164 - 1.490517) / 3, abs=1e-15)
+    assert out["raw"]["sigma2_bc"] == pytest.approx(1.490517 - 3.089428, abs=1e-15)
+    out = stats.h3_components(0.447819, 1.106164, 1.490517, 0.359567, 3, 8)
+    assert abs(out["sigma2_bc"] - 1.13095) < 1e-12
+    assert out["zeroed"] == ("sigma2_b", "sigma2_d")
+    for bad in (
+        (-0.1, 1.0, 1.0, 0.0, 3, 8),
+        (1.0, 1.0, 1.0, -0.1, 3, 8),
+        (1.0, 1.0, 1.0, 0.0, 1, 8),
+    ):
+        with pytest.raises(ValueError):
+            stats.h3_components(*bad)
+
+
+def test_ems_decomposition_uses_h3_components(monkeypatch):
+    """One H3 arithmetic path: the grid estimator hands its mean squares to h3_components."""
+    calls = []
+    real = stats.h3_components
+
+    def spy(*args):
+        calls.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(stats, "h3_components", spy)
+    out = stats.ems_decomposition(np.array(H3_GRID), 0.359567)
+    assert calls == [(out["ms_b"], out["ms_d"], out["ms_bc"], 0.359567, 3, 8)]
 
 
 def test_ems_decomposition_hand():
