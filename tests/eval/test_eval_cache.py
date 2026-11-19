@@ -211,8 +211,8 @@ def test_rewrite_replaces_cache_and_removes_stale_dirs(run_dir):
 
 
 def test_audit_carried_only_for_same_weights(run_dir):
-    """A same-weights rewrite (the determinism re-run) keeps the audit; other weights, or an old
-    cache with no valid meta, drop it: a stale audit never sits next to new weights."""
+    """A same-weights, same-split rewrite (the determinism re-run) keeps the audit; other weights,
+    other splits, or an old cache with no valid meta, drop it: a stale audit never sits next to new weights."""
     d = write_cache(run_dir, "primary", _arrays(), _meta())
 
     def plant():
@@ -241,9 +241,71 @@ def test_audit_carried_only_for_same_weights(run_dir):
     assert audit_files() == []
 
     plant()
+    write_cache(
+        run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64, split_sha256="f" * 64)
+    )
+    assert audit_files() == []  # same weights, different splits: the audit is not valid any more
+
+    plant()
     (d / "meta.json").write_text("not json")  # old meta invalid
     write_cache(run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64))
     assert audit_files() == []
+
+
+def _crash_between_renames(run_dir: Path, checkpoint: str = "primary", pid: int = 99) -> Path:
+    """The state a crash leaves after ``final -> .old`` and before ``tmp -> final``."""
+    final = run_dir / "features" / checkpoint
+    old = run_dir / "features" / f".{checkpoint}.old-{pid}"
+    final.rename(old)
+    (run_dir / "features" / f".{checkpoint}.tmp-{pid}").mkdir()
+    return old
+
+
+def test_write_recovers_orphaned_old_cache_first(run_dir, monkeypatch):
+    """A crash between the two renames leaves only ``.primary.old-99``; the next ``write_cache``
+    puts it back before anything else, so ``read_meta`` sees the old meta (and the audit carries)."""
+    d = write_cache(run_dir, "primary", _arrays(), _meta())
+    (d / "audit.json").write_text("{}")
+    old_meta = read_meta(run_dir, "primary")
+    _crash_between_renames(run_dir)
+    assert read_meta(run_dir, "primary") is None  # a reader sees "incomplete" meanwhile
+
+    real = cache.atomic_write_bytes
+    seen: list = []
+
+    def spy(path, data):
+        seen.append(read_meta(run_dir, "primary"))  # at the first write the old cache is back
+        monkeypatch.setattr(cache, "atomic_write_bytes", real)
+        real(path, data)
+
+    monkeypatch.setattr(cache, "atomic_write_bytes", spy)
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    assert seen == [old_meta]
+    assert cache_complete(run_dir, "primary", weights_sha256=WSHA)
+    assert (d / "audit.json").read_text() == "{}"  # the recovered cache's audit was carried
+    assert sorted(p.name for p in (run_dir / "features").iterdir()) == ["primary"]
+
+
+def test_orphan_without_valid_meta_is_deleted_not_recovered(run_dir):
+    d = write_cache(run_dir, "primary", _arrays(), _meta())
+    (d / "meta.json").write_text("not json")
+    _crash_between_renames(run_dir)
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    assert cache_complete(run_dir, "primary", weights_sha256=WSHA)
+    assert sorted(p.name for p in (run_dir / "features").iterdir()) == ["primary"]
+
+
+def test_gc_recovers_orphaned_old_cache(run_dir):
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    write_cache(run_dir, "hfix", _arrays(), _meta())
+    _crash_between_renames(run_dir, "primary")
+    gone = gc_cache(run_dir)
+    features = run_dir / "features"
+    assert sorted(p.relative_to(features).as_posix() for p in gone) == sorted(
+        f"{c}/{k}.npy" for c in ("primary", "hfix") for k in cache.ARRAY_NAMES
+    )
+    assert read_meta(run_dir, "primary") is not None  # recovered, then its arrays were GC'd
+    assert sorted(p.name for p in features.iterdir()) == ["hfix", "primary"]
 
 
 def test_missing_cache_dir_is_incomplete(run_dir):

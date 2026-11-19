@@ -20,8 +20,13 @@ determinism check compares a re-extraction against) or the new one whole; the on
 ``features/{checkpoint}/`` is missing reads as "incomplete". ``write_cache`` and ``gc_cache``
 remove stale ``.{checkpoint}.tmp-*`` and ``.{checkpoint}.old-*`` dirs. ``audit.npz`` and
 ``audit.json`` are carried into the new directory only if the old meta is valid and pins the same
-``weights_sha256`` as the new one (a same-weights re-extraction); otherwise they are dropped, and the
-audit stage must write them again.
+``weights_sha256`` and ``split_sha256`` as the new one (a re-extraction of the same weights on the
+same splits); otherwise they are dropped, and the audit stage must write them again.
+
+**Orphan recovery.** A crash between the two renames leaves no ``features/{checkpoint}/`` and a valid
+cache in ``.{checkpoint}.old-<pid>``. ``write_cache`` and ``gc_cache`` first rename such a dir back
+(``_recover_orphan``), so ``read_meta`` sees the old meta again and the old ``array_sha256`` survives
+for the determinism check; an orphan without a valid meta is just deleted.
 
 **Contract for the evaluation stage (Task 27).** Treat both ``cache_complete(...) == False`` and a
 ``StaleCache`` from ``load_cache`` as "re-extract", and call ``read_meta`` **before** re-extracting:
@@ -141,6 +146,20 @@ def _stale_dirs(features: Path, checkpoint: str = "*") -> list[Path]:
     )
 
 
+def _recover_orphan(features: Path, checkpoint: str) -> None:
+    """Undo a crash between ``write_cache``'s two renames: if ``features/{checkpoint}/`` is missing
+    and a ``.{checkpoint}.old-*`` dir holds a valid meta, rename that dir back into place (the
+    first by name if several). Then the caller's cleanup finds no orphan worth keeping."""
+    final = features / checkpoint
+    if final.exists():
+        return
+    for old in _stale_dirs(features, checkpoint):
+        if ".old-" in old.name and _meta_at(old, checkpoint) is not None:
+            os.replace(old, final)
+            fsync_dir(features)
+            return
+
+
 def write_cache(
     run_dir: Path,
     checkpoint: Literal["primary", "hfix"],
@@ -168,6 +187,7 @@ def write_cache(
         )
     features = final.parent
     features.mkdir(parents=True, exist_ok=True)
+    _recover_orphan(features, checkpoint)
     for stale in _stale_dirs(features, checkpoint):
         shutil.rmtree(stale, ignore_errors=True)
     tmp = features / f".{checkpoint}.tmp-{os.getpid()}"
@@ -188,11 +208,14 @@ def write_cache(
         tmp.mkdir()
         for k in ARRAY_NAMES:
             atomic_write_bytes(tmp / f"{k}.npy", blobs[k])
-        # The audit sidecars are not part of the swap. Carry them over only for a same-weights
-        # re-extraction (the determinism re-run), where they stay valid; for other weights, or an
-        # old cache whose meta is missing or invalid, a stale audit must not sit next to new weights.
+        # The audit sidecars are not part of the swap. Carry them over only for a re-extraction of
+        # the same weights on the same splits (the determinism re-run), where they stay valid; for
+        # other weights or splits, or an old cache whose meta is missing or invalid, a stale audit
+        # must not sit next to the new features.
         old_meta = read_meta(run_dir, checkpoint)
-        if old_meta is not None and old_meta["weights_sha256"] == meta["weights_sha256"]:
+        if old_meta is not None and all(
+            old_meta[k] == meta[k] for k in ("weights_sha256", "split_sha256")
+        ):
             for name in AUDIT_FILES:
                 if (final / name).is_file():
                     atomic_write_bytes(tmp / name, (final / name).read_bytes())
@@ -241,6 +264,14 @@ def _valid_meta(meta: object, checkpoint: str) -> bool:
     )
 
 
+def _meta_at(d: Path, checkpoint: str) -> dict | None:
+    try:
+        meta = json.loads((d / "meta.json").read_text("utf-8"))
+    except (OSError, ValueError):  # missing file or dir, or not JSON / not UTF-8
+        return None
+    return meta if _valid_meta(meta, checkpoint) else None
+
+
 def read_meta(run_dir: Path, checkpoint: Literal["primary", "hfix"]) -> dict | None:
     """The cache's ``meta.json`` as a dict, or None if it is missing, not JSON, not
     ``complete: true`` or malformed (a missing key or a wrong type). Does not look at the arrays.
@@ -248,11 +279,7 @@ def read_meta(run_dir: Path, checkpoint: Literal["primary", "hfix"]) -> dict | N
     The evaluation stage calls this **before** re-extracting, to keep the old ``array_sha256`` for
     the determinism comparison (G-A5).
     """
-    try:
-        meta = json.loads((cache_dir(run_dir, checkpoint) / "meta.json").read_text("utf-8"))
-    except (OSError, ValueError):  # missing file or dir, or not JSON / not UTF-8
-        return None
-    return meta if _valid_meta(meta, checkpoint) else None
+    return _meta_at(cache_dir(run_dir, checkpoint), checkpoint)
 
 
 def cache_complete(
@@ -306,8 +333,11 @@ def gc_cache(run_dir: Path) -> list[Path]:
     """Delete ``features/*/*.npy`` and return what was deleted (sorted). ``meta.json``,
     ``audit.npz`` and ``audit.json`` stay; an absent ``features`` directory is not an error.
     It also removes the stale ``.{checkpoint}.tmp-*`` and ``.old-*`` dirs of a crashed rewrite
-    (not in the returned list)."""
+    (not in the returned list), after first restoring an orphaned valid
+    ``.old-*`` cache whose ``features/{checkpoint}/`` is missing."""
     features = Path(run_dir) / "features"
+    for checkpoint in CHECKPOINTS:
+        _recover_orphan(features, checkpoint)
     for stale in _stale_dirs(features):
         shutil.rmtree(stale, ignore_errors=True)
     gone = sorted(features.glob("*/*.npy"))
