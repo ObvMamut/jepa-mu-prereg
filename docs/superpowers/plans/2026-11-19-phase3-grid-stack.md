@@ -144,7 +144,7 @@ flowchart LR
   T5 --> T11 & T17 & T22 & T27
   T6 --> T8 & T11 & T13 & T14 & T29
   T7 --> T18 & T28
-  T9 --> T18 & T22 & T23 & T24 & T28
+  T9 --> T18 & T20 & T22 & T23 & T24 & T28
   T8 & T10 & T15 & T17 --> T27
   T11 --> T13 & T14 & T29 & T20
   T12 --> T19 & T21
@@ -648,6 +648,7 @@ def ladder_plan(total: float, savings: Sequence[float]) -> LadderPlan
     # > 240: <= 300 -> finish_disclose, > 300 -> stop_user_rules
 ```
 `phase_projection` sources (controller ruling): completed iff budget.csv has an `outcome == done` row; measured = Σ `wall_s` over all that run's charged rows / 3600; remaining = queue rows without a done row; `read_queue` is imported lazily (queue.py imports budget).
+Per rulings R-T9a–e (superseding the signatures above): `Projection` gains `remaining_s0_p: float` and `ladder_basis: Mapping[int, float]` (computed inside `phase_projection`); `ladder_savings(proj)` takes only `proj`; and `phase_projection` reads cells.csv's `planned_sweep_point_h_P`, `planned_sweep_point_h_S`, `planned_eval_ckpt_h` and `planned_att_h` (05:1031–1033: G3's own (ii) figures).
 - [ ] **Step 1: Write the failing tests.**
   - `test_categories_extended_p1_unchanged`: the P1 categories are unchanged, and every new one is present.
   - `test_charge_refuses_uncharged`.
@@ -1168,6 +1169,14 @@ def sweep_h(cells, points: int) -> float
 def row13_h(rates, cells, eval_timing: Mapping) -> float
     # RD-D4: per probed checkpoint, extraction = extract_s ÷ (CIFAR b1 jepa train-epoch s) × the cell's train-epoch s
     # × (n_train+n_val+n_test)/n_train, + fits probe_fits_s × n_train/45,000, + attentive and audit
+@dataclass(frozen=True)
+class CellPlan:                         # the per-cell output Task 28 carries into G3Cell (05:1031–1033)
+    cell_id: str; planned_gpu_h_P: float; planned_gpu_h_S: float    # per final run
+    planned_sweep_point_h_P: float      # 0.25 × one P run (05:961)
+    planned_sweep_point_h_S: float      # 0.25 · cap_S_proj_wall (RD-D1; pr:2041)
+    planned_eval_ckpt_h: float          # RD-D4 extraction + fits per probed checkpoint of this cell
+    planned_att_h: float                # the attentive delta for the cell's P seed-0 grid primary
+def cell_plans(rates, cells, pilots, eval_timing: Mapping) -> tuple[CellPlan, ...]   # sweep_h and row13_h sum these
 def row14_h() -> tuple[float, str]                   # RD-D4: (0.0, "continuations counted inside measured epochs")
 def matrix_h(combo, rates, pilots) -> float; def allin_h(combo, rates, pilots, budget_csv) -> float
 def test_i(budget_csv, matrix: float) -> float; def test_ii(budget_csv, allin: float) -> float
@@ -1188,6 +1197,7 @@ def ref_table(runs_root: Path) -> list[dict[str, str]]
   - `test_rd_d1_b2_b3_from_shape_pass`: a b2 S run's epoch cost is the shape pass's, not the b1 pilot's.
   - `test_rd_d3_tests` (D T-20): (i) 12.4, and (ii) adds 1.2.
   - `test_rd_d4_rows_13_14`: row 14 = (0.0, reason). Row 13 follows the formula on a synthetic `eval_timing.json`.
+  - `test_cell_plans_sum_to_totals` (scenario H): Σ over cells of points × (`planned_sweep_point_h_P` + `planned_sweep_point_h_S`) equals `sweep_h`, and Σ of n_probed × `planned_eval_ckpt_h` + `planned_att_h` equals `row13_h`, each within 1e-9 (n_probed as D T-15 counts: 12 per grid cell, 4 per anchor).
   - `test_throughput_ref_table`: `REF_COLUMNS` exactly; timing median over epochs ≥ 6; the shape single row; sc35b → sc35.
 - [ ] **Step 2:** Run `uv run --frozen --offline --no-sync pytest tests/analysis/test_analysis_g3_cost.py -q`. Expected: FAIL.
 - [ ] **Step 3:** Implement, with the reading IDs in comments.
@@ -1202,7 +1212,7 @@ Split from Task 18 (R14); placed here for reading order.
 
 **Files:** Create `src/jepa_mu/analysis/g3.py`, `tools/g3.py`. Test: `tests/analysis/test_analysis_g3.py` (it reads `tests/fixtures/{p1_runs,g3_scenario_h}.py`).
 
-**Interfaces — Consumes:** Task 18 (the whole cost model, `ref_table`); Task 7 `SPilot`, `p1_complete`; `analysis.p1.choose_micro_batch`, `tabular_caps`, `g2_verdict`; Task 9 `budget.spent_h`.
+**Interfaces — Consumes:** Task 18 (the whole cost model, `CellPlan`, `cell_plans`, `ref_table`); Task 7 `SPilot`, `p1_complete`; `analysis.p1.choose_micro_batch`, `tabular_caps`, `g2_verdict`; Task 9 `budget.spent_h`.
 
 **Interfaces — Produces:**
 ```python
@@ -1210,6 +1220,8 @@ Split from Task 18 (R14); placed here for reading order.
 class G3Cell:
     cell_id: str; in_grid: bool; n_test: int; epoch_cap: int; micro_batch_P: int; micro_batch_S: int
     planned_gpu_h_P: float; planned_gpu_h_S: float            # per final run, from Task 18's projections
+    planned_sweep_point_h_P: float; planned_sweep_point_h_S: float; planned_eval_ckpt_h: float; planned_att_h: float
+                                                              # copied from Task 18's CellPlan
 @dataclass(frozen=True)
 class TabCheck:
     slot: str; feasible: bool
@@ -1250,7 +1262,7 @@ def read_g3(path: Path) -> G3Result                  # the exact inverse of writ
   - `test_tab_id_clauses`: one synthetic slot per infeasibility reason (L2-C budget, a 49-epoch time cap, a 3.4 GiB peak, OOM at mb 64, a crash that recurs once) gives that `reason`; a feasible slot gives `ok`.
   - `test_tab_replacement_order`: with higgs and aloi both feasible, higgs is chosen; neither feasible → the primary becomes `dropped`; a second infeasible primary → `trigger` True.
   - `test_two_datasets_per_domain`: a swap set leaving a domain with 1 in-grid dataset raises `G3Refused`; `longest_epoch_s` is the maximum measured epoch.
-  - `test_read_g3_round_trip`: `read_g3(write_g3(r))` equals `r`, including the 26 `cells`.
+  - `test_read_g3_round_trip`: `read_g3(write_g3(r))` equals `r`, including the 26 `cells` and their six planned figures bitwise.
   - `test_tool_refusals`: incomplete P1, no G2 entry, an existing output, and mb None (the message names the p1mb tool). `test_d_below_085_reported_not_applied` (X8).
 - [ ] **Step 2:** Run `uv run --frozen --offline --no-sync pytest tests/analysis/test_analysis_g3.py -q`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
@@ -1302,7 +1314,7 @@ def throughput_verdict(run_dir: Path, ref: float, spe: int) -> tuple[float, bool
 - Create: `src/jepa_mu/analysis/scorecard.py`, `tests/fixtures/synthetic_grid.py`.
 - Test: `tests/analysis/test_analysis_scorecard.py`.
 
-**Interfaces — Consumes:** Task 11 (benefit, `attentive_delta`, `knn_rho`), Task 13 (H1, H2), Task 14 (H3, H4, anchor OK), Task 29 (H5, global gate, `frac_eq`) and their result types; Task 5 `read_results`; Task 1 `load_predictions`; `mediators.snapshots.trajectory_summary` :199.
+**Interfaces — Consumes:** Task 11 (benefit, `attentive_delta`, `knn_rho`), Task 13 (H1, H2), Task 14 (H3, H4, anchor OK), Task 29 (H5, global gate, `frac_eq`) and their result types; Task 9 `ladder_savings`; Task 5 `read_results`; Task 1 `load_predictions`; `mediators.snapshots.trajectory_summary` :199.
 
 **Interfaces — Produces:**
 ```python
@@ -1455,7 +1467,8 @@ def run_queue(..., results_root: Path | None = None, ...) -> int
 def cells_rows(g3: G3Result) -> list[dict[str, str]]
     # RD-D5, R19: always exactly 26 rows (dropped cells in_grid=false; anchors are domain "anchor"), from g3.cells, sorted by cell_id bytes; position = row index; columns position,
     # cell_id, domain, dataset, backbone, in_grid, n_test, epoch_cap, micro_batch_P, micro_batch_S,
-    # planned_gpu_h_P, planned_gpu_h_S, then the μ/control columns copied from predictions-v1 (anchors in_grid=false)
+    # planned_gpu_h_P, planned_gpu_h_S, planned_sweep_point_h_P, planned_sweep_point_h_S, planned_eval_ckpt_h,
+    # planned_att_h (from G3Cell, read by Task 9), then the μ/control columns copied from predictions-v1 = CELLS_COLUMNS
 def grid_runs(g3: G3Result, *, layers_root: Path = CONFIGS) -> dict[str, dict[str, dict]]
     # phase -> run_id -> config dict, amendment 1; layers_root holds the datasets layer (R22: the rehearsal's scratch one)
     # RD-C4: sweep points carry lr (SWEEP_LRS), the anchor 1e-3; finals lr null; S sweeps and S finals cap null
@@ -1481,6 +1494,7 @@ def drop_continuation(phases: Sequence[str], *, amendment: int, out_root: Path) 
     - base adult 0–2, audiomnist 3–5, cifar100 b1/b3 6/7, elecdev 8–10, forda 11–13, helena 14–16, jannis 17–19, pendigits 20–22, sc35 23–25;
     - sc35→sc35b gives 23–25;
     - adult→higgs gives higgs__b1 14, helena__b1 11, audiomnist__b1 0;
+    - the header equals `CELLS_COLUMNS`, the four sweep/eval/attentive planned figures included;
     - `read_cell_positions` round-trips, and an L1 drop still gives 26 rows with the dropped cells `in_grid=false` (R19);
     - the swap cases validate: `write_grid` passes its own `cells.csv` to `_check`, so sc35b's `cell_int` 23 is accepted (C3).
   - `test_queue_row_counts` (D T-14): P2 162/180 (2-/3-point); P3 and P4 54/60; P5 162/180 (L1 108/120); P6 6.
