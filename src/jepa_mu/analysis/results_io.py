@@ -731,8 +731,10 @@ def expected_rows(
     if (kind == "anchor") != (run.cell_id in GRID_ANCHORS):
         raise ValueError(f"{run_id}: the anchor cells {GRID_ANCHORS} are exactly the anchor runs")
     p_seed0 = run.arm == "jepa" and run.seed == 0
-    if hfix != p_seed0:
-        raise ValueError(f"{run_id}: hfix={hfix}, but hfix is exactly Arm P seed 0's")
+    if hfix and not p_seed0:
+        raise ValueError(f"{run_id}: hfix={hfix}, but hfix is Arm P seed 0's only")
+    # Arm P seed 0 without hfix is ladder item 3 (C G-15, R-T2a): read_run_config admits it only
+    # at amendment >= 2, so ``hfix`` here comes from a config that has already passed that rule.
 
     keys = _probe_slots(run_id, "linear", "primary") + _knn_slots(run_id, "primary")
     if run.arm == "jepa":

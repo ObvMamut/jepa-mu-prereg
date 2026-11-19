@@ -355,8 +355,13 @@ def test_expected_rows_per_kind():
     assert len(rand) == 15 and {k[4] for k in rand} == {"primary"}
     anchor0 = rio.expected_rows("p6-cifar100-b3-jepa-s0", kind="anchor", hfix=True)
     assert len(anchor0) == 32 and not any(k[1] == "attentive" for k in anchor0)
+    # Ladder item 3 (R-T2a): Arm P seed 0 with no hfix checkpoint keeps its primary rows only.
+    p0_full = rio.expected_rows("p2-forda-b1-jepa-s0", kind="final", hfix=True)
+    p0_ladder = rio.expected_rows("p2-forda-b1-jepa-s0", kind="final", hfix=False)
+    assert p0_ladder == {k for k in p0_full if k[4] == "primary"} and len(p0_ladder) == 44 - 15
+    a0_ladder = rio.expected_rows("p6-cifar100-b3-jepa-s0", kind="anchor", hfix=False)
+    assert a0_ladder == {k for k in anchor0 if k[4] == "primary"}
     bad = [
-        ("p2-forda-b1-jepa-s0", "final", False),  # P seed 0 always has the hfix checkpoint
         ("p2-forda-b1-jepa-s1", "final", True),  # hfix is seed 0 only
         ("p2-forda-b1-sup-s0", "final", True),  # and Arm P only
         ("p2-forda-b1-rand-s0", "final", False),  # rand runs are kind rand
