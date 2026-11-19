@@ -1146,6 +1146,33 @@ def test_gen_configs_usage_errors(tmp_path):
     assert not (tmp_path / "configs").exists()
 
 
+def test_gen_configs_grid_checks_g3_json_first(tmp_path):
+    # R-T23h's gap: grid mode checks results/g3/g3.json (grid.check_g3_json) before write_grid,
+    # so a --g3 that is not that record refuses with the tree byte-unchanged, never a grid
+    # written and then its draft refused. Nothing is written.
+    g3 = synthetic_g3(swaps=SC_B)
+    results = tmp_path / "results"
+    elsewhere = tmp_path / "elsewhere" / "g3.json"  # a copy outside results/g3/
+    elsewhere.parent.mkdir()
+    elsewhere.write_bytes(g3_json_bytes(g3))
+    argv = ("--phase", "grid", "--g3", elsewhere, "--out", tmp_path / "configs")
+    for planted in (None, replace(g3, smoke_h=9.0)):  # no record there, then another record
+        if planted is not None:
+            _g3_json(results, planted)
+        before = _tree(tmp_path)
+        r = _tool(*argv, "--results-root", results)
+        assert r.returncode == 1, (r.stdout, r.stderr)
+        assert str(results / "g3" / "g3.json") in r.stderr
+        assert _tree(tmp_path) == before
+    assert not (tmp_path / "configs").exists() and not (results / "cells.csv").exists()
+    with pytest.raises(ValueError, match="is missing"):
+        grid.check_g3_json(g3, tmp_path / "nowhere")
+    with pytest.raises(ValueError, match="is not this G3 record"):
+        grid.check_g3_json(g3, results)
+    _g3_json(results, g3)
+    assert grid.check_g3_json(g3, results) == results / "g3" / "g3.json"
+
+
 def test_gen_configs_grid_cli(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     g3_json = _g3_json(tmp_path / "results", g3)

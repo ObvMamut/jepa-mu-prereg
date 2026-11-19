@@ -1004,6 +1004,19 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
     return "\n".join(out)
 
 
+def check_g3_json(g3: G3Result, results_root: Path) -> Path:
+    """``results_root/g3/g3.json``, the file the amendment-1 draft pins (R-T23h); return its path.
+    It must exist and hold exactly ``g3`` (``g3_json_bytes``), or ``ValueError``. Grid mode checks
+    it before writing anything, so a ``--g3`` that is not that record never leaves a written grid
+    whose draft is then refused."""
+    g3_json = repo_path(results_root) / G3_JSON
+    if not g3_json.exists():
+        raise ValueError(f"{g3_json} is missing: the draft pins G3's record (analysis.g3.write_g3)")
+    if g3_json.read_bytes() != g3_json_bytes(g3):
+        raise ValueError(f"{g3_json} is not this G3 record (g3_json_bytes): use that file as --g3")
+    return g3_json
+
+
 def amendment_draft_bytes(g3: G3Result, *, files: Sequence[tuple[str, str]]) -> tuple[bytes, bytes]:
     """Amendment 1's two draft files: the markdown, and MANIFEST-v1.1, which is every line of
     ``prereg/MANIFEST-v1.sha256`` plus the markdown (pinned at ``prereg/``, where it is filed)
@@ -1035,11 +1048,7 @@ def draft_amendment(
             raise ValueError(f"{out_dir}: the draft never goes under prereg/ (R16)")
     results_root = repo_path(results_root)
     base = out_root.parent
-    g3_json = results_root / G3_JSON
-    if not g3_json.exists():
-        raise ValueError(f"{g3_json} is missing: the draft pins G3's record (analysis.g3.write_g3)")
-    if g3_json.read_bytes() != g3_json_bytes(g3):
-        raise ValueError(f"{g3_json} is not this G3 record (g3_json_bytes): draft from that file")
+    g3_json = check_g3_json(g3, results_root)
     cells_csv = results_root / "cells.csv"
     if not cells_csv.exists() or cells_csv.read_bytes() != cells_csv_bytes(g3):
         raise ValueError(f"{cells_csv} is not this G3 record's cells.csv: run write_grid first")

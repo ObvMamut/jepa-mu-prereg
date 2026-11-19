@@ -13,7 +13,8 @@
 config, the queues ``configs/queues/p{2..7}a.csv``, the manifests
 ``configs/runs/MANIFEST-p{2..6}.sha256`` (P7 has no config, so no manifest) and the amendment-1
 draft under ``results/g3/amendment-1-draft/``. It never writes ``prereg/``
-(``jepa_mu.runner.grid``). ``--layers-root DIR`` reads the layers from DIR instead of
+(``jepa_mu.runner.grid``). The draft pins ``RESULTS/g3/g3.json``, so ``--g3`` must hold exactly
+that file's record; anything else is refused before the first write. ``--layers-root DIR`` reads the layers from DIR instead of
 ``configs`` (R22: the rehearsal's scratch datasets layer); ``--results-root DIR`` (default
 ``results``) is where cells.csv and the drafts go.
 
@@ -135,6 +136,7 @@ def _grid_main(args: argparse.Namespace) -> int:
     results = Path("results") if args.results_root is None else args.results_root
     if args.phase == "grid":
         g3 = read_g3(repo_path(args.g3))
+        grid.check_g3_json(g3, results)  # before any write: the draft pins results/g3/g3.json
         layers = Path("configs") if args.layers_root is None else args.layers_root
         written = grid.write_grid(g3, out_root=args.out, layers_root=layers, results_root=results)
         draft = grid.draft_amendment(
