@@ -27,16 +27,19 @@ stage               what                                         where / charged
 
 The two stages meet on disk only: ``features/{checkpoint}/`` (``eval.cache``: the pooled arrays,
 ``meta.json`` last, plus ``audit.npz``/``audit.json``) and ``eval/gpu_stage.json`` (the attentive
-results). Tokens are never written; a re-extraction after a crash must reproduce the pooled bytes
-the cache recorded, or the stage refuses (:class:`DeterminismFailure`, G-A5).
+results, a sweep point's ``n_val``, the accumulated ``wall_s``). Tokens are never written; a
+re-extraction after a crash must reproduce the pooled bytes the cache recorded, or the stage
+refuses (:class:`DeterminismFailure`, G-A5).
 
 What each run evaluates (:func:`plan_checkpoints`)
 --------------------------------------------------
 ``results_io.expected_rows`` is the one statement of a run's rows, and the endpoints of each
 checkpoint (linear, kNN, retrieval, attentive) are read from it, never restated here. A P sweep
-point has no rows: its truncation features (train + val only, never test, X9) give the point
-record ``eval/sweep_point.json`` that ``runner.sweep lrsel`` selects from; an S sweep point needs
-no features at all, its count is the head's own ``val_metric`` in ``train_log.csv``.
+point has no rows: its truncation features (train + val only, never test, X9; the one cache,
+``features/primary/`` with the split set ``("train", "val")``, since a sweep's weights are its
+``primary.pt``) give the point record ``eval/sweep_point.json`` that ``runner.sweep lrsel``
+selects from; an S sweep point needs no features at all, its count is the head's own
+``val_metric`` in ``train_log.csv`` over the ``n_val`` the GPU stage recorded.
 
 Frozen readings implemented here (each its one path, pinned by a ``test_rd_*``)
 -------------------------------------------------------------------------------
@@ -82,6 +85,7 @@ from jepa_mu.analysis.p1 import _read_snapshots as read_snapshots
 from jepa_mu.analysis.results_io import (
     HFIX_FILE,
     MEDIATOR_COLUMNS,
+    commit_staged,
     expected_rows,
     hfix_diverged,
     missing_rows,
@@ -90,15 +94,14 @@ from jepa_mu.analysis.results_io import (
 )
 from jepa_mu.data import registry
 from jepa_mu.data.masks import MASK_SPECS
-from jepa_mu.data.registry import DEFAULT_DATA_ROOT
-from jepa_mu.data.tokenizers import TokenizerSpec, spec_for
 from jepa_mu.eval.attentive import AttentiveProbe, attentive_head
 from jepa_mu.eval.cache import (
     AUDIT_FILES,
     SPLITS,
     StaleCache,
-    cache_complete,
+    _npy_bytes,
     cache_dir,
+    gc_cache,
     load_cache,
     nonfinite_counts,
     write_cache,
@@ -108,11 +111,8 @@ from jepa_mu.eval.features import encode_pooled, encode_tokens, encoder_sha256
 from jepa_mu.eval.knn import knn_correct
 from jepa_mu.eval.linear_probe import ProbeResult, _threads, run_protocol
 from jepa_mu.eval.protocol import (
-    AUDIT_BATCH,
-    AUDIT_MASK_SEEDS,
     CPU_PROBE_THREADS,
     EXTRACT_BATCH,
-    LAYER,
     PROBE_LRS,
 )
 from jepa_mu.eval.retrieval_audit import audit_stats, audit_views
@@ -130,6 +130,7 @@ from jepa_mu.runner.run import (
     RunLocked,
     acquire_run_lock,
     read_status,
+    write_status,
 )
 from jepa_mu.runner.run import read_meta as read_run_meta
 from jepa_mu.runner.sweep import (
@@ -143,9 +144,11 @@ from jepa_mu.runner.sweep import (
 )
 from jepa_mu.train.checkpoint import write_weights
 from jepa_mu.train.data import (
-    build_val_masks,
+    ValMasks,
     load_eval_split,
     load_train_data,
+    split_set_sha256,
+    tokenizer_spec,
     val_masks_digest,
 )
 from jepa_mu.train.loop import INIT_PT, MEDIATORS, PRIMARY_PT
@@ -158,10 +161,11 @@ from jepa_mu.utils.log import (
     rows_as_dicts,
 )
 from jepa_mu.utils.seeding import ARM_BY_NAME, Arm, init_seed
+from jepa_mu.utils.store import DuplicateKeyError
 
-GPU_STAGE_FILE = "eval/gpu_stage.json"  # {run_id, wall_s, checkpoints, attentive}; R5's report
-SWEEP_FEATURES = "features/sweep"  # a P sweep point's train + val features (X9; no test split)
-SWEEP_ARRAYS = ("train", "val", "train_y", "val_y")
+# {run_id, checkpoints, attentive, wall_s[, n_val]}: R5's report, rewritten after each checkpoint
+GPU_STAGE_FILE = "eval/gpu_stage.json"
+SWEEP_SPLITS = ("train", "val")  # a P sweep point's cache split set (X9: never the test split)
 SOURCE = "eval.stage"  # the ``source`` of the events written here
 P7 = "p7"
 WEIGHTS = {"primary": PRIMARY_PT, "hfix": HFIX_FILE}  # never ckpt/last.pt (G-A14)
@@ -205,13 +209,6 @@ def _read_json(path: Path) -> dict:
     return doc
 
 
-def _npy_bytes(a: np.ndarray) -> bytes:
-    """The bytes ``eval.cache`` writes for an array (``np.save``, no pickle)."""
-    buf = io.BytesIO()
-    np.save(buf, a, allow_pickle=False)
-    return buf.getvalue()
-
-
 def _labels(y: torch.Tensor) -> np.ndarray:
     return np.ascontiguousarray(y.numpy(), dtype=np.int64)
 
@@ -220,18 +217,8 @@ def _recipe(cfg: RunConfig):
     return load_recipe(cfg.run.backbone, repo_path(CONFIGS / "backbones"))
 
 
-def _spec(cfg: RunConfig, data_root: Path) -> TokenizerSpec:
-    """The run's tokenizer geometry, as ``load_train_data`` derives it (no array is read)."""
-    return spec_for(cfg.run.pool_slug, registry.read_manifest(cfg.run.dataset, data_root) or {})
-
-
-def _split_sha256(cfg: RunConfig, data_root: Path) -> str:
-    """sha256 of the manifest's ``split_sha256`` block: what ``load_eval_split`` records as the
-    splits the features were extracted under, read from the manifest alone (no array)."""
-    manifest = registry.read_manifest(cfg.run.dataset, data_root)
-    if manifest is None:
-        raise FileNotFoundError(f"{cfg.run.dataset}: no manifest under {data_root}")
-    return hashlib.sha256(canonical_json(manifest["split_sha256"]).encode("utf-8")).hexdigest()
+def _is_count(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
 def _key(cfg: RunConfig) -> tuple[int, Arm, int]:
@@ -289,16 +276,19 @@ def load_encoder(
     checkpoint: str,
     *,
     device: torch.device | str,
-    data_root: Path = DEFAULT_DATA_ROOT,
+    data_root: Path,
 ) -> tuple[nn.Module, str]:
     """The online encoder of ``primary.pt`` / ``hfix.pt`` (``["encoder"]``), on ``device`` in eval
     mode, and the weights file's sha256. Never ``ckpt/last.pt`` (G-A14). The file is read once,
-    so the sha256 is of exactly the bytes that were loaded."""
+    so the sha256 is of exactly the bytes that were loaded. ``data_root`` has no default (a
+    forgotten one would read the real ``<repo>/data``); the geometry is
+    ``train.data.tokenizer_spec``, the training loader's own."""
     if checkpoint not in WEIGHTS:
         raise ValueError(f"checkpoint must be one of {tuple(WEIGHTS)}, got {checkpoint!r}")
     raw = (Path(run_dir) / WEIGHTS[checkpoint]).read_bytes()
     weights = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
-    encoder = build_encoder(_recipe(cfg), _spec(cfg, data_root))
+    spec = tokenizer_spec(cfg.run.pool_slug, cfg.run.dataset, data_root)
+    encoder = build_encoder(_recipe(cfg), spec)
     encoder.load_state_dict(weights[ONLINE_ENCODER], strict=True)
     return encoder.to(torch.device(device)).eval(), hashlib.sha256(raw).hexdigest()
 
@@ -313,7 +303,7 @@ def build_rand_primary(
     run_dir: Path,
     *,
     device: torch.device | str,
-    data_root: Path = DEFAULT_DATA_ROOT,
+    data_root: Path,
 ) -> Path:
     """Arm R's weights (X2, G-A12): ``primary.pt = {"encoder": state}`` and its path.
 
@@ -323,13 +313,15 @@ def build_rand_primary(
     as JepaArm's is, whatever ``device`` the GPU stage then extracts on. When the matching P
     run's ``init.pt`` exists (``runs/p{n}-{ds}-{bb}-jepa-s{k}/init.pt``) a ``note`` event
     ``what=rand_init_equal`` records whether the two encoders are equal: a check, not a
-    dependency, so without it there is no note and no error.
+    dependency, so without it there is no note and no error. ``data_root`` is required, as for
+    :func:`load_encoder`.
     """
     if cfg.run.arm != "rand":
         raise ValueError(f"{cfg.run.run_id}: build_rand_primary is Arm R's, not {cfg.run.arm!r}")
     run_dir = Path(run_dir)
+    spec = tokenizer_spec(cfg.run.pool_slug, cfg.run.dataset, data_root)  # reads no RNG
     torch.manual_seed(init_seed(cfg.run.cell_int, Arm.RAND, cfg.run.seed))
-    encoder = build_encoder(_recipe(cfg), _spec(cfg, data_root))
+    encoder = build_encoder(_recipe(cfg), spec)
     path = run_dir / PRIMARY_PT
     write_weights(path, {ONLINE_ENCODER: encoder.state_dict()})
     twin = _jepa_twin(cfg)
@@ -369,12 +361,29 @@ def _check_reproduced(
         )
 
 
-def _same_extraction(meta: Mapping | None, weights_sha256: str, split_sha256: str) -> bool:
+def _same_extraction(
+    meta: Mapping | None, weights_sha256: str, split_sha256: str, splits: Sequence[str]
+) -> bool:
+    """The old meta is the G-A5 reference: the same weights, on the same splits, of the same split
+    set (a sweep's train + val cache is never a grid run's reference, nor the reverse)."""
     return (
         meta is not None
         and meta["weights_sha256"] == weights_sha256
         and meta["split_sha256"] == split_sha256
+        and set(meta["split_sizes"]) == set(splits)
     )
+
+
+def _cache_verified(
+    run_dir: Path, checkpoint: str, weights_sha256: str, splits: Sequence[str]
+) -> bool:
+    """Minor 2: the skip path trusts a cache only once ``load_cache(verify=True)`` has re-hashed
+    every array; a ``StaleCache`` (a changed byte, a missing file) means "re-extract"."""
+    try:
+        load_cache(run_dir, checkpoint, weights_sha256=weights_sha256, verify=True, splits=splits)
+    except StaleCache:
+        return False
+    return True
 
 
 def _audit_complete(run_dir: Path, checkpoint: str) -> bool:
@@ -382,22 +391,25 @@ def _audit_complete(run_dir: Path, checkpoint: str) -> bool:
     return all((d / name).is_file() for name in AUDIT_FILES)
 
 
-def _write_audit(run_dir: Path, checkpoint: str, v1: np.ndarray, v2: np.ndarray, mask_spec) -> None:
+def _write_audit(run_dir: Path, checkpoint: str, v1: np.ndarray, v2: np.ndarray, masks) -> None:
     """``audit.npz`` (``v1``, ``v2``) then ``audit.json`` (n, both views' ``val_masks_digest``,
     their non-finite row counts) into the checkpoint's cache directory; ``audit.json`` last, so
-    the pair is complete only once it exists."""
+    the pair is complete only once it exists.
+
+    ``masks`` is the ``ValMasks`` that ``audit_views`` handed back (Minor 8: the digests are of
+    the masks actually used, never of a rebuild). View v's digest is of its own draw alone,
+    ``ValMasks((draws[v],))``, which is what a one-draw ``build_val_masks`` at seed 1001 + v
+    gives (A T8)."""
     d = cache_dir(run_dir, checkpoint)
     buf = io.BytesIO()
     np.savez(buf, v1=v1, v2=v2)
     atomic_write_bytes(d / AUDIT_NPZ, buf.getvalue())
-    n = int(v1.shape[0])
-    # View v masks with draw v of build_val_masks(seed_base=1001), i.e. seed 1001 + v: each
-    # view's masks are one draw at its own seed (retrieval_audit.audit_views).
-    digests = [
-        val_masks_digest(build_val_masks(mask_spec, n, n_draws=1, seed_base=s, batch=AUDIT_BATCH))
-        for s in AUDIT_MASK_SEEDS
-    ]
-    doc = {"n": n, "val_masks_digest": digests, "nonfinite": nonfinite_counts({"v1": v1, "v2": v2})}
+    digests = [val_masks_digest(ValMasks(draws=(draw,))) for draw in masks.draws]
+    doc = {
+        "n": int(v1.shape[0]),
+        "val_masks_digest": digests,
+        "nonfinite": nonfinite_counts({"v1": v1, "v2": v2}),
+    }
     _write_json(d / AUDIT_JSON, doc)
 
 
@@ -452,10 +464,16 @@ def _fit_attentive(
     *,
     nonfinite: bool,
     device: torch.device,
+    beat: Beat,
 ) -> dict:
     """The attentive probe's 9 fits on the token sets (A G-A6/G-A13; on the run's device, so in
     the charged stage). RD-A8: a non-finite checkpoint fits nothing; ``n_params`` is recorded
-    either way (``analysis.benefit.attentive_delta`` reads it)."""
+    either way (``analysis.benefit.attentive_delta`` reads it).
+
+    ``beat`` runs after every epoch of every probe seed (``on_epoch``, R-T27a): the fit is one
+    long call, and a silent one would read as a hang. On the CPU the fit runs under the CPU
+    stage's thread pin (Minor 7), so a CPU run's attentive counts are reproducible like its linear
+    ones; on a GPU the thread count does not enter the kernels' arithmetic."""
     n_classes = cfg.dataset.n_classes
     doc: dict[str, Any] = {
         "weights_sha256": weights_sha256,
@@ -466,7 +484,15 @@ def _fit_attentive(
         return doc | dict.fromkeys(("chosen_lr", "val_correct", "n_val", "test_correct", "n_test"))
     assert tokens is not None  # extracted in this call whenever the fit is not done
     result = run_protocol(
-        tokens, labels, n_classes, _key(cfg), use_test=True, make_head=attentive_head, device=device
+        tokens,
+        labels,
+        n_classes,
+        _key(cfg),
+        use_test=True,
+        make_head=attentive_head,
+        device=device,
+        threads=CPU_PROBE_THREADS if device.type == "cpu" else None,
+        on_epoch=functools.partial(beat, {}),
     )
     return doc | _probe_doc(result)
 
@@ -481,16 +507,18 @@ def _extract(
     tokens: bool,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray] | None]:
     """Pooled features (and, for the attentive probe, the token sets) of ``splits``, one
-    ``EXTRACT_BATCH`` forward pass per chunk, beating between splits."""
+    ``EXTRACT_BATCH`` forward pass per chunk, beating after every chunk (``on_batch``, R-T27a)."""
+    tick = functools.partial(beat, {})
     pooled: dict[str, np.ndarray] = {}
     toks: dict[str, np.ndarray] = {}
     for s in splits:
         values = getattr(data, s).values
         if tokens:  # one forward: pooled is bitwise encode_pooled's (A T15)
-            pooled[s], toks[s] = encode_tokens(encoder, values, device=device)
+            pooled[s], toks[s] = encode_tokens(encoder, values, device=device, on_batch=tick)
         else:
-            pooled[s] = encode_pooled(encoder, values, device=device, batch_size=EXTRACT_BATCH)
-        beat({})
+            pooled[s] = encode_pooled(
+                encoder, values, device=device, batch_size=EXTRACT_BATCH, on_batch=tick
+            )
     return pooled, (toks if tokens else None)
 
 
@@ -510,16 +538,15 @@ def _gpu_checkpoint(
     """One checkpoint's GPU work; returns its ``checkpoints`` entry and the attentive record.
     ``data()`` loads the splits and ``commit()`` reads HEAD, each once and only when needed."""
     where = f"{cfg.run.run_id} {checkpoint}"
+    tick = functools.partial(beat, {})
     endpoints = checkpoint_endpoints(cfg, summary, checkpoint)
     audited, attentive = "retrieval" in endpoints, "attentive" in endpoints
     weights_sha = sha256_file(run_dir / WEIGHTS[checkpoint])
-    split_sha = _split_sha256(cfg, data_root)
+    split_sha = split_set_sha256(cfg.run.dataset, data_root)
     # Task 4's contract: read the old meta BEFORE re-extracting; it is the G-A5 reference.
     old = read_cache_meta(run_dir, checkpoint)
-    reference = old if _same_extraction(old, weights_sha, split_sha) else None
-    complete = reference is not None and cache_complete(
-        run_dir, checkpoint, weights_sha256=weights_sha
-    )
+    reference = old if _same_extraction(old, weights_sha, split_sha, SPLITS) else None
+    complete = reference is not None and _cache_verified(run_dir, checkpoint, weights_sha, SPLITS)
     att_done = attentive and _attentive_done(previous, weights_sha)
     need_tokens = attentive and not att_done
     info: dict[str, Any] = {
@@ -537,7 +564,9 @@ def _gpu_checkpoint(
     encoder, loaded_sha = load_encoder(run_dir, cfg, checkpoint, device=device, data_root=data_root)
     if loaded_sha != weights_sha:
         raise StageRefused(f"{where}: {WEIGHTS[checkpoint]} changed during the stage")
+    tick()  # the first window is the data load plus the train split's first chunk
     splits = data()
+    tick()
     if splits.split_sha256 != split_sha:
         raise StageRefused(f"{where}: the loaded splits are not the manifest's")
     labels = {s: _labels(getattr(splits, s).y) for s in SPLITS}
@@ -565,12 +594,19 @@ def _gpu_checkpoint(
     if audited:
         if not _audit_complete(run_dir, checkpoint):
             mask_spec = MASK_SPECS[cfg.run.pool_slug]
+            used: list[ValMasks] = []
             v1, v2 = audit_views(
-                encoder, splits.train.values, splits.medprobe_idx, mask_spec, device=device
+                encoder,
+                splits.train.values,
+                splits.medprobe_idx,
+                mask_spec,
+                device=device,
+                on_masks=used.append,
             )
-            _write_audit(run_dir, checkpoint, v1, v2, mask_spec)
+            (masks,) = used
+            _write_audit(run_dir, checkpoint, v1, v2, masks)
             info["audit_written"] = True
-            beat({})
+            tick()
         nonfinite |= _views_nonfinite(*_load_audit(run_dir, checkpoint))
     record = None
     if attentive:
@@ -578,47 +614,10 @@ def _gpu_checkpoint(
             record = dict(previous)
         else:
             record = _fit_attentive(
-                cfg, tokens, labels, weights_sha, nonfinite=nonfinite, device=device
+                cfg, tokens, labels, weights_sha, nonfinite=nonfinite, device=device, beat=beat
             )
-            beat({})
     info["nonfinite"] = nonfinite
     return info, record
-
-
-def _sweep_meta(run_dir: Path) -> dict | None:
-    """The sweep features' ``meta.json``, or None when it is missing, torn or malformed (the
-    keys the readers use, with their types): incomplete, never a ``KeyError``."""
-    try:
-        meta = _read_json(run_dir / SWEEP_FEATURES / META)
-    except (OSError, ValueError, TypeError):
-        return None
-    sha, nonfinite = meta.get("array_sha256"), meta.get("nonfinite")
-    ok = (
-        meta.get("complete") is True
-        and all(isinstance(meta.get(k), str) for k in ("weights_sha256", "split_sha256"))
-        and isinstance(sha, dict)
-        and set(sha) == set(SWEEP_ARRAYS)
-        and isinstance(nonfinite, dict)
-    )
-    return meta if ok else None
-
-
-def _load_sweep(run_dir: Path, weights_sha256: str) -> dict[str, np.ndarray]:
-    """The P sweep point's train + val arrays, hash-checked like ``eval.cache.load_cache``."""
-    d = run_dir / SWEEP_FEATURES
-    meta = _sweep_meta(run_dir)
-    if meta is None or meta["weights_sha256"] != weights_sha256:
-        raise StaleCache(f"{d}: no complete sweep features of these weights (re-run the GPU stage)")
-    out = {}
-    for k in SWEEP_ARRAYS:
-        try:
-            raw = (d / f"{k}.npy").read_bytes()
-        except FileNotFoundError:
-            raise StaleCache(f"{d}: {k}.npy is missing") from None
-        if hashlib.sha256(raw).hexdigest() != meta["array_sha256"][k]:
-            raise StaleCache(f"{d}: {k}.npy does not match its sha256 in meta.json")
-        out[k] = np.load(io.BytesIO(raw), allow_pickle=False)
-    return out
 
 
 def _gpu_sweep(
@@ -631,37 +630,30 @@ def _gpu_sweep(
     commit: Callable[[], str],
 ) -> dict:
     """A P sweep point (X9): pooled train + val of the truncation weights (``primary.pt``), in
-    ``features/sweep/`` (``eval.cache.write_cache`` requires the test split, which a sweep never
-    reads), ``meta.json`` last."""
+    the one cache (``eval.cache.write_cache(splits=("train", "val"))``, so ``features/primary/``
+    with ``meta.json`` last, swapped in atomically). ``load_train_data`` never opens the test
+    split. The same G-A5 rules as a grid checkpoint: verified skip, recorded reference."""
     where = f"{cfg.run.run_id} sweep"
     weights_sha = sha256_file(run_dir / PRIMARY_PT)
-    split_sha = _split_sha256(cfg, data_root)
-    old = _sweep_meta(run_dir)
-    reference = old if _same_extraction(old, weights_sha, split_sha) else None
+    split_sha = split_set_sha256(cfg.run.dataset, data_root)
+    old = read_cache_meta(run_dir, "primary")
+    reference = old if _same_extraction(old, weights_sha, split_sha, SWEEP_SPLITS) else None
     info: dict[str, Any] = {
         "weights_file": PRIMARY_PT,
         "weights_sha256": weights_sha,
         "extracted": False,
     }
-    if reference is not None:
-        try:
-            arrays = _load_sweep(run_dir, weights_sha)
-        except StaleCache:
-            pass
-        else:
-            info["nonfinite"] = bool(any(nonfinite_counts(arrays).values()))
-            return info
+    if reference is not None and _cache_verified(run_dir, "primary", weights_sha, SWEEP_SPLITS):
+        info["nonfinite"] = bool(any(reference["nonfinite"].values()))
+        info["n_val"] = int(reference["split_sizes"]["val"])
+        return info
     encoder, _ = load_encoder(run_dir, cfg, "primary", device=device, data_root=data_root)
+    beat({})  # before the data load (the first window)
     td = load_train_data(cfg.run.pool_slug, cfg.run.dataset, data_root)  # never the test split
-    pooled, _ = _extract(encoder, td, ("train", "val"), device=device, beat=beat, tokens=False)
+    beat({})
+    pooled, _ = _extract(encoder, td, SWEEP_SPLITS, device=device, beat=beat, tokens=False)
     arrays = {**pooled, "train_y": _labels(td.train.y), "val_y": _labels(td.val.y)}
     _check_reproduced(reference, arrays, where)
-    d = run_dir / SWEEP_FEATURES
-    d.mkdir(parents=True, exist_ok=True)
-    (d / META).unlink(missing_ok=True)  # incomplete while the arrays are replaced
-    blobs = {k: _npy_bytes(arrays[k]) for k in SWEEP_ARRAYS}
-    for k, blob in blobs.items():
-        atomic_write_bytes(d / f"{k}.npy", blob)
     meta = {
         "run_id": cfg.run.run_id,
         "weights_file": PRIMARY_PT,
@@ -670,17 +662,36 @@ def _gpu_sweep(
         "split_sha256": split_sha,
         "device": device.type,
         "eval_commit": commit(),
-        "layer": LAYER,
-        "batch": EXTRACT_BATCH,
-        "split_sizes": {s: int(arrays[s].shape[0]) for s in ("train", "val")},
-        "array_sha256": {k: hashlib.sha256(b).hexdigest() for k, b in blobs.items()},
-        "nonfinite": nonfinite_counts({s: arrays[s] for s in ("train", "val")}),
-        "complete": True,
     }
-    _write_json(d / META, meta)
+    write_cache(run_dir, "primary", arrays, meta, splits=SWEEP_SPLITS)
     info["extracted"] = True
-    info["nonfinite"] = bool(any(meta["nonfinite"].values()))
+    info["nonfinite"] = bool(any(read_cache_meta(run_dir, "primary")["nonfinite"].values()))
+    info["n_val"] = int(arrays["val"].shape[0])
     return info
+
+
+def _s_sweep_n_val(cfg: RunConfig, data_root: Path) -> int:
+    """An S sweep point's n_val, the denominator of its head's ``val_metric = k / len(val)``: the
+    manifest's val count, which ``registry.load_arrays`` holds the split to (no array is read)."""
+    manifest = registry.read_manifest(cfg.run.dataset, data_root)
+    if manifest is None:
+        raise FileNotFoundError(f"{cfg.run.dataset}: no manifest under {data_root}")
+    return int(manifest["split_counts"]["val"])
+
+
+def _previous_stage(run_dir: Path) -> dict:
+    """``eval/gpu_stage.json`` of an earlier attempt, or ``{}``; its ``wall_s`` must be a finite
+    number >= 0 (it is carried forward, R5)."""
+    try:
+        doc = _read_json(run_dir / GPU_STAGE_FILE)
+    except FileNotFoundError:
+        return {}
+    wall = doc.get("wall_s", 0.0)
+    if isinstance(wall, bool) or not isinstance(wall, int | float) or not math.isfinite(wall):
+        raise StageRefused(f"{run_dir / GPU_STAGE_FILE}: wall_s {wall!r} is not a finite number")
+    if wall < 0:
+        raise StageRefused(f"{run_dir / GPU_STAGE_FILE}: wall_s {wall!r} is negative")
+    return doc
 
 
 def gpu_stage(
@@ -689,50 +700,72 @@ def gpu_stage(
     *,
     device: torch.device | str,
     beat: Beat,
-    data_root: Path = DEFAULT_DATA_ROOT,
+    data_root: Path,
 ) -> dict:
     """The run child's evaluation work, before ``done`` (X1; charged through the attempt's
     ``wall_s``, R5). Returns the record it writes to ``eval/gpu_stage.json``.
 
     Per planned checkpoint with weights (:func:`plan_checkpoints`):
 
-    1. **Skip** when the cache is complete for these weights on these splits (and the audit and
-       attentive work below is done too). A cache that is incomplete (``cache_complete`` False)
-       or stale is re-extracted; the old ``meta.json`` is read first, and a re-extraction of the
-       same weights on the same splits must reproduce its pooled sha256s exactly, or
-       :class:`DeterminismFailure` (G-A5; nothing is written).
+    1. **Skip** when the cache is complete for these weights on these splits, its arrays re-hash
+       to ``meta.json``'s sha256s (``load_cache(verify=True)``), and the audit and attentive work
+       below is done too. A cache that is incomplete or stale is re-extracted; the old
+       ``meta.json`` is read first, and a re-extraction of the same weights on the same splits must
+       reproduce its pooled sha256s exactly, or :class:`DeterminismFailure` (G-A5; nothing is
+       written).
     2. **Extract** with ``encode_pooled``, or, for the P seed-0 grid primary, ``encode_tokens``:
        one forward gives the pooled cache and the token sets, which stay in RAM.
     3. **Audit views** for Arm P primaries: ``audit.npz`` + ``audit.json`` in the cache dir.
     4. **Attentive** (P seed-0 grid primary): ``run_protocol(tokens, make_head=attentive_head,
-       device=device, use_test=True)``; its counts and ``n_params`` go to the record.
+       device=device, use_test=True)``; its counts and ``n_params`` go to the record. An earlier
+       attempt's record for the same weights is reused, not refit.
 
     A diverged seed 0's ``"hfix"`` is recorded as ``{"hfix_diverged": true}`` and nothing is
-    extracted for it (I2). ``beat({})`` is called between steps (the heartbeat's rate limit
-    applies). The record holds ``wall_s``, this call's monotonic wall time.
+    extracted for it (I2). A sweep records ``n_val`` (P: its cached val rows; S, which extracts
+    nothing: the manifest's val count), so the CPU stage needs no data root.
+
+    **Heartbeat (R-T27a).** ``beat({})`` runs before and after the data load, after every
+    extraction chunk, after the audit and after every epoch of the attentive fit; the beat
+    writer's own rate limit applies.
+
+    **Wall time (R5).** ``wall_s`` accumulates: an earlier attempt's ``wall_s`` plus this call's
+    monotonic wall time, never lowered. The file is rewritten after **each** checkpoint (and
+    once for a plan without one), so a crash in the hfix checkpoint keeps the primary's finished
+    attentive record for the next attempt.
+
+    ``data_root`` has no default: a forgotten one would read the real ``<repo>/data``.
     """
     t0 = time.monotonic()
     run_dir, device = Path(run_dir), torch.device(device)
     summary = _read_json(run_dir / SUMMARY_FILE)
     plan = plan_checkpoints(cfg, summary)
-    try:
-        previous = _read_json(run_dir / GPU_STAGE_FILE).get("attentive")
-    except FileNotFoundError:
-        previous = None
+    before = _previous_stage(run_dir)
+    previous = before.get("attentive")
     commit = functools.cache(lambda: git_head(REPO_ROOT))
     checkpoints: dict[str, dict] = {}
-    attentive = None
+    doc: dict[str, Any] = {"run_id": cfg.run.run_id, "checkpoints": checkpoints, "attentive": None}
+
+    def flush() -> dict:  # returns the record as written (canonical_json rounds floats)
+        doc["wall_s"] = float(before.get("wall_s", 0.0)) + (time.monotonic() - t0)
+        _write_json(run_dir / GPU_STAGE_FILE, doc)
+        return _read_json(run_dir / GPU_STAGE_FILE)
+
+    beat({})
     if cfg.run.kind == "sweep":
         if plan:
             checkpoints["primary"] = _gpu_sweep(
                 run_dir, cfg, device=device, beat=beat, data_root=data_root, commit=commit
             )
-    else:
-        data = functools.cache(lambda: load_eval_split(cfg, data_root))  # only if it extracts
-        for ckpt in plan:
-            if ckpt == "hfix" and hfix_diverged(cfg, summary):
-                checkpoints[ckpt] = {"hfix_diverged": True}  # RD-C2, I2: no hfix.pt
-                continue
+            doc["n_val"] = checkpoints["primary"]["n_val"]
+        elif cfg.run.arm == "sup":
+            doc["n_val"] = _s_sweep_n_val(cfg, data_root)
+        return flush()
+    data = functools.cache(lambda: load_eval_split(cfg, data_root))  # only if it extracts
+    written = None
+    for ckpt in plan:
+        if ckpt == "hfix" and hfix_diverged(cfg, summary):
+            checkpoints[ckpt] = {"hfix_diverged": True}  # RD-C2, I2: no hfix.pt
+        else:
             checkpoints[ckpt], record = _gpu_checkpoint(
                 run_dir,
                 cfg,
@@ -746,15 +779,9 @@ def gpu_stage(
                 previous=previous,
             )
             if record is not None:
-                attentive = record
-    doc = {
-        "run_id": cfg.run.run_id,
-        "checkpoints": checkpoints,
-        "attentive": attentive,
-        "wall_s": time.monotonic() - t0,
-    }
-    _write_json(run_dir / GPU_STAGE_FILE, doc)
-    return doc
+                doc["attentive"] = record
+        written = flush()  # after each checkpoint (Minor 3)
+    return flush() if written is None else written
 
 
 # --------------------------------------------------------------------------- the CPU stage
@@ -768,10 +795,10 @@ def _refusal(threads: int | None) -> str | None:
             f"CUDA_VISIBLE_DEVICES={cvd!r}: the CPU stage runs with the GPU hidden "
             '(CUDA_VISIBLE_DEVICES="", X1), so it can never touch the GPU slot'
         )
-    if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
+    if isinstance(threads, bool) or not isinstance(threads, int) or threads != CPU_PROBE_THREADS:
         return (
-            f"threads={threads!r}: the probe threads are a bit-pin (the fingerprint's "
-            f"cpu_probe_threads = {CPU_PROBE_THREADS}, G-A17); None is refused (G-A13)"
+            f"threads={threads!r}: the probe threads are a bit-pin, exactly the fingerprint's "
+            f"cpu_probe_threads = {CPU_PROBE_THREADS} (G-A17); None is refused (G-A13)"
         )
     return None
 
@@ -916,7 +943,11 @@ def _checkpoint_rows(
 def _s_count(path: Path, n_val: int, where: str) -> tuple[bool, int]:
     """(finite, k) of an S sweep point: ``val_metric = k / n_val`` in the last ``train_log.csv``
     row, its repr cell read exactly (never the summary's %.12g); an empty (NaN) cell is
-    non-finite, count 0."""
+    non-finite, count 0.
+
+    Validated as an integer count (Minor 5): ``k = round(value * n_val)`` must lie in
+    ``[0, n_val]`` and give back the logged double exactly (``k / n_val == value``); anything
+    else is no count of this val split and is refused."""
     rows = rows_as_dicts(decode_csv_lines(path.read_bytes()), path)
     if not rows:
         raise StageRefused(f"{where}: {path} has no rows")
@@ -927,28 +958,38 @@ def _s_count(path: Path, n_val: int, where: str) -> tuple[bool, int]:
     if not math.isfinite(value):
         return False, 0
     k = round(value * n_val)
-    if k / n_val != value:
-        raise StageRefused(f"{where}: val_metric {cell} is not k/{n_val} for any count k")
+    if not 0 <= k <= n_val or k / n_val != value:
+        raise StageRefused(f"{where}: val_metric {cell} is not k/{n_val} for a count 0 <= k <= n")
     return True, k
 
 
-def _sweep_point(
-    run_dir: Path, cfg: RunConfig, summary: Mapping, *, threads: int, data_root: Path
-) -> SweepPoint:
+def _recorded_n_val(run_dir: Path, where: str) -> int:
+    """The sweep point's n_val as the GPU stage recorded it in ``eval/gpu_stage.json`` (so the
+    CPU stage reads no data root)."""
+    try:
+        n_val = _read_json(run_dir / GPU_STAGE_FILE).get("n_val")
+    except FileNotFoundError:
+        n_val = None
+    if not _is_count(n_val) or n_val == 0:
+        raise StageRefused(f"{where}: {GPU_STAGE_FILE} records no n_val (re-run the GPU stage)")
+    return n_val
+
+
+def _sweep_point(run_dir: Path, cfg: RunConfig, summary: Mapping, *, threads: int) -> SweepPoint:
     """X9: one sweep point at its truncation (``runner.sweep.SweepPoint``)."""
     where = f"{cfg.run.run_id} sweep"
     stopped = summary["stopped_by"]
+    n_val = _recorded_n_val(run_dir, where)
     if cfg.run.arm == "sup":
-        manifest = registry.read_manifest(cfg.run.dataset, data_root)
-        if manifest is None:
-            raise StageRefused(f"{where}: no {cfg.run.dataset} manifest under {data_root} (n_val)")
-        n_val = int(manifest["split_counts"]["val"])  # the head's val_metric is k / len(val)
-        finite, k = _s_count(run_dir / TRAIN_LOG, n_val, where)
+        finite, k = _s_count(run_dir / TRAIN_LOG, n_val, where)  # val_metric = k / len(val)
         return SweepPoint(cfg.run.run_id, cfg.lr, stopped, finite, n_val, None, k)
-    arrays = _load_sweep(run_dir, sha256_file(run_dir / PRIMARY_PT))
+    arrays = load_cache(  # StaleCache: refused
+        run_dir, "primary", weights_sha256=sha256_file(run_dir / PRIMARY_PT), splits=SWEEP_SPLITS
+    )
     z = {"train": arrays["train"], "val": arrays["val"]}
     y = {"train": arrays["train_y"], "val": arrays["val_y"]}
-    n_val = int(y["val"].shape[0])
+    if int(y["val"].shape[0]) != n_val:
+        raise StageRefused(f"{where}: the cache has {y['val'].shape[0]} val rows, n_val {n_val}")
     finite = not any(nonfinite_counts(z).values())
     if finite:
         # probe seed 0 only, its own streams (prereg:2069); the test split is never read
@@ -966,16 +1007,18 @@ def _sweep_point(
         val = dict.fromkeys(
             PROBE_LRS, int(np.count_nonzero(y["val"] == _majority_class(y["train"])))
         )
+    if not all(_is_count(c) and c <= n_val for c in val.values()):
+        raise StageRefused(f"{where}: val counts {val} are not counts of {n_val} rows")
     return SweepPoint(cfg.run.run_id, cfg.lr, stopped, finite, n_val, val, max(val.values()))
 
 
-def _cpu_stage(run_dir: Path, cfg: RunConfig, *, threads: int, data_root: Path) -> int:
+def _cpu_stage(run_dir: Path, cfg: RunConfig, *, threads: int) -> int:
     if cfg.run.run_id != run_dir.name:
         raise StageRefused(f"{run_dir}: the config is run {cfg.run.run_id!r}")
     summary = _read_json(run_dir / SUMMARY_FILE)
     with _threads(threads):  # kNN and the S head too: every CPU number under the one pin
         if cfg.run.kind == "sweep":
-            point = _sweep_point(run_dir, cfg, summary, threads=threads, data_root=data_root)
+            point = _sweep_point(run_dir, cfg, summary, threads=threads)
             write_point_record(run_dir, point)
             return EXIT_OK
         plan = plan_checkpoints(cfg, summary)
@@ -999,13 +1042,12 @@ def cpu_stage(
     *,
     threads: int,
     root: Path = REPO_ROOT,
-    data_root: Path = DEFAULT_DATA_ROOT,
 ) -> int:
     """The uncharged CPU stage of one run (X1, R6); 0 when done, 3 when refused.
 
-    Refuses unless ``CUDA_VISIBLE_DEVICES == ""`` and ``threads`` is the pinned count (None is
-    refused), and holds the run-dir lock for its whole run, so a second stage on the same run
-    (or a live child) exits 3. Then:
+    Refuses unless ``CUDA_VISIBLE_DEVICES == ""`` and ``threads == CPU_PROBE_THREADS`` (the
+    fingerprint's bit-pin, Minor 6; None is refused), and holds the run-dir lock for its whole
+    run, so a second stage on the same run (or a live child) exits 3. Then:
 
     * a grid final, anchor or rand run: per planned checkpoint, the cache (``load_cache``,
       hash-checked) and, for Arm P primaries, the audit views; RD-A8 if any of them is
@@ -1013,12 +1055,13 @@ def cpu_stage(
       null (``audit_stats(cell_int, seed)``) and the GPU stage's attentive result; Arm S's head
       on the pooled test cache (``s_head_test_top1``). Each checkpoint's sidecar is written, then
       the rows of all checkpoints are staged as one batch (``results_io.stage_rows``);
-    * a sweep point: ``eval/sweep_point.json`` (P: probe seed 0 only, ``use_test=False``; S: the
-      count behind ``train_log.csv``'s repr ``val_metric``).
+    * a sweep point: ``eval/sweep_point.json`` (P: probe seed 0 only, ``use_test=False``, on the
+      train + val cache; S: the count behind ``train_log.csv``'s repr ``val_metric``), its n_val
+      the GPU stage's record.
 
     ``root`` is the R21 tree ``cfg`` was read from (``read_frozen_config(root=...)``); nothing is
-    written under it: rows are staged in ``run_dir`` and ``COMMIT_STAGED`` appends them.
-    ``data_root`` serves the S sweep's n_val (the manifest's val count) only.
+    written under it: rows are staged in ``run_dir`` and ``COMMIT_STAGED`` appends them. No data
+    root: the stage reads the run directory only.
     """
     run_dir = Path(run_dir)
     where = f"eval.stage cpu {run_dir.name}"
@@ -1032,7 +1075,7 @@ def cpu_stage(
     except RunLocked as e:
         return _refuse(where, str(e))
     try:
-        return _cpu_stage(run_dir, cfg, threads=threads, data_root=data_root)
+        return _cpu_stage(run_dir, cfg, threads=threads)
     except (StageRefused, StaleCache) as e:
         return _refuse(where, str(e))
     finally:
@@ -1042,20 +1085,54 @@ def cpu_stage(
 # --------------------------------------------------------------------------- P7
 
 
+def gc_run(run_dir: Path) -> list[Path]:
+    """The queue's ``GC`` of one run whose rows are committed (Task 22: ``cache.gc_cache``, a
+    ``gc`` event, state ``gc``): the pooled arrays go, ``meta.json`` and the audit files stay.
+    Returns what ``gc_cache`` deleted. Idempotent: a crash before the state write repeats it."""
+    run_dir = Path(run_dir)
+    gone = gc_cache(run_dir)
+    event(run_dir, "gc", SOURCE, paths=[p.relative_to(run_dir).as_posix() for p in gone])
+    write_status(run_dir, state="gc")
+    return gone
+
+
+def _commit_and_gc(run_dir: Path, results_csv: Path, where: str) -> int:
+    """R-T27c: what the queue would do after a ``RE_EVAL``: ``commit_staged`` then :func:`gc_run`,
+    under the run lock. A conflict with committed rows (``DuplicateKeyError``) is refused (3)."""
+    try:
+        fd = acquire_run_lock(run_dir)
+    except RunLocked as e:
+        return _refuse(where, str(e))
+    try:
+        commit_staged(run_dir, results_csv)
+        gc_run(run_dir)
+    except DuplicateKeyError as e:
+        return _refuse(where, f"the staged rows conflict with {results_csv}: {e}")
+    finally:
+        os.close(fd)
+    return EXIT_OK
+
+
 def reeval(
     phase: str,
     *,
     runs_root: Path,
     queues: Sequence[Path] | None = None,
     root: Path = REPO_ROOT,
-    data_root: Path = DEFAULT_DATA_ROOT,
 ) -> int:
     """P7 (R4): :func:`cpu_stage` for every done run with missing rows, over the train rows of
     ``queues``; None means the committed phase queues ``root/configs/queues/p{2..6}*.csv``.
 
     "Missing" is ``results_io.missing_rows`` of the run's ``expected_rows`` against
-    ``root/results/results.csv``; a run with no rows (a sweep point) is never re-evaluated.
-    Every such run is tried; the result is 0, or the first non-zero stage exit.
+    ``root/results/results.csv``; a run with no rows (a sweep point) is never re-evaluated. After
+    each successful stage the staged rows are committed to that file and the run is collected
+    (``commit_staged`` then :func:`gc_run`, R-T27c): P7's queue is one bench row, and the queue
+    reconciles only its own rows, so nothing else would commit them. A second P7 finds those rows
+    present and does nothing.
+
+    Exit: 2 for a usage error (the phase, or a config of ``root`` that does not read); 3 and an
+    immediate halt when staged rows conflict with committed ones (``DuplicateKeyError``);
+    otherwise every such run is tried and the result is 0, or the first non-zero stage exit.
     """
     if phase != P7:
         print(f"eval.stage reeval: usage: --phase {P7}, not {phase!r}", file=sys.stderr)
@@ -1065,7 +1142,8 @@ def reeval(
         return _refuse("eval.stage reeval", why)
     root, runs = repo_path(root), repo_path(runs_root)
     paths = sorted(root.glob("configs/queues/p[2-6]*.csv")) if queues is None else list(queues)
-    results = read_results(root / "results" / "results.csv")
+    results_csv = root / "results" / "results.csv"
+    results = read_results(results_csv)
     worst = EXIT_OK
     for path in paths:
         for row in read_queue(path):
@@ -1075,7 +1153,11 @@ def reeval(
             status = read_status(run_dir) if run_dir.is_dir() else None
             if status is None or status["state"] not in DONE_STATES:
                 continue
-            cfg = read_frozen_config(row.run_id, root=root)
+            try:
+                cfg = read_frozen_config(row.run_id, root=root)
+            except (ConfigError, OSError) as e:
+                print(f"eval.stage reeval {row.run_id}: usage: config: {e}", file=sys.stderr)
+                return EXIT_USAGE
             summary = _read_json(run_dir / SUMMARY_FILE)
             expected = expected_rows(
                 row.run_id,
@@ -1085,8 +1167,12 @@ def reeval(
             )
             if not missing_rows(results, expected):
                 continue
-            rc = cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS, root=root, data_root=data_root)
-            if rc != EXIT_OK and worst == EXIT_OK:
+            rc = cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS, root=root)
+            if rc == EXIT_OK:
+                rc = _commit_and_gc(run_dir, results_csv, f"eval.stage reeval {row.run_id}")
+                if rc != EXIT_OK:
+                    return rc  # a conflict with committed rows halts P7
+            elif worst == EXIT_OK:
                 worst = rc
     return worst
 
@@ -1098,8 +1184,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -I -m jepa_mu.eval.stage",
         description="The uncharged CPU evaluation stage (X1, R6): cpu RUN_DIR evaluates one run "
-        "(the queue's RE_EVAL); reeval --phase p7 evaluates every done run with missing rows. "
-        'Needs CUDA_VISIBLE_DEVICES="". Exit 0 done, 2 usage, 3 refused.',
+        "(the queue's RE_EVAL); reeval --phase p7 evaluates every done run with missing rows, "
+        'then commits and collects it. Needs CUDA_VISIBLE_DEVICES="". Exit 0 done, 2 usage, '
+        "3 refused.",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
     cpu = sub.add_parser("cpu", help="one run's CPU stage")
@@ -1110,20 +1197,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     for p in (cpu, re):
         p.add_argument("--root", type=Path, default=None,
                        help="holds configs/ and results/ (default: the repository; R21)")  # fmt: skip
-        p.add_argument("--data-root", type=Path, default=None, help="default: <repo>/data")
     args = ap.parse_args(argv)
     root = REPO_ROOT if args.root is None else repo_path(args.root)
-    data_root = DEFAULT_DATA_ROOT if args.data_root is None else repo_path(args.data_root)
     if args.cmd == "reeval":
         runs = repo_path(args.runs_root if args.runs_root is not None else "runs")
-        return reeval(args.phase, runs_root=runs, root=root, data_root=data_root)
+        return reeval(args.phase, runs_root=runs, root=root)
     run_dir = repo_path(args.run_dir)
     try:
         cfg = read_frozen_config(run_dir.name, root=root)
     except (ConfigError, OSError) as e:
         print(f"eval.stage cpu {run_dir.name}: usage: config: {e}", file=sys.stderr, flush=True)
         return EXIT_USAGE
-    return cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS, root=root, data_root=data_root)
+    return cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS, root=root)
 
 
 if __name__ == "__main__":

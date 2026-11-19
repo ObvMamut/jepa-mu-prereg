@@ -262,3 +262,26 @@ def test_audit_views_end_to_end_on_a_real_encoder():
     np.testing.assert_allclose(np.linalg.norm(v1, axis=1), 1.0, rtol=1e-5)
     r = audit_stats(v1, v2, 0, 0)
     assert r.n == 40
+
+
+def test_audit_views_hands_back_the_masks_it_used(monkeypatch):
+    """Task 27 (Minor 8): ``on_masks`` gets the very ``ValMasks`` whose context indices encoded the
+    two views, so ``audit.json``'s digests are of what was used, not of a rebuild."""
+    import jepa_mu.eval.retrieval_audit as ra
+
+    used = []
+
+    def fake_encode(enc, values, *, device, batch_size, visible_idx):
+        used.append(visible_idx)
+        return np.ones((values.shape[0], 2), dtype=np.float32)
+
+    monkeypatch.setattr(ra, "encode_pooled", fake_encode)
+    got = []
+    spec = MASK_SPECS["adult"]
+    audit_views(nn.Identity(), torch.zeros(300, 4, 3), np.arange(300), spec, device=CPU,
+                on_masks=got.append)  # fmt: skip
+    assert len(got) == 1
+    ctx = [b.ctx for d in got[0].draws for b in d]
+    assert all(a is b for a, b in zip(ctx, used, strict=True))  # the same tensor objects
+    ref = build_val_masks(spec, 300, n_draws=2, seed_base=protocol.AUDIT_MASK_SEEDS[0])
+    assert val_masks_digest(got[0]) == val_masks_digest(ref)

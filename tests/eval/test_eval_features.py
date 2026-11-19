@@ -169,3 +169,19 @@ def test_encode_tokens_restores_modes_and_guards():
     torch.backends.cuda.matmul.allow_tf32 = True
     with pytest.raises(RuntimeError, match="encode_tokens: TF32 must be off"):
         encode_tokens(enc, _values(2), device=CPU)
+
+
+def test_on_batch_once_per_chunk_changes_no_bit():
+    """Task 27 (R-T27a): ``on_batch`` runs after every chunk (the stage's heartbeat inside a long
+    extraction) and changes no output bit, for both extraction entry points."""
+    enc = _encoder("b1")
+    values = _values(12)
+    calls = []
+    pooled = encode_pooled(enc, values, device=CPU, batch_size=5, on_batch=lambda: calls.append(1))
+    assert len(calls) == 3  # chunks of 5, 5, 2
+    assert pooled.tobytes() == encode_pooled(enc, values, device=CPU, batch_size=5).tobytes()
+    calls.clear()
+    p, t = encode_tokens(enc, values, device=CPU, batch_size=5, on_batch=lambda: calls.append(1))
+    assert len(calls) == 3
+    p0, t0 = encode_tokens(enc, values, device=CPU, batch_size=5)
+    assert p.tobytes() == p0.tobytes() and t.tobytes() == t0.tobytes()

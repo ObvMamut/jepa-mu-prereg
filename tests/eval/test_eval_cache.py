@@ -457,3 +457,46 @@ def test_gc_removes_stale_rewrite_dirs(run_dir):
         f"primary/{k}.npy" for k in cache.ARRAY_NAMES
     )
     assert sorted(p.name for p in features.iterdir()) == ["primary"]
+
+
+TRAIN_VAL = ("train", "val")
+
+
+def test_train_val_cache_roundtrip_and_split_set_pinned(run_dir):
+    """Task 27 (R-T27e): ``splits=("train", "val")`` is a P sweep point's cache (X9: no test split),
+    written and read by the one writer and reader. The split set is part of what is pinned: a
+    train+val cache never reads as a three-split one, nor the reverse."""
+    arrays = {k: a for k, a in _arrays().items() if not k.startswith("test")}
+    d = write_cache(run_dir, "primary", arrays, _meta(), splits=TRAIN_VAL)
+    meta = read_meta(run_dir, "primary")
+    assert meta is not None
+    assert meta["split_sizes"] == {"train": 30, "val": 8}
+    assert meta["nonfinite"] == {"train": 0, "val": 0}
+    assert set(meta["array_sha256"]) == {"train", "val", "train_y", "val_y"}
+    assert sorted(p.name for p in d.iterdir()) == sorted(
+        [*(f"{k}.npy" for k in arrays), "meta.json"]
+    )
+    assert cache_complete(run_dir, "primary", weights_sha256=WSHA, splits=TRAIN_VAL)
+    assert not cache_complete(run_dir, "primary", weights_sha256=WSHA)  # default: all three
+    got = load_cache(run_dir, "primary", weights_sha256=WSHA, splits=TRAIN_VAL)
+    assert {k: v.tobytes() for k, v in got.items()} == {k: v.tobytes() for k, v in arrays.items()}
+    with pytest.raises(StaleCache, match="splits"):
+        load_cache(run_dir, "primary", weights_sha256=WSHA)
+    write_cache(run_dir, "primary", _arrays(), _meta())  # three splits again
+    with pytest.raises(StaleCache, match="splits"):
+        load_cache(run_dir, "primary", weights_sha256=WSHA, splits=TRAIN_VAL)
+    assert not cache_complete(run_dir, "primary", weights_sha256=WSHA, splits=TRAIN_VAL)
+
+
+def test_splits_keyword_validated(run_dir):
+    arrays = _arrays()
+    with pytest.raises(ValueError, match="missing"):  # the default still wants the test split
+        write_cache(run_dir, "primary", {k: arrays[k] for k in arrays if "test" not in k}, _meta())
+    with pytest.raises(ValueError, match="unexpected"):  # arrays beyond the split set
+        write_cache(run_dir, "primary", arrays, _meta(), splits=TRAIN_VAL)
+    for bad in ((), ("train", "train"), ("train", "holdout"), ("val", "train")):
+        with pytest.raises(ValueError, match="splits"):
+            write_cache(run_dir, "primary", arrays, _meta(), splits=bad)
+        with pytest.raises(ValueError, match="splits"):
+            load_cache(run_dir, "primary", weights_sha256=WSHA, splits=bad)
+    assert not cache_dir(run_dir, "primary").exists()

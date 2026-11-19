@@ -558,6 +558,29 @@ def test_load_eval_split_same_bytes(data_root):
     )
 
 
+def test_tokenizer_spec_and_split_set_sha256_are_the_loaders(data_root, monkeypatch):
+    """Task 27 (R-T27e): the evaluation stage builds encoders from ``tokenizer_spec`` and keys its
+    cache on ``split_set_sha256``; the loaders use the same two, and neither reads an array."""
+    _fake(data_root, "cifar100", (3, 32, 32), np.float32, 2)
+    _fake_adult(data_root)
+    for pool, data in (("cifar100pis0020", "cifar100"), ("adult", "adult")):
+        td = load_train_data(pool, data, data_root)
+        ev = load_eval_split(_cfg(pool, data), data_root)
+        manifest = registry.read_manifest(data, data_root)
+        with monkeypatch.context() as m:
+            m.setattr(registry, "load_arrays", lambda *a, **k: pytest.fail("read an array"))
+            assert tdata.tokenizer_spec(pool, data, data_root) == td.spec
+            assert tdata.split_set_sha256(data, data_root) == ev.split_sha256
+        assert (
+            ev.split_sha256
+            == hashlib.sha256(canonical_json(manifest["split_sha256"]).encode()).hexdigest()
+        )
+    with pytest.raises(FileNotFoundError, match="manifest"):
+        tdata.tokenizer_spec("forda", "forda", data_root)
+    with pytest.raises(FileNotFoundError, match="manifest"):
+        tdata.split_set_sha256("forda", data_root)
+
+
 def test_load_eval_split_pool_and_data_slugs_and_checks(data_root):
     _fake(data_root, "cifar100", (3, 32, 32), np.float32, 2)
     ev = load_eval_split(_cfg("cifar100pis0020", "cifar100"), data_root)

@@ -159,6 +159,30 @@ def _split_tensors(spec: TokenizerSpec, arrays: dict[str, np.ndarray]) -> SplitT
     )
 
 
+def _manifest(data_slug: str, data_root: Path) -> dict:
+    manifest = registry.read_manifest(data_slug, data_root)
+    if manifest is None:
+        path = registry.manifest_path(data_slug, data_root)
+        raise FileNotFoundError(f"{data_slug}: no manifest at {path}")
+    return manifest
+
+
+def tokenizer_spec(pool_slug: str, data_slug: str, data_root: Path) -> TokenizerSpec:
+    """The tokenizer of pool row ``pool_slug`` over ``data_slug``, from the manifest alone (no
+    array is read): the spec ``load_train_data`` tokenizes with, so an encoder built from it fits
+    that run's tensors (the evaluation stage builds its encoders this way). ``FileNotFoundError``
+    without a manifest."""
+    return spec_for(pool_slug, _manifest(data_slug, data_root))
+
+
+def split_set_sha256(data_slug: str, data_root: Path) -> str:
+    """sha256 of ``canonical_json(manifest["split_sha256"])``: one id for every split-index file
+    (train, val, test, medprobe, mu_subsample), from the manifest alone. ``EvalSplits.split_sha256``
+    is this value, and the feature cache pins it. ``FileNotFoundError`` without a manifest."""
+    manifest = _manifest(data_slug, data_root)
+    return hashlib.sha256(canonical_json(manifest["split_sha256"]).encode("utf-8")).hexdigest()
+
+
 def load_train_data(pool_slug: str, data_slug: str, data_root: Path) -> TrainData:
     """Load and tokenize the train and validation splits of ``data_slug`` for pool row
     ``pool_slug``, plus the hash-checked medprobe index. Never reads the test split (R15).
@@ -171,7 +195,7 @@ def load_train_data(pool_slug: str, data_slug: str, data_root: Path) -> TrainDat
         raise KeyError(f"{pool_slug!r} is not a 03 §1b pool row (no MASK_SPECS entry)")
     raw = {s: registry.load_arrays(data_slug, s, data_root) for s in ("train", "val")}
     manifest = registry.read_manifest(data_slug, data_root)  # present: load_arrays needed it
-    spec = spec_for(pool_slug, manifest)
+    spec = tokenizer_spec(pool_slug, data_slug, data_root)
     mask_spec = MASK_SPECS[pool_slug]
     if mask_spec.n_tokens != spec.n_tokens:
         raise ValueError(f"{pool_slug}: tokenizer has {spec.n_tokens} tokens, mask "
@@ -203,8 +227,7 @@ class EvalSplits:
     test: SplitTensors
     medprobe_idx: np.ndarray  # int64 indices into the train split
     n_classes: int
-    # sha256 of canonical_json(manifest["split_sha256"]): one id for every split-index file
-    # (train, val, test, medprobe, mu_subsample) the features were extracted under.
+    # split_set_sha256(): one id for every split-index file the features were extracted under.
     split_sha256: str
 
 
@@ -220,16 +243,13 @@ def load_eval_split(cfg: RunConfig, data_root: Path) -> EvalSplits:
     test = _split_tensors(td.spec, registry.load_arrays(td.data_slug, "test", data_root))
     if len(test) and (test.y.min() < 0 or test.y.max() >= td.n_classes):
         raise ValueError(f"{td.data_slug}: test labels outside [0, {td.n_classes})")
-    manifest = registry.read_manifest(td.data_slug, data_root)
     return EvalSplits(
         train=td.train,
         val=td.val,
         test=test,
         medprobe_idx=td.medprobe_idx,
         n_classes=td.n_classes,
-        split_sha256=hashlib.sha256(
-            canonical_json(manifest["split_sha256"]).encode("utf-8")
-        ).hexdigest(),
+        split_sha256=split_set_sha256(td.data_slug, data_root),
     )
 
 

@@ -17,6 +17,10 @@ and ``mediators.snapshots.take_snapshot`` both refuse to run without it (``requi
 **Mode.** The encoder runs in eval mode and every submodule's own ``training`` flag is restored
 afterwards, so a snapshot inside a training epoch leaves the training state as it found it. (No
 family has a BatchNorm or dropout today, so eval mode changes no number yet; it stays pinned.)
+
+**Heartbeat.** ``on_batch`` (optional, no arguments) runs after every chunk: the evaluation
+stage's beat, so a long extraction inside the run child is not mistaken for a hang (Task 27). It
+is given nothing, so no output bit can depend on it.
 """
 
 import hashlib
@@ -52,12 +56,14 @@ def _forward_batches[T](
     batch_size: int,
     visible_idx: torch.Tensor | None,
     per_batch: Callable[[torch.Tensor], T],
+    on_batch: Callable[[], None] | None = None,
 ) -> list[T]:
     """The one extraction forward (G-A5: ``encode_pooled`` and ``encode_tokens`` share it, so the
     two cannot drift): validate, eval mode, fp32 with autocast off, ``batch_size`` row chunks.
 
     ``per_batch`` gets each chunk's ``(b, T, d)`` float32 encoder output on ``device`` and returns
     what to keep (already moved to the CPU); results come back in row order. Modes are restored.
+    ``on_batch()`` runs after each chunk's ``per_batch``.
     """
     require_tf32_off(where)
     if batch_size < 1:
@@ -76,6 +82,8 @@ def _forward_batches[T](
                 v = values[i : i + batch_size].to(device=device, dtype=torch.float32)
                 idx = None if visible_idx is None else visible_idx[i : i + batch_size].to(device)
                 out.append(per_batch(encoder(v, idx).float()))
+                if on_batch is not None:
+                    on_batch()
     finally:
         for m, training in modes:
             m.training = training
@@ -90,6 +98,7 @@ def encode_pooled(
     device: torch.device,
     batch_size: int = 512,
     visible_idx: torch.Tensor | None = None,
+    on_batch: Callable[[], None] | None = None,
 ) -> np.ndarray:
     """``(n, d_fam)`` float32, C-order: ``encoder(values, visible_idx).float().mean(dim=1)``.
 
@@ -106,6 +115,7 @@ def encode_pooled(
         batch_size=batch_size,
         visible_idx=visible_idx,
         per_batch=lambda tok: tok.mean(dim=1).cpu(),
+        on_batch=on_batch,
     )
     return np.ascontiguousarray(torch.cat(pooled).numpy(), dtype=np.float32)
 
@@ -117,6 +127,7 @@ def encode_tokens(
     *,
     device: torch.device,
     batch_size: int = EXTRACT_BATCH,
+    on_batch: Callable[[], None] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """``(pooled (n, d), tokens (n, T, d))`` float32, C-order, from ONE forward per chunk.
 
@@ -150,6 +161,7 @@ def encode_tokens(
         batch_size=batch_size,
         visible_idx=None,
         per_batch=keep,
+        on_batch=on_batch,
     )
     return out["pooled"].numpy(), out["tokens"].numpy()
 

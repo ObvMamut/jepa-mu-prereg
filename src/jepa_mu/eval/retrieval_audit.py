@@ -17,6 +17,7 @@ Frozen readings implemented here, each as its one reading:
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,7 +35,7 @@ from jepa_mu.eval.protocol import (
     AUDIT_N_PERM,
     AUDIT_PCTL,
 )
-from jepa_mu.train.data import build_val_masks
+from jepa_mu.train.data import ValMasks, build_val_masks
 
 # Cosine is the dot product only for unit rows; ``l2_normalize`` leaves a zero row zero. The
 # measured max deviation of ``audit_views`` output from unit norm is 1.2e-7. Normalizing again
@@ -59,12 +60,15 @@ def audit_views(
     mask_spec: MaskSpec,
     *,
     device: torch.device,
+    on_masks: Callable[[ValMasks], None] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The two L2-normalized float32 ``(n, d)`` views of the ``medprobe`` rows, in index order.
 
     ``values`` is the train split's raw tokens; ``medprobe_idx`` selects the audit rows. Draw 0 of
     ``build_val_masks(spec, n, n_draws=2, seed_base=1001)`` masks view 1 and draw 1 (seed 1002)
     view 2; batch j encodes ``idx[256j : 256j + m]`` with draw v's batch-j context indices.
+    ``on_masks`` (optional) is handed that ``ValMasks`` once, before any encoding: the evaluation
+    stage records its digests in ``audit.json`` from the masks actually used (Task 27).
     """
     idx = np.asarray(medprobe_idx, dtype=np.int64)
     if idx.ndim != 1 or idx.size == 0:
@@ -73,6 +77,8 @@ def audit_views(
     masks = build_val_masks(
         mask_spec, n, n_draws=2, seed_base=AUDIT_MASK_SEEDS[0], batch=AUDIT_BATCH
     )
+    if on_masks is not None:
+        on_masks(masks)
     views = []
     for draw in masks.draws:
         parts = []

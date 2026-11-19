@@ -37,6 +37,9 @@ touch. ``_init_linear`` repeats its rule (Kaiming-uniform with ``a = sqrt(5)`` f
 takes any ``HeadFactory`` (``linear_head`` is today's), over ``(n, d)`` or ``(n, T, d)`` inputs and
 any device; ``fit`` is its one-LR, linear-head case and is bitwise what it always was.
 ``run_protocol`` takes ``probe_seeds`` (the sweep passes ``(0,)``), ``make_head`` and ``device``.
+Both take ``on_epoch``, a callback run once after every epoch of every lockstep LR group: the
+evaluation stage's heartbeat (Task 27), so a long attentive fit is not mistaken for a hang. It is
+called with no arguments and is given nothing, so it can touch no RNG or tensor of the fit.
 
 **One hazard, kept as a loud error.** BatchNorm in train mode cannot normalise a batch of one row.
 With ``drop_last=False`` that happens when ``n % batch == 1``. Dropping or padding that row would
@@ -149,6 +152,7 @@ def fit_heads(
     device: torch.device = CPU,
     epochs: int = PROBE_EPOCHS,
     batch: int = PROBE_BATCH,
+    on_epoch: Callable[[], None] | None = None,
 ) -> dict[float, nn.Module]:
     """One head per LR, stepped in lockstep on shared batches; returns them in ``lrs`` order.
 
@@ -173,6 +177,9 @@ def fit_heads(
 
     **One n-eligibility rule for every head.** ``n % batch == 1`` is refused for all heads, with
     or without BatchNorm, so a probe's eligibility never depends on which head is fitted.
+
+    ``on_epoch()`` (optional) runs after each epoch's last step, ``epochs`` times in all; it gets
+    no argument, so the fit's bits cannot depend on it (``test_on_epoch_changes_no_bit``).
     """
     xt, yt = _as_tensors(x, y)
     n, d = xt.shape[0], xt.shape[-1]
@@ -211,6 +218,8 @@ def fit_heads(
                 loss.backward()
                 opt.step()
             k += 1
+        if on_epoch is not None:
+            on_epoch()
     return dict(zip(lrs, heads, strict=True))
 
 
@@ -287,6 +296,7 @@ def run_protocol(
     make_head: HeadFactory = linear_head,
     device: torch.device = CPU,
     threads: int | None = None,
+    on_epoch: Callable[[], None] | None = None,
 ) -> ProbeResult:
     """3 LRs x ``probe_seeds`` fits on ``train``, LR picked on ``val``, optional test read.
 
@@ -295,6 +305,8 @@ def run_protocol(
     ``z["test"]`` is read nowhere else, so ``z`` may lack the key when ``use_test`` is False.
     The default (3 probe seeds, linear head, CPU) is the frozen 9-fit protocol, unchanged; the
     sweep passes ``probe_seeds=(0,)``, which reuses probe seed 0's streams exactly (prereg:2069).
+    ``on_epoch`` goes to every probe seed's ``fit_heads``: ``PROBE_EPOCHS * len(probe_seeds)``
+    calls.
     """
     if not probe_seeds:
         raise ValueError("no probe seeds")
@@ -308,7 +320,14 @@ def run_protocol(
                 return probe_rngs(cell, arm, seed, probe_seed)
 
             fitted = fit_heads(
-                make_head, z["train"], y["train"], n_classes, PROBE_LRS, rngs, device=device
+                make_head,
+                z["train"],
+                y["train"],
+                n_classes,
+                PROBE_LRS,
+                rngs,
+                device=device,
+                on_epoch=on_epoch,
             )
             for lr in PROBE_LRS:
                 heads[(lr, probe_seed)] = fitted[lr]

@@ -512,3 +512,40 @@ def test_run_protocol_generic_head_matches_linear_default():
     two = lp.run_protocol(z, y, c, KEY, use_test=True, probe_seeds=(1, 2), threads=1)
     assert two.test_correct is not None and len(two.test_correct) == 2
     assert two.val_correct == {lr: v[1:] for lr, v in ref.val_correct.items()}
+
+
+def test_on_epoch_changes_no_bit():
+    """Task 27 (R-T27a): ``on_epoch`` runs once per epoch of every lockstep LR group, and the fit
+    is the golden one bit for bit, at 1 and at 4 threads, with the same streams left behind."""
+    z, y = _golden_task()
+    for threads, sha in GOLDEN_FIT_SHA.items():
+        rngs = lp.probe_rngs(0, Arm.JEPA, 0, 0)
+        calls = []
+        torch.manual_seed(1234)
+        lp.LinearProbe(192, 2)
+        after_ctor = torch.get_rng_state()
+        torch.manual_seed(1234)
+        with lp._threads(threads):
+            heads = lp.fit_heads(
+                lp.linear_head,
+                z,
+                y,
+                2,
+                (1e-3,),
+                lambda r=rngs: r,
+                on_epoch=lambda c=calls: c.append(1),
+            )
+        assert _state_sha(heads[1e-3]) == sha
+        assert len(calls) == protocol.PROBE_EPOCHS
+        assert torch.equal(torch.get_rng_state(), after_ctor)
+        ref = lp.probe_rngs(0, Arm.JEPA, 0, 0)[1]
+        for _ in range(protocol.PROBE_EPOCHS):
+            ref.permutation(len(y))
+        assert rngs[1].bit_generator.state == ref.bit_generator.state
+    zs, ys, c = _protocol_fixture()
+    calls = []
+    res = lp.run_protocol(
+        zs, ys, c, KEY, use_test=True, threads=1, on_epoch=lambda: calls.append(1)
+    )
+    assert _protocol_summary(res) == GOLDEN_PROTOCOL
+    assert len(calls) == protocol.PROBE_EPOCHS * len(protocol.PROBE_SEEDS)

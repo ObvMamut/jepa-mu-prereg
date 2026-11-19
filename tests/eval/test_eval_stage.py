@@ -20,6 +20,7 @@ import json
 import math
 import os
 import random
+import time
 from pathlib import Path
 
 import numpy as np
@@ -28,21 +29,36 @@ import torch
 from fixtures.grid_root import grid_config, make_root
 
 from jepa_mu.analysis import results_io as rio
+from jepa_mu.data.masks import MASK_SPECS
 from jepa_mu.data.tokenizers import TOKENIZER_SPECS
 from jepa_mu.eval import stage
 from jepa_mu.eval.attentive import AttentiveProbe
 from jepa_mu.eval.cache import SPLITS, cache_dir, read_meta, write_cache
 from jepa_mu.eval.features import encoder_sha256
-from jepa_mu.eval.protocol import CPU_PROBE_THREADS, PROBE_LRS
+from jepa_mu.eval.protocol import (
+    AUDIT_BATCH,
+    AUDIT_MASK_SEEDS,
+    CPU_PROBE_THREADS,
+    PROBE_EPOCHS,
+    PROBE_LRS,
+    PROBE_SEEDS,
+)
 from jepa_mu.models.encoders import build_encoder
 from jepa_mu.runner.queue import git_head
-from jepa_mu.runner.run import try_exclusive_lock, write_status
+from jepa_mu.runner.run import read_status, try_exclusive_lock, write_status
 from jepa_mu.runner.sweep import read_frozen_config, read_point_record
 from jepa_mu.train.checkpoint import write_weights
-from jepa_mu.train.data import load_eval_split, load_train_data
+from jepa_mu.train.data import (
+    ValMasks,
+    build_val_masks,
+    load_eval_split,
+    load_train_data,
+    val_masks_digest,
+)
 from jepa_mu.utils.hashing import sha256_file
 from jepa_mu.utils.log import decode_csv_lines, encode_csv_line, rows_as_dicts
 from jepa_mu.utils.seeding import CUBLAS_WORKSPACE_CONFIG
+from jepa_mu.utils.store import DuplicateKeyError
 
 REPO = Path(__file__).resolve().parents[2]
 SIZES = {"train": 300, "val": 40, "test": 20}  # FordA's fake splits: n_val 40, n_test 20
@@ -229,6 +245,10 @@ def craft_audit(run_dir: Path, *, nan_row: int | None = None, n: int = 64) -> No
     (d / "audit.json").write_text(json.dumps({"n": n, "val_masks_digest": ["a", "b"]}))
 
 
+def _write(path: Path, doc: dict) -> None:
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
 def staged(run_dir: Path) -> list[dict[str, str]]:
     path = run_dir / rio.STAGED
     return rows_as_dicts(decode_csv_lines(path.read_bytes()), path)
@@ -256,7 +276,7 @@ def test_rd_a8_nonfinite_majority(world, monkeypatch, where):
     monkeypatch.setattr(stage, "run_protocol", _no_fit)
     monkeypatch.setattr(stage, "knn_correct", _no_fit)
 
-    assert stage.cpu_stage(run_dir, cfg, threads=1) == 0
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 0
 
     meta = read_meta(run_dir, "primary")
     want_nonfinite = (
@@ -384,42 +404,231 @@ def test_cpu_stage_refusals(world, monkeypatch, capsys):
     run_dir, cfg = _ready_rand(world)
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")  # a visible GPU
-    assert stage.cpu_stage(run_dir, cfg, threads=1) == 3
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 3
     assert "CUDA_VISIBLE_DEVICES" in capsys.readouterr().err
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     assert stage.cpu_stage(run_dir, cfg, threads=None) == 3  # G-A13: None is refused
+    assert stage.cpu_stage(run_dir, cfg, threads=1) == 3  # Minor 6: only the pin itself
+    assert stage.cpu_stage(run_dir, cfg, threads=True) == 3
     fd = try_exclusive_lock(run_dir / ".run.lock")  # a second stage (or the child) holds it
     try:
-        assert stage.cpu_stage(run_dir, cfg, threads=1) == 3
+        assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 3
     finally:
         os.close(fd)
     assert not (run_dir / rio.STAGED).exists()
-    assert stage.cpu_stage(run_dir, cfg, threads=1) == 0  # nothing else was wrong
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 0  # nothing else was wrong
     assert len(staged(run_dir)) == 15  # linear 9 + 3, knn 3
 
 
 # --------------------------------------------------------------------------- the GPU stage
 
 
+def _gpu(world: World, run_dir: Path, cfg, beat=lambda f: None) -> dict:
+    return stage.gpu_stage(run_dir, cfg, device=CPU, beat=beat, data_root=world.data_root)
+
+
 def test_gpu_stage_skips_complete_cache(world, monkeypatch):
     run_dir, cfg = make_run(world, P1)
-    first = stage.gpu_stage(
-        run_dir, cfg, device=CPU, beat=lambda f: None, data_root=world.data_root
-    )
+    masks = []
+    real_views = stage.audit_views
+
+    def views_spy(*a, on_masks, **kw):
+        return real_views(*a, on_masks=lambda m: masks.append(m) or on_masks(m), **kw)
+
+    monkeypatch.setattr(stage, "audit_views", views_spy)
+    first = _gpu(world, run_dir, cfg)
     assert first["checkpoints"]["primary"]["extracted"] is True
-    assert (cache_dir(run_dir, "primary") / "audit.npz").is_file()
-    meta = (cache_dir(run_dir, "primary") / "meta.json").read_bytes()
+    d = cache_dir(run_dir, "primary")
+    assert (d / "audit.npz").is_file()
+    meta = (d / "meta.json").read_bytes()
     assert json.loads(meta)["weights_sha256"] == sha256_file(run_dir / "primary.pt")
+    # Minor 8: audit.json's digests are of the masks audit_views used, one per view, which are
+    # A T8's one-draw masks at seeds 1001 and 1002 (n = len(medprobe), RD-A4).
+    [used] = masks
+    audit = json.loads((d / "audit.json").read_text())
+    assert audit["val_masks_digest"] == [val_masks_digest(ValMasks((v,))) for v in used.draws]
+    n = audit["n"]
+    spec = MASK_SPECS[cfg.run.pool_slug]
+    assert audit["val_masks_digest"] == [
+        val_masks_digest(build_val_masks(spec, n, n_draws=1, seed_base=s, batch=AUDIT_BATCH))
+        for s in AUDIT_MASK_SEEDS
+    ]
 
     for name in ("encode_pooled", "encode_tokens", "audit_views", "load_eval_split"):
         monkeypatch.setattr(stage, name, _no_fit)
-    again = stage.gpu_stage(
-        run_dir, cfg, device=CPU, beat=lambda f: None, data_root=world.data_root
-    )
+    t0 = time.monotonic()
+    again = _gpu(world, run_dir, cfg)
+    elapsed = time.monotonic() - t0
     assert again["checkpoints"]["primary"]["extracted"] is False
-    assert (cache_dir(run_dir, "primary") / "meta.json").read_bytes() == meta
+    assert (d / "meta.json").read_bytes() == meta
     rec = json.loads((run_dir / stage.GPU_STAGE_FILE).read_text())
-    assert rec["wall_s"] >= 0 and set(rec["checkpoints"]) == {"primary"}
+    assert rec == again and set(rec["checkpoints"]) == {"primary"}
+    # R-T27b (R5): a skip-only second call adds its own wall time to the first's, never lowers it
+    assert first["wall_s"] < again["wall_s"] <= first["wall_s"] + elapsed
+
+
+def test_gpu_stage_skip_verifies_the_cache_bytes(world, monkeypatch):
+    # Minor 2: a complete-looking cache whose array no longer hashes to meta.json is not
+    # skipped: it is re-extracted, and the re-extraction (same weights, same splits) reproduces
+    # the recorded bytes, so the G-A5 check passes and the cache is whole again.
+    run_dir, cfg = make_run(world, P1)
+    _gpu(world, run_dir, cfg)
+    d = cache_dir(run_dir, "primary")
+    good, meta = (d / "val.npy").read_bytes(), (d / "meta.json").read_bytes()
+    (d / "val.npy").write_bytes(good[:-4] + b"\0\0\0\0")
+    rec = _gpu(world, run_dir, cfg)
+    assert rec["checkpoints"]["primary"]["extracted"] is True
+    assert (d / "val.npy").read_bytes() == good
+    assert (
+        json.loads((d / "meta.json").read_bytes())["array_sha256"]
+        == json.loads(meta)["array_sha256"]
+    )
+
+
+def test_data_root_is_required(world):
+    # R-T27d: no default data root on the GPU side, so a forgotten one cannot read <repo>/data.
+    run_dir, cfg = make_run(world, R0)
+    with pytest.raises(TypeError, match="data_root"):
+        stage.build_rand_primary(cfg, run_dir, device=CPU)
+    with pytest.raises(TypeError, match="data_root"):
+        stage.load_encoder(run_dir, cfg, "primary", device=CPU)
+    with pytest.raises(TypeError, match="data_root"):
+        stage.gpu_stage(run_dir, cfg, device=CPU, beat=lambda f: None)
+
+
+class _FakeClock:
+    """``runner.run``'s ``time`` with a settable ``monotonic`` (everything else is the real one)."""
+
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def test_heartbeat_inside_extraction_and_attentive_fit(world, monkeypatch):
+    """R-T27a: the real rate-limited beat writer (60 s) against a fake slow fit whose every epoch
+    takes 61 s gets at least one written beat per epoch of every probe seed; the data load is
+    bracketed by beats and every extraction chunk beats; the CPU fit runs under the pin (Minor 7).
+    """
+    from jepa_mu.runner import run as run_mod
+
+    run_dir, cfg = make_run(world, P0)
+    write_status(run_dir, state="evaluating")
+    clock = _FakeClock()
+    monkeypatch.setattr(run_mod, "time", clock)
+    writes = []
+    real_merge = run_mod._merge_write
+
+    def merge(*a, **kw):
+        writes.append(clock.t)
+        return real_merge(*a, **kw)
+
+    monkeypatch.setattr(run_mod, "_merge_write", merge)
+    writer = run_mod.beat_writer(run_dir, 60.0)
+    log = []
+
+    def beat(fields):
+        log.append("beat")
+        writer(fields)
+
+    real_load, real_tokens, real_fit = (
+        stage.load_eval_split,
+        stage.encode_tokens,
+        stage.run_protocol,
+    )
+
+    def load(*a, **kw):
+        log.append("load")
+        return real_load(*a, **kw)
+
+    def tokens(*a, on_batch, **kw):
+        return real_tokens(*a, on_batch=lambda: log.append("batch") or on_batch(), **kw)
+
+    per_epoch = []
+
+    def slow_fit(*a, on_epoch, threads, **kw):
+        assert threads == CPU_PROBE_THREADS  # Minor 7: the CPU attentive fit is pinned too
+
+        def epoch():
+            clock.t += 61.0  # this epoch took 61 s
+            before = len(writes)
+            on_epoch()
+            per_epoch.append(len(writes) - before)
+
+        return real_fit(*a, on_epoch=epoch, threads=threads, **kw)
+
+    monkeypatch.setattr(stage, "load_eval_split", load)
+    monkeypatch.setattr(stage, "encode_tokens", tokens)
+    monkeypatch.setattr(stage, "run_protocol", slow_fit)
+    rec = _gpu(world, run_dir, cfg, beat=beat)
+
+    assert len(per_epoch) == PROBE_EPOCHS * len(PROBE_SEEDS)
+    assert min(per_epoch) >= 1  # a beat written in every epoch
+    i = log.index("load")
+    assert log[i - 1] == "beat" and log[i + 1] == "beat"  # the first window is bracketed
+    batches = [j for j, x in enumerate(log) if x == "batch"]
+    assert len(batches) == len(SPLITS)  # one chunk per split at these sizes
+    assert all(log[j + 1] == "beat" for j in batches)
+    assert rec["attentive"]["chosen_lr"] is not None
+
+
+def test_attentive_missing_reextracts_tokens_and_fits(world, monkeypatch):
+    # Minor 11 (positive case): the cache stands but the attentive record is gone (a crash after
+    # the cache, before the fit). The tokens are re-extracted, their pooled bytes reproduce the
+    # cache (G-A5 passes), the cache is not rewritten, and the fit runs to the same result.
+    run_dir, cfg = make_run(world, P0)
+    first = _gpu(world, run_dir, cfg)
+    d = cache_dir(run_dir, "primary")
+    meta = (d / "meta.json").read_bytes()
+    doc = json.loads((run_dir / stage.GPU_STAGE_FILE).read_text())
+    _write(run_dir / stage.GPU_STAGE_FILE, doc | {"attentive": None})
+    seen = []
+    real_tokens = stage.encode_tokens
+    monkeypatch.setattr(
+        stage, "encode_tokens", lambda *a, **kw: seen.append(1) or real_tokens(*a, **kw)
+    )
+    again = _gpu(world, run_dir, cfg)
+    assert len(seen) == len(SPLITS)
+    assert again["checkpoints"]["primary"]["extracted"] is False
+    assert (d / "meta.json").read_bytes() == meta
+    assert again["attentive"] == first["attentive"]
+    assert again["wall_s"] > doc["wall_s"]
+
+
+def test_p0_rerun_reuses_the_attentive_record(world, monkeypatch):
+    # Minor 3 + Minor 11: gpu_stage.json is written after each checkpoint, so a crash in hfix
+    # keeps the primary's attentive record; the next call refits nothing for the primary, and a
+    # third call is a pure skip that still carries the record. wall_s only grows.
+    run_dir, cfg = make_run(world, P0)
+    real_ckpt = stage._gpu_checkpoint
+
+    def crash_in_hfix(rd, c, summary, ckpt, **kw):
+        if ckpt == "hfix":
+            raise KeyboardInterrupt("the child died in the hfix checkpoint")
+        return real_ckpt(rd, c, summary, ckpt, **kw)
+
+    monkeypatch.setattr(stage, "_gpu_checkpoint", crash_in_hfix)
+    with pytest.raises(KeyboardInterrupt):
+        _gpu(world, run_dir, cfg)
+    crashed = json.loads((run_dir / stage.GPU_STAGE_FILE).read_text())
+    assert set(crashed["checkpoints"]) == {"primary"} and crashed["attentive"]["chosen_lr"]
+    monkeypatch.setattr(stage, "_gpu_checkpoint", real_ckpt)
+
+    monkeypatch.setattr(stage, "run_protocol", _no_fit)  # the record is reused, never refit
+    resumed = _gpu(world, run_dir, cfg)
+    assert resumed["attentive"] == crashed["attentive"]
+    assert resumed["checkpoints"]["primary"]["extracted"] is False
+    assert resumed["checkpoints"]["hfix"]["extracted"] is True
+    for name in ("encode_pooled", "encode_tokens", "audit_views", "load_eval_split"):
+        monkeypatch.setattr(stage, name, _no_fit)
+    third = _gpu(world, run_dir, cfg)
+    assert third["attentive"] == crashed["attentive"]
+    assert not any(third["checkpoints"][c]["extracted"] for c in ("primary", "hfix"))
+    assert crashed["wall_s"] < resumed["wall_s"] < third["wall_s"]
 
 
 def test_gpu_stage_refuses_token_sha_mismatch(world, monkeypatch):
@@ -447,9 +656,18 @@ def test_sweep_point_records(world, monkeypatch):
     run_dir, cfg = make_run(world, P_SWEEP)
     assert stage.plan_checkpoints(cfg, _summary(cfg)) == ("primary",)
     monkeypatch.setattr(stage, "load_eval_split", _no_fit)  # the test split is never read
-    stage.gpu_stage(run_dir, cfg, device=CPU, beat=lambda f: None, data_root=world.data_root)
-    names = sorted(p.name for p in (run_dir / "features").rglob("*.npy"))
-    assert names == ["train.npy", "train_y.npy", "val.npy", "val_y.npy"]
+    rec = _gpu(world, run_dir, cfg)
+    assert rec["n_val"] == SIZES["val"] and rec["checkpoints"]["primary"]["extracted"] is True
+    # R-T27e: the one cache, features/primary/ with the split set (train, val), meta.json last
+    names = sorted(p.relative_to(run_dir).as_posix() for p in (run_dir / "features").rglob("*"))
+    want = ["train.npy", "train_y.npy", "val.npy", "val_y.npy", "meta.json"]
+    assert names == sorted(["features/primary", *(f"features/primary/{n}" for n in want)])
+    assert read_meta(run_dir, "primary")["split_sizes"] == {"train": 300, "val": 40}
+    meta = (cache_dir(run_dir, "primary") / "meta.json").read_bytes()
+    with monkeypatch.context() as m:  # a second call is a verified skip
+        m.setattr(stage, "encode_pooled", _no_fit)
+        assert _gpu(world, run_dir, cfg)["checkpoints"]["primary"]["extracted"] is False
+    assert (cache_dir(run_dir, "primary") / "meta.json").read_bytes() == meta
 
     seen = []
     real = stage.run_protocol
@@ -461,7 +679,7 @@ def test_sweep_point_records(world, monkeypatch):
         return res
 
     monkeypatch.setattr(stage, "run_protocol", spy)
-    assert stage.cpu_stage(run_dir, cfg, threads=1) == 0
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 0
     [(kw, res)] = seen
     assert kw["use_test"] is False and tuple(kw["probe_seeds"]) == (0,)
     point = read_point_record(run_dir)
@@ -469,6 +687,9 @@ def test_sweep_point_records(world, monkeypatch):
     assert point.count == max(res.val_correct[lr][0] for lr in PROBE_LRS)
     assert point.n_val == SIZES["val"] and point.finite and point.lr == 1e-3
     assert not (run_dir / rio.STAGED).exists()  # a sweep has no rows (D24)
+    doc = json.loads((run_dir / stage.GPU_STAGE_FILE).read_text())
+    _write(run_dir / stage.GPU_STAGE_FILE, doc | {"n_val": SIZES["val"] - 1})
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 3  # not the cache's
 
     # S: the count behind the head's val_metric, read from train_log.csv's repr cell.
     s_dir, s_cfg = make_run(world, S_SWEEP)
@@ -481,17 +702,28 @@ def test_sweep_point_records(world, monkeypatch):
         + encode_csv_line(("2", cell))
     )
     (s_dir / "train_log.csv").write_bytes(log)
-    assert stage.cpu_stage(s_dir, s_cfg, threads=1, data_root=world.data_root) == 0
+    # R-T27d: n_val is the GPU stage's record, so the CPU stage reads no data root
+    assert stage.cpu_stage(s_dir, s_cfg, threads=CPU_PROBE_THREADS) == 3  # not recorded yet
+    assert _gpu(world, s_dir, s_cfg)["n_val"] == n_val
+    assert not (s_dir / "features").exists()  # an S point extracts nothing
+    assert stage.cpu_stage(s_dir, s_cfg, threads=CPU_PROBE_THREADS) == 0
     point = read_point_record(s_dir)
     assert point.count == round(float(cell) * n_val) == k and point.n_val == n_val
     assert point.count / point.n_val == float(cell)  # bitwise
     assert point.val_correct is None and point.finite and point.stopped_by == "compute_cap"
 
+    def logged(value: str) -> None:
+        (s_dir / "train_log.csv").write_bytes(
+            encode_csv_line(("epoch", "val_metric")) + encode_csv_line(("2", value))
+        )
+
+    # Minor 5: the value must be an integer count of the recorded n_val, in [0, n_val]
+    for bad in (repr(41 / 40), repr(-1 / 40), "0.123"):
+        logged(bad)
+        assert stage.cpu_stage(s_dir, s_cfg, threads=CPU_PROBE_THREADS) == 3
     # S whose truncation value is non-finite (logged empty): finite False, count 0.
-    (s_dir / "train_log.csv").write_bytes(
-        encode_csv_line(("epoch", "val_metric")) + encode_csv_line(("2", ""))
-    )
-    assert stage.cpu_stage(s_dir, s_cfg, threads=1, data_root=world.data_root) == 0
+    logged("")
+    assert stage.cpu_stage(s_dir, s_cfg, threads=CPU_PROBE_THREADS) == 0
     point = read_point_record(s_dir)
     assert not point.finite and point.count == 0
 
@@ -518,7 +750,7 @@ def test_hfix_diverged_stages_six_rows(world, monkeypatch):
     assert rec["checkpoints"]["hfix"] == {"hfix_diverged": True}
     assert not (run_dir / "features" / "hfix").exists()
 
-    assert stage.cpu_stage(run_dir, cfg, threads=1) == 0
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 0
     rows = staged(run_dir)
     hfix = [r for r in rows if r["checkpoint"] == "hfix"]
     assert len(hfix) == 6 and all(r["note"] == "hfix_diverged" for r in hfix)
@@ -536,7 +768,7 @@ def test_sidecar_contents(world):
     rec = stage.gpu_stage(run_dir, cfg, device=CPU, beat=lambda f: None, data_root=world.data_root)
     n_params = AttentiveProbe(D, C).n_params
     assert rec["attentive"]["n_params"] == n_params and rec["wall_s"] > 0
-    assert stage.cpu_stage(run_dir, cfg, threads=2) == 0
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 0
 
     side = json.loads(stage.sidecar_path(run_dir, "primary").read_text())
     assert stage.sidecar_path(run_dir, "primary") == run_dir / "eval" / "primary.json"
@@ -544,7 +776,7 @@ def test_sidecar_contents(world):
     assert isinstance(side["audit"]["null_degenerate"], bool)
     assert side["attentive"]["n_params"] == n_params
     assert set(side["attentive"]["val_correct"]) == {repr(lr) for lr in PROBE_LRS}
-    assert side["threads"] == 2 and side["eval_commit"] == git_head(REPO)
+    assert side["threads"] == CPU_PROBE_THREADS and side["eval_commit"] == git_head(REPO)
     meta = cache_dir(run_dir, "primary") / "meta.json"
     assert side["cache_meta_sha256"] == hashlib.sha256(meta.read_bytes()).hexdigest()
     assert len(side["linear"]["test_correct"]) == 3 and side["linear"]["n_val"] == SIZES["val"]
@@ -563,7 +795,7 @@ def test_sidecar_contents(world):
     # Arm S: the trained head on the pooled test cache, on the CPU.
     s_dir, s_cfg = make_run(world, S0)
     arrays = craft_cache(s_dir)
-    assert stage.cpu_stage(s_dir, s_cfg, threads=1) == 0
+    assert stage.cpu_stage(s_dir, s_cfg, threads=CPU_PROBE_THREADS) == 0
     head = torch.load(s_dir / "primary.pt", weights_only=True)["head"]
     logits = torch.from_numpy(arrays["test"]) @ head["weight"].T + head["bias"]
     want = int((logits.argmax(1).numpy() == arrays["test_y"]).sum()) / SIZES["test"]
@@ -579,11 +811,21 @@ def _tree_bytes(path: Path) -> dict[str, bytes]:
     return {p.relative_to(path).as_posix(): p.read_bytes() for p in path.rglob("*") if p.is_file()}
 
 
-def test_stage_cli_root(world):
+def test_stage_cli_root(world, monkeypatch):
+    # Minor 10: the config is read from the --root tree (a spy, not a claim about the repo's
+    # own configs/runs, which Task 23 fills), and nothing is written under the repository.
     run_dir, _ = _ready_rand(world)
-    assert not (REPO / "configs" / "runs" / f"{R0}.yaml").exists()  # only the scratch root has it
+    roots = []
+    real_read = stage.read_frozen_config
+
+    def read(run_id, *, root):
+        roots.append(root)
+        return real_read(run_id, root=root)
+
+    monkeypatch.setattr(stage, "read_frozen_config", read)
     before = _tree_bytes(REPO / "results")
     assert stage.main(["cpu", str(run_dir), "--root", str(world.root)]) == 0
+    assert roots == [world.root]
     rows = staged(run_dir)
     assert len(rows) == 15 and {r["run_id"] for r in rows} == {R0}
     assert {r[k] for r in rows for k in LAUNCH} == set(LAUNCH.values())  # the first start's
@@ -604,24 +846,84 @@ def test_stage_cli_usage(world):
 # --------------------------------------------------------------------------- P7
 
 
+QUEUE_HEADER = "order,run_id,kind,depends_on,max_resumes,budget_category\n"
+
+
+def _queue(world: World, *run_ids: str) -> None:
+    queues = world.root / "configs" / "queues"
+    queues.mkdir(exist_ok=True)
+    rows = "".join(f"{i},{r},train,,3,row4/ts-p\n" for i, r in enumerate(run_ids))
+    (queues / "p2-x.csv").write_text(QUEUE_HEADER + rows)
+    (queues / "p7.csv").write_text(QUEUE_HEADER + "0,p7-reeval,bench,,1,uncharged\n")  # not p2-p6
+
+
 def test_reeval_runs_done_runs_with_missing_rows(world, monkeypatch):
     # P7: cpu_stage for every done run with missing rows, over the phase queues' train rows.
-    queues = world.root / "configs" / "queues"
-    queues.mkdir()
-    header = "order,run_id,kind,depends_on,max_resumes,budget_category\n"
-    (queues / "p2-x.csv").write_text(
-        header
-        + f"0,{R0},train,,3,row4/ts-p\n"
-        + f"1,{P1},train,,3,row4/ts-p\n"
-        + f"2,{P_SWEEP},train,,3,reserve/tuning\n"
-    )
-    (queues / "p7.csv").write_text(header + "0,p7-reeval,bench,,1,uncharged\n")  # not p2-p6
+    _queue(world, R0, P1, P_SWEEP)
     for run_id in (R0, P1, P_SWEEP):
         run_dir, _ = make_run(world, run_id)
         write_status(run_dir, state="done" if run_id != P1 else "running")
-    called = []
+    called, committed = [], []
     monkeypatch.setattr(stage, "cpu_stage", lambda rd, cfg, **kw: called.append(rd.name) or 0)
+    monkeypatch.setattr(
+        stage, "_commit_and_gc", lambda rd, csv, where: committed.append(rd.name) or 0
+    )
 
     assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
-    assert called == [R0]  # P1 is not done; a sweep has no rows
+    assert called == [R0] == committed  # P1 is not done; a sweep has no rows
     assert stage.reeval("p6", runs_root=world.runs, root=world.root) == 2
+
+
+def test_reeval_commits_collects_and_is_idempotent(world, monkeypatch):
+    # R-T27c: P7 commits what it stages (its queue is one bench row, so nothing else would) and
+    # then collects the run as the queue's GC does; a second P7 is a no-op on committed rows.
+    run_dir, _ = _ready_rand(world)
+    write_status(run_dir, state="done")
+    _queue(world, R0)
+    results_csv = world.root / "results" / "results.csv"
+
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
+    committed = rio.read_results(results_csv)
+    assert len(committed) == 15 and {r["run_id"] for r in committed} == {R0}
+    assert not list((run_dir / "features").glob("*/*.npy"))  # gc_cache: the arrays went
+    assert (cache_dir(run_dir, "primary") / "meta.json").is_file()  # meta stays
+    events = [json.loads(x) for x in (run_dir / "events.jsonl").read_text().splitlines()]
+    [gc] = [e for e in events if e["kind"] == "gc"]
+    assert gc["source"] == stage.SOURCE and "features/primary/train.npy" in gc["paths"]
+    assert read_status(run_dir)["state"] == "gc"
+
+    before = results_csv.read_bytes()
+    monkeypatch.setattr(stage, "cpu_stage", _no_fit)
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
+    assert results_csv.read_bytes() == before
+
+
+def test_reeval_conflict_halts_and_config_error_is_usage(world, monkeypatch):
+    # R-T27c: a conflict with committed rows (DuplicateKeyError) exits 3 and halts P7 before the
+    # next run; the run stays done (no GC). Minor 9: a config that does not read exits 2.
+    first, _ = _ready_rand(world)
+    second, cfg2 = make_run(world, "p2-forda-b1-rand-s1")
+    stage.build_rand_primary(cfg2, second, device=CPU, data_root=world.data_root)
+    _gpu(world, second, cfg2)
+    for d in (first, second):
+        write_status(d, state="done")
+    _queue(world, R0, "p2-forda-b1-rand-s1")
+
+    def conflict(run_dir, results_csv):
+        raise DuplicateKeyError("key exists with different values")
+
+    called = []
+    real_cpu = stage.cpu_stage
+    monkeypatch.setattr(stage, "commit_staged", conflict)
+    monkeypatch.setattr(
+        stage, "cpu_stage", lambda rd, cfg, **kw: called.append(rd.name) or real_cpu(rd, cfg, **kw)
+    )
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 3
+    assert called == [R0]  # halted: the second run is never evaluated
+    assert read_status(first)["state"] == "done" and list((first / "features").glob("*/*.npy"))
+
+    orphan = world.runs / "p2-forda-b1-jepa-s2"  # done, but no config under the root
+    orphan.mkdir()
+    write_status(orphan, state="done")
+    _queue(world, "p2-forda-b1-jepa-s2")
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 2
