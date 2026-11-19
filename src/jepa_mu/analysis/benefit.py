@@ -327,15 +327,19 @@ def cell_flagged_k(results: Sequence[Mapping[str, str]], cell_id: str) -> int:
 def _point(rp: np.ndarray, rs: np.ndarray) -> _Point:
     """Δ, s_P, s_S, s_pooled, d and J·d from the per-run accuracies of each arm (1-D, points).
 
-    s_pooled is ``stats.pooled_sd``, from sums of squares, so an arm with one run contributes 0
-    rather than NaN (G10); s of a one-run arm is NaN (undefined), and s_pooled is NaN with fewer
-    than 3 runs in all. d follows ``stats.cohen_d``'s degenerate-denominator rule; it is NaN only
-    when s_pooled is.
+    X10c: the d of ``stats.cell_d``, built from the same primitives because Δ and s_pooled are
+    reported too: Δ from ``stats.arm_mean``, s_P and s_S as ``sqrt(stats.var1)``, s_pooled from
+    ``stats.pooled_sd`` and d from ``stats.cohen_d``. X10b: each is exact on a constant arm (SD
+    0.0, not a rounding residue), so G10's zero tests downstream see true zeros; on any other arm
+    they are the plain mean and ``np.std(ddof=1)``, bit for bit. s_pooled is from sums of squares,
+    so an arm with one run contributes 0 rather than NaN (G10); s of a one-run arm is NaN
+    (undefined), and s_pooled is NaN with fewer than 3 runs in all. d follows
+    ``stats.cohen_d``'s degenerate-denominator rule; it is NaN only when s_pooled is.
     """
     n_p, n_s = rp.size, rs.size
-    delta = float(rp.mean() - rs.mean())
-    s_p = float(np.std(rp, ddof=1)) if n_p >= 2 else math.nan
-    s_s = float(np.std(rs, ddof=1)) if n_s >= 2 else math.nan
+    delta = float(stats.arm_mean(rp) - stats.arm_mean(rs))
+    s_p = math.sqrt(stats.var1(rp)) if n_p >= 2 else math.nan
+    s_s = math.sqrt(stats.var1(rs)) if n_s >= 2 else math.nan
     m = n_p + n_s - 2
     s_pooled = stats.pooled_sd(rp, rs) if m >= 1 else math.nan
     d = math.nan if math.isnan(s_pooled) else float(stats.cohen_d(delta, s_pooled))
@@ -358,16 +362,21 @@ def hybrid_interval(
     ``var_mean_p``/``var_mean_s`` are the bootstrap variances (ddof=1) of the arm means; each is
     rescaled by n/(n - 1) and ``se = sqrt`` of their sum. ``df`` is Welch-Satterthwaite on the
     per-run SDs ``s_p``/``s_s``. The interval is ``Δ ± t₀.₉₇₅,df · se``; ``resolvable`` iff it
-    excludes 0 **strictly** (a bound exactly at 0 is not). With se = 0 or an undefined df the
-    interval is undefined (NaN bounds, ``defined`` False) and the cell is not resolvable.
+    excludes 0 **strictly** (a bound at 0 is not; RD-B9: nor is one within 1e-9 of it, a tie).
+    With se = 0 or an undefined df the interval is undefined (NaN bounds, ``defined`` False) and
+    the cell is not resolvable; X10b makes a constant cell's se and SDs exactly 0, so it lands
+    here.
     """
     se = math.sqrt(var_mean_p * n_p / (n_p - 1) + var_mean_s * n_s / (n_s - 1))
     df = stats.welch_df(s_p * s_p, n_p, s_s * s_s, n_s)
+    # G10's zero test is exact on purpose (se is a point value; X10b makes its zeros true zeros):
+    # it is not a threshold, so it does not go through RD-B9's helpers.
     if not (se > 0 and math.isfinite(se) and math.isfinite(df)):
         return Hybrid(se, df, math.nan, math.nan, False, False)
     half = float(_sps.t.ppf(0.975, df)) * se
     lo, hi = delta - half, delta + half
-    return Hybrid(se, df, lo, hi, True, lo > 0 or hi < 0)
+    # RD-B9: the sign call is "excludes 0 strictly", ties to 0 settled by the tolerance.
+    return Hybrid(se, df, lo, hi, True, stats.above(lo, 0.0) or stats.below(hi, 0.0))
 
 
 def _ci(x: np.ndarray) -> tuple[float, float]:
@@ -459,7 +468,8 @@ def cell_benefit(
     position = _int_in(cell_position, 0, math.inf, "cell_position")
     b = _int_in(b, 2, math.inf, "b")
     ctx = _context(cell_id, flagged_k, delta_fix, knn_d, arm_r_floor, attentive_delta)
-    pt = _point(runs.acc_p.mean(axis=1), runs.acc_s.mean(axis=1))
+    # acc(r), the mean over each run's probe seeds; exact for a run whose seeds agree (X10b).
+    pt = _point(stats.arm_mean(runs.acc_p), stats.arm_mean(runs.acc_s))
     if not runs.complete:
         # RD-B4 (B G4): no d as defined (n_P = 3, n_S = 5 are pinned), so the partial numbers
         # are reported labelled "incomplete", and nothing is drawn: a CI over the runs that
@@ -471,20 +481,23 @@ def cell_benefit(
     run_s = np.empty((b, N_S))
     for r in range(b):  # replicates outermost; one resample_cell call each (RD-B2)
         rep = stats.resample_cell(rng, runs)
-        run_p[r] = rep.acc_p.mean(axis=1)
-        run_s[r] = rep.acc_s.mean(axis=1)
-    mean_p, mean_s = run_p.mean(axis=1), run_s.mean(axis=1)
+        run_p[r] = stats.arm_mean(rep.acc_p)
+        run_s[r] = stats.arm_mean(rep.acc_s)
+    # X10b: every mean and variance here is exact on a constant row, so a constant cell's
+    # resampled arm means are exactly constant, its SE is exactly 0 and it is undefined, never
+    # resolvable. Every non-constant row gets the plain mean and np.var(ddof=1), bit for bit; a
+    # resampled probe row that happens to be constant (jp = [k, k, k]) gets its exact value.
+    mean_p, mean_s = stats.arm_mean(run_p), stats.arm_mean(run_s)
     delta_star = mean_p - mean_s
-    d_star = stats.cohen_d(delta_star, stats.pooled_sd(run_p, run_s))  # G10 for s* = 0
+    d_star = stats.cell_d(run_p, run_s)  # X10c: the one d* of a resampled cell; G10 for s* = 0
 
-    hy = hybrid_interval(
-        pt.delta, float(np.var(mean_p, ddof=1)), float(np.var(mean_s, ddof=1)), pt.s_p, pt.s_s
-    )
-    var_delta = float(np.var(delta_star, ddof=1))
+    hy = hybrid_interval(pt.delta, stats.var1(mean_p), stats.var1(mean_s), pt.s_p, pt.s_s)
+    var_delta = stats.var1(delta_star)
     # Var*(d*) is undefined when a replicate's d* is ±inf (s* = 0): NaN, never inf - inf.
-    var_d = float(np.var(d_star, ddof=1)) if np.isfinite(d_star).all() else math.nan
+    var_d = stats.var1(d_star) if np.isfinite(d_star).all() else math.nan
     # RD-B5 (B G5): v-bar is Var*(Δ*) on the d scale, the sampling noise of the cell mean. Both
-    # variances are filed; v-bar has no d scale when s_pooled = 0 (d itself is degenerate).
+    # variances are filed; v-bar has no d scale when s_pooled = 0 (d itself is degenerate). An
+    # exact zero test (X10b makes a constant cell's s_pooled exactly 0), not an RD-B9 threshold.
     v_bar = var_delta / pt.s_pooled**2 if pt.s_pooled > 0 else math.nan
     return CellBenefit(
         complete=True,

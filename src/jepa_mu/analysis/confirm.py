@@ -54,11 +54,18 @@ order, each of that dataset's cells in b1, b2, b3 order is resampled by one
 ``stats.resample_cell`` call. A dataset drawn twice gets independent seed resamples (pr:1885),
 and a duplicated cell enters the replicate's Spearman twice (tied in μ, average ranks).
 
-**The MC band (RD-B2, report only).** ``band`` is ``stats.order_band(n, 0.025)`` over the n kept
-replicates: the sorted ranks between which the 2.5% order statistic would fall in 95% of streams.
-``mc_fragile`` is True iff the sorted replicates at those two ranks fall on opposite sides of the
-decision (here ``> 0``), i.e. another stream could put the lower bound on the other side of 0. It
-is never decided on.
+**The MC band (RD-B2, report only).** ``stats.order_band(n, 0.025)`` over the n kept replicates
+gives the sorted ranks between which the 2.5% order statistic would fall in 95% of streams;
+``band`` holds the **replicate values at those two ranks**, the MC band on the lower bound itself
+(Task X10; ``(nan, nan)`` when no replicate is kept). ``mc_fragile`` is True iff those two values
+fall on opposite sides of the decision (here ``> 0``), i.e. another stream could put the lower
+bound on the other side of 0. It is never decided on.
+
+**RD-B9 (ties).** Every decisive comparison of a real value with a threshold goes through
+``stats.at_least`` / ``above`` / ``at_most`` / ``below``: ``|x - θ| <= 1e-9`` is a tie, settled
+by the prereg's own inequality. It matters here: an exact pooled lower bound of 0 can compute as
++3.7e-17, which the raw ``> 0`` would call a pass. The integer counts (2 of 3 domains, 12
+resolvable cells, 6 per scored domain) compare exactly.
 
 :func:`h1_leverage` reports each ρ_dom's leave-one-dataset-out range (pr:1896-1901); it draws
 nothing. In audio (2 datasets) dropping one leaves 3 cells, so its values lie in {-1, -1/2, 1/2,
@@ -98,8 +105,9 @@ implements it). **RD-B2 for id 3:** in each replicate, every domain whose BA is 
 excluded, both strata non-empty) draws, in ``DOMAIN_ORDER``, **scored or not**: its positives with
 ``integers(0, n, n)``, then its negatives, each in ``cell_id`` order (one ``stratified_ba`` call
 with b = 1 per domain and replicate). An unscored domain still drawing keeps a later domain's
-indices independent of how many cells some other domain resolved (I11). ``band`` and
-``mc_fragile`` report the 2.5% band per scored domain, against the decision ``<= 0.5``.
+indices independent of how many cells some other domain resolved (I11). ``band`` (the two
+replicate values) and ``mc_fragile`` report the 2.5% band per scored domain, against the
+decision ``<= 0.5``.
 """
 
 from __future__ import annotations
@@ -147,7 +155,9 @@ class H1Result:
     undefined: tuple[str, ...]  # domains whose full-data ρ is undefined, in DOMAIN_ORDER
     dropped_replicates: int  # replicates with no defined domain, discarded
     incomplete: tuple[str, ...]  # RD-B4: cell ids dropped from the ranks, byte order
-    band: tuple[int, int]  # RD-B2: order_band at 2.5% over the kept replicates, report only
+    # RD-B2, report only: the kept replicates' values at order_band(n, 0.025)'s two ranks, the MC
+    # band on the lower bound; (nan, nan) when no replicate is kept.
+    band: tuple[float, float]
     mc_fragile: bool  # RD-B2: the band straddles the lower bound's decision (> 0), report only
 
 
@@ -165,7 +175,9 @@ class H2Result:
     excluded: Mapping[str, str]
     n_resolvable: int  # over every cell, excluded domains included (parked ruling: `resolvable`)
     verdict: H2Verdict
-    band: tuple[int, int]  # RD-B2: order_band(b, 0.025), report only
+    # RD-B2, report only, per scored domain: the replicates' values at order_band(b, 0.025)'s two
+    # ranks, the MC band on the domain's lower bound.
+    band: Mapping[str, tuple[float, float]]
     mc_fragile: Mapping[str, bool]  # RD-B2, per scored domain: the band straddles "<= 0.5"
 
 
@@ -201,19 +213,20 @@ def _by_id(cells: Sequence[CellInput]) -> list[CellInput]:
 
 def _ranks_and_band(
     reps: np.ndarray, decide: Callable[[float], bool]
-) -> tuple[tuple[float, float], tuple[int, int], bool]:
+) -> tuple[tuple[float, float], tuple[float, float], bool]:
     """The percentile 95% CI of ``reps`` (all defined), the RD-B2 band at 2.5% and the MC flag.
 
-    The flag is True iff the sorted replicates at the band's two ranks (0-based, clipped to the
-    array) give different answers to ``decide``, the lower bound's decision: another stream could
-    then put the bound on its other side. Equal answers at both ends, including a degenerate
-    distribution sitting exactly on the threshold, cannot flip. Report only.
+    The band is the pair of sorted replicates at ``stats.order_band``'s two ranks (0-based,
+    clipped to the array): values, the MC band on the lower bound itself. The flag is True iff
+    the two give different answers to ``decide``, the lower bound's decision (RD-B9's helper):
+    another stream could then put the bound on its other side. Equal answers at both ends,
+    including a degenerate distribution sitting exactly on the threshold, cannot flip. Report
+    only.
     """
     ci = (stats.pctl(reps, 2.5), stats.pctl(reps, 97.5))
-    band = stats.order_band(reps.size, _Q_LO)
     s = np.sort(reps)
-    lo, hi = (min(max(k, 0), s.size - 1) for k in band)
-    return ci, band, decide(float(s[lo])) != decide(float(s[hi]))
+    lo, hi = (float(s[min(max(k, 0), s.size - 1)]) for k in stats.order_band(reps.size, _Q_LO))
+    return ci, (lo, hi), decide(lo) != decide(hi)
 
 
 # --------------------------------------------------------------------------- H1
@@ -259,8 +272,9 @@ def _replicate_rho(
     """One replicate of one domain: ``(ρ*, cells used)`` (RD-B2, RD-B3).
 
     ``pick`` resamples the datasets; each copy's cells are resampled in backbone order, and each
-    resampled cell's d* is the cell's d on its resampled runs (``stats.pooled_sd`` and
-    ``stats.cohen_d``, as ``benefit`` computes d; a zero s* gives ±inf, G10).
+    resampled cell's d* is the cell's d on its resampled runs: ``stats.cell_d``, the one d* of a
+    resampled cell (X10c), from its per-run means (``stats.arm_mean``, X10b); a zero s* gives
+    ±inf (G10).
     """
     n = len(clusters)
     pick = rng.integers(0, n, n)
@@ -269,22 +283,27 @@ def _replicate_rho(
         for c in clusters[k]:
             rep = stats.resample_cell(rng, c.runs)
             mus.append(c.mu)
-            run_p.append(rep.acc_p.mean(axis=1))
-            run_s.append(rep.acc_s.mean(axis=1))
-    p, s = np.array(run_p), np.array(run_s)
-    d_star = stats.cohen_d(p.mean(axis=1) - s.mean(axis=1), stats.pooled_sd(p, s))
+            run_p.append(stats.arm_mean(rep.acc_p))
+            run_s.append(stats.arm_mean(rep.acc_s))
+    d_star = stats.cell_d(np.array(run_p), np.array(run_s))
     return stats.spearman(mus, d_star), len(mus)
 
 
 def _h1_verdict(rho_dom: Mapping[str, float], rho_pooled: float, lower: float) -> H1Verdict:
     """pr:756-780. An undefined domain counts toward neither clause; a NaN lower bound (every
-    replicate dropped) meets neither ``> 0`` nor ``<= 0``."""
+    replicate dropped) meets neither ``> 0`` nor ``<= 0``.
+
+    RD-B9: each real comparison goes through the tie-aware helpers, so an exact lower bound of 0
+    (computed one ulp either side) falsifies, and an exact ρ_dom of 0.5 counts toward the pass.
+    The domain counts compare exactly."""
     if math.isnan(rho_pooled):
         return "not_supported"  # no defined domain at all (pr:778-780)
     defined = [r for r in rho_dom.values() if not math.isnan(r)]
-    if sum(r >= H1_RHO_DOM for r in defined) >= _MIN_DOMAINS and lower > 0:
+    n_high = sum(stats.at_least(r, H1_RHO_DOM) for r in defined)
+    if n_high >= _MIN_DOMAINS and stats.above(lower, 0.0):
         return "pass"
-    if lower <= 0 or sum(r <= 0 for r in defined) >= _MIN_DOMAINS:
+    n_low = sum(stats.at_most(r, 0.0) for r in defined)
+    if stats.at_most(lower, 0.0) or n_low >= _MIN_DOMAINS:
         return "falsified"
     return "not_supported"
 
@@ -319,9 +338,10 @@ def h1(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H1Result:
         reps[r] = stats.pooled(rhos, weights)  # an undefined domain: dropped + renormalized
     kept = reps[~np.isnan(reps)]
     if kept.size:
-        ci, band, fragile = _ranks_and_band(kept, lambda x: x > 0)
-    else:  # no replicate has a defined domain: no CI, nothing to be fragile about
-        ci, band, fragile = (math.nan, math.nan), stats.order_band(b, _Q_LO), False
+        # RD-B9: the lower bound's decision "> 0", ties to 0 settled by the tolerance.
+        ci, band, fragile = _ranks_and_band(kept, lambda x: stats.above(x, 0.0))
+    else:  # no replicate has a defined domain: no CI, no band, nothing to be fragile about
+        ci, band, fragile = (math.nan, math.nan), (math.nan, math.nan), False
     return H1Result(
         rho_dom=MappingProxyType(rho_dom),
         rho_pooled=rho_pooled,
@@ -368,10 +388,11 @@ def _predicted(c: CellInput) -> bool:
 
 def _true_sign(c: CellInput) -> bool:
     """A resolvable cell's true class, "benefit > 0" (Δ > 0), checked against its own hybrid
-    interval, which excludes 0 on that side."""
+    interval, which excludes 0 on that side. RD-B9: both read through the tie-aware helpers, the
+    same predicates ``benefit.hybrid_interval`` decides ``resolvable`` with."""
     lo, hi = c.benefit.delta_hybrid
-    pos = c.benefit.delta > 0
-    if not (lo > 0 if pos else hi < 0):
+    pos = stats.above(c.benefit.delta, 0.0)
+    if not (stats.above(lo, 0.0) if pos else stats.below(hi, 0.0)):
         raise ValueError(
             f"{c.cell_id}: resolvable with Δ = {c.benefit.delta!r} but hybrid ({lo!r}, {hi!r})"
         )
@@ -381,12 +402,13 @@ def _true_sign(c: CellInput) -> bool:
 def _h2_verdict(
     n_resolvable: int, scored: Sequence[str], ba: Mapping[str, float], ci: Mapping
 ) -> H2Verdict:
-    """pr:986-999, checked in this order, the first that applies reported."""
+    """pr:986-999, checked in this order, the first that applies reported. RD-B9: the BA and its
+    lower bound meet their thresholds through the tie-aware helpers; the counts compare exactly."""
     if n_resolvable < H2_MIN_RESOLVABLE or len(scored) < _MIN_DOMAINS:
         return "underpowered"
-    if sum(ci[dom][0] <= H2_FALSIFY_LB for dom in scored) >= _MIN_DOMAINS:
+    if sum(stats.at_most(ci[dom][0], H2_FALSIFY_LB) for dom in scored) >= _MIN_DOMAINS:
         return "falsified"
-    if all(ba[dom] >= H2_BA for dom in scored):
+    if all(stats.at_least(ba[dom], H2_BA) for dom in scored):
         return "pass"
     return "not_supported"
 
@@ -431,12 +453,12 @@ def h2(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H2Result:
         for dom, st in strata.items():
             reps[dom][r] = stats.stratified_ba(rng, *st, 1)[0]
     scored = tuple(dom for dom in strata if n_res[dom] >= H2_MIN_SCORED)
-    ci, fragile = {}, {}
-    band = stats.order_band(b, _Q_LO)
+    ci, band, fragile = {}, {}, {}
     for dom in strata:
-        ci[dom], _, flag = _ranks_and_band(reps[dom], lambda x: x <= H2_FALSIFY_LB)
+        # RD-B9: the lower bound's decision "<= 0.5", ties settled by the tolerance.
+        ci[dom], vals, flag = _ranks_and_band(reps[dom], lambda x: stats.at_most(x, H2_FALSIFY_LB))
         if dom in scored:
-            fragile[dom] = flag
+            band[dom], fragile[dom] = vals, flag
     return H2Result(
         ba=MappingProxyType(ba),
         ci=MappingProxyType(ci),
@@ -444,6 +466,6 @@ def h2(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H2Result:
         excluded=MappingProxyType(excluded),
         n_resolvable=n_resolvable,
         verdict=_h2_verdict(n_resolvable, scored, ba, ci),
-        band=band,
+        band=MappingProxyType(band),
         mc_fragile=MappingProxyType(fragile),
     )

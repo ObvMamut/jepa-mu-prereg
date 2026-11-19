@@ -333,8 +333,14 @@ def test_hybrid_edges():
     assert at_zero.lo == 0.0 and at_zero.defined and not at_zero.resolvable
     at_zero_hi = benefit.hybrid_interval(-half, *args)  # hi = 0.0 exactly
     assert at_zero_hi.hi == 0.0 and not at_zero_hi.resolvable
-    past = benefit.hybrid_interval(math.nextafter(half, math.inf), *args)
-    assert past.lo > 0 and past.resolvable
+    # RD-B9 (Task X10a): "excludes 0 strictly" with ties settled by the tolerance. A bound one
+    # ulp past 0 ties 0 (|lo| <= TIE_EPS), so it is not resolvable either; one past it is.
+    ulp = benefit.hybrid_interval(math.nextafter(half, math.inf), *args)
+    assert 0 < ulp.lo <= frozen.TIE_EPS and ulp.defined and not ulp.resolvable
+    past = benefit.hybrid_interval(half + 2 * frozen.TIE_EPS, *args)
+    assert past.lo > frozen.TIE_EPS and past.resolvable
+    past_hi = benefit.hybrid_interval(-half - 2 * frozen.TIE_EPS, *args)
+    assert past_hi.hi < -frozen.TIE_EPS and past_hi.resolvable
     # SE = 0, or an undefined df, leaves the interval undefined (G10).
     flat = benefit.hybrid_interval(2.0, 0.0, 0.0, 0.0, 0.0)
     assert flat.se == 0.0 and math.isnan(flat.df) and not flat.defined and not flat.resolvable
@@ -381,6 +387,45 @@ def test_dstar_ci_with_pos_inf_top():
     assert res.d_ci[0] == float(np.percentile(d_star, 2.5, method="linear"))
     assert math.isnan(res.var_d_boot)  # RD-B5: an infinite d* leaves Var*(d*) undefined
     assert all(math.isfinite(v) for v in res.delta_ci)
+
+
+# Two points of the accuracy lattice k/n_test (n_test = 2000), in points: 52.5 and
+# 51.349999999999994. The plain mean of five copies of the plain mean of three 51.349999999999994
+# is not their common value, which is what broke the constant cell below.
+LAT_P = 100.0 * (1050 / 2000)
+LAT_S = 100.0 * (1027 / 2000)
+
+
+def test_x10b_degenerate_cell_not_resolvable():
+    """X10b (G10): every P run at a and every S run at b != a, on the accuracy lattice, is a
+    constant cell. Every resampled arm mean is then exactly a or b (``stats.arm_mean``), so the
+    bootstrap SE is exactly 0, the hybrid interval undefined and the cell NOT resolvable, as
+    ``hybrid_interval`` states. Before X10b the plain means left residues: SE ~ 7.9e-15, a Welch
+    df of 4 from s_S ~ 7.9e-15, and the cell came out "ok" and resolvable, i.e. counted toward H2's
+    12 and scored for its sign (a verdict-class bug); its d was ~1.8e14 instead of +inf."""
+    # The hazard, in plain numpy: the plain SD of five equal run means is not 0.
+    assert float(np.std(np.full(5, np.full(3, LAT_S).mean()), ddof=1)) > 0
+
+    runs = stats.CellRuns(np.full((3, 3), LAT_P), np.full((5, 3), LAT_S))
+    res = benefit.cell_benefit(runs, 4, **CTX)
+    assert res.resolvable is False, (res.label, res.delta_se, res.delta_df, res.delta_hybrid)
+    assert res.complete and res.delta_se == 0.0
+    assert res.s_p == 0.0 and res.s_s == 0.0 and res.s_pooled == 0.0
+    assert math.isnan(res.delta_df) and all(math.isnan(x) for x in res.delta_hybrid)
+    assert res.label == "unresolvable" and res.resolvable is False
+    hy = benefit.hybrid_interval(res.delta, 0.0, 0.0, res.s_p, res.s_s)
+    assert hy.se == 0.0 and not hy.defined and not hy.resolvable
+    # The point and every replicate are exact: Δ = a - b, d = +inf (G10), Var*(Δ*) = 0.
+    assert res.delta == LAT_P - LAT_S and res.d == math.inf and res.d_ci == (math.inf, math.inf)
+    assert res.delta_ci == (LAT_P - LAT_S, LAT_P - LAT_S) and res.var_delta_boot == 0.0
+    assert math.isnan(res.var_d_boot) and math.isnan(res.v_bar)
+
+    # Identical constant arms: Δ = 0 exactly, so d = 0 (not an O(1) ratio of two residues).
+    same = benefit.cell_benefit(
+        stats.CellRuns(np.full((3, 3), LAT_S), np.full((5, 3), LAT_S)), 4, b=200, **CTX
+    )
+    assert same.delta == 0.0 and same.s_pooled == 0.0 and same.d == 0.0
+    assert same.d_ci == (0.0, 0.0) and same.var_d_boot == 0.0 and not same.resolvable
 
 
 # --------------------------------------------------------------------------- RD-B4

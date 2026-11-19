@@ -3,13 +3,16 @@
 Every pinned number below is quoted from digest B §6 (computed there on the CPU with numpy 2.3.5,
 scipy 1.17.1, PCG64) or from the prereg, never re-derived here; each test recomputes it through
 ``jepa_mu.analysis.stats`` and states its tolerance. The draw-order tests pin RD-B1-RD-B3: a
-reading changes only through a code change plus its test (rulings X0.2).
+reading changes only through a code change plus its test (rulings X0.2). The Task X10 tests
+(RD-B9's ties, X10b's exact zeros, X10c's one cell d) quote the Task 29 review's evidence.
 """
 
+import ast
 import itertools
 import math
 import warnings
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -616,3 +619,214 @@ def test_degenerate_denominators():
         stats.pctl([-math.inf, math.inf], 75)
     assert stats.pctl([0.0, math.inf], 75) == math.inf
     assert stats.pctl([0.0, math.inf], 25) == math.inf
+
+
+# --------------------------------------------------------------------------- RD-B9 (Task X10a)
+
+HELPERS = ("at_least", "above", "at_most", "below")  # stats' four tie-aware comparisons
+# Untied permutations of range(n) with an exact Spearman of -0.6 against the identity: n = 6 with
+# Σd² = 56 (1 - 56/35) and n = 9 with Σd² = 192 (1 - 192/120).
+AUDIO_M06 = (2, 4, 5, 3, 1, 0)
+TAB_M06 = (2, 6, 8, 7, 5, 4, 3, 1, 0)
+
+
+def _h1_exact_zero_pools():
+    """The Task 29 review's census (its h1zero.py), in integers: every (S_TS, S_AU, S_TAB) on the
+    untied Spearman lattices, ρ = 1 - S/120 for n = 9 and 1 - S/35 for n = 6 (S = Σd², even), whose
+    exact pooled ρ (9 ρ_TS + 6 ρ_AU + 9 ρ_TAB)/24 is 0, i.e. 63 S_TAB = 63 (240 - S_TS) +
+    144 (35 - S_AU). Yields the per-domain ρ as ``stats.spearman`` returns them: an untied ρ is
+    one correctly rounded division, ``(120 - S)/120`` in float64."""
+    for s_ts in range(0, 241, 2):
+        for s_au in range(0, 71, 2):
+            num = 63 * (240 - s_ts) + 144 * (35 - s_au)
+            if num % 63 == 0 and 0 <= num // 63 <= 240:
+                s_tab = num // 63
+                yield {
+                    "ts": (120 - s_ts) / 120,
+                    "audio": (35 - s_au) / 35,
+                    "tab": (120 - s_tab) / 120,
+                }
+
+
+def test_rd_b9_ties():
+    """RD-B9: |x - θ| <= TIE_EPS counts as x = θ, and the prereg's inequality settles the tie.
+
+    The Task 29 review's H1 knife edge, through the code: ρ_TS = 1, ρ_AU = ρ_TAB = -0.6 pool to
+    exactly 0, computed one rounding above it (+3.7e-17), so the raw ``lower <= 0`` of H1's
+    falsification clause was False. In its census, 396 of the 582 exact-zero pools compute != 0;
+    every one is a tie under the helpers."""
+    assert frozen.TIE_EPS == 1e-9
+    rho = {
+        "ts": stats.spearman(range(9), range(9)),
+        "audio": stats.spearman(range(6), AUDIO_M06),
+        "tab": stats.spearman(range(9), TAB_M06),
+    }
+    assert rho == {"ts": 1.0, "audio": -0.6, "tab": -0.6}
+    pooled = stats.pooled(rho, frozen.DOMAIN_WEIGHTS)
+    assert 0.0 < pooled < 1e-15  # exact 0
+    assert not pooled <= 0  # the raw comparison: the hazard RD-B9 closes
+    assert stats.at_most(pooled, 0) and stats.at_least(pooled, 0)
+    assert not stats.above(pooled, 0) and not stats.below(pooled, 0)
+
+    cases = list(_h1_exact_zero_pools())
+    vals = [stats.pooled(r, frozen.DOMAIN_WEIGHTS) for r in cases]
+    assert len(cases) == 582
+    assert sum(v != 0.0 for v in vals) == 396 and any(v > 0 for v in vals)
+    assert max(abs(v) for v in vals) < 1e-15  # float error, far inside the 1e-9 band
+    assert all(stats.at_most(v, 0) and stats.at_least(v, 0) for v in vals)
+    assert not any(stats.above(v, 0) or stats.below(v, 0) for v in vals)
+
+    # H5's knife edge: an exact Δρ of 0.10 computes as 0.09999999999999998.
+    assert 0.6 - 0.5 < 0.10
+    assert stats.at_least(0.6 - 0.5, 0.10) and not stats.below(0.6 - 0.5, 0.10)
+
+    # The band: within TIE_EPS is a tie (>= and <= include it, > and < exclude it); past it, not.
+    assert stats.at_least(-1e-9, 0) and not stats.at_least(-2e-9, 0)
+    assert not stats.above(1e-9, 0) and stats.above(2e-9, 0)
+    assert stats.at_most(1e-9, 0) and not stats.at_most(2e-9, 0)
+    assert not stats.below(-1e-9, 0) and stats.below(-2e-9, 0)
+    assert stats.at_least(0.75, 0.75) and stats.at_most(0.5, 0.5)
+    assert not stats.above(0.5, 0.5) and not stats.below(0.5, 0.5)
+
+    # NaN meets no inequality; ±inf compares as itself.
+    helpers = [getattr(stats, name) for name in HELPERS]
+    for f in helpers:
+        assert f(math.nan, 0) is False and f(np.float64(math.nan), 0.5) is False
+    assert stats.above(math.inf, 0) and stats.at_least(math.inf, 0)
+    assert not stats.at_most(math.inf, 0) and not stats.below(math.inf, 0)
+    assert stats.at_most(-math.inf, 0) and stats.below(-math.inf, 0)
+    assert not stats.above(-math.inf, 0) and not stats.at_least(-math.inf, 0)
+
+    # Plain, scalar and real: an int or a numpy float is a real; bool, complex, arrays are not.
+    assert stats.at_least(np.float64(0.5), 0.5) is True and stats.above(1, 0) is True
+    for bad in (True, np.bool_(False), 1j, np.array(0.5), np.array([0.5]), "0.5", None):
+        for f in helpers:
+            with pytest.raises(TypeError):
+                f(bad, 0.5)
+            with pytest.raises(TypeError):
+                f(0.5, bad)
+
+
+# --------------------------------------------------------------------------- X10b (exact zeros)
+
+
+def test_x10b_constant_arm_exact():
+    """X10b: a constant vector's mean, SS and variance are exact (ptp == 0 is tested first).
+
+    The mean of n identical floats need not equal them, so the plain forms leave SS ~ 1e-34 on
+    identical runs (the Task 29 review: 15% of 3-value and 9% of 5-value cases). Then the d of two
+    constant arms was a huge finite number, not ±inf, and Δ = 0 gave an O(1) d instead of 0."""
+    rng = _key_rng(20261119)
+    n_test = rng.integers(100, 20_001, 10_000)
+    a = 100.0 * (rng.integers(0, n_test + 1) / n_test)  # the accuracy lattice k/n_test, in points
+    for v in a:
+        assert stats.sum_sq([v, v, v]) == 0.0
+    for n in (3, 5):
+        x = np.repeat(a[:, None], n, axis=1)
+        raw = ((x - x.mean(axis=1, keepdims=True)) ** 2).sum(axis=1)
+        assert (raw != 0.0).sum() > 0  # the hazard: the plain form leaves a residue
+        assert (stats.sum_sq(x) == 0.0).all() and (stats.var1(x) == 0.0).all()
+        np.testing.assert_array_equal(stats.arm_mean(x), a)
+    # A value whose plain 3-mean is off by an ulp, through every primitive.
+    v = next(float(u) for u in a if np.full(3, u).mean() != u)
+    assert stats.arm_mean([v, v, v]) == v and stats.var1([v, v, v]) == 0.0
+    w = 100.0 * (1027 / 2000)  # 51.349999999999994, another lattice point
+    assert stats.pooled_sd([v] * 3, [w] * 5) == 0.0 and stats.pooled_sd([v] * 3, [v] * 5) == 0.0
+    assert stats.cell_d([v] * 3, [v] * 5) == 0.0
+    assert stats.cell_d([v] * 3, [w] * 5) == math.copysign(math.inf, v - w)
+    assert stats.cell_d([w] * 3, [v] * 5) == math.copysign(math.inf, w - v)
+    # Stacked replicates (runs on the last axis): the same rule, row by row.
+    p = np.array([[v] * 3, [v] * 3, [v, v, w]])
+    s = np.array([[v] * 5, [w] * 5, [w] * 5])
+    got = stats.cell_d(p, s)
+    assert got[0] == 0.0 and got[1] == math.copysign(math.inf, v - w) and math.isfinite(got[2])
+    assert stats.pooled_sd(p, s)[2] == math.sqrt(stats.sum_sq([v, v, w]) / 6)
+    with pytest.raises(ValueError):
+        stats.var1([v])
+    with pytest.raises(ValueError):
+        stats.arm_mean([])
+    with pytest.raises(ValueError):
+        stats.sum_sq(np.float64(v))
+
+
+def test_x10b_non_constant_bit_identical():
+    """X10b's bit-identity guarantee: on a non-constant row, arm_mean, sum_sq and var1 are exactly
+    the plain ``x.mean(axis=-1)``, ``((x - mean)**2).sum(axis=-1)`` and ``np.var(ddof=1)`` that
+    benefit and confirm used before, so no pinned bootstrap moves; only constant rows change."""
+    rng = _key_rng(7)
+    for shape in ((10_000,), (3,), (5,), (2_000, 3), (2_000, 5), (7, 4, 3)):
+        x = 100.0 * (rng.integers(1_000, 1_900, shape) / 2000)
+        x[..., 0] = x[..., 1] + 0.05  # no row is constant
+        np.testing.assert_array_equal(stats.arm_mean(x), x.mean(axis=-1))
+        np.testing.assert_array_equal(
+            stats.sum_sq(x), ((x - x.mean(axis=-1, keepdims=True)) ** 2).sum(axis=-1)
+        )
+        np.testing.assert_array_equal(stats.var1(x), np.var(x, axis=-1, ddof=1))
+        if x.ndim == 1:  # benefit's old 1-D calls: np.var / np.std over the whole vector
+            assert stats.var1(x) == float(np.var(x, ddof=1))
+            assert math.sqrt(stats.var1(x)) == float(np.std(x, ddof=1))
+            assert stats.arm_mean(x) == float(x.mean())
+    # A stack mixing constant and non-constant rows changes the constant rows only.
+    x = np.array([[71.2, 71.2, 71.2], [71.2, 71.45, 71.05], [51.349999999999994] * 3])
+    np.testing.assert_array_equal(stats.arm_mean(x), [71.2, x[1].mean(), 51.349999999999994])
+    assert stats.sum_sq(x)[1] == ((x[1] - x[1].mean()) ** 2).sum()
+    assert stats.sum_sq(x)[0] == stats.sum_sq(x)[2] == 0.0
+
+
+# --------------------------------------------------------------------------- X10c (one cell d)
+
+ANALYSIS_DIR = Path(stats.__file__).parent
+_D_PRIMITIVES = ("pooled_sd", "cohen_d")
+
+
+def _references_by_function(source: str, names: tuple[str, ...]) -> set[tuple[str, str]]:
+    """``{(innermost enclosing def, name)}`` for every reference to one of ``names`` in
+    ``source``: a bare name or an attribute (``stats.cohen_d``). A ``def`` of the name is not a
+    reference; neither is a string or a docstring."""
+    found: set[tuple[str, str]] = set()
+
+    def visit(node: ast.AST, fn: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, child.name)
+                continue
+            if isinstance(child, ast.Name) and child.id in names:
+                found.add((fn, child.id))
+            elif isinstance(child, ast.Attribute) and child.attr in names:
+                found.add((fn, child.attr))
+            visit(child, fn)
+
+    visit(ast.parse(source), "<module>")
+    return found
+
+
+def test_x10c_reference_detector():
+    src = (
+        "def cohen_d(x):\n"
+        "    '''cohen_d and pooled_sd, in a docstring'''\n"
+        "    return x\n"
+        "\n"
+        "def f():\n"
+        "    def g():\n"
+        "        return pooled_sd()\n"
+        "    return stats.cohen_d(1)\n"
+        "\n"
+        "y = 'pooled_sd'\n"
+    )
+    assert _references_by_function(src, _D_PRIMITIVES) == {("f", "cohen_d"), ("g", "pooled_sd")}
+
+
+def test_x10c_cell_d_single_home():
+    """X10c (X0.2): "d* of a (resampled) cell" has one implementation, ``stats.cell_d``.
+
+    Across every analysis module (a glob, so the H3-H5 modules are covered the day they land),
+    ``pooled_sd`` and ``cohen_d`` are used only inside ``stats.cell_d`` and ``benefit._point``
+    (the point estimate, which needs Δ and s_pooled separately); ``confirm`` calls ``cell_d``."""
+    files = sorted(ANALYSIS_DIR.glob("*.py"))
+    assert {"stats.py", "benefit.py", "confirm.py"} <= {p.name for p in files}
+    uses = {p.name: _references_by_function(p.read_text("utf-8"), _D_PRIMITIVES) for p in files}
+    assert uses.pop("stats.py") == {("cell_d", "pooled_sd"), ("cell_d", "cohen_d")}
+    assert uses.pop("benefit.py") == {("_point", "pooled_sd"), ("_point", "cohen_d")}
+    assert {name: refs for name, refs in uses.items() if refs} == {}
+    confirm_src = (ANALYSIS_DIR / "confirm.py").read_text("utf-8")
+    assert _references_by_function(confirm_src, ("cell_d",)) == {("_replicate_rho", "cell_d")}

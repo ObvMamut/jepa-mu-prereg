@@ -259,6 +259,17 @@ EXPECTED_READINGS = {
     "RD-B6": (("analysis/secondary.py",), "secondary"),
     "RD-B7": (("analysis/secondary.py", "analysis/scorecard.py"), "secondary"),
     "RD-B8": (("analysis/robustness.py",), "secondary"),
+    # Task X10a (controller ruling, from the Task 29 review): the tie rule at every threshold.
+    "RD-B9": (
+        (
+            "analysis/stats.py",
+            "analysis/confirm.py",
+            "analysis/benefit.py",
+            "analysis/secondary.py",
+            "analysis/robustness.py",
+        ),
+        "verdict",
+    ),
     "RD-C1": ((), "seed"),
     "RD-C2": (
         (
@@ -287,13 +298,17 @@ EXPECTED_READINGS = {
 GAPS = {
     **{f"RD-A{n}": f"A G-A{n}" for n in (2, 3, 4, 7, 8, 9)},
     **{f"RD-B{n}": f"B G{n}" for n in range(1, 9)},
+    # RD-B9 has no digest gap of its own: it amends B §6 T14 ("floating point at the thresholds"),
+    # whose exact-landing guarantee the Task 29 review showed fails for pooled and tied values.
+    "RD-B9": "B T14",
     **{f"RD-C{n}": f"C G-{n}" for n in range(1, 6)},
     **{f"RD-D{n}": f"D G-{n}" for n in range(1, 9)},
 }
 
 
 def test_readings_registry_complete():
-    assert len(EXPECTED_READINGS) == len(GAPS) == 27
+    # The 27 readings of the plan, plus RD-B9 (Task X10a, filed after the Task 29 review).
+    assert len(EXPECTED_READINGS) == len(GAPS) == 28
     assert list(frozen.READINGS) == sorted(EXPECTED_READINGS)
     for rid, r in frozen.READINGS.items():
         owners, stakes = EXPECTED_READINGS[rid]
@@ -352,6 +367,14 @@ def test_readings_keep_their_pinned_detail():
             ),
         ],
         "RD-B7": ["per domain", "consistently beats", "at least 2 informative domains"],
+        # Task X10a: the tolerance, the tie sides, the exact counts and the disclosure.
+        "RD-B9": [
+            "treats |x − θ| ≤ 1e-9 as x = θ",
+            "(≥ and ≤ include it; > and < exclude it)",
+            "The tolerance moves no threshold",
+            "Integer counts compare exactly.",
+            "Engineering pin; disclosed in the scorecard header.",
+        ],
         "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],
         # D G-4, with R-T18c-e: every charged row-13 term is stated.
         "RD-D4": [

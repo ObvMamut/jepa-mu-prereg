@@ -358,7 +358,9 @@ def test_h1_verdicts():
     assert res.verdict == "pass"
     assert dict(res.rho_dom) == {"ts": 1.0, "audio": 1.0, "tab": 1.0} and res.rho_pooled == 1.0
     assert res.ci[0] > 0 and res.undefined == () and res.dropped_replicates == 0
-    assert res.band == stats.order_band(b, 0.025) and res.mc_fragile is False
+    # The band holds replicate values (Task X10): at order_band(200, 0.025) = ranks (0, 10), which
+    # bracket the 2.5% point (index 4.975), both on the "> 0" side, so not fragile.
+    assert 0 < res.band[0] <= res.ci[0] <= res.band[1] and res.mc_fragile is False
 
     # Falsified by "rho_dom <= 0 in >= 2 of 3 domains".
     back = [*monotone("ts", -1), *monotone("audio", -1), *monotone("tab", -1)]
@@ -413,7 +415,7 @@ def test_h1_verdicts():
     assert math.isnan(res.rho_pooled) and res.undefined == frozen.DOMAIN_ORDER
     assert res.verdict == "not_supported"
     assert res.dropped_replicates == b and all(math.isnan(x) for x in res.ci)
-    assert res.mc_fragile is False
+    assert all(math.isnan(x) for x in res.band) and res.mc_fragile is False
 
 
 def test_h1_refuses_bad_input():
@@ -584,6 +586,68 @@ def test_rd_b4_replicate_weights():
     assert max(abs(a - b) for a, b in zip(ci(fixed), res.ci, strict=True)) > 1e-3
 
 
+# --------------------------------------------------------------------------- H1: RD-B9 (X10a)
+
+# Untied permutations of range(n) with an exact Spearman of -0.6 against the identity: n = 6 with
+# Σd² = 56 (1 - 56/35) and n = 9 with Σd² = 192 (1 - 192/120).
+AUDIO_M06 = (2, 4, 5, 3, 1, 0)
+TAB_M06 = (2, 6, 8, 7, 5, 4, 3, 1, 0)
+
+
+def _fixed_replicates(monkeypatch, value_of):
+    """Make every H1 replicate's per-domain ρ* ``value_of(domain)``, with the domain's full cell
+    count as its weight: the replicate source (``_replicate_rho``), replaced, draws nothing."""
+
+    def fake(rng, clusters):
+        return value_of(clusters[0][0].domain), sum(len(cl) for cl in clusters)
+
+    monkeypatch.setattr(confirm, "_replicate_rho", fake)
+
+
+def test_rd_b9_h1_verdict_at_exact_zero(monkeypatch):
+    """RD-B9 on the confirmatory bound. Every replicate pools ρ*_TS = 1, ρ*_AU = ρ*_TAB = -0.6 (each
+    an untied Spearman, through ``stats.spearman``) with weights 9/6/9: exactly 0, computed as
+    +3.7e-17 (the Task 29 review). So the pooled lower bound is exactly 0 and H1 is FALSIFIED
+    ("<= 0", pr:756-780). Before RD-B9 the raw ``lower > 0`` held, and since all three full-data
+    ρ_dom are 1, H1 "passed": the headline verdict flipped on one rounding."""
+    rho = {
+        "ts": stats.spearman(range(9), range(9)),
+        "audio": stats.spearman(range(6), AUDIO_M06),
+        "tab": stats.spearman(range(9), TAB_M06),
+    }
+    assert rho == {"ts": 1.0, "audio": -0.6, "tab": -0.6}
+    _fixed_replicates(monkeypatch, rho.__getitem__)
+    every = [*monotone("ts"), *monotone("audio"), *monotone("tab")]
+    res = confirm.h1(every, b=50)
+    assert dict(res.rho_dom) == dict.fromkeys(frozen.DOMAIN_ORDER, 1.0) and res.rho_pooled == 1.0
+    lower = res.ci[0]
+    assert lower == res.ci[1] == stats.pooled(rho, frozen.DOMAIN_WEIGHTS)
+    assert 0.0 < lower < 1e-15  # exact 0, one rounding above
+    assert lower > 0 and not lower <= 0  # the raw comparisons: "pass" before RD-B9
+    assert res.verdict == "falsified"
+    # Every replicate ties 0 on the same side: the band is (lower, lower) and nothing can flip.
+    assert res.band == (lower, lower) and res.mc_fragile is False
+
+
+def test_h1_band_holds_replicate_values(monkeypatch):
+    """Task X10 (the Task 29 review's minor): ``band`` is the pair of sorted replicate values at
+    ``order_band``'s two ranks, the MC band on the lower bound itself; ``mc_fragile`` compares
+    their two answers to "> 0" (RD-B9's ``above``). TS alone is defined, so each replicate's
+    pooled value is TS's ρ* pooled by ``stats.pooled``; the ρ* are a known, shuffled sequence."""
+    b = 400
+    values = np.random.default_rng(0).permutation(np.linspace(-0.02, 0.98, b))
+    stream = iter(values)
+    _fixed_replicates(monkeypatch, lambda dom: float(next(stream)))
+    res = confirm.h1(monotone("ts"), b=b)
+    w = {"ts": 9, "audio": 0, "tab": 0}
+    reps = np.sort([stats.pooled({"ts": v, "audio": math.nan, "tab": math.nan}, w) for v in values])
+    lo, hi = stats.order_band(b, 0.025)
+    assert (lo, hi) == (3, 17)
+    assert res.band == (float(reps[lo]), float(reps[hi]))
+    assert res.band[0] < 0 < res.band[1] and res.mc_fragile is True
+    assert res.ci[0] == stats.pctl(reps, 2.5) > 0  # the bound says "> 0"; another stream might not
+
+
 # --------------------------------------------------------------------------- H2: T3
 
 
@@ -618,7 +682,9 @@ def test_h2_t3():
     exact = sum(math.comb(8, k) * 0.75**k * 0.25 ** (8 - k) for k in range(5))
     assert abs(exact - 0.11382) < 5e-6
     assert int((reps <= 0.5).sum()) == 1168
-    assert res.band == stats.order_band(frozen.B_MAIN, 0.025)
+    # The band (Task X10): the replicate values at order_band's ranks (219, 281), per scored domain.
+    s = np.sort(reps)
+    assert dict(res.band) == {"ts": (float(s[219]), float(s[281]))}
     assert dict(res.mc_fragile) == {"ts": False}  # ~1,138 replicates <= 0.5, far past rank 281
 
 
@@ -756,7 +822,7 @@ def test_rd_b2_h2_mc_fragile_g2():
     res = confirm.h2(cells)
     assert res.ba["ts"] == 0.6875
     assert res.ci["ts"][0] == 0.5625
-    assert res.band == (219, 281)
+    assert stats.order_band(frozen.B_MAIN, 0.025) == (219, 281)
     assert dict(res.mc_fragile) == {"ts": True}
 
     pred = np.array([k >= 3 for k in range(8)] + [True])
@@ -765,6 +831,8 @@ def test_rd_b2_h2_mc_fragile_g2():
     assert int((reps <= 0.5).sum()) == 233
     s = np.sort(reps)
     assert s[219] <= 0.5 < s[281]  # the band straddles the decision "lower bound <= 0.5"
+    # The band holds those two replicate values (Task X10), the MC band on the bound itself.
+    assert dict(res.band) == {"ts": (float(s[219]), float(s[281]))}
 
 
 # --------------------------------------------------------------------------- H2: T17

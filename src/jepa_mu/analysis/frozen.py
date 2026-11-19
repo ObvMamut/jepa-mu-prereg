@@ -10,9 +10,10 @@ Three things live here so the analysis, the gates and the scorecard cannot drift
   sha256 is not the one ``prereg/MANIFEST-v1.sha256`` lists. μ reaches the analysis through this
   CSV and nowhere else: this package imports nothing from ``jepa_mu.mu`` (digest B R2), and a
   guard test pins that.
-* **READINGS**: the 27 frozen readings (rulings X0.2, X0.3). Each is a place where the frozen
-  text admits two readings. Each is implemented as its one recommended reading, with no flag, no
-  config key and no second code path, so the choice is visibly made before any grid data exist.
+* **READINGS**: the 28 frozen readings (rulings X0.2, X0.3): the plan's 27 and RD-B9, the tie
+  rule at the thresholds (Task X10a). Each is a place where the frozen text admits two readings.
+  Each is implemented as its one recommended reading, with no flag, no config key and no second
+  code path, so the choice is visibly made before any grid data exist.
   The owner modules carry the ID in a comment at the implementing code; the user page
   (``docs/superpowers/phase3-user-review.md``) lists them; amendment 1 files the confirmed set.
 
@@ -49,6 +50,8 @@ H4_FAIL = 0.4  # L1 / L2 fail below this
 H4_MED_MARGIN = 0.1  # mediation: |rho(trajectory, d)| >= |rho(mu, d)| - this
 H5_MARGIN = 0.10  # mu beats each control by >= this
 GLOBAL_RHO = 0.7  # the secondary global cross-domain Spearman gate
+# RD-B9: |x - θ| <= TIE_EPS counts as x = θ; the prereg's inequality settles the tie
+TIE_EPS = 1e-9
 
 # --------------------------------------------------------------------------- bootstrap (§10.6)
 
@@ -125,6 +128,8 @@ class Reading:
 
     ``gap`` is the digest letter and that digest's gap tag (``A G-A2``, ``B G1``, ``C G-1``,
     ``D G-1``): the tags repeat across digests, so each is unambiguous only with its letter.
+    RD-B9 has no gap of its own (the Task 29 review found it); it names the digest B §6 test it
+    amends, ``B T14``.
     """
 
     rid: str
@@ -342,6 +347,28 @@ READINGS: Mapping[str, Reading] = _readings(
         "The per-domain Spearman with d and the pooled 9/6/9 value, each with a CI from analysis "
         "id 7 in RD-B2's draw order. No threshold, no verdict, never promoted.",
         "secondary",
+    ),
+    Reading(
+        "RD-B9",
+        "B T14",
+        (
+            "analysis/stats.py",
+            "analysis/confirm.py",
+            "analysis/benefit.py",
+            "analysis/secondary.py",
+            "analysis/robustness.py",
+        ),
+        "The prereg states every threshold as an exact inequality and says on which side a tie "
+        "falls, but a statistic that ties a threshold exactly (a pooled ρ of 0, a Δρ of 0.10) "
+        "can compute one ulp to the wrong side, and a Spearman with tied ranks is irrational, so "
+        "exact arithmetic is not available. How does a computed statistic meet a threshold?",
+        "Every decisive comparison of a real-valued statistic with a frozen threshold (H1–H5, the "
+        "global gate, a cell's sign call) treats |x − θ| ≤ 1e-9 as x = θ, and the prereg's own "
+        "inequality settles the tie (≥ and ≤ include it; > and < exclude it). The tolerance "
+        "moves no threshold: it makes the computed verdict equal the exact-arithmetic one when a "
+        "statistic ties a threshold exactly, which float rounding can otherwise break by one "
+        "ulp. Integer counts compare exactly. Engineering pin; disclosed in the scorecard header.",
+        "verdict",
     ),
     # ----- C: grid training (digest C) -----
     Reading(

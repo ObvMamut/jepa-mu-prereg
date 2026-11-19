@@ -37,10 +37,26 @@ The pieces
 * **Small closed forms**: Hedges' exact J, the Welch-Satterthwaite df, the sums-of-squares
   s_pooled, Cohen's d with the degenerate-denominator rule, H3's expected mean squares, the Spearman-Brown step and the 30
   disattenuation splits of the global gate, and the report-only order-statistic band.
+* **Arms (X10b, X10c).** :func:`arm_mean`, :func:`sum_sq` and :func:`var1` are the mean, sum of
+  squares and ddof=1 variance over the last axis, exact on constant data; :func:`cell_d` is the
+  one d* of a (resampled) cell.
 
-Floating point at the thresholds. H1 compares ρ with 0.5 and 0, H2 compares BA with 0.75. The
-forms used here land exactly on those values when the exact answer does (digest B T14): Pearson
-divides by ``sqrt(sxx * syy)``, never ``sqrt(sxx) * sqrt(syy)``, and BA is one integer ratio.
+Floating point at the thresholds (RD-B9). H1 compares ρ with 0.5 and 0, H2 compares BA with
+0.75. A single untied Spearman and a BA land exactly on those values when the exact answer does
+(digest B T14): Pearson divides by ``sqrt(sxx * syy)``, never ``sqrt(sxx) * sqrt(syy)``, and BA is
+one integer ratio. A *pooled* ρ and a Spearman with tied ranks need not (the Task 29 review: an
+exact pooled ρ of 0 computes as +3.7e-17), and a tied ρ is irrational, so exact arithmetic is out.
+So every decisive comparison goes through :func:`at_least`, :func:`above`, :func:`at_most` or
+:func:`below`, which count ``|x - θ| <= TIE_EPS`` (1e-9) as a tie and let the prereg's own
+inequality settle it. Non-tie values sit >= 5e-5 from a threshold and the float error on these
+paths is <= ~4e-13, so the band decides only ties.
+
+Exact zeros (X10b). G10's zero tests (``s_pooled > 0`` in :func:`cohen_d`, ``se > 0`` in the
+hybrid interval, ``den > 0`` in :func:`welch_df`) are exact tests on purpose: a point value is
+either 0 or not. They are made correct at the root: the mean of n identical floats need not equal
+them, so a constant arm's plain SS came out ~1e-34, not 0. :func:`arm_mean` and :func:`sum_sq`
+test ``ptp == 0`` first and return the common value and 0.0 exactly; on every other row they are
+the plain ``x.mean(axis=-1)`` and ``((x - mean)**2).sum(axis=-1)``, bit for bit.
 """
 
 from __future__ import annotations
@@ -55,7 +71,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy import stats as _sps
 
-from jepa_mu.analysis.frozen import AID
+from jepa_mu.analysis.frozen import AID, TIE_EPS
 from jepa_mu.eval.protocol import ANALYSIS_NS, PROBE_SEEDS
 
 # The study's root entropy, the first element of every analysis key (pr:1857). It is the same
@@ -78,6 +94,43 @@ def _int_at_least(x: object, lo: int, what: str) -> int:
     if isinstance(x, bool) or not isinstance(x, (int, np.integer)) or x < lo:
         raise ValueError(f"{what} must be an int >= {lo}, got {x!r}")
     return int(x)
+
+
+# --------------------------------------------------------------------------- thresholds (RD-B9)
+
+
+def _real(x: object, name: str) -> float:
+    """``x`` as a float if it is a real scalar (int or float, numpy's included); TypeError for a
+    bool, a complex, an array (0-d included) or anything else."""
+    if isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating)):
+        raise TypeError(f"{name} must be a real scalar (an int or a float), got {x!r}")
+    return float(x)
+
+
+# RD-B9: every decisive comparison of a real-valued statistic with a frozen threshold goes through
+# one of these four. |x - θ| <= TIE_EPS counts as x = θ, and the prereg's inequality settles the
+# tie: >= and <= include it, > and < exclude it. NaN meets none of them; ±inf compares as itself.
+# Integer counts never come here: they compare exactly.
+
+
+def at_least(x: float, theta: float) -> bool:
+    """The prereg's "x >= θ" (RD-B9): ``x >= θ - TIE_EPS``; a tie counts."""
+    return _real(x, "x") >= _real(theta, "theta") - TIE_EPS
+
+
+def above(x: float, theta: float) -> bool:
+    """The prereg's "x > θ" (RD-B9): ``x > θ + TIE_EPS``; a tie does not count."""
+    return _real(x, "x") > _real(theta, "theta") + TIE_EPS
+
+
+def at_most(x: float, theta: float) -> bool:
+    """The prereg's "x <= θ" (RD-B9): ``x <= θ + TIE_EPS``; a tie counts."""
+    return _real(x, "x") <= _real(theta, "theta") + TIE_EPS
+
+
+def below(x: float, theta: float) -> bool:
+    """The prereg's "x < θ" (RD-B9): ``x < θ - TIE_EPS``; a tie does not count."""
+    return _real(x, "x") < _real(theta, "theta") - TIE_EPS
 
 
 # --------------------------------------------------------------------------- ranks
@@ -334,6 +387,59 @@ def cohen_d(delta: ArrayLike, s_pooled: ArrayLike) -> float | np.ndarray:
     return float(d) if d.ndim == 0 else d
 
 
+# --------------------------------------------------------------------------- arms (X10b)
+
+
+def _last_axis(acc: ArrayLike, what: str, n_min: int) -> np.ndarray:
+    a = np.asarray(acc, dtype=np.float64)
+    if a.ndim < 1 or a.shape[-1] < n_min:
+        raise ValueError(f"{what} needs >= {n_min} values on the last axis, got shape {a.shape}")
+    return a
+
+
+def _scalar_or_array(x: np.ndarray) -> float | np.ndarray:
+    return float(x) if x.ndim == 0 else x
+
+
+def _constant(a: np.ndarray) -> np.ndarray:
+    """Per last-axis row: ``ptp == 0`` (every value equal; False for a row with a NaN)."""
+    return a.max(axis=-1) == a.min(axis=-1)
+
+
+def arm_mean(acc: ArrayLike) -> float | np.ndarray:
+    """The mean over the last axis; exactly the common value where ``ptp == 0`` (X10b).
+
+    The mean of n identical floats need not equal them (``(a + a + a)/3`` rounds twice), so a
+    constant row returns its common value; every other row is ``x.mean(axis=-1)``, bit for bit.
+    The runs (or probe seeds) are the last axis, as in :func:`pooled_sd`. Returns a float for 1-D
+    input.
+    """
+    a = _last_axis(acc, "arm_mean", 1)
+    return _scalar_or_array(np.where(_constant(a), a[..., 0], a.mean(axis=-1)))
+
+
+def sum_sq(acc: ArrayLike) -> float | np.ndarray:
+    """``Σ (x - mean)²`` over the last axis; exactly 0.0 where ``ptp == 0`` (X10b).
+
+    A constant row's plain SS is ~1e-34 whenever its plain mean is off by an ulp (15% of 3-value
+    and 9% of 5-value accuracy rows, the Task 29 review); every other row is
+    ``((x - x.mean(axis=-1))**2).sum(axis=-1)``, bit for bit. Returns a float for 1-D input.
+    """
+    a = _last_axis(acc, "sum_sq", 1)
+    ss = ((a - a.mean(axis=-1, keepdims=True)) ** 2).sum(axis=-1)
+    return _scalar_or_array(np.where(_constant(a), 0.0, ss))
+
+
+def var1(acc: ArrayLike) -> float | np.ndarray:
+    """The sample variance (ddof=1) over the last axis, ``sum_sq / (n - 1)``; needs n >= 2 (X10b).
+
+    Exactly 0.0 on a constant row; on every other row bit-identical to ``np.var(x, ddof=1)``.
+    Returns a float for 1-D input.
+    """
+    a = _last_axis(acc, "var1", 2)
+    return sum_sq(a) / (a.shape[-1] - 1)
+
+
 # --------------------------------------------------------------------------- balanced accuracy
 
 
@@ -505,9 +611,10 @@ def pooled_sd(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
     a single cell (1-D) and a stack of bootstrap replicates ((B, n_P) with (B, n_S)); the leading
     shapes must agree. This equals ``sqrt(((n_P - 1) s_P² + (n_S - 1) s_S²) / (n_P + n_S - 2))``
     with ddof=1 variances, but a one-run arm contributes ``SS = 0`` instead of a NaN variance, so
-    the 1P+3S split half gets ``sqrt(SS_S / 2)``. The one home of this arithmetic: ``half_d`` and
-    ``benefit`` both call it. Needs >= 1 run per arm and >= 3 in all. Returns a float for 1-D
-    input.
+    the 1P+3S split half gets ``sqrt(SS_S / 2)``. The SS are :func:`sum_sq`'s (X10b), so two
+    constant arms give exactly 0.0, and :func:`cohen_d`'s zero test then sees a true zero. The one
+    home of this arithmetic: :func:`cell_d` and ``benefit``'s point estimate call it. Needs >= 1
+    run per arm and >= 3 in all. Returns a float for 1-D input.
     """
     p, s = np.asarray(acc_p, dtype=np.float64), np.asarray(acc_s, dtype=np.float64)
     if p.ndim < 1 or s.ndim < 1 or p.shape[:-1] != s.shape[:-1]:
@@ -515,24 +622,35 @@ def pooled_sd(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
     n_p, n_s = p.shape[-1], s.shape[-1]
     if n_p < 1 or n_s < 1 or n_p + n_s < 3:
         raise ValueError(f"pooled_sd needs >= 1 run per arm and >= 3 in all, got {n_p} and {n_s}")
-    ss = ((p - p.mean(axis=-1, keepdims=True)) ** 2).sum(axis=-1) + (
-        (s - s.mean(axis=-1, keepdims=True)) ** 2
-    ).sum(axis=-1)
-    out = np.sqrt(ss / (n_p + n_s - 2))
+    out = np.sqrt((sum_sq(p) + sum_sq(s)) / (n_p + n_s - 2))
     return float(out) if out.ndim == 0 else out
+
+
+def cell_d(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
+    """The one d* of a (resampled) cell: H1, H3/H4 (secondary) and H5 (robustness) all call this.
+
+    ``cohen_d(arm_mean(p) - arm_mean(s), pooled_sd(p, s))`` on the per-run accuracies (points),
+    the runs on the **last axis** with any matching leading shape, so one call serves a cell
+    (1-D) and a stack of bootstrap replicates ((B, n_P) with (B, n_S)). X10c: d is spelled here
+    once (X0.2); ``benefit``'s point estimate builds the same d from the same primitives, because
+    it also reports Δ and s_pooled. Constant arms are exact (X10b): equal ones give d = 0.0,
+    different ones ±inf (G10), never a ratio of rounding residues. Returns a float for 1-D input.
+    """
+    sd = pooled_sd(acc_p, acc_s)  # validates the shapes before the means broadcast
+    return cohen_d(arm_mean(acc_p) - arm_mean(acc_s), sd)
 
 
 def half_d(acc_p: np.ndarray, acc_s: np.ndarray) -> float:
     """d on one split half, from its per-run accuracies (1-D, points; digest B G10, T13).
 
-    ``s_pooled`` is :func:`pooled_sd`, from sums of squares, so the 1P+3S half gets
-    ``sqrt(SS_S / 2)``; a ddof=1 variance of the one-run P arm would be NaN. A zero ``s_pooled``
-    follows :func:`cohen_d`.
+    :func:`cell_d` on the half: ``s_pooled`` is :func:`pooled_sd`, from sums of squares, so the
+    1P+3S half gets ``sqrt(SS_S / 2)``; a ddof=1 variance of the one-run P arm would be NaN. A
+    zero ``s_pooled`` follows :func:`cohen_d`.
     """
     p, s = _vector(acc_p, "acc_p"), _vector(acc_s, "acc_s")
     if p.size < 1 or s.size < 1 or p.size + s.size < 3 or not np.isfinite([*p, *s]).all():
         raise ValueError("half_d needs finite runs, >= 1 per arm and >= 3 in all")
-    return cohen_d(float(p.mean() - s.mean()), pooled_sd(p, s))
+    return cell_d(p, s)
 
 
 # --------------------------------------------------------------------------- MC fragility
