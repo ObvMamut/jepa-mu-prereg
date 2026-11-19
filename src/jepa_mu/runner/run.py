@@ -85,12 +85,18 @@ derived=)``); a missing file is a usage refusal (exit 2). On a restart the copy 
 the frozen layer only: its horizon is cut in memory anyway, and the derived values do not exist
 before the phase it smokes (an S sweep's cap comes after the P finals).
 
+A phase smoke's start (``--smoke-steps``) tells the preflight so, and its PF07b is vacuous
+(``PreflightContext.smoke``, R-T21b): the smoke never reads a derived file, so it must not need
+one.
+
 ``--root DIR`` (default the repository) is the tree that holds ``configs/`` (the run config,
 its derived file and the layers) and ``results/`` (``cells.csv``, ``throughput_ref.csv``,
 ``gpu_log_all.csv``), so a CPU rehearsal never writes the repository's results or its
 write-once ``configs/derived/``. The code tree (the preflight's PF01-PF11, the commit, the
 manifest) stays the repository's; RUNCFG compares the run's copy with ``DIR``'s config. Without
-``--root`` every path is the repository's, as in Phase 2.
+``--root`` every path is the repository's, as in Phase 2. ``--root`` with ``--device cuda`` is a
+usage error (exit 2): it is the CPU rehearsal's (R21, R22), and a CUDA run's PF07 and PF07b
+check the repository's configs.
 
 Exceptions become exit codes (R17): a returned ``RunOutcome`` (``diverged`` included) is 0,
 ``IdentityMismatch`` 4, ``torch.OutOfMemoryError`` 5, ``CheckpointCorrupt`` 6, a config that
@@ -673,11 +679,12 @@ def set_process_env(device: str) -> None:
 
 
 def preflight_context(
-    run_id: str, repo_root: Path, environ: Mapping[str, str] | None = None
+    run_id: str, repo_root: Path, environ: Mapping[str, str] | None = None, *, smoke: bool = False
 ) -> PreflightContext:
     """The launch preflight's context for ``run_id``: PF02 against the queue's start commit when
     the queue launched this process (``JEPA_MU_QUEUE_COMMIT``), else ``HEAD``; PF07 against the
-    phase's config manifest ``configs/runs/MANIFEST-{phase}.sha256`` (P1: ruling R19)."""
+    phase's config manifest ``configs/runs/MANIFEST-{phase}.sha256`` (P1: ruling R19). ``smoke``
+    (a ``--smoke-steps`` start) makes PF07b vacuous: the smoke reads no derived layer (R-T21b)."""
     from jepa_mu.runner.queue import QUEUE_COMMIT_ENV, git_head
 
     environ = os.environ if environ is None else environ
@@ -687,6 +694,7 @@ def preflight_context(
         run_id=run_id,
         expected_commit=environ.get(QUEUE_COMMIT_ENV) or git_head(repo_root),
         config_manifest=Path(f"configs/runs/MANIFEST-{phase}.sha256"),
+        smoke=smoke,
     )
 
 
@@ -804,10 +812,12 @@ def child_preflight(
     environ: Mapping[str, str] | None = None,
     *,
     config_root: Path | None = None,
+    smoke: bool = False,
 ) -> tuple[list[str], str]:
     """``(failure lines, how)``: the launch preflight plus the run-directory checks, or the
     test-only skip. ``config_root`` is ``--root`` (RUNCFG's source; the preflight itself checks
-    the code tree, ``repo_root``).
+    the code tree, ``repo_root``); ``smoke`` is a ``--smoke-steps`` start (PF07b vacuous,
+    R-T21b).
 
     ``how`` is :data:`PREFLIGHT_PASSED` or :data:`PREFLIGHT_SKIPPED` when there is no line. The
     skip (module docstring) is honoured only as exactly ``TEST_SKIP_VALUE``, on ``--device
@@ -828,7 +838,7 @@ def child_preflight(
         )
         return [line], TESTSKIP_REFUSED
     lines = [
-        *preflight_fn(preflight_context(run_id, repo_root, environ)),
+        *preflight_fn(preflight_context(run_id, repo_root, environ, smoke=smoke)),
         *run_dir_checks(run_dir, run_id, repo_root, device, config_root=config_root),
     ]
     return lines, PREFLIGHT_PASSED
@@ -1108,9 +1118,9 @@ class _Child:
         from jepa_mu.runner.resolve import REPO_ROOT
 
         run_id, run_dir = self.run_id, self.run_dir
-        lines, how = child_preflight(
-            run_id, run_dir, REPO_ROOT, self.args.device, self.preflight_fn, config_root=self.root
-        )
+        lines, how = child_preflight(run_id, run_dir, REPO_ROOT, self.args.device,
+                                     self.preflight_fn, config_root=self.root,
+                                     smoke=self.smoke_steps is not None)  # fmt: skip
         if how == TESTSKIP_REFUSED:
             for line in lines:
                 print(line, flush=True)
@@ -1265,8 +1275,9 @@ class _Child:
     def rand_primary(self, cfg: RunConfig, device: torch.device) -> Trained:
         """Arm R's "training" (X2): ``eval.stage.build_rand_primary`` writes ``primary.pt`` by
         the ``init_seed`` rule, and the outcome is 0 epochs, 0 steps, 0 GPU-seconds, no stop, no
-        peak (R-T17b: Arm R has no training window) and Task 12's four fields None. A restart
-        whose summary exists keeps the weights it summarized (no rebuild, no second note). The
+        peak (R-T17b: Arm R has no training window) and Task 12's four fields None. Only the
+        attempt that writes ``primary.pt`` builds it, so the ``rand_init_equal`` note is emitted
+        once (Minor 8): a restart finds the file (``write_weights`` is atomic) and keeps it. The
         process flags are applied first, as every arm does: the stage's encoders need TF32 off.
         ``spe`` is the data's (``train // BATCH``, the manifest's count), though nothing trains."""
         from jepa_mu.data import registry
@@ -1278,7 +1289,7 @@ class _Child:
         apply_process_flags()
         run_dir, data_root = self.run_dir, self.data_root
         primary = run_dir / PRIMARY_PT
-        if not (run_dir / SUMMARY_FILE).is_file():
+        if not primary.is_file():
             primary = build_rand_primary(cfg, run_dir, device=device, data_root=data_root)
         manifest = registry.read_manifest(cfg.run.dataset, data_root)
         if manifest is None:
@@ -1298,7 +1309,8 @@ class _Child:
         A grid run's summary is written once: a restart that finds it (the loop replayed the
         stop) leaves its bytes as they are, since the queue's S-cap derivation hashes it; a P1
         summary is rewritten, as in Phase 2. ``cuda_gpu_s`` is the trainer's clock (R5): the
-        stage's own time is ``eval/gpu_stage.json``'s ``wall_s``."""
+        stage's own time is ``eval/gpu_stage.json``'s ``wall_s``. The cooldown request reads the
+        GPU log after the stage (Arm R's included, whose summary has no thermal block)."""
         out, run_dir = trained.outcome, self.run_dir
         rand = cfg.arm.name == RAND_ARM
         thermal = thermal_summary(run_dir) if device.type == "cuda" and not rand else None
@@ -1327,10 +1339,13 @@ class _Child:
         gpu = {F_CUDA_GPU_S: gpu_s} if gpu_s is not None else self.gpu_fields()
         if evaluates and (failed := self.gpu_stage(cfg, device)) is not None:
             return (*failed, gpu)
+        # Minor 6: the cooldown reads the GPU log as it stands after the stage, so a hot stage
+        # (the attentive fits) counts; the summary keeps the training window's block.
+        cool = thermal_summary(run_dir) if evaluates and device.type == "cuda" else thermal
         fields: dict[str, Any] = {F_STATE: "done", **gpu}
-        if thermal is not None and thermal["cooldown_requested"]:
+        if cool is not None and cool["cooldown_requested"]:
             fields[F_COOLDOWN] = True
-            event(run_dir, "cooldown_requested", SOURCE, **thermal)
+            event(run_dir, "cooldown_requested", SOURCE, **cool)
         cause = "eval-only (Arm R, X2)" if rand else f"stopped_by={out.stopped_by}"
         return EXIT_OK, f"finished: {cause}", fields
 
@@ -1398,13 +1413,18 @@ def main(
         ap.error(f"{args.run_id!r} is not a run id (05 §2.3)")
     runs_root = repo_path(args.runs_root if args.runs_root is not None else "runs")
     run_dir = runs_root / args.run_id
+    if args.root is not None and args.device == "cuda":  # Minor 4: --root is the CPU rehearsal's
+        ap.error(f"--root {args.root} with --device cuda: --root is the CPU rehearsal's (R21, "
+                 "R22); a CUDA run reads the repository's configs/ and results/, which its "
+                 "preflight (PF07, PF07b) checks")  # fmt: skip
     if args.smoke_steps is not None and not smoke_path_ok(run_dir, REPO_ROOT):
         ap.error(f"{SMOKE_STEPS_FLAG} needs a run directory under {'/'.join(SMOKE_ROOT_PARTS)} "
                  f"(inside {REPO_ROOT / 'runs'}: under {REPO_ROOT / 'runs' / 'smoke'}), got "
                  f"{run_dir} (resolved: {run_dir.resolve()})")  # fmt: skip
     if args.preflight_only:
         lines, how = child_preflight(args.run_id, run_dir, REPO_ROOT, args.device, preflight_fn,
-                                     config_root=config_root(args.root))  # fmt: skip
+                                     config_root=config_root(args.root),
+                                     smoke=args.smoke_steps is not None)  # fmt: skip
         for line in lines:
             print(line, flush=True)
         if how == PREFLIGHT_SKIPPED:

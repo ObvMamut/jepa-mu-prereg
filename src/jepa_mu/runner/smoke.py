@@ -41,23 +41,27 @@ What one shape goes through
    ``val_metric`` in ``train_log.csv`` is finite and the run stopped at its horizon; on CUDA the
    run-wide ``train_summary.peak_vram_bytes`` is within the envelope (below).
 4. **Feature cache + 1 probe fit** (06:683; A §1 item 19), in the probe child (below), from the
-   run's ``primary.pt``, on the GPU stage's own code (``eval.stage``): ONE
-   ``eval.features.encode_tokens`` pass over the first :data:`PROBE_ROWS` train rows (the pooled
-   features and the token sets of one forward), ONE epoch of the attentive head
+   run's ``primary.pt``, on the evaluation code the grid runs for the shape's arm, on
+   :data:`PROBE_ROWS` train rows. An Arm P shape: ONE ``eval.features.encode_tokens`` pass (the
+   pooled features and the token sets of one forward), ONE epoch of the attentive head
    (``eval.attentive.attentive_head`` through ``eval.linear_probe.fit_heads``, on the run's
-   device) on those tokens, ONE pass of ``eval.retrieval_audit.audit_views`` over the medprobe
-   rows, and ONE linear probe fit (``eval.linear_probe.fit``, on the CPU, LR ``PROBE_LRS[1]``,
-   probe seed 0) on the pooled rows, scored on the val split's pooled features
-   (``encode_pooled``). Every shape gets all four, whatever its arm: the smoke exercises the code
-   and the memory, not the stage's plan. Only finiteness and seconds are kept: no benefit
-   numbers, and the probe never reads the test split (R15; ``train.data.load_train_data`` loads
-   train and val only).
+   device) on those tokens and ONE pass of ``eval.retrieval_audit.audit_views`` over the
+   medprobe rows; an Arm S shape, for which the grid runs neither the attentive probe nor the
+   audit (Minor 1), ONE ``encode_pooled`` pass. Then, for both, ONE linear probe fit
+   (``eval.linear_probe.fit``, on the CPU, LR ``PROBE_LRS[1]``, probe seed 0) on the pooled rows,
+   scored on the val split's pooled features (``encode_pooled``). It checks that the code runs
+   and stays finite on the run's weights; it is not the stage's memory footprint, which extracts
+   whole splits. Only finiteness and seconds are kept: no benefit numbers, and the probe never
+   reads the test split (R15; ``train.data.load_train_data`` loads train and val only).
 5. **The evaluation load** (grid kinds only; rulings R-T21a): the GPU stage's evaluation load is
    one call with no heartbeat inside it, so the probe child times it with
    ``eval.stage.time_eval_split_load`` (the stage's module keeps the only test-split read, R15),
    once per ``(pool_slug, dataset)``, and the shape records ``eval_load_s``. Above
-   :data:`EVAL_LOAD_LIMIT_S` (0.8 x ``runner.queue.HANG_S``) the shape fails: the queue would
-   kill the real run as hung mid-stage. A P1 shape records null (P1 reads no test split).
+   :func:`eval_load_limit_s` (R-T21c: 0.8 x (``runner.queue.HANG_S`` - the run's
+   ``heartbeat_s``), 192 s at the base layer's 60 s) the shape fails: the beat writer drops beats
+   closer than ``heartbeat_s``, so the status may already be that old when the load starts, and
+   the queue would kill the real run as hung mid-stage. A P1 shape records null (P1 reads no
+   test split).
 
 Why this process never imports torch, and the probes run in one child
 ---------------------------------------------------------------------
@@ -168,7 +172,14 @@ from jepa_mu.runner import budget, run
 from jepa_mu.runner import queue as q
 from jepa_mu.runner.p1 import P1_SLOTS
 from jepa_mu.runner.plan import RunId, parse_run_id
-from jepa_mu.runner.resolve import CONFIGS, REPO_ROOT, read_run_config, repo_path
+from jepa_mu.runner.resolve import (
+    CONFIGS,
+    REPO_ROOT,
+    RunConfig,
+    read_run_config,
+    repo_path,
+    required_derived,
+)
 from jepa_mu.utils.log import (
     atomic_write_json,
     complete_lines,
@@ -209,9 +220,17 @@ VRAM_ENVELOPE_GIB = 3.3
 # epoch_cap for Arm P and hard_ceiling for Arm S (R11).
 HORIZON_STOPS = frozenset({"max_steps", "epoch_cap", "hard_ceiling"})
 PROBE_LR_INDEX, PROBE_SEED_INDEX = 1, 0  # eval.protocol: PROBE_LRS[1] = 1e-3, PROBE_SEEDS[0] = 0
-PROBE_ROWS = 256  # step 4's train rows: one encode_tokens pass, the attentive epoch, the linear fit
-# Step 5: an eval load this long would leave the stage's heartbeat silent near the hang kill.
-EVAL_LOAD_LIMIT_S = 0.8 * q.HANG_S
+PROBE_ROWS = 256  # step 4's train rows: one extraction, the attentive epoch (P), the linear fit
+EVAL_LOAD_SHARE = 0.8  # step 5 (R-T21c): the share of the silent window an eval load may take
+
+
+def eval_load_limit_s(heartbeat_s: float) -> float:
+    """Step 5's limit (R-T21c): ``EVAL_LOAD_SHARE x (runner.queue.HANG_S - heartbeat_s)``. The
+    beat writer drops beats closer than ``heartbeat_s``, so when the load starts the status may
+    already be ``heartbeat_s`` old; 192 s at the base layer's 60 s."""
+    return EVAL_LOAD_SHARE * (q.HANG_S - heartbeat_s)
+
+
 CKPT_LAST = Path("ckpt") / "last.pt"  # train.checkpoint CKPT_DIR / LAST
 
 
@@ -250,7 +269,7 @@ class SmokeTarget:
 # --------------------------------------------------------------------------- the shape list
 
 
-def _shape_of(run_id: str, root: Path | None = None) -> Shape:
+def _config_of(run_id: str, root: Path | None = None) -> RunConfig:
     if root is None:
         cfg = read_run_config(CONFIGS / "runs" / f"{run_id}.yaml")
     else:  # another tree: its own configs, typed against its own layers and grid positions
@@ -260,21 +279,32 @@ def _shape_of(run_id: str, root: Path | None = None) -> Shape:
             root=Path(root) / CONFIGS,
             cells_csv=Path(root) / "results" / "cells.csv",
         )
-    return (cfg.run.pool_slug, cfg.run.backbone, cfg.run.arm)
+    return cfg
 
 
 def _targets_from_rows(
     phase: str, rows: Sequence[q.QueueRow], root: Path | None = None
 ) -> list[SmokeTarget]:
     by_shape: dict[Shape, list[q.QueueRow]] = {}
+    configs: dict[str, RunConfig] = {}
     for row in rows:
         # R-T24e (plan:1369): an Arm R row trains nothing, so it is no shape (told by its id)
         if row.kind == "train" and parse_run_id(row.run_id).arm != "rand":
-            by_shape.setdefault(_shape_of(row.run_id, root), []).append(row)
+            cfg = configs[row.run_id] = _config_of(row.run_id, root)
+            by_shape.setdefault((cfg.run.pool_slug, cfg.run.backbone, cfg.run.arm), []).append(row)
     targets = []
     for shape, members in by_shape.items():
         shaped = [r for r in members if parse_run_id(r.run_id).suffix == "shape"]
-        targets.append(SmokeTarget(shape, (shaped or members)[0]))
+        base = (shaped or members)[0]
+        # R-T21b: the smoke reads the frozen layer only, which holds every value a base run of
+        # derived kind {compute_cap_gpu_s} needs (the cap is optional); a null lr is not trainable
+        if "lr" in (derived := required_derived(configs[base.run_id])):
+            raise SmokeRefused(
+                f"{phase}: shape {shape}'s base run {base.run_id} takes the derived {sorted(derived)}; "
+                "a smoke reads the frozen layer only, so its base rows need at most "
+                "compute_cap_gpu_s (R-T21b)"
+            )
+        targets.append(SmokeTarget(shape, base))
     if phase == "p1":
         for slot in P1_SLOTS:  # the p1b S-pilot shape (pool_slug = dataset for a slot's runs)
             shape = (slot, "b1", "sup")
@@ -632,10 +662,11 @@ def shape_determinism(run_dir: Path) -> tuple[dict, list[str]]:
 
 
 def probe_shape(run_dir: Path, data: TrainData, *, device: torch.device) -> dict:
-    """Step 4 (module docstring): ``{finite, probe_s}`` for the run's ``primary.pt``: one token
-    extraction of :data:`PROBE_ROWS` train rows, one attentive epoch on them, one audit pass,
-    one CPU linear fit on their pooled features (scored on val, the count discarded). Needs TF32
-    off (the encoders refuse otherwise). Every module is looked up when this runs."""
+    """Step 4 (module docstring): ``{finite, probe_s}`` for the run's ``primary.pt``: one
+    extraction of :data:`PROBE_ROWS` train rows (Arm P: their tokens, one attentive epoch on them
+    and one audit pass; Arm S: pooled only, as the grid evaluates it), then one CPU linear fit on
+    the pooled rows (scored on val, the count discarded). Needs TF32 off (the encoders refuse
+    otherwise). Every module is looked up when this runs."""
     import numpy as np
     import torch
 
@@ -664,18 +695,22 @@ def probe_shape(run_dir: Path, data: TrainData, *, device: torch.device) -> dict
         return probe_rngs(cfg.run.cell_int, Arm[cfg.run.arm.upper()], cfg.run.seed,
                           PROBE_SEEDS[PROBE_SEED_INDEX])  # fmt: skip
 
-    pooled, tokens = encode_tokens(encoder, data.train.values[:n], device=device)
-    (attentive,) = fit_heads(attentive_head, tokens, y, data.n_classes, (lr,), rngs,
-                             device=device, epochs=1).values()  # fmt: skip
-    del tokens
-    v1, v2 = audit_views(encoder, data.train.values, data.medprobe_idx,
-                         MASK_SPECS[cfg.run.pool_slug], device=device)  # fmt: skip
+    arrays, heads = [], []
+    if cfg.run.arm == "jepa":  # the attentive probe and the audit are Arm P's (eval.stage)
+        pooled, tokens = encode_tokens(encoder, data.train.values[:n], device=device)
+        heads += fit_heads(attentive_head, tokens, y, data.n_classes, (lr,), rngs,
+                           device=device, epochs=1).values()  # fmt: skip
+        del tokens
+        arrays += audit_views(encoder, data.train.values, data.medprobe_idx,
+                              MASK_SPECS[cfg.run.pool_slug], device=device)  # fmt: skip
+    else:
+        pooled = encode_pooled(encoder, data.train.values[:n], device=device)
     head = fit(pooled, y, data.n_classes, lr, rngs())  # the CPU linear fit
     z_val = encode_pooled(encoder, data.val.values, device=device)
     correct(head, z_val, data.val.y.numpy())  # train -> val; the count is not kept
     finite = bool(
-        all(np.isfinite(a).all() for a in (pooled, v1, v2, z_val))
-        and all(bool(torch.isfinite(p).all()) for m in (head, attentive) for p in m.parameters())
+        all(np.isfinite(a).all() for a in (pooled, z_val, *arrays))
+        and all(bool(torch.isfinite(p).all()) for m in (head, *heads) for p in m.parameters())
     )
     return {"finite": finite, "probe_s": time.perf_counter() - t0}
 
@@ -1014,12 +1049,15 @@ class _Smoke:
                 if not rec["finite"]:
                     res.finite = False
                     res.errors.append("features, audit views or a probe head not finite")
-                if res.eval_load_s is not None and res.eval_load_s > EVAL_LOAD_LIMIT_S:
-                    res.errors.append(
-                        f"eval load {res.eval_load_s:.1f} s > {EVAL_LOAD_LIMIT_S:g} s (0.8 x the "
-                        f"queue's {q.HANG_S:g} s hang window): the GPU stage's evaluation load "
-                        "beats only before and after, so the queue would kill the run as hung"
-                    )
+                if res.eval_load_s is not None:  # a grid shape (step 5)
+                    hb = _config_of(res.target.row.run_id).heartbeat_s
+                    if res.eval_load_s > (limit := eval_load_limit_s(hb)):
+                        res.errors.append(
+                            f"eval load {res.eval_load_s:.1f} s > {limit:g} s ({EVAL_LOAD_SHARE:g} "
+                            f"x (the queue's {q.HANG_S:g} s hang window - heartbeat_s {hb:g} s)): "
+                            "the GPU stage's evaluation load beats only before and after, so "
+                            "the queue would kill the run as hung"
+                        )
             done = res.probe_s is not None
             state = f"{res.probe_s:.1f} s finite={res.finite}" if done else res.errors[-1]
             _say(f"{res.target.row.run_id} probe {state}")

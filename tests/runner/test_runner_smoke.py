@@ -173,6 +173,41 @@ def test_smoke_grid_targets_18(tmp_path):
     assert any(parse_run_id(r.run_id).arm == "rand" for r in train)  # skipped, not absent
 
 
+def test_smoke_base_rows_take_no_derived_lr(tmp_path):
+    """R-T21b: a smoke reads the frozen layer only, so a base row may take at most the derived
+    ``compute_cap_gpu_s`` (an S sweep point: its cap is optional). A base row whose kind takes a
+    derived ``lr`` (a final: null in its frozen layer) is refused when the targets are listed,
+    before anything trains."""
+    from fixtures.grid_root import grid_config, make_root
+
+    from jepa_mu.runner.resolve import required_derived
+
+    root = make_root(tmp_path / "root")
+    sweep, final = "p2-forda-b1-sup-s0-lrA", "p2-forda-b1-jepa-s0"
+    for rid in (sweep, final):
+        grid_config(root, rid)
+    queue = root / "configs" / "queues" / "p2a.csv"
+    queue.parent.mkdir(parents=True)
+
+    def cfg(rid: str):
+        return read_run_config(root / "configs" / "runs" / f"{rid}.yaml", root=root / "configs",
+                               cells_csv=root / "results" / "cells.csv")  # fmt: skip
+
+    def write(*rids: str) -> None:
+        lines = [",".join(q.QUEUE_COLUMNS)]
+        lines += [f"{i},{rid},train,,3,reserve/tuning" for i, rid in enumerate(rids)]
+        queue.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    write(sweep)
+    [target] = smoke.smoke_targets("p2", root=root)
+    assert target.row.run_id == sweep
+    assert required_derived(cfg(sweep)) == {"compute_cap_gpu_s"}
+    write(sweep, final)
+    assert "lr" in required_derived(cfg(final))
+    with pytest.raises(smoke.SmokeRefused, match=f"base run {final} takes the derived"):
+        smoke.smoke_targets("p2", root=root)
+
+
 def test_smoke_p1_reads_p1c(tmp_path):
     """D G-7b: a swapped-in alternate's P1 treatment (``runner.p1.write_p1c``: ``p1c.csv``) adds
     its shapes after p1a's; without the file the list is p1a's alone. ``run_smoke`` still refuses
@@ -989,12 +1024,15 @@ def test_run_smoke_fails_every_shape_when_the_probe_child_leaves_no_result(tmp_p
                for r in result["shapes"])  # fmt: skip
 
 
-def test_probe_shape_one_linear_fit(tmp_path, monkeypatch, tf32_off):
-    """Step 4 is "feature cache + 1 probe fit" (06:683, A §1 item 19) on the GPU stage's own
-    code: ONE ``encode_tokens`` pass over 256 train rows, ONE epoch of the attentive head on those
-    tokens (on the run's device), ONE pass of ``audit_views`` over the medprobe rows, and ONE
-    linear fit (``fit``, one LR, on the CPU) on the 256 pooled rows. The recipe is narrowed (b1,
-    d_fam 16), the data is fake."""
+@pytest.mark.parametrize("run_id", [TIMING, "p1-forda-b1-sup-s0-shape"])
+def test_probe_shape_one_linear_fit(tmp_path, monkeypatch, tf32_off, run_id):
+    """Step 4 is "feature cache + 1 probe fit" (06:683, A §1 item 19) on the evaluation code the
+    grid runs for the arm, on 256 train rows. Arm P: ONE ``encode_tokens`` pass, ONE epoch of the
+    attentive head on those tokens (on the run's device), ONE pass of ``audit_views`` over the
+    medprobe rows. Arm S (Minor 1): no attentive probe and no audit, which the grid never runs
+    for it, and the 256 rows pooled by ``encode_pooled``. Both: ONE linear fit (``fit``, one LR,
+    on the CPU) on the 256 pooled rows, scored on the pooled val split. The recipe is narrowed
+    (b1, d_fam 16), the data is fake."""
     from jepa_mu.eval import features, linear_probe, retrieval_audit
     from jepa_mu.eval.attentive import attentive_head
     from jepa_mu.eval.protocol import PROBE_EPOCHS, PROBE_LRS
@@ -1010,18 +1048,22 @@ def test_probe_shape_one_linear_fit(tmp_path, monkeypatch, tf32_off):
     fakes._fake(data_root, "forda", (1, 500), np.float32, 2,
                 sizes={"train": 300, "val": 40, "test": 20})  # fmt: skip
     data = load_train_data("forda", "forda", data_root)
-    [run_dir] = _shape_dirs(tmp_path / "runs" / "smoke" / "x", TIMING)
+    [run_dir] = _shape_dirs(tmp_path / "runs" / "smoke" / "x", run_id)
     torch.manual_seed(0)
     write_weights(
         run_dir / "primary.pt", {"encoder": build_encoder(tiny("b1"), data.spec).state_dict()}
     )
-    calls: dict[str, list] = {"tokens": [], "heads": [], "fit": [], "audit": []}
+    calls: dict[str, list] = {"tokens": [], "pooled": [], "heads": [], "fit": [], "audit": []}
     real = (features.encode_tokens, linear_probe.fit_heads, linear_probe.fit,
-            retrieval_audit.audit_views)  # fmt: skip
+            retrieval_audit.audit_views, features.encode_pooled)  # fmt: skip
 
     def encode_tokens(encoder, values, **kw):
         calls["tokens"].append(tuple(values.shape))
         return real[0](encoder, values, **kw)
+
+    def encode_pooled(encoder, values, **kw):
+        calls["pooled"].append(values.shape[0])
+        return real[4](encoder, values, **kw)
 
     def fit_heads(make_head, x, y, n_classes, lrs, rngs, **kw):
         calls["heads"].append((make_head, x.shape, tuple(lrs), kw.get("epochs"), kw.get("device")))
@@ -1036,19 +1078,27 @@ def test_probe_shape_one_linear_fit(tmp_path, monkeypatch, tf32_off):
         return real[3](encoder, values, idx, mask_spec, **kw)
 
     monkeypatch.setattr(features, "encode_tokens", encode_tokens)
+    monkeypatch.setattr(features, "encode_pooled", encode_pooled)
     monkeypatch.setattr(linear_probe, "fit_heads", fit_heads)
     monkeypatch.setattr(linear_probe, "fit", fit)
     monkeypatch.setattr(retrieval_audit, "audit_views", audit_views)
     got = smoke.probe_shape(run_dir, data, device=torch.device("cpu"))
     assert got["finite"] is True and got["probe_s"] > 0
-    n_tokens = data.spec.n_tokens
-    assert calls["tokens"] == [(256, *data.train.values.shape[1:])]
+    n_tokens, n_val = data.spec.n_tokens, len(data.val.values)
     assert calls["fit"] == [((256, 16), PROBE_LRS[1])]  # the one linear fit
     heads = {h[0]: h[1:] for h in calls["heads"]}
-    assert len(calls["heads"]) == 2 and set(heads) == {attentive_head, linear_probe.linear_head}
-    assert heads[attentive_head] == ((256, n_tokens, 16), (PROBE_LRS[1],), 1, torch.device("cpu"))
     assert heads[linear_probe.linear_head] == ((256, 16), (PROBE_LRS[1],), PROBE_EPOCHS, None)
-    assert calls["audit"] == [len(data.medprobe_idx)]
+    if run_id == TIMING:  # Arm P
+        assert calls["tokens"] == [(256, *data.train.values.shape[1:])]
+        assert calls["pooled"] == [n_val]
+        assert len(calls["heads"]) == 2 and set(heads) == {attentive_head, linear_probe.linear_head}
+        att = ((256, n_tokens, 16), (PROBE_LRS[1],), 1, torch.device("cpu"))
+        assert heads[attentive_head] == att
+        assert calls["audit"] == [len(data.medprobe_idx)]
+    else:  # Arm S
+        assert calls["tokens"] == [] and calls["audit"] == []
+        assert calls["pooled"] == [256, n_val]
+        assert set(heads) == {linear_probe.linear_head} and len(calls["heads"]) == 1
 
 
 def test_probe_child_measures_the_eval_load(tmp_path, monkeypatch):
@@ -1091,12 +1141,14 @@ def test_probe_child_measures_the_eval_load(tmp_path, monkeypatch):
 
 
 def test_eval_load_over_the_hang_window_fails_the_shape(tmp_path, monkeypatch):
-    """Decision 7: an eval load above 0.8 x the queue's ``HANG_S`` (240 s of 300) fails its shape
-    with that cause, since the queue would kill the real run as hung mid-stage; the seconds are
-    in the shape's record either way."""
+    """Decision 7, R-T21c: an eval load above 0.8 x (the queue's ``HANG_S`` - the run's
+    ``heartbeat_s``), 192 s of 300 at the base layer's 60 s (the status may already be one
+    heartbeat old when the load starts), fails its shape with that cause, since the queue would
+    kill the real run as hung mid-stage; the seconds are in the shape's record either way. 200 s
+    is inside the old 240 s window and outside this one."""
     monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
     monkeypatch.setattr(smoke._Smoke, "train", _fake_trained)
-    loads = {TIMING: 250.0, "p1-adult-b3-sup-s0-shape": 10.0}
+    loads = {TIMING: 200.0, "p1-adult-b3-sup-s0-shape": 10.0}
 
     def probe_child(argv, env):
         opts, dirs = _probe_args(argv)
@@ -1109,12 +1161,15 @@ def test_eval_load_over_the_hang_window_fails_the_shape(tmp_path, monkeypatch):
     result = smoke.run_smoke("p1", device="cpu", shapes=[("forda", "b1", "jepa"),
                              ("adult", "b3", "sup")], runs_root=tmp_path / "runs" / "smoke" / "x",
                              out=tmp_path / "out.json")  # fmt: skip
-    assert smoke.EVAL_LOAD_LIMIT_S == 0.8 * q.HANG_S == 240.0
+    heartbeat_s = read_run_config(RUNS / f"{TIMING}.yaml").heartbeat_s
+    assert heartbeat_s == 60.0
+    assert smoke.eval_load_limit_s(heartbeat_s) == 0.8 * (q.HANG_S - heartbeat_s) == 192.0
     slow, fast = result["shapes"]
     assert result["pass"] is False
-    assert (slow["eval_load_s"], fast["eval_load_s"]) == (250.0, 10.0)
+    assert (slow["eval_load_s"], fast["eval_load_s"]) == (200.0, 10.0)
     [cause] = slow["errors"]
-    assert cause.startswith("eval load 250.0 s > 240 s") and "hang" in cause, cause
+    assert cause.startswith("eval load 200.0 s > 192 s") and "hang" in cause, cause
+    assert "heartbeat_s 60 s" in cause, cause
     assert fast["errors"] == []
 
 

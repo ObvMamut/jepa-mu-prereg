@@ -35,7 +35,10 @@ PF07    the run's config bytes match its entry in the config manifest (P1:
 PF07b   the run's derived layer (Phase 3; D G-11, plan R20): when ``required_derived`` of its
         typed config is non-empty (a P final, an S sweep point, an S final),
         ``configs/derived/{id}.json`` holds exactly those keys and its sha256 is its
-        ``results/derived.csv`` row's. Vacuous for P1, P sweeps, anchors and Arm R.
+        ``results/derived.csv`` row's. Vacuous for P1, P sweeps, anchors and Arm R, and for a
+        phase smoke's start (``smoke``: ``runner.run --smoke-steps``, ruling R-T21b), which
+        reads the frozen layer only: the derived files of the phase it smokes do not exist yet
+        (an S sweep point's cap comes after the P finals).
 PF08    the disk watchdog is not at ``halt``.
 PF09    on AC power: some power supply has ``type == "Mains"`` and ``online == "1"``.
 PF10    the GPU is idle: ``nvidia-smi --query-compute-apps=pid`` prints nothing. A plain
@@ -113,6 +116,7 @@ class PreflightContext:
     nvidia_smi: Callable[..., subprocess.CompletedProcess] = subprocess.run
     verify_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run
     disk_check: Callable[[Path], DiskState] = disk.check
+    smoke: bool = False  # a --smoke-steps start (R-T21b): PF07b vacuous, no derived layer read
 
 
 class GitError(RuntimeError):
@@ -465,7 +469,7 @@ def _pf07b_details(run_id: str, root: Path) -> list[str]:
 
 
 def _pf07b_derived(ctx: PreflightContext) -> list[str]:
-    if ctx.run_id is None:
+    if ctx.run_id is None or ctx.smoke:  # R-T21b: a smoke start reads the frozen layer only
         return []
     return _pf07b_details(ctx.run_id, ctx.repo_root)
 

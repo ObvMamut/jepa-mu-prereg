@@ -1124,7 +1124,7 @@ not an overwrite.
 | 24 | `rankme_final` | float | NaN for `sup`/`rand` | uncentred (arXiv:2210.02885) |
 | 25 | `rankme_c_final` | float | NaN for `sup`/`rand` | centred variant (two-sided monitoring, arXiv:2610.09647) |
 | 26 | `realized_unstable_count` | int | NaN for `sup`/`rand` | realized counterpart of μ's prediction (L1) |
-| 27 | `config_hash` | str | sha256-12 | of `runs/{run_id}/config.yaml` |
+| 27 | `config_hash` | str | sha256-12 | the run's identity, `resolve.identity_hash`: of `runs/{run_id}/config.yaml`, combined with the bytes of `runs/{run_id}/derived.json` when the run has a derived file (frozen + `b"\0"` + derived; C G-11, flag 22); equal to the config file's sha256-12 when it has none |
 | 28 | `code_commit` | str | git short hash | HEAD at launch; dirty tree forbidden by preflight (06 §7) |
 | 29 | `env_fingerprint` | str | sha256-12 | torch+cuda+driver+lock hash (06 §1) |
 | 30 | `status` | str | `ok\|flagged_degenerate\|excluded_prereg` | exclusions only by pre-registered rule; reason in `note` |
@@ -1501,3 +1501,16 @@ after Task 16a. No threshold, hypothesis or filed prediction changes.
     `reserve/phase-smoke`; P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of 300. Flag 19's
     queue bullet ("re-bench first, then the smoke pair, the timing runs and the shape runs")
     gains the eval-timing row after the smoke pair.
+
+**Added 2026-11-19 (Phase 3, Task 21: the grid run child).** Source: `runner/run.py` on
+`phase3-grid`. No threshold, hypothesis or filed prediction changes.
+
+22. **Column 27 is the run's identity, not the bare config hash (§6.2 row 27; C G-11, R20).**
+    A P final (`lr`), an S sweep point (`compute_cap_gpu_s`) and an S final (both) read
+    values decided mid-grid from `configs/derived/{run_id}.json`, which the child copies to
+    `runs/{run_id}/derived.json` at its first start. `meta.json`'s `config_hash`, the
+    checkpoint identity and so row 27 are `resolve.identity_hash`: sha256-12 of the frozen
+    config bytes + `b"\0"` + the derived bytes. For every run without a derived file (P1, P
+    sweeps, anchors, Arm R) it equals the config file's sha256-12, as before. Red-team: a
+    reader that recomputes row 27 from `config.yaml` alone will disagree for exactly those
+    three kinds, by design; nothing in the pipeline compares the two.
