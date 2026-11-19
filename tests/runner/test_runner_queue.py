@@ -1948,7 +1948,7 @@ def test_cpu_stage_env(tmp_path, monkeypatch):
     assert env == {**q.child_env(COMMIT, device="cpu", environ=environ), **threads}
     assert env["CUDA_VISIBLE_DEVICES"] == "" and "SECRET" not in env
     run_dir = tmp_path / "runs" / T
-    assert q.stage_command(run_dir) == ["nice", "-n", "10", *q.UV_RUN, "python", "-I", "-m",
+    assert q.stage_command(run_dir) == ["nice", "-n", "10", sys.executable, "-I", "-m",
                                         "jepa_mu.eval.stage", "cpu", str(run_dir)]  # fmt: skip
     root = tmp_path / "root"
     with_root = q.stage_command(run_dir, results_root=root)
@@ -1962,6 +1962,45 @@ def test_cpu_stage_env(tmp_path, monkeypatch):
     assert kw["env"] == q.cpu_stage_env(COMMIT) and kw["cwd"] == tmp_path
     assert not kw.get("start_new_session", False)  # it dies with a SIGKILLed queue group
     assert kw["stdin"] == subprocess.DEVNULL and (run_dir / q.STAGE_LOG).is_file()
+
+
+def test_stop_stage_sigterm_reaches_the_python_stage(tmp_path):
+    """Review M8 (parked item b): the CPU stage is ``nice -n 10`` + the queue's own interpreter,
+    with no ``uv run`` between (``nice`` execs it), so ``stop_stage``'s SIGTERM to the stage's pid
+    reaches Python itself, whatever uv version is installed. A scratch stage started with the
+    real command's prefix catches it and writes a marker."""
+    argv = q.stage_command(tmp_path / "run")
+    prefix = argv[: argv.index("-m")]
+    assert prefix == ["nice", "-n", str(q.STAGE_NICE), sys.executable, "-I"]
+    marker, ready = tmp_path / "term", tmp_path / "ready"
+    script = tmp_path / "stage.py"
+    script.write_text(
+        "import pathlib, signal, sys, time\n"
+        "def term(signum, frame):\n"
+        f"    pathlib.Path({str(marker)!r}).write_text('SIGTERM')\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, term)\n"
+        f"pathlib.Path({str(ready)!r}).write_text('ready')\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.Popen([*prefix, str(script)])
+    try:
+        deadline = time.monotonic() + 30.0
+        while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert ready.exists(), "the scratch stage never started"
+        said = []
+        queue = dataclasses.make_dataclass("Q", ["stage_timeout_s", "term_grace_s", "say"])(
+            1.0, 20.0, lambda run_id, msg: said.append(msg)
+        )
+        assert q._Queue.stop_stage(queue, _row(0, T), proc) == 0  # its handler's exit, no SIGKILL
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert marker.read_text() == "SIGTERM"
+    assert said and f"SIGTERM to pid {proc.pid}" in said[0] and "SIGKILL sent" not in said
 
 
 def test_runqueue_cpu_needs_scratch_root(tmp_path, capsys):

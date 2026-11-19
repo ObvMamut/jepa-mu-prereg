@@ -18,7 +18,7 @@ Two different limits, and why both exist
 GC in Phase 2
 -------------
 Only one thing is collected: ``ckpt/prev.pt`` of a run whose ``status.json`` says ``done``
-(02:696-697 "after completion, ``prev.pt`` is pruned"). It is the previous rotation of
+(02:844 "after completion, ``prev.pt`` is pruned"). It is the previous rotation of
 ``last.pt``, so a finished run loses nothing it can still need. Never collected: weights files
 (``best.pt`` and the later ``primary.pt``/``hfix.pt``/``init.pt``), and anything inside a
 ``runs/{run_id}.failed.{n}`` directory, which is kept as evidence (05:134-136). ``features/``

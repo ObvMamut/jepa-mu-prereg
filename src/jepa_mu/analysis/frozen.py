@@ -10,12 +10,12 @@ Three things live here so the analysis, the gates and the scorecard cannot drift
   sha256 is not the one ``prereg/MANIFEST-v1.sha256`` lists. μ reaches the analysis through this
   CSV and nowhere else: this package imports nothing from ``jepa_mu.mu`` (digest B R2), and a
   guard test pins that.
-* **READINGS**: the 30 frozen readings (rulings X0.2, X0.3): the plan's 27, RD-B9, the tie
-  rule at the thresholds (Task X10a), RD-B10, the decision tree's rows (Task 20 fix round 1),
-  and RD-C6, the executors of ladder items 1 and 2 (Task X12). Each is a place where the
-  frozen text admits two readings. Each is implemented as its one recommended reading, with no
-  flag, no config key and no second code path, so the choice is visibly made before any grid
-  data exist.
+* **READINGS**: the frozen readings (rulings X0.2, X0.3; ``len(READINGS)`` counts them): the
+  plan's 27, RD-B9, the tie rule at the thresholds (Task X10a), RD-B10, the decision tree's rows
+  (Task 20 fix round 1), and RD-C6, the executors of ladder items 1 and 2 (Task X12). Each is a
+  place where the frozen text admits two readings. Each is implemented as its one recommended
+  reading, with no flag, no config key and no second code path, so the choice is visibly made
+  before any grid data exist.
   The owner modules carry the ID in a comment at the implementing code; the user page
   (``docs/superpowers/phase3-user-review.md``) lists them; amendment 1 files the confirmed set.
 

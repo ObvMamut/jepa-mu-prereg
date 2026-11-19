@@ -1692,7 +1692,7 @@ How to read this section:
   - This section summarizes them against the tasks. It is not a fresh, independent red-team
     pass, and it does not copy the ledger.
 - **What is still the user's.** Every reading in `analysis.frozen.READINGS` (30 at this
-  writing, as `frozen.py`'s docstring states; no test hard-codes the count) is **ACCEPT,
+  writing; `len(READINGS)` is the count, and no docstring or test hard-codes it) is **ACCEPT,
   pending the user's review** on `docs/superpowers/phase3-user-review.md`. So are the budget figures there (§1) and the other
   decisions (§9). A rejected reading before P2's first run costs one task's rework plus an
   amendment-1 entry.
@@ -1888,7 +1888,7 @@ How to read this section:
       executors' own `started` predicate.
     - R-X12c and R-X12e: a crash during a later change under N resumes only when undoing the
       crashed call's own edit gives the pinned bytes (`grid._undoes_to_pin`). Any other drift is
-      refused: "rerun the call that crashed".
+      refused: "if a ladder call crashed, rerun it with its amendment; otherwise restore it".
     - R-X12d: item 3's activation is read back from the configs (`horizon.hfix`, through
       `resolve.read_ladder_bits`), so an executed item saves 0 at the next gate.
     - R-X12f: RD-D8 projects each remaining P final at `P_s0` while it continues (`hfix: true`)
@@ -1972,6 +1972,25 @@ How to read this section:
   - The phase smoke still fits one attentive epoch per Arm P shape after item 2
     (`smoke.probe_shape`, on `PROBE_ROWS` = 256 rows). The smoke checks shapes, not a run's
     protocol, and its cost is outside item 2's saving (ledger :316).
+- **A second CPU last-bit divergence (2026-11-19, Task 25).** `test_sup_resume_equivalence`
+  failed once during a niced 17-minute suite while P1 trained on the GPU, and passed when rerun
+  alone. Epoch 3's loss moved by one float32 ulp of one step (2^-26 in the epoch mean), the same
+  signature as Phase 2's event; whether the killed or the resumed process moved cannot be told
+  from the evidence. Cause unknown (`docs/superpowers/ledgers/2026-11-19-phase2-debug-determinism.md`).
+  GPU training is a separate path and is not implicated. CPU paths (probe fits, rehearsals) may
+  rarely differ in their last bits between two runs, so no Phase-3 check relies on a bitwise CPU
+  rerun of training. Nothing to decide.
+  - The evidence is the three child logs, kept outside git with the final review's notes. The
+    optimizer, RNG and counter restore and the persistent loader workers are deterministic, and
+    the test passed in every other recorded run, so a resume bug is ruled out; the fresh
+    process's allocator and thread-pool state is not resume-specific.
+  - The three two-process resume tests now compare `prev.pt` before `last.pt` and print their
+    run directories on failure (item 41), so the next event can place itself before or after
+    the kill.
+- **The seed-0 continuation has not run end to end through the queue.** Task 26's plateau never
+  fired, so the plateau, its forced checkpoint, `hfix.pt` and the H_fix rows have only Task 12's
+  scripted two-process test as cross-process coverage. The user page (§10) recommends a
+  forced-plateau CPU mini-rehearsal of one P seed-0 final before P2 (item 41).
 
 ### 10.4 The final fix round
 
@@ -2001,3 +2020,47 @@ its review item.
     - Deleting a finished grid run's `ckpt/last.pt` and `best.pt` at `gc` (≈ 30 GB) contradicts
       06 §8.3's "keep `last.pt` + `best.pt`". It is on the user page (§9.6), recommended before
       P2, and not implemented.
+37. *X12's cosmetic minors* (review (g)). **ACCEPT.**
+    - The gate block's ladder line says when the R-T9c clamp binds (`P_s0 < P_s12` with seed-0
+      P runs left), and the hours item 3's saving leaves out: `remaining_s0_p × (P_s12 − P_s0)`,
+      by which executing item 3 would raise the projection
+      (`test_ladder_line_states_when_the_clamp_binds`).
+    - The budget line labels each key by what it holds: "P sweeps", "P_s0 continuing finals",
+      "P_s12 other finals" on the remaining side, and the P ratio as "P all finals (prices the
+      P sweeps)". The keys are unchanged.
+    - R-X12e's refusal names its remedy as a condition: "if a ladder call crashed, rerun it with
+      its amendment; otherwise restore it".
+38. *The CPU stage's launch and its kill semantics* (review M1, M8 / parked (b); 06 Flag 26).
+    **ACCEPT.** The stage now runs `nice -n 10` + the queue's own `sys.executable`, without
+    `uv run`, so the stage timeout's SIGTERM reaches Python directly whatever uv version is
+    installed (item 27's "`uv` forwards SIGTERM" held for uv 0.10.2 only). The queue's
+    docstrings and 06 §8.1 now say that only a signal to the whole group takes the stage along;
+    a `kill -9` of the queue's pid, or an OOM kill, orphans it, which is safe because it holds
+    the run lock (`test_stop_stage_sigterm_reaches_the_python_stage`).
+39. *Two guards widened* (review M2, M3). **ACCEPT.**
+    - The test-split guard also flags any `load_arrays` call whose split is the constant
+      `"test"` outside `train/data.py`, so a direct `registry.load_arrays(slug, "test", root)`
+      no longer passes the name rule.
+    - Import rule (a) reads the runner modules' own imports. The run child's closure is wider:
+      through `eval.stage` and `eval.retrieval_audit` it holds `analysis.frozen`,
+      `analysis.stats` and `analysis.p1` (item 27's "never reaches … the analysis stack beyond
+      `results_io`" is true of the imports, not the closure). That is harmless, and the closure
+      guard now pins it: the queue, the run child and `eval.stage` reach no G3 or generator
+      module (`analysis.g3`, `analysis.g3_cost`, `runner.grid`, `runner.genset`), and nothing
+      of the analysis package beyond those three and `results_io`. Both guards were shown to
+      fail on a mutant `eval/stage.py`.
+40. *Sweep points keep their feature cache* (review M4 / parked (d); 06 Flag 26). **ACCEPT as
+    documented, no behaviour change.** ≤ 1.56 GB over the grid, in 06's reconcile table and at
+    `queue._Queue.collects`.
+41. *T26's two gaps and the second CPU divergence on the user page* (review M5, M6 / (j)).
+    **ACCEPT.** The page's §10 says that the seed-0 continuation has not run end to end through
+    the queue and that sweep caches are kept, and recommends a forced-plateau CPU
+    mini-rehearsal of one P seed-0 final before P2 (not run: P1 holds the GPU). The divergence
+    is in §10.3 above and on the page. The three two-process resume tests now compare
+    `prev.pt` before `last.pt` and print their run directories on failure.
+42. *Cites, a count and one sentence* (review M7 / (i), T25's M8, (f)). **ACCEPT.**
+    `train/supervised.py` cites 05:1263-1266, `runner/queue.py` 06:1014-1016 and
+    `monitor/disk.py` 02:844, each target read before writing it. `frozen.py`'s docstring no
+    longer states a count of the readings: `len(READINGS)` is the count. The user page's RD-B3
+    section says that H1's percentile CI can exclude its point estimate when a domain's ρ sits
+    at 1, and that this makes the lower-bound test conservative.

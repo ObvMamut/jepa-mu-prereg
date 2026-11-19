@@ -228,7 +228,15 @@ def _module_of(name: str) -> str:
 
 def test_runner_imports_only_results_io_from_analysis():
     """Rule (a): every ``jepa_mu.runner`` module but ``runner.grid`` imports, from the analysis
-    package, ``analysis.results_io`` and nothing else, at module level or inside a function."""
+    package, ``analysis.results_io`` and nothing else, at module level or inside a function.
+
+    The rule is literal: it reads the runner modules' own imports. The run child's transitive
+    closure is wider (review M3): through ``eval.stage`` (``analysis.p1.read_snapshots``) and
+    ``eval.retrieval_audit`` (``analysis.frozen.AID``, ``analysis.stats.analysis_rng``) it holds
+    ``analysis.frozen``, ``analysis.stats`` and ``analysis.p1`` too. That is harmless: they are
+    the thresholds and readings registry, the numeric helpers and the P1 readers, and none of
+    them reaches the grid generator, G3 or μ beyond what Phase 2 already had.
+    ``test_run_path_never_reaches_runner_grid`` pins that on the closure itself."""
     files = {_module_name(p): p for p in sorted((PACKAGE_DIR / "runner").rglob("*.py"))}
     assert {"jepa_mu.runner.queue", "jepa_mu.runner.run", GRID} <= set(files)
     offenders, grid_reads = {}, set()
@@ -261,12 +269,35 @@ def test_results_io_closure_stays_off_the_run_path():
     assert not bad, f"analysis.results_io reaches the run path: {bad}"
 
 
+OFFLINE_ONLY = (  # the G3 and generator modules: never on the run path (review M3)
+    "jepa_mu.analysis.g3",
+    "jepa_mu.analysis.g3_cost",
+    GRID,
+    "jepa_mu.runner.genset",
+)
+# What the run path does reach of the analysis package (rule (a)'s docstring says why)
+RUN_PATH_ANALYSIS = {
+    ANALYSIS,
+    RESULTS_IO,
+    "jepa_mu.analysis.frozen",
+    "jepa_mu.analysis.stats",
+    "jepa_mu.analysis.p1",
+}
+
+
 def test_run_path_never_reaches_runner_grid():
     """Rule (a)'s exemption stays offline: ``runner.grid`` imports ``analysis.g3``, which imports
-    ``runner.queue``, so the queue or the run child importing ``grid`` (even lazily) would make
-    the generator part of the run path. Same static closure as rule (b)."""
-    for start in ("jepa_mu.runner.queue", "jepa_mu.runner.run"):
-        assert GRID not in _closure(start), f"{start} reaches {GRID}"
+    ``runner.queue``, so the queue, the run child or the evaluation stage importing ``grid``
+    (even lazily) would make the generator part of the run path. Same static closure as rule (b).
+    None of them reaches the G3 or generator modules, and of the analysis package they reach
+    only the modules rule (a)'s docstring names (review M3)."""
+    for start in ("jepa_mu.runner.queue", "jepa_mu.runner.run", "jepa_mu.eval.stage"):
+        seen = _closure(start)
+        assert not seen & set(OFFLINE_ONLY), f"{start} reaches {sorted(seen & set(OFFLINE_ONLY))}"
+        analysis = {m for m in seen if m == ANALYSIS or m.startswith(ANALYSIS + ".")}
+        assert analysis <= RUN_PATH_ANALYSIS, (
+            f"{start} reaches {sorted(analysis - RUN_PATH_ANALYSIS)}"
+        )
 
 
 def _closure(start: str) -> set[str]:
@@ -366,6 +397,58 @@ def test_only_the_evaluation_stage_reads_the_test_split():
             offenders[p.relative_to(REPO).as_posix()] = hits
     assert not offenders, f"the test split is read outside the evaluation stage: {offenders}"
     assert readers == TEST_SPLIT_READERS, "an allowlisted reader no longer reads it: prune the list"
+
+
+# The name rule above allowlists the loader's name only; a direct ``registry.load_arrays(slug,
+# "test", root)`` would pass it (review M2). So every ``load_arrays`` call whose split is the
+# constant "test" is flagged too, outside ``train/data.py``, where ``load_eval_split`` makes it.
+TEST_SPLIT_LOADERS = frozenset({"train/data.py"})
+
+
+def _constant_test_loads(source: str) -> list[int]:
+    """Lines of every call to a callee named ``load_arrays`` (a bare name or an attribute) whose
+    split, the second positional argument or ``split=``, is the constant ``"test"``."""
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        callee = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+        if callee != "load_arrays":
+            continue
+        split = node.args[1] if len(node.args) > 1 else None
+        split = next((k.value for k in node.keywords if k.arg == "split"), split)
+        if isinstance(split, ast.Constant) and split.value == "test":
+            lines.append(node.lineno)
+    return sorted(lines)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("registry.load_arrays(slug, 'test', root)", [1]),
+        ("load_arrays(slug, split='test', data_root=root)", [1]),
+        ("x = 1\nregistry.load_arrays(slug, 'val', root)", []),
+        ("registry.load_arrays(slug, split, root)", []),  # a variable: the name rule's business
+        ("load_train(slug, 'test', root)", []),
+    ],
+)
+def test_constant_test_load_detector(source, expected):
+    assert _constant_test_loads(source) == expected
+
+
+def test_only_load_eval_split_loads_the_test_split_directly():
+    files = sorted(PACKAGE_DIR.rglob("*.py"))
+    offenders, loaders = {}, set()
+    for p in files:
+        hits = _constant_test_loads(p.read_text(encoding="utf-8"))
+        name = p.relative_to(PACKAGE_DIR).as_posix()
+        if hits and name in TEST_SPLIT_LOADERS:
+            loaders.add(name)
+        elif hits:
+            offenders[p.relative_to(REPO).as_posix()] = hits
+    assert not offenders, f"load_arrays(..., 'test', ...) outside load_eval_split: {offenders}"
+    assert loaders == TEST_SPLIT_LOADERS, "train/data.py no longer loads it: prune the list"
 
 
 # --------------------------------------------------------------------------- RD-C6's bit (X12)

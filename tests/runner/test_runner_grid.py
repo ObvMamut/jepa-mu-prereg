@@ -1251,6 +1251,11 @@ def test_r_x12c_a_crash_in_a_second_change_under_n_resumes(tmp_path, monkeypatch
     assert second(**common).written == ()  # and a further repeat is a no-op
 
 
+# R-X12e's refusal names the remedy as a condition (review X12 minor): which call to rerun, or
+# else restore the file by hand.
+CRASHED = "if a ladder call crashed, rerun it with its amendment; otherwise restore it"
+
+
 @pytest.mark.parametrize("edit", ["outside-the-ladder-fields", "ladder-field-off-target"])
 def test_r_x12e_a_crashed_config_drifted_otherwise_is_refused(tmp_path, monkeypatch, edit):
     # R-X12e: only the crashed call's own edit is undone (item 3: hfix back to true). A crashed
@@ -1299,7 +1304,7 @@ def test_r_x12e_a_hand_edit_after_a_change_under_n_is_refused(tmp_path, field, v
     doc[block][key] = value
     path.write_text(dump_yaml(doc), "utf-8")
     snap = _tree(tmp_path)
-    with pytest.raises(ValueError, match="rerun the call that crashed"):
+    with pytest.raises(ValueError, match=CRASHED):
         call(**common)
     assert _tree(tmp_path) == snap
 
@@ -1313,7 +1318,7 @@ def test_r_x12e_only_the_call_that_crashed_resumes(tmp_path, monkeypatch, case):
     common = _crashed_second_change(tmp_path / "root", monkeypatch, case)
     _, first, second = SECOND_CHANGES[case]
     snap = _tree(tmp_path)
-    with pytest.raises(ValueError, match="rerun the call that crashed"):
+    with pytest.raises(ValueError, match=CRASHED):
         first(**common)
     assert _tree(tmp_path) == snap
     second(**common)

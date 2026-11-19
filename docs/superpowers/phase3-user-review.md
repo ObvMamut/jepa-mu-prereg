@@ -361,6 +361,11 @@ in every analysis.
 fixed gives **−0.00535 (falsified)**. Ignoring the probe-seed noise makes the interval too narrow
 in some grids and shifts it in others. Either way, it is not the noise the study actually has.
 
+**A side effect in H1's line, not a bug.** Resampling cannot raise a Spearman of 1, so when a
+domain's ρ sits at 1 H1's percentile CI can exclude its own point estimate (a CPU rehearsal's
+scorecard showed pooled ρ 0.8357 with CI [0.5879, 0.8336], its tab ρ at 1.0000), and this
+attenuation of the nested bootstrap makes the lower-bound test conservative.
+
 **Cost if wrong.** A knife-edge H1 flip.
 
 **Cost to change.** Before P2: one task's rework (Task 6's `resample_cell` is shared). After the
@@ -1577,7 +1582,8 @@ what if the machine crashes partway through one?
   and undoing the rerun call's own edit gives the pinned bytes. Undoing means: item 3's
   `horizon.hfix` back to true, item 2's `eval` block removed, or RD-C5's micro-batch back to the
   record's value or a fallback above the call's. The rerun then re-pins the config. Anything else
-  is refused with "rerun the call that crashed, with its amendment, or restore it". That covers a
+  is refused with "if a ladder call crashed, rerun it with its amendment; otherwise restore it".
+  That covers a
   hand edit, even one that sets another ladder field to its target value, and the crashed edit of
   a different call.
 - **Started runs are left alone.** Items 2 and 3 skip a run that has started (a run directory or
@@ -1741,8 +1747,38 @@ real `results/`. Nothing to decide.
   - q6 keeps review 1's fixed Sep–Nov 2026 window, so from December it finds nothing new by
     construction. q8 covers new papers instead.
   - Both are run by hand. Nothing is scheduled.
-- **What is still to come on `phase3-grid`.** Task X12 has landed: it added RD-C6 and the rules
-  in §9.4. Task 26's CPU rehearsal is done: forda b1, 18 of 18 rows, with both kill-and-replay
-  checks clean. What remains is the final fix round (ruling R-X12g and the parked minors) and the
-  final whole-branch review. If either changes a reading, this page must change with it:
-  `tests/test_phase3_readings.py` fails when a reading's filed text and this page disagree.
+- **Where `phase3-grid` stands.** Task X12 has landed: it added RD-C6 and the rules in §9.4. The
+  final whole-branch review and its fix round are done: ruling R-X12g (RD-D8's filed text, §4),
+  the disk projection and §9.6, and the parked minors. A later change to a reading must change
+  this page with it: `tests/test_phase3_readings.py` fails when a reading's filed text and this
+  page disagree.
+- **Task 26's CPU rehearsal: what it showed, and two things it did not.** It ran forda b1 through
+  the real queue, 18 of 18 rows, with both kill-and-replay checks clean. But:
+  - **The seed-0 continuation was not exercised end to end.** The plateau never fired in the
+    rehearsal, so no run went through the plateau, its forced checkpoint and then `hfix`
+    across the queue. Task 12's scripted two-process test is the continuation's only
+    cross-process coverage.
+  - **Sweep points keep their feature caches.** `GC` collects finals, anchors and rand runs
+    only. A P sweep point keeps `features/primary/{train,val}`, ≤ 1.56 GB over the grid
+    (06 Flag 26). That is a decision left as built, not an oversight.
+  - **Recommendation, before P2:** a forced-plateau CPU mini-rehearsal of one P seed-0 final
+    (patience 1 on a rehearsal layer, scratch `--root`), so that the plateau, the forced
+    checkpoint, `hfix.pt` and the H_fix rows go through the queue once. Not run yet: P1 holds
+    the GPU, and this needs the machine quiet.
+- **A second CPU last-bit divergence (2026-11-19, Task 25).** `test_sup_resume_equivalence`
+  failed once during a niced 17-minute suite while P1 trained on the GPU, and passed when rerun
+  alone. Epoch 3's loss moved by one float32 ulp of one step (2^-26 in the epoch mean), the same
+  signature as Phase 2's event; whether the killed or the resumed process moved cannot be told
+  from the evidence. Cause unknown
+  (`docs/superpowers/ledgers/2026-11-19-phase2-debug-determinism.md`). GPU training is a separate
+  path and is not implicated. CPU paths (probe fits, rehearsals) may rarely differ in their last
+  bits between two runs, so no Phase-3 check relies on a bitwise CPU rerun of training. Nothing
+  to decide.
+  - *The evidence:* the three child logs (reference, killed, resumed), kept outside git with
+    this round's review notes, and Task 25's failing assertion,
+    `last.pt[weights].encoder.embed.pos`. The two finished runs agree on every outcome field but
+    timing; the killed child's log is empty, since it prints its outcome only at the end.
+  - *What changed so the next one is informative:* the three two-process resume tests now
+    compare `prev.pt` (the epoch the killed process wrote) before `last.pt`, so a failure says
+    whether the killed process had already diverged. A failure also prints the test's run
+    directories; pytest keeps them for 3 more sessions, so copy them out before that.

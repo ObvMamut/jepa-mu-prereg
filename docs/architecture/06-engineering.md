@@ -1130,11 +1130,17 @@ synchronously, before the next launch, as `rows_state` reports. `rows_state` ret
 | `staged` | `runs/{id}/rows.csv` holds a row that `results.csv` lacks (an unreadable file counts) | `COMMIT_STAGED` |
 | `committed` | every expected row is in `results.csv` (a diverged seed 0's 6 empty H_fix rows complete it, RD-C2) | `GC` |
 
-- `RE_EVAL` is the CPU stage:
-  `nice -n 10 uv run --frozen --offline --no-sync python -I -m jepa_mu.eval.stage cpu RUN_DIR`.
-  It runs with `CUDA_VISIBLE_DEVICES=""` and `OMP`/`MKL`/`OPENBLAS_NUM_THREADS` = 4
-  (`CPU_PROBE_THREADS`, a bit-pin), in the queue's own process group, so a SIGKILLed queue takes
-  it along.
+- `RE_EVAL` is the CPU stage: `nice -n 10 PYTHON -I -m jepa_mu.eval.stage cpu RUN_DIR`, where
+  `PYTHON` is the queue's own interpreter (`sys.executable`, the repo venv's, which PF06
+  checks). It runs with `CUDA_VISIBLE_DEVICES=""` and `OMP`/`MKL`/`OPENBLAS_NUM_THREADS` = 4
+  (`CPU_PROBE_THREADS`, a bit-pin), in the queue's own process group.
+  - *Why no `uv run` (Flag 26):* `nice` execs the interpreter, so the stage's pid is Python's
+    own and the timeout's SIGTERM reaches it directly. Through `uv run` it depended on uv
+    forwarding the signal, and uv is not pinned by `uv.lock`.
+  - *What a kill does to it:* a signal to the queue's whole group (`killpg`, a hangup of its
+    terminal) takes the stage along. A `kill -9` of the queue's pid alone, or the OOM killer,
+    leaves it running as an orphan. That is safe: the orphan holds the run lock, so the
+    restarted queue defers the row until the stage ends, then commits its staged rows (R-T22a).
 - `COMMIT_STAGED` is `results_io.commit_staged`, run under the run lock as one all-or-nothing
   batch.
 - `GC` is `eval.cache_gc.gc_run` (torch-free), only for runs that have expected rows (final,
@@ -1151,7 +1157,7 @@ synchronously, before the next launch, as `rows_state` reports. `rows_state` ret
 | `evaluating` | dead, staged `rows.csv` | `RE_EVAL`: re-made, never committed, since it may have staged before its GPU work or sidecars finished |
 | `done` | staged rows not all committed | `COMMIT_STAGED` |
 | `done` | expected rows missing | `RE_EVAL` |
-| `done` | rows committed, or none expected | `GC` (eligible) |
+| `done` | rows committed, or none expected | `GC` (eligible): a final, anchor or rand run only; a sweep point keeps its feature cache (Flag 26) |
 
 **Uncharged CPU rows** (X1, R10). Three bench patterns (`BENCH_PATTERNS`) run on the CPU,
 `charged=False`, with the GPU hidden whatever the queue's `--device`:
@@ -1699,3 +1705,26 @@ Nothing has run on the GPU.
     - *Red-team:* deleting a finished grid run's `ckpt/last.pt` and `best.pt` at `gc` would free
       ≈ 30 GB. Nothing downstream reads `ckpt/` after `gc`, but it contradicts §8.3's "keep
       `last.pt` + `best.pt`", so it is put to the user (user page §9.6) and not implemented.
+26. **The CPU stage's launch, and what the queue's `GC` leaves (§8.1; review M1, M4, M8).**
+    - *The stage runs the queue's own interpreter.* `RE_EVAL` was
+      `nice -n 10 uv run --frozen --offline --no-sync python -I -m jepa_mu.eval.stage …`. It is
+      now `nice -n 10 PYTHON -I -m jepa_mu.eval.stage …`, with `PYTHON` the queue's
+      `sys.executable`. *Why:* the queue already runs in the repo venv (PF06 checks its prefix),
+      so `uv run --no-sync` only passed through to the same interpreter. But the stage timeout's
+      SIGTERM went to uv's pid, and reached Python only if uv forwarded it. uv is not pinned by
+      `uv.lock`, so that held for the version checked (0.10.2) and no other. `nice` execs the
+      interpreter, so the stage's pid is now Python's own. The env, the thread pins and the
+      nice level are unchanged; the env fingerprint never read uv.
+      (`test_stop_stage_sigterm_reaches_the_python_stage`.)
+    - *What a kill does to the stage.* The stage shares the queue's process group, so a signal
+      to the whole group (`killpg`, a hangup of the queue's terminal) takes it along. A `kill -9`
+      of the queue's pid alone, or the OOM killer, leaves it running as an orphan. The earlier
+      wording ("a SIGKILLed queue takes it along") said otherwise. The orphan is safe: it holds
+      the run lock, so the restarted queue defers the row until it ends (R-T22a).
+    - *Sweep points keep their feature cache.* `GC` runs only on the kinds with expected rows
+      (final, anchor, rand). A P sweep point keeps `features/primary/{train,val}`, 1.9–97.9 MB
+      a point (forda b2 to sc35 b3), ≤ 1.56 GB over the grid at 2 points a cell and full SC.
+      *Ruling: document, no behaviour change.* The amount is small next to Flag 25's, and a
+      point's cache is what a re-run of its record would need. Flag 25's disk projection
+      counts it once a class of sweep points has finished, and leaves it out of the T26
+      estimate before that.

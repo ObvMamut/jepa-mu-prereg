@@ -87,7 +87,8 @@ the configs it wrote match neither their live pin nor N's record. :func:`_phase_
 a config off its pin only when undoing the rerun call's own edit gives the pinned bytes (ruling
 R-X12e: item 3's ``horizon.hfix`` back to true, item 2's ``eval`` block dropped, RD-C5's
 ``trainer.micro_batch`` back to the record's value or a fallback above the call's), and the
-rerun re-pins it. Any other drift is refused ("rerun the call that crashed", or restore it):
+rerun re-pins it. Any other drift is refused ("if a ladder call crashed, rerun it with its
+amendment; otherwise restore it"):
 a hand edit, even to another ladder field's target, and the edit of another call that crashed.
 Only a byte-exact copy of this call's own edit is indistinguishable from its crash, and it is
 what the call writes anyway.
@@ -775,7 +776,8 @@ def _phase_set(
                 raise ValueError(
                     f"{path} is not pinned as it is in {_manifest_name(phase)}, and undoing this "
                     f"call's edit under amendment {amendment} does not give its pinned bytes "
-                    "(R-X12e): rerun the call that crashed, with its amendment, or restore it"
+                    "(R-X12e): if a ladder call crashed, rerun it with its amendment; otherwise "
+                    "restore it"
                 )
         configs[r["run_id"]] = to_dict(from_dict(doc, cells_csv=cells_csv))
     return configs, rows

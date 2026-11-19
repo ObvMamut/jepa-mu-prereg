@@ -459,7 +459,42 @@ def _check_phase_inputs(phase: str, completeness: Mapping, interim_md: str) -> N
         raise ValueError(f"{phase}: a read-only interim is P2 and P3 only (05 §5.5 item 7)")
 
 
+# The budget line's labels: what each Projection key holds (review X12 minor; the keys stay).
+# Remaining: P is the P sweep points; P_s0/P_s12 the continuing and the other P finals (R-X12f).
+# Ratios: P is over every finished P final and prices the P sweeps; P_s0/P_s12 are over the
+# continuing and the other finished P finals (R-X12g). Any other key prints as itself.
+_REMAINING_LABEL = {
+    "P": "P sweeps",
+    "P_s0": "P_s0 continuing finals",
+    "P_s12": "P_s12 other finals",
+}
+_RATIO_LABEL = {
+    "P": "P all finals (prices the P sweeps)",
+    "P_s0": "P_s0 continuing finals",
+    "P_s12": "P_s12 other finals",
+}
+
+
+def _clamp_clause(proj: Projection) -> str:
+    """R-T9c, said where it binds (review X12 minor): with ``P_s0 < P_s12`` item 3's training
+    saving ``remaining_s0_p x (P_s0 - P_s12)`` is negative and clamped at 0, so executing item 3
+    raises the projection by ``remaining_s0_p x (P_s12 - P_s0)`` h, which no saving shows."""
+    s0, s12 = proj.ratios["P_s0"], proj.ratios["P_s12"]
+    if not (s0 < s12 and proj.remaining_s0_p > 0):
+        return ""
+    left_out = proj.remaining_s0_p * (s12 - s0)
+    return (
+        f"; the R-T9c clamp binds (P_s0 {s0:.3f} < P_s12 {s12:.3f}): item 3's saving leaves out "
+        f"{proj.remaining_s0_p:.3f} h x ({s12:.3f} - {s0:.3f}) = {left_out:.3f} h, by which "
+        "executing item 3 would raise the projection"
+    )
+
+
 def _ladder_line(proj: Projection, plan: LadderPlan) -> str:
+    return _ladder_action(proj, plan) + _clamp_clause(proj)
+
+
+def _ladder_action(proj: Projection, plan: LadderPlan) -> str:
     total = f"{proj.total:.3f} h"
     if plan.action == "none":
         return f"{total} <= {WORKING_CAP_H:g} h: no action"
@@ -531,8 +566,8 @@ def phase_block(
         for cell, by_arm in sds.items()
     )
     savings = ladder_savings(proj)
-    rem = ", ".join(f"{k} {v:.3f} h" for k, v in proj.remaining.items())
-    ratios = ", ".join(f"{k} {v:.3f}" for k, v in proj.ratios.items())
+    rem = ", ".join(f"{_REMAINING_LABEL.get(k, k)} {v:.3f} h" for k, v in proj.remaining.items())
+    ratios = ", ".join(f"{_RATIO_LABEL.get(k, k)} {v:.3f}" for k, v in proj.ratios.items())
     up = phase.upper()
 
     check = [

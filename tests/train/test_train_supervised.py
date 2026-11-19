@@ -43,7 +43,7 @@ from test_train_jepa import (  # process_state: autouse, restores flags and glob
     tiny_data,
     weights_equal,
 )
-from test_train_resume import _assert_tree_equal, _checkpoint_seen, _weights
+from test_train_resume import _assert_tree_equal, _checkpoint_seen, _weights, kept_on_failure
 from torch import nn
 
 from jepa_mu.models.encoders import build_encoder
@@ -818,33 +818,35 @@ def test_sup_resume_equivalence(tmp_path):
     assert (resumes[0]["loaded_from"], resumes[0]["epoch"], resumes[0]["step"]) == (
         "last", 2, 8,
     )  # fmt: skip
-    for name in ("init.pt", "primary.pt", "ckpt/best.pt"):
-        _assert_tree_equal(_weights(ref / name), _weights(res / name), name)
-    # last.pt is the stopping checkpoint (epoch 4); prev.pt the forced one (epoch 2), which the
-    # resumed run's own last.pt rotated over (the killed process wrote it).
-    for ckpt in ("last.pt", "prev.pt"):
-        a = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
-        b = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
-        keys = ("weights", "best_weights", "optimizer", "counters", "stopper", "flags", "rng")
-        for key in keys:  # rng: torch CPU, numpy legacy, python, the data generator, the arm's
-            _assert_tree_equal(a[key], b[key], f"{ckpt}[{key}]")
-        assert a["snapshot_cursor"] == b["snapshot_cursor"] is None
-        assert a["sv_c0"] == b["sv_c0"] is None
-        assert a["primary"] == b["primary"]
-        assert set(a["weights"]) == {"encoder", "head"} and a["rng"]["arm"] == {}
-        assert set(a["rng"]) >= {"torch_cpu", "numpy_legacy", "python", "gens", "arm"}
-        assert set(a["rng"]["gens"]) == {"data"}
-    assert [torch.load(d / "ckpt" / c, weights_only=False)["counters"]["epoch"]
-            for d in (ref, res) for c in ("last.pt", "prev.pt")] == [4, 2, 4, 2]  # fmt: skip
+    with kept_on_failure(tmp_path):  # review M6: a failure names the run dirs
+        for name in ("init.pt", "primary.pt", "ckpt/best.pt"):
+            _assert_tree_equal(_weights(ref / name), _weights(res / name), name)
+        # last.pt is the stopping checkpoint (epoch 4); prev.pt the forced one (epoch 2), which the
+        # resumed run's own last.pt rotated over (the killed process wrote it).
+        # prev.pt first (review M6): a divergence there was already in the killed process.
+        for ckpt in ("prev.pt", "last.pt"):
+            a = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+            b = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+            keys = ("weights", "best_weights", "optimizer", "counters", "stopper", "flags", "rng")
+            for key in keys:  # rng: torch CPU, numpy legacy, python, the data generator, the arm's
+                _assert_tree_equal(a[key], b[key], f"{ckpt}[{key}]")
+            assert a["snapshot_cursor"] == b["snapshot_cursor"] is None
+            assert a["sv_c0"] == b["sv_c0"] is None
+            assert a["primary"] == b["primary"]
+            assert set(a["weights"]) == {"encoder", "head"} and a["rng"]["arm"] == {}
+            assert set(a["rng"]) >= {"torch_cpu", "numpy_legacy", "python", "gens", "arm"}
+            assert set(a["rng"]["gens"]) == {"data"}
+        assert [torch.load(d / "ckpt" / c, weights_only=False)["counters"]["epoch"]
+                for d in (ref, res) for c in ("last.pt", "prev.pt")] == [4, 2, 4, 2]  # fmt: skip
 
-    keep = [c for c in tl.TRAIN_LOG_COLUMNS if c not in tl.TIMING_COLUMNS]
-    rows_ref, rows_res = log_rows(ref), log_rows(res)
-    assert [r["epoch"] for r in rows_res] == [str(e) for e in range(1, EPOCHS + 1)]
-    assert [[r[c] for c in keep] for r in rows_ref] == [[r[c] for c in keep] for r in rows_res]
-    gpu = [float(r["gpu_s_cum"]) for r in rows_res]
-    assert gpu == sorted(gpu) and resumes[0]["gpu_s"] <= gpu[2], "GPU-s went backwards"
-    for d in (ref, res):
-        assert not (d / "mediators.jsonl").exists() and not (d / "step0_mu.json").exists()
-    outcome = json.loads((tmp_path / "resume.log").read_text().strip().splitlines()[-1])
-    assert outcome["resumed"] is True and outcome["stopped_by"] == "hard_ceiling"
+        keep = [c for c in tl.TRAIN_LOG_COLUMNS if c not in tl.TIMING_COLUMNS]
+        rows_ref, rows_res = log_rows(ref), log_rows(res)
+        assert [r["epoch"] for r in rows_res] == [str(e) for e in range(1, EPOCHS + 1)]
+        assert [[r[c] for c in keep] for r in rows_ref] == [[r[c] for c in keep] for r in rows_res]
+        gpu = [float(r["gpu_s_cum"]) for r in rows_res]
+        assert gpu == sorted(gpu) and resumes[0]["gpu_s"] <= gpu[2], "GPU-s went backwards"
+        for d in (ref, res):
+            assert not (d / "mediators.jsonl").exists() and not (d / "step0_mu.json").exists()
+        outcome = json.loads((tmp_path / "resume.log").read_text().strip().splitlines()[-1])
+        assert outcome["resumed"] is True and outcome["stopped_by"] == "hard_ceiling"
     print(f"\nS resume test wall time: {time.monotonic() - t0:.1f} s")

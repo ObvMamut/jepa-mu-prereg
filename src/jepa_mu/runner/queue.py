@@ -29,7 +29,7 @@ The rules, and why
   child is then the leader of its own group, ``uv run`` and the python under it and the GPU
   sidecar all share it, and ``killpg`` hits exactly them (never the queue). The queue checks this
   after every launch.
-* **Hangs** (06:659-663): heartbeat age is measured on ``CLOCK_MONOTONIC``, which stops during a
+* **Hangs** (06:1014-1016): heartbeat age is measured on ``CLOCK_MONOTONIC``, which stops during a
   suspend, so only a real hang ages it. Age > ``hang_s`` (300 s) -> ``SIGTERM`` to the group, 30 s
   grace, ``SIGKILL``; cause ``hang``, counted.
 * **Suspends** (D07): ``BOOTTIME - MONOTONIC`` grows by the time spent suspended. Growth > 5 s
@@ -72,8 +72,12 @@ Phase 3 (plan Task 22)
   ``p7-reeval`` gets :data:`P7_REEVAL_TIMEOUT_S`, the others :data:`BENCH_TIMEOUT_S`.
 * **Evaluation actions** (R6, R9). After a train row's exit 0, and at startup for every row in
   queue order, the queue runs the row's actions synchronously before the next launch, as its
-  :func:`rows_state` says. ``RE_EVAL`` is the CPU stage, ``nice -n 10 ... eval.stage cpu RUN_DIR``.
-  It runs in the queue's own process group, so a SIGKILLed queue takes it along. ``COMMIT_STAGED``
+  :func:`rows_state` says. ``RE_EVAL`` is the CPU stage, ``nice -n 10 PYTHON -I -m jepa_mu.eval.stage
+  cpu RUN_DIR`` with the queue's own interpreter. It runs in the queue's own process group, so a
+  signal to the whole group (``killpg``, a hangup of the queue's terminal) takes it along. A
+  ``kill -9`` of the queue's pid alone, or the kernel's OOM killer, leaves it running as an
+  orphan. That is safe: the orphan holds the run lock, so a restarted queue defers the row until
+  the stage ends, then commits its staged rows (R-T22a). ``COMMIT_STAGED``
   is ``results_io.commit_staged``. ``GC`` is ``cache_gc.gc_run``, done only on runs that have
   expected rows (final, anchor, rand). Each action runs at most once per pass. A failure blocks the
   row (cause ``re_eval``, ``commit_staged`` or ``gc``) and halts the queue. A stage still running
@@ -112,6 +116,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -901,9 +906,15 @@ def cpu_stage_env(commit: str, *, environ: Mapping[str, str] | None = None) -> d
 
 
 def stage_command(run_dir: Path, *, results_root: Path | None = None) -> list[str]:
-    """``RE_EVAL``'s argv: ``nice -n 10`` + ``UV_RUN python -I -m jepa_mu.eval.stage cpu RUN_DIR``,
-    plus ``--root ROOT`` when a root is given (R6, R21)."""
-    argv = ["nice", "-n", str(STAGE_NICE), *UV_RUN, "python", "-I", "-m", "jepa_mu.eval.stage"]
+    """``RE_EVAL``'s argv: ``nice -n 10`` + ``sys.executable -I -m jepa_mu.eval.stage cpu RUN_DIR``,
+    plus ``--root ROOT`` when a root is given (R6, R21).
+
+    The queue's own interpreter, not ``uv run`` (review M8): the queue already runs in the repo
+    venv (PF06 checks its prefix), and ``uv run --frozen --no-sync`` would only pass through to
+    that same python. Without uv in between, ``nice`` execs the interpreter, so the stage's pid
+    is Python's own and :meth:`_Queue.stop_stage`'s SIGTERM reaches it whatever uv version is
+    installed (uv is not pinned by ``uv.lock``)."""
+    argv = ["nice", "-n", str(STAGE_NICE), sys.executable, "-I", "-m", "jepa_mu.eval.stage"]
     argv += ["cpu", str(run_dir)]
     return argv if results_root is None else [*argv, "--root", str(results_root)]
 
@@ -913,8 +924,10 @@ def default_stage_launcher(
 ) -> Callable[[Path], subprocess.Popen]:
     """Start the CPU stage of one run directory: cwd = repo root, :func:`cpu_stage_env`, stdin
     closed, stdout+stderr appended to ``RUN_DIR/stage.log``. It is started WITHOUT a new session,
-    so it stays in the queue's process group. A SIGKILL of that group takes the stage along, and
-    a restarted queue never finds a second writer in the run directory."""
+    so it stays in the queue's process group. Only a signal to that whole group (``killpg``, a
+    hangup of the queue's terminal) takes the stage along. A ``kill -9`` of the queue's pid
+    alone, or an OOM kill, orphans it, which is safe: the orphan holds the run lock, so a
+    restarted queue defers the row (R-T22a) and never runs a second writer beside it."""
     env = cpu_stage_env(commit)
 
     def launch(run_dir: Path) -> subprocess.Popen:
@@ -1774,6 +1787,9 @@ class _Queue:
     def collects(self, row: QueueRow) -> bool:
         """``GC`` applies: a final, anchor or rand run, the kinds with expected rows. A sweep
         point is never collected."""
+        # Review M4 (ruling: document, no behaviour change): a sweep point keeps its feature cache
+        # (P points only cache features/primary/{train,val}: 1.9-97.9 MB a point, <= 1.56 GB over
+        # the grid at 2 points a cell). 06's reconcile table names it (06 §8.1, §8.3).
         try:
             cfg = grid_config(row, root=self.root)
         except (ValueError, OSError) as e:  # ConfigError is a ValueError
@@ -1823,9 +1839,10 @@ class _Queue:
     def stop_stage(self, row: QueueRow, proc: subprocess.Popen) -> int:
         """A stage past ``stage_timeout_s`` (R-T22a): ``SIGTERM``, then ``SIGKILL`` after
         ``term_grace_s``. Both go to its pid, never to a group: the stage is in the queue's own
-        group. Relies on ``uv run`` forwarding SIGTERM to the python stage (verified with uv
-        0.10.2; uv is not pinned by ``uv.lock``); a stage that survives still holds its run lock,
-        which the deferral bound (ii) then halts on. Returns its exit code."""
+        group. That pid is the stage's Python itself: :func:`stage_command` runs the queue's own
+        interpreter under ``nice``, which execs it, with no ``uv run`` between (review M8), so
+        nothing has to forward the signal. A stage that survives still holds its run lock, which
+        the deferral bound (ii) then halts on. Returns its exit code."""
         self.say(
             row.run_id,
             f"{RE_EVAL}: CPU stage past {self.stage_timeout_s:g} s: SIGTERM to pid {proc.pid}, "

@@ -507,6 +507,63 @@ def test_phase_block_within_cap_and_breach():
     assert plan.action == "stop_user_rules" and "the grid stops; the user rules" in text
 
 
+def _budget_line(text: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith("4. **Budget**"))
+
+
+def test_phase_block_budget_labels_name_what_each_key_holds():
+    """Review X12 minor: the budget line labels each key by what it holds (the keys stay): the
+    remaining P key is the P sweep points, P_s0 and P_s12 the continuing and the other P finals
+    (ruling R-X12g buckets the measured side the same way), and the P ratio is over all P finals,
+    which prices the sweeps."""
+    proj = dataclasses.replace(
+        _proj(),
+        remaining={"P_s0": 20.0, "P_s12": 30.0, "P": 10.0, "S": 40.0, "eval": 0.0, "smoke": 0.0},
+    )
+    text = gate_blocks.phase_block(
+        "p5", proj, ladder_plan(245.0, ladder_savings(proj)), _completeness(), "", disk=_disk()
+    )
+    line = _budget_line(text)
+    assert (
+        "remaining planned P_s0 continuing finals 20.000 h, P_s12 other finals 30.000 h, "
+        "P sweeps 10.000 h, S 40.000 h, eval 0.000 h, smoke 0.000 h;"
+    ) in line
+    assert (
+        "ratios P all finals (prices the P sweeps) 0.900, S 1.200, eval 1.000, "
+        "P_s0 continuing finals 0.900, P_s12 other finals 0.900;"
+    ) in line
+
+
+def test_ladder_line_states_when_the_clamp_binds():
+    """Review X12 minor (R-T9c): with P_s0 < P_s12 item 3's training saving is clamped at 0, and
+    executing item 3 would raise the projection by remaining_s0_p x (P_s12 - P_s0). The ladder
+    line says so, with the hours; with P_s0 >= P_s12 it says nothing of a clamp."""
+    proj = dataclasses.replace(
+        _proj(),
+        ratios={"P": 0.9, "S": 1.2, "eval": 1.0, "P_s0": 0.8, "P_s12": 1.1},
+        remaining_s0_p=12.0,
+    )
+    plan = ladder_plan(proj.total, ladder_savings(proj))
+    assert ladder_savings(proj)[2] == 0.0  # the clamp bit: the train part is 0, no probe part
+    text = gate_blocks.phase_block("p5", proj, plan, _completeness(), "", disk=_disk())
+    assert (
+        "the R-T9c clamp binds (P_s0 0.800 < P_s12 1.100): item 3's saving leaves out "
+        "12.000 h x (1.100 - 0.800) = 3.600 h, by which executing item 3 would raise the "
+        "projection"
+    ) in text
+    for ratios in ({"P_s0": 1.1, "P_s12": 0.8}, {"P_s0": 0.9, "P_s12": 0.9}):
+        proj2 = dataclasses.replace(proj, ratios={**proj.ratios, **ratios})
+        plan2 = ladder_plan(proj2.total, ladder_savings(proj2))
+        assert "clamp" not in gate_blocks.phase_block(
+            "p5", proj2, plan2, _completeness(), "", disk=_disk()
+        )
+    none_left = dataclasses.replace(proj, remaining_s0_p=0.0)
+    plan3 = ladder_plan(none_left.total, ladder_savings(none_left))
+    assert "clamp" not in gate_blocks.phase_block(
+        "p5", none_left, plan3, _completeness(), "", disk=_disk()
+    )
+
+
 # The param report's total_params (prereg/recipes-v1.csv), quoted: forda__b1 is T26's cell.
 PARAMS = {"forda__b1": 6059424, "forda__b2": 4186624}
 # T26's measured b1 forda bytes (its ckpt listing, the median per file kind; review I2)

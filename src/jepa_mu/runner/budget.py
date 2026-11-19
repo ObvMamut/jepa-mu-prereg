@@ -291,8 +291,10 @@ _CELL_COLUMNS = (
 class Projection:
     """RD-D8's phase-gate numbers. ``remaining`` is planned GPU-h by ratio key: ``P_s0`` (the
     P finals that still continue, ``hfix`` true), ``P_s12`` (every other P final), ``P`` (the P
-    sweep points), ``S``, ``eval`` and the unscaled ``smoke``. ``ratios`` has ``P``, ``S``,
-    ``eval``, ``P_s0`` (the P ratio over seed-0 finals) and ``P_s12`` (over seeds 1-2).
+    sweep points), ``S``, ``eval`` and the unscaled ``smoke``. ``ratios`` has ``P`` (over every
+    finished P final; it prices the P sweeps), ``S``, ``eval``, ``P_s0`` (over the finished P
+    finals that continued, ``hfix`` true) and ``P_s12`` (over the other finished P finals): the
+    same bit as the remaining side (R-X12g).
 
     Ladder bases, all from the same done/remaining classification, and only what an executor
     can still drop (R-X12b: no started run). ``remaining_s0_p`` is the remaining P seed-0

@@ -185,7 +185,7 @@ def _check_config(cfg: RunConfig, data: TrainData) -> None:
         raise ConfigError("lr is null: the derived layer was not merged")
     if cfg.arm.mediators:
         raise ValueError("Arm S takes no mediator snapshots: arm.mediators must be false "
-                         "(configs/arms/sup.yaml; its mediator results are NaN, 05:1121-1124)")  # fmt: skip
+                         "(configs/arms/sup.yaml; its mediator results are NaN, 05:1263-1266)")  # fmt: skip
     if cfg.run.pred_init_gain != 1.0:
         raise ValueError(f"Arm S has no predictor; run.pred_init_gain must be 1.0, got "
                          f"{cfg.run.pred_init_gain}")  # fmt: skip

@@ -35,6 +35,7 @@ run, ``hfix.pt`` included.
 """
 
 import ast
+import contextlib
 import dataclasses
 import json
 import os
@@ -126,6 +127,20 @@ def _assert_machine_counters(a: dict, b: dict, device: str, where: str) -> None:
             assert va == vb == 0, (where, k, va, vb)
         else:
             assert va > 0 and vb > 0, (where, k, va, vb)
+
+
+@contextlib.contextmanager
+def kept_on_failure(*run_dirs: Path):
+    """Review M6 (j): a failed bitwise comparison names the run directories, so the next CPU
+    last-bit divergence can be inspected. pytest leaves a failed test's ``tmp_path`` in place
+    (its default retention keeps the last 3 sessions' basetemps): copy them out before 3 more
+    pytest sessions rotate them. The assertion itself is re-raised unchanged."""
+    try:
+        yield
+    except AssertionError:
+        dirs = " ".join(str(d) for d in run_dirs)
+        print(f"\nrun directories kept for inspection (copy before pytest rotates them): {dirs}")
+        raise
 
 
 def _assert_tree_equal(a, b, where: str) -> None:
@@ -258,56 +273,63 @@ def test_resume_equivalence_two_processes(tmp_path, device):
 
     keep = [c for c in TRAIN_LOG_COLUMNS if c not in TIMING_COLUMNS]
     fields = ("step", "roles", "sv", "sv_c", "rankme", "rankme_c")
-    for run_id, r in runs.items():
-        logs = {p.name: p.read_text(errors="replace")[-3000:] for p in tmp_path.glob("*.log")}
-        assert r["p_ref"].returncode == 0, logs
-        assert r["p_kill"].returncode == -signal.SIGKILL, (run_id, "the kill came too late")
-        assert r["p_resume"].returncode == 0, logs
-        ref, res = r["ref"], r["res"]
+    with kept_on_failure(tmp_path):  # review M6: a failure names the run dirs
+        for run_id, r in runs.items():
+            logs = {p.name: p.read_text(errors="replace")[-3000:] for p in tmp_path.glob("*.log")}
+            assert r["p_ref"].returncode == 0, logs
+            assert r["p_kill"].returncode == -signal.SIGKILL, (run_id, "the kill came too late")
+            assert r["p_resume"].returncode == 0, logs
+            ref, res = r["ref"], r["res"]
 
-        stops = [e for e in JsonlLog(res / "events.jsonl").rows() if e["kind"] == "stop"]
-        resumes = [e for e in JsonlLog(res / "events.jsonl").rows() if e["kind"] == "resume"]
-        assert len(stops) == 1 and len(resumes) == 1, run_id
-        assert (resumes[0]["loaded_from"], resumes[0]["epoch"], resumes[0]["step"]) == (
-            "last", 2, 8,
-        )  # fmt: skip
+            stops = [e for e in JsonlLog(res / "events.jsonl").rows() if e["kind"] == "stop"]
+            resumes = [e for e in JsonlLog(res / "events.jsonl").rows() if e["kind"] == "resume"]
+            assert len(stops) == 1 and len(resumes) == 1, run_id
+            assert (resumes[0]["loaded_from"], resumes[0]["epoch"], resumes[0]["step"]) == (
+                "last", 2, 8,
+            )  # fmt: skip
 
-        for name in ("init.pt", "primary.pt", "ckpt/best.pt"):
-            _assert_tree_equal(_weights(ref / name), _weights(res / name), f"{run_id}:{name}")
-        # last.pt is the stopping checkpoint (epoch 4); prev.pt the forced one (epoch 2),
-        # which the resumed run's own last.pt rotated over (the killed process wrote it).
-        for ckpt in ("last.pt", "prev.pt"):
-            a = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
-            b = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
-            keys = ("weights", "best_weights", "optimizer", "counters", "stopper", "flags", "rng")
-            for key in keys:  # rng: torch CPU, numpy legacy, python, both generators, the arm's
-                if key == "counters":  # minus the machine counters, as the log drops TIMING_COLUMNS
-                    _assert_machine_counters(a[key], b[key], device, f"{run_id}:{ckpt}")
-                    a_key = {k: v for k, v in a[key].items() if k not in MACHINE_COUNTERS}
-                    b_key = {k: v for k, v in b[key].items() if k not in MACHINE_COUNTERS}
-                    _assert_tree_equal(a_key, b_key, f"{run_id}:{ckpt}[{key}]")
-                    continue
-                _assert_tree_equal(a[key], b[key], f"{run_id}:{ckpt}[{key}]")
-            assert a["snapshot_cursor"] == b["snapshot_cursor"] and a["sv_c0"] == b["sv_c0"]
-            assert a["primary"] == b["primary"]
-        assert set(a["rng"]) >= {"torch_cpu", "numpy_legacy", "python", "gens", "arm"}
+            for name in ("init.pt", "primary.pt", "ckpt/best.pt"):
+                _assert_tree_equal(_weights(ref / name), _weights(res / name), f"{run_id}:{name}")
+            # last.pt is the stopping checkpoint (epoch 4); prev.pt the forced one (epoch 2),
+            # which the resumed run's own last.pt rotated over (the killed process wrote it).
+            # prev.pt first (review M6): a divergence there was already in the killed process.
+            for ckpt in ("prev.pt", "last.pt"):
+                a = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+                b = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+                keys = ("weights", "best_weights", "optimizer", "counters", "stopper", "flags",
+                        "rng")  # fmt: skip
+                # rng: torch CPU, numpy legacy, python, both generators, the arm's
+                for key in keys:
+                    # counters: minus the machine counters, as the log drops TIMING_COLUMNS
+                    if key == "counters":
+                        _assert_machine_counters(a[key], b[key], device, f"{run_id}:{ckpt}")
+                        a_key = {k: v for k, v in a[key].items() if k not in MACHINE_COUNTERS}
+                        b_key = {k: v for k, v in b[key].items() if k not in MACHINE_COUNTERS}
+                        _assert_tree_equal(a_key, b_key, f"{run_id}:{ckpt}[{key}]")
+                        continue
+                    _assert_tree_equal(a[key], b[key], f"{run_id}:{ckpt}[{key}]")
+                assert a["snapshot_cursor"] == b["snapshot_cursor"] and a["sv_c0"] == b["sv_c0"]
+                assert a["primary"] == b["primary"]
+            assert set(a["rng"]) >= {"torch_cpu", "numpy_legacy", "python", "gens", "arm"}
 
-        rows_ref = CsvLog(ref / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
-        rows_res = CsvLog(res / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
-        assert [row["epoch"] for row in rows_res] == [str(e) for e in range(1, EPOCHS + 1)]
-        assert [[row[c] for c in keep] for row in rows_ref] == [
-            [row[c] for c in keep] for row in rows_res
-        ], run_id
-        gpu = [float(row["gpu_s_cum"]) for row in rows_res]
-        assert gpu == sorted(gpu) and resumes[0]["gpu_s"] <= gpu[2], "GPU-s went backwards"
-        b = torch.load(res / "ckpt" / "last.pt", map_location="cpu", weights_only=False)
-        assert b["gpu_s"] >= gpu[-1]
+            rows_ref = CsvLog(ref / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
+            rows_res = CsvLog(res / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
+            assert [row["epoch"] for row in rows_res] == [str(e) for e in range(1, EPOCHS + 1)]
+            assert [[row[c] for c in keep] for row in rows_ref] == [
+                [row[c] for c in keep] for row in rows_res
+            ], run_id
+            gpu = [float(row["gpu_s_cum"]) for row in rows_res]
+            assert gpu == sorted(gpu) and resumes[0]["gpu_s"] <= gpu[2], "GPU-s went backwards"
+            b = torch.load(res / "ckpt" / "last.pt", map_location="cpu", weights_only=False)
+            assert b["gpu_s"] >= gpu[-1]
 
-        med_ref = [[m[f] for f in fields] for m in JsonlLog(ref / "mediators.jsonl").rows()]
-        med_res = [[m[f] for f in fields] for m in JsonlLog(res / "mediators.jsonl").rows()]
-        assert med_ref == med_res, run_id
-        outcome = json.loads((tmp_path / f"{res.name}.log").read_text().strip().splitlines()[-1])
-        assert outcome["resumed"] is True and outcome["stopped_by"] == "epoch_cap"
+            med_ref = [[m[f] for f in fields] for m in JsonlLog(ref / "mediators.jsonl").rows()]
+            med_res = [[m[f] for f in fields] for m in JsonlLog(res / "mediators.jsonl").rows()]
+            assert med_ref == med_res, run_id
+            outcome = json.loads(
+                (tmp_path / f"{res.name}.log").read_text().strip().splitlines()[-1]
+            )
+            assert outcome["resumed"] is True and outcome["stopped_by"] == "epoch_cap"
     print(f"\nresume test ({device}) wall time: {time.monotonic() - t0:.1f} s")
 
 
@@ -447,32 +469,35 @@ def test_hfix_resume_equivalence_two_processes(tmp_path):
     }
     keep = [c for c in TRAIN_LOG_COLUMNS if c not in TIMING_COLUMNS or c.startswith("gpu_s_")]
     fields = ("step", "roles", "sv", "sv_c", "rankme", "rankme_c")
-    for name, res in (("a", a), ("b", b)):
-        evs = JsonlLog(res / "events.jsonl").rows()
-        (resume,) = [e for e in evs if e["kind"] == "resume"]
-        start = (resume["loaded_from"], resume["epoch"], resume["step"],
-                 resume["dropped_train_log_epochs"], resume["dropped_mediator_steps"])  # fmt: skip
-        assert start == starts[name], name
-        cks = [(e["epoch"], e["reasons"]) for e in evs if e["kind"] == "checkpoint"]
-        assert cks == [(10, ["force"]), (13, ["plateau"]), (25, ["force"]), (50, ["stop"])]
-        for f in ("init.pt", "primary.pt", "hfix.pt", "ckpt/best.pt"):
-            _assert_tree_equal(_weights(ref / f), _weights(res / f), f"{name}:{f}")
-        for ckpt in ("last.pt", "prev.pt"):  # the stop (50) and the forced one at 25
-            x = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
-            y = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
-            for key in ("weights", "best_weights", "optimizer", "counters", "stopper", "flags",
-                        "rng"):  # fmt: skip
-                _assert_tree_equal(x[key], y[key], f"{name}:{ckpt}[{key}]")
-            assert (x["primary"], x["snapshot_cursor"], x["gpu_s"]) == (
-                y["primary"], y["snapshot_cursor"], y["gpu_s"],
-            )  # fmt: skip
-        rows_ref = CsvLog(ref / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
-        rows_res = CsvLog(res / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
-        assert [[r[c] for c in keep] for r in rows_ref] == [[r[c] for c in keep] for r in rows_res]
-        med_ref = [[m[f] for f in fields] for m in JsonlLog(ref / "mediators.jsonl").rows()]
-        med_res = [[m[f] for f in fields] for m in JsonlLog(res / "mediators.jsonl").rows()]
-        assert med_ref == med_res, name
-        got = outcome(f"{name}.res.log")
-        assert got.pop("resumed") is True
-        assert repr(got) == repr({k: v for k, v in want.items() if k != "resumed"}), name
+    with kept_on_failure(tmp_path):  # review M6: a failure names the run dirs
+        for name, res in (("a", a), ("b", b)):
+            evs = JsonlLog(res / "events.jsonl").rows()
+            (resume,) = [e for e in evs if e["kind"] == "resume"]
+            start = (resume["loaded_from"], resume["epoch"], resume["step"],
+                     resume["dropped_train_log_epochs"], resume["dropped_mediator_steps"])  # fmt: skip
+            assert start == starts[name], name
+            cks = [(e["epoch"], e["reasons"]) for e in evs if e["kind"] == "checkpoint"]
+            assert cks == [(10, ["force"]), (13, ["plateau"]), (25, ["force"]), (50, ["stop"])]
+            for f in ("init.pt", "primary.pt", "hfix.pt", "ckpt/best.pt"):
+                _assert_tree_equal(_weights(ref / f), _weights(res / f), f"{name}:{f}")
+            for ckpt in ("prev.pt", "last.pt"):  # the forced one at 25 (first, M6), the stop
+                x = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+                y = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+                for key in ("weights", "best_weights", "optimizer", "counters", "stopper", "flags",
+                            "rng"):  # fmt: skip
+                    _assert_tree_equal(x[key], y[key], f"{name}:{ckpt}[{key}]")
+                assert (x["primary"], x["snapshot_cursor"], x["gpu_s"]) == (
+                    y["primary"], y["snapshot_cursor"], y["gpu_s"],
+                )  # fmt: skip
+            rows_ref = CsvLog(ref / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
+            rows_res = CsvLog(res / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
+            assert [[r[c] for c in keep] for r in rows_ref] == [
+                [r[c] for c in keep] for r in rows_res
+            ]
+            med_ref = [[m[f] for f in fields] for m in JsonlLog(ref / "mediators.jsonl").rows()]
+            med_res = [[m[f] for f in fields] for m in JsonlLog(res / "mediators.jsonl").rows()]
+            assert med_ref == med_res, name
+            got = outcome(f"{name}.res.log")
+            assert got.pop("resumed") is True
+            assert repr(got) == repr({k: v for k, v in want.items() if k != "resumed"}), name
     print(f"\nhfix resume test wall time: {time.monotonic() - t0:.1f} s")
