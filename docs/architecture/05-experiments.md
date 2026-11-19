@@ -144,8 +144,18 @@ Rules:
   `runs/{run_id}.failed.{n}` and kept (it is evidence, and its GPU-hours still count
   against the budget ledger).
 - Evaluation jobs are not runs: a probe fit is identified by
-  `(run_id, endpoint, probe_seed, layer, checkpoint)` and lives only as rows in `results.csv`
-  plus a log line in the owning run's directory.
+  `(run_id, endpoint, probe_seed, layer, checkpoint, metric, probe_lr)` (§6.1, Flag 23) and lives
+  only as rows in `results.csv` plus its sidecar in the owning run's directory (04 §3.5).
+- *Phase 3 additions (Flag 23).*
+  - **`-mb128` / `-mb64`** are P1 only: the micro-batch fallback after an out-of-memory run at
+    256 (ruling X6), `gen_configs --phase p1mb --retry RUN_ID:N`.
+  - **Arm R** has its own eval-only runs, `p{n}-{ds}-{bb}-rand-s{k}`, in the phase of its cell
+    (ruling X2).
+  - **CPU-only bench rows** sit outside the grammar, as `p1-rebench` does. They have no config
+    and are never charged to the GPU ledger (ruling X1; 06 §8.1):
+    - `p{n}-lrsel-{ds}-{bb}-{arm}` (the sweep's LR selection);
+    - `p{n}-cap-{ds}-{bb}` (cap_S), for n = 2–5;
+    - `p7-reeval` (P7's re-evaluation).
 
 ### 2.4 The cell ledger
 
@@ -165,6 +175,26 @@ seeds (04 §7) both key on this integer, so it must not shift when a slot is dro
 P1 runs come before this file exists, so they key on a separate integer: 1000 + the
 training cell's data row in `prereg/predictions-v1.csv` (Phase 2, plan ruling R3; 02 §7.3).
 The two ranges cannot meet, so no P1 run replays a grid run's streams.
+
+*As built (Phase 3, `runner.grid`; RD-D5, rulings X3 and R19; Flag 23).*
+
+- **Always 26 rows.** A slot dropped at L1 keeps its three rows with `in_grid=false`, as the two
+  anchors do. That is the prereg's "full 26-row list" (pr:2071–2075), and it departs from digest
+  D G-20, which left dropped rows out. *Why:* a position can then always be checked against the
+  file it came from.
+- **After a swap** (an SC variant or an alternate), the row index is taken over the post-swap,
+  pre-drop list, re-sorted by `cell_id`. It is stored in an explicit **`position`** column, which
+  `seed_cell_int` reads for p2–p7. Before G3 it falls back to `GRID_CELLS_PRE_G3`. This is RD-D5,
+  the prereg's literal wording. It agrees with slot inheritance for the SC swaps, and moves 14 or
+  17 cells for the alternates that land elsewhere in byte order (digest D T-12). It is free
+  before P2 and impossible after.
+- **The columns**, in order (`grid.CELL_COLUMNS`):
+  `position, cell_id, domain, dataset, backbone, in_grid, n_test, epoch_cap, micro_batch_P,
+  micro_batch_S, planned_gpu_h_P, planned_gpu_h_S, planned_sweep_point_h_P,
+  planned_sweep_point_h_S, planned_eval_ckpt_h, planned_att_h`, then the prediction columns
+  copied verbatim from `prereg/predictions-v1.csv`. The four `planned_*` columns after
+  `planned_gpu_h_S` are G3's per-cell plan, which the phase gates compare measured spend against
+  (RD-D8, ruling R-T9a). `in_grid` is written as exactly `true` or `false`.
 
 ---
 
@@ -398,6 +428,17 @@ accepts a new `code_commit` only for a run config that carries the amendment num
 
 Planning hours below are experiment-design §6's numbers (the source of truth); G3 replaces
 them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
+
+*Reading old references to this section (digest D §0 item 10; Flag 23).* This document has no
+§5.1 or §5.2. The phases are named sections (P0 … P7), and the numbered subsections start at
+§5.3. The gate ledger is append-only, so its stale references are corrected here:
+
+- `results/gate-ledger.md` line 630's "05 §5.1–§5.2" means **this section's P1 and its "Gate
+  G2" block**.
+- Lines 27 and 46 ("05 §5.1") mean **§4.3**. The ledger itself already records that correction
+  (its lines 577–579).
+
+The phase-gate checklist is §5.5.
 
 ### P0 — μ-freeze + pre-registration (0 GPU-h, ~2–3 days of CPU/paperwork)
 
@@ -860,6 +901,16 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
 
     - *Reading it.* At these estimates the rule picks L0-B, with ≈ 4.9 h of headroom to
       180, ≈ 38 h to 240 and ≈ 98 h to 300. Test (i) is the one that binds.
+    - ***Re-pinned in Phase 3 (Flag 23): the headroom is 1.393 h, not 4.9 h.*** The merged
+      G3 cost model applies RD-D1–D4 and prices per-child launch overhead and checkpoint load
+      (rulings R-T18a–e). The same scenario then gives L0-A 201.332 ✗ / 235.294, **L0-B
+      178.607 / 207.024**, L0-C 167.271 / 192.919, L1-A 182.408 ✗ / 211.358, L1-B 159.683 /
+      183.088 and L1-C 148.347 / 168.983. The source is
+      `tests/analysis/test_analysis_g3.py::test_walk_scenario_h`. L0-B remains the choice, but
+      ≈ 1.4 h of G2 debugging, or a measured launch overhead above ≈ 56 s per child, moves it to
+      L0-C. The table above is kept as the pre-reading record. The current figures, their
+      term-by-term derivation and their sensitivities are in
+      `docs/superpowers/phase3-user-review.md` §1.
     - *What P1 can change.* If B2 and B3 cost ≈ 1.25× B1, the choice moves to SC-C
       (L0-C, ≈ 172.7 / 200.6 h). If they cost ≈ 1.5× B1, or Arm S uses about half its
       cap_S, it moves to L1-C (drop `jannis`, SC-C; ≈ 165.2 / 190.7 h and
@@ -892,6 +943,45 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   *Why the sweeps are split (pre-freeze closure):* the Arm S sweep horizon is 25% of
   cap_S, and cap_S exists only after the cell's Arm P finals (§5.4; 02 §4.2), so one
   up-front sweep for both arms could not be executed.
+
+  *As built (Phase 3, `runner.grid`, `runner.queue`, `runner.budget`; digest D G-12, G-13;
+  rulings X1, X7, R4, R10, R11; Flag 23).*
+
+  **The queue.** Each phase's queue `configs/queues/p{n}a.csv` lists the six steps above in order.
+  Within a step, rows go by cell position, then by sweep point (`lrA < lrB < lrC`) or seed. The
+  steps hand over through two CPU rows:
+
+  - P sweep points;
+  - then `p{n}-lrsel-{ds}-{bb}-jepa`;
+  - then the P finals;
+  - then `p{n}-cap-{ds}-{bb}`;
+  - then the S sweep points;
+  - then `p{n}-lrsel-{ds}-{bb}-sup`;
+  - then the S finals;
+  - then the Arm R children.
+
+  Dependencies are run ids: a selection row waits for its points, the finals for their selection
+  row, `cap` for the 3 P finals, and the S points for `cap`. Arm R depends on nothing.
+
+  **"Each followed immediately by its probe fits"** is how the queue runs it. After a train row
+  exits 0, the queue runs that run's `RE_EVAL` (the CPU evaluation stage, 04 §3.5), then
+  `COMMIT_STAGED`, then `GC`, synchronously and before the next launch (06 §8.1).
+
+  **What is charged where.** A train row charges `budget.category_for`'s row:
+
+  | Kind | Category |
+  |---|---|
+  | sweep point | `reserve/tuning` |
+  | grid final | its domain's row: `row4/ts-p`, `row5/ts-s`, `row6/au-p`, `row7/au-s`, `row8/sc-p`, `row9/sc-s`, `row10/tab-p`, `row11/tab-s` |
+  | anchor | `row12/anchor` |
+  | Arm R | `row13/eval` |
+
+  A final's GPU evaluation stage runs inside its attempt, so it is charged to the final's row,
+  and `eval/gpu_stage.json` lets the gate block report it as the row-13 share (ruling R5). The
+  `lrsel`, `cap` and `p7-reeval` rows and the CPU stage are **uncharged**: their queue category
+  is the marker `uncharged`, which is not a ledger category, and their wall time goes to
+  `status.json` and the events only (X1). *Why:* the prereg says CPU probes cost 0 GPU-h, and a
+  CPU-only row holds no GPU slot.
 - **QC gate (standard checklist §5.5)** + first **read-only interim**: within-domain
   Spearman and sign table computed and written to the gate ledger. *Read-only* means: the
   numbers are recorded, nothing downstream (thresholds, slots, caps) may change in
@@ -932,6 +1022,17 @@ domain (arXiv:2506.10178), and (d) runs `rand` floors anywhere still missing. Th
 budget line in experiment-design §6 covers the *sum* of interleaved and terminal eval
 work (interpretation flagged in §9).
 
+*As built (Phase 3; plan ruling R4, rulings R-T22b and R-T27c; Flag 23).* Phase 3 moved (b),
+(c) and (d) into each run's own stages:
+
+- **(b) and (c)** run in the run's GPU stage: the audit views and the attentive fits (04 §3.5).
+- **(d)** is in the phase: Arm R is an eval-only child in its cell's phase (X2).
+
+So **P7 is one uncharged queue row, `p7-reeval`**, which does only (a). It re-evaluates every
+done run whose rows are still missing, commits and garbage-collects each one itself (R-T27c),
+and is bounded by `P7_REEVAL_TIMEOUT_S` = 37,800 s, i.e. 1.5 × the 7 h upper estimate of the CPU
+stage's total (R-T22b). It has no config and so no manifest (R-T23f).
+
 ### 5.3 Tuning protocol (operationalizing "equal tuning budget")
 
 Experiment-design §4 mandates a 3-point LR sweep on seed 0 per cell per arm, winner reused
@@ -971,7 +1072,8 @@ reserve:
   both arms (`02-training.md` §4.2). Because sweeps are not matrix rows, L2 lowers only
   G3's all-in test (ii).
 - Tuning runs produce no endpoint rows; their GPU-h land in the budget ledger under
-  `tuning`. Parity holds by construction: both arms get exactly one sweep of identical
+  `tuning`, spelled `reserve/tuning` in the ledger's `prefix/name` form (ruling X7; Flag 23).
+  Parity holds by construction: both arms get exactly one sweep of identical
   shape.
 
 ### 5.4 Compute caps (operationalizing "total-compute-matched")
@@ -990,6 +1092,12 @@ not count by construction.
 Caps are recorded in `results/cell_budgets.csv`. *Why mean rather than min/max:* the cap
 models "the compute a practitioner would have spent pretraining," and the mean over seeds
 is the unbiased version of that; min/max would couple the cap to seed luck.
+
+*As built (Phase 3; RD-C3, plan ruling R20; 02 §2.2; Flag 23).* The S configs are not
+regenerated. They are frozen at G3 with `compute_cap_gpu_s: null`, and the uncharged
+`p{n}-cap-{ds}-{bb}` row writes the value into each S run's derived file. Each P seed
+contributes its GPU-s at its primary stop decision (`primary_gpu_s`), so seed 0's continuation
+is never counted. The probe term is 0, because the probes run on the CPU (X1).
 
 ### 5.5 The standard QC/budget gate (end of every grid phase)
 
@@ -1080,7 +1188,9 @@ item.
 
 One **append-only** file, `results/results.csv`, long ("tidy") format: **one row per
 evaluation measurement**. Training-run-level facts (epochs, GPU-h, mediator summaries) are
-*denormalized* onto each of the run's rows. Why tolerate the duplication: at ~1,500 rows
+*denormalized* onto each of the run's rows. Why tolerate the duplication: at 4,884 rows
+(198 per grid cell, 66 per anchor cell; 4,290 after an L1 drop; digest B C10, ruling X5, and
+`results_io.expected_rows`, Flag 23; this used to say "~1,500", before the validation rows existed)
 the cost is zero, and the benefit is that every analysis is a single `pandas.read_csv` +
 `groupby` with no joins to get wrong at 2 a.m. Derived quantities — benefit Δ, effect size
 d, Spearman ρ, anything H1–H5 — are **never stored in results.csv**; they are recomputed
@@ -1090,8 +1200,26 @@ recomputes, and a hand-edit waiting to happen). μ and the controls live in `cel
 
 Write discipline: only the eval code path appends rows, via an atomic
 append-with-file-lock (06 §4); humans never edit the file; the dedupe key is
-`(run_id, endpoint, probe_seed, layer, checkpoint)` and a second write of an existing key is an error,
-not an overwrite.
+`(run_id, endpoint, probe_seed, layer, checkpoint, metric, probe_lr)` and a second write of an
+existing key is an error, not an overwrite.
+
+*As built (Phase 3, `analysis.results_io`; ruling X5, digest B C1, C3, G11; Flag 23).* The key
+used to be the first five fields. Two were missing:
+
+- **`metric`**, because every audited run writes a retrieval `mrr` row *and* a `top1_acc` row,
+  and under the five-tuple the second would collide with the first.
+- **`probe_lr`**, because the probe's LR is chosen on validation accuracy, which this file never
+  stored, so nobody could re-check the choice. Each probed checkpoint now writes 9
+  `val_top1_acc` rows (3 LRs × 3 probe seeds; `n_test` holds n_val) and its 3 test rows name the
+  chosen LR.
+
+**The rows are staged, then committed.** The CPU evaluation stage writes a run's rows to
+`runs/{run_id}/rows.csv`. The queue's `COMMIT_STAGED` action appends them in one all-or-nothing
+batch. `expected_rows` is the one statement of which rows a run must have, and `GC` runs only
+after they verify (06 §8.1). Every read-time rule is also enforced on write, so no sequence of
+appends can produce a file the reader refuses. *Why so strict:* the file is append-only for the
+life of the study, so its schema cannot change after the first row, and a bad row can never be
+taken back.
 
 ### 6.2 Schema (columns, in order)
 
@@ -1100,7 +1228,7 @@ not an overwrite.
 | 1 | `row_id` | str | sha1-12 of dedupe key | stable row identity |
 | 2 | `timestamp_utc` | str | ISO-8601 Z | when the row was written |
 | 3 | `phase` | str | `p1`…`p7` | phase of the *training* run |
-| 4 | `run_id` | str | §2.3 grammar | owning training run (`rand` floors get synthetic ids `p7-{ds}-{bb}-rand-s{k}`) |
+| 4 | `run_id` | str | §2.3 grammar | owning training run. Arm R floors are eval-only runs with **in-phase** ids `p{n}-{ds}-{bb}-rand-s{k}` (ruling X2; the earlier synthetic `p7-…` ids are superseded; Flag 23) |
 | 5 | `cell_id` | str | `{dataset}__{backbone}` | join key to `cells.csv` |
 | 6 | `domain` | str | `ts\|audio\|tab\|anchor` | |
 | 7 | `dataset` | str | §2.2 slugs | |
@@ -1111,11 +1239,11 @@ not an overwrite.
 | 12 | `probe_seed` | int | 0–2; `-1` if endpoint has none (kNN, retrieval) | |
 | 13 | `layer` | str | `enc_final_meanpool` (fixed, pre-registered) | frozen probe layer |
 | 13b | `checkpoint` | str | `primary\|hfix` | which retained checkpoint was evaluated: the plateau-stopped primary, or the seed-0 fixed-horizon sensitivity checkpoint (02-training §1.6); part of the dedupe key |
-| 14 | `metric` | str | `top1_acc\|balanced_acc\|mrr` | `retrieval` rows carry `mrr` and `top1_acc` from the audit (04-evaluation §3.4); no bits |
+| 14 | `metric` | str | `top1_acc\|val_top1_acc\|mrr` | `retrieval` rows carry `mrr` and `top1_acc` from the audit (04-evaluation §3.4); no bits. `val_top1_acc` is a probe's validation accuracy at one LR and probe seed (X5). `balanced_acc` is dropped: no endpoint produces it, and H2's BA is a derived domain statistic (digest B C2; Flag 23) |
 | 15 | `value` | float | | the measurement |
 | 16 | `n_test` | int | | test-set size backing the value |
 | 17 | `epochs_trained` | int | | actual, not cap |
-| 18 | `stopped_by` | str | `plateau\|epoch_cap\|compute_cap\|hard_ceiling\|diverged\|max_steps\|manual` (02 §1.7; Phase 2 ruling R11 added `hard_ceiling` and `max_steps`) | the stopping rule is part of the measurement (arXiv:2609.25541) |
+| 18 | `stopped_by` | str | `plateau\|epoch_cap\|compute_cap\|hard_ceiling\|diverged\|max_steps\|manual`, or empty for Arm R, which trains nothing (02 §1.7; Phase 2 ruling R11 added `hard_ceiling` and `max_steps`) | the stopping rule is part of the measurement (arXiv:2609.25541). `hard_ceiling` is stored **verbatim** and read as censored wherever `epoch_cap` is (ruling X4; Flag 23). An Arm P primary row carries `primary_stopped_by` (04 §3.6) |
 | 19 | `train_gpu_h` | float | | measured, this run |
 | 20 | `peak_vram_gib` | float | | torch allocator peak |
 | 21 | `throttle_pct` | float | 0–100 | share of monitor samples with thermal throttle active (06 §5) |
@@ -1127,8 +1255,13 @@ not an overwrite.
 | 27 | `config_hash` | str | sha256-12 | the run's identity, `resolve.identity_hash`: of `runs/{run_id}/config.yaml`, combined with the bytes of `runs/{run_id}/derived.json` when the run has a derived file (frozen + `b"\0"` + derived; C G-11, flag 22); equal to the config file's sha256-12 when it has none |
 | 28 | `code_commit` | str | git short hash | HEAD at launch; dirty tree forbidden by preflight (06 §7) |
 | 29 | `env_fingerprint` | str | sha256-12 | torch+cuda+driver+lock hash (06 §1) |
-| 30 | `status` | str | `ok\|flagged_degenerate\|excluded_prereg` | exclusions only by pre-registered rule; reason in `note` |
-| 31 | `note` | str | usually empty | controlled vocabulary preferred |
+| 30 | `status` | str | `ok\|flagged_degenerate\|excluded_prereg` | exclusions only by pre-registered rule; reason in `note`. `excluded_prereg` has no reason vocabulary yet and is never written (no pre-registered exclusion rule produces it); a later amendment can add one |
+| 31 | `note` | str | `""\|nonfinite_features\|hfix_diverged\|retrieval_flag` | a closed vocabulary (Phase 3; Flag 23): `retrieval_flag` on an audit-flagged primary (RD-A3), `nonfinite_features` on a checkpoint whose cache is non-finite (RD-A8), `hfix_diverged` on a diverged seed 0's H_fix rows (RD-C2). One note per row; when several apply, `hfix_diverged` > `nonfinite_features` > `retrieval_flag` (04 §3.6) |
+| 33 | `probe_lr` | str | `0.0003\|0.001\|0.003`, or empty | the probe LR a linear or attentive row was read at: a val row's own LR, a test row's chosen LR; empty for kNN, retrieval and a diverged H_fix row. Part of the dedupe key (X5, digest B G11; Flag 23) |
+
+*Counting the columns:* `probe_lr` is numbered 33 because it is the 33rd column by position.
+13b shifts every later column one place, so the labels 14–31 sit at positions 15–32
+(`results_io.COLUMNS` holds the 33 names in this order).
 
 Full mediator *trajectories* (the per-snapshot SVD series) stay in each run's
 `mediators.jsonl` (06 §4) — time series do not belong in a flat results table; analysis
@@ -1514,3 +1647,41 @@ after Task 16a. No threshold, hypothesis or filed prediction changes.
     sweeps, anchors, Arm R) it equals the config file's sha256-12, as before. Red-team: a
     reader that recomputes row 27 from `config.yaml` alone will disagree for exactly those
     three kinds, by design; nothing in the pipeline compares the two.
+
+**Added 2026-11-19 (Phase 3, Task 25: the docs re-read against the merged grid stack;
+adjudication in `99-redteam-report.md` §10).** Sources: the merged docstrings of
+`analysis/results_io.py`, `runner/grid.py`, `runner/queue.py`, `runner/budget.py`,
+`runner/sweep.py` and `eval/stage.py`, digests B–D, rulings X1–X7, and the Phase-3 ledger
+rulings. No prereg file, threshold or μ byte changes. RD-D5 is filed in
+`analysis.frozen.READINGS` and put to the user on `docs/superpowers/phase3-user-review.md`.
+
+23. **The results table, the cell ledger and the grid queues as merged (§2.3, §2.4, P2, P7,
+    §5.3, §5.4, §6.1, §6.2).**
+    - *`results.csv` (X5):*
+      - the dedupe key gains `metric` and `probe_lr` (B C1, C3);
+      - `val_top1_acc` rows make the LR choice re-checkable, and `balanced_acc` is dropped (B
+        C2);
+      - `probe_lr` is the 33rd column;
+      - `hard_ceiling` is stored verbatim (X4), and Arm R's `stopped_by` is empty;
+      - `note` has a closed vocabulary, and `excluded_prereg` has none yet;
+      - rows are staged and committed in one batch.
+
+      The total is 4,884 rows, not "~1,500" (B C10). Cost if wrong: the file is append-only, so
+      any later change is a migration.
+    - *Arm R ids are in-phase* (X2). This supersedes "p7-…".
+    - *`cells.csv` (RD-D5, R19):* always 26 rows, an explicit `position` column over the
+      post-swap, pre-drop list, and G3's per-cell plan columns (R-T9a). It departs from digest
+      D G-20, which left dropped rows out. Cost if wrong: every grid seed stream; free before
+      P2, impossible after.
+    - *The queues:* the six steps with `lrsel` and `cap` rows between them, `RE_EVAL` →
+      `COMMIT_STAGED` → `GC` after each run, `category_for`'s ledger rows, uncharged CPU rows
+      (X1, X7). P7 is one `p7-reeval` row (R4), because (b)–(d) now run inside each phase.
+    - *cap_S* is written to the derived layer from `primary_gpu_s` (RD-C3), not by regenerating
+      configs.
+    - *Stale references:* the gate ledger's "05 §5.1" and "05 §5.1–§5.2" are resolved in §5's
+      preamble (digest D §0 item 10). The ledger is append-only, so the correction lives here.
+    - *The G3 worked table (P1 → G3) is re-pinned:* L0-B is 178.607 / 207.024, so the headroom on
+      (i) is 1.393 h, not ≈ 4.9 h (RD-D1–D4, R-T18a–e; `test_walk_scenario_h`). The choice is
+      unchanged. Red-team: this is the figure that most needs checking against P1's
+      measurements. Most of the change in (i), 2.81 of its 3.48 h, is launch overhead at an
+      assumed 37.5 s per child, which P1 has not measured yet.

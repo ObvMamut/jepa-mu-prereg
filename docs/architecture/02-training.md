@@ -272,6 +272,34 @@ which uses plateau-stopped compute only. This is the cheapest faithful
 implementation of experiment-design §4's "fixed-horizon re-read" — the extra epochs are
 not in its §6 matrix. Flag 2.
 
+*As built (Phase 3, `train.loop`, `horizon.hfix`; digest C G-6, G-7; RD-C2, RD-C3; Flag 21).*
+These are the mechanics of "continue past the plateau without moving the primary":
+
+1. **The plateau firing at e_p is not a stop.** The loop logs the `final` stop-decision record
+   at e_p (the primary's stop decision, as for every other P seed), appends row e_p, and writes a
+   forced `["plateau"]` checkpoint with `plateau_fired` set and `stop_epoch` None. On a resume,
+   that combination means "continuing".
+2. **From then on the stopper is frozen.** `best_epoch` and the best weights stay e\*'s, and the
+   run validates every epoch until the cap.
+3. **At the cap** it writes `hfix.pt` (the cap's weights, role `hfix`). `primary.pt` holds e\*.
+   No checkpoint field was added: e_p is recomputed as `plateau_decision_epoch(best_epoch, W_ep,
+   p)`, and its GPU-s is row e_p's `gpu_s_cum`.
+4. **A kill before the plateau checkpoint lands** replays from an earlier checkpoint, drops the
+   decision record together with the rows after it, and decides again at the same e_p.
+5. **A divergence, before or after e_p, leaves no `hfix.pt`** (RD-C2). The primary is
+   unaffected, and the H_fix rows are staged empty with `note=hfix_diverged` (04 §3.6).
+
+`RunOutcome` (and so `train_summary.json`) gains four fields on every P final:
+
+- `plateau_epoch`;
+- `primary_stopped_by`: `plateau` once the plateau fired, else `stopped_by`, so a seed-0 run that
+  ends at the cap still says its primary stopped at the plateau;
+- `primary_gpu_s`: the GPU-s at the primary's stop decision, cap_S's input (§2.2);
+- `hfix_path`.
+
+For seeds 1–2, `primary_gpu_s` equals `gpu_s` exactly. *Ladder item 3* (05 §5.6) drops the
+continuation. A seed-0 P config with `hfix: false` is legal only at amendment ≥ 2 (ruling R-T2a).
+
 ### 1.7 What Arm P writes down
 
 Per run: config + seeds + code hashes; per-epoch train/val losses; LR/EMA-momentum
@@ -306,8 +334,10 @@ for Arm S. Two consequences that the table used to blur. A P1 shape run stops at
 `max_steps`: its config has `max_epochs = 1` and `max_steps = min(200, spe)`, so the step
 horizon is never later than the one-epoch horizon, and the step check comes first. And an
 Arm S plateau pilot that never plateaus records `hard_ceiling`, not
-`epoch_cap`; Phase 3's `results.csv` maps it to `epoch_cap` (ledger ruling from the Task 16a
-report, digest 05 D04). Only a run whose step horizon outlasts its epochs, which the phase
+`epoch_cap`. Phase 3's `results.csv` stores it **verbatim**, and the analysis treats
+`hard_ceiling` as censored wherever it treats `epoch_cap` as censored (ruling X4, which
+supersedes the Task 16a ledger ruling that mapped it to `epoch_cap`: 05 §6.2's schema enumerates
+the value, and it is the later and more specific text; Flag 21). Only a run whose step horizon outlasts its epochs, which the phase
 smoke's `--smoke-steps` can make (06 §7.2), ends on its epoch horizon instead.
 
 ### 1.8 Predictor initialization, and the two smoke runs' init gain [PIN:G1]
@@ -457,6 +487,21 @@ are instantiated during the grid as Arm P finishes]:
 - Arm S's own probe fit (§5) happens *after* the cap check and is not charged against
   the cap: the cap matches *training* investment; the endpoint instrument is identical
   and ~free for both arms.
+- *As built (Phase 3, `runner.sweep.cap`; RD-C3, RD-C4; plan rulings R3, R20; Flag 21).*
+  - **Each P seed's contribution** is its GPU-s at its *primary stop decision*
+    (`primary_gpu_s`, §1.6): e_p if the plateau fired, the cap epoch if `epoch_cap`, the
+    divergence epoch if `diverged`. The mean stays over 3 seeds. *Why:* that is the compute that
+    produced the primary, which is the intent of "pretrain compute matched". A seed-0
+    continuation is never counted. The probe-fit term is 0, because the linear probes run on the
+    CPU (X1).
+  - **Who computes it:** the uncharged CPU queue row `p{n}-cap-{ds}-{bb}` (06 §8.1). It reads
+    the three P finals' `train_summary.json`, appends `results/cell_budgets.csv` and writes
+    `compute_cap_gpu_s` into the **derived layer** (`configs/derived/{run_id}.json`) of each
+    S sweep point and each S final. The frozen configs carry it as null (§4.2). Values are
+    written as `repr` floats, so the S runs stop against exactly the number the record holds.
+  - **Where S stops:** an S final at the boundary *nearest* cap_S (above). An S sweep point at
+    the *first* boundary whose cumulative GPU-s is ≥ cap_S / 4 (plan ruling R3), because the
+    nearest-boundary rule would stop a 25% horizon one epoch early (`train.stopping`).
 
 ### 2.3 Plateau stopping — Arm S
 
@@ -546,6 +591,41 @@ Phase 2, `eval.linear_probe.run_protocol`, runs the endpoint protocol: 3 probe s
 3-LR grid. Arm P's sweep selection above fits with **probe seed 0 only** (the sweep table of
 prereg §10.7), so the Phase-3 sweep mode needs a seed-0-only entry point. Nothing in P1 selects an LR,
 so nothing waits on it now.
+
+*As built (Phase 3: `train.loop` sweep mode, `runner.sweep`, `eval.stage`; digest C G-8 to
+G-10; rulings X9, R3, R20; RD-C4; Flag 21).* This resolves the parked item. A cell's order is
+P sweep → `lrsel` P → P finals → `cap` → S sweep → `lrsel` S → S finals.
+
+1. **A sweep run** (`run.kind: sweep`) never calls the plateau stopper. It decides its stop
+   *before* validating, and only the stopping epoch validates. Every other row logs an empty
+   `val_metric`, which is never read as a divergence. `primary.pt` holds the truncation weights,
+   because "the value at truncation counts". Arm P stops as `epoch_cap` at ceil(cap/4) epochs of
+   the full-cap schedule. Arm S stops as `compute_cap` at the first boundary ≥ cap_S / 4 (R3,
+   §2.2).
+2. **Its evaluation** is the run's GPU stage: train + val extraction of the truncation weights,
+   never test. Then the CPU stage runs `run_protocol(..., probe_seeds=(0,), use_test=False)` (X9)
+   and writes the point record `eval/sweep_point.json`. An Arm S point reads its own head's
+   `val_metric`.
+3. **Selection** is the uncharged CPU queue row `p{n}-lrsel-{ds}-{bb}-{arm}`
+   (`runner.sweep.select_sweep_lr`). Among the eligible points (not diverged, finite features),
+   the highest **integer** val correct-count wins: for Arm P, the max over the 3 probe LRs at
+   probe seed 0; for Arm S, its head's count. Ties go to the lower LR. *Why counts:* a tie is then
+   exact, and an audit can re-derive it. If no point is eligible, the lowest LR is used, a `note`
+   event is logged, and a `LEDGER:` line is printed for the user (never appended by the tool).
+4. **The two layers** (R20). The frozen configs of the finals carry `lr: null`, and the S runs
+   carry `compute_cap_gpu_s: null`. `lrsel` and `cap` write the missing values once to
+   `configs/derived/{run_id}.json`, recorded with their sha256 in `results/derived.csv`.
+   `runner.resolve.required_derived` says which keys a kind takes: a P final {lr}; an S sweep
+   {compute_cap_gpu_s}; an S final {lr, compute_cap_gpu_s}; nothing for a P sweep, the anchor,
+   Arm R or P1. The merge fills frozen nulls only. `identity_hash` covers both files, and the
+   preflight's PF07b refuses a run whose derived file is missing or altered (06 §7.3). The sweep
+   points' own LRs and the anchor's 1e-3 stay in the frozen layer (RD-C4). *Why:* a value known
+   at G3 is stronger evidence inside the G3 manifest than in a side file.
+5. **Cost.** G3 prices a P point as ceil(cap/4) epochs without per-epoch validation, plus one
+   train+val extraction and a launch (ruling R-T18a). It prices an S point at 0.25 × cap_S in
+   wall terms, plus a launch (RD-D1). In the central planning scenario the 2-point sweeps cost
+   28.417 GPU-h: test (ii) − test (i) of the pinned L0-B walk, 207.024 − 178.607
+   (`tests/analysis/test_analysis_g3.py::test_walk_scenario_h`; `phase3-user-review.md` §1).
 
 Why 25% horizons are enough for LR selection: LR failures at these scales (divergence,
 obvious under-training) express themselves early; the sweep's job is to avoid a
@@ -960,7 +1040,38 @@ sequenceDiagram
   field, 06 §4), then `meta.json`'s `end_utc`, then moves `status.json` to `evaluating`, and
   then writes state `done` together with its exit record (`exit_code` 0) in one write, so the
   two can never disagree (06 §8.1). P1 has no evaluation stage, so `evaluating` is passed
-  through at once; Phase 3 fills it.
+  through at once. *Phase 3 fills it (ruling X1; Flag 21):* a grid child runs the **GPU
+  evaluation stage** between `evaluating` and `done`: feature extraction for every retained
+  checkpoint, the audit views, the attentive fits and a sweep point's train+val extraction (04
+  §2). The linear and kNN fits run later, in a separate uncharged CPU process that the queue
+  starts (06 §8.1). The GPU stage is charged with the attempt's `wall_s`, like the training
+  before it (plan ruling R5), and reported in `eval/gpu_stage.json`.
+
+### 8.7 The throughput guard (Phase 3; digest C G-13, ruling X8; Flag 21)
+
+*Why it exists:* a run that has quietly slowed down, because of a throttled GPU, a busy CPU or a
+starved loader, burns its budget for nothing. Catching it early is cheaper than reading the
+budget ledger at the next phase gate.
+
+- **The reference** is the pilot's training-only throughput for the run's cell shape: the median
+  `img_per_s` over epochs ≥ 6 of the P1 timing run, or the single row of a shape run. G3 writes
+  it to `results/throughput_ref.csv` (`runner.throughput.ref_for`). *Why training-only img/s:*
+  `epoch_s` mixes in validation, snapshot and checkpoint time, which vary with the horizon, so
+  it would penalize short runs. SC variants use the `sc35` row.
+- **The 60% alert, in the loop** (`train.loop.ThroughputGuard`). After each row is appended, it
+  logs one `throughput_alert` event per episode once consecutive epochs have run below 0.6 × ref
+  for more than 30 min of `epoch_wall_s` (06:516–518). It is an alert, never a stop. It is
+  never checkpointed and changes no row, weight or checkpoint byte.
+- **The 75% halt, in the queue** (`runner.throughput.throughput_verdict`). After a grid run exits
+  0, the queue computes the run mean (epochs × spe × 256 ÷ Σ `t_train_s`). Below 0.75 × ref it
+  halts before the next launch with cause `throughput` (06 §8.1).
+- **Where it does not run:** P1 and CPU runs get no reference, so they have no guard. A grid
+  kind on CUDA with no reference table is **refused** (`ConfigError`, exit 2), never run
+  unguarded (ruling R-T19b). *Why fail closed:* grid configs exist only after G3 writes the
+  table, so a missing table means something is broken, and running anyway would disable the
+  budget guard silently.
+- **The thermal discount D** (late ÷ cold throughput) is *not* applied to the reference. If
+  D < 0.85 at G3, `tools/g3.py` prints it for the user to rule on (X8).
 
 ---
 
@@ -1219,7 +1330,8 @@ file is edited, and no hypothesis, threshold or μ byte changes.
       `cifar100__b1` (1009), so its two runs differ only in gain. This sharpens "their own cell
       ids", which had no value.
     - *Parked for Phase 3:* the sweep's "probe seed 0 only" needs an entry point that
-      `run_protocol` does not have yet. Nothing in P1 needs it.
+      `run_protocol` does not have yet. Nothing in P1 needs it. *Resolved in Phase 3:*
+      `run_protocol(..., probe_seeds=(0,), use_test=False)` (ruling X9; §4.2; Flag 21).
 19. **TensorBoard is dropped (§1.7; R2).** §1.7 said "CSV/JSON + TensorBoard". TensorBoard is
     not in the certified `uv.lock`, so adding it would fail every preflight until an amendment.
     `constraints.md` line 60 lists TensorBoard among the *local* tracking tools; its binding
@@ -1238,7 +1350,7 @@ file or config is edited, and no hypothesis, threshold or μ byte changes.
     - *`stopped_by` as built:* the epoch horizon is `epoch_cap` for Arm P and `hard_ceiling` for
       Arm S, whatever its value; a P1 shape run records `max_steps`; an S pilot that never
       plateaus records `hard_ceiling`, which Phase 3 maps to `epoch_cap` (ledger, Task 16a
-      report).
+      report). *Superseded in Phase 3:* `results.csv` stores it verbatim (ruling X4; Flag 21).
     - *Arm S's ceiling (T10 c1):* the loop's ceiling is `horizon.max_epochs`; `SupArm` refuses a
       compute-capped config unless `max_epochs = 3 × schedule_epochs`. **Phase-3 requirement:**
       the grid's S-config generator must write that value whenever it sets a compute cap.
@@ -1251,3 +1363,32 @@ file or config is edited, and no hypothesis, threshold or μ byte changes.
       validation beats once per batch; `done` and the exit record are one write; a replayed
       stop's checkpoint time is read from the stopping checkpoint's event (final whole-branch
       review M1, `ece8fcc`).
+
+**Added 2026-11-19 (Phase 3, Task 25: the docs re-read against the merged grid training code;
+adjudication in `99-redteam-report.md` §10).** Sources: the merged docstrings of `train/loop.py`,
+`train/stopping.py`, `runner/sweep.py`, `runner/resolve.py`, `runner/throughput.py` and
+`eval/stage.py`, digest C, rulings X1, X4, X8 and X9, and the Phase-3 ledger rulings. No prereg
+file, threshold or μ byte changes. The readings named here (RD-C2, RD-C3, RD-C4) are filed in
+`analysis.frozen.READINGS` and put to the user on `docs/superpowers/phase3-user-review.md`.
+
+21. **The grid training code as merged (§1.6, §1.7, §2.2, §4.2, §8.6, new §8.7).**
+    - *Seed 0's continuation (§1.6):* the plateau at e_p is a decision, not a stop. A forced
+      plateau checkpoint marks "continuing", the stopper is frozen, `hfix.pt` holds the cap's
+      weights and `primary.pt` holds e\*'s. A divergence leaves no `hfix.pt` (RD-C2). Four
+      outcome fields are new (`plateau_epoch`, `primary_stopped_by`, `primary_gpu_s`,
+      `hfix_path`). Ladder item 3's `hfix: false` is legal only at amendment ≥ 2 (R-T2a).
+    - *`hard_ceiling` is stored verbatim* (X4), superseding the Task 16a mapping that Flag 20
+      quotes.
+    - *cap_S (§2.2):* each P seed contributes `primary_gpu_s` (RD-C3). It is computed by the
+      uncharged `cap` row and written to the derived layer. An S sweep stops at the first
+      boundary ≥ cap_S / 4 (R3), and an S final at the nearest boundary.
+    - *The sweep (§4.2):* truncation-only validation; X9's seed-0, no-test entry point (this
+      resolves Flag 18's parked item); integer-count selection with ties to the lower LR; the
+      all-diverged rule; the two config layers with PF07b (R20); sweep LRs in the frozen layer
+      (RD-C4).
+    - *Evaluation inside the child (§8.6):* the GPU stage runs between `evaluating` and `done`
+      and is charged with the attempt (X1, R5).
+    - *The throughput guard (new §8.7):* a 60% alert in the loop, a 75% halt in the queue, raw
+      pilot reference, refused (fail closed) on CUDA without a table (R-T19b), D < 0.85
+      reported, not applied (X8). Cost if wrong: spurious halts, at worst one per run, or a
+      missed slowdown.

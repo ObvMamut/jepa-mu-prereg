@@ -244,6 +244,47 @@ less than the tree's comment says: it locks, preflights, trains and records, and
 (the probe rows) is Phase 3. The analysis modules above (`results_io`, `scorecard`, `stats`),
 `eval/knn.py`, `eval/attentive.py` and `eval/retrieval_audit.py` are Phase 3.
 
+*Modules added in Phase 3 (the plan's file map; branch `phase3-grid`; Flag 24).* All of them
+are tested on the CPU only. Nothing ran on the GPU.
+
+| Where | Module | What it holds |
+|---|---|---|
+| `eval/` | `cache.py`, `cache_gc.py` | the sha-checked feature cache and its torch-free GC (04 §3.5) |
+| | `knn.py`, `retrieval_audit.py`, `attentive.py` | the pinned kNN, the audit (RD-A2, RD-A4, RD-A9) and the folded attentive probe (RD-A7) |
+| | `rows.py` | a checkpoint's `results.csv` rows, with their flags and notes (04 §3.6) |
+| | `stage.py` | the GPU and CPU evaluation stages, Arm R's primary and P7's re-evaluation (X1, X2) |
+| | `lr_select.py` | the torch-free probe-LR rule |
+| `analysis/` | `frozen.py` | the frozen thresholds, the sha-checked predictions and the readings registry `READINGS` |
+| | `results_io.py` | the 33-column schema and staged rows (05 §6) |
+| | `stats.py` | ranks, bootstraps and the RD-B9 tie helpers |
+| | `benefit.py` | the per-cell benefit |
+| | `confirm.py` | H1, H2 |
+| | `secondary.py` | H3, H4, anchor OK |
+| | `robustness.py` | H5, the global gate, `frac_unstable_eq` |
+| | `scorecard.py` | the scorecard and `--interim` |
+| | `g3_cost.py`, `g3.py` | the G3 cost model and walk (RD-D1–D4) |
+| | `gate_blocks.py` | the ledger blocks the tools render |
+| | `scoop.py` | the G4 scoop sweep |
+| `runner/` | `sweep.py` | `lrsel`, `cap`, the derived layer |
+| | `genset.py` | the shared config/queue/manifest writer |
+| | `grid.py` | the G3 grid, `cells.csv`, the amendment-1 draft |
+| | `throughput.py` | the reference table and the 75% verdict |
+| `monitor/` | `weekly.py` | the weekly thermal, budget and disk report |
+
+`tools/` gains thin entrypoints over them:
+
+- `g3.py` (gate 3);
+- `gate_block.py` (render a gate's ledger block);
+- `weekly.py` (the weekly report);
+- `scoop_sweep.py` (G4's arXiv sweep, run by hand, never scheduled).
+
+`gen_configs.py` gains the phases `grid`, `p1mb` (the micro-batch fallback, X6) and `p1c` (an
+alternate's P1 treatment, RD-D7), plus `--micro-batch-override` (RD-C5) and `--ladder-drop-hfix`
+(ladder item 3). *Import boundaries, tested:* no Phase-3 module is imported by the frozen set,
+and none imports `jepa_mu.mu.predict`. Every `runner` module except `grid` imports only
+`analysis.results_io` from `analysis`, so the queue and the run child stay free of the analysis
+stack (ruling for Task 22).
+
 **Phase-2 code and the frozen set.** All code written after the freeze (training, probes,
 evaluation, the runner) must live outside `src/jepa_mu/mu/`, `data/tokenizers.py`,
 `data/masks.py` and every other file `jepa_mu.mu.verify.frozen_paths()` lists, and no
@@ -512,10 +553,23 @@ Computed at run end (and every 10 min while running):
 - `throttle_pct` = share of samples where `sw_thermal_slowdown` or `hw_thermal_slowdown`
   is active. Written to `results.csv` per 05 §6.
 - **Clock derate** = median SM clock during the run ÷ cold-GPU SM clock from the P1
-  thermal re-bench baseline (stored in `results/thermal_baseline.json`).
+  thermal re-bench baseline (stored in `results/p1/thermal_baseline.json`; this used to say
+  `results/thermal_baseline.json`, but `tools/thermal_rebench.py` writes it under `results/p1/`,
+  digest D §0 item 10; Flag 24).
 - **Throughput guard:** the trainer reports a rolling img/s; if it falls below 60% of the
   pilot-measured rate for that cell shape for > 30 min, an `events.jsonl` alert fires
   (dust, background process, or runaway thermals — a human should look).
+  *As built (Phase 3; digest C G-13, rulings X8, R-T19a/b; 02 §8.7; Flag 24).*
+  - The **60% alert** is `train.loop.ThroughputGuard`. It is alert-only and never checkpointed.
+  - The **75% halt** is the queue's verdict after a grid run exits 0 (05 §5.5 item 5,
+    `runner.throughput.throughput_verdict`). It uses the run mean, epochs × spe × 256 ÷ Σ
+    `t_train_s`, against the raw pilot rate in `results/throughput_ref.csv`, which G3 writes.
+    Below it, the row is blocked with cause `throughput` and the queue halts (§8.1).
+  - A broken table is a `ConfigError` (exit 2, a refusal that halts once), not a crash that would
+    be retried down the whole grid. A CUDA grid run with no table is refused, never run unguarded.
+  - P1 and CPU runs have no guard.
+  - If the thermal discount D < 0.85 at G3, `tools/g3.py` prints it for the user and does not
+    apply it (X8).
 - **Cooldown policy:** if `hw_thermal_slowdown` (the serious one) is active > 10
   consecutive minutes, the queue inserts a 15-minute idle gap **between** runs. Never
   mid-run: pausing mid-run would contaminate the GPU-seconds measurement that
@@ -870,6 +924,7 @@ shows everything that is wrong; any line means exit 3.
 | PF05 | the gate-1 hash check, `verify --hash-only`, in a clean `env -i` subprocess, exits 0 |
 | PF06 | the installed packages equal `uv.lock` (check 1 above), and the interpreter is the repo's `.venv` |
 | PF07 | the run's config bytes match their entry in the config manifest, and that manifest is committed. For P1 the manifest is `configs/runs/MANIFEST-p1.sha256` (R19), since the G3 manifest does not exist yet |
+| PF07b | *(Phase 3; digest D G-11, plan ruling R20; Flag 24)* the run's **derived layer**. When `runner.resolve.required_derived` of its typed config is non-empty (a P final {lr}, an S sweep point {compute_cap_gpu_s}, an S final {both}), `configs/derived/{id}.json` holds exactly those keys and its sha256 equals its row in `results/derived.csv`. It is vacuous for P1, P sweeps, anchors and Arm R. It is also vacuous for a phase smoke's start (`--smoke-steps`, ruling R-T21b), which reads the frozen layer only, because the derived files of the phase it smokes do not exist yet. *Why:* the derived values are written mid-grid, after PF07's manifest was pinned, so without this check a hand-edited LR or cap would train unnoticed |
 | PF08 | the disk watchdog is not at `halt` (§8.3) |
 | PF09 | the laptop is on AC: some power supply has `type == Mains` and `online == 1` |
 | PF10 | the GPU is idle: `nvidia-smi --query-compute-apps=pid` prints nothing. A plain `nvidia-smi` lists Xorg on this laptop, so it cannot be used |
@@ -893,7 +948,7 @@ Four rules behind the table, and why:
   `__pycache__/` and `*.pyc`, and also index entries that `git status` would never show.
   `results/` and `configs/{runs,derived}/` are outside its scope, because runs write there;
   those files are hash-checked instead (PF07).
-- **Integrity failures stop the queue; transient ones wait.** PF01–PF07 and PF11 are facts
+- **Integrity failures stop the queue; transient ones wait.** PF01–PF07 (PF07b included) and PF11 are facts
   about the code, the data or the environment, and retrying cannot fix them, so the row is
   blocked and the queue stops for a human. PF08 (disk), PF09 (AC power) and PF10 (GPU busy)
   can clear on their own, so the queue re-runs the preflight every 300 s (§8.1).
@@ -923,7 +978,7 @@ two ever disagree.
 ```mermaid
 stateDiagram-v2
     accTitle: Run lifecycle in status.json, as supervised by the queue
-    accDescr: A queued run is preflighted, then launched. Integrity failures and the refusal exit codes 2, 3, 4 and 6 block the run for a human and stop the queue, while disk, power and GPU-busy failures block it only until a re-check passes. A crash, hang, out-of-memory exit or suspend interrupts the run, which resumes after a backoff; suspends are never counted, and a counted attempt counter that resets on every new checkpoint fails the run once it exceeds max_resumes. A normal finish, divergence included, writes train_summary.json, passes through evaluating and writes done together with its exit record. In Phase 2 a human prunes prev.pt of done runs with tools/gc.py, which logs a gc event but leaves the state done; no Phase-2 code writes the gc state.
+    accDescr: A queued run is preflighted, then launched. Integrity failures and the refusal exit codes 2, 3, 4 and 6 block the run for a human and stop the queue, while disk, power and GPU-busy failures block it only until a re-check passes. A crash, hang, out-of-memory exit or suspend interrupts the run, which resumes after a backoff; suspends are never counted, and a counted attempt counter that resets on every new checkpoint fails the run once it exceeds max_resumes. A normal finish, divergence included, writes train_summary.json, passes through evaluating (where a Phase-3 grid run does its GPU evaluation stage) and writes done together with its exit record. In Phase 3 the queue then runs the CPU evaluation stage, commits the staged rows and garbage-collects the feature arrays, which writes the gc state; a P1 run has no rows and stays done, and tools/gc.py still prunes prev.pt by hand.
 
     [*] --> queued
     queued --> preflight: first runnable row in file order, its dependencies done
@@ -937,7 +992,7 @@ stateDiagram-v2
     interrupted --> failed: counted no-progress attempts exceed max_resumes
     running --> evaluating: the loop returned, diverged included, train_summary.json written
     evaluating --> done: written with exit_code 0 in one write
-    done --> gc: Phase 3 cache GC, in Phase 2 tools/gc.py prunes prev.pt and the state stays done
+    done --> gc: Phase 3 GC action after the rows commit, a P1 run stays done
     failed --> [*]: a human decides, and only its dependents wait
 ```
 
@@ -1053,7 +1108,80 @@ stateDiagram-v2
   (exit 2) without `--root`, or with a `--root` that is the repository by any path, and needs
   a scratch tree. *Why:* a CPU rehearsal's rows would otherwise be appended to the study's
   `results/results.csv`, which is append-only for the life of the study, and its configs
-  written into the real `configs/derived/`.
+  written into the real `configs/derived/`. *And the other way round (rulings R21, R22, commits
+  `b95fcc1`, `495a520`; Flag 24):* `runner.run` and `tools/runqueue.py` both refuse `--root`
+  with `--device cuda`. A rehearsal tree can never be a GPU run.
+
+#### Phase 3: evaluation actions, CPU rows and post-run halts (as built; Flag 24)
+
+The source is `runner/queue.py`'s module docstring, which is the authority if the two ever
+disagree (plan Task 22; rulings X1, R6, R9, R10, R-T22a, R-T22b, R-T27c).
+
+**Evaluation actions.** A grid run's evaluation is split in two (04 §3.5). The GPU half runs
+inside the child before `done`. The CPU half, and everything after it, is the queue's job,
+because a CPU-only step must not hold the GPU slot or be charged to it. After a train row's
+exit 0, and at startup for every row in queue order, the queue runs that row's actions
+synchronously, before the next launch, as `rows_state` reports. `rows_state` returns one of:
+
+| `rows_state` | Meaning | Action |
+|---|---|---|
+| `none` | nothing expected: a bench row, a P1 run, a grid kind without rows | — |
+| `missing` | an expected slot is unfilled (for a sweep point: its point record is absent) | `RE_EVAL` |
+| `staged` | `runs/{id}/rows.csv` holds a row that `results.csv` lacks (an unreadable file counts) | `COMMIT_STAGED` |
+| `committed` | every expected row is in `results.csv` (a diverged seed 0's 6 empty H_fix rows complete it, RD-C2) | `GC` |
+
+- `RE_EVAL` is the CPU stage:
+  `nice -n 10 uv run --frozen --offline --no-sync python -I -m jepa_mu.eval.stage cpu RUN_DIR`.
+  It runs with `CUDA_VISIBLE_DEVICES=""` and `OMP`/`MKL`/`OPENBLAS_NUM_THREADS` = 4
+  (`CPU_PROBE_THREADS`, a bit-pin), in the queue's own process group, so a SIGKILLed queue takes
+  it along.
+- `COMMIT_STAGED` is `results_io.commit_staged`, run under the run lock as one all-or-nothing
+  batch.
+- `GC` is `eval.cache_gc.gc_run` (torch-free), only for runs that have expected rows (final,
+  anchor, rand). It writes the `gc` state.
+- Each action runs at most once per pass.
+- A grid run relaunched with uncommitted rows first has its `rows.csv` set aside (renamed,
+  never committed), because those rows came from an attempt that never reached `done`.
+
+**The reconcile table gains four rows.** A restarted queue maps each run's state to an action.
+`runner.queue.reconcile`'s docstring has the full table; the Phase-3 rows are:
+
+| state | process / files | action |
+|---|---|---|
+| `evaluating` | dead, staged `rows.csv` | `RE_EVAL`: re-made, never committed, since it may have staged before its GPU work or sidecars finished |
+| `done` | staged rows not all committed | `COMMIT_STAGED` |
+| `done` | expected rows missing | `RE_EVAL` |
+| `done` | rows committed, or none expected | `GC` (eligible) |
+
+**Uncharged CPU rows** (X1, R10). Three bench patterns (`BENCH_PATTERNS`) run on the CPU,
+`charged=False`, with the GPU hidden whatever the queue's `--device`:
+
+- `p[2-5]-lrsel-{ds}-{bb}-{arm}` and `p[2-5]-cap-{ds}-{bb}`
+  (`python -I -m jepa_mu.runner.sweep lrsel|cap ROW_ID`);
+- `p7-reeval`.
+
+Their attempts never reach `budget.csv`: the wall time goes to `status.json` and a `note` event
+(`what=uncharged_row`). The marker category `uncharged` is legal on these rows only, and it is
+not a ledger category. Their attempt numbers come from their own history. Each is hung after its
+command's timeout: `BENCH_TIMEOUT_S` = 5,400 s, or `P7_REEVAL_TIMEOUT_S` = 37,800 s for
+`p7-reeval`, which is 1.5 × the 7 h upper estimate of the CPU stage's total (R-T22b).
+
+**Post-run halts.** A failed action blocks the row and halts the queue, with cause `re_eval`,
+`commit_staged` or `gc`. So does the throughput verdict (cause `throughput`, §5.3). A stage still
+running after `STAGE_TIMEOUT_S` = 5,400 s gets SIGTERM, then SIGKILL, and counts as such a
+failure (R-T22a). A run lock that is still held, an orphan stage of a queue whose pid alone
+died, defers the row instead. The queue retries it before every launch, and its dependents wait.
+Once nothing else can launch and the deferral is `STAGE_TIMEOUT_S` old, the row is blocked as
+`re_eval` with the holder's pid named. *Why bounded:* a hung CPU stage on an unattended queue
+would otherwise idle the GPU indefinitely.
+
+5,400 s is a bound, not a measurement. **Re-pin it from P2's measured `re_eval` wall before
+P3** (user page §9.5).
+
+A row blocked after its exit 0 is never relaunched, since its training is done. **Any queue
+restart, a reboot recovery included, is the human's go-ahead.** The row goes back to `done`
+(`note` `what=unblocked`) and its remaining actions are retried, and a throughput verdict is
+never asked again. So read the halt's cause before restarting.
 
 #### The run child (`runner.run`, as built; ledger rulings for Task 14b and 15b; Flag 22)
 
@@ -1491,3 +1619,38 @@ edited.
     test is kept unchanged. GPU training runs on cuBLAS, which the smoke checks; the CPU
     evaluation work shares the CPU SGEMM path. Mitigation: keep `/tmp` well below full. The
     user can read the kernel log for the window (review page item 9).
+
+**Added 2026-11-19 (Phase 3, Task 25: the docs re-read against the merged grid stack;
+adjudication in `99-redteam-report.md` §10).** Sources: the merged docstrings of
+`runner/queue.py`, `runner/preflight.py`, `runner/run.py`, `runner/throughput.py` and
+`train/loop.py`, digests C and D, rulings X1, X7, X8, R20–R22, and the Phase-3 ledger rulings.
+Nothing has run on the GPU.
+
+24. **The grid supervision stack as merged (§2.1, §5.3, §7.3, §8.1).**
+    - *§2.1:* the Phase-3 modules and tools are listed. The run path imports only
+      `analysis.results_io` from the analysis package, and a test enforces it
+      (`tests/test_phase3_guards.py::test_runner_imports_only_results_io_from_analysis`).
+    - *§5.3:* the throughput guard is two mechanisms.
+      - The 60% alert is in-run and alert-only.
+      - The 75% halt is the queue's, after exit 0, on the run mean against
+        `results/throughput_ref.csv`.
+
+      A restart overrides the halt, so the human reads the cause first. The stale path to the
+      thermal baseline is corrected to `results/p1/thermal_baseline.json`.
+    - *§7.3:* PF07b checks the derived layer, which is vacuous for a smoke start (R-T21b).
+    - *§8.1:*
+      - the CPU evaluation stage, the commit and the GC run as queue actions driven by
+        `rows_state`;
+      - the reconcile table gains four rows;
+      - three uncharged CPU bench patterns;
+      - post-run halts bounded by `STAGE_TIMEOUT_S`;
+      - `--root` is CPU-only in both directions.
+
+      The lifecycle diagram's `gc` edge is now taken (Phase 2 never took it).
+    - *Red-team:*
+      - `STAGE_TIMEOUT_S` = 5,400 s and `P7_REEVAL_TIMEOUT_S` = 10.5 h are bounds, not
+        measurements. The first is re-pinned from P2's measured `re_eval` wall before P3.
+      - The actions run synchronously, before the next launch, so the GPU is idle while a CPU
+        stage runs. That idle time is uncharged, but it is wall-clock time the schedule pays.
+      - The CPU stage's SGEMM is the path that the open risk in flag 23 concerns. The same
+        mitigation applies: keep `/tmp` well below full.

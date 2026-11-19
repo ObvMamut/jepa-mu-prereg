@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build and CPU-verify everything grid phases P2–P7 and gates G3/G4 need: the eval endpoints (kNN, retrieval audit, attentive probe, Arm R, feature cache, the GPU/CPU eval split); `results.csv` rows and `expected_rows`; the analysis (benefit, H1–H5, scorecard); sweep mode, the seed-0 continuation (`hfix`), LR selection and cap_S; the derived config layer; the G3 projection, walk and TAB ID; the grid generator and the queue's evaluation actions; budget categories, the phase-gate projection, the throughput guard; the ledger renderers, the weekly report and the scoop tool. Each of the 27 frozen readings is implemented as one path, under its ID. **This phase costs 0 GPU-h.**
+**Goal:** Build and CPU-verify everything grid phases P2–P7 and gates G3/G4 need: the eval endpoints (kNN, retrieval audit, attentive probe, Arm R, feature cache, the GPU/CPU eval split); `results.csv` rows and `expected_rows`; the analysis (benefit, H1–H5, scorecard); sweep mode, the seed-0 continuation (`hfix`), LR selection and cap_S; the derived config layer; the G3 projection, walk and TAB ID; the grid generator and the queue's evaluation actions; budget categories, the phase-gate projection, the throughput guard; the ledger renderers, the weekly report and the scoop tool. Each frozen reading (27 when this plan was written; later rulings filed more, so the count is always `len(analysis.frozen.READINGS)`, never a constant (99 §10)) is implemented as one path, under its ID. **This phase costs 0 GPU-h.**
 
 **Architecture:** New modules go in the existing packages: `eval/{knn,retrieval_audit,attentive,cache,rows,stage}`, `analysis/{frozen,results_io,stats,benefit,confirm,secondary,robustness,scorecard,g3_cost,g3,gate_blocks,scoop}`, `runner/{sweep,genset,grid,throughput}`, `monitor/weekly`, plus thin `tools/` CLIs. One operational `--root DIR` (R21) points every child and CPU row at a scratch `configs/` + `results/` tree. Evaluation is split in two: a **GPU stage** inside the run child before `done`, and a **CPU stage** as a queue action (`RE_EVAL` → `COMMIT_STAGED` → `GC`) in a GPU-hidden subprocess before the next launch. Mid-grid values (the finals' LR, cap_S) live in a **derived layer**, `configs/derived/{run_id}.json`, recorded in `results/derived.csv` and checked by PF07b. Everything P1 has stays byte-identical.
 
@@ -40,7 +40,7 @@ Phase 2 is merged (G2-ready). P1 has **not** run: 0 GPU-h spent. The user's revi
 - **R13 The thread pin changes `env_fingerprint`.** Merge Phase 3 into `main` only while no P1 run is in flight; before P2 the user re-records with `tools/env_baseline.py --record --replace "G3 thread pin"`. — Cost if wrong: a PF11 refusal, nothing silent.
 - **R14 Module splits.** B's `scorecard.py` becomes `confirm.py` (H1, leverage, H2; Task 13), `secondary.py` (H3, H4, anchor OK; Task 14), `robustness.py` (H5, global gate, `frac_eq`; Task 29) and `scorecard.py` (inputs, tree, render, CLI, exports; Task 20); `CellInput` lives in `benefit.py`. D's `analysis/g3.py` becomes `g3_cost.py` (rates and projections, RD-D1–D4; Task 18) and `g3.py` (walk, TAB ID, `g3.json`; Task 28). Split-off tasks take numbers 27–29 at the end, never "17a" (tools match headings by integer); each sits right after the task it split from. — Why: reviewable units, no shared file within a wave. — Cost if wrong: none.
 - **R15 RD-C2's rows.** A seed-0 run that diverges with no `hfix.pt` stages exactly 6 `hfix` rows: linear test rows for probe seeds 0–2 with `probe_lr=""`, plus knn10/20/200, each `value=""`, `stopped_by=diverged`, `note=hfix_diverged`; no val rows. `validate_row` allows `probe_lr=""` on a linear row only with that note.
-- **R16 The amendment-1 draft goes to `results/g3/amendment-1-draft/`, never `prereg/`,** with the 27 confirmed readings verbatim from `analysis.frozen.READINGS` (X0.3). The tool drafts, the user approves, the controller tags `prereg-v1.1` (D G-14).
+- **R16 The amendment-1 draft goes to `results/g3/amendment-1-draft/`, never `prereg/`,** with every confirmed reading verbatim from `analysis.frozen.READINGS` (X0.3; 27 when this plan was written, more since). The tool drafts, the user approves, the controller tags `prereg-v1.1` (D G-14).
 - **R17 RD-C1 keeps its ID with no implementation** (superseded by RD-D5, X3): `superseded_by="RD-D5"`; the user page lists both under one question.
 - **R18 [code] RD-D6's "one attempt".** `train_log.csv` has no attempt column (loop.py:155–159), so attempts are delimited by `attempt_start` events: a log row belongs to the latest attempt started at or before its `ts_utc`. — Cost if wrong: the window is computed per attempt rather than on the whole log.
 - **R19 [conflict] `cells.csv` always has 26 rows (X3 over D G-20's "L1 drops absent").** X3's position is the row index over the post-swap, *pre-drop* 26-row list, so an absent row would shift every later index. An L1-dropped cell stays with `in_grid=false` (the drop is named in `g3.json` `dropped`; anchors are the rows with `domain == "anchor"`), and `read_cell_positions` requires exactly 26 rows. — Cost if wrong: none; the positions are X3's either way.
@@ -53,7 +53,7 @@ Phase 2 is merged (G2-ready). P1 has **not** run: 0 GPU-h spent. The user's revi
 Verbatim in substance from `rulings.md` §0:
 - **X0.1 CPU only.** No step of Phase 3 runs anything on the GPU. Every test hides the GPU (`tests/conftest.py`: `CUDA_VISIBLE_DEVICES=""`, session guard, `tf32_off`). The CPU rehearsals use the test-only skip (`JEPA_MU_TEST_SKIP_PREFLIGHT=cpu-only-test`, honoured only on cpu outside `<repo>/runs`), exactly as Phase 2 did. GPU paths exist behind `device.type == "cuda"` and are exercised only through their CPU twin. This cannot be overridden.
 - **X0.2 One implementation per frozen reading, no switches.** Each `[frozen-reading → user]` gap is implemented with its recommended reading only: no flag, no config key, no alternative path. Each carries its ID (`RD-A2` … `RD-D8`) in `analysis/frozen.READINGS` and in a comment at the implementing code, with a `test_rd_*` pinning it. A rejected reading becomes a code change plus its test before any grid data exists, recorded in amendment 1.
-- **X0.3** The 27 readings go on `docs/superpowers/phase3-user-review.md` (Task 25); the G3 amendment-1 draft carries the confirmed set verbatim (Task 23).
+- **X0.3** The readings (27 when this plan was written; later rulings filed more, so the count is always `len(analysis.frozen.READINGS)`, never a constant (99 §10)) go on `docs/superpowers/phase3-user-review.md` (Task 25); the G3 amendment-1 draft carries the confirmed set verbatim (Task 23).
 - **X0.4 P1 bytes are untouchable.** `sha256sum -c configs/runs/MANIFEST-p1.sha256` keeps passing; no P1 config, queue or run id changes meaning. Every change is additive: optional regex groups, widened types, new files, code gated on the new kinds.
 - **X0.5 The frozen set is untouchable.** `jepa_mu.mu.verify --hash-only` stays rc 0; the frozen set imports no Phase-3 module; no Phase-3 module imports `jepa_mu.mu.predict` (or `mu.verify` in-process).
 - **Never edit:** `utils/{log,store,seeding}.py`, `uv.lock`, `prereg/**`, `data/manifests/*`, any `frozen_paths()` file, `HELPER_MODULES` entry or dataset prep module.
@@ -217,7 +217,7 @@ class Reading:
     rid: str; gap: str; owners: tuple[str, ...]; question: str; reading: str
     stakes: Literal["verdict", "seed", "g3", "secondary", "values", "bookkeeping", "interpretation"]
     superseded_by: str | None = None
-READINGS: Mapping[str, Reading]   # exactly the 27 rows of the table below
+READINGS: Mapping[str, Reading]   # the 27 rows of the table below, plus those filed later (99 §10)
 PREDICTIONS = REPO_ROOT / "prereg/predictions-v1.csv"
 def load_predictions(path: Path = PREDICTIONS) -> list[dict[str, str]]   # sha256 vs MANIFEST-v1 line, else raise
 ```
@@ -249,7 +249,7 @@ def load_predictions(path: Path = PREDICTIONS) -> list[dict[str, str]]   # sha25
     - 0 of 77 rows mismatch `h2_predicted_positive`;
     - the anchor rows are empty;
     - the positives are TS 5/9, audio 3/6, tab 5/9.
-  - `test_readings_registry_complete`: exactly the 27 IDs, with owners and stakes equal to the table above; `RD-C1.superseded_by == "RD-D5"`.
+  - `test_readings_registry_complete`: exactly the IDs of the table above plus those filed later (99 §10), with owners and stakes equal to their filing; `RD-C1.superseded_by == "RD-D5"`.
   - `tests/test_phase3_guards.py`:
     - `test_p1_manifest_checks`: `sha256sum -c configs/runs/MANIFEST-p1.sha256` from the repo root returns rc 0.
     - `test_frozen_set_imports_no_phase3_module`: an AST pass over every `frozen_paths()` `.py`. Every `jepa_mu.*` import target is a frozen path, a `HELPER_MODULES` entry or a package `__init__`.
@@ -1508,7 +1508,7 @@ def drop_continuation(phases: Sequence[str], *, amendment: int, out_root: Path) 
   - `test_rd_c4_frozen_layer_lrs`.
   - `test_rd_c5_override_needs_amendment`: without `--amendment` the tool exits 2; with it, the whole (cell, arm) set is re-emitted under new hashes.
   - **Review Focus 4** `test_grid_generation_leaves_p1_bytes`: after `write_grid` into a temporary copy of `configs/` and `results/`, `sha256sum -c MANIFEST-p1.sha256` passes there and every p1 file is byte-identical.
-  - `test_amendment_draft_readings_verbatim`: all 27 `READINGS` texts appear verbatim, and nothing is written under `prereg/`.
+  - `test_amendment_draft_readings_verbatim`: every `READINGS` text appears verbatim (27 when this plan was written, more since), and nothing is written under `prereg/`.
   - `test_ladder_drop_hfix`: later phases' seed-0 P configs get `hfix: false` under the amendment; already-started runs are untouched.
 - [ ] **Step 2:** Run `uv run --frozen --offline --no-sync pytest tests/runner/test_runner_grid.py -q`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
@@ -1614,7 +1614,7 @@ def sweep(out_dir: Path, *, fetch: Callable[[str], bytes], sleep_s: float = 3.0)
   - No new citations.
 - [ ] **Step 2: Write `tests/test_phase3_readings.py`.**
   - `test_every_reading_id_in_owner_source`: each `READINGS[rid].owners` file contains `rid`. RD-C1 is exempt and points to RD-D5.
-  - `test_user_page_lists_every_reading_in_stakes_order`: all 27 IDs appear on the page, and the reading sections follow `READINGS` sorted by the stakes `Literal`'s order (verdict, seed, g3, secondary, values, bookkeeping, interpretation), so the first four are RD-B1–B4.
+  - `test_user_page_lists_every_reading_in_stakes_order`: every `READINGS` ID appears on the page (the count is read from `READINGS`, never hard-coded), and the reading sections follow `READINGS` sorted by the stakes `Literal`'s order (verdict, seed, g3, secondary, values, bookkeeping, interpretation), so the first four are RD-B1–B4.
   - Run `uv run --frozen --offline --no-sync pytest tests/test_phase3_readings.py -q`. Expected: FAIL until Step 3, then PASS.
 - [ ] **Step 3: Write `docs/superpowers/phase3-user-review.md`**, modelled on `phase2-user-review.md`.
   - **"What this is"**, then **"The short version"** table (when / items / your time / what it unblocks).

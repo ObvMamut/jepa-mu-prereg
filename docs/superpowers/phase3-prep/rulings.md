@@ -20,7 +20,7 @@
   - *Why:* a switch that can compute both readings makes shopping for a reading possible after the data arrive. With one path, the choice is visibly made blind to the outcome.
   - *Cost if wrong:* a rejected reading costs one task's rework.
 - **X0.3 Readings are filed before any grid data exists.**
-  - The 27 frozen readings go on `docs/superpowers/phase3-user-review.md`, which the plan's last docs task writes.
+  - The frozen readings (27 when these rulings were written; later rulings filed more, so the count is always `len(analysis.frozen.READINGS)`, never a constant (99 §10)) go on `docs/superpowers/phase3-user-review.md`, which the plan's last docs task writes.
   - The G3 amendment-1 draft (D G-14) incorporates the confirmed set verbatim, so the readings are timestamped by the `prereg-v1.1` tag before P2's first run.
   - *Cost if wrong:* none, provided the order holds.
 - **X0.4 P1 bytes are untouchable.**

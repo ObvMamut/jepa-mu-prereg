@@ -28,7 +28,8 @@ records implementation findings and their adjudications, and §7 (added in Phase
 same for the training stack. §8 adjudicates every writer flag of the documentation pass by
 document; §9 lists residual risks. (§6 was inserted in Phase 1 and §7 in Phase 2, so the
 original §6 and §7 are now §8 and §9. No other document cites them by number, only by
-name.) Conventions: "A → B" means A's text was changed to match B
+name.) §10 (added in Phase 3) records the grid stack's implementation findings. It is appended
+after §9, so no section is renumbered. Conventions: "A → B" means A's text was changed to match B
 (B canonical); rulings name the deciding argument, not just the winner.
 
 ---
@@ -1659,3 +1660,278 @@ was edited.
   runs P1" is a procedure the user follows, not a preflight check (06 §7.2). (4) The
   micro-batch fallback for an OOM in P1 is a manual procedure of about 1 h (§7 item 33; review
   page item 12).
+
+---
+
+## 10. Phase-3 implementation findings
+
+Added 2026-11-19 by Phase 3's Task 25, following the plan
+`docs/superpowers/plans/2026-11-19-phase3-grid-stack.md`. Phase 3 built and CPU-tested the
+grid stack on branch `phase3-grid`:
+
+- the evaluation endpoints;
+- the results table;
+- the analysis;
+- G3;
+- the grid generator;
+- the queue's evaluation actions;
+- the gate tools.
+
+It spent **0 GPU-h**.
+
+How to read this section:
+
+- **Who ruled.** The rulings are the plan's R1–R22 and X0.x, the prep rulings X1–X9
+  (`docs/superpowers/phase3-prep/rulings.md`), and the controller's `Ruling:` lines in the
+  Phase-3 ledger. The ledger is `.superpowers/sdd/2026-11-19-phase3-grid-stack/progress.md`, a
+  local, append-only working file; "ledger :N" is its line N.
+  - Ids of the form R-T*n*x belong to Task *n*'s review. R-X*n*x belong to cross-task *n*.
+    X10a–c are the tie rulings.
+  - Most rulings were made while a review was open. That review either reproduced the problem or
+    checked the fix.
+  - This section summarizes them against the tasks. It is not a fresh, independent red-team
+    pass, and it does not copy the ledger.
+- **What is still the user's.** Every reading in `analysis.frozen.READINGS` (29 at this
+  writing; the count is never hard-coded) is **ACCEPT, pending the user's review** on
+  `docs/superpowers/phase3-user-review.md`. So are the budget figures there (§1) and the other
+  decisions (§9). A rejected reading before P2's first run costs one task's rework plus an
+  amendment-1 entry.
+- **The binding hierarchy is unchanged.** No prereg file, gate-ledger entry, μ byte, threshold
+  or P1 config byte was edited (`git diff main..phase3-grid -- prereg results/gate-ledger.md
+  configs/runs` is empty). `MANIFEST-p1` was re-checked after the tasks that touched the
+  generator (Tasks 2, 16, 23).
+- **Shas** are the commits on `phase3-grid`. The ledger sometimes names the pre-cherry-pick
+  sha; the branch's is the one to look up.
+
+### 10.1 One line per task, in merge order
+
+1. *Task 1: frozen thresholds, the readings registry, sha-checked predictions, the Phase-3
+   guards* (`2256548`, `1681c71`, `db25e9f`). **ACCEPT.** The review restored pinned detail
+   that the first draft of some filed readings had dropped. The RD-A3 wording was settled, and
+   RD-D5 cites prereg 2071–2075.
+2. *Task 3: lockstep probe fits* (`9487f50`, `5d3e5af`). **ACCEPT.**
+   - There is one `fit_heads` path, and the Phase-2 goldens are bit-identical.
+   - A fit never touches the global torch RNG (ledger :40).
+   - `run_protocol(..., probe_seeds=(0,), use_test=False)` resolves 02 Flag 18's parked item.
+3. *Task 7: the S-pilot reader, RD-D6* (`6f31664`, `64b87a8`, `f39c4c2`). **ACCEPT.**
+   - The qualifying attempts' window epochs are pooled (D G-6), which a new test pins.
+   - A pilot is censored iff `stopped_by != "plateau"`, and an unknown stop raises.
+4. *Task 10: the folded attentive probe, RD-A7* (`743849b`, `7be6386`, `9611e6e`). **ACCEPT**
+   a deviation that is strictly stronger than the brief. The proof is a float64
+   full-randomisation equivalence at 1e-10, and a float32 check at 1e-4 is kept as a smoke.
+5. *Task 9: budget categories, the phase-gate projection and the ladder, RD-D8* (`b7f142a`,
+   `b339fbe`, `7a3bd7c`). **ACCEPT**:
+   - R-T9a/b: the projection reads G3's per-cell plan from `cells.csv`.
+   - R-T9c: a saving is clamped at 0.
+   - R-T9d: one projection path.
+   - R-T9e: a missing `gpu_stage.json` raises.
+   - R-T9f–i: item 3 prices the H_fix probe sets, and the b3 seed-0 runs are no longer counted
+     twice.
+   - Ladder item 1 is the b3 anchor cell only (05's ladder, "drop the P6 anchor b3 cell").
+6. *Task 4: the feature cache* (`568250d`, `2aea5ef`, `eb1ac81`, `a9268cb`). **ACCEPT**:
+   - a rewrite is a directory swap, so a failed one loses at most one re-extractable cache;
+   - the audit files carry across a rewrite only for the same weights and split;
+   - an orphaned old cache is recovered.
+7. *Task 6: rank, bootstrap and variance primitives* (`6eea278`, `dae1523`, `2ac9fbc`).
+   **ACCEPT.** A pooled statistic drops undefined domains, and it refuses an unknown domain.
+8. *Task 5: the `results.csv` schema* (`6a69598`, `3dd6786`, `9ded30c`, `2afe0d7`). **ACCEPT**:
+   - R-T5a: `select_lr` moves verbatim to the torch-free `eval/lr_select.py`, which keeps torch
+     out of the queue.
+   - R-T5b/c: writes enforce every read-time batch rule, and one predicate gates which runs have
+     rows.
+   - Rows are validated before they are ordered.
+9. *Task 8: kNN and the retrieval audit, RD-A2, A4, A9* (`e3cdb4c`, `8dc0bcf`, `02de6f9`).
+   **ACCEPT.**
+   - Views are checked for unit norm (tol 1e-5) and never re-normalized, since re-normalizing
+     moves bits.
+   - Digest A's "6–8" context widths are corrected to the measured 6–15, and its raw
+     "V1 = V2 = X" views are corrected too (04 §3.5).
+10. *Task 2: micro-batch ids, `cells.csv` positions (RD-D5), the two-layer config schema,
+    `required_derived`* (`e69328f`, `3cddd0f`, `547e8b9`). **ACCEPT**:
+    - R-T2a: `hfix` implies seed 0, and a seed-0 final without `hfix` is ladder item 3, legal
+      only at amendment ≥ 2.
+    - R-T2b: amendment ≥ 1 is required on every grid kind.
+    - Plan ruling R19: `cells.csv` always has 26 rows, which departs from digest D G-20.
+11. *Task 16: the shared generator core, the P1 micro-batch retry, an alternate's treatment,
+    RD-D7* (`f2c52a5`, `46b50f4`). **ACCEPT** R-T16a: the collision check covers the bench-row
+    ids. The P1 bytes were re-proven byte-identical.
+12. *Task 15: sweep LR selection, cap_S (RD-C3), the derived layer, PF07b* (`7e2086c`,
+    `24d03af`). **ACCEPT.** The sweep's audit note never gates, and the summary identity and
+    `n_val` are checked.
+13. *Task 11: per-cell benefit, RD-B4, B5* (`8e27e55`, `c74e517`, `fd41914`). **ACCEPT**:
+    - R-T11a: the context arguments are required.
+    - R-T11b/d: `stats.pctl` is the single percentile, an extended-real interpolation that is
+      bit-identical to numpy on finite data.
+    - R-T11c: the report-only Arm R floor and attentive delta columns.
+14. *Task 17: endpoint rows, RD-A3, A8, C2* (`253e057`, `5722a88`). **ACCEPT**:
+    - R-T17a: Arm P primary rows carry their own checkpoint's facts.
+    - R-T17b: Arm R is exempt from the thermal rule, and empty thermal cells are accepted.
+    - Non-finite audit views count under RD-A8 (ledger :99).
+15. *Task 12: sweep mode, the seed-0 continuation, the primary/H_fix outcome fields*
+    (`fc1c981`, `5c54b37`). **ACCEPT**:
+    - R-T12a: sweep resume tests for both arms, because the runs last days.
+    - R-T12b: Task 15's contract is pinned. `primary_stopped_by` is set on every P final, and
+      `primary_gpu_s == gpu_s` iff there is no continuation.
+16. *Task 18: the G3 cost model, RD-D1–D4* (`bf58275`, `eea6a82`, `1ed0042`; plan `90dcd22`,
+    `52f42cf`). **ACCEPT**:
+    - R-T18a: a P sweep point is its own ceil(cap/4) epochs without per-epoch validation, plus
+      one truncation extraction.
+    - R-T18b: RD-D1's variant wall ratio is rescaled.
+    - R-T18c–e: per-child launch overhead is the mean over P1's fresh attempts, and the load
+      time is charged.
+
+    The review confirmed (i) at 175.712 before the launch and load terms. The re-review
+    re-derived all six scenario figures from the manifests to 3 dp, and the re-pinned walk is
+    `T28_PINS`. **This is where the G3 headroom fell from ≈ 4.9 h to
+    1.393 h** (05 Flag 23; user page §1).
+17. *Task 13: H1 and H2, RD-B1–B4* (`dbd411e`, `83d9397`). **ACCEPT.** R-T13a pins RD-B4's
+    per-replicate weights. A cross-task ruling makes a dataset with no complete cell leave the
+    resampling before any draw (ledger :151), and it binds Tasks 14 and 29.
+18. *Task 19: the throughput guard* (`c62ce8b`, `0d541dc`). **ACCEPT** R-T19a and R-T19b. A
+    broken table is a refusal that halts once, not a crash retried down the grid. A CUDA grid
+    run with no table fails closed.
+19. *Task X10: exact ties and degenerate cells* (`e6a97a2`, `fcb93c8`). **ACCEPT**:
+    - X10a, filed as **RD-B9**: `TIE_EPS = 1e-9`, and every decisive real comparison goes
+      through `stats.at_least/above/at_most/below`. A bound that was exactly zero could compute
+      as a pass, and the ledger shows the RED test.
+    - X10b: a constant vector's mean and variance are exact. This fixes a degenerate cell wrongly
+      judged "resolvable" for H2, a verdict-class fault.
+    - X10c and R-X10d: `stats.cell_parts` is the single home of (Δ, s_pooled, d).
+20. *Task 29: H5, the global gate, `frac_unstable_eq`, RD-B8* (`97124f9`, `b057bcd`, `4df6482`,
+    `c25bafe`). **ACCEPT.** It follows RD-B4 and RD-B9.
+21. *Task 14: H3, H4 and the anchor check, RD-B5–B7* (`8da4478`, `d1ba116`, `11bab6a`,
+    `89bd400`; plan `adc9745`). **ACCEPT**:
+    - R-T14a: aligned with the dataset-drop ruling.
+    - R-T14b: an unbalanced H3 uses Henderson III, the exact EMS coefficients.
+    - The controller's fix: H3 is "not estimable" iff every component is at most 0 under the
+      RD-B9 tie rule (RD-B6). The sum is not the test.
+22. *Task 27: the GPU and CPU evaluation stages, Arm R's primary, P7's re-evaluation*
+    (`7d040b8`, `3070a24`, `30e9676`, `aa9e191`). **ACCEPT**:
+    - R-T27a: a heartbeat hook runs through the fits, since the SC35-b3 attentive streaming takes
+      2.5–5 min against a 300 s hang timer.
+    - R-T27b: the stage wall accumulates across attempts.
+    - R-T27c: P7 commits and GCs each staged run itself.
+    - R-T27d: the data root is required.
+    - R-T27e: there is one home for the cache formats.
+    - R-T27f: `gc_run` is torch-free and reusable by the queue.
+23. *Task 28: the G3 walk, the TAB ID, the `g3.json` round trip, `tools/g3.py`* (`d5c3123`,
+    `c0763f9`, `08dcc0b`). **ACCEPT**:
+    - R-T28a, a Critical: a tabular slot is crash-settled iff the run failed and its last 2
+      counted causes are crashes. Before the fix, a run that finished after two crashes was
+      swapped silently.
+    - R-T28b: test (ii) takes its reserve from the ledger.
+    - R-T28c: a slot's cost is the marginal all-in cost of every run it would add. The slot tie
+      takes no ε, because the order is filed.
+
+    The user page corrects the slot margin to ≈ 1.06e-6 h (the test's pin); the ledger had
+    "~1e-7".
+24. *Task 23: the grid generator, `cells.csv`, the per-phase manifests, the amendment-1 draft,
+    RD-C4, C5* (`b319cb3`, `93b9758`, `0d63006`, `ae95f55`, `a3bd5f6`, `eccb627`). **ACCEPT**:
+    - R-T23a–c: the whole grid is planned and pre-validated before anything is written, and the
+      draft is final bytes.
+    - R-T23d: an override or ladder re-emit drafts `MANIFEST-v1.N` and prints that PF05 blocks
+      every row until amendment N is tagged.
+    - R-T23e: the override prints the started runs to retire.
+    - R-T23f: there is no `MANIFEST-p7`.
+    - R-T23g: one renderer for the gate-3 SC record.
+    - R-T23h: the draft pins `g3.json` by its bytes.
+
+    Grid mode checks `g3.json` before it writes anything.
+25. *Task 24: the gate-block renderers, the weekly report, the scoop sweep* (`e2ed9ae`,
+    `5127e2b`, `2d1db20`, `5e7b6ef`, `5bbd12c`). **ACCEPT**:
+    - R-T24a: the remaining smoke is prorated by unsmoked shapes, since a double count could
+      flip the ladder.
+    - R-T24b: a public seed-SD helper.
+    - R-T24c: q8 starts 7 days before the previous sweep, which closes the arXiv announcement-lag
+      hole.
+    - R-T24d: a public R5 row-13 helper.
+    - R-T24e/f: interface moves.
+    - R-T24g: only a CUDA smoke counts.
+    - Cross-task R-X11, R-X11a and R-X11b: G3 records the SC choice, with its priced
+      seconds/epoch, its marginal block (36.762 h at scenario H) and a grid total equal to the
+      chosen row's test (ii).
+26. *Task 20: the scorecard, the interim peek, the derived exports* (`b48bb94`, `22ee9d1`,
+    `c073973`). **ACCEPT**:
+    - R-T20a: one home for "interaction-dominated".
+    - R-T20b: the new reading **RD-B10**, the tree rows.
+    - R-T20c and N1–N2: the anchor rules. A final scorecard refuses without b1 anchor rows.
+    - R-T20d: the interim covers P2 and P3 only.
+    - N3: a non-finite slope stops the exports loudly.
+27. *Task 22: the queue's evaluation actions, the uncharged CPU rows, the bench patterns,
+    `--root`, the throughput halt* (`7fb728c`, `fb4a126`, `2c43317`). **ACCEPT**:
+    - R-T22a: `STAGE_TIMEOUT_S` = 5,400 s bounds a stage and a held-lock deferral.
+    - R-T22b: `p7-reeval` gets 37,800 s.
+
+    The review checked six crash points, and that `uv` forwards SIGTERM. A test guards the import
+    boundary: the run path never reaches `runner.grid` or the analysis stack beyond
+    `results_io`.
+28. *Task 21: the grid run child: the GPU stage in the child, Arm R's eval-only child, the
+    derived-layer merge, `--root`* (`79ea3e9`, `b95fcc1`, `495a520`, `398e8a3`). **ACCEPT**:
+    - R-T21a: the phase smoke times the real eval-split load.
+    - **R-T21b:** a smoke start is exempt from PF07b. Without that, every Arm S smoke shape
+      exits 3, and no P2–P5 phase smoke can pass.
+    - **R-T21c:** `EVAL_LOAD_LIMIT_S` = 0.8 × (HANG_S − heartbeat_s) = 192 s.
+
+    The controller added `495a520` (`tools/runqueue.py` refuses `--root` with CUDA) and
+    `398e8a3` (the weekly report's P2 fixture queue starts with its sweep points).
+29. *Cross-task X12: executors for ladder items 1 and 2, and the per-run `eval.attentive` bit.*
+    **PENDING**, under review at this writing (ledger :316–:320). Its rulings:
+    - R-X12: item 2 had no implementation;
+    - R-X12a: one unfiled amendment N carries every ladder item a gate activates;
+    - R-X12b: the ladder basis counts only what an executor can still drop.
+
+    It files a new reading, RD-C6. The user page §9.4 is written provisionally and is updated
+    when X12 lands.
+30. *Task 26: the CPU rehearsal.* **PENDING**, in progress at this writing:
+    - R-T26a: halt past 3 h projected.
+    - R-T26b: failures are recorded, and `src/` is never patched.
+
+### 10.2 The Task-25 doc flags
+
+31. *02 Flag 21 — the grid training code as merged:* **ACCEPT.** The flag covers:
+    - the seed-0 continuation and its four outcome fields;
+    - `hard_ceiling` stored verbatim (X4);
+    - cap_S from `primary_gpu_s` through the derived layer (RD-C3);
+    - the sweep's selection and two layers (R3, R20, RD-C4);
+    - the GPU stage inside the child (X1, R5);
+    - the two-mechanism throughput guard (new 02 §8.7; X8, R-T19a/b).
+32. *04 Flag 17 — the evaluation stack as merged:* **ACCEPT.** The flag covers the two stages,
+    the pinned numerics, Arm R as an eval-only child, and the flags and notes on rows (new 04
+    §3.5–§3.6). Two digest texts are corrected there: the raw "V1 = V2 = X" views and the
+    anchor's 6–8 widths. *Corrected:* X1's "the GPU idles < 1% of grid wall time" is ≈ 1–3.5%,
+    taken from the CPU stage's ≈ 2 h central and ≈ 7 h upper totals against ≈ 191 GPU-h of P2–P6.
+    That is wall-clock time only, never budget, so the ruling stands.
+33. *05 Flag 23 — the results table, `cells.csv`, the queues:* **ACCEPT.** The flag covers:
+    - the 33-column schema and the 7-field key (4,884 rows);
+    - the 26-row `cells.csv` (RD-D5, R19);
+    - the queue order and its actions, with P7 as one row (R4);
+    - cap_S through the derived layer;
+    - the stale "05 §5.1" references, resolved in §5's preamble, because the gate ledger is
+      append-only.
+
+    **The G3 worked table is re-pinned: L0-B 178.607 / 207.024, a headroom of 1.393 h on (i), not
+    ≈ 4.9 h.** That is the bad news the user page leads with.
+34. *06 Flag 24 — the grid supervision stack as merged:* **ACCEPT.** The flag covers:
+    - the Phase-3 modules;
+    - the throughput halt and the corrected thermal-baseline path;
+    - PF07b;
+    - the queue actions, the reconcile rows, the CPU rows, the post-run halts;
+    - `--root` being CPU-only in both directions.
+
+### 10.3 Residual risks Phase 3 carries knowingly
+
+- **The G3 headroom on test (i) is 1.393 h at scenario H.** Either of two causes moves the walk
+  from L0-B to L0-C, which subsamples SC to 25% instead of 50%:
+  - about 1.4 h of G2 debugging. At 5 h, L0-B is 183.607 ✗.
+  - a measured launch overhead above ≈ 56 s per child. The scenario assumes 37.5 s, digest A's
+    Arm R midpoint, which P1 measures.
+
+  P1 decides it. The walk handles either case, and neither breaks the study (user page §1).
+- **The all-censored S-pilot case is not re-pinned.** Its walk raises `AlternateNeeded`, so the
+  only figures are digest D's pre-reading ones.
+- **The stage timeouts are bounds, not measurements.** `STAGE_TIMEOUT_S` is re-pinned from P2's
+  measured `re_eval` wall before P3 (06 Flag 24).
+- **A queue restart overrides any post-run halt, the throughput verdict included.** The human
+  reads the cause before restarting (06 §8.1).
+- **X12's concerns are open until it lands.** These include the amendment-number rule and the
+  smoke, which runs the attentive probe regardless of the bit (ledger :316).

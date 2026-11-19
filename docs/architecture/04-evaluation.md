@@ -127,8 +127,8 @@ the *layer* is not a degree of freedom at all.
 | Fit mechanics | `drop_last=False`; a reshuffle every epoch from the probe seed's generator; cosine stepped per step to 0 with no warmup; BN in train mode while fitting and in eval mode (running stats, momentum 0.1) at val and test. *Why:* each of these is a coin-flip a second implementer would otherwise make differently, and none of them favours either arm |
 | Loss / metric | cross-entropy; endpoint = **top-1 test accuracy**, evaluated once, at the end |
 | Probe seeds | 3 per training run (vary probe init + data order); endpoint per run = mean over probe seeds |
-| Cost | sub-minute per fit at our scale (arXiv:2501.18452); the eval phase: **2,664 linear fits** (296 probed checkpoints × 9) plus 216 attentive fits is budgeted at 5 GPU-h (experiment-design §6 row 13). The 296 checkpoints are 72 P primaries, 24 H_fix, 6 anchor primaries, 2 anchor H_fix, 120 S and 72 R |
-| Device | Linear probes and kNN on **CPU** in float32, with a thread count fixed at G3 and recorded in the env fingerprint. The attentive probe runs on the GPU. *Why:* floating-point results differ by device, and CPU probes cost 0 GPU-h |
+| Cost | sub-minute per fit at our scale (arXiv:2501.18452); the eval phase: **2,664 linear fits** (296 probed checkpoints × 9) plus 216 attentive fits is budgeted at 5 GPU-h (experiment-design §6 row 13). The 296 checkpoints are 72 P primaries, 24 H_fix, 6 anchor primaries, 2 anchor H_fix, 120 S and 72 R. *As built (Phase 3; RD-D4):* only the GPU stage is charged (extraction, checkpoint load, the audit views, the attentive fits, the Arm R launches). G3 prices it per probed checkpoint; the linear and kNN fits are reported, never charged (§3.5) |
+| Device | Linear probes and kNN on **CPU** in float32, with a thread count fixed at G3 and recorded in the env fingerprint. The attentive probe runs on the GPU. *Why:* floating-point results differ by device, and CPU probes cost 0 GPU-h. *As built (Phase 3, ruling X1; §3.5; Flag 17):* the thread count is `eval.protocol.CPU_PROBE_THREADS` = 4 (digest A G-A17: the fastest measured, and a bit-pin), and the fits run in a separate, GPU-hidden, uncharged CPU process |
 
 **Why a 3-point LR grid is not "tuning."** Optimal probe LR shifts with the pretraining
 setup (arXiv:2501.18452), so a single global LR would systematically favor whichever arm
@@ -218,6 +218,136 @@ A flagged cell is **not excluded** from any analysis. A collapsed representation
 cells would amputate the dynamic range of the very prediction under test. The flag is
 reported in the grid table and consumed by interpretation only ("degenerate cells
 flagged, not silently kept" — experiment-design §7).
+
+### 3.5 As built in Phase 3: where evaluation runs, and its numerics (Flag 17)
+
+This section is the contract of the merged evaluation code (`src/jepa_mu/eval/`). The sources are
+digest A (`docs/superpowers/phase3-prep/digests/A-eval-endpoints.md`) and rulings X1, X2 and X9.
+Every reading named below is filed in `analysis.frozen.READINGS` and shown to the user on
+`docs/superpowers/phase3-user-review.md`.
+
+**Two stages (ruling X1).** *Why split at all:* the budget ledger charges whatever holds the GPU
+slot (06 D22). If the linear fits ran inside the run child, 1.6 to 7 hours of CPU work would be
+billed to the GPU budget, and "CPU probes cost 0 GPU-h" (§2) would become false (digest A §0).
+
+| Stage | What it does | Where, and whether it is charged |
+|---|---|---|
+| GPU stage (`eval.stage.gpu_stage`) | pooled extraction of every retained checkpoint; the audit's two masked views (Arm P primaries); the attentive probe on tokens held in RAM (the P seed-0 grid primary); a P sweep point's train + val extraction | inside the run child, between `evaluating` and `done`, on the run's device; charged through the attempt's `wall_s` (plan ruling R5) and reported in `eval/gpu_stage.json` |
+| CPU stage (`python -I -m jepa_mu.eval.stage cpu RUN_DIR`) | the linear probes, kNN, the audit's permutation null and flag, Arm S's own-head number, a sweep point's record, the sidecars, then the staged rows | a queue action (`RE_EVAL`, then `COMMIT_STAGED`, then `GC`; 06 §8.1) in a subprocess with `CUDA_VISIBLE_DEVICES=""`, 4 threads and `nice -n 10`; **uncharged** |
+
+The two stages meet on disk only.
+
+- **The feature cache** (`eval.cache`; digest A G-A5) is `runs/{id}/features/{checkpoint}/`:
+  - `{train,val,test}.npy` as float32 C-order and `*_y.npy` as int64;
+  - for Arm P primaries, `audit.npz` and `audit.json`;
+  - **`meta.json`, written last**. A cache without it is incomplete. It holds the weights' and
+    each array's sha256 and the non-finite counts.
+
+  A rewrite swaps whole directories atomically (temporary directory, old one aside,
+  `os.replace`), so a crash never leaves half a cache. Tokens are never written. After a crash
+  they are re-extracted, and the re-extraction must reproduce the pooled bytes the cache recorded,
+  or the stage refuses (`DeterminismFailure`). *Why:* the disk budget (SC35-b3's tokens alone are
+  6.94 GB), and a changed weights sha exposes a stale cache. After the rows verify, `GC` deletes
+  the arrays and keeps `audit.npz`, `meta.json` and the sidecars (≈ 1–2 MB per run).
+- **The sidecar** `eval/{checkpoint}.json` (digest A G-A15) holds what the results schema has no
+  column for: each LR's and probe seed's `val_correct`, `chosen_lr`, `n_val`, `test_correct`, the
+  audit (MRR, top-1, p99.9, `null_degenerate`, n), Arm S's own-head test top-1, the attentive
+  `n_params`, the threads, the eval commit and the cache meta's sha256. The rows stay
+  authoritative (X5).
+- **Sweep points (ruling X9).** A P sweep point's CPU stage runs
+  `run_protocol(..., probe_seeds=(0,), use_test=False)` on its truncation features and writes
+  `eval/sweep_point.json`. An S sweep point needs no features: its count is the head's own
+  `val_metric` over the `n_val` the GPU stage recorded. Neither writes rows (02 §4.2).
+
+**kNN numerics (§3.1; digest A G-A10).** Every step is a fixed function of the cache, so kNN
+has no seed:
+
+1. both sides are L2-normalized in float32;
+2. similarities are one float32 SGEMM per chunk of `KNN_CHUNK` = 1,024 queries (GEMM blocking
+   can change bits, so the chunk is pinned);
+3. neighbours are ordered by `np.lexsort((gallery_idx, -s))`;
+4. votes are `exp(s / 0.07)` in float32, summed per class in neighbour order;
+5. the winner is the first maximum, so a tie goes to the smallest class.
+
+One top-max(k) pass serves k = 10, 20 and 200.
+
+**The attentive probe (§3.2; RD-A7, digest A G-A6).**
+
+- *Internals:* one `LayerNorm(d)` on the token set, feeding keys and values (queries are not
+  normalized); the `nn.MultiheadAttention(d, 4, bias=True)` parameterization;
+  `BatchNorm1d(4d, affine=False)`; then `Linear(4d, C)`.
+- *Init order,* from the probe seed's CPU generator: the queries N(0, 0.02), `in_proj_weight`
+  Xavier-uniform, `out_proj.weight` Kaiming-uniform (a = √5), then the head.
+- *Parameter count:* every parameter, b_k included: 4d + 2d + (4d² + 4d) + (4dC + C), from
+  84,771 to 367,204 per cell.
+- *The forward is folded:* each query is projected through W_k once, the attention-weighted mean
+  of the normalized tokens is taken, and W_v is applied once. This is an exact rewrite of the same
+  function, at ≈ d/16 of the FLOPs. It runs in float32 with plain matmul and softmax, no fused
+  SDPA, whose backward need not be deterministic. *Why it matters:* the full form would cost
+  2.5–5 GPU-h against 0.2–0.5 h folded (digest A G-A6).
+
+**Arm R (§3.3; ruling X2).** Arm R is an **eval-only child**: kind `rand`, in-phase run id
+`p{n}-{ds}-{bb}-rand-s{k}`. Its `primary.pt` is built from `init_seed(cell, rand, k)`, its
+`train_summary.json` records 0 epochs and 0 GPU-s, and its extraction runs on the GPU like the
+other arms'. *Why a child of its own:* one run gives one directory and one set of expected rows,
+and keeping the same device keeps the same protocol. Its launch overhead is priced in row 13.
+
+**The retrieval audit (§3.4).**
+
+- **n = len(medprobe)** (RD-A4). It is 2,048 for the 24 frozen cells, and smaller (900 or 1,075)
+  for four alternates.
+- **Every MRR, observed and null, is `math.fsum(1.0 / ranks) / n`** (RD-A2). `fsum` is correctly
+  rounded, so all permutations of one multiset give the same double. Flagged =
+  `mrr < np.percentile(null, 99.9, method="linear")`, and the strict `<` is kept.
+  `null_degenerate = (null.max() == null.min())` is recorded as an exploratory diagnostic.
+  *Why:* under exact collapse the observed MRR equals every permuted one, so the strict test can
+  never fire, and the diagnostic is what makes that case visible.
+- **Pooling on B2/B3** (RD-A9) is the mean over every position the encoder returns, mask-filled
+  ones included.
+- **The views must be unit-norm** (ruling T8). The audit refuses views whose row norms are not
+  1 within 1e-5 (zero rows allowed) and never re-normalizes them, because re-normalizing moves
+  bits. *A correction:* digest A's test vectors "V1 = V2 = X" describe raw views. The code takes
+  L2-normalized ones.
+- **The CIFAR-100 anchor's views** keep 6–15 of its 64 tokens (Task 8 measured {6, 7, 8, 9, 10,
+  13, 15}), not the "6–8" digest A first stated (`02de6f9`).
+
+### 3.6 The flags and notes on rows (Phase 3; Flag 17)
+
+`eval.rows` writes a checkpoint's rows. The schema is 05 §6.2.
+
+- **One run's audit flags its own primary rows** (RD-A3). A flagged audit sets
+  `status=flagged_degenerate`, `note=retrieval_flag` on every row of that run's primary
+  checkpoint (linear, kNN, attentive, retrieval). H_fix rows stay `ok`, because the audit reads
+  the primary only. The *cell* flag (at least 1 of its 3 Arm P runs, k/3 reported) is derived in
+  the analysis and never stored, so no row is ever rewritten.
+- **Non-finite features** (RD-A8). If any value in any split of a checkpoint's cache, **or in its
+  audit views**, is non-finite, no probe is fit:
+  - linear, kNN and attentive report the train-majority class's share (ties to the smallest
+    index);
+  - retrieval is empty (NaN) and flagged;
+  - every row carries `note=nonfinite_features`.
+
+  *Why:* "probed like any other" read literally lets one NaN poison batch norm. A BN+Linear probe
+  on a constant representation converges to exactly this predictor, and the seed is kept rather
+  than lost.
+- **A diverged seed-0 continuation** (RD-C2; 02 §1.6) leaves no `hfix.pt`. Exactly 6 `hfix` rows
+  are staged: the linear test rows of probe seeds 0–2 and knn10/20/200, each with `value=""`,
+  `stopped_by=diverged` and `note=hfix_diverged`. There are no val rows. Δ_fix for that cell is
+  missing and reported.
+- **One note per row, by precedence:** `hfix_diverged` > `nonfinite_features` >
+  `retrieval_flag` > `""`. `excluded_prereg` is never written, because no pre-registered
+  exclusion rule produces it yet.
+- **The run facts** (05 cols 17–29) are one set per (run, checkpoint).
+  - An Arm P primary's columns are the primary's own: `primary_stopped_by`; `plateau_epoch` if
+    the plateau fired; `primary_gpu_s / 3600` (ruling R-T17a). A seed-0 primary row therefore
+    reads like seed 1's.
+  - `config_hash`, `code_commit` and `env_fingerprint` are the launch values, never the
+    evaluation's HEAD.
+  - The mediator columns 23–26 are Arm P's snapshot at the evaluated checkpoint's step, and empty
+    for Arms S and R.
+  - The thermal columns 20–22 are empty for Arm R, which has no training window. A trained run
+    with no busy GPU sample also has empty thermal cells, and such rows are accepted (R-T17b). The
+    weekly report and the gate blocks count those rows, so they are never hidden.
 
 ---
 
@@ -1507,3 +1637,34 @@ adjudication in `99-redteam-report.md` §6.4).**
       file: R-a, the three executor readings above and the `analysis_id` table.
     - *New, user decision after P0:* `frac_unstable_eq`, the 07 D9 I.8 readout, is an
       exploratory secondary with no threshold (§7.5, §7.8).
+
+**Added 2026-11-19 (Phase 3, Task 25: the docs re-read against the merged evaluation code;
+adjudication in `99-redteam-report.md` §10).** Sources: the merged modules' docstrings
+(`eval/stage.py`, `eval/cache.py`, `eval/knn.py`, `eval/attentive.py`, `eval/retrieval_audit.py`,
+`eval/rows.py`), digest A, rulings X1, X2, X5 and X9, and the Phase-3 ledger rulings. No prereg
+file, threshold or μ byte changes. The readings named here are filed in `analysis.frozen.READINGS`
+and put to the user on `docs/superpowers/phase3-user-review.md`.
+
+17. **The evaluation stack as merged (§2's Device and Cost rows, new §3.5 and §3.6).**
+    - *Two stages (X1):* the GPU stage runs inside the run child and is charged with its
+      attempt; the CPU stage (linear, kNN, the audit null, the sidecars, the rows) is an uncharged
+      queue action at 4 pinned threads. "CPU probes cost 0 GPU-h" now holds by construction.
+      Cost if wrong: the GPU idles, uncharged, while each CPU stage runs. Ruling X1 puts that at
+      < 1% of grid wall time. *Check it against the bounds:* the stage runs synchronously, before
+      the next launch. Its grid total is ≈ 2 h at the central estimate (the RD-D4 ruling's
+      linear and kNN fits), with an upper estimate of ≈ 7 h, the figure behind
+      `P7_REEVAL_TIMEOUT_S` (R-T22b).
+      P2–P6 are ≈ 191.4 GPU-h at scenario H, so the idle share is ≈ 1% to ≈ 3.5%, not
+      "< 1%". It is wall-clock time only, never budget.
+    - *Numerics pinned:* the kNN steps (float32, chunked SGEMM, lexsort ties, first maximum);
+      the attentive internals and folded forward (RD-A7); the audit's `fsum` MRR and
+      `null_degenerate` (RD-A2), n = len(medprobe) (RD-A4), the pooling (RD-A9), and unit-norm
+      views enforced rather than re-normalized (ruling T8). Two digest texts were wrong and are
+      corrected in §3.5: raw "V1 = V2 = X" views, and the anchor's "6–8" kept tokens (measured
+      6–15).
+    - *Arm R is an eval-only child* (X2), with in-phase run ids. This supersedes digest B's
+      "p7-…" ids.
+    - *Rows (§3.6):* the per-run audit flag and the derived cell flag (RD-A3); non-finite
+      features, audit views included (RD-A8, controller ruling, Task 17); a diverged H_fix's 6
+      empty rows (RD-C2); the note precedence; the Arm P primary's own run facts (R-T17a); the
+      thermal-cell rule (R-T17b), with empty thermal rows counted in the weekly report.
