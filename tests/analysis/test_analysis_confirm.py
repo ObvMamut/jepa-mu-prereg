@@ -107,6 +107,17 @@ def ranked(cells_by_mu, d_ranks):
     return [shifted(c, 2.0**r) for c, r in zip(cells_by_mu, d_ranks, strict=True)]
 
 
+def dataset_levels(dom, levels):
+    """``dom``'s cells with d rising in μ inside each dataset, from that dataset's base rank in
+    ``levels`` (dataset -> base). A dataset resampled alone then still ranks concordantly, so the
+    pooled replicates rarely dip below 0 while the full-data ρ is anywhere the levels put it."""
+    rank = {}
+    for ds, base in levels.items():
+        mine = [c for c in by_mu(dom) if PRED[c]["dataset"] == ds]
+        rank.update({c: base + k for k, c in enumerate(mine)})
+    return [shifted(c, 2.0 ** rank[c]) for c in by_mu(dom)]
+
+
 def h2_benefit(cid, *, delta, hybrid, resolvable, label="ok", complete=True):
     """A benefit with only what H2 reads filled in (the rest NaN or neutral)."""
     return benefit.CellBenefit(
@@ -382,6 +393,20 @@ def test_h1_verdicts():
     assert res.rho_pooled == stats.pooled(res.rho_dom, frozen.DOMAIN_WEIGHTS)
     assert res.dropped_replicates == 0
 
+    # Not supported with all three domains defined and positive: rho = (1, 0.2, 0.4833) puts
+    # only TS at >= 0.5, and no domain is <= 0, while the pooled lower bound is > 0. Audio:
+    # audiomnist ranks 4-6 over sc35's 1-3 (Σd² = 28, 1 - 168/210); tab: adult 7-9, helena 4-6,
+    # jannis 1-3 (Σd² = 62, 1 - 372/720).
+    audio = dataset_levels("audio", {"audiomnist": 4, "sc35": 1})
+    tab = dataset_levels("tab", {"adult": 7, "helena": 4, "jannis": 1})
+    res = confirm.h1([*monotone("ts"), *audio, *tab], b=b)
+    assert res.undefined == ()
+    assert res.rho_dom["ts"] == 1.0
+    assert abs(res.rho_dom["audio"] - 0.2) < 1e-12
+    assert abs(res.rho_dom["tab"] - (1 - 372 / 720)) < 1e-12
+    assert res.ci[0] > 0.2  # 0.311 at the pinned key and b = 200
+    assert res.verdict == "not_supported"
+
     # No defined domain: the pooled point is undefined and H1 is not supported (pr:778-780).
     none = [constant(c) for c in GRID]
     res = confirm.h1(none, b=b)
@@ -474,6 +499,91 @@ def test_rd_b2_h1_draw_order(monkeypatch):
     assert res.ci == base.ci and dict(res.rho_dom) == dict(base.rho_dom)
 
 
+# Uneven datasets with one incomplete cell (forda__b2) and one wholly incomplete dataset
+# (pendigits): the complete cells per dataset, byte order, and each cell's P shift. The shifts
+# are not monotone in μ, so the domains' ρ* differ and the weights matter.
+RW_COMPLETE = {
+    "ts": {"elecdev": {"b1": 3.0, "b2": -2.0, "b3": 6.0}, "forda": {"b1": 1.0}},
+    "audio": {
+        "audiomnist": {"b1": 5.0, "b2": -1.0},
+        "sc35": {"b1": 0.5, "b2": 4.0, "b3": -3.0},
+    },
+    "tab": {
+        "adult": {"b1": 2.0},
+        "helena": {"b1": -4.0, "b2": 7.0, "b3": 1.5},
+        "jannis": {"b1": 0.0, "b3": -2.5},
+    },
+}
+RW_INCOMPLETE = ("forda__b2", "pendigits__b1", "pendigits__b3")
+
+
+def _hand_replicates(cells, b):
+    """H1's replicates by hand, independent of ``confirm``: the RD-B2 draws on
+    ``[20261118, 900, 2]`` over ``RW_COMPLETE`` (the wholly incomplete dataset is not a cluster,
+    RD-B4), d* from the resampled run means, ρ* by ``scipy.stats.spearmanr``. Returns, per
+    replicate, the pooled value with the drawn cell counts as weights, the pooled value with the
+    full-data counts (ts 4, audio 5, tab 6) instead, and the drawn counts."""
+    from scipy.stats import spearmanr
+
+    by_id = {c.cell_id: c for c in cells}
+    full = {dom: sum(len(bbs) for bbs in RW_COMPLETE[dom].values()) for dom in RW_COMPLETE}
+    rng = np.random.default_rng(np.random.SeedSequence([20261118, 900, 2]))
+    drawn, fixed, counts = [], [], []
+    for _ in range(b):
+        rho, n = {}, {}
+        for dom in ("ts", "audio", "tab"):
+            datasets = sorted(RW_COMPLETE[dom], key=str.encode)
+            pick = rng.integers(0, len(datasets), len(datasets))
+            mus, ds = [], []
+            for k in pick:
+                for bb in sorted(RW_COMPLETE[dom][datasets[k]]):
+                    c = by_id[f"{datasets[k]}__{bb}"]
+                    ip, jp = rng.integers(0, 3, 3), rng.integers(0, 3, (3, 3))
+                    i_s, j_s = rng.integers(0, 5, 5), rng.integers(0, 3, (5, 3))
+                    rp = c.runs.acc_p[ip[:, None], jp].mean(axis=1)
+                    rs = c.runs.acc_s[i_s[:, None], j_s].mean(axis=1)
+                    ss = ((rp - rp.mean()) ** 2).sum() + ((rs - rs.mean()) ** 2).sum()
+                    ds.append((rp.mean() - rs.mean()) / math.sqrt(ss / 6))
+                    mus.append(c.mu)
+            # A sample with one distinct cell (TS drawing forda twice) has no ranks to correlate:
+            # undefined, so it is dropped and the others renormalized (pr:764-780).
+            if len(set(mus)) > 1 and len(set(ds)) > 1:
+                rho[dom], n[dom] = float(spearmanr(mus, ds).statistic), len(mus)
+        assert rho  # the fixture keeps at least one domain defined in every replicate
+        drawn.append(sum(n[d] * rho[d] for d in rho) / sum(n.values()))
+        fixed.append(sum(full[d] * rho[d] for d in rho) / sum(full[d] for d in rho))
+        counts.append(n)
+    return drawn, fixed, counts
+
+
+def test_rd_b4_replicate_weights():
+    """RD-B4 (R-T13a): in a bootstrap replicate each domain's weight is the number of complete
+    cells that replicate resampled for it, duplicates included, not its full-data count.
+
+    At b = 2 the CI's two bounds are the linear 2.5% and 97.5% points of the two replicates, so
+    they pin both replicate values. They match a hand-pooled replicate with the drawn counts, and
+    differ from one pooled with the full-data counts (a knife edge moves by ~0.001-0.0045)."""
+    cells = [
+        shifted(f"{ds}__{bb}", shift)
+        for datasets in RW_COMPLETE.values()
+        for ds, bbs in datasets.items()
+        for bb, shift in bbs.items()
+    ]
+    cells += [shifted(cid, 9.0, n_p=2) for cid in RW_INCOMPLETE]
+    res = confirm.h1(cells, b=2)
+    assert res.incomplete == RW_INCOMPLETE and res.dropped_replicates == 0
+
+    drawn, fixed, counts = _hand_replicates(cells, 2)
+    full = {"ts": 4, "audio": 5, "tab": 6}
+    assert any(n != full for n in counts), counts  # the draws are uneven: the rule is tested
+
+    def ci(reps):
+        return tuple(float(np.percentile(reps, q, method="linear")) for q in (2.5, 97.5))
+
+    assert res.ci == pytest.approx(ci(drawn), abs=1e-12)
+    assert max(abs(a - b) for a, b in zip(ci(fixed), res.ci, strict=True)) > 1e-3
+
+
 # --------------------------------------------------------------------------- H2: T3
 
 
@@ -502,11 +612,12 @@ def test_h2_t3():
     assert (pred & truth).sum() == 3 and (~pred & ~truth).sum() == 3
     reps = stats.stratified_ba(stats.analysis_rng(frozen.AID["h2"]), pred, truth, frozen.B_MAIN)
     assert (stats.pctl(reps, 2.5), stats.pctl(reps, 97.5)) == res.ci["ts"]
-    # P*(BA* <= 0.5) = P(TP* + TN* <= 4), TP*, TN* ~ Bin(4, 3/4): exact, then the MC fraction
-    # within 4 MC SEs (sqrt(0.114 * 0.886 / 10,000) = 0.0032).
+    # P*(BA* <= 0.5) = P(TP* + TN* <= 4), TP*, TN* ~ Bin(4, 3/4): exact. The MC fraction is
+    # deterministic at the pinned key: 1,168 of 10,000 replicates (0.1168, within 1 MC SE of
+    # 0.11382), asserted exactly.
     exact = sum(math.comb(8, k) * 0.75**k * 0.25 ** (8 - k) for k in range(5))
     assert abs(exact - 0.11382) < 5e-6
-    assert abs(float((reps <= 0.5).mean()) - 0.11382) < 0.013
+    assert int((reps <= 0.5).sum()) == 1168
     assert res.band == stats.order_band(frozen.B_MAIN, 0.025)
     assert dict(res.mc_fragile) == {"ts": False}  # ~1,138 replicates <= 0.5, far past rank 281
 

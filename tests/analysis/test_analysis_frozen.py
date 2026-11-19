@@ -343,6 +343,14 @@ def test_readings_keep_their_pinned_detail():
             "the mean, as measured",
         ],
         "RD-B3": ["ids 2 to 7"],
+        # B G4 with R-T13a: the replicate's weights are its own resampled cell counts.
+        "RD-B4": [
+            "The weights count the cells used",
+            (
+                "In a bootstrap replicate each domain's weight is the number of complete cells "
+                "that replicate resampled for it."
+            ),
+        ],
         "RD-B7": ["per domain", "consistently beats", "at least 2 informative domains"],
         "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],
         # D G-4, with R-T18c-e: every charged row-13 term is stated.

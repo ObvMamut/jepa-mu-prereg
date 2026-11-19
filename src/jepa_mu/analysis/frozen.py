@@ -294,7 +294,8 @@ READINGS: Mapping[str, Reading] = _readings(
         'Drop it from every rank statistic and report it as "incomplete", with its partial Δ '
         "and d. The weights count the cells used; in a replicate a dataset contributes its "
         "complete cells only, and an incomplete cell draws nothing. For H3, compute the mean "
-        "squares without the cell and disclose it.",
+        "squares without the cell and disclose it. In a bootstrap replicate each domain's "
+        "weight is the number of complete cells that replicate resampled for it.",
         "verdict",
     ),
     Reading(

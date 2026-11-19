@@ -36,10 +36,14 @@ is discarded and counted (``dropped_replicates``); the percentiles are over the 
 **RD-B4 (incomplete cells).** A cell with an incomplete seed set has no d as defined (n_P = 3 and
 n_S = 5 are pinned), so it is dropped from every rank statistic before anything else happens: from
 ρ_dom, from the weights (which count the cells used), and from the bootstrap, where it is never
-resampled and so consumes no draw. It is listed in ``incomplete``; its partial Δ and d are in
-``benefit.csv``. Dropping it first means the datasets a domain resamples are those with at least
-one complete cell, so adding an incomplete cell, to a dataset or as a dataset of its own, leaves
-every other cell's draws unchanged (I14).
+resampled and so consumes no draw. The cell is listed in ``incomplete``; its partial Δ and d are
+in ``benefit.csv``. Dropping it first means the datasets a domain resamples are those with at
+least one complete cell, so adding an incomplete cell, to a dataset or as a dataset of its own,
+leaves every other cell's draws unchanged (I14). **In a bootstrap replicate each domain's weight
+is the number of complete cells that replicate resampled for it** (R-T13a), a duplicated
+dataset's cells counted twice: the statistic's own weight rule, applied to the resampled data.
+On a complete grid that is always 9/6/9; with an incomplete cell it moves with the datasets
+drawn.
 
 **RD-B2 (the draw order).** The prereg pins the stream, B and "replicates outermost, domains TS,
 audio, tabular", but not the draws inside a replicate, and on a synthetic grid two honest orders
@@ -308,6 +312,7 @@ def h1(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H1Result:
         weights: dict[str, int] = {}
         for dom in DOMAIN_ORDER:  # RD-B2: TS, audio, tab; every domain with a dataset draws
             if clusters[dom]:
+                # RD-B4: the weight is the complete cells this replicate resampled for dom.
                 rhos[dom], weights[dom] = _replicate_rho(rng, clusters[dom])
             else:
                 rhos[dom], weights[dom] = math.nan, 0
