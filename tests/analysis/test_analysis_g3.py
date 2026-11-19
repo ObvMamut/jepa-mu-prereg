@@ -10,6 +10,8 @@ that does not reproduce is a disagreement between the walk and the oracle, not a
 import dataclasses
 import importlib.util
 import json
+import math
+import shutil
 from pathlib import Path
 from types import MappingProxyType
 
@@ -19,17 +21,25 @@ from fixtures.p1_runs import (
     MUHI,
     MULO,
     REPO,
+    log_row,
     s_pilot_dir,
     set_state,
     smoke_dir,
+    write_log,
     write_queue_file,
 )
+from test_analysis_g3_cost import _launch_ledger, _shape, _timing
 
 from jepa_mu.analysis import g3
 from jepa_mu.analysis.frozen import load_predictions
-from jepa_mu.analysis.g3_cost import Cell, Rates, cell_plans
-from jepa_mu.analysis.p1 import GIB
+from jepa_mu.analysis.g3_cost import Cell, Combo, Rates, allin_h, cell_plans, sweep_h
+from jepa_mu.analysis.p1 import GIB, p1_rates
 from jepa_mu.runner.budget import charge
+from jepa_mu.runner.p1 import P1_SLOTS, SHAPE_COMBOS, steps_per_epoch
+from jepa_mu.runner.plan import GRID_ANCHORS, parse_run_id
+from jepa_mu.runner.queue import read_queue
+from jepa_mu.runner.throughput import REF_COLUMNS as RUNNER_REF_COLUMNS
+from jepa_mu.runner.throughput import _read_table
 from jepa_mu.utils.log import atomic_write_json
 
 TOL = 1e-9  # GPU-h: the walk and the oracle are two derivations of the same arithmetic
@@ -40,17 +50,28 @@ def _inputs(v=H.CENTRAL):
     return rates, dict(pilots), eval_timing
 
 
+def _spend(ledger, category, hours, run_id="p1-reserve"):
+    """``hours`` GPU-h of ``category`` charged to ``ledger``."""
+    charge(ledger, run_id=run_id, attempt=1, category=category, wall_s=hours * 3600,
+           cuda_gpu_s=0.0, start_utc="2026-11-19T00:00:00.000Z",
+           end_utc="2026-11-19T01:00:00.000Z", outcome="done", code_commit="0" * 40)  # fmt: skip
+    return ledger
+
+
 def _walk(tmp_path, v=H.CENTRAL, *, rates=None, pilots=None, reserve_h=0.0, **kw):
+    """The walk on scenario H's inputs and ledger; ``reserve_h`` GPU-h of reserve/lost are spent
+    in that ledger first (test (ii) reads the reserve from the ledger: R-T28b)."""
     r0, p0, eval_timing = _inputs(v)
     tmp_path.mkdir(parents=True, exist_ok=True)
     ledger = H.write_ledger(tmp_path / "budget.csv", v)
+    if reserve_h:
+        _spend(ledger, "reserve/lost", reserve_h)
     return g3.walk(
         r0 if rates is None else rates,
         p0 if pilots is None else pilots,
         load_predictions(),
         ledger,
         eval_timing=eval_timing,
-        reserve_h=reserve_h,
         **kw,
     )
 
@@ -82,8 +103,8 @@ def _check_pins(r: g3.G3Result, pin: dict) -> None:
 
 def test_walk_scenario_h(tmp_path):
     """D T-7, re-pinned (R-T18a-e): L0-B 178.607 / 207.024 (headroom 1.393 / 32.976); L1 drops
-    jannis by slot cost (its sweep's truncation extraction included, ruling 1); L2-x = L1-x
-    because L0-A's 3-point sweep (50.94 h) puts the 2-point grid everywhere."""
+    jannis by slot cost (R-T28c's marginal all-in); L2-x = L1-x because L0-A's 3-point sweep
+    (50.94 h) puts the 2-point grid everywhere."""
     pin = H.T28_PINS["T-7"]
     r = _walk(tmp_path)
     _check_pins(r, pin)
@@ -135,18 +156,23 @@ def test_g2_debug_coupling(tmp_path):
 
 
 def test_walk_reserve_enters_ii_only(tmp_path):
-    """RD-D3: the reserve spent before G3 is in (ii), never in (i)."""
-    base = {row.combo: row for row in _walk(tmp_path).rows}
-    more = {row.combo: row for row in _walk(tmp_path / "x", reserve_h=12.5).rows}
-    for name, row in base.items():
-        assert more[name].test_i_h == row.test_i_h
-        assert more[name].test_ii_h == pytest.approx(row.test_ii_h + 12.5, abs=1e-12)
+    """RD-D3 / R-T28b: test (ii) is ``g3_cost.test_ii``, which reads the reserve spent before G3
+    from the ledger; it is in (ii), never in (i), and the walk takes no reserve argument."""
+    base = _walk(tmp_path)
+    more = _walk(tmp_path / "x", reserve_h=12.5)
+    by = {row.combo: row for row in more.rows}
+    for row in base.rows:
+        assert by[row.combo].test_i_h == row.test_i_h
+        assert by[row.combo].test_ii_h == pytest.approx(row.test_ii_h + 12.5, abs=1e-12)
+    assert more.smoke_h == base.smoke_h  # reserve/lost is not P1's phase smoke
+    assert "reserve_h" not in g3.walk.__code__.co_varnames
 
 
 def test_l2_reachable():
     """D T-9: L0-A/B/C (i) 200/190/181, L1-A (i) 179, 3-point sweep 24 h (<= 25: no cut), 2-point
-    16 h, reserve 40 h. L1-A (ii) = 243 fails, L2-A (ii) = 235 passes: the walk takes L2-A. The
-    digest gives L1-A only; L1-B/C are held at its figures so the order reaches L2."""
+    16 h, reserve 40 h, so (ii) = (i) + sweep + 40. L1-A (ii) = 243 fails, L2-A (ii) = 235
+    passes: the walk takes L2-A. The digest gives L1-A only; L1-B/C are held at its figures so
+    the order reaches L2."""
     points = g3.sweep_grid(24.0)
     assert points == 3 and g3.sweep_grid(25.0) == 3 and g3.sweep_grid(25.000001) == 2
     order = g3.combinations(points)
@@ -155,9 +181,8 @@ def test_l2_reachable():
                            **{f"L2-{sc}": 2 for sc in "ABC"}}  # fmt: skip
     test_i = {"L0-A": 200.0, "L0-B": 190.0, "L0-C": 181.0}
     sweep = {3: 24.0, 2: 16.0}
-    rows = [
-        g3.judge(n, test_i.get(n, 179.0), test_i.get(n, 179.0) + sweep[p], 40.0) for n, p in order
-    ]
+    rows = [g3.judge(n, test_i.get(n, 179.0), test_i.get(n, 179.0) + sweep[p] + 40.0)
+            for n, p in order]  # fmt: skip
     by = {r.combo: r for r in rows}
     assert by["L1-A"].test_ii_h == 243.0 and not by["L1-A"].passed
     assert by["L2-A"].test_ii_h == 235.0 and by["L2-A"].passed
@@ -170,7 +195,7 @@ def test_l2_reachable():
 def test_no_combination_fires_the_trigger():
     """Nothing passes both tests: the pilot-budget trigger (DM section 5 trigger 2) fires, with
     every row tried."""
-    rows = [g3.judge(n, 181.0, 200.0, 0.0) for n, _ in g3.combinations(2)]
+    rows = [g3.judge(n, 181.0, 200.0) for n, _ in g3.combinations(2)]
     with pytest.raises(g3.PilotBudgetTrigger, match="pilot-budget trigger") as e:
         g3.choose(rows)
     assert e.value.rows == tuple(rows)
@@ -178,25 +203,45 @@ def test_no_combination_fires_the_trigger():
 
 
 def test_l1_drop_tie():
-    """D T-11: the highest slot cost; a tie goes to the slug first in byte order."""
+    """D T-11: the highest slot cost; a tie goes to the slug first in byte order, exactly: two
+    costs one ulp apart are not a tie (no tolerance in the filed rule)."""
     assert g3.l1_drop({"adult": 20.0, "helena": 20.0, "jannis": 19.0}) == "adult"
     assert g3.l1_drop({"adult": 19.0, "helena": 20.0, "jannis": 20.0}) == "helena"
     assert g3.l1_drop({"jannis": 20.0, "helena": 20.0, "adult": 19.0}) == "helena"
+    up = math.nextafter(20.0, 21.0)
+    assert g3.l1_drop({"adult": 20.0, "helena": up, "jannis": 20.0}) == "helena"
+    assert g3.l1_drop({"adult": up, "helena": 20.0, "jannis": up}) == "adult"
 
 
-def test_slot_cost_includes_the_truncation_extraction(tmp_path):
-    """Ruling 1 (pr:2313-2318): a slot's cost is its 3 P and 5 S finals and its sweep points per
-    cell (the P point's truncation extraction inside, as ``CellPlan`` prices it), continuations
-    0 h. In scenario H the three costs differ only by that extraction, which puts jannis
-    highest."""
+def test_slot_cost_is_the_marginal_allin(tmp_path):
+    """R-T28c (pr:2315): a slot's cost is every run it would add, as the cost model prices it:
+    L0-A's all-in minus L0-A's without the slot (at the walk's 2 points). So it holds the finals
+    and the sweeps (the P point's truncation extraction inside: ruling 1) and also the slot's
+    row-13 share, which the finals and sweeps alone miss by exactly the oracle's row-13
+    difference. In scenario H the three differ only by their splits: jannis, then helena, then
+    adult. The tie rule is exact, so the margins are pinned."""
+    r = _walk(tmp_path)
+    costs, ledger = r.slot_costs, tmp_path / "budget.csv"
     rates, pilots, et = _inputs()
-    cells = [Cell.of(f"{s}__{b}") for s in H.TAB_SLOTS for b in H.BACKBONES]
-    plans = cell_plans(rates, cells, pilots, eval_timing=et)
-    by_slot = {s: [p for p in plans if p.cell_id.startswith(f"{s}__")] for s in H.TAB_SLOTS}
+
+    def allin(drop):
+        combo = Combo("L0-A", tuple(Cell.of(i) for i in H.grid_cell_ids("A", drop)), 2)
+        return allin_h(combo, rates, pilots, ledger, eval_timing=et)
+
     for slot in H.TAB_SLOTS:
-        assert g3.slot_cost(by_slot[slot], 2) == pytest.approx(H.slot_cost(slot, 2), abs=TOL)
-    costs = {s: g3.slot_cost(by_slot[s], 2) for s in H.TAB_SLOTS}
+        assert costs[slot] == pytest.approx(allin(None) - allin(slot), abs=1e-12)
+        assert costs[slot] == pytest.approx(H.slot_cost(slot, 2), abs=TOL)  # the oracle
+        plans = cell_plans(rates, [Cell.of(f"{slot}__{b}") for b in H.BACKBONES], pilots,
+                           eval_timing=et)  # fmt: skip
+        finals_and_sweeps = sum(3 * p.planned_gpu_h_P + 5 * p.planned_gpu_h_S
+                                + 2 * (p.planned_sweep_point_h_P + p.planned_sweep_point_h_S)
+                                for p in plans)  # fmt: skip
+        row13 = H.row13_model("A") - H.row13_model("A", dropped=slot)
+        assert costs[slot] - finals_and_sweeps == pytest.approx(row13, abs=TOL)
+    assert costs["jannis"] - costs["helena"] == pytest.approx(1.0592628e-06, rel=1e-6)
+    assert costs["helena"] - costs["adult"] == pytest.approx(2.7878920e-06, rel=1e-6)
     assert g3.l1_drop(costs) == "jannis"
+    assert costs["jannis"] == pytest.approx(23.936088252, abs=5e-10)  # the reviewer's figure
 
 
 # --------------------------------------------------------------------------- domains (D T-13)
@@ -280,15 +325,14 @@ def test_walk_cells_are_the_26_post_swap_pre_drop(tmp_path):
 def test_walk_l1_choice_keeps_the_dropped_cells(tmp_path):
     """An L1 choice (enough reserve spent that every L0 combination fails (ii)): the dropped
     slot's cells stay among the 26, ``in_grid`` false; G-18's remaining phase smokes shrink with
-    the grid (44 of P1's 50 shapes)."""
-    ledger = H.write_ledger(tmp_path / "budget.csv")
-    charge(ledger, run_id="p1-smoke", attempt=1, category="reserve/phase-smoke", wall_s=2.5 * 3600,
-           cuda_gpu_s=0.0, start_utc="2026-11-19T00:00:00.000Z",
-           end_utc="2026-11-19T01:00:00.000Z", outcome="done", code_commit="0" * 40)  # fmt: skip
+    the grid (44 of P1's 50 shapes). All the reserve is in the ledger (R-T28b), P1's 2.5 h of
+    phase smoke included."""
+    ledger = _spend(H.write_ledger(tmp_path / "budget.csv"), "reserve/phase-smoke", 2.5, "p1-smoke")
     rates, pilots, et = _inputs()
     pin = H.T28_PINS["T-7"]["rows"]
     reserve = 240.0 - pin["L0-C"][1] + 1e-3  # L0-C, the cheapest L0 row, fails (ii) by 1e-3 h
-    r = g3.walk(rates, pilots, load_predictions(), ledger, eval_timing=et, reserve_h=reserve)
+    _spend(ledger, "reserve/lost", reserve - 2.5)
+    r = g3.walk(rates, pilots, load_predictions(), ledger, eval_timing=et)
     rows = {row.combo: row for row in r.rows}
     assert not any(rows[f"L0-{sc}"].passed for sc in "ABC") and not rows["L1-A"].passed
     assert r.choice == "L1-B" and r.dropped == "jannis" and r.sweep_points == 2
@@ -302,7 +346,9 @@ def test_walk_l1_choice_keeps_the_dropped_cells(tmp_path):
 
 def test_smoke_h_projects_p1s_phase_smoke(tmp_path):
     """G-18: the P2-P6 phase smokes (P2 18, P3 6, P4 6, P5 18, P6 2 shapes: 50 at L0, 44 at L1)
-    at P1's measured smoke rate (its reserve/phase-smoke spend over its 50 shapes)."""
+    at P1's measured smoke rate (its reserve/phase-smoke spend over its 50 shapes, which are
+    ``runner.smoke.smoke_targets("p1")``)."""
+    assert g3.p1_smoke_shapes() == 50
     assert g3.smoke_projection_h(2.5, 24) == pytest.approx(2.5)
     assert g3.smoke_projection_h(2.5, 21) == pytest.approx(2.5 * 44 / 50)
     assert g3.smoke_projection_h(0.0, 24) == 0.0
@@ -433,6 +479,32 @@ def test_walk_tab_drop_is_the_l1_drop(tmp_path):
     assert out == {*(f"jannis__{b}" for b in H.BACKBONES), *H.ANCHOR_CELLS}
 
 
+def test_all_primaries_infeasible_follow_the_rule(tmp_path):
+    """Ratified reading: every primary infeasible -> the replacement rule, mechanically. Each
+    alternate must be measured first (``AlternateNeeded``, RD-D7); then adult takes higgs, helena
+    takes aloi (the next unused feasible alternate, in section 1b order), jannis has none left and
+    is dropped (L1's drop), 2 tabular rows remain, so no trigger. With no feasible primary, each
+    alternate's L2-C prices it alone."""
+    rates, pilots, _ = _inputs()
+    crashes = dict.fromkeys(g3.TAB_PRIMARIES, g3.CRASH_RECURS)
+    with pytest.raises(g3.AlternateNeeded, match="--alternate higgs"):
+        _walk(tmp_path, rates=rates, pilots=pilots, crashes=crashes)
+    rates, pilots = _with_alternate(rates, pilots, "higgs")
+    with pytest.raises(g3.AlternateNeeded, match="--alternate aloi"):
+        _walk(tmp_path / "x", rates=rates, pilots=pilots, crashes=crashes)
+    rates, pilots = _with_alternate(rates, pilots, "aloi")
+    r = _walk(tmp_path / "y", rates=rates, pilots=pilots, crashes=crashes)
+    assert [(t.slot, t.reason) for t in r.tab] == [
+        ("adult", "crash_recurs"), ("helena", "crash_recurs"), ("jannis", "crash_recurs"),
+        ("higgs", "ok"), ("aloi", "ok")]  # fmt: skip
+    assert {k: v for k, v in r.swaps.items() if k != "sc35"} == {"adult": "higgs", "helena": "aloi"}
+    assert r.dropped == "jannis" and r.rows[0].combo == "L1-A" and len(r.rows) == 6
+    tabular = {*g3.TAB_PRIMARIES, *g3.TAB_ALTERNATES}
+    in_grid = {c.cell_id.split("__")[0] for c in r.cells if c.in_grid}
+    assert in_grid & tabular == {"higgs", "aloi"}
+    assert set(r.caps) == {"higgs", "aloi"}
+
+
 def test_micro_batch_none_needs_m4(tmp_path):
     """X6 / G-9: a key with no micro-batch within 3.3 GiB halts G3 with "M4 needed", naming the
     p1mb tool and the next micro-batch down; at 64 already, a tabular slot is TAB-infeasible."""
@@ -494,21 +566,79 @@ def test_read_g3_round_trip(tmp_path):
     with pytest.raises(g3.G3Refused, match="never overwrites"):
         g3.write_g3(other, out_dir=out, inputs=[inp], throughput_ref=ref)
     assert g3.read_g3(out / "g3/g3.json") == r
-    bad = json.loads((out / "g3/g3.json").read_text(encoding="utf-8"))
-    bad["extra"] = 1
-    (tmp_path / "bad.json").write_text(json.dumps(bad), encoding="utf-8")
+    good = json.loads((out / "g3/g3.json").read_text(encoding="utf-8"))
+    (tmp_path / "bad.json").write_text(json.dumps({**good, "extra": 1}), encoding="utf-8")
     with pytest.raises(ValueError, match="extra"):
         g3.read_g3(tmp_path / "bad.json")
+    # Minor 13: every field is type-checked; a bool is never a number.
+    wrong = [("choice", 1), ("sweep_points", "2"), ("sweep_points", True), ("dropped", 0),
+             ("swaps", {"sc35": 1}), ("swaps", ["sc35"]), ("caps", {"adult": "160"}),
+             ("caps", {"adult": None}), ("h2_domains_max", 3.0), ("d_factor", "1.0"),
+             ("slot_costs", {"adult": True}), ("one_class_domains", [1]),
+             ("sweep_3pt_h", "50")]  # fmt: skip
+    for name, value in wrong:
+        (tmp_path / "bad.json").write_text(json.dumps({**good, name: value}), encoding="utf-8")
+        with pytest.raises(TypeError, match=name):
+            g3.read_g3(tmp_path / "bad.json")
 
 
 # --------------------------------------------------------------------------- P1 completeness
 
 
-def _status(runs_root: Path, run_id: str, state: str, causes: tuple[str, ...] = ()) -> None:
+def _status(runs_root: Path, run_id: str, state: str, causes: tuple = ()) -> None:
+    """A ``status.json`` whose history has one entry per cause: a bare cause string (no
+    ``counted`` key, so counted) or the queue's own fields as a dict."""
     d = runs_root / run_id
     d.mkdir(parents=True, exist_ok=True)
-    history = [{"attempt": k, "cause": c} for k, c in enumerate(causes, 1)]
+    history = [{"attempt": k, **(c if isinstance(c, dict) else {"cause": c})}
+               for k, c in enumerate(causes, 1)]  # fmt: skip
     atomic_write_json(d / "status.json", {"run_id": run_id, "state": state, "history": history})
+
+
+# History entries as the queue writes them (runner.queue): cause, counted, progress.
+CRASH_P = {"cause": "crash", "counted": True, "progress": True}
+CRASH = {"cause": "crash", "counted": True, "progress": False}
+OOM = {"cause": "oom", "counted": True, "progress": False}
+OK_END = {"cause": "ok", "counted": False, "progress": True}
+SUSPEND = {"cause": "suspend", "counted": False, "progress": True}
+
+
+def test_rd_t28a_tab_settled_reads_the_last_counted_causes():
+    """R-T28a: one TAB-failure predicate. Settled as a crash iff the state is failed and the last
+    two counted causes are crashes; as an OOM iff it is a -mb64 run, failed, whose last counted
+    cause is an OOM. An uncounted end (a suspend) says nothing; a done run is never settled."""
+
+    def st(state, *hist):
+        return {"state": state, "history": [{"attempt": k, **h} for k, h in enumerate(hist, 1)]}
+
+    timing = parse_run_id("p1-adult-b1-jepa-s0")
+    mb64 = dataclasses.replace(timing, micro_batch=64)
+    assert g3.tab_settled(timing, st("done", CRASH_P, CRASH_P, OK_END)) is None
+    assert g3.tab_settled(timing, st("failed", CRASH_P, CRASH_P)) == "crash"
+    assert g3.tab_settled(timing, st("failed", CRASH, CRASH, SUSPEND)) == "crash"
+    assert g3.tab_settled(timing, st("failed", {"cause": "crash"}, {"cause": "crash"})) == "crash"
+    assert g3.tab_settled(timing, st("failed", CRASH, OOM, CRASH)) is None
+    assert g3.tab_settled(timing, st("failed", CRASH_P, CRASH_P, OOM, OOM)) is None  # at 256
+    assert g3.tab_settled(mb64, st("failed", CRASH_P, CRASH_P, OOM, OOM)) == "oom"
+    assert g3.tab_settled(mb64, st("failed", OOM, SUSPEND)) == "oom"
+    assert g3.tab_settled(mb64, st("done", OOM, OK_END)) is None
+    forda = parse_run_id("p1-forda-b1-jepa-s0")  # not a tabular slot
+    assert g3.tab_settled(forda, st("failed", CRASH, CRASH)) is None
+
+
+def test_rd_t28a_crash_then_done_is_tab_ok(tmp_path):
+    """R-T28a, the silent wrong swap: a run that crashed twice with progress and then finished
+    is done, so TAB ID is ok, not crash_recurs."""
+    runs, q = tmp_path / "runs", tmp_path / "queues"
+    q.mkdir()
+    rid = "p1-adult-b1-jepa-s0"
+    p1a = write_queue_file(q / "p1a.csv", [(rid, "row1/timing")])
+    _status(runs, rid, "done", (CRASH_P, CRASH_P, OK_END))
+    assert g3.p1_pending(runs, [p1a]) == []
+    crashes, ooms = g3.tab_failures(runs, [p1a])
+    assert dict(crashes) == {} and ooms == frozenset()
+    r = _walk(tmp_path / "w", crashes=crashes, ooms=ooms)
+    assert r.tab[0] == g3.TabCheck("adult", True, "ok")
 
 
 def test_p1_pending_mb_supersession(tmp_path):
@@ -533,25 +663,43 @@ def test_p1_pending_mb_supersession(tmp_path):
 
 
 def test_p1_pending_tab_terminal(tmp_path):
-    """A tabular slot's timing or shape run that failed TAB ID's way (a crash recurring on its one
-    re-run; OOM at micro-batch 64) is settled by cause; any other failure stays pending."""
+    """A tabular slot's timing or shape run that failed TAB ID's way (R-T28a's predicate) is
+    settled by cause; any other failure stays pending, and one that failed out of memory above 64
+    comes with its p1mb call (X6), even after crashes (its last counted causes are OOMs)."""
     runs, q = tmp_path / "runs", tmp_path / "queues"
     q.mkdir()
     crash, oom = "p1-helena-b1-jepa-s0", "p1-jannis-b3-sup-s0-shape"
     ts_crash, once = "p1-forda-b1-jepa-s0", "p1-adult-b2-sup-s0-shape"
-    rows = [(r, "row1/timing") for r in (crash, oom, ts_crash, once)]
+    then_oom = "p1-adult-b3-jepa-s0-shape"
+    rows = [(r, "row1/timing") for r in (crash, oom, ts_crash, once, then_oom)]
     p1a = write_queue_file(q / "p1a.csv", rows)
     p1mb = write_queue_file(q / "p1mb.csv", [(f"{oom}-mb128", "row1/shape"),
                                               (f"{oom}-mb64", "row1/shape")])  # fmt: skip
     _status(runs, crash, "failed", ("crash", "crash"))
     _status(runs, ts_crash, "failed", ("crash", "crash"))
     _status(runs, once, "failed", ("crash", "oom"))
+    _status(runs, then_oom, "failed", (CRASH_P, CRASH_P, OOM, OOM))
     for rid in (oom, f"{oom}-mb128", f"{oom}-mb64"):
         _status(runs, rid, "failed", ("oom",))
-    assert g3.p1_pending(runs, [p1a, p1mb]) == [ts_crash, once]
+    assert g3.p1_pending(runs, [p1a, p1mb]) == [ts_crash, once, then_oom]
     crashes, ooms = g3.tab_failures(runs, [p1a, p1mb])
-    assert dict(crashes) == {"helena": 2, "adult": 1}
+    assert dict(crashes) == {"helena": g3.CRASH_RECURS}
     assert ooms == frozenset({"jannis"})
+    assert g3.oom_retries(runs, [p1a, p1mb], [ts_crash, once, then_oom]) == [
+        f"M4 needed: {r} failed out of memory: run `gen_configs --phase p1mb --retry {r}:128`, "
+        "its p1mb queue row, then G3 (X6)"
+        for r in (once, then_oom)
+    ]
+    # A retry already queued is not asked for again; the next one down is, once.
+    _status(runs, f"{then_oom}-mb128", "failed", (OOM,))
+    p1mb2 = write_queue_file(q / "p1mb.csv", [(f"{oom}-mb128", "row1/shape"),
+                                               (f"{oom}-mb64", "row1/shape"),
+                                               (f"{then_oom}-mb128", "row1/shape")])  # fmt: skip
+    want = (
+        f"M4 needed: {then_oom} failed out of memory: run `gen_configs --phase p1mb --retry "
+        f"{then_oom}:64`, its p1mb queue row, then G3 (X6)"
+    )
+    assert g3.oom_retries(runs, [p1a, p1mb2], [then_oom, f"{then_oom}-mb128"]) == [want]
 
 
 # --------------------------------------------------------------------------- the tool
@@ -631,18 +779,35 @@ def test_tool_writes_g3(tmp_path, monkeypatch, capsys):
     r = g3.read_g3(root / "results/g3/g3.json")
     assert r.choice == "L0-B" and calls == [0.9]
     assert "L0-B" in out and "< 0.85" not in out
+    # The slot costs in full and their gaps: the tie rule is exact, so 6 dp would hide them.
+    assert all(f"{s} {c!r}" in out for s, c in r.slot_costs.items())
+    gap = r.slot_costs["jannis"] - r.slot_costs["helena"]
+    assert f"slot-cost gaps: jannis - helena = {gap!r} h, helena - adult = " in out
     assert (root / "results/throughput_ref.csv").is_file()
     assert (root / "results/g3/inputs.sha256").is_file()
 
 
 def test_tool_refusals(tmp_path, monkeypatch, capsys):
-    """Incomplete P1, no G2 entry, an existing output, and a micro-batch that needs M4."""
+    """Incomplete P1 (with the p1mb call for a run that failed out of memory at 256, after two
+    crashes), no G2 entry, an existing output, a micro-batch that needs M4, and the pilot-budget
+    trigger (every combination's (i) and (ii) printed)."""
     tool, calls = _tool(), []
     _seam(tool, monkeypatch, calls)
 
     root, runs = _tool_root(tmp_path / "a", done=False)
     code, _, err = _run(tool, root, runs, capsys)
     assert code == 1 and "P1 is not complete" in err and MULO in err
+
+    root, runs = _tool_root(tmp_path / "a2")
+    then_oom = "p1-adult-b3-jepa-s0-shape"
+    write_queue_file(root / "configs/queues/p1a.csv", [(MULO, "row2/smoke-pair"),
+                                                        (MUHI, "row2/smoke-pair"),
+                                                        (then_oom, "row1/shape")])  # fmt: skip
+    _status(runs, then_oom, "failed", (CRASH_P, CRASH_P, OOM, OOM))
+    code, _, err = _run(tool, root, runs, capsys)
+    assert code == 1 and f"P1 is not complete: 1 row(s) not done ({then_oom})" in err
+    assert f"M4 needed: {then_oom} failed out of memory" in err
+    assert f"gen_configs --phase p1mb --retry {then_oom}:128" in err
 
     root, runs = _tool_root(tmp_path / "b", ledger="# Gate ledger\n")
     code, _, err = _run(tool, root, runs, capsys)
@@ -679,6 +844,26 @@ def test_tool_refusals(tmp_path, monkeypatch, capsys):
     code, _, err = _run(tool, root, runs, capsys)
     assert code == 1 and "M4 needed" in err
     assert "gen_configs --phase p1mb --retry p1-forda-b2-jepa-s0-shape:128" in err
+    assert not (root / "results/g3").exists()
+
+    # The trigger as ``choose`` raises it. (On scenario H a ledger with 100 h of reserve spent
+    # never gets there: TAB ID's L2-C clause fails every primary first and asks for higgs.)
+    _seam(tool, monkeypatch, calls)
+    root, runs = _tool_root(tmp_path / "h")
+    _spend(root / "results/budget.csv", "reserve/lost", 100.0)
+    code, _, err = _run(tool, root, runs, capsys)
+    assert code == 1 and "--alternate higgs" in err
+    tried = [g3.judge(n, 181.0, 200.0) for n, _ in g3.combinations(2)]
+
+    def no_combination(*args, **kwargs):
+        return g3.choose(tried)
+
+    monkeypatch.setattr(g3, "walk", no_combination)
+    code, _, err = _run(tool, root, runs, capsys)
+    assert code == 1 and "pilot-budget trigger" in err
+    printed = [line for line in err.splitlines() if line.startswith("  L")]
+    assert [line.split()[0] for line in printed] == [n for n, _ in g3.combinations(2)]
+    assert all(line.endswith("fail") for line in printed)
     assert not (root / "results/g3").exists()
 
 
@@ -733,3 +918,155 @@ def test_g2_ledger_outcome(tmp_path):
     p.write_text(G2_PASS.replace("**Event:** G2", "**Event:** G3"), encoding="utf-8")
     with pytest.raises(g3.G3Refused, match="no G2 entry"):
         g3.g2_ledger_outcome(p)
+    # Minor 12: only the user's ruling, opening the Outcome line, reads as proceed.
+    mentions = (
+        "proceed, recorded as failed.",
+        "fallback, not ruled: proceed, recorded as failed.",
+        "ruled: proceed, recorded as failedx",
+    )
+    for outcome in mentions:
+        p.write_text(G2_PASS.replace("pass. Both slopes", outcome), encoding="utf-8")
+        with pytest.raises(g3.G3Refused, match="needs pass or"):
+            g3.g2_ledger_outcome(p)
+    p.write_text(G2_PASS.replace("pass. Both", "Ruled: proceed, recorded as failed; both"),
+                 encoding="utf-8")  # fmt: skip
+    assert g3.g2_ledger_outcome(p) == "proceed, recorded as failed"
+
+
+# --------------------------------------------------------------------------- a P1-shaped tree
+
+# Each P1 slot's late-epoch wall (s); jannis the costliest tabular slot.
+WALL_S = {"forda": 2.0, "elecdev": 2.0, "pendigits": 2.0, "sc35": 6.0, "audiomnist": 3.0,
+          "adult": 8.0, "helena": 9.0, "jannis": 10.0, "cifar100": 5.0}  # fmt: skip
+G2_PASS_SHORT = (
+    "# Gate ledger\n\n## Entry 7 — G2\n\n- **Event:** G2, the smoke-pair gate.\n"
+    "- **Outcome:** pass.\n"
+)
+
+
+@pytest.fixture(scope="module")
+def p1_tree(tmp_path_factory):
+    """A complete P1 tree on disk (the Fix round 1 reviewer's, Important 5): per P1 slot its
+    timing run, its 5 shape runs and its S pilot, the cifar100 b3 shape run, the smoke pair (75
+    epochs), the committed p1a.csv and a p1b of the 8 S pilots, every row done, each run's ledger
+    attempt its logged epochs plus a 30 s launch, the eval timing, D = 0.9, G2 passed, and the
+    rates file written from the runs. Read-only: a test that edits it copies it first."""
+    base = tmp_path_factory.mktemp("p1tree")
+    root, runs = base / "root", base / "runs"
+    (root / "configs/queues").mkdir(parents=True)
+    (root / "results/p1").mkdir(parents=True)
+    runs.mkdir()
+    for slot in P1_SLOTS:
+        spe, w = steps_per_epoch(slot), WALL_S[slot]
+        _timing(runs, f"p1-{slot}-b1-jepa-s0", spe, wall=w, gpu=0.8 * w, t_train=0.7 * w,
+                t_val=0.2 * w)  # fmt: skip
+        for b, arm in SHAPE_COMBOS:
+            steps = min(200, spe)
+            f = {"b1": 1.0, "b2": 1.2, "b3": 1.5}[b] * (0.6 if arm == "sup" else 1.0)
+            _shape(runs, f"p1-{slot}-{b}-{arm}-s0-shape", spe=spe, steps=steps,
+                   t_train=0.7 * w * f * steps / spe, gpu=0.6 * w * f * steps / spe,
+                   t_val=0.2 * w, ckpt=0.05 * w, snap=0.0)  # fmt: skip
+        s_pilot_dir(runs, f"p1-{slot}-b1-sup-s0", stopped_by="plateau", walls=[0.7 * w] * 30,
+                    gpus=[0.5 * w] * 30, best_epoch=20)  # fmt: skip
+    spe = steps_per_epoch("cifar100")
+    _shape(runs, "p1-cifar100-b3-jepa-s0-shape", spe=spe, steps=min(200, spe),
+           t_train=0.7 * 5 * 1.5, gpu=0.6 * 5 * 1.5, t_val=1.0, ckpt=0.25)  # fmt: skip
+    for rid, slope, count in ((MULO, 0.1, 3), (MUHI, 0.5, 12)):
+        d = smoke_dir(runs, rid, slope=slope, count=count)
+        (d / "train_log.csv").unlink()
+        write_log(d, [log_row(e, e * 175, 60.0, val_metric=1.0 / e, gpu_s_epoch=40.0,
+                              t_train_s=45.0, t_val_s=10.0, t_other_s=5.0, img_per_s=900.0 + e)
+                      for e in range(1, 76)])  # fmt: skip
+    shutil.move(_launch_ledger(runs, 30.0), root / "results/budget.csv")
+    shutil.copyfile(REPO / "configs/queues/p1a.csv", root / "configs/queues/p1a.csv")
+    write_queue_file(root / "configs/queues/p1b.csv",
+                     [(f"p1-{s}-b1-sup-s0", "row1/s-pilot") for s in P1_SLOTS])  # fmt: skip
+    for q in ("p1a", "p1b"):
+        for row in read_queue(root / f"configs/queues/{q}.csv"):
+            set_state(runs, row.run_id, "done")
+    et = H.model_inputs("A")[3]
+    (root / "results/p1/eval_timing.json").write_text(json.dumps(et), encoding="utf-8")
+    atomic_write_json(root / "results/p1/thermal_baseline.json", {"D": 0.9})
+    (root / "results/gate-ledger.md").write_text(G2_PASS_SHORT, encoding="utf-8")
+    p1_rates(runs, root / "results/p1/p1_rates.csv")
+    return base
+
+
+def test_tool_end_to_end_on_a_p1_tree(p1_tree, tmp_path, capsys):
+    """Important 5: the tool on a real P1-shaped tree, no seam. It exits 0 with a choice;
+    g3.json round-trips byte for byte; every trained key of the 26 cells has exactly one
+    throughput_ref.csv row under ``REF_COLUMNS``, and the runner's own reader accepts the file;
+    an edited train_log makes the rates file stale and G3 refuses; a jannis timing run failed
+    with [crash, crash] makes jannis infeasible, and G3 asks for higgs's P1 treatment."""
+    shutil.copytree(p1_tree, tmp_path / "t")
+    root, runs, tool = tmp_path / "t/root", tmp_path / "t/runs", _tool()
+    code, out, err = _run(tool, root, runs, capsys)
+    assert code == 0, err
+    r = g3.read_g3(root / "results/g3/g3.json")
+    assert out.startswith(f"G3: {r.choice} ") and r.choice == "L0-A"
+    assert g3.g3_json_bytes(r) == (root / "results/g3/g3.json").read_bytes()
+    assert RUNNER_REF_COLUMNS == g3.REF_COLUMNS
+    ref = _read_table(root / "results/throughput_ref.csv")
+    keys = [(row["slot"], row["backbone"], row["arm"], row["micro_batch"]) for row in ref]
+    trained = [(g3.SC_VARIANTS.get(c.cell_id.split("__")[0], c.cell_id.split("__")[0]),
+                c.cell_id.split("__")[1], arm, str(mb))
+               for c in r.cells if c.in_grid or c.cell_id in GRID_ANCHORS
+               for arm, mb in (("jepa", c.micro_batch_P), ("sup", c.micro_batch_S)) if mb]  # fmt: skip
+    assert len(trained) == 24 * 2 + 2
+    assert all(keys.count(k) == 1 for k in trained), [k for k in trained if keys.count(k) != 1]
+
+    log = runs / "p1-forda-b1-jepa-s0/train_log.csv"
+    original = log.read_bytes()
+    lines = original.decode().splitlines()
+    col = lines[0].split(",").index("epoch_wall_s")
+    last = lines[-1].split(",")
+    last[col] = repr(float(last[col]) * 1.5)
+    log.write_text("\n".join([*lines[:-1], ",".join(last)]) + "\n", encoding="utf-8")
+    code, _, err = _run(tool, root, runs, capsys)
+    assert code == 1 and "is not what the P1 runs" in err
+    log.write_bytes(original)
+
+    # The jannis timing run crashed on both attempts with no progress: no summary or log, a
+    # failed status, and the ledger as the queue charges it (lost work, attempt 2 failed).
+    jannis = runs / "p1-jannis-b1-jepa-s0"
+    for name in ("train_summary.json", "train_log.csv"):
+        (jannis / name).unlink()
+    _status(runs, jannis.name, "failed", (CRASH, CRASH))
+    budget = root / "results/budget.csv"
+    text = budget.read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if line.startswith(f"{jannis.name},1,"))
+    lost = row.replace(",row1/timing,", ",reserve/lost,").replace(",done,", ",lost,")
+    budget.write_text(text.replace(row, lost), encoding="utf-8")
+    charge(budget, run_id=jannis.name, attempt=2, category="reserve/lost", wall_s=60.0,
+           cuda_gpu_s=0.0, start_utc="2026-11-19T02:00:00.000Z",
+           end_utc="2026-11-19T02:01:00.000Z", outcome="failed", code_commit="0" * 40)  # fmt: skip
+    (root / "results/p1/p1_rates.csv").unlink()
+    p1_rates(runs, root / "results/p1/p1_rates.csv")
+    assert g3.p1_pending(runs, [root / "configs/queues/p1a.csv"]) == []  # TAB-settled: covered
+    with pytest.raises(g3.AlternateNeeded, match="--alternate higgs"):
+        tool.run(root, runs)
+
+
+def test_walk_three_point_sweep_l2_differs(p1_tree):
+    """pr:2323-2328 under the cut: L0-A's 3-point sweep is 24.649 h <= 25 h, so L0 and L1 keep 3
+    points and only L2 has 2. Each L2-x has L1-x's (i) and an (ii) smaller by exactly L1-x's
+    3-point minus 2-point sweep; the choice, L0-A, keeps 3 points."""
+    root, runs, tool = p1_tree / "root", p1_tree / "runs", _tool()
+    queues = [root / f"configs/queues/{q}.csv" for q in ("p1a", "p1b")]
+    inp = tool.load_inputs(root, runs, 0.9, queues)
+    r = g3.walk(inp.rates, inp.pilots, load_predictions(), root / "results/budget.csv",
+                eval_timing=inp.eval_timing, crashes=inp.crashes, ooms=inp.ooms)  # fmt: skip
+    assert r.sweep_3pt_h == pytest.approx(24.649, abs=5e-4)
+    assert r.choice == "L0-A" and r.sweep_points == 3
+    drop = g3.l1_drop(r.slot_costs)
+    assert drop == "jannis"
+    rows = {row.combo: row for row in r.rows}
+    for sc in "ABC":
+        l1, l2 = rows[f"L1-{sc}"], rows[f"L2-{sc}"]
+        slots = (*g3.TS_SLOTS, g3.SC_SLUG[sc], g3.AUDIOMNIST, "adult", "helena")
+        cells = [Cell.of(f"{s}__{b}") for s in slots for b in H.BACKBONES]
+        plans = cell_plans(inp.rates, [*cells, *map(Cell.of, GRID_ANCHORS)], inp.pilots,
+                           eval_timing=inp.eval_timing)  # fmt: skip
+        assert l2.test_i_h == l1.test_i_h
+        cut = sweep_h(plans, 3) - sweep_h(plans, 2)
+        assert cut > 0 and l1.test_ii_h - l2.test_ii_h == pytest.approx(cut, abs=1e-9)

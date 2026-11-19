@@ -448,17 +448,26 @@ TEST_I_H, TEST_II_H = 180.0, 240.0  # pr:2303-2310
 SWEEP_CUT_H = 25.0  # L0-A's 3-point estimate above this: the 2-point grid everywhere (pr:2323-2328)
 
 
-def slot_cost(slot: str, points: int, v: Variant = CENTRAL) -> float:
-    """L1's slot cost (pr:2313-2318): the projected GPU-h of every run the tabular ``slot`` adds,
-    its 3 P and 5 S finals and its sweep points per cell (continuations 0 h), each with its launch.
-    In scenario H the three slots differ only by the truncation extraction's (n_train + n_val) /
-    n_train, which puts jannis highest by about 1e-9 h."""
-    total = 0.0
-    for b in BACKBONES:
-        p_run = _cap(slot, v) * _p_epoch_s(slot, b, v) / 3600 + LAUNCH_H
-        s_run = _PER_RUN["tab"][1] * (1 + S_VAL) + LAUNCH_H  # Arm S planned: its pilot plateau
-        total += 3 * p_run + 5 * s_run + points * sum(_points_h(slot, b, v))
-    return total
+def allin_oracle(sc: str, points: int, v: Variant = CENTRAL, dropped: str | None = None) -> float:
+    """Test (ii) on ``model_inputs(sc, v, dropped)`` with no reserve spent: test (i) (the matrix,
+    rows 1-3 and row 13) plus the sweeps; continuations 0 h."""
+    return (
+        train_model(sc, v, dropped)
+        + row13_model(sc, v, dropped)
+        + sweep_model(sc, points, v, dropped)
+    )
+
+
+def slot_cost(slot: str, points: int, v: Variant = CENTRAL, sc: str = "A") -> float:
+    """L1's slot cost under R-T28c: "the sum of the projected GPU-h of every run it would add"
+    (pr:2315), as the all-in projection of L0-``sc`` minus that of L0-``sc`` without ``slot``. So
+    it holds the slot's 3 P and 5 S finals per cell with their launches and its sweep points (the
+    P point's truncation extraction of train + val inside), and also its row-13 share: the
+    probed checkpoints' extraction of all three splits and loads, its Arm R launches, its 1/24
+    of the attentive midpoint and its 9/78 of the audit. In scenario H the three slots differ only
+    by their splits (the extractions' rows over n_train), which puts jannis highest, then helena,
+    then adult, by gaps of about 1.06e-6 h and 2.79e-6 h."""
+    return allin_oracle(sc, points, v) - allin_oracle(sc, points, v, slot)
 
 
 def walk_oracle(v: Variant = CENTRAL) -> dict:
@@ -476,7 +485,7 @@ def walk_oracle(v: Variant = CENTRAL) -> dict:
         pts = 2 if level == "L2" else points
         for sc in "ABC":
             i = train_model(sc, v, drop) + row13_model(sc, v, drop)
-            ii = i + sweep_model(sc, pts, v, drop)
+            ii = allin_oracle(sc, pts, v, drop)
             rows[f"{level}-{sc}"] = (i, ii, i <= TEST_I_H and ii <= TEST_II_H)
     choice = next((name for name, (_, _, ok) in rows.items() if ok), None)
     headroom = None if choice is None else (TEST_I_H - rows[choice][0], TEST_II_H - rows[choice][1])

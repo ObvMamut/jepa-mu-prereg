@@ -6,8 +6,10 @@ G-9, G-10, G-18; rulings X6, X8; plan Task 28).
 It refuses (exit 1, nothing written) unless every P1 row is done: the ``p1a``, ``p1b``, ``p1c`` and
 ``p1mb`` queues under ``ROOT/configs/queues/`` that exist, where a base run superseded by a done
 ``-mbN`` retry, or a tabular run that failed the way TAB ID settles, counts as covered
-(``analysis.g3.p1_pending``). The gate ledger's last G2 entry must read pass (and the smoke pair's
-own verdict must agree) or "proceed, recorded as failed". The thermal baseline must have a D; a D
+(``analysis.g3.p1_pending``); a row that failed out of memory above 64 is printed with its
+``gen_configs --phase p1mb`` call (X6). The gate ledger's last G2 entry must read pass (and the
+smoke pair's own verdict must agree) or "ruled: proceed, recorded as failed". A pilot-budget
+trigger prints every combination's (i) and (ii). The thermal baseline must have a D; a D
 below 0.85 is printed for the user and not applied to the throughput reference (X8). The rates file
 must be what the P1 runs give now. Then ``analysis.g3.walk`` decides; a key with no micro-batch
 within 3.3 GiB stops it with "M4 needed" and the ``gen_configs --phase p1mb`` call (X6), and an
@@ -22,12 +24,13 @@ entrypoint (06:222-224): the decisions are ``jepa_mu.analysis.g3``'s; this file 
 """
 
 import argparse
+import itertools
 import json
 import math
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from jepa_mu.analysis import g3, g3_cost
@@ -41,12 +44,9 @@ from jepa_mu.analysis.p1 import (
     rate_runs,
     s_pilot_summary,
 )
-from jepa_mu.runner.budget import spent_h
-from jepa_mu.runner.p1 import MB_VALUES, P1_SLOTS, SMOKE_RUN_IDS
+from jepa_mu.runner.p1 import P1_SLOTS, SMOKE_RUN_IDS
 from jepa_mu.runner.plan import RunId
-from jepa_mu.runner.queue import DONE_STATES
 from jepa_mu.runner.resolve import REPO_ROOT
-from jepa_mu.runner.run import read_status
 
 QUEUES = ("p1a", "p1b", "p1c", "p1mb")
 D_FLOOR = 0.85  # X8 (C G-13): below it the throughput margin is under 10%; the user rules
@@ -66,23 +66,12 @@ class Inputs:
     throughput_ref: Sequence[Mapping[str, str]]
 
 
-def _done_run(runs_root: Path, base: RunId) -> Path | None:
-    """The run directory of ``base`` or of the ``-mbN`` retry that superseded it, whichever is
-    done (controller ruling 2); ``None`` when neither is."""
-    for mb in (None, *MB_VALUES):
-        d = runs_root / str(replace(base, micro_batch=mb))
-        status = read_status(d)
-        if status is not None and status["state"] in DONE_STATES:
-            return d
-    return None
-
-
 def load_pilots(runs_root: Path, slots: Sequence[str]) -> tuple[dict[str, SPilot], list[Path]]:
     """Each slot's Arm S plateau pilot ``p1-{slot}-b1-sup-s0`` (or its done ``-mbN`` retry), and
     the directories read; a slot with no done pilot refuses (G-19)."""
     pilots, dirs = {}, []
     for slot in slots:
-        d = _done_run(runs_root, RunId("p1", slot, "b1", "sup", 0))
+        d = g3.done_run(runs_root, RunId("p1", slot, "b1", "sup", 0))
         if d is None:
             raise g3.G3Refused(f"{slot}: no done S pilot under {runs_root} (G-19)")
         pilots[slot] = s_pilot_summary(d)
@@ -115,7 +104,7 @@ def load_inputs(root: Path, runs_root: Path, d: float, queues: Sequence[Path]) -
     alternates = [
         a
         for a in g3.TAB_ALTERNATES
-        if _done_run(runs_root, RunId("p1", a, "b1", "sup", 0)) is not None
+        if g3.done_run(runs_root, RunId("p1", a, "b1", "sup", 0)) is not None
     ]
     pilots, pilot_dirs = load_pilots(runs_root, (*P1_SLOTS, *alternates))
     crashes, ooms = g3.tab_failures(runs_root, queues)
@@ -148,8 +137,10 @@ def run(root: Path, runs_root: Path) -> tuple[g3.G3Result, list[Path], list[str]
         raise g3.G3Refused(f"{queue_dir / 'p1a.csv'}: no P1 queue")
     pending = g3.p1_pending(runs_root, queues)
     if pending:
+        m4 = "".join(f"\n  {line}" for line in g3.oom_retries(runs_root, queues, pending))
         raise g3.G3Refused(
-            f"P1 is not complete: {len(pending)} row(s) not done ({', '.join(pending)}) (D G-10)"
+            f"P1 is not complete: {len(pending)} row(s) not done ({', '.join(pending)}) "
+            f"(D G-10){m4}"
         )
     results = root / "results"
     if g3.g2_ledger_outcome(results / "gate-ledger.md") == "pass":
@@ -169,14 +160,12 @@ def run(root: Path, runs_root: Path) -> tuple[g3.G3Result, list[Path], list[str]
             "guards use ref x D. The projections divide by D as always."
         )
     inputs = load_inputs(root, runs_root, d, queues)
-    budget = results / "budget.csv"
     result = g3.walk(
         inputs.rates,
         inputs.pilots,
         load_predictions(),
-        budget,
+        results / "budget.csv",
         eval_timing=inputs.eval_timing,
-        reserve_h=spent_h(budget, "reserve/"),
         crashes=inputs.crashes,
         ooms=inputs.ooms,
     )
@@ -189,6 +178,24 @@ def run(root: Path, runs_root: Path) -> tuple[g3.G3Result, list[Path], list[str]
     return result, written, notes
 
 
+def _row_line(row: g3.G3Row) -> str:
+    return (
+        f"  {row.combo}  (i) {row.test_i_h:8.3f}  (ii) {row.test_ii_h:8.3f}  "
+        f"{'pass' if row.passed else 'fail'}"
+    )
+
+
+def _slot_costs(costs: Mapping[str, float]) -> list[str]:
+    """The slot costs in full (``repr``) and the gaps between neighbours, high to low: the L1
+    tie rule is exact, so a 6-dp print can hide which slot is the costliest."""
+    ranked = sorted(sorted(costs, key=str.encode), key=costs.__getitem__, reverse=True)
+    lines = ["  slot costs: " + ", ".join(f"{s} {costs[s]!r}" for s in costs)]
+    if len(ranked) > 1:
+        gaps = (f"{a} - {b} = {costs[a] - costs[b]!r} h" for a, b in itertools.pairwise(ranked))
+        lines.append("  slot-cost gaps: " + ", ".join(gaps))
+    return lines
+
+
 def _summary(r: g3.G3Result) -> list[str]:
     rows = {row.combo: row for row in r.rows}
     chosen = rows[r.choice]
@@ -199,18 +206,14 @@ def _summary(r: g3.G3Result) -> list[str]:
             f"swaps {swaps}; D {r.d_factor!r})"
         ),
     ]
-    lines += [
-        f"  {row.combo}  (i) {row.test_i_h:8.3f}  (ii) {row.test_ii_h:8.3f}  "
-        f"{'pass' if row.passed else 'fail'}"
-        for row in r.rows
-    ]
+    lines += [_row_line(row) for row in r.rows]
     lines.append(
         f"  headroom: (i) {g3.TEST_I_H - chosen.test_i_h:.3f} h, "
         f"(ii) {g3.TEST_II_H - chosen.test_ii_h:.3f} h"
     )
     if r.sweep_3pt_h is not None:
         lines.append(f"  L0-A 3-point sweep: {r.sweep_3pt_h:.3f} h (cut at {g3.SWEEP_CUT_H} h)")
-    lines.append("  slot costs: " + ", ".join(f"{s} {c:.6f}" for s, c in r.slot_costs.items()))
+    lines += _slot_costs(r.slot_costs)
     lines.append("  TAB ID: " + ", ".join(f"{t.slot} {t.reason}" for t in r.tab))
     one = ", ".join(r.one_class_domains) or "none"
     lines.append(f"  one-class domains: {one} (H2 scores at most {r.h2_domains_max})")
@@ -228,6 +231,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         result, written, notes = run(args.root, runs_root)
     except (g3.G3Refused, ValueError, OSError) as e:
         print(f"g3: refused: {e}", file=sys.stderr)
+        for row in getattr(e, "rows", ()):  # PilotBudgetTrigger: every combination tried
+            print(_row_line(row), file=sys.stderr)
         return 1
     for line in (*notes, *_summary(result)):
         print(line)

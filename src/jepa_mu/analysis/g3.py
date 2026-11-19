@@ -21,21 +21,26 @@ combination; this module makes the decisions on top of those prices, in the prer
    measurement the others test. An infeasible primary is replaced by higgs, then aloi (the
    prereg's order, not the predictions file's), each after its own P1 treatment (RD-D7,
    ``AlternateNeeded`` until it has been measured); with none left it is dropped, and that drop
-   is L1's. Fewer than 2 tabular rows fire the pilot-budget trigger.
+   is L1's. Fewer than 2 tabular rows fire the pilot-budget trigger. The rule is applied
+   mechanically even when every primary is infeasible (ratified reading): each takes the next
+   unused feasible alternate, the one left is dropped, and 2 rows remain, so no trigger.
 3. **The sweep cut** (pr:2323-2328). L0-A's 3-point sweep, computed once: above 25 h, the
-   2-point sweep applies at every level.
-4. **The L1 drop** (pr:2313-2318, an executor pin). The tabular slot with the highest slot cost,
-   the projected GPU-h of every run it adds: its 3 P and 5 S finals and its sweep points per
-   cell, each with its launch, the P point's truncation extraction included (controller ruling 1:
-   ``CellPlan``'s sweep columns, so exactly what G3 tests), continuations 0 h. Ties go to the
-   slug first in byte order.
+   2-point sweep applies at every level. After a TAB drop there is no full L0-A, so the cut is
+   computed on the post-drop grid (ratified reading).
+4. **The L1 drop** (pr:2313-2318, an executor pin). The tabular slot with the highest slot cost.
+   R-T28c: the slot cost is "the sum of the projected GPU-h of every run it would add" (pr:2315)
+   and the cost model computes it itself: ``allin_h`` of L0-A (at the walk's sweep points) minus
+   ``allin_h`` of L0-A without that slot's three cells. So it holds the finals with their
+   launches, the Arm R launches and the slot's row-13 share, the sweeps with the P point's
+   truncation extraction (ruling 1), continuations 0 h, and no formula is restated here. Ties go
+   to the slug first in byte order, exactly: no tolerance (the filed tie rule).
 5. **The walk** (pr:2319-2322). L0-A, L0-B, L0-C, L1-A, ... L2-C; L2 is L1 on the 2-point grid.
-   Every combination is priced and recorded (the prereg asks for (i) and (ii) of every
-   combination tried); G3 takes the first that passes (i) <= 180 h and (ii) <= 240 h. RD-D3:
-   (i) is ``g3_cost.test_i``, the matrix plus rows 1-3 spent; (ii) is ``g3_cost.allin_h``, (i)
-   plus the sweeps and the continuations, plus ``reserve_h``, the reserve spent before G3 (the
-   tool passes ``spent_h(budget.csv, "reserve/")``, which is ``g3_cost.test_ii``'s term). None
-   passing fires the pilot-budget trigger (``PilotBudgetTrigger``).
+   All 9 combinations are priced and recorded (ratified reading of "(i) and (ii) for every
+   combination tried"); G3 takes the first that passes (i) <= 180 h and (ii) <= 240 h. RD-D3 and
+   R-T28b: (i) is ``g3_cost.test_i`` (the matrix plus rows 1-3 spent) and (ii) is
+   ``g3_cost.test_ii`` (``allin_h``, i.e. (i) plus the sweeps and the continuations, plus the
+   reserve the ledger shows spent before G3). None passing fires the pilot-budget trigger
+   (``PilotBudgetTrigger``, carrying every row).
 6. **The record.** At least 2 in-grid datasets per domain (D section 1 item 17), or the trigger
    fires. The domains whose filed H2 predictions over the post-G3 grid cells are all one class
    (05 G3 step 6), so H2 can score at most the others. The 26 cells after the swaps and before
@@ -46,17 +51,20 @@ combination; this module makes the decisions on top of those prices, in the prer
 
 P1 completeness (D G-10, controller ruling 2). G3 runs only once every P1 row is done
 (``p1_pending``). A base run superseded by a done ``-mbN`` retry counts as covered, and so does a
-``-mb128`` superseded by a ``-mb64``; the retries are the ``configs/queues/p1mb.csv`` rows, so that
-queue must be among those read. A tabular slot's timing or shape run that failed the way TAB ID
-settles (a crash that recurred on its one re-run, or an OOM at micro-batch 64) is covered too:
-the prereg handles such a failure "by cause" (pr:2241-2244), so it is G3's input, not a hole.
+``-mb128`` superseded by a ``-mb64`` (``done_run``, the one helper for "the run or its done
+retry"). A tabular slot's timing or shape run that failed the way TAB ID settles is covered too
+(ratified reading): the prereg handles such a failure "by cause" (pr:2241-2244), so it is G3's
+input, not a hole. R-T28a: one predicate (``tab_settled``) decides that for both ``p1_pending``
+and ``tab_failures``. Only a ``failed`` run is settled, by its *counted* causes (a cause the queue
+did not count, such as a suspend, says nothing about the run): a crash that recurred is the last
+two counted causes being crashes; an OOM at 64 is a ``-mb64`` run whose last counted cause is an
+OOM. A run that crashed and then finished ``done`` is not a failure at all.
 """
 
 from __future__ import annotations
 
 import functools
 import json
-import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
@@ -68,10 +76,7 @@ import yaml
 
 from jepa_mu.analysis.frozen import DOMAIN_ORDER
 from jepa_mu.analysis.g3_cost import (
-    CONTINUATIONS_H,
-    P_SEEDS,
     REF_COLUMNS,
-    S_SEEDS,
     SC_VARIANTS,
     Cell,
     CellPlan,
@@ -83,15 +88,17 @@ from jepa_mu.analysis.g3_cost import (
     p_epochs,
     sweep_h,
     test_i,
+    test_ii,
 )
 from jepa_mu.analysis.p1 import GIB, MICRO_BATCHES, VRAM_LIMIT_GIB, SPilot, p1_complete
 from jepa_mu.runner.budget import TABULAR_CAP_FLOOR, spent_h
-from jepa_mu.runner.p1 import MB_VALUES, P1_SLOTS, SHAPE_COMBOS
+from jepa_mu.runner.p1 import MB_VALUES, SMOKE_RUN_IDS
 from jepa_mu.runner.plan import BACKBONES, GRID_ANCHORS, SMOKE_CELL, RunId, parse_run_id
-from jepa_mu.runner.queue import read_queue
+from jepa_mu.runner.queue import DONE_STATES, read_queue
 from jepa_mu.runner.resolve import CONFIGS, REPO_ROOT, repo_path
 from jepa_mu.runner.run import read_status
 from jepa_mu.runner.smoke import CATEGORY as PHASE_SMOKE_CATEGORY
+from jepa_mu.runner.smoke import smoke_targets
 from jepa_mu.utils.hashing import sha256_file
 from jepa_mu.utils.log import atomic_write_bytes, encode_csv_line
 
@@ -110,10 +117,6 @@ FULL_POINTS, L2_POINTS = 3, 2
 CRASH_RECURS = 2  # a crash, then the same on its one re-run (A12; runner.p1.ONE_RERUN)
 MIN_DATASETS_PER_DOMAIN = 2  # D section 1 item 17
 ARMS = ("jepa", "sup")  # the trained arms; an anchor trains Arm P only (P6)
-# G-18: P1's smoke covered 50 shapes (8 slots x the timing shape and SHAPE_COMBOS, plus the two
-# anchors); the P2-P6 smokes cover each in-grid cell's two arms and the two anchors (P2 18, P3 6,
-# P4 6, P5 18 or 12 at L1, P6 2: 50 at L0, 44 at L1).
-P1_SMOKE_SHAPES = len(P1_SLOTS) * (1 + len(SHAPE_COMBOS)) + len(GRID_ANCHORS)
 
 G3_JSON = Path("g3/g3.json")
 INPUTS_SHA256 = Path("g3/inputs.sha256")
@@ -210,7 +213,8 @@ class G3Result:
     class, so H2 scores at most ``h2_domains_max`` domains; ``d_factor``: the thermal discount D
     the projections used; ``tab``: TAB ID's verdicts, the primaries then each alternate it
     measured; ``longest_epoch_s``: the longest measured epoch a grid run trains (05:618); ``smoke_h``: the P2-P6
-    phase smokes projected at P1's rate (G-18); ``slot_costs``: the L1 slot costs (pr:2313);
+    phase smokes projected at P1's rate (G-18); ``slot_costs``: the L1 slot costs (pr:2313,
+    R-T28c: each slot's marginal all-in on L0-A);
     ``sweep_3pt_h``: L0-A's 3-point sweep estimate behind the cut (pr:2323)."""
 
     rows: tuple[G3Row, ...]
@@ -255,10 +259,9 @@ def combinations(points: int, *, l0: bool = True) -> tuple[tuple[str, int], ...]
     )
 
 
-def judge(combo: str, test_i_h: float, allin: float, reserve_h: float) -> G3Row:
-    """Both tests for one combination: (i) as given; (ii) = the all-in projection plus the
-    reserve spent before G3 (RD-D3)."""
-    test_ii_h = allin + reserve_h
+def judge(combo: str, test_i_h: float, test_ii_h: float) -> G3Row:
+    """Both tests for one combination (pr:2303-2310): (i) <= 180 h and (ii) <= 240 h, the two
+    figures as ``g3_cost.test_i`` and ``g3_cost.test_ii`` give them (RD-D3)."""
     return G3Row(combo, test_i_h, test_ii_h, test_i_h <= TEST_I_H and test_ii_h <= TEST_II_H)
 
 
@@ -274,21 +277,9 @@ def choose(rows: Sequence[G3Row]) -> G3Row:
     )
 
 
-def slot_cost(plans: Sequence[CellPlan], points: int) -> float:
-    """pr:2313-2318: the projected GPU-h of every run a tabular slot adds, over its cells' plans:
-    3 P and 5 S finals and ``points`` sweep points of each arm per cell (launches and the P
-    point's truncation extraction inside, as ``CellPlan`` prices them), continuations 0 h."""
-    return sum(
-        len(P_SEEDS) * p.planned_gpu_h_P
-        + len(S_SEEDS) * p.planned_gpu_h_S
-        + points * (p.planned_sweep_point_h_P + p.planned_sweep_point_h_S)
-        + CONTINUATIONS_H
-        for p in plans
-    )
-
-
 def l1_drop(slot_costs: Mapping[str, float]) -> str:
-    """The slot with the highest cost; a tie goes to the slug first in byte order."""
+    """The slot with the highest cost; a tie goes to the slug first in byte order. Exact: the
+    filed tie rule has no tolerance, so two costs one ulp apart are not a tie."""
     if not slot_costs:
         raise ValueError("no slot costs")
     return max(sorted(slot_costs, key=str.encode), key=slot_costs.__getitem__)
@@ -332,11 +323,19 @@ def check_domains(cell_ids: Iterable[str]) -> None:
         )
 
 
+@functools.cache
+def p1_smoke_shapes() -> int:
+    """The shapes P1's phase smoke ran (``runner.smoke.smoke_targets("p1")``: 50)."""
+    return len(smoke_targets("p1"))
+
+
 def smoke_projection_h(spent_smoke_h: float, n_grid_cells: int) -> float:
-    """G-18: the P2-P6 phase smokes still to run, at P1's measured smoke rate: P1's
-    ``reserve/phase-smoke`` spend over its 50 shapes, times the grid's shapes (each in-grid
-    cell's two arms and the two anchors: 50 at L0, 44 at L1)."""
-    return spent_smoke_h * (len(ARMS) * n_grid_cells + len(GRID_ANCHORS)) / P1_SMOKE_SHAPES
+    """G-18 (ratified reading; an engineering gap, never part of test (ii)): the P2-P6 phase
+    smokes still to run, at P1's measured smoke rate. P1's ``reserve/phase-smoke`` spend over its
+    shapes (``p1_smoke_shapes``, 50), times the grid's shapes: each in-grid cell's two arms and
+    the two anchors, 2n + 2 (P2 18, P3 6, P4 6, P5 18 or 12 at L1, P6 2: 50 at L0, 44 at L1)."""
+    shapes = len(ARMS) * n_grid_cells + len(GRID_ANCHORS)
+    return spent_smoke_h * shapes / p1_smoke_shapes()
 
 
 # --------------------------------------------------------------------------- micro-batches (X6)
@@ -483,7 +482,6 @@ class _Pricer:
     pilots: Mapping[str, SPilot]
     eval_timing: Mapping
     budget_csv: Path
-    reserve_h: float
 
     def cells(self, sc: str, tab_slots: Sequence[str]) -> tuple[Cell, ...]:
         """TS, SC, AudioMNIST, the tabular slots, then the anchors."""
@@ -494,25 +492,38 @@ class _Pricer:
     def plans(self, cells: Sequence[Cell]) -> tuple[CellPlan, ...]:
         return cell_plans(self.rates, cells, self.pilots, eval_timing=self.eval_timing)
 
+    def allin(self, sc: str, tab_slots: Sequence[str], points: int) -> float:
+        combo = Combo(f"SC-{sc}", self.cells(sc, tab_slots), points)
+        return allin_h(
+            combo, self.rates, self.pilots, self.budget_csv, eval_timing=self.eval_timing
+        )
+
     def row(self, name: str, cells: tuple[Cell, ...], points: int) -> G3Row:
+        """RD-D3 / R-T28b: (i) ``test_i``, (ii) ``test_ii`` (the reserve spent, from the ledger)."""
         combo = Combo(name, cells, points)
         kw = {"eval_timing": self.eval_timing}
         i = test_i(self.budget_csv, matrix_h(combo, self.rates, self.pilots, **kw))
         allin = allin_h(combo, self.rates, self.pilots, self.budget_csv, **kw)
-        return judge(name, i, allin, self.reserve_h)
+        return judge(name, i, test_ii(self.budget_csv, allin))
 
-    def slot_cost(self, slot: str, points: int) -> float:
-        return slot_cost(self.plans([_cell(f"{slot}__{b}") for b in BACKBONES]), points)
+    def slot_costs(self, sc: str, tab_slots: Sequence[str], points: int) -> dict[str, float]:
+        """R-T28c: each slot's cost as the cost model gives it, the all-in projection of the
+        combination with ``tab_slots`` minus that of the same combination without the slot."""
+        full = self.allin(sc, tab_slots, points)
+        return {
+            s: full - self.allin(sc, [t for t in tab_slots if t != s], points) for s in tab_slots
+        }
 
     def l2c(self, slot: str, partner: str | None) -> bool:
-        """L2-C with ``slot`` and ``partner`` (the cheapest other primary) passes both tests."""
+        """L2-C with ``slot`` and ``partner`` (the cheapest other primary) passes both tests; with
+        no partner, ``slot`` alone (ratified reading)."""
         tab = (slot,) if partner is None else (slot, partner)
         return self.row("L2-C", self.cells("C", tab), L2_POINTS).passed
 
 
 def _cheapest(cost2: Mapping[str, float], pool: Iterable[str], slot: str) -> str | None:
-    """The cheapest slot of ``pool`` other than ``slot`` by 2-point slot cost (ties: byte
-    order), or ``None``."""
+    """The cheapest slot of ``pool`` other than ``slot`` by its slot cost in L2-C (ties: byte
+    order), or ``None`` when ``pool`` has no other slot."""
     others = sorted((p for p in pool if p != slot), key=str.encode)
     return min(others, key=cost2.__getitem__) if others else None
 
@@ -521,7 +532,12 @@ def _tab(
     pricer: _Pricer, crashes: Mapping[str, int], ooms: frozenset[str]
 ) -> tuple[list[TabCheck], dict[str, TabCheck], dict[str, int | None]]:
     """TAB ID over the primaries, then over as many alternates as the infeasible primaries need
-    (each measured first: RD-D7). Returns the primaries' checks, the alternates' and the caps."""
+    (each measured first: RD-D7). Returns the primaries' checks, the alternates' and the caps.
+
+    The L2-C partner of a primary is the cheapest other priceable primary, and of an alternate
+    the cheapest feasible primary, by slot cost in L2-C with every priceable primary. With none
+    (one priceable primary; or every primary infeasible, where the replacement rule still
+    applies mechanically) the slot is priced alone (ratified readings)."""
     rates = pricer.rates
     peaks: dict[str, float | None] = {}
     caps: dict[str, int | None] = {}
@@ -545,7 +561,7 @@ def _tab(
 
     measured = {s: measure(s) for s in TAB_PRIMARIES}
     priceable = [s for s in TAB_PRIMARIES if measured[s] is None]
-    cost2 = {s: pricer.slot_cost(s, L2_POINTS) for s in priceable}
+    cost2 = pricer.slot_costs("C", priceable, L2_POINTS) if priceable else {}
     primaries = [check(s, priceable, cost2) for s in TAB_PRIMARIES]
     feasible = [c.slot for c in primaries if c.feasible]
     needed = sum(not c.feasible for c in primaries)
@@ -555,20 +571,14 @@ def _tab(
             break
         if crashes.get(alt, 0) < CRASH_RECURS and alt not in ooms:
             _require_measured(rates, alt)
-        reason = measure(alt)
-        if reason is None:
-            if alt not in pricer.pilots:
-                raise AlternateNeeded(
-                    f"TAB ID needs {alt}'s S pilot (RD-D7, the p1c second step): run "
-                    f"`gen_configs --phase p1c --alternate {alt} --tab-caps PATH` with its "
-                    f"time-cap {caps[alt]} epochs, queue p1c, then G3 again"
-                )
-            if not feasible:
-                raise G3Refused(
-                    f"every tabular primary is infeasible, so L2-C has no cheapest primary to "
-                    f"price {alt} with: the user rules"
-                )
-            cost2[alt] = pricer.slot_cost(alt, L2_POINTS)
+        if measure(alt) is None and alt not in pricer.pilots:
+            raise AlternateNeeded(
+                f"TAB ID needs {alt}'s S pilot (RD-D7, the p1c second step): run "
+                f"`gen_configs --phase p1c --alternate {alt} --tab-caps PATH` with its "
+                f"time-cap {caps[alt]} epochs, queue p1c, then G3 again"
+            )
+        # Ratified reading: with every primary infeasible, ``feasible`` is empty and the
+        # alternate's L2-C prices it alone; the replacement rule then applies mechanically.
         alternates[alt] = check(alt, feasible, cost2)
     return primaries, alternates, caps
 
@@ -664,7 +674,6 @@ def walk(
     budget_csv: Path,
     *,
     eval_timing: Mapping,
-    reserve_h: float,
     layers_root: Path = CONFIGS,
     manifests_dir: Path = REPO_ROOT / "data/manifests",
     crashes: Mapping[str, int] = MappingProxyType({}),
@@ -672,12 +681,10 @@ def walk(
 ) -> G3Result:
     """Gate 3 on P1's measurements (module docstring, steps 1-6). ``pilots`` maps each slot to
     its S pilot (an SC variant uses sc35's; a measured alternate its own); ``predictions`` is
-    ``analysis.frozen.load_predictions()``; ``budget_csv`` the ledger, for rows 1-3 spent and
-    P1's phase smoke; ``reserve_h`` the reserve spent before G3 (RD-D3). ``crashes`` and
-    ``ooms`` are TAB ID's failure inputs (``tab_failures``)."""
-    if not (math.isfinite(reserve_h) and reserve_h >= 0):
-        raise ValueError(f"reserve_h must be finite and >= 0, got {reserve_h!r}")
-    pricer = _Pricer(rates, pilots, eval_timing, Path(budget_csv), reserve_h)
+    ``analysis.frozen.load_predictions()``; ``budget_csv`` the ledger, for rows 1-3 spent, the
+    reserve spent before G3 (test (ii), RD-D3) and P1's phase smoke. ``crashes`` and ``ooms`` are
+    TAB ID's failure inputs (``tab_failures``)."""
+    pricer = _Pricer(rates, pilots, eval_timing, Path(budget_csv))
 
     # 1. Micro-batches of every non-tabular key the grid trains (X6): a None stops G3 here.
     for slot in (*TS_SLOTS, SC_SOURCE, AUDIOMNIST):
@@ -707,15 +714,17 @@ def walk(
     tab_slots = tuple(tab_swaps.get(s, s) for s in TAB_PRIMARIES)  # the alternate takes the place
     grid_tab = tuple(s for s in tab_slots if s != tab_drop)
 
-    # 3. The sweep cut, once, on L0-A (the grid before any level's cut).
+    # 3. The sweep cut, once, on L0-A (the grid before any level's cut); after a TAB drop, on
+    # the post-drop grid, since no full L0-A exists (ratified reading).
     s3 = sweep_h(pricer.plans(pricer.cells("A", grid_tab)), FULL_POINTS)
     points = sweep_grid(s3)
 
-    # 4. The L1 drop: TAB ID's, or the costliest slot.
-    slot_costs = {s: pricer.slot_cost(s, points) for s in tab_slots if s in priceable}
+    # 4. The L1 drop: TAB ID's, or the costliest slot by R-T28c's marginal all-in on L0-A.
+    slot_costs = pricer.slot_costs("A", [s for s in tab_slots if s in priceable], points)
     drop = tab_drop if tab_drop is not None else l1_drop(slot_costs)
 
-    # 5. The walk: every combination priced, the first passing one taken.
+    # 5. The walk: all 9 combinations priced and recorded (ratified reading), the first passing
+    # one taken.
     rows = []
     for name, pts in combinations(points, l0=tab_drop is None):
         level, sc = name.split("-")
@@ -778,63 +787,124 @@ def _tab_runs(runs_root: Path, queues: Sequence[Path]) -> list[tuple[RunId, dict
     return out
 
 
-def _causes(status: Mapping[str, Any]) -> list[str]:
-    return [h.get("cause") for h in status.get("history", [])]
+def _counted_causes(status: Mapping[str, Any]) -> list[str]:
+    """The causes of the attempts the queue counted (a history entry without ``counted`` is
+    counted); an uncounted end (a suspend, a refusal, a clean exit) says nothing about the run."""
+    return [h.get("cause") for h in status.get("history", []) if h.get("counted", True)]
 
 
-def _crash_count(status: Mapping[str, Any]) -> int:
-    return _causes(status).count("crash")
+def tab_settled(rid: RunId, status: Mapping[str, Any]) -> Literal["crash", "oom"] | None:
+    """R-T28a, the one TAB-failure predicate (``tab_failures`` and ``p1_pending`` both use it).
+    A tabular slot's timing or shape run is settled iff its state is ``failed`` and its last two
+    counted causes are crashes (``"crash"``: the crash recurred on its one re-run), or it is a
+    ``-mb64`` run whose last counted cause is an OOM (``"oom"``: OOM even at 64). A run that
+    crashed and then finished is ``done``, not settled; one that failed out of memory above 64
+    is not settled either, it needs the p1mb retry (X6)."""
+    if not _is_tab_timing_or_shape(rid) or status["state"] != "failed":
+        return None
+    counted = _counted_causes(status)
+    if counted[-CRASH_RECURS:] == ["crash"] * CRASH_RECURS:
+        return "crash"
+    if rid.micro_batch == MB_VALUES[-1] and counted[-1:] == ["oom"]:
+        return "oom"
+    return None
 
 
-def _oom_at_64(rid: RunId, status: Mapping[str, Any]) -> bool:
-    causes = _causes(status)
-    return (
-        rid.micro_batch == MB_VALUES[-1] and status["state"] == "failed" and causes[-1:] == ["oom"]
-    )
+def _chain(rid: RunId) -> list[RunId]:
+    """``rid`` and the lower ``-mbN`` retries of its base, in fall-back order (256, 128, 64)."""
+    lower = [m for m in MB_VALUES if rid.micro_batch is None or m < rid.micro_batch]
+    return [rid, *(replace(rid, micro_batch=m) for m in lower)]
+
+
+def done_run(
+    runs_root: Path, run_id: RunId | str, *, among: Iterable[str] | None = None
+) -> Path | None:
+    """Ruling 2 and minor 14, the one helper for "the run or its done retry": the directory of
+    ``run_id`` or of a lower ``-mbN`` retry of its base, the first in fall-back order whose state
+    is done (or gc); ``None`` when none is. With ``among`` (the run ids of the queues G3 reads),
+    only those count. ``p1_pending`` passes it; the G3 tool's S-pilot reader runs after
+    ``p1_pending`` has passed, so it reads the run directories alone."""
+    rid = parse_run_id(run_id) if isinstance(run_id, str) else run_id
+    allowed = None if among is None else set(among)
+    for r in _chain(rid):
+        if allowed is not None and str(r) not in allowed:
+            continue
+        status = read_status(Path(runs_root) / str(r))
+        if status is not None and status["state"] in DONE_STATES:
+            return Path(runs_root) / str(r)
+    return None
 
 
 def tab_failures(
     runs_root: Path, queues: Sequence[Path]
 ) -> tuple[Mapping[str, int], frozenset[str]]:
-    """TAB ID's failure inputs from the queues' run statuses: per tabular slot, the most crashes
-    one of its timing or shape runs had (TAB ID needs 2: a crash recurring on its one re-run);
-    and the slots with a ``-mb64`` run that failed out of memory."""
+    """TAB ID's failure inputs from the queues' run statuses, by ``tab_settled``: the tabular
+    slots with a crash-settled timing or shape run (mapped to ``CRASH_RECURS``, the count TAB ID
+    tests), and those with an OOM-settled ``-mb64`` run."""
     crashes: dict[str, int] = {}
     ooms = set()
     for rid, status in _tab_runs(runs_root, queues):
-        if n := _crash_count(status):
-            crashes[rid.dataset] = max(crashes.get(rid.dataset, 0), n)
-        if _oom_at_64(rid, status):
+        verdict = tab_settled(rid, status)
+        if verdict == "crash":
+            crashes[rid.dataset] = CRASH_RECURS
+        elif verdict == "oom":
             ooms.add(rid.dataset)
     return MappingProxyType(crashes), frozenset(ooms)
 
 
 def p1_pending(runs_root: Path, queues: Sequence[Path]) -> list[str]:
-    """``analysis.p1.p1_complete`` with the two coverings of the module docstring: a run
-    superseded by a lower ``-mbN`` retry of the same base that is done (or TAB-settled), and a
-    tabular timing or shape run that failed TAB ID's way. ``[]`` lets G3 run."""
+    """``analysis.p1.p1_complete`` with the two coverings of the module docstring, the second a
+    ratified reading: a run whose base or lower ``-mbN`` retry is done (``done_run``) or
+    TAB-settled, and a tabular timing or shape run that is itself TAB-settled
+    (``tab_settled``). ``[]`` lets G3 run."""
     pending = p1_complete(runs_root, queues)
-    listed = [row.run_id for queue in queues for row in read_queue(Path(queue))]
-    settled = {
-        str(rid)
-        for rid, st in _tab_runs(runs_root, queues)
-        if st["state"] == "failed" and (_crash_count(st) >= CRASH_RECURS or _oom_at_64(rid, st))
-    }
-    finished = (set(listed) - set(pending)) | settled
+    listed = {row.run_id for queue in queues for row in read_queue(Path(queue))}
+    settled = {str(rid) for rid, st in _tab_runs(runs_root, queues) if tab_settled(rid, st)}
 
     def covered(run_id: str) -> bool:
-        if run_id in settled:
-            return True
         try:
             rid = parse_run_id(run_id)
         except ValueError:
             return False  # a bench row (re-bench, eval timing): no retry covers it
-        lower = [m for m in MB_VALUES if rid.micro_batch is None or m < rid.micro_batch]
-        return rid.phase == "p1" and any(
-            str(replace(rid, micro_batch=m)) in finished for m in lower
-        )
+        if rid.phase != "p1":
+            return False
+        settled_chain = any(str(r) in settled for r in _chain(rid))
+        return settled_chain or done_run(runs_root, rid, among=listed) is not None
 
     return [r for r in pending if not covered(r)]
+
+
+def oom_retries(runs_root: Path, queues: Sequence[Path], run_ids: Iterable[str]) -> list[str]:
+    """X6 for P1's refusal (minor 10): for each of ``run_ids`` (``p1_pending``'s) that failed out
+    of memory (its last counted cause) above micro-batch 64, the ``gen_configs --phase p1mb``
+    call that retries its base at the next micro-batch no queue lists yet; each call once, under
+    the first run that needs it. The smoke pair has no retry (``runner.p1.write_p1mb``)."""
+    listed = {row.run_id for queue in queues for row in read_queue(Path(queue))}
+    out: list[str] = []
+    calls: set[str] = set()
+    for run_id in run_ids:
+        try:
+            rid = parse_run_id(run_id)
+        except ValueError:
+            continue  # a bench row
+        status = read_status(Path(runs_root) / run_id)
+        base = replace(rid, micro_batch=None)
+        if (
+            status is None
+            or status["state"] != "failed"
+            or _counted_causes(status)[-1:] != ["oom"]
+            or str(base) in SMOKE_RUN_IDS
+        ):
+            continue
+        untried = [r for r in _chain(rid)[1:] if str(r) not in listed]
+        call = f"{base}:{untried[0].micro_batch}" if untried else None
+        if call is not None and call not in calls:
+            calls.add(call)
+            out.append(
+                f"M4 needed: {run_id} failed out of memory: run `gen_configs --phase p1mb "
+                f"--retry {call}`, its p1mb queue row, then G3 (X6)"
+            )
+    return out
 
 
 # --------------------------------------------------------------------------- G2 in the ledger
@@ -843,11 +913,15 @@ _ENTRY_RE = re.compile(r"(?m)^## Entry ")
 _EVENT_RE = re.compile(r"(?m)^- \*\*Event:\*\* (.*)$")
 _OUTCOME_RE = re.compile(r"(?m)^- \*\*Outcome:\*\* (.*)$")
 G2_PROCEED = "proceed, recorded as failed"
+# Minor 12: the user's ruling must open the Outcome line, so a mention ("not proceed, recorded as
+# failed", "fallback; proceed, recorded as failed was rejected") never reads as one.
+_PROCEED_RE = re.compile(rf"ruled: {re.escape(G2_PROCEED)}\b", re.IGNORECASE)
 
 
 def g2_ledger_outcome(ledger_md: Path) -> str:
     """``"pass"`` or ``"proceed, recorded as failed"`` from the gate ledger's last G2 entry (its
-    Event line starts with G2), or ``G3Refused`` (D G-10)."""
+    Event line starts with G2): its Outcome line opens with ``pass`` or with the user's ruling
+    ``ruled: proceed, recorded as failed``; anything else is ``G3Refused`` (D G-10)."""
     entries = _ENTRY_RE.split(Path(ledger_md).read_text(encoding="utf-8"))[1:]
     g2 = [e for e in entries if (m := _EVENT_RE.search(e)) and re.match(r"G2\b", m.group(1))]
     if not g2:
@@ -856,11 +930,11 @@ def g2_ledger_outcome(ledger_md: Path) -> str:
     outcome = m.group(1).strip() if m else ""
     if re.match(r"pass\b", outcome, re.IGNORECASE):
         return "pass"
-    if G2_PROCEED in outcome:
+    if _PROCEED_RE.match(outcome):
         return G2_PROCEED
     raise G3Refused(
         f"{ledger_md}: the last G2 entry's outcome is {outcome!r}; G3 needs pass or "
-        f'"{G2_PROCEED}" (D G-10)'
+        f'"ruled: {G2_PROCEED}" (D G-10)'
     )
 
 
@@ -907,32 +981,72 @@ def _record(cls: type, obj: Any, where: str) -> Any:
     return cls(*values)
 
 
+def _typed(v: Any, kinds: tuple[type | None, ...], where: str) -> Any:
+    """``v`` when it is one of the JSON ``kinds`` (``None`` for null; a bool is never an int or
+    a float), else ``TypeError``. A float field's integer is returned as a float."""
+
+    def is_a(k: type | None) -> bool:
+        if k is None or isinstance(v, bool):
+            return v is k or k is bool
+        return isinstance(v, (int, float) if k is float else k)
+
+    if not any(map(is_a, kinds)):
+        names = " or ".join("null" if k is None else k.__name__ for k in kinds)
+        raise TypeError(f"{where}: {v!r} is not {names}")
+    return float(v) if float in kinds and type(v) is int else v
+
+
+def _items(obj: Any, kinds: tuple[type | None, ...], where: str) -> dict[str, Any]:
+    """A JSON object of string keys and ``kinds`` values."""
+    _typed(obj, (dict,), where)
+    return {_typed(k, (str,), where): _typed(v, kinds, f"{where}[{k!r}]") for k, v in obj.items()}
+
+
+def _list(obj: Any, where: str) -> list:
+    return _typed(obj, (list,), where)
+
+
 def read_g3(path: Path) -> G3Result:
     """The exact inverse of ``write_g3``'s g3.json: the same types (tuples, read-only
-    mappings) and the same floats, bit for bit."""
+    mappings) and the same floats, bit for bit. Every field is type-checked (minor 13), so a
+    hand-edited record fails here, not in a consumer."""
     where = str(path)
     obj = json.loads(Path(path).read_text(encoding="utf-8"))
     names = {f.name for f in fields(G3Result)}
     if not isinstance(obj, dict) or set(obj) != names:
         got = set(obj) if isinstance(obj, dict) else set()
         raise ValueError(f"{where}: missing {sorted(names - got)}, extra {sorted(got - names)}")
-    s3 = obj["sweep_3pt_h"]
+
+    def num(name: str, *, null: bool = False) -> Any:
+        return _typed(obj[name], (float, None) if null else (float,), f"{where}:{name}")
+
     return G3Result(
-        rows=tuple(_record(G3Row, r, f"{where}:rows[{k}]") for k, r in enumerate(obj["rows"])),
-        choice=obj["choice"],
-        sweep_points=obj["sweep_points"],
-        dropped=obj["dropped"],
-        swaps=obj["swaps"],
-        cells=tuple(_record(G3Cell, c, f"{where}:cells[{k}]") for k, c in enumerate(obj["cells"])),
-        caps=obj["caps"],
-        one_class_domains=tuple(obj["one_class_domains"]),
-        h2_domains_max=obj["h2_domains_max"],
-        d_factor=float(obj["d_factor"]),
-        tab=tuple(_record(TabCheck, t, f"{where}:tab[{k}]") for k, t in enumerate(obj["tab"])),
-        longest_epoch_s=float(obj["longest_epoch_s"]),
-        smoke_h=float(obj["smoke_h"]),
-        slot_costs={k: float(v) for k, v in obj["slot_costs"].items()},
-        sweep_3pt_h=None if s3 is None else float(s3),
+        rows=tuple(
+            _record(G3Row, r, f"{where}:rows[{k}]") for k, r in enumerate(_list(obj["rows"], where))
+        ),
+        choice=_typed(obj["choice"], (str,), f"{where}:choice"),
+        sweep_points=_typed(obj["sweep_points"], (int,), f"{where}:sweep_points"),
+        dropped=_typed(obj["dropped"], (str, None), f"{where}:dropped"),
+        swaps=_items(obj["swaps"], (str,), f"{where}:swaps"),
+        cells=tuple(
+            _record(G3Cell, c, f"{where}:cells[{k}]")
+            for k, c in enumerate(_list(obj["cells"], where))
+        ),
+        caps=_items(obj["caps"], (int,), f"{where}:caps"),
+        one_class_domains=tuple(
+            _typed(d, (str,), f"{where}:one_class_domains")
+            for d in _list(obj["one_class_domains"], where)
+        ),
+        h2_domains_max=_typed(obj["h2_domains_max"], (int,), f"{where}:h2_domains_max"),
+        d_factor=num("d_factor"),
+        tab=tuple(
+            _record(TabCheck, t, f"{where}:tab[{k}]")
+            for k, t in enumerate(_list(obj["tab"], where))
+        ),
+        longest_epoch_s=num("longest_epoch_s"),
+        smoke_h=num("smoke_h"),
+        slot_costs=_items(obj["slot_costs"], (float,), f"{where}:slot_costs"),
+        sweep_3pt_h=num("sweep_3pt_h", null=True),
     )
 
 
