@@ -11,7 +11,6 @@ two-layer freeze (a frozen config with null ``lr``/``compute_cap_gpu_s`` plus a 
 """
 
 import copy
-import csv
 import dataclasses
 import hashlib
 import inspect
@@ -24,11 +23,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fixtures.cells import write_cells
 
 from jepa_mu.models.recipes import strict_yaml_load
+from jepa_mu.runner import plan
 from jepa_mu.runner.p1 import P1_SLOTS, p1a_runs, p1b_runs, run_fields, steps_per_epoch
 from jepa_mu.runner.plan import (
-    CELLS_CSV,
     GRID_CELLS_PRE_G3,
     parse_run_id,
     prediction_rows,
@@ -478,11 +478,14 @@ REFUSED = [
     ("P final", "horizon.max_epochs", None, None, {"max_epochs": 299}),
     ("P final", "horizon.plateau_stop", None, None, {"plateau": False}),
     ("P final", "horizon.hfix", "p2-forda-b1-jepa-s1", None, {"hfix": True}),  # C §6 item 15
-    ("P final", "horizon.hfix", None, None, {"hfix": False}),  # seed 0 continues to the cap
+    ("P final", "horizon.hfix", None, None, {"hfix": False}),  # ladder item 3 at amendment 1
     ("P final", "lr", None, None, {"lr": 1e-3}),  # the finals' LR is derived
     ("P final", "run.amendment", None, None, {"amendment": None}),
     ("P final", "compute_cap_gpu_s", None, None, {"cap": 1000.0}),
     ("P final", "horizon.max_steps", None, None, {"max_steps": 100}),
+    ("P final", "run.phase", "p6-forda-b1-jepa-s0", None, {}),  # P6 is anchors only
+    ("S final", "run.phase", "p7-forda-b1-sup-s0", None, {}),  # P7 trains nothing
+    ("S final", "run.amendment", None, None, {"amendment": None}),  # D G-21, every grid kind
     ("S final", "horizon.schedule_epochs", None, None, {"schedule": 299, "max_epochs": 897}),
     ("S final", "horizon.max_epochs", None, None, {"max_epochs": 600, "cap": 1000.0}),  # item 15
     ("S final", "horizon.plateau_stop", None, None, {"plateau": False}),
@@ -490,6 +493,8 @@ REFUSED = [
     ("S final", "lr", None, None, {"lr": 1e-3}),
     ("S final", "compute_cap_gpu_s", None, None, {"cap": 1000.0}),  # cap_S is derived
     ("P sweep", "run.phase", "p1-forda-b1-jepa-s0-lrB", None, {}),  # P1 has no sweep
+    ("P sweep", "run.phase", "p6-forda-b1-jepa-s0-lrB", None, {}),
+    ("P sweep", "run.amendment", None, None, {"amendment": None}),
     ("P sweep", "horizon.schedule_epochs", None, None, {"schedule": 75}),  # full-cap schedule
     ("P sweep", "horizon.max_epochs", None, None, {"max_epochs": 300}),
     ("P sweep", "horizon.plateau_stop", None, None, {"plateau": True}),
@@ -497,6 +502,8 @@ REFUSED = [
     ("P sweep", "run.seed", "p2-forda-b1-jepa-s2-lrB", None, {}),  # C §6 item 15
     ("P sweep", "lr", None, None, {"lr": 3e-4}),  # lrB with lr 3e-4: C §6 item 15
     ("P sweep", "compute_cap_gpu_s", None, None, {"cap": 250.0}),
+    ("S sweep", "run.phase", "p7-forda-b1-sup-s0-lrA", None, {}),
+    ("S sweep", "run.amendment", None, None, {"amendment": None}),
     ("S sweep", "horizon.schedule_epochs", None, None, {"schedule": 75, "max_epochs": 225}),
     ("S sweep", "horizon.max_epochs", None, None, {"max_epochs": 75}),
     ("S sweep", "horizon.plateau_stop", None, None, {"plateau": True}),
@@ -511,11 +518,14 @@ REFUSED = [
     ("anchor", "horizon.max_epochs", None, None, {"max_epochs": 150}),
     ("anchor", "horizon.plateau_stop", None, None, {"plateau": False}),
     ("anchor", "horizon.hfix", "p6-cifar100-b3-jepa-s1", None, {"hfix": True}),
+    ("anchor", "horizon.hfix", None, None, {"hfix": False}),  # ladder item 3 at amendment 1
+    ("anchor", "run.amendment", None, None, {"amendment": None}),
     ("anchor", "lr", None, None, {"lr": 3e-4}),
     ("anchor", "compute_cap_gpu_s", None, None, {"cap": 1000.0}),
     ("rand", "run.arm", "p2-forda-b1-jepa-s0", None, {}),  # kind rand on arm jepa
     ("rand", "run.arm", None, "final", {}),  # arm rand on kind final
     ("rand", "run.phase", "p6-cifar100-b1-rand-s0", None, {"schedule": 200}),  # no anchor R
+    ("rand", "run.amendment", None, None, {"amendment": None}),
     ("rand", "lr", None, None, {"lr": 1e-3}),
     ("rand", "compute_cap_gpu_s", None, None, {"cap": 1.0}),
     ("rand", "horizon.schedule_epochs", None, None, {"schedule": 299}),
@@ -531,6 +541,22 @@ def test_grid_check_rules(build, no_cells, rule, field, run_id, kind, over):
     assert from_dict(build(rule), cells_csv=no_cells).run.kind == EXEMPLARS[rule][1]
     with pytest.raises(ConfigError, match=f"^{re.escape(f'{rule}: {field} ')}"):
         from_dict(build(rule, run_id, kind, **over), cells_csv=no_cells)
+
+
+@pytest.mark.parametrize("rule", ["P final", "anchor"])
+def test_grid_hfix_ladder_item_3(build, no_cells, rule):
+    # R-T2a: hfix => seed 0 (C §6 item 15), and seed 0 without hfix needs amendment >= 2: ladder
+    # item 3 drops the seed-0 continuation by amendment (C G-15; 05:1052-1054; Task 23)
+    with pytest.raises(ConfigError, match=f"^{re.escape(f'{rule}: horizon.hfix ')}.*amendment"):
+        from_dict(build(rule, hfix=False, amendment=1), cells_csv=no_cells)
+    cfg = from_dict(build(rule, hfix=False, amendment=2), cells_csv=no_cells)
+    assert (cfg.run.seed, cfg.horizon.hfix, cfg.run.amendment) == (0, False, 2)
+    s1 = {"P final": "p2-forda-b1-jepa-s1", "anchor": "p6-cifar100-b1-jepa-s1"}[rule]
+    for amendment in (1, 2, 3):  # a later amendment never lets a seed >= 1 carry hfix
+        d = build(rule, s1, hfix=False, amendment=amendment)
+        assert not from_dict(d, cells_csv=no_cells).horizon.hfix
+        with pytest.raises(ConfigError, match=f"^{re.escape(f'{rule}: horizon.hfix ')}"):
+            from_dict(build(rule, s1, hfix=True, amendment=amendment), cells_csv=no_cells)
 
 
 def test_grid_check_rules_scale_with_epoch_cap(tmp_path, build, no_cells):
@@ -719,19 +745,10 @@ def test_identity_hash_p1_unchanged(build, tmp_path):
     assert identity_hash(frozen, derived) != h
 
 
-def _write_cells(path: Path, cells) -> Path:
-    ordered = sorted(cells, key=str.encode)  # byte order; position = row index (RD-D5)
-    with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(("position", "cell_id"))
-        w.writerows(enumerate(ordered))
-    return path
-
-
-def test_cells_csv_reaches_check(build, no_cells, tmp_path):
+def test_cells_csv_reaches_check(no_cells, tmp_path, monkeypatch):
     # C3: from_dict hands cells_csv to _check, so a swapped-in cell validates with G3's file
     swapped = [c.replace("sc35__", "sc35b__") for c in GRID_CELLS_PRE_G3]
-    cells_csv = _write_cells(tmp_path / "cells.csv", swapped)
+    cells_csv = write_cells(tmp_path / "g3" / "cells.csv", swapped)
     d = _grid(
         "p4-sc35b-b1-jepa-s0", "final", schedule=80, max_epochs=80, plateau=True, hfix=True,
         lr=None, cells_csv=cells_csv,
@@ -742,8 +759,14 @@ def test_cells_csv_reaches_check(build, no_cells, tmp_path):
     assert read_run_config(p, cells_csv=cells_csv).run.cell_int == 23
     with pytest.raises(ConfigError, match="run.cell_int"):
         from_dict(d, cells_csv=no_cells)
-    for f in (from_dict, read_run_config):
-        assert inspect.signature(f).parameters["cells_csv"].default == CELLS_CSV
-    if not CELLS_CSV.exists():  # pre-G3 (all of Phase 3): the default path is the fallback
-        with pytest.raises(ConfigError, match="run.cell_int"):
-            from_dict(d)
+    # The default (None) is plan.CELLS_CSV, read by seed_cell_int at call time. Point it at a
+    # scratch path, absent then present, so this holds whatever results/cells.csv the repo has.
+    for f in (from_dict, read_run_config, seed_cell_int):
+        assert inspect.signature(f).parameters["cells_csv"].default is None
+    default = tmp_path / "repo" / "results" / "cells.csv"
+    monkeypatch.setattr(plan, "CELLS_CSV", default)
+    for typed in (lambda: from_dict(d), lambda: read_run_config(p)):
+        with pytest.raises(ConfigError, match="run.cell_int"):  # absent: the pre-G3 fallback
+            typed()
+    write_cells(default, swapped)  # present: G3 has run
+    assert from_dict(d).run.cell_int == read_run_config(p).run.cell_int == 23

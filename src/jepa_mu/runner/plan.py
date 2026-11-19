@@ -234,7 +234,7 @@ def read_cell_positions(cells_csv: Path) -> dict[str, int]:
 
 
 def seed_cell_int(
-    run: RunId, rows: Sequence[str] | None = None, *, cells_csv: Path = CELLS_CSV
+    run: RunId, rows: Sequence[str] | None = None, *, cells_csv: Path | None = None
 ) -> int:
     """The ``cell`` slot of ``run``'s seed key (module docstring, "Cell integers").
 
@@ -244,6 +244,9 @@ def seed_cell_int(
     * p2-p7: ``read_cell_positions(cells_csv)[run.cell_id]`` when ``cells_csv`` exists (G3 has
       run; RD-D5), else the cell's position in ``GRID_CELLS_PRE_G3``. Either way a cell
       outside the list raises (C §6 item 4: ``sc35b`` before G3). ``rows`` is unused there.
+      ``cells_csv`` None means ``CELLS_CSV``, read here at call time: this is the one place the
+      default path is resolved, so every caller passing None (the resolver does) sees the same
+      file.
     * p0 trains nothing, so it has no seed key.
     """
     if run.phase == "p1":
@@ -255,7 +258,7 @@ def seed_cell_int(
         return p1_cell_int(run.cell_id, rows)
     if run.phase == "p0":
         raise ValueError(f"{run}: p0 has no training runs, hence no seed key")
-    path = _repo_path(cells_csv)
+    path = _repo_path(CELLS_CSV if cells_csv is None else cells_csv)
     if path.exists():  # a directory there fails loudly in the read, never falls back
         positions, where = read_cell_positions(path), f"the 26 cells of {path}"
     else:

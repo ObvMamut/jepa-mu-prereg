@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import pytest
+from fixtures.cells import write_cells
 
 from jepa_mu.runner import plan
 from jepa_mu.runner.plan import (
@@ -278,22 +279,6 @@ def _swap(cells, old: str, new: str) -> list[str]:
     return out
 
 
-def _write_cells(path: Path, cells, *, positions=None) -> Path:
-    """A ``cells.csv`` as Task 23 writes it (byte-sorted rows, ``position`` = row index), cut
-    to the columns positions need. With ``positions`` given, ``cells`` keeps its order and the
-    column is written as given."""
-    ordered = list(cells) if positions is not None else sorted(cells, key=str.encode)
-    positions = range(len(ordered)) if positions is None else positions
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(("position", "cell_id", "dataset", "backbone", "in_grid"))
-        for pos, cell in zip(positions, ordered, strict=True):
-            dataset, backbone = cell.split("__")
-            w.writerow((pos, cell, dataset, backbone, "true"))
-    return path
-
-
 BASE_POSITIONS = {  # C §6 item 3
     "adult__b1": 0,
     "audiomnist__b1": 3,
@@ -309,7 +294,7 @@ BASE_POSITIONS = {  # C §6 item 3
 
 
 def test_positions_base(rows, tmp_path, no_cells):
-    written = read_cell_positions(_write_cells(tmp_path / "cells.csv", GRID_CELLS_PRE_G3))
+    written = read_cell_positions(write_cells(tmp_path / "cells.csv", GRID_CELLS_PRE_G3))
     assert written == grid_cell_positions(GRID_CELLS_PRE_G3)  # no swap: the file = the fallback
     for cells_csv in (no_cells, tmp_path / "cells.csv"):
         for cell, want in BASE_POSITIONS.items():
@@ -327,7 +312,7 @@ def test_rd_d5_positions_after_swap(tmp_path, no_cells):
     # pre-drop 26-row cells.csv. D T-12's pinned values.
     def positions(name: str, old: str, new: str) -> dict[str, int]:
         cells = _swap(GRID_CELLS_PRE_G3, old, new)
-        return read_cell_positions(_write_cells(tmp_path / f"{name}.csv", cells))
+        return read_cell_positions(write_cells(tmp_path / f"{name}.csv", cells))
 
     sc = positions("sc", "sc35", "sc35b")
     assert [sc[f"sc35b__b{k}"] for k in (1, 2, 3)] == [23, 24, 25]
@@ -354,7 +339,7 @@ def test_rd_d5_positions_after_swap(tmp_path, no_cells):
 
 def test_cells_csv_position_must_match_sort(tmp_path):
     cells = sorted(GRID_CELLS_PRE_G3, key=str.encode)
-    good = read_cell_positions(_write_cells(tmp_path / "good.csv", cells, positions=range(26)))
+    good = read_cell_positions(write_cells(tmp_path / "good.csv", cells, positions=range(26)))
     assert good == grid_cell_positions(cells)
     bad = {
         "permuted": (cells, [1, 0, *range(2, 26)]),  # the column is not the row index
@@ -365,7 +350,7 @@ def test_cells_csv_position_must_match_sort(tmp_path):
         "duplicate": ([cells[0], *cells[:25]], range(26)),
     }
     for name, (cell_rows, column) in bad.items():
-        path = _write_cells(tmp_path / f"{name}.csv", cell_rows, positions=column)
+        path = write_cells(tmp_path / f"{name}.csv", cell_rows, positions=column)
         with pytest.raises(ValueError):
             read_cell_positions(path)
     nocol = tmp_path / "nocol.csv"

@@ -37,8 +37,9 @@ matches the suffix, only the smoke pair carries a predictor gain (every other ru
 Grid kinds (``_check_kind``). ``sweep``, ``final``, ``anchor`` and ``rand`` carry their horizon
 rules (digest C G-11; plan R2), stated relative to E = ``dataset.epoch_cap`` so a scratch
 datasets layer with a short cap stays checkable (R22). Tabular has E null; its schedule is a
-G3 time-cap, so the checkable predicate is ``>= TABULAR_CAP_FLOOR``. P1's kinds keep their
-Phase-2 rules, plus ``hfix: false``.
+G3 time-cap, so the checkable predicate is ``>= TABULAR_CAP_FLOOR``. Every grid config names
+its amendment (``run.amendment >= 1``, D G-21); sweep, final and rand run in p2-p5, the anchor
+in p6. P1's kinds keep their Phase-2 rules, plus ``hfix: false``.
 
 Two layers (C G-11, D G-11; R20). A grid final's LR and Arm S's cap_S are known only mid-grid,
 so the committed (frozen) config carries them as null, and ``configs/derived/{run_id}.json``
@@ -75,9 +76,7 @@ from jepa_mu.models.recipes import RECIPE_NAMES, load_recipe, strict_yaml_load
 from jepa_mu.models.recipes import _freeze as freeze_recipe
 from jepa_mu.runner.plan import (
     ARMS,
-    CELLS_CSV,
     GRID_ANCHORS,
-    PHASES,
     RunId,
     parse_run_id,
     prediction_rows,
@@ -101,8 +100,9 @@ P1_MICRO_BATCH = 256  # P1 measures at 256 only (D G-9; base.yaml); an -mb id is
 
 # Grid kinds and where they run. P1's kinds (timing, smoke, shape, s_pilot) are the others.
 GRID_KINDS = ("sweep", "final", "anchor", "rand")
-GRID_PHASES = PHASES[2:]  # p2-p7
-RAND_PHASES = ("p2", "p3", "p4", "p5")  # Arm R runs in-phase with its cell (X2); no anchor R
+# The phases that run the grid cells: sweep, final and Arm R (in-phase with its cell, X2) run
+# here. P6 is the anchors only, so it has no sweep, final or anchor R; P7 trains nothing.
+CELL_PHASES = ("p2", "p3", "p4", "p5")
 ANCHOR_PHASE = "p6"
 ANCHOR_LR = 1e-3  # pr:1966: the anchor trains at the base LR, never swept
 SWEEP_LRS = {"lrA": 3e-4, "lrB": 1e-3, "lrC": 3e-3}  # C G-9: the point labels, ascending
@@ -426,9 +426,10 @@ def _rows() -> tuple[str, ...]:
     return tuple(prediction_rows())
 
 
-def _check(cfg: RunConfig, *, cells_csv: Path = CELLS_CSV) -> None:
+def _check(cfg: RunConfig, *, cells_csv: Path | None = None) -> None:
     """Cross-field identity checks (module docstring, "Strictness"), then the kind's rules.
-    ``cells_csv`` reaches ``seed_cell_int``: a G3-swapped cell's position lives there."""
+    ``cells_csv`` reaches ``seed_cell_int``: a G3-swapped cell's position lives there (None:
+    ``plan.CELLS_CSV``, resolved there at call time)."""
     r = cfg.run
     try:
         rid = parse_run_id(r.run_id)
@@ -523,7 +524,13 @@ def _check_kind(cfg: RunConfig, rid: RunId) -> None:
         return
     rule = _grid_rule(cfg)
     need = functools.partial(_need, rule)
-    need(r.phase in GRID_PHASES, f"run.phase {r.phase!r}; grid kinds run in p2-p7")
+    phases = (ANCHOR_PHASE,) if r.kind == "anchor" else CELL_PHASES
+    need(r.phase in phases, f"run.phase {r.phase!r}, want one of {phases}")
+    # D G-21 (R-T2b): every grid config is frozen under an amendment; P1's kinds never are
+    need(
+        r.amendment is not None and r.amendment >= 1,
+        f"run.amendment = {r.amendment}, want >= 1 (D G-21: a grid config names its amendment)",
+    )
     need(h.max_steps is None, f"horizon.max_steps = {h.max_steps}, want null")
     if r.kind == "anchor":  # the anchor's E is cifar100's 200, never null
         sched_ok, sched_want = h.schedule_epochs == e_cap, f"dataset.epoch_cap = {e_cap}"
@@ -534,17 +541,30 @@ def _check_kind(cfg: RunConfig, rid: RunId) -> None:
         sched_ok, sched_want = h.schedule_epochs == e_cap, f"dataset.epoch_cap = {e_cap}"
     sched = f"horizon.schedule_epochs = {h.schedule_epochs}, want {sched_want}"
     max_is = f"horizon.max_epochs = {h.max_epochs}, want"
-    hfix_s0 = f"horizon.hfix is {h.hfix} at seed {r.seed}; it is true exactly at seed 0"
     lr_is, cap_is = f"lr = {cfg.lr}, want", f"compute_cap_gpu_s = {cfg.compute_cap_gpu_s}, want"
     derived = "null (the derived layer supplies it)"
+
+    def seed0_continuation() -> None:
+        # R-T2a, the P final and the anchor: hfix => seed 0 (C §6 item 15), and seed 0 without
+        # hfix => amendment >= 2. Ladder item 3 drops the seed-0 continuation by amendment (C G-15;
+        # 05:1052-1054; Task 23's drop_continuation(..., amendment=N)); amendment 1 freezes it on.
+        need(
+            not h.hfix or r.seed == 0,
+            f"horizon.hfix is true at seed {r.seed}; only seed 0 continues (C §6 item 15)",
+        )
+        need(
+            h.hfix or r.seed != 0 or r.amendment >= 2,
+            f"horizon.hfix is false at seed 0 under amendment {r.amendment}; dropping the "
+            f"continuation is ladder item 3, from amendment 2 on (C G-15)",
+        )
+
     if rule == "P final":
         need(sched_ok, sched)
         need(h.max_epochs == h.schedule_epochs, f"{max_is} horizon.schedule_epochs")
         need(h.plateau_stop, "horizon.plateau_stop is false, want true")
-        need(h.hfix == (r.seed == 0), hfix_s0)
+        seed0_continuation()
         need(cfg.lr is None, f"{lr_is} {derived}")
         need(cfg.compute_cap_gpu_s is None, f"{cap_is} null (Arm P has no compute cap)")
-        need(r.amendment is not None, "run.amendment absent, want >= 1 (D G-21)")
     elif rule == "S final":
         need(sched_ok, sched)
         need(h.max_epochs == 3 * h.schedule_epochs, f"{max_is} 3 x schedule_epochs")
@@ -567,17 +587,15 @@ def _check_kind(cfg: RunConfig, rid: RunId) -> None:
         cap_want = derived if r.arm == "sup" else "null (Arm P has no compute cap)"
         need(cfg.compute_cap_gpu_s is None, f"{cap_is} {cap_want}")
     elif rule == "anchor":
-        need(r.phase == ANCHOR_PHASE, f"run.phase {r.phase!r}, want {ANCHOR_PHASE}")
         need(r.arm == "jepa", f"run.arm {r.arm!r}, want jepa (the anchor trains Arm P only)")
         need(rid.cell_id in GRID_ANCHORS, f"cell {rid.cell_id} is not one of {GRID_ANCHORS}")
         need(sched_ok, sched)
         need(h.max_epochs == h.schedule_epochs, f"{max_is} horizon.schedule_epochs")
         need(h.plateau_stop, "horizon.plateau_stop is false, want true (the P protocol)")
-        need(h.hfix == (r.seed == 0), hfix_s0)
+        seed0_continuation()
         need(cfg.lr == ANCHOR_LR, f"{lr_is} {ANCHOR_LR} (never swept)")
         need(cfg.compute_cap_gpu_s is None, f"{cap_is} null (Arm P has no compute cap)")
     else:  # rand: an eval-only child that trains nothing (R2)
-        need(r.phase in RAND_PHASES, f"run.phase {r.phase!r}, want one of {RAND_PHASES}")
         need(cfg.lr is None, f"{lr_is} null (Arm R trains nothing)")
         need(cfg.compute_cap_gpu_s is None, f"{cap_is} null")
         need(sched_ok, sched)
@@ -667,7 +685,7 @@ def _load_derived(path: Path) -> dict:
     return doc
 
 
-def from_dict(d: Mapping[str, Any], *, cells_csv: Path = CELLS_CSV) -> RunConfig:
+def from_dict(d: Mapping[str, Any], *, cells_csv: Path | None = None) -> RunConfig:
     """Type-check ``d`` (a frozen layer) against ``RunConfig`` and its parts, then the identity
     and kind checks. ``cells_csv`` is where ``_check`` reads grid positions from (G3's file)."""
     cfg = _build("", RunConfig, d)
@@ -709,7 +727,7 @@ def read_run_config(
     *,
     root: Path = CONFIGS,
     derived: Path | None = None,
-    cells_csv: Path = CELLS_CSV,
+    cells_csv: Path | None = None,
 ) -> RunConfig:
     """Strictly load a resolved config and type it; its ``backbone`` block must still be the
     frozen ``root/backbones/<bb>.yaml`` block, value for value and type for type.
