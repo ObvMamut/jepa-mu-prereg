@@ -4,7 +4,7 @@ Every run directory here is synthetic: a committed P1 config copied in as ``conf
 run.py copy), a ``train_summary.json``, a ``train_log.csv`` written through ``utils.log.CsvLog``
 with the loop's 17 columns, and a ``mediators.jsonl`` written through ``utils.log.JsonlLog`` as
 ``asdict(Snapshot) | {"encoder": "online"}``. Those are the formats the parallel tasks (9, 14b)
-write, so these tests pin what ``analysis.p1`` reads without importing the loop or the runner.
+write, so these tests pin what ``analysis.p1`` reads without running the loop or the runner.
 The builders live in ``tests/fixtures/p1_runs.py`` (plan Task 7), shared with the G3 tests. Task 7
 adds the S-pilot reader, A14's late window (RD-D6, attempts per R18) and ``p1_complete``.
 ``analysis.p1`` imports ``runner.run`` (for ``read_status``) and ``runner.queue`` (for
