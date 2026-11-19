@@ -512,10 +512,10 @@ All values were computed on the CPU on synthetic data, via `uv run --frozen --of
   | forda | 2048 | 8 | 256 × 15 | `b775172b1ac63b4e` |
   | sc35 | 2048 | 8 | 256 × 32 | `806cf89bdc5cf081` |
   | adult | 2048 | 8 | 256 × 7 | `e148c68fd9b8d78b` |
-  | cifar100 | 2048 | 8 | 256 × 6–8 (per batch) | `d6f43ec58d209e45` |
+  | cifar100 | 2048 | 8 | 256 × 6–15 (per batch; union {6,7,8,9,10,13,15} over both draws) | `d6f43ec58d209e45` |
   | wafer | 900 | 4 | 256 × 9; last 132 × 9 | `c31b5ce558599578` |
 
-  The anchor's views keep only 6–8 of its 64 tokens, because the multiblock context is the minimum
+  The anchor's views keep only 6–15 of its 64 tokens (Task 8 measured {6,7,8,9,10,13,15}), because the multiblock context is the minimum
   over the batch. Its MRR will be low but should beat chance.
 
 **Attentive probe**
