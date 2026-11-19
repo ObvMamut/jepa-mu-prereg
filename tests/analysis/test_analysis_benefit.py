@@ -396,6 +396,23 @@ LAT_P = 100.0 * (1050 / 2000)
 LAT_S = 100.0 * (1027 / 2000)
 
 
+def test_r_x10d_point_small_arms():
+    """R-X10d: ``_point`` takes Δ, s_pooled and d from ``stats.cell_parts`` once m = n_P + n_S - 2
+    >= 1; with one run per arm (an incomplete cell's kNN d, G9) s_pooled and d stay NaN and Δ is
+    the plain difference, as before the refactor. J·d needs m >= 2."""
+    one = benefit._point(np.array([71.2]), np.array([70.4]))
+    assert one.delta == 71.2 - 70.4 and type(one.delta) is float
+    assert all(math.isnan(x) for x in (one.s_p, one.s_s, one.s_pooled, one.d, one.jd))
+    p, s = np.array([71.2]), np.array([70.4, 70.9])
+    two = benefit._point(p, s)
+    assert (two.delta, two.s_pooled, two.d) == stats.cell_parts(p, s)
+    assert math.isnan(two.s_p) and two.s_s == math.sqrt(stats.var1(s)) and math.isnan(two.jd)
+    p, s = np.array([71.2, 71.45, 71.05]), np.array([70.9, 71.3, 70.6, 70.2, 70.75])
+    full = benefit._point(p, s)
+    assert (full.delta, full.s_pooled, full.d) == stats.cell_parts(p, s)
+    assert full.jd == stats.hedges_j(6) * full.d
+
+
 def test_x10b_degenerate_cell_not_resolvable():
     """X10b (G10): every P run at a and every S run at b != a, on the accuracy lattice, is a
     constant cell. Every resampled arm mean is then exactly a or b (``stats.arm_mean``), so the

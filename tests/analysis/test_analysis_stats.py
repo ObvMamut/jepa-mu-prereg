@@ -781,8 +781,10 @@ _D_PRIMITIVES = ("pooled_sd", "cohen_d")
 
 def _references_by_function(source: str, names: tuple[str, ...]) -> set[tuple[str, str]]:
     """``{(innermost enclosing def, name)}`` for every reference to one of ``names`` in
-    ``source``: a bare name or an attribute (``stats.cohen_d``). A ``def`` of the name is not a
-    reference; neither is a string or a docstring."""
+    ``source``: a bare name, an attribute (``stats.cohen_d``), an import of it (``from ..stats
+    import pooled_sd as psd``: the alias, so a renamed binding is still seen) or a ``getattr``
+    whose name is a constant (``getattr(stats, "cohen_d")``). A ``def`` of the name is not a
+    reference; neither is any other string or a docstring."""
     found: set[tuple[str, str]] = set()
 
     def visit(node: ast.AST, fn: str) -> None:
@@ -794,6 +796,16 @@ def _references_by_function(source: str, names: tuple[str, ...]) -> set[tuple[st
                 found.add((fn, child.id))
             elif isinstance(child, ast.Attribute) and child.attr in names:
                 found.add((fn, child.attr))
+            elif isinstance(child, ast.alias) and child.name in names:
+                found.add((fn, child.name))
+            elif (
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Name)
+                and child.func.id == "getattr"
+            ):
+                for arg in child.args[1:2]:
+                    if isinstance(arg, ast.Constant) and arg.value in names:
+                        found.add((fn, arg.value))
             visit(child, fn)
 
     visit(ast.parse(source), "<module>")
@@ -811,22 +823,71 @@ def test_x10c_reference_detector():
         "        return pooled_sd()\n"
         "    return stats.cohen_d(1)\n"
         "\n"
+        "def h():\n"
+        "    from jepa_mu.analysis.stats import pooled_sd as psd\n"
+        "    return psd()\n"
+        "\n"
+        "def k(name):\n"
+        "    return getattr(stats, 'cohen_d', None)(1) + getattr(stats, name)(2)\n"
+        "\n"
+        "from jepa_mu.analysis.stats import cohen_d as cd\n"
+        "from jepa_mu.analysis import stats as pooled\n"
         "y = 'pooled_sd'\n"
     )
-    assert _references_by_function(src, _D_PRIMITIVES) == {("f", "cohen_d"), ("g", "pooled_sd")}
+    assert _references_by_function(src, _D_PRIMITIVES) == {
+        ("f", "cohen_d"),
+        ("g", "pooled_sd"),
+        ("h", "pooled_sd"),  # an import alias (``as psd``) names the primitive it binds
+        ("k", "cohen_d"),  # getattr with the name as a constant
+        ("<module>", "cohen_d"),
+    }
 
 
 def test_x10c_cell_d_single_home():
-    """X10c (X0.2): "d* of a (resampled) cell" has one implementation, ``stats.cell_d``.
+    """X10c / R-X10d (X0.2): a (resampled) cell's Δ, s_pooled and d have one implementation,
+    ``stats.cell_parts``.
 
     Across every analysis module (a glob, so the H3-H5 modules are covered the day they land),
-    ``pooled_sd`` and ``cohen_d`` are used only inside ``stats.cell_d`` and ``benefit._point``
-    (the point estimate, which needs Δ and s_pooled separately); ``confirm`` calls ``cell_d``."""
+    ``pooled_sd`` and ``cohen_d`` are used only inside ``stats.cell_parts``. ``cell_d`` (its d)
+    is used by ``half_d`` and confirm's H1 replicates, and ``benefit`` takes the point estimate
+    and its bootstrap replicates from ``cell_parts``."""
     files = sorted(ANALYSIS_DIR.glob("*.py"))
     assert {"stats.py", "benefit.py", "confirm.py"} <= {p.name for p in files}
     uses = {p.name: _references_by_function(p.read_text("utf-8"), _D_PRIMITIVES) for p in files}
-    assert uses.pop("stats.py") == {("cell_d", "pooled_sd"), ("cell_d", "cohen_d")}
-    assert uses.pop("benefit.py") == {("_point", "pooled_sd"), ("_point", "cohen_d")}
+    assert uses.pop("stats.py") == {("cell_parts", "pooled_sd"), ("cell_parts", "cohen_d")}
     assert {name: refs for name, refs in uses.items() if refs} == {}
-    confirm_src = (ANALYSIS_DIR / "confirm.py").read_text("utf-8")
-    assert _references_by_function(confirm_src, ("cell_d",)) == {("_replicate_rho", "cell_d")}
+    src = {p.name: p.read_text("utf-8") for p in files}
+    assert _references_by_function(src["stats.py"], ("cell_parts", "cell_d")) == {
+        ("cell_d", "cell_parts"),
+        ("half_d", "cell_d"),
+    }
+    assert _references_by_function(src["confirm.py"], ("cell_d",)) == {("_replicate_rho", "cell_d")}
+    assert _references_by_function(src["benefit.py"], ("cell_parts", "cell_d")) == {
+        ("_point", "cell_parts"),
+        ("cell_benefit", "cell_parts"),
+    }
+
+
+def test_r_x10d_cell_parts():
+    """R-X10d: ``cell_parts`` is (Δ, s_pooled, d), scalar floats for 1-D runs and (B,) arrays for
+    a (B, n) stack, and its s_pooled tells s* = 0 from s* > 0 where d alone cannot (Δ* = 0)."""
+    assert " ".join(stats.cell_parts.__doc__.split()).startswith(
+        "The one Δ, s_pooled and d of a (resampled) cell: H1 (via cell_d), H3/H4 (secondary), H5"
+        " (robustness) and benefit all call this."
+    )
+    p, s = np.array([71.2, 71.45, 71.05]), np.array([70.9, 71.3, 70.6])
+    delta, sd, d = stats.cell_parts(p, s)
+    assert all(type(v) is float for v in (delta, sd, d))
+    assert delta == p.mean() - s.mean()
+    assert sd == math.sqrt((((p - p.mean()) ** 2).sum() + ((s - s.mean()) ** 2).sum()) / 4)
+    assert d == delta / sd == stats.cell_d(p, s)
+    # Δ* = 0 twice: equal constant arms (s* = 0), and equal non-constant arms (s* > 0).
+    reps = np.array([[71.2] * 3, [71.0, 71.2, 71.4]])
+    delta, sd, d = stats.cell_parts(reps, reps)
+    assert delta.shape == sd.shape == d.shape == (2,)
+    np.testing.assert_array_equal(delta, [0.0, 0.0])
+    np.testing.assert_array_equal(d, [0.0, 0.0])  # d cannot tell the two apart ...
+    assert sd[0] == 0.0 < sd[1]  # ... s_pooled can, so H3 can discard the s* = 0 replicate
+    np.testing.assert_array_equal(stats.cell_d(reps, reps), d)
+    with pytest.raises(ValueError, match="run axes must be last"):
+        stats.cell_parts(reps, reps[0])

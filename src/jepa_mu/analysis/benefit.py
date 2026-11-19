@@ -327,22 +327,22 @@ def cell_flagged_k(results: Sequence[Mapping[str, str]], cell_id: str) -> int:
 def _point(rp: np.ndarray, rs: np.ndarray) -> _Point:
     """Δ, s_P, s_S, s_pooled, d and J·d from the per-run accuracies of each arm (1-D, points).
 
-    X10c: the d of ``stats.cell_d``, built from the same primitives because Δ and s_pooled are
-    reported too: Δ from ``stats.arm_mean``, s_P and s_S as ``sqrt(stats.var1)``, s_pooled from
-    ``stats.pooled_sd`` and d from ``stats.cohen_d``. X10b: each is exact on a constant arm (SD
-    0.0, not a rounding residue), so G10's zero tests downstream see true zeros; on any other arm
-    they are the plain mean and ``np.std(ddof=1)``, bit for bit. s_pooled is from sums of squares,
-    so an arm with one run contributes 0 rather than NaN (G10); s of a one-run arm is NaN
-    (undefined), and s_pooled is NaN with fewer than 3 runs in all. d follows
-    ``stats.cohen_d``'s degenerate-denominator rule; it is NaN only when s_pooled is.
+    X10c / R-X10d: Δ, s_pooled and d are ``stats.cell_parts``, the one home of a cell's d; s_P
+    and s_S are ``sqrt(stats.var1)``. X10b: each is exact on a constant arm (SD 0.0, not a
+    rounding residue), so G10's zero tests downstream see true zeros; on any other arm they are
+    the plain mean and ``np.std(ddof=1)``, bit for bit. s_pooled is from sums of squares, so an
+    arm with one run contributes 0 rather than NaN (G10); s of a one-run arm is NaN (undefined).
+    With fewer than 3 runs in all (one per arm) s_pooled and d are NaN and Δ is the plain
+    difference of the arm means. d follows ``stats.cohen_d``'s degenerate-denominator rule.
     """
     n_p, n_s = rp.size, rs.size
-    delta = float(stats.arm_mean(rp) - stats.arm_mean(rs))
+    m = n_p + n_s - 2
+    if m >= 1:
+        delta, s_pooled, d = stats.cell_parts(rp, rs)
+    else:  # one run per arm: no s_pooled, so no d
+        delta, s_pooled, d = stats.arm_mean(rp) - stats.arm_mean(rs), math.nan, math.nan
     s_p = math.sqrt(stats.var1(rp)) if n_p >= 2 else math.nan
     s_s = math.sqrt(stats.var1(rs)) if n_s >= 2 else math.nan
-    m = n_p + n_s - 2
-    s_pooled = stats.pooled_sd(rp, rs) if m >= 1 else math.nan
-    d = math.nan if math.isnan(s_pooled) else float(stats.cohen_d(delta, s_pooled))
     jd = stats.hedges_j(m) * d if m >= 2 else math.nan
     return _Point(delta, s_p, s_s, s_pooled, d, jd)
 
@@ -488,8 +488,8 @@ def cell_benefit(
     # resolvable. Every non-constant row gets the plain mean and np.var(ddof=1), bit for bit; a
     # resampled probe row that happens to be constant (jp = [k, k, k]) gets its exact value.
     mean_p, mean_s = stats.arm_mean(run_p), stats.arm_mean(run_s)
-    delta_star = mean_p - mean_s
-    d_star = stats.cell_d(run_p, run_s)  # X10c: the one d* of a resampled cell; G10 for s* = 0
+    # X10c / R-X10d: the one Δ* and d* of a resampled cell (Δ* is mean_p - mean_s); G10 for s* = 0.
+    delta_star, _, d_star = stats.cell_parts(run_p, run_s)
 
     hy = hybrid_interval(pt.delta, stats.var1(mean_p), stats.var1(mean_s), pt.s_p, pt.s_s)
     var_delta = stats.var1(delta_star)

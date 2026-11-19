@@ -38,8 +38,8 @@ The pieces
   s_pooled, Cohen's d with the degenerate-denominator rule, H3's expected mean squares, the Spearman-Brown step and the 30
   disattenuation splits of the global gate, and the report-only order-statistic band.
 * **Arms (X10b, X10c).** :func:`arm_mean`, :func:`sum_sq` and :func:`var1` are the mean, sum of
-  squares and ddof=1 variance over the last axis, exact on constant data; :func:`cell_d` is the
-  one d* of a (resampled) cell.
+  squares and ddof=1 variance over the last axis, exact on constant data; :func:`cell_parts` is
+  the one (Δ, s_pooled, d) of a (resampled) cell, and :func:`cell_d` its d.
 
 Floating point at the thresholds (RD-B9). H1 compares ρ with 0.5 and 0, H2 compares BA with
 0.75. A single untied Spearman and a BA land exactly on those values when the exact answer does
@@ -613,8 +613,8 @@ def pooled_sd(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
     with ddof=1 variances, but a one-run arm contributes ``SS = 0`` instead of a NaN variance, so
     the 1P+3S split half gets ``sqrt(SS_S / 2)``. The SS are :func:`sum_sq`'s (X10b), so two
     constant arms give exactly 0.0, and :func:`cohen_d`'s zero test then sees a true zero. The one
-    home of this arithmetic: :func:`cell_d` and ``benefit``'s point estimate call it. Needs >= 1
-    run per arm and >= 3 in all. Returns a float for 1-D input.
+    home of this arithmetic is :func:`cell_parts` (R-X10d); every other caller goes through it.
+    Needs >= 1 run per arm and >= 3 in all. Returns a float for 1-D input.
     """
     p, s = np.asarray(acc_p, dtype=np.float64), np.asarray(acc_s, dtype=np.float64)
     if p.ndim < 1 or s.ndim < 1 or p.shape[:-1] != s.shape[:-1]:
@@ -626,18 +626,32 @@ def pooled_sd(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
     return float(out) if out.ndim == 0 else out
 
 
-def cell_d(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
-    """The one d* of a (resampled) cell: H1, H3/H4 (secondary) and H5 (robustness) all call this.
+CellParts = tuple[float | np.ndarray, float | np.ndarray, float | np.ndarray]
 
-    ``cohen_d(arm_mean(p) - arm_mean(s), pooled_sd(p, s))`` on the per-run accuracies (points),
-    the runs on the **last axis** with any matching leading shape, so one call serves a cell
-    (1-D) and a stack of bootstrap replicates ((B, n_P) with (B, n_S)). X10c: d is spelled here
-    once (X0.2); ``benefit``'s point estimate builds the same d from the same primitives, because
-    it also reports Δ and s_pooled. Constant arms are exact (X10b): equal ones give d = 0.0,
-    different ones ±inf (G10), never a ratio of rounding residues. Returns a float for 1-D input.
+
+def cell_parts(acc_p: ArrayLike, acc_s: ArrayLike) -> CellParts:
+    """The one Δ, s_pooled and d of a (resampled) cell: H1 (via cell_d), H3/H4 (secondary), H5
+    (robustness) and benefit all call this.
+
+    ``(Δ, s_pooled, d)`` with ``Δ = arm_mean(p) - arm_mean(s)``, ``s_pooled = pooled_sd(p, s)``
+    and ``d = cohen_d(Δ, s_pooled)``, on the per-run accuracies (points). The runs are the **last
+    axis**, with any matching leading shape, so one call serves a cell (1-D: three floats) and a
+    stack of bootstrap replicates ((B, n_P) with (B, n_S): three (B,) arrays). X10c / R-X10d: Δ,
+    s_pooled and d are spelled here once (X0.2), and s_pooled is returned because d alone cannot
+    tell s* = 0 from s* > 0 at Δ* = 0 (both give d = 0.0), which H3 must (it discards a replicate
+    with any s* = 0 before d*). Constant arms are exact (X10b): s_pooled is then exactly 0.0, so
+    equal arms give d = 0.0 and different ones ±inf (G10), never a ratio of rounding residues.
     """
     sd = pooled_sd(acc_p, acc_s)  # validates the shapes before the means broadcast
-    return cohen_d(arm_mean(acc_p) - arm_mean(acc_s), sd)
+    delta = arm_mean(acc_p) - arm_mean(acc_s)
+    return delta, sd, cohen_d(delta, sd)
+
+
+def cell_d(acc_p: ArrayLike, acc_s: ArrayLike) -> float | np.ndarray:
+    """The d* of a (resampled) cell, ``cell_parts(acc_p, acc_s)[2]``, for a caller that needs d
+    alone (H1's replicates, the global gate's split halves). Same axes and returns as
+    :func:`cell_parts`."""
+    return cell_parts(acc_p, acc_s)[2]
 
 
 def half_d(acc_p: np.ndarray, acc_s: np.ndarray) -> float:
