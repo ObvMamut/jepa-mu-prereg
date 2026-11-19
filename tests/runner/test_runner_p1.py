@@ -682,6 +682,36 @@ def test_p1mb_refusals(tmp_path):
     assert _gen("--phase", "p1a", "--retry", f"{BASE}:128").returncode == 2
 
 
+def test_p1mb_refuses_a_smoke_run(tmp_path):
+    out = _p1a_dir(tmp_path)
+    snap = _tree(out)
+    for mulo in ("p1-cifar100-b1-jepa-s0-mulo", "p1-cifar100-b1-jepa-s0-muhi"):
+        with pytest.raises(p1.UsageRefusal, match="smoke"):
+            p1.write_p1mb({mulo: 128}, out_root=out)
+        assert _gen("--phase", "p1mb", "--retry", f"{mulo}:128", "--out", str(out)).returncode == 2
+    assert _tree(out) == snap
+
+
+def test_p1mb_tried_set_is_the_queue_not_the_json(tmp_path):
+    """M2: the retry list is rendered from p1mb.csv, so a lost or stale JSON cannot mislead."""
+    out = _p1a_dir(tmp_path)
+    p1.write_p1mb({BASE: 128}, out_root=out)
+    listing = out / "p1-mb-retries.json"
+    good = listing.read_bytes()
+    listing.write_text("{}\n", encoding="utf-8")  # a crash between the two writes, or an edit
+    with pytest.raises(p1.UsageRefusal, match="already retried"):
+        p1.write_p1mb({BASE: 128}, out_root=out)  # the queue says so, not the JSON
+    p1.write_p1mb({BASE: 64}, out_root=out)  # and the next retry renders the whole list again
+    assert json.loads(listing.read_text("utf-8")) == {BASE: [128, 64]}
+    listing.unlink()
+    p1.write_p1mb({"p1-sc35-b2-sup-s0-shape": 64}, out_root=out)
+    assert json.loads(listing.read_text("utf-8")) == {
+        BASE: [128, 64],
+        "p1-sc35-b2-sup-s0-shape": [64],
+    }
+    assert good != listing.read_bytes()
+
+
 def test_p1mb_refuses_an_unpinned_or_edited_base(tmp_path):
     out = _p1a_dir(tmp_path)
     _edit_lr(out / "runs" / f"{BASE}.yaml")

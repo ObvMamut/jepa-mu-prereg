@@ -32,8 +32,8 @@ is 0, since a restarted re-bench no longer starts on a cold GPU. The R16 eval-ti
 times extraction and the linear probe fits on both smoke runs' weights, ``max_resumes`` 1,
 charged to ``row1/eval``.
 
-Queue CSV (``configs/queues/p1a.csv``, ``p1b.csv``): ``order,run_id,kind,depends_on,
-max_resumes,budget_category``; ``kind`` is ``bench`` or ``train``. ``depends_on`` is a
+Queue CSV (``configs/queues/p1a.csv``, ``p1b.csv``, and ``p1c.csv`` / ``p1mb.csv`` below):
+``order,run_id,kind,depends_on,max_resumes,budget_category``; ``kind`` is ``bench`` or ``train``. ``depends_on`` is a
 ``;``-joined run-id list. The order sequences P1; the one dependency is ``p1-evaltiming`` on the
 two smoke runs, whose ``primary.pt`` it reads, so a failed smoke run holds it back instead of
 letting it fail on a missing file. Every train row's ``depends_on`` is empty.
@@ -56,7 +56,6 @@ Two more phases append instead of rewriting, so a later call never touches an ea
   time-cap exists) its S pilot.
 """
 
-import csv
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -70,6 +69,7 @@ from jepa_mu.runner.plan import (
     SMOKE_CELL,
     SMOKE_SUFFIXES,
     RunId,
+    _prediction_table,
     parse_run_id,
     prediction_rows,
     seed_cell_int,
@@ -305,8 +305,9 @@ def p1b_runs(
 
 def alternate_slugs() -> tuple[str, ...]:
     """The datasets that the frozen predictions mark ``role == alternate``, in file order."""
-    with repo_path(Path("prereg/predictions-v1.csv")).open(newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+    # plan's reader, not analysis.frozen.load_predictions (sha-checked): runner modules never
+    # import the analysis package, and the file is frozen by the prereg manifest anyway.
+    rows = _prediction_table(Path("prereg/predictions-v1.csv"))
     return tuple(dict.fromkeys(r["dataset"] for r in rows if r["role"] == "alternate"))
 
 
@@ -514,6 +515,19 @@ def _p1_queue_rows(out_root: Path) -> dict[str, dict[str, str]]:
     return found
 
 
+def _mb_tried(out: Path) -> dict[str, list[int]]:
+    """``{base_id: [N, ...]}`` from the ``-mbN`` train rows of ``queues/p1mb.csv``, in queue order.
+    The queue is the source of truth; ``p1-mb-retries.json`` is rendered from it, so a crash
+    between the two writes is healed by the next call."""
+    path = out / "queues" / "p1mb.csv"
+    tried: dict[str, list[int]] = {}
+    for row in genset.read_queue_rows(path) if path.exists() else []:
+        mb = parse_run_id(row["run_id"])
+        base = str(replace(mb, micro_batch=None))
+        tried.setdefault(base, []).append(mb.micro_batch)
+    return tried
+
+
 def write_p1mb(
     retries: Mapping[str, int], *, out_root: Path = CONFIGS, layers_root: Path = CONFIGS
 ) -> list[Path]:
@@ -534,7 +548,7 @@ def write_p1mb(
     runs_dir, listing = out / "runs", out / MB_RETRIES
     queued = _p1_queue_rows(out_root)
     pinned = genset.read_manifest(runs_dir / MANIFEST_NAME)
-    tried: dict[str, list[int]] = json.loads(listing.read_text("utf-8")) if listing.exists() else {}
+    tried = _mb_tried(out)  # from p1mb.csv's rows, the source of truth (M2)
     configs, rows = {}, []
     for base_id, n in retries.items():
         try:
@@ -565,7 +579,10 @@ def write_p1mb(
                 f"{base_id}: retried at {tried[base_id]} already; it falls back, never up"
             )
         mb_id = str(replace(rid, micro_batch=n))
-        d = to_dict(read_run_config(path, root=layers_root))
+        base_cfg = read_run_config(path, root=layers_root)
+        if base_cfg.run.kind == "smoke":  # smoke_pair.json and p1-evaltiming name the base ids
+            raise UsageRefusal(f"{base_id}: a smoke run has no micro-batch retry")
+        d = to_dict(base_cfg)
         d["run"]["run_id"], d["trainer"]["micro_batch"] = mb_id, n
         configs[mb_id] = to_dict(from_dict(d))  # the resolver's -mb check is the last word
         rows.append({**{k: row[k] for k in genset.ROW_FIELDS}, "run_id": mb_id})

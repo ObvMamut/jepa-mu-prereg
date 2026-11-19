@@ -82,6 +82,28 @@ def test_refuses_an_id_in_any_other_phases_queue(out):
     assert _tree(out) == snap  # all-or-nothing: p1-c was not written either
 
 
+def test_a_bench_row_collides_too(out):
+    """R-T16a: the collision covers every row id, whatever its kind and on either side."""
+    bench = {**_rows("p1-rebench")[0], "kind": "bench", "max_resumes": "0"}
+    _put(out, "p1x", ["p1-a-b1-jepa-s0"], extra=[bench])
+    snap = _tree(out)
+    with pytest.raises(ValueError, match="p1-rebench.*another phase"):  # bench against bench
+        _put(out, "p1y", ["p1-b-b1-jepa-s0"], extra=[bench])
+    clash = {**bench, "run_id": "p1-a-b1-jepa-s0"}
+    with pytest.raises(ValueError, match="p1-a-b1-jepa-s0.*another phase"):  # bench vs train
+        _put(out, "p1y", ["p1-b-b1-jepa-s0"], extra=[clash])
+    with pytest.raises(ValueError, match="p1-rebench.*another phase"):  # train vs bench
+        _put(out, "p1y", ["p1-rebench"])
+    assert _tree(out) == snap
+
+
+def test_one_queue_columns():
+    from jepa_mu.runner import queue
+
+    assert genset.QUEUE_COLUMNS is queue.QUEUE_COLUMNS
+    assert genset.ROW_FIELDS == queue.QUEUE_COLUMNS[1:]
+
+
 def test_refuses_a_changed_file_and_writes_nothing(out):
     _put(out, "p1x", ["p1-a-b1-jepa-s0"])
     cfg = out / "runs" / "p1-a-b1-jepa-s0.yaml"
@@ -93,8 +115,10 @@ def test_refuses_a_changed_file_and_writes_nothing(out):
     cfg.write_bytes(cfg.read_bytes().removesuffix(b"# edited\n"))
     queue = out / "queues" / "p1x.csv"
     queue.write_text(queue.read_text("utf-8") + "9,p1-x,train,,3,row1/timing\n", encoding="utf-8")
+    snap = _tree(out)
     with pytest.raises(FileExistsError, match="p1x.csv"):
         _put(out, "p1x", ["p1-a-b1-jepa-s0"])
+    assert _tree(out) == snap  # M9: the edited queue was not touched either
 
 
 def test_refuses_a_stale_config_and_a_foreign_pin(out):
