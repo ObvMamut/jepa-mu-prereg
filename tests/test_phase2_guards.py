@@ -77,11 +77,12 @@ def test_prep_versions_unchanged():
 
 
 def test_hash_only_passes():
+    # --no-sync: a check must never repair the venv it checks (uv run syncs by default).
     cmd = [
         "env", "-i", f"HOME={os.environ['HOME']}", f"PATH={os.environ['PATH']}",
         "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "MKL_NUM_THREADS=1",
-        "uv", "run", "--frozen", "--offline", "python", "-I", "-m", "jepa_mu.mu.verify",
-        "--hash-only",
+        "uv", "run", "--frozen", "--offline", "--no-sync", "python", "-I", "-m",
+        "jepa_mu.mu.verify", "--hash-only",
     ]  # fmt: skip
     r = subprocess.run(cmd, cwd=REPO, check=False, capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
