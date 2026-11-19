@@ -1257,12 +1257,12 @@ def read_g3(path: Path) -> G3Result                  # the exact inverse of writ
 **`tools/g3.py`:** refuses unless `p1_complete(...) == []` and the ledger's G2 entry reads pass or "proceed, recorded as failed"; `micro_batch` None refuses with `M4 needed: gen_configs --phase p1mb --retry RUN_ID:128` (X6); D < 0.85 is printed for the user and not applied (X8).
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_walk_scenario_h` (D T-7, **re-pinned from Task 18's merged model**, R-T18a–d supersede the pre-reading digest figures; the controller fills the exact values at Task 28 dispatch): the choice is **L0-B** unless the re-derived (i) headroom says otherwise, and L2-x = L1-x.
-  - `test_walk_sc_fix` (D T-8, re-pinned from Task 18's merged model): high validation → L0-C; B2/B3 ×1.25 → L0-C (values filled at dispatch).
+  - `test_walk_scenario_h` (D T-7, **re-pinned**: R-T18a–e supersede the pre-reading digest figures): every value is `tests/fixtures/g3_scenario_h.py` `T28_PINS["T-7"]` (independent oracle, re-derived by review). The choice is **L0-B**, headroom 1.393/32.976; L1 drops jannis (slot cost per pr:2313–2318, including the sweep's truncation extraction); L2-x = L1-x.
+  - `test_walk_sc_fix` (D T-8, re-pinned): high validation → L0-C 171.843/197.492; B2/B3 ×1.25 (Arm P only, closure-register mB) → L0-C 178.873/206.334; values from `T28_PINS["T-8"]`.
   - `test_l2_reachable` (D T-9): L1-A (ii) = 243 ✗ and L2-A (ii) = 235 ✓, so the walk picks L2-A.
   - `test_l1_drop_tie` (D T-11): {adult 20.0, helena 20.0, jannis 19.0} → adult; {19.0, 20.0, 20.0} → helena.
   - `test_one_class_domains` (D T-13): 0 under any L1 drop gives ≤ 3 scored domains; {adult, higgs} gives ≤ 2.
-  - `test_g2_debug_coupling` (D T-21, re-pinned from Task 18's merged model): +5.0 h of `row2/g2-debug` → L0-B ✗, L0-C ✓ (values filled at dispatch).
+  - `test_g2_debug_coupling` (D T-21, re-pinned): +5.0 h of `row2/g2-debug` → L0-B 183.607 ✗, L0-C 172.271 ✓; values from `T28_PINS["T-21"]`.
   - `test_tab_id_clauses`: one synthetic slot per infeasibility reason (L2-C budget, a 49-epoch time cap, a 3.4 GiB peak, OOM at mb 64, a crash that recurs once) gives that `reason`; a feasible slot gives `ok`.
   - `test_tab_replacement_order`: with higgs and aloi both feasible, higgs is chosen; neither feasible → the primary becomes `dropped`; a second infeasible primary → `trigger` True.
   - `test_two_datasets_per_domain`: a swap set leaving a domain with 1 in-grid dataset raises `G3Refused`; `longest_epoch_s` is the maximum measured epoch.
