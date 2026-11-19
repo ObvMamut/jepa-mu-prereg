@@ -875,7 +875,7 @@ class H4Result:
 class AnchorResult: ci: Mapping[str, tuple[float, float]]; ok: bool
 # h3_components is provided by Task 6 (analysis/stats.py); Task 14 builds the unbalanced-grid mean squares (RD-B4) and calls it.
 # Replicates with ±inf d* or a constant split-half vector raise in Task 6's primitives: Task 14/29 count and discard them.
-def h3_components(ms_b: float, ms_d: float, ms_bc: float, v_bar: float, n_b: int, n_d: int) -> dict  # from Task 6
+def h3_components(ms_b: float, ms_d: float, ms_bc: float, v_bar: float, coef_b: float, coef_d: float) -> dict  # Task 6; widened by R-T14b (Henderson III coefficients; ems_decomposition passes n_D, n_B)
 def h3(cells, *, h1_pass: bool, b: int = B_H3) -> H3Result
     # analysis_rng(4); no dataset draw; resample_cell on every complete grid cell, domain then cell_id order (RD-B2);
     # RD-B4: MS values computed without incomplete cells, which are listed in `incomplete` and disclosed;
