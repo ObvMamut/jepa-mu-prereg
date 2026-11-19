@@ -16,7 +16,9 @@ the per-cell sampling noise ε as a *known* error stratum, estimated by expected
 
     σ²_B = (MS_B - MS_BC)/n_D,   σ²_D = (MS_D - MS_BC)/n_B,   σ²_BC = MS_BC - v̄
 
-A negative component is set to 0 and reported; the shares are over σ²_B + σ²_D + σ²_BC.
+on the full grid (n_D and n_B are the balanced EMS coefficients; a grid with a cell left out
+uses its own, below). A negative component is set to 0 and reported; the shares are over
+σ²_B + σ²_D + σ²_BC.
 
 * **(a)** passes when the main effects hold >= 60% of that sum; the grid is *interaction
   dominated* (the falsifier) when σ²_BC > σ²_B + σ²_D, both on the zeroed components; and when all
@@ -43,19 +45,26 @@ known error stratum, not something the replicate re-estimates.
   over the complete cells, and every other cell keeps its draws.
 
 With a cell left out the backbone x dataset layout is unbalanced, and the balanced formulas
-(``stats.ems_decomposition``) no longer apply. Its mean squares come from the least-squares fit of
-the additive model d = m + α_b + β_c on the cells that remain (the "fitting constants" method)::
+(``stats.ems_decomposition``) no longer apply. RD-B4 (R-T14b) fixes Henderson's method III. The
+mean squares come from the least-squares fit of the additive model d = m + α_b + β_c on the N
+cells that remain (the "fitting constants")::
 
     MS_B  = ||ŷ_add - ŷ_dataset||² / (n_B - 1)       (backbones, adjusted for datasets)
     MS_D  = ||ŷ_add - ŷ_backbone||² / (n_D - 1)      (datasets, adjusted for backbones)
     MS_BC = ||d - ŷ_add||² / (N - n_B - n_D + 1)     (the residual: interaction + noise)
 
-where ŷ_dataset (ŷ_backbone) are the cells' dataset (backbone) means. On a balanced grid these are
-exactly the balanced mean squares; with one cell missing they equal Yates' classical missing-plot
-estimates (the tests check both). n_B and n_D stay the counts of backbones and datasets in the
-layout, as the frozen formula has them. (The exact EMS coefficient of σ²_B becomes
-(N - n_D)/(n_B - 1), 7.5 rather than 8 with one cell missing from 3 x 8; the frozen formula's
-n_D is kept, and the cell is disclosed.)
+where ŷ_dataset (ŷ_backbone) are the cells' dataset (backbone) means. The components then solve
+that layout's own expected mean squares, E[MS_B] = σ²_e + k_B σ²_B and E[MS_D] = σ²_e + k_D σ²_D
+(σ²_e = σ²_BC + v̄, E[MS_BC] = σ²_e), with::
+
+    k_B = (N - n_D)/(n_B - 1),   k_D = (N - n_B)/(n_D - 1)
+
+passed to ``stats.h3_components`` as its coefficients and reported as ``coef_b``, ``coef_d``.
+One cell missing from 3 x 8 gives 7.5 and 20/7. On a balanced grid N = n_B n_D, so k_B = n_D and
+k_D = n_B: the mean squares and the components are then exactly the filed balanced ones. With one
+cell missing the mean squares equal Yates' classical missing-plot estimates (the tests check
+both). Keeping n_D and n_B there would bias σ²_B and σ²_D low (6.25% and 4.8% for one missing
+cell of 3 x 8), toward the falsifier.
 
 **The bootstrap (analysis id 4, B = 2,000; RD-B2).** It draws no datasets: inference is
 conditional on the grid's datasets. Each replicate resamples every complete cell with
@@ -63,8 +72,11 @@ conditional on the grid's datasets. Each replicate resamples every complete cell
 the three (b) orders, and records the shares. Two kinds of replicate cannot give a share, and
 each is counted and left out of the percentiles, never silently dropped and never a crash:
 
-* ``discarded_replicates``: a cell of the layout had s* = 0 and Δ* != 0, so d* = ±inf, which
-  ``stats.ems_decomposition`` refuses by design (the screen is made here, before the call);
+* ``discarded_replicates``: a cell of the layout had s* = 0, so the replicate has no d scale
+  for it: d* is ±inf (Δ* != 0), which ``stats.ems_decomposition`` refuses by design, or G10's
+  conventional 0 (Δ* = 0), which is not a measurement on the d scale. This is the full-data rule
+  for a degenerate cell applied to the replicate; the screen is s* > 0, made here before the
+  call;
 * ``undefined_share_replicates``: every component was 0, so the shares are 0/0.
 
 No minimum number of surviving replicates is filed, so none is imposed: the counts are reported.
@@ -97,9 +109,10 @@ neither clause (controller ruling, 2026-11-18).
 
 **The CIs (analysis id 5, B = 10,000; RD-B2, RD-B3).** L1, L2 and the mediation gap
 |ρ(slope, d)| - |ρ(μ, d)| share one set of replicates. In each replicate and each domain, in the
-order TS, audio, tabular: draw ``pick = integers(0, n_ds, n_ds)`` over the domain's datasets in
-byte order, then for each copy, in pick order, resample its complete cells b1, b2, b3 with
-``stats.resample_cell_draw``. A cell's slope* is the mean of its seeds' slopes at that draw's
+order TS, audio, tabular: draw ``pick = integers(0, n_ds, n_ds)`` over the domain's datasets
+that have a complete cell, in byte order (RD-B4/I14: a dataset whose cells are all incomplete
+leaves the resampling before any draw, as in H1), then for each copy, in pick order, resample its
+complete cells b1, b2, b3 with ``stats.resample_cell_draw``. A cell's slope* is the mean of its seeds' slopes at that draw's
 ``ip``, the same P runs its d* is recomputed from, so slope and d move together as they would in a
 new experiment. A replicate whose correlation is undefined is left out of that statistic's
 percentile and counted in ``undefined_replicates`` (04 §7.5's executor reading).
@@ -120,16 +133,21 @@ closure Q2), each from its own stream ``analysis_rng(9, position)``: per replica
 slope whenever P(all 3 draws are it) = 1/27 > 0.025 holds (digest B T12): OK iff all 3 slopes > 0.
 
 RD-B2 also asks for the order-statistic band around each *decisive* bound (L1's and L2's lower
-bounds, and each anchor's): ``mc_fragile`` is True when the threshold 0 lies between the sorted
-replicates at ``stats.order_band``'s two ranks, so that another stream could put the bound on its
-other side. It is reported and never decides anything, and it draws nothing.
+bounds, and each anchor's): ``mc_fragile`` is True when the sorted replicates at
+``stats.order_band``'s two ranks give different answers to the bound's own decision ("> 0": L1
+and L2 fail at <= 0, an anchor is OK at > 0), that is s[lo] <= 0 < s[hi], so that another stream
+could put the bound on its other side. Equal answers at both ends cannot flip, as in H1 and H2.
+It is reported and never decides anything, and it draws nothing.
+
+The cells left out (``incomplete``, ``degenerate``) are listed by cell_id in byte order, as H1 and
+H2 list them; the draws run in domain order, then cell_id order.
 """
 
 from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, NamedTuple
@@ -151,6 +169,7 @@ from jepa_mu.analysis.frozen import (
     T_B,
 )
 from jepa_mu.analysis.stats import N_P, CellRuns
+from jepa_mu.runner.plan import GRID_ANCHORS
 
 H3Verdict = Literal["pass", "falsified", "not_estimable", "not_supported"]
 H4Verdict = Literal["pass", "scoping_null", "mechanism_null", "not_supported"]
@@ -183,6 +202,8 @@ class H3Result:
     mean_squares: Mapping[str, float]  # ms_b, ms_d, ms_bc of the layout (RD-B4)
     n_b: int
     n_d: int
+    coef_b: float  # RD-B4: σ²_B's EMS coefficient, k_B (n_D on a full grid)
+    coef_d: float  # RD-B4: σ²_D's EMS coefficient, k_D (n_B on a full grid)
     v_bar: float  # RD-B5, the full-data value, held fixed in every replicate
     share: float  # (σ²_B + σ²_D) / sum; NaN when every component is 0
     share_ci: tuple[float, float]
@@ -192,9 +213,9 @@ class H3Result:
     order_undefined: tuple[str, ...]  # domains with no 3-backbone order: neither clause
     alpha: Mapping[str, Mapping[str, float]]  # per domain, the fitted α̂_b (sum to 0)
     order_match_rate: Mapping[str, float]  # report only: matching share of kept replicates
-    incomplete: tuple[str, ...]  # RD-B4: left out of the mean squares, drew nothing
-    degenerate: tuple[str, ...]  # ruling: complete, s_pooled = 0; out of v̄ and the MS
-    discarded_replicates: int  # a ±inf d* in the layout (refused by ems_decomposition)
+    incomplete: tuple[str, ...]  # RD-B4: left out of the mean squares, drew nothing; byte order
+    degenerate: tuple[str, ...]  # ruling: complete, s_pooled = 0; out of v̄ and the MS; byte order
+    discarded_replicates: int  # a layout cell with s* = 0: no d scale in that replicate
     undefined_share_replicates: int  # every component 0 in the replicate (0/0 shares)
     verdict: H3Verdict
 
@@ -219,7 +240,7 @@ class H4Result:
     mu_beats_trajectory: bool  # exploratory flag (B R22)
     mc_fragile: Mapping[str, Mapping[str, bool]]  # RD-B2 band, "l1"/"l2" -> domain; report only
     undefined_replicates: Mapping[str, Mapping[str, int]]  # statistic -> domain -> count
-    incomplete: tuple[str, ...]  # RD-B4: not ranked, drew nothing
+    incomplete: tuple[str, ...]  # RD-B4: not ranked, drew nothing; byte order
     verdict: H4Verdict
 
 
@@ -247,20 +268,32 @@ def _ci(values: ArrayLike) -> tuple[float, float]:
     return (stats.pctl(v, 2.5), stats.pctl(v, 97.5)) if v.size else _NAN2
 
 
-def _mc_fragile(values: ArrayLike, threshold: float) -> bool:
-    """RD-B2 (report only): the threshold lies between the sorted replicates at the ranks of
-    ``stats.order_band(n, 0.025)``, clipped to the replicates there are. Draws nothing."""
+def _above_zero(x: float) -> bool:
+    """The decision of every decisive lower bound here: L1/L2 fail at <= 0, anchor OK at > 0."""
+    return x > 0
+
+
+def _mc_fragile(values: ArrayLike, decide: Callable[[float], bool]) -> bool:
+    """RD-B2 (report only): True iff the sorted replicates at the ranks of
+    ``stats.order_band(n, 0.025)`` (0-based, clipped to the replicates there are) give different
+    answers to ``decide``, the bound's own decision; for "> 0" that is s[lo] <= 0 < s[hi]. Equal
+    answers, including a degenerate distribution sitting on the threshold, cannot flip. Draws
+    nothing."""
     v = np.sort(np.asarray(values, dtype=np.float64))
     if not v.size:
         return False
-    lo, hi = stats.order_band(v.size, 0.025)
-    lo, hi = max(lo, 0), min(hi, v.size - 1)
-    return bool(v[lo] <= threshold <= v[hi])
+    lo, hi = (min(max(k, 0), v.size - 1) for k in stats.order_band(v.size, 0.025))
+    return decide(float(v[lo])) != decide(float(v[hi]))
+
+
+def _byte_order(ids: Iterable[str]) -> tuple[str, ...]:
+    """Cell ids listed in byte order, as H1 and H2 (Task 13) list them."""
+    return tuple(sorted(ids, key=str.encode))
 
 
 def _grid(cells: Sequence[CellInput]) -> list[CellInput]:
     """The grid cells, checked, in domain then ``cell_id`` order (RD-B2's order for every
-    cell-level draw and listing here)."""
+    cell-level draw here; the listings of cells left out are in byte order)."""
     seen: set[str] = set()
     for c in cells:
         if not isinstance(c, CellInput):
@@ -279,11 +312,17 @@ def _grid(cells: Sequence[CellInput]) -> list[CellInput]:
     return sorted(cells, key=lambda c: (DOMAIN_ORDER.index(c.domain), c.cell_id))
 
 
-def _d(runs: CellRuns) -> float:
-    """d of one (resampled) cell, as ``benefit`` computes it: Δ over the per-run means, divided
-    by the sums-of-squares s_pooled, with G10's rule for s_pooled = 0 (±inf, or 0 at Δ = 0)."""
+def _delta_s(runs: CellRuns) -> tuple[float, float]:
+    """Δ over the per-run means and the sums-of-squares s_pooled of one (resampled) cell, as
+    ``benefit`` computes them."""
     rp, rs = runs.acc_p.mean(axis=1), runs.acc_s.mean(axis=1)
-    return float(stats.cohen_d(float(rp.mean() - rs.mean()), stats.pooled_sd(rp, rs)))
+    return float(rp.mean() - rs.mean()), float(stats.pooled_sd(rp, rs))
+
+
+def _d(runs: CellRuns) -> float:
+    """d of one (resampled) cell, as ``benefit`` computes it: Δ / s_pooled, with G10's rule for
+    s_pooled = 0 (±inf, or 0 at Δ = 0)."""
+    return float(stats.cohen_d(*_delta_s(runs)))
 
 
 # --------------------------------------------------------------------------- H3 layout
@@ -332,11 +371,13 @@ def _group_means(fit: _Fit, axis: int) -> np.ndarray:
 
 
 def _unbalanced_mean_squares(d: Mapping[Key, float]) -> dict:
-    """RD-B4: the mean squares of a layout with cells left out (module docstring): backbones
-    adjusted for datasets, datasets adjusted for backbones, and the residual of the additive fit.
-    Each SS is a squared norm, so it is never negative. Raises ``ValueError`` when the cells left
-    are not an estimable layout (fewer than 2 backbones or datasets, disconnected, or no residual
-    df): that is a broken study, not a replicate to discard."""
+    """RD-B4 (Henderson's method III): the mean squares of a layout with cells left out (module
+    docstring): backbones adjusted for datasets, datasets adjusted for backbones, and the residual
+    of the additive fit; and the layout's EMS coefficients ``coef_b`` = k_B = (N - n_D)/(n_B - 1)
+    and ``coef_d`` = k_D = (N - n_B)/(n_D - 1). Each SS is a squared norm, so it is never
+    negative. Raises ``ValueError`` when the cells left are not an estimable layout (fewer than 2
+    backbones or datasets, disconnected, or no residual df): that is a broken study, not a
+    replicate to discard."""
     rows, cols = _axes(d)
     df_res = len(d) - len(rows) - len(cols) + 1
     fit = _additive_fit(d) if len(rows) >= 2 and len(cols) >= 2 and df_res >= 1 else None
@@ -345,25 +386,32 @@ def _unbalanced_mean_squares(d: Mapping[Key, float]) -> dict:
             f"H3: the {len(d)} cells left ({len(rows)} backbones x {len(cols)} datasets) are not "
             "an estimable layout for the mean squares"
         )
+    n, n_b, n_d = len(d), len(rows), len(cols)
     return {
-        "ms_b": float(((fit.fitted - _group_means(fit, 1)) ** 2).sum()) / (len(rows) - 1),
-        "ms_d": float(((fit.fitted - _group_means(fit, 0)) ** 2).sum()) / (len(cols) - 1),
+        "ms_b": float(((fit.fitted - _group_means(fit, 1)) ** 2).sum()) / (n_b - 1),
+        "ms_d": float(((fit.fitted - _group_means(fit, 0)) ** 2).sum()) / (n_d - 1),
         "ms_bc": float(((fit.y - fit.fitted) ** 2).sum()) / df_res,
-        "n_b": len(rows),
-        "n_d": len(cols),
+        "n_b": n_b,
+        "n_d": n_d,
+        "coef_b": (n - n_d) / (n_b - 1),  # RD-B4: k_B, = n_D on a full grid
+        "coef_d": (n - n_b) / (n_d - 1),  # RD-B4: k_D, = n_B on a full grid
     }
 
 
 def _decompose(d: Mapping[Key, float], v_bar: float) -> dict:
     """H3's components of one layout of finite d values: ``stats.ems_decomposition`` on a
-    balanced grid, otherwise RD-B4's mean squares through ``stats.h3_components``. The same keys
-    either way (``ms_*``, ``n_b``, ``n_d``, ``v_bar``, the components, ``raw``, ``zeroed``)."""
+    balanced grid (coefficients n_D, n_B), otherwise RD-B4's Henderson III mean squares and
+    coefficients through ``stats.h3_components``. The same keys either way (``ms_*``, ``n_b``,
+    ``n_d``, ``coef_b``, ``coef_d``, ``v_bar``, the components, ``raw``, ``zeroed``)."""
     rows, cols = _axes(d)
     if len(d) == len(rows) * len(cols):
         grid = np.array([[d[(b, c)] for c in cols] for b in rows], dtype=np.float64)
-        return stats.ems_decomposition(grid, v_bar)
+        ems = stats.ems_decomposition(grid, v_bar)
+        return {**ems, "coef_b": float(ems["n_d"]), "coef_d": float(ems["n_b"])}  # it passed
     ms = _unbalanced_mean_squares(d)
-    comp = stats.h3_components(ms["ms_b"], ms["ms_d"], ms["ms_bc"], v_bar, ms["n_b"], ms["n_d"])
+    comp = stats.h3_components(
+        ms["ms_b"], ms["ms_d"], ms["ms_bc"], v_bar, ms["coef_b"], ms["coef_d"]
+    )
     return {**ms, "v_bar": float(v_bar), **comp}
 
 
@@ -437,10 +485,10 @@ def h3(cells: Sequence[CellInput], *, h1_pass: bool, b: int = B_H3) -> H3Result:
         raise TypeError(f"h1_pass must be a bool (H1's verdict is pass), got {h1_pass!r}")
     b = _count(b)
     grid = _grid(cells)
-    incomplete = tuple(c.cell_id for c in grid if not c.benefit.complete)  # RD-B4
+    incomplete = _byte_order(c.cell_id for c in grid if not c.benefit.complete)  # RD-B4
     drawn = [c for c in grid if c.benefit.complete]  # RD-B2: domain, then cell_id order
     # Controller ruling (Task 14): s_pooled = 0 leaves no d scale (d = ±inf or 0, v_bar NaN).
-    degenerate = tuple(c.cell_id for c in drawn if not c.benefit.s_pooled > 0)
+    degenerate = _byte_order(c.cell_id for c in drawn if not c.benefit.s_pooled > 0)
     layout = [c for c in drawn if c.benefit.s_pooled > 0]
     if not layout:
         raise ValueError("H3: no complete cell with a d scale")
@@ -468,15 +516,17 @@ def h3(cells: Sequence[CellInput], *, h1_pass: bool, b: int = B_H3) -> H3Result:
     matched = dict.fromkeys(DOMAIN_ORDER, 0)
     discarded = undefined = 0
     for _ in range(b):
-        d_star = {}
+        delta_s = {}
         for c in drawn:
             rep = stats.resample_cell(rng, c.runs)
             if c.cell_id in where:  # a degenerate cell draws, and its d* is not used
-                d_star[c.cell_id] = _d(rep)
-        # Ruling (Task 14): ems_decomposition refuses a ±inf d*; screen, count, discard.
-        if not all(math.isfinite(v) for v in d_star.values()):
+                delta_s[c.cell_id] = _delta_s(rep)
+        # Rulings 1 and 2 (Task 14): a layout cell with s* = 0 has no d scale in this replicate
+        # (d* = ±inf, refused by ems_decomposition, or G10's 0 at Δ* = 0): count and discard.
+        if not all(s_star > 0 for _, s_star in delta_s.values()):
             discarded += 1
             continue
+        d_star = {i: float(stats.cohen_d(*ds)) for i, ds in delta_s.items()}
         shares = _shares(_decompose({where[i]: v for i, v in d_star.items()}, v_bar))
         if shares is None:
             undefined += 1
@@ -495,6 +545,8 @@ def h3(cells: Sequence[CellInput], *, h1_pass: bool, b: int = B_H3) -> H3Result:
         mean_squares=MappingProxyType({k: full[k] for k in ("ms_b", "ms_d", "ms_bc")}),
         n_b=full["n_b"],
         n_d=full["n_d"],
+        coef_b=full["coef_b"],
+        coef_d=full["coef_d"],
         v_bar=v_bar,
         share=math.nan if full_shares is None else full_shares["main"],
         share_ci=_ci(boot["main"]),
@@ -535,7 +587,8 @@ class _H4Cell(NamedTuple):
 class _H4Domain(NamedTuple):
     domain: str
     cells: tuple[_H4Cell, ...]  # its complete cells, cell_id order (the full-data statistics)
-    datasets: tuple[tuple[_H4Cell, ...], ...]  # per dataset (byte order): complete cells b1..b3
+    # per dataset with a complete cell (byte order): its complete cells b1..b3 (RD-B4/I14)
+    datasets: tuple[tuple[_H4Cell, ...], ...]
 
 
 def _three_slopes(v: object, cell_id: str) -> np.ndarray:
@@ -549,9 +602,10 @@ def _three_slopes(v: object, cell_id: str) -> np.ndarray:
 def _h4_layout(
     cells: Sequence[CellInput], slopes: Mapping[str, Sequence[float]]
 ) -> tuple[_H4Domain, ...]:
-    """Every grid domain, with its complete cells and its datasets (RD-B4: a dataset is a cluster
-    whatever its cells' state, and contributes its complete cells only). A complete cell's slopes
-    are required (a missing one is a ``KeyError``); other cells' are not read."""
+    """Every grid domain, with its complete cells and, in byte order, its datasets that have a
+    complete cell, each with its complete cells only (RD-B4/I14: a dataset whose cells are all
+    incomplete leaves the resampling before any draw, as Task 13's clusters). A complete cell's
+    slopes are required (a missing one is a ``KeyError``); other cells' are not read."""
     grid = _grid(cells)
     out = []
     for dom in DOMAIN_ORDER:
@@ -569,7 +623,7 @@ def _h4_layout(
             for c in dcells
             if c.benefit.complete
         ]
-        datasets = sorted({c.dataset for c in dcells})
+        datasets = sorted({h.dataset for h in usable}, key=str.encode)  # RD-B4/I14: a dataset with no complete cell leaves the resampling before any draw  # fmt: skip
         by_ds = tuple(
             tuple(sorted((h for h in usable if h.dataset == ds), key=lambda h: h.backbone))
             for ds in datasets
@@ -648,7 +702,7 @@ def h4(
     Arm P seeds' early-rank slopes, in seed order. Bootstrapped on ``analysis_rng(5)``."""
     b = _count(b)
     layout = _h4_layout(cells, slopes)
-    incomplete = tuple(c.cell_id for c in _grid(cells) if not c.benefit.complete)  # RD-B4
+    incomplete = _byte_order(c.cell_id for c in _grid(cells) if not c.benefit.complete)  # RD-B4
     point = {
         dom.domain: _h4_stats([(c.cell_id, c.mu, float(c.slopes.mean()), c.d) for c in dom.cells])
         for dom in layout
@@ -719,7 +773,7 @@ def h4(
         mu_beats_trajectory=mu_beats,
         mc_fragile=MappingProxyType(
             {
-                s: per_domain({dom: _mc_fragile(boot[s][dom], 0.0) for dom in DOMAIN_ORDER})
+                s: per_domain({dom: _mc_fragile(boot[s][dom], _above_zero) for dom in DOMAIN_ORDER})
                 for s in ("l1", "l2")
             }
         ),
@@ -744,6 +798,10 @@ def anchor_ok(
     """
     if not slopes_by_cell:
         raise ValueError("anchor_ok: no anchor cell")
+    if unknown := sorted(set(slopes_by_cell) - set(GRID_ANCHORS)):
+        raise ValueError(f"anchor_ok: {unknown} are not anchor cells {GRID_ANCHORS}")
+    if missing := sorted(set(slopes_by_cell) - set(positions)):
+        raise ValueError(f"anchor_ok: no position for {missing} (its row in results/cells.csv)")
     ci, fragile = {}, {}
     for cid in sorted(slopes_by_cell):
         s = _three_slopes(slopes_by_cell[cid], cid)
@@ -752,7 +810,7 @@ def anchor_ok(
         for r in range(B_MAIN):
             boot[r] = s[rng.integers(0, N_P, N_P)].mean()
         ci[cid] = _ci(boot)
-        fragile[cid] = _mc_fragile(boot, 0.0)
+        fragile[cid] = _mc_fragile(boot, _above_zero)
     return AnchorResult(
         ci=MappingProxyType(ci),
         ok=all(lo > 0 for lo, _ in ci.values()),  # "CI above 0": lower bound > 0 (closure Q2)

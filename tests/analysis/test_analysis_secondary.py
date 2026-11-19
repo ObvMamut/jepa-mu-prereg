@@ -106,15 +106,16 @@ MISMATCH = {"b1": 2.0, "b2": 1.0, "b3": 0.0}
 
 
 def test_rd_b5_b6_h3_t18():
-    """B T18: at MS_B 0.447819, MS_D 1.106164, MS_BC 1.490517 (n_b 3, n_d 8), v-bar 3.089428
-    (Var*(d*), the rejected reading) zeroes every component, so H3 is not estimable; the filed
-    v-bar 0.359567 (RD-B5) gives sigma2_BC 1.13095 > 0 = sigma2_B + sigma2_D, so falsified."""
+    """B T18: at MS_B 0.447819, MS_D 1.106164, MS_BC 1.490517 (n_b 3, n_d 8, so the EMS
+    coefficients are coef_b = n_d = 8 and coef_d = n_b = 3), v-bar 3.089428 (Var*(d*), the
+    rejected reading) zeroes every component, so H3 is not estimable; the filed v-bar 0.359567
+    (RD-B5) gives sigma2_BC 1.13095 > 0 = sigma2_B + sigma2_D, so falsified."""
     ms = (0.447819, 1.106164, 1.490517)
     orders = dict.fromkeys(frozen.DOMAIN_ORDER, "match")  # (b) cannot be what decides
-    r1 = stats.h3_components(*ms, 3.089428, 3, 8)
+    r1 = stats.h3_components(*ms, 3.089428, 8, 3)
     assert r1["zeroed"] == ("sigma2_b", "sigma2_d", "sigma2_bc")
     assert secondary._h3_verdict(r1, orders, h1_pass=True) == "not_estimable"
-    r2 = stats.h3_components(*ms, 0.359567, 3, 8)
+    r2 = stats.h3_components(*ms, 0.359567, 8, 3)
     assert r2["sigma2_bc"] == pytest.approx(1.13095, abs=1e-5)  # pinned to 5 dp
     assert r2["zeroed"] == ("sigma2_b", "sigma2_d")
     assert secondary._h3_verdict(r2, orders, h1_pass=False) == "falsified"
@@ -199,7 +200,7 @@ def test_rd_b6_verdict_table():
     assert v(comp(0.3, 0.3, 0.4), und, h1_pass=True) == "not_supported"
     # The clauses read the zeroed components: raw (-0.05, -0.133, -0.1) would put sigma2_BC
     # above the main effects, but all three are estimated as 0, so H3 is not estimable.
-    zero = stats.h3_components(0.1, 0.1, 0.5, 0.6, 3, 8)
+    zero = stats.h3_components(0.1, 0.1, 0.5, 0.6, 8, 3)
     assert zero["raw"]["sigma2_bc"] > zero["raw"]["sigma2_b"] + zero["raw"]["sigma2_d"]
     assert v(zero, m3, h1_pass=False) == "not_estimable"
 
@@ -269,8 +270,10 @@ def test_h3_requires_explicit_h1_verdict():
 def hand_h3(cells, b, v_bar, layout):
     """Hand-sequenced ``analysis_rng(4)``: every complete cell resampled in domain, then cell_id,
     order (RD-B2); ``layout`` are the cells whose d* enters the 3 x 8 decomposition (all 24, or
-    23 with the missing cell's mean squares from Yates' formulas). Returns the main-effect share
-    per kept replicate and the number of discarded replicates (a +-inf d* in the layout)."""
+    23 with the missing cell's mean squares from Yates' formulas and Henderson III's EMS
+    coefficients 7.5 and 20/7). Returns the main-effect share per kept replicate, the number of
+    discarded replicates (a layout cell with s* = 0) and, of those, how many had every d* finite
+    (Δ* = 0 at s* = 0, G10's d* = 0), which a screen on finite d* alone would have kept."""
     order = sorted(
         (c for c in cells if c.benefit.complete),
         key=lambda c: (frozen.DOMAIN_ORDER.index(c.domain), c.cell_id),
@@ -279,15 +282,17 @@ def hand_h3(cells, b, v_bar, layout):
     rows, cols = ["b1", "b2", "b3"], sorted(BETA)
     missing = [(r, c) for r in rows for c in cols if (r, c) not in {where[x] for x in layout}]
     rng = stats.analysis_rng(4)
-    shares, discarded = [], 0
+    shares, discarded, finite_d = [], 0, 0
     for _ in range(b):
-        d_star = {}
+        d_star, s_star = {}, {}
         for c in order:
             rep = stats.resample_cell(rng, c.runs)
             rp, rs = rep.acc_p.mean(axis=1), rep.acc_s.mean(axis=1)
-            d_star[c.cell_id] = stats.cohen_d(rp.mean() - rs.mean(), stats.pooled_sd(rp, rs))
-        if not all(math.isfinite(d_star[cid]) for cid in layout):
+            s_star[c.cell_id] = stats.pooled_sd(rp, rs)
+            d_star[c.cell_id] = stats.cohen_d(rp.mean() - rs.mean(), s_star[c.cell_id])
+        if not all(s_star[cid] > 0 for cid in layout):
             discarded += 1
+            finite_d += all(math.isfinite(d_star[cid]) for cid in layout)
             continue
         used = {where[cid]: d_star[cid] for cid in layout}
         if not missing:
@@ -295,22 +300,24 @@ def hand_h3(cells, b, v_bar, layout):
             e = stats.ems_decomposition(y, v_bar)
         else:
             (miss,) = missing
-            e = stats.h3_components(*yates_mean_squares(used, rows, cols, miss), v_bar, 3, 8)
+            e = stats.h3_components(*yates_mean_squares(used, rows, cols, miss), v_bar, 7.5, 20 / 7)
         main = e["sigma2_b"] + e["sigma2_d"]
         shares.append(main / (main + e["sigma2_bc"]))
-    return shares, discarded
+    return shares, discarded, finite_d
 
 
 def test_rd_b2_h3_draw_order_and_discards():
     """RD-B2 (id 4): no dataset draw, every complete cell resampled in domain then cell_id order
-    whatever the input order. Ruling 1: a replicate with a +-inf d* is counted and discarded,
-    never a crash: one cell's runs make s* = 0 in about 1 replicate in 10."""
+    whatever the input order. Ruling 1: a replicate in which a layout cell has s* = 0 is counted
+    and discarded, never a crash, whether its d* is +-inf (Δ* != 0) or G10's 0 (Δ* = 0): there
+    is no d scale in that replicate, the full-data rule for s_pooled = 0. One cell's runs make
+    s* = 0 in about 1 replicate in 10, mostly with Δ* = 0."""
     d = grid_d(MATCH, BETA, 0.3)
     cells = grid_cells(d)
     risky = "forda__b2"
     i = next(k for k, c in enumerate(cells) if c.cell_id == risky)
-    p = np.repeat(np.array([71.0, 71.0, 72.0])[:, None], 3, axis=1)  # two equal P runs
-    s = np.repeat(np.array([70.0, 70.0, 70.0, 70.0, 71.0])[:, None], 3, axis=1)
+    p = np.repeat(np.array([70.0, 70.0, 71.0])[:, None], 3, axis=1)  # two P runs at 70
+    s = np.repeat(np.array([70.0, 70.0, 70.0, 70.0, 71.0])[:, None], 3, axis=1)  # four S at 70
     cells[i] = make_input(risky, stats.CellRuns(p, s))
     assert cells[i].benefit.s_pooled > 0  # not degenerate on the full data
     shuffled = cells[::-1]
@@ -318,8 +325,9 @@ def test_rd_b2_h3_draw_order_and_discards():
     res = secondary.h3(shuffled, h1_pass=False, b=b)
     v_bar = math.fsum(c.benefit.v_bar for c in cells) / len(cells)
     assert res.v_bar == pytest.approx(v_bar, abs=1e-15)
-    shares, discarded = hand_h3(cells, b, res.v_bar, [c.cell_id for c in cells])
+    shares, discarded, finite_d = hand_h3(cells, b, res.v_bar, [c.cell_id for c in cells])
     assert discarded > 0 and res.discarded_replicates == discarded
+    assert finite_d > 0  # a screen on finite d* alone would have kept these replicates
     assert res.undefined_share_replicates == 0
     want = (stats.pctl(shares, 2.5), stats.pctl(shares, 97.5))
     assert res.share_ci == pytest.approx(want, abs=1e-12)
@@ -350,7 +358,9 @@ def yates_mean_squares(d, rows, cols, missing):
 def test_rd_b4_h3_without_incomplete():
     """RD-B4: an incomplete cell is excluded from the mean squares (the least-squares additive fit
     on the cells that remain, checked against Yates' missing-plot formulas), listed in
-    ``incomplete``, and draws nothing: the result equals the grid without it."""
+    ``incomplete``, and draws nothing: the result equals the grid without it. The components
+    solve the unbalanced layout's expected mean squares (Henderson III, R-T14b): with N = 23
+    cells of 3 x 8, k_B = (N - n_D)/(n_B - 1) = 7.5 and k_D = (N - n_B)/(n_D - 1) = 20/7."""
     d = grid_d(MATCH, BETA, 0.3)
     full = grid_cells(d)
     x = "forda__b2"
@@ -365,6 +375,12 @@ def test_rd_b4_h3_without_incomplete():
     want = yates_mean_squares(used, rows, cols, ("b2", "forda"))
     got = (res.mean_squares["ms_b"], res.mean_squares["ms_d"], res.mean_squares["ms_bc"])
     assert got == pytest.approx(want, abs=1e-12)
+    # Henderson III's coefficients, not the full grid's n_D = 8 and n_B = 3.
+    assert res.coef_b == 7.5 and res.coef_d == pytest.approx(20 / 7, abs=1e-15)
+    ms_b, ms_d, ms_bc = got
+    assert res.raw["sigma2_b"] == pytest.approx((ms_b - ms_bc) / 7.5, abs=1e-15)
+    assert res.raw["sigma2_d"] == pytest.approx((ms_d - ms_bc) * 7 / 20, abs=1e-15)
+    assert res.raw["sigma2_bc"] == pytest.approx(ms_bc - res.v_bar, abs=1e-15)
     v_bar = math.fsum(c.benefit.v_bar for c in without) / len(without)
     assert res.v_bar == pytest.approx(v_bar, abs=1e-15)
     # It draws nothing: every field equals the grid without the cell, except the disclosure.
@@ -377,6 +393,9 @@ def test_rd_b4_h3_without_incomplete():
     ems = stats.ems_decomposition(grid, 0.0)
     for k in ("ms_b", "ms_d", "ms_bc", "n_b", "n_d"):
         assert ls[k] == pytest.approx(ems[k], abs=1e-12), k
+    assert (ls["coef_b"], ls["coef_d"]) == (ems["n_d"], ems["n_b"])  # k_B = n_D, k_D = n_B
+    bal_res = secondary.h3(full, h1_pass=False, b=2)
+    assert (bal_res.coef_b, bal_res.coef_d) == (8, 3)
 
 
 @pytest.mark.parametrize("delta", [1.0, 0.0])
@@ -407,13 +426,33 @@ def test_h3_complete_cell_with_zero_s_pooled(delta):
     # It consumed its draws: the others' replicates are those of a stream that resamples it
     # first (hand-sequenced), not those of a grid without it.
     layout = [c.cell_id for c in others]
-    shares, discarded = hand_h3(cells, 12, res.v_bar, layout)
+    shares, discarded, _ = hand_h3(cells, 12, res.v_bar, layout)
     assert res.discarded_replicates == discarded
     assert res.share_ci == pytest.approx(
         (stats.pctl(shares, 2.5), stats.pctl(shares, 97.5)), abs=1e-12
     )
-    skipped, _ = hand_h3(others, 12, res.v_bar, layout)
+    skipped, _, _ = hand_h3(others, 12, res.v_bar, layout)
     assert res.share_ci != pytest.approx((stats.pctl(skipped, 2.5), stats.pctl(skipped, 97.5)))
+
+
+def test_rd_b4_cell_listings_in_byte_order():
+    """RD-B4: the cells left out are listed by cell_id in byte order, as H1 and H2 list them
+    (Task 13), not in the draw order (domain first): TS's forda sorts after tab's adult."""
+    d = grid_d(MATCH, BETA, 0.3)
+    flat = np.full((3, 3), 70.0), np.full((5, 3), 70.0)  # s_pooled = 0, Δ = 0
+    cells = []
+    for c in grid_cells(d):
+        if c.cell_id in ("forda__b2", "adult__b1"):
+            r = runs_for(d[c.cell_id])
+            c = make_input(c.cell_id, stats.CellRuns(r.acc_p[:2], r.acc_s))  # incomplete
+        elif c.cell_id in ("pendigits__b3", "helena__b1"):
+            c = make_input(c.cell_id, stats.CellRuns(*flat))  # degenerate
+        cells.append(c)
+    res = secondary.h3(cells, h1_pass=False, b=2)
+    assert res.incomplete == ("adult__b1", "forda__b2")
+    assert res.degenerate == ("helena__b1", "pendigits__b3")
+    slopes = {cid: [0.1 * mu_rank(cid)] * 3 for cid in GRID}
+    assert secondary.h4(cells, slopes, b=2).incomplete == ("adult__b1", "forda__b2")
 
 
 # --------------------------------------------------------------------------- anchor OK
@@ -441,18 +480,35 @@ def test_anchor_ok_t12():
         secondary.anchor_ok({}, {})
     with pytest.raises(ValueError, match="3 finite"):
         secondary.anchor_ok({"cifar100__b1": [0.8, 1.3]}, {"cifar100__b1": 6})
+    # Only the anchor cells (plan.GRID_ANCHORS) are anchors, and each needs its position.
+    with pytest.raises(ValueError, match="not anchor cells"):
+        secondary.anchor_ok({"adult__b1": [0.8, 1.3, 2.1]}, {"adult__b1": 6})
+    with pytest.raises(ValueError, match="no position"):
+        secondary.anchor_ok(
+            {"cifar100__b1": [0.8, 1.3, 2.1], "cifar100__b3": [0.8, 1.3, 2.1]},
+            {"cifar100__b1": 6},
+        )
 
 
 def test_mc_fragile_band():
-    """RD-B2: a decisive bound is MC-fragile iff the threshold lies between the sorted replicates
-    at the order-statistic band (report only; [219, 281] at 2.5% for B = 10,000)."""
+    """RD-B2: a decisive bound is MC-fragile iff the sorted replicates at the order-statistic
+    band's two ranks ([219, 281] at 2.5% for B = 10,000) give different answers to the bound's
+    own decision, here "> 0" (L1/L2 fail at <= 0, anchor OK at > 0): s[lo] <= 0 < s[hi].
+    Report only."""
     lo, hi = stats.order_band(10_000, 0.025)
+    assert (lo, hi) == (219, 281)
     v = np.arange(10_000, dtype=float)
-    assert secondary._mc_fragile(v - v[250], 0.0) is True
-    assert secondary._mc_fragile(v - v[lo], 0.0) is True and secondary._mc_fragile(v - v[hi], 0.0)
-    assert secondary._mc_fragile(v - v[lo - 1], 0.0) is False
-    assert secondary._mc_fragile(v - v[hi + 1], 0.0) is False
-    assert secondary._mc_fragile(np.array([1.0]), 0.0) is False
+    frag = secondary._mc_fragile
+    above = secondary._above_zero
+    assert frag(v - v[250], above) is True
+    assert frag(v - v[lo], above) is True  # s[lo] = 0 decides "<= 0", s[hi] > 0 does not
+    assert frag(v - v[hi - 1], above) is True
+    assert frag(v - v[hi], above) is False  # s[hi] = 0: both ends decide "<= 0"
+    assert frag(v - v[lo - 1], above) is False
+    assert frag(v - v[hi + 1], above) is False
+    assert frag(np.zeros(10_000), above) is False  # a degenerate distribution cannot flip
+    assert frag(np.array([1.0]), above) is False
+    assert frag(np.array([]), above) is False
 
 
 # --------------------------------------------------------------------------- H4 (RD-B7)
@@ -554,13 +610,14 @@ def test_rd_b7_h4_outcomes():
 
 def hand_h4_replicate(rng, cells, slopes):
     """Hand-sequenced replicate of ``analysis_rng(5)`` (RD-B2, ids 2/5/6/7): per domain, pick the
-    datasets (byte order), then each copy's complete cells b1, b2, b3, each one
-    ip, jp, iS, jS; the slope* and d* of a cell both come from that one ip."""
+    datasets that have a complete cell (byte order; RD-B4/I14, as Task 13's clusters), then each
+    copy's complete cells b1, b2, b3, each one ip, jp, iS, jS; the slope* and d* of a cell both
+    come from that one ip."""
     out = {}
     for dom in frozen.DOMAIN_ORDER:
         dcells = [c for c in cells if c.domain == dom]
-        datasets = sorted({c.dataset for c in dcells})
-        pick = rng.integers(0, len(datasets), len(datasets))
+        datasets = sorted({c.dataset for c in dcells if c.benefit.complete}, key=str.encode)
+        pick = rng.integers(0, len(datasets), len(datasets)) if datasets else []
         rows = []
         for k in pick:
             for c in sorted(
@@ -580,11 +637,14 @@ def hand_h4_replicate(rng, cells, slopes):
     return out
 
 
-def _h4_grid():
-    cells = [make_input(cid, runs_for(0.4 * mu_rank(cid))) for cid in GRID]
-    x = "forda__b2"  # incomplete: one P run lost; it draws nothing (RD-B4)
+def _h4_grid(incomplete=("forda__b2",)):
+    """The grid with d rising in μ and seed-varying slopes; each ``incomplete`` cell has lost
+    one P run, so it draws nothing (RD-B4)."""
     short = stats.CellRuns(runs_for(1.0).acc_p[:2], runs_for(1.0).acc_s)
-    cells = [make_input(x, short) if c.cell_id == x else c for c in cells]
+    cells = [
+        make_input(cid, short if cid in incomplete else runs_for(0.4 * mu_rank(cid)))
+        for cid in GRID
+    ]
     slopes = {cid: [0.1 * mu_rank(cid) + o for o in (0.0, 0.35, -0.2)] for cid in GRID}
     return cells, slopes
 
@@ -625,6 +685,20 @@ def test_rd_b4_h4_incomplete_cell_draws_nothing():
     assert dataclasses.replace(res, incomplete=()) == alone
 
 
+def test_rd_b4_h4_empty_dataset_leaves_resampling():
+    """RD-B4/I14 (R-T14a): a dataset whose cells are all incomplete leaves the dataset draw
+    before any draw, as in H1 (Task 13's clusters): TS then picks over its 2 other datasets,
+    exactly as on the grid without pendigits."""
+    gone = ("pendigits__b1", "pendigits__b2", "pendigits__b3")
+    cells, slopes = _h4_grid(incomplete=gone)
+    without = [c for c in cells if c.cell_id not in gone]
+    res = secondary.h4(cells, slopes, b=25)
+    assert res.incomplete == gone
+    assert dataclasses.replace(res, incomplete=()) == secondary.h4(without, slopes, b=25)
+    ts = secondary._h4_layout(cells, slopes)[0]
+    assert [ds[0].dataset for ds in ts.datasets] == ["elecdev", "forda"]
+
+
 def test_h4_undefined_replicates_counted():
     """B R22, 04 §7.5: a replicate whose correlation is undefined is dropped from that
     statistic's percentile and counted. Audio's slopes are constant within each dataset, so a
@@ -662,3 +736,32 @@ def test_h4_refuses_bad_slopes():
         secondary.h4(cells, {**slopes, "adult__b1": [1.0, math.nan, 2.0]}, b=2)
     with pytest.raises(ValueError, match="3 finite"):
         secondary.h4(cells, {**slopes, "adult__b1": [1.0, 2.0]}, b=2)
+
+
+# --------------------------------------------------------------------------- X10 (round 2)
+# Decisive comparisons on exact decimal ties that float arithmetic currently decides wrongly.
+# They pass once round 2 routes them through X10's stats.at_least/above (RD-B9: a tie within
+# TIE_EPS is settled by the prereg's inequality); strict, so a fix that lands unnoticed fails.
+
+
+@pytest.mark.xfail(strict=True, reason="X10 pending")
+def test_x10_h3_share_tie_passes():
+    """(0.03 + 0.3) / (0.03 + 0.3 + 0.22) = 0.6 exactly, and (a) is ">= 0.60"."""
+    comp = {"sigma2_b": 0.03, "sigma2_d": 0.3, "sigma2_bc": 0.22}
+    orders = dict.fromkeys(frozen.DOMAIN_ORDER, "match")
+    assert secondary._h3_verdict(comp, orders, h1_pass=False) == "pass"
+
+
+@pytest.mark.xfail(strict=True, reason="X10 pending")
+def test_x10_h3_interaction_tie_is_not_dominant():
+    """sigma2_BC = 0.8 = 0.1 + 0.7 = sigma2_B + sigma2_D is a tie, and the falsifier is ">"."""
+    comp = {"sigma2_b": 0.1, "sigma2_d": 0.7, "sigma2_bc": 0.8}
+    orders = dict.fromkeys(frozen.DOMAIN_ORDER, "match")
+    assert secondary._h3_verdict(comp, orders, h1_pass=False) == "not_supported"
+
+
+@pytest.mark.xfail(strict=True, reason="X10 pending")
+def test_x10_mediation_tie_holds():
+    """|rho(slope, d)| = 0.3 = 0.4 - 0.1 meets ">= |rho(mu, d)| - 0.1" (float: 0.30000000000000004
+    blocks pass)."""
+    assert secondary._mediation(0.4, 0.3) == "holds"

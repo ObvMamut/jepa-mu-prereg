@@ -365,8 +365,33 @@ def test_readings_keep_their_pinned_detail():
                 "In a bootstrap replicate each domain's weight is the number of complete cells "
                 "that replicate resampled for it."
             ),
+            # R-T14b: unbalanced H3 by Henderson's method III, with its exact EMS coefficients.
+            "Henderson's method III, 'fitting constants'",
+            "k_B = (N − n_D)/(n_B − 1) and k_D = (N − n_B)/(n_D − 1)",
+            "On a full grid, k_B = n_D and k_D = n_B, which is the filed formula.",
+            "With one cell missing from 3 × 8, k_B = 7.5 and k_D = 20/7.",
         ],
-        "RD-B7": ["per domain", "consistently beats", "at least 2 informative domains"],
+        # X0.3: the unfiled edge cases, now in the reading text.
+        "RD-B6": [
+            (
+                "H3b is undefined (meets neither clause) when a backbone has no usable cell in a "
+                "domain."
+            ),
+        ],
+        "RD-B7": [
+            "per domain",
+            "consistently beats",
+            "at least 2 informative domains",
+            (
+                "An L1/L2 link with ρ ≥ 0.4 but no defined replicate is undefined (meets neither "
+                "hold nor fail)."
+            ),
+            "Mediation is undefined when ρ(μ, d) is NaN.",
+            (
+                "else scoping_null if L1 fails in any domain, else mechanism_null, else "
+                "not_supported; `localizing` is reported in every case, including under pass."
+            ),
+        ],
         # Task X10a: the tolerance, the tie sides, the exact counts and the disclosure.
         "RD-B9": [
             "treats |x − θ| ≤ 1e-9 as x = θ",

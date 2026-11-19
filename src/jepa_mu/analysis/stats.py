@@ -505,22 +505,32 @@ def stratified_ba(
 # --------------------------------------------------------------------------- H3
 
 
-def h3_components(ms_b: float, ms_d: float, ms_bc: float, v_bar: float, n_b: int, n_d: int) -> dict:
+def h3_components(
+    ms_b: float, ms_d: float, ms_bc: float, v_bar: float, coef_b: float, coef_d: float
+) -> dict:
     """H3's variance components from the mean squares, negatives set to 0 and reported.
 
-    ``σ²_B = (MS_B - MS_BC)/n_D``, ``σ²_D = (MS_D - MS_BC)/n_B``, ``σ²_BC = MS_BC - v̄``
-    (pr:1059-1067). ``v_bar`` is the known within-cell error stratum (RD-B5 fixes which variance).
-    The result holds the zeroed ``sigma2_b``, ``sigma2_d`` and ``sigma2_bc``, their unzeroed values
-    under ``raw``, and under ``zeroed`` the names that were < 0. This is the one place the
-    component arithmetic lives: :func:`ems_decomposition` and the H3 analysis both call it.
+    ``σ²_B = (MS_B - MS_BC)/coef_b``, ``σ²_D = (MS_D - MS_BC)/coef_d``, ``σ²_BC = MS_BC - v̄``,
+    where ``coef_b`` and ``coef_d`` are the coefficients of σ²_B and σ²_D in the layout's expected
+    mean squares. On a balanced n_B x n_D grid they are n_D and n_B (pr:1059-1067, the filed
+    formula; :func:`ems_decomposition` passes those); on an unbalanced layout (RD-B4, a cell left
+    out) they are Henderson III's k_B = (N - n_D)/(n_B - 1) and k_D = (N - n_B)/(n_D - 1), which
+    the H3 analysis passes. They are real, >= 1, and have no default. ``v_bar`` is the known
+    within-cell error stratum (RD-B5 fixes which variance). The result holds the zeroed
+    ``sigma2_b``, ``sigma2_d`` and ``sigma2_bc``, their unzeroed values under ``raw``, and under
+    ``zeroed`` the names that were < 0. This is the one place the component arithmetic lives:
+    :func:`ems_decomposition` and the H3 analysis both call it.
     """
     for name, v in (("ms_b", ms_b), ("ms_d", ms_d), ("ms_bc", ms_bc), ("v_bar", v_bar)):
         if not math.isfinite(v) or v < 0:
             raise ValueError(f"{name} must be finite and >= 0, got {v!r}")
-    n_b, n_d = _int_at_least(n_b, 2, "n_b"), _int_at_least(n_d, 2, "n_d")
+    for name, v in (("coef_b", coef_b), ("coef_d", coef_d)):
+        real = not isinstance(v, bool) and isinstance(v, (int, float, np.integer, np.floating))
+        if not (real and math.isfinite(v) and v >= 1):
+            raise ValueError(f"{name} must be a finite real >= 1, got {v!r}")
     raw = {
-        "sigma2_b": (ms_b - ms_bc) / n_d,
-        "sigma2_d": (ms_d - ms_bc) / n_b,
+        "sigma2_b": (ms_b - ms_bc) / coef_b,
+        "sigma2_d": (ms_d - ms_bc) / coef_d,
         "sigma2_bc": ms_bc - v_bar,
     }
     return {
@@ -540,14 +550,16 @@ def ems_decomposition(d: np.ndarray, v_bar: float) -> dict:
         MS_D  = n_B Σ_c (c̄_c - m)² / (n_D - 1)
         MS_BC = Σ (d_bc - r̄_b - c̄_c + m)² / ((n_B - 1)(n_D - 1))
 
-    The components then come from :func:`h3_components`. The result holds ``ms_b``, ``ms_d``,
-    ``ms_bc``, ``n_b``, ``n_d``, ``v_bar`` and everything :func:`h3_components` returns.
+    The components then come from :func:`h3_components`, with the balanced EMS coefficients
+    ``coef_b = n_D`` and ``coef_d = n_B``. The result holds ``ms_b``, ``ms_d``, ``ms_bc``,
+    ``n_b``, ``n_d``, ``v_bar`` and everything :func:`h3_components` returns.
 
     **The caller screens the grid.** Every d must be finite: a replicate with a ±inf d* (G10, a
     resampled cell whose s* is 0) raises ``ValueError`` by design, and the H3 analysis counts and
-    discards such replicates rather than letting inf - inf into a mean square. A grid with an
-    incomplete cell is not balanced; its mean squares without that cell (RD-B4) are computed by
-    the H3 analysis, which then calls :func:`h3_components` itself.
+    discards every replicate with an s* = 0 cell rather than letting inf - inf into a mean
+    square. A grid with an incomplete cell is not balanced; its mean squares without that cell
+    (RD-B4) are computed by the H3 analysis, which then calls :func:`h3_components` itself with
+    Henderson III's coefficients.
     """
     y = np.asarray(d, dtype=np.float64)
     if y.ndim != 2 or min(y.shape) < 2 or not np.isfinite(y).all():
@@ -565,7 +577,7 @@ def ems_decomposition(d: np.ndarray, v_bar: float) -> dict:
         "n_b": n_b,
         "n_d": n_d,
         "v_bar": float(v_bar),
-        **h3_components(ms_b, ms_d, ms_bc, v_bar, n_b, n_d),
+        **h3_components(ms_b, ms_d, ms_bc, v_bar, n_d, n_b),  # coef_b = n_D, coef_d = n_B
     }
 
 

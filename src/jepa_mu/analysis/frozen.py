@@ -300,7 +300,17 @@ READINGS: Mapping[str, Reading] = _readings(
         "and d. The weights count the cells used; in a replicate a dataset contributes its "
         "complete cells only, and an incomplete cell draws nothing. For H3, compute the mean "
         "squares without the cell and disclose it. In a bootstrap replicate each domain's "
-        "weight is the number of complete cells that replicate resampled for it.",
+        "weight is the number of complete cells that replicate resampled for it. "
+        # R-T14b (Task 14 fix round 1): unbalanced H3 by Henderson's method III.
+        "For H3 the grid without the cell is unbalanced. Its mean squares come from the "
+        "least-squares additive fit d = m + α_b + β_c on the N cells used (Henderson's method "
+        "III, 'fitting constants'): MS_B for backbones adjusted for datasets, MS_D for datasets "
+        "adjusted for backbones, and MS_BC the residual on N − n_B − n_D + 1 df. The components "
+        "solve that layout's expected mean squares: σ²_B = (MS_B − MS_BC)/k_B and σ²_D = "
+        "(MS_D − MS_BC)/k_D, with k_B = (N − n_D)/(n_B − 1) and k_D = (N − n_B)/(n_D − 1); "
+        "σ²_BC = MS_BC − v̄. On a full grid, k_B = n_D and k_D = n_B, which is the filed formula. "
+        "With one cell missing from 3 × 8, k_B = 7.5 and k_D = 20/7. The cell is listed and "
+        "disclosed.",
         "verdict",
     ),
     Reading(
@@ -323,7 +333,9 @@ READINGS: Mapping[str, Reading] = _readings(
         'Pass iff (a) passes AND (b) matches in at least 2 of 3 domains (04:1154, "AND"). '
         "Falsified iff sigma^2_BC > sigma^2_B + sigma^2_D, OR (at least 2 domains mismatch AND H1 "
         "passes). Not estimable iff every component is <= 0 and (b) does not falsify. Not "
-        "supported otherwise, mirroring H1 and H2.",
+        "supported otherwise, mirroring H1 and H2. "
+        # X0.3 (Task 14 fix round 1): the unfiled edge case, in the reading text.
+        "H3b is undefined (meets neither clause) when a backbone has no usable cell in a domain.",
         "secondary",
     ),
     Reading(
@@ -336,7 +348,13 @@ READINGS: Mapping[str, Reading] = _readings(
         "Localizing outcomes, per domain: L1 fails gives the scoping null; L1 holds and L2 fails "
         'gives the mechanism null. The "mu consistently beats the realized trajectory" flag '
         "follows B R22: it means every informative domain, with at least 2 informative domains. "
-        "The tree rows (05:1175-1182) overlap: report every row whose condition holds.",
+        "The tree rows (05:1175-1182) overlap: report every row whose condition holds. "
+        # X0.3 (Task 14 fix round 1): the unfiled edge cases, in the reading text.
+        "An L1/L2 link with ρ ≥ 0.4 but no defined replicate is undefined (meets neither hold "
+        "nor fail). Mediation is undefined when ρ(μ, d) is NaN. The summary label is pass iff "
+        "L1 holds in all 3 domains AND, in every domain, the mediation inequality holds or is "
+        "uninformative, else scoping_null if L1 fails in any domain, else mechanism_null, else "
+        "not_supported; `localizing` is reported in every case, including under pass.",
         "secondary",
     ),
     Reading(

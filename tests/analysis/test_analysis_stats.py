@@ -519,23 +519,40 @@ def test_ems_decomposition_t18():
 
 
 def test_h3_components_t18():
-    """B T18 from its mean squares alone: the shared component-and-zeroing path."""
-    out = stats.h3_components(0.447819, 1.106164, 1.490517, 3.089428, 3, 8)
+    """B T18 from its mean squares alone: the shared component-and-zeroing path. On the full
+    3 x 8 grid the EMS coefficients are coef_b = n_D = 8 and coef_d = n_B = 3."""
+    out = stats.h3_components(0.447819, 1.106164, 1.490517, 3.089428, 8, 3)
     assert out["zeroed"] == ("sigma2_b", "sigma2_d", "sigma2_bc")
     assert out["sigma2_b"] == out["sigma2_d"] == out["sigma2_bc"] == 0.0
     assert out["raw"]["sigma2_b"] == pytest.approx((0.447819 - 1.490517) / 8, abs=1e-15)
     assert out["raw"]["sigma2_d"] == pytest.approx((1.106164 - 1.490517) / 3, abs=1e-15)
     assert out["raw"]["sigma2_bc"] == pytest.approx(1.490517 - 3.089428, abs=1e-15)
-    out = stats.h3_components(0.447819, 1.106164, 1.490517, 0.359567, 3, 8)
+    out = stats.h3_components(0.447819, 1.106164, 1.490517, 0.359567, 8, 3)
     assert abs(out["sigma2_bc"] - 1.13095) < 1e-12
     assert out["zeroed"] == ("sigma2_b", "sigma2_d")
     for bad in (
-        (-0.1, 1.0, 1.0, 0.0, 3, 8),
-        (1.0, 1.0, 1.0, -0.1, 3, 8),
-        (1.0, 1.0, 1.0, 0.0, 1, 8),
+        (-0.1, 1.0, 1.0, 0.0, 8, 3),
+        (1.0, 1.0, 1.0, -0.1, 8, 3),
+        (1.0, 1.0, 1.0, 0.0, 0.5, 3),
+        (1.0, 1.0, 1.0, 0.0, 8, math.nan),
+        (1.0, 1.0, 1.0, 0.0, math.inf, 3),
+        (1.0, 1.0, 1.0, 0.0, True, 3),
     ):
         with pytest.raises(ValueError):
             stats.h3_components(*bad)
+
+
+def test_h3_components_real_coefficients():
+    """RD-B4 (R-T14b): an unbalanced layout's EMS coefficients are reals, not counts. One cell
+    missing from 3 x 8 gives k_B = (23 - 8)/2 = 7.5 and k_D = (23 - 3)/7 = 20/7; the components
+    divide by exactly those."""
+    out = stats.h3_components(1.0, 0.5, 0.25, 0.05, 7.5, 20 / 7)
+    assert out["raw"]["sigma2_b"] == pytest.approx(0.75 / 7.5, abs=1e-15)
+    assert out["raw"]["sigma2_d"] == pytest.approx(0.25 * 7 / 20, abs=1e-15)
+    assert out["raw"]["sigma2_bc"] == pytest.approx(0.2, abs=1e-15)
+    assert out["zeroed"] == ()
+    with pytest.raises(TypeError):
+        stats.h3_components(1.0, 0.5, 0.25, 0.05)  # no default coefficients
 
 
 def test_ems_decomposition_uses_h3_components(monkeypatch):
@@ -549,7 +566,8 @@ def test_ems_decomposition_uses_h3_components(monkeypatch):
 
     monkeypatch.setattr(stats, "h3_components", spy)
     out = stats.ems_decomposition(np.array(H3_GRID), 0.359567)
-    assert calls == [(out["ms_b"], out["ms_d"], out["ms_bc"], 0.359567, 3, 8)]
+    # The balanced coefficients: coef_b = n_D, coef_d = n_B (RD-B4's k_B, k_D on a full grid).
+    assert calls == [(out["ms_b"], out["ms_d"], out["ms_bc"], 0.359567, 8, 3)]
 
 
 def test_ems_decomposition_hand():
