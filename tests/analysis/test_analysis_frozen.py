@@ -387,6 +387,7 @@ def test_readings_keep_their_pinned_detail():
                 "hold nor fail)."
             ),
             "Mediation is undefined when ρ(μ, d) is NaN.",
+            "Mediation is also undefined when ρ(slope, d) is NaN.",  # Task 14 fix round 2
             (
                 "else scoping_null if L1 fails in any domain, else mechanism_null, else "
                 "not_supported; `localizing` is reported in every case, including under pass."

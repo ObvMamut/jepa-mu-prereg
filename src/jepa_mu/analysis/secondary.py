@@ -2,9 +2,20 @@
 
 Spec: prereg §5 (H3, H4 and the closure-Q5 gloss), §10.5 (the early-rank slope), §10.6 (the
 analysis ids and the draw order); 04 §7.4-§7.6; 05 §8.1 (anchor OK); digest B R21, R22, G4
-(RD-B4, H3 side), G5-G7 (RD-B5-RD-B7), G10, §6 T12 and T18; the controller rulings §2. The
-primitives (the draw order, Spearman, the percentile rule, the mean-square arithmetic) are
+(RD-B4, H3 side), G5-G7 (RD-B5-RD-B7), G10, §6 T12 and T18; RD-B9 (ties at thresholds); the
+controller rulings §2. The primitives (the draw order, Spearman, the percentile rule, the
+mean-square arithmetic, a resampled cell's Δ*, s* and d* ``stats.cell_parts``, the tie-aware
+comparisons) are
 ``stats``'s; the per-cell d and v-bar are ``benefit``'s. This module only assembles them.
+
+**Ties (RD-B9).** Every decisive comparison of a real statistic with a frozen threshold goes
+through ``stats.at_least`` / ``above`` / ``at_most`` / ``below``: |x - θ| <= 1e-9 is a tie, and
+the prereg's own inequality settles it (>= and <= include it, > and < exclude it). That covers
+H3's falsifier (σ²_BC > σ²_B + σ²_D), its share (>= 0.60), a component sum of 0 ("every
+component <= 0"), H3b's strict order, L1/L2's three clauses, the mediation inequality and its
+"uninformative" cut, the anchor bound and every MC-band decision. The domain counts (2 of 3)
+compare exactly; the zero tests on s_pooled and s* are exact (G10), resting on X10b's exact
+zeros for constant arms.
 
 H3: is the benefit grid main-effect shaped, the way μ's factorization says?
 ------------------------------------------------------------------------------
@@ -24,8 +35,9 @@ uses its own, below). A negative component is set to 0 and reported; the shares 
   dominated* (the falsifier) when σ²_BC > σ²_B + σ²_D, both on the zeroed components; and when all
   three are 0 there is nothing to share out: "not estimable".
 * **(b)** per domain, refit on the domain's own grid and compare the descending order of the
-  fitted backbone effects α̂_b with that of T_b (b2 > b3 > b1). Match iff identical; an exact
-  float tie in α̂ is a mismatch (it has no order).
+  fitted backbone effects α̂_b with that of T_b (b2 > b3 > b1). Match iff identical, each
+  strictly above the next; a gap within 1e-9 is a tie (RD-B9), and a tie is a mismatch (it has
+  no order).
 
 **v̄ (RD-B5)** is ``benefit``'s ``v_bar = Var*(Δ*) / s_pooled²`` averaged over the cells used: the
 sampling noise of a cell's mean on the d scale. The rejected Var*(d*) also absorbs the noise of
@@ -75,8 +87,10 @@ each is counted and left out of the percentiles, never silently dropped and neve
 * ``discarded_replicates``: a cell of the layout had s* = 0, so the replicate has no d scale
   for it: d* is ±inf (Δ* != 0), which ``stats.ems_decomposition`` refuses by design, or G10's
   conventional 0 (Δ* = 0), which is not a measurement on the d scale. This is the full-data rule
-  for a degenerate cell applied to the replicate; the screen is s* > 0, made here before the
-  call;
+  for a degenerate cell applied to the replicate. The screen is made here, before the call:
+  s* = 0 exactly when both arms' resampled run means are constant (X10b's exact zeros, so an
+  ulp of rounding residue cannot pass for a d scale). s* and d* both come from one
+  ``stats.cell_parts`` call per cell (R-X10d);
 * ``undefined_share_replicates``: every component was 0, so the shares are 0/0.
 
 No minimum number of surviving replicates is filed, so none is imposed: the counts are reported.
@@ -111,11 +125,12 @@ neither clause (controller ruling, 2026-11-18).
 |ρ(slope, d)| - |ρ(μ, d)| share one set of replicates. In each replicate and each domain, in the
 order TS, audio, tabular: draw ``pick = integers(0, n_ds, n_ds)`` over the domain's datasets
 that have a complete cell, in byte order (RD-B4/I14: a dataset whose cells are all incomplete
-leaves the resampling before any draw, as in H1), then for each copy, in pick order, resample its
-complete cells b1, b2, b3 with ``stats.resample_cell_draw``. A cell's slope* is the mean of its seeds' slopes at that draw's
-``ip``, the same P runs its d* is recomputed from, so slope and d move together as they would in a
-new experiment. A replicate whose correlation is undefined is left out of that statistic's
-percentile and counted in ``undefined_replicates`` (04 §7.5's executor reading).
+leaves the resampling before any draw, as in H1), then for each copy, in pick order, resample
+its complete cells b1, b2, b3 with ``stats.resample_cell_draw``. A cell's slope* is the mean of
+its seeds' slopes at that draw's ``ip``, the same P runs its d* is recomputed from
+(``stats.cell_parts``), so slope and d move together as they would in a new experiment. A
+replicate whose correlation is undefined is left out of that statistic's percentile and counted
+in ``undefined_replicates`` (04 §7.5's executor reading).
 
 **The verdict (RD-B7).** Pass iff L1 holds in all 3 domains AND the mediation inequality holds or
 is uninformative in every domain. Otherwise the localizing outcomes decide, scoping first: L1
@@ -134,9 +149,10 @@ slope whenever P(all 3 draws are it) = 1/27 > 0.025 holds (digest B T12): OK iff
 
 RD-B2 also asks for the order-statistic band around each *decisive* bound (L1's and L2's lower
 bounds, and each anchor's): ``mc_fragile`` is True when the sorted replicates at
-``stats.order_band``'s two ranks give different answers to the bound's own decision ("> 0": L1
-and L2 fail at <= 0, an anchor is OK at > 0), that is s[lo] <= 0 < s[hi], so that another stream
-could put the bound on its other side. Equal answers at both ends cannot flip, as in H1 and H2.
+``stats.order_band``'s two ranks give different answers to the bound's own decision ("> 0" by
+RD-B9's ``stats.above``: L1 and L2 fail at <= 0, an anchor is OK at > 0), that is
+s[lo] <= 0 < s[hi] with a tie at 0 counted as 0, so that another stream could put the bound on
+its other side. Equal answers at both ends cannot flip, as in H1 and H2.
 It is reported and never decides anything, and it draws nothing.
 
 The cells left out (``incomplete``, ``degenerate``) are listed by cell_id in byte order, as H1 and
@@ -269,8 +285,9 @@ def _ci(values: ArrayLike) -> tuple[float, float]:
 
 
 def _above_zero(x: float) -> bool:
-    """The decision of every decisive lower bound here: L1/L2 fail at <= 0, anchor OK at > 0."""
-    return x > 0
+    """The decision of every decisive lower bound here: L1/L2 fail at <= 0, anchor OK at > 0.
+    RD-B9: a bound within TIE_EPS of 0 is a tie, so not above."""
+    return stats.above(x, 0.0)
 
 
 def _mc_fragile(values: ArrayLike, decide: Callable[[float], bool]) -> bool:
@@ -312,17 +329,18 @@ def _grid(cells: Sequence[CellInput]) -> list[CellInput]:
     return sorted(cells, key=lambda c: (DOMAIN_ORDER.index(c.domain), c.cell_id))
 
 
-def _delta_s(runs: CellRuns) -> tuple[float, float]:
-    """Δ over the per-run means and the sums-of-squares s_pooled of one (resampled) cell, as
-    ``benefit`` computes them."""
-    rp, rs = runs.acc_p.mean(axis=1), runs.acc_s.mean(axis=1)
-    return float(rp.mean() - rs.mean()), float(stats.pooled_sd(rp, rs))
+def _run_means(runs: CellRuns) -> tuple[np.ndarray, np.ndarray]:
+    """acc(r) of each run of one (resampled) cell, per arm: the mean over its probe seeds,
+    ``stats.arm_mean`` (X10b: exact on a run whose seeds agree, as ``benefit`` and H1 take it)."""
+    return stats.arm_mean(runs.acc_p), stats.arm_mean(runs.acc_s)
 
 
-def _d(runs: CellRuns) -> float:
-    """d of one (resampled) cell, as ``benefit`` computes it: Δ / s_pooled, with G10's rule for
-    s_pooled = 0 (±inf, or 0 at Δ = 0)."""
-    return float(stats.cohen_d(*_delta_s(runs)))
+def _parts(runs: CellRuns) -> tuple[float, float, float]:
+    """``(Δ*, s*, d*)`` of one (resampled) cell: ``stats.cell_parts`` on its run means (R-X10d,
+    the one home of a cell's Δ, s_pooled and d). X10b makes s* exactly 0.0 when both arms' run
+    means are constant; d* then follows G10 (±inf, or 0 at Δ* = 0)."""
+    delta, s, d = stats.cell_parts(*_run_means(runs))
+    return float(delta), float(s), float(d)
 
 
 # --------------------------------------------------------------------------- H3 layout
@@ -418,7 +436,7 @@ def _decompose(d: Mapping[Key, float], v_bar: float) -> dict:
 def _shares(components: Mapping[str, float]) -> dict[str, float] | None:
     """Each (zeroed) component over their sum, and the main-effect share; None at sum 0."""
     total = math.fsum(components[k] for k in COMPONENTS)
-    if total == 0:
+    if stats.at_most(total, 0.0):  # RD-B9 (with RD-B6's "<= 0"): a sum within TIE_EPS of 0 is 0
         return None
     main = components["sigma2_b"] + components["sigma2_d"]
     return {"main": main / total, **{k: components[k] / total for k in COMPONENTS}}
@@ -446,7 +464,8 @@ def _backbone_order(d: Mapping[Key, float]) -> tuple[Order, dict[str, float]]:
     centre = math.fsum(key.values()) / len(key)
     alpha = {b: key[b] - centre for b in rows}
     want = [key[b] for b in T_B_ORDER]
-    descending = all(a > b for a, b in itertools.pairwise(want))  # a tie is not
+    # RD-B9: strictly above the next, so a gap within TIE_EPS is a tie, and a tie is a mismatch.
+    descending = all(stats.above(a, b) for a, b in itertools.pairwise(want))
     return ("match" if descending else "mismatch"), alpha
 
 
@@ -462,12 +481,13 @@ def _h3_verdict(
     sig_b, sig_d, sig_bc = (components[k] for k in COMPONENTS)
     matches = sum(o == "match" for o in order.values())
     mismatches = sum(o == "mismatch" for o in order.values())
-    if sig_bc > sig_b + sig_d or (mismatches >= 2 and h1_pass):
+    # RD-B9: the real comparisons through the tie-aware helpers; the domain counts are exact.
+    if stats.above(sig_bc, sig_b + sig_d) or (mismatches >= 2 and h1_pass):
         return "falsified"
     shares = _shares(components)
     if shares is None:
         return "not_estimable"
-    if shares["main"] >= H3_SHARE and matches >= 2:
+    if stats.at_least(shares["main"], H3_SHARE) and matches >= 2:
         return "pass"
     return "not_supported"
 
@@ -488,6 +508,8 @@ def h3(cells: Sequence[CellInput], *, h1_pass: bool, b: int = B_H3) -> H3Result:
     incomplete = _byte_order(c.cell_id for c in grid if not c.benefit.complete)  # RD-B4
     drawn = [c for c in grid if c.benefit.complete]  # RD-B2: domain, then cell_id order
     # Controller ruling (Task 14): s_pooled = 0 leaves no d scale (d = ±inf or 0, v_bar NaN).
+    # An exact zero test (G10), not an RD-B9 threshold: X10b makes a constant cell's s_pooled
+    # exactly 0.0, so this sees every degenerate cell and nothing else.
     degenerate = _byte_order(c.cell_id for c in drawn if not c.benefit.s_pooled > 0)
     layout = [c for c in drawn if c.benefit.s_pooled > 0]
     if not layout:
@@ -516,17 +538,18 @@ def h3(cells: Sequence[CellInput], *, h1_pass: bool, b: int = B_H3) -> H3Result:
     matched = dict.fromkeys(DOMAIN_ORDER, 0)
     discarded = undefined = 0
     for _ in range(b):
-        delta_s = {}
+        parts = {}
         for c in drawn:
             rep = stats.resample_cell(rng, c.runs)
             if c.cell_id in where:  # a degenerate cell draws, and its d* is not used
-                delta_s[c.cell_id] = _delta_s(rep)
+                parts[c.cell_id] = _parts(rep)
         # Rulings 1 and 2 (Task 14): a layout cell with s* = 0 has no d scale in this replicate
-        # (d* = ±inf, refused by ems_decomposition, or G10's 0 at Δ* = 0): count and discard.
-        if not all(s_star > 0 for _, s_star in delta_s.values()):
+        # (d* = ±inf, refused by ems_decomposition, or G10's 0 at Δ* = 0): count and discard. An
+        # exact zero test (G10, X10b's exact zeros), not an RD-B9 threshold, as on the full data.
+        if any(not s_star > 0 for _, s_star, _ in parts.values()):
             discarded += 1
             continue
-        d_star = {i: float(stats.cohen_d(*ds)) for i, ds in delta_s.items()}
+        d_star = {i: d for i, (_, _, d) in parts.items()}
         shares = _shares(_decompose({where[i]: v for i, v in d_star.items()}, v_bar))
         if shares is None:
             undefined += 1
@@ -647,9 +670,8 @@ def _h4_replicate(rng: np.random.Generator, layout: Sequence[_H4Domain]) -> dict
             for k in rng.integers(0, n, n):
                 for cell in dom.datasets[k]:
                     rep, draw = stats.resample_cell_draw(rng, cell.runs)
-                    rows.append(
-                        (cell.cell_id, cell.mu, float(cell.slopes[draw.ip].mean()), _d(rep))
-                    )
+                    _, _, d_star = _parts(rep)  # R-X10d: the one home of a cell's d*
+                    rows.append((cell.cell_id, cell.mu, float(cell.slopes[draw.ip].mean()), d_star))
         out[dom.domain] = rows
     return out
 
@@ -674,13 +696,15 @@ def _link(rho: float, lo: float) -> Link:
     alone does not already fail, is undefined: neither clause."""
     if math.isnan(rho):
         return "undefined"
-    if rho < H4_FAIL:
+    # RD-B9: each comparison through the tie-aware helpers (< and > exclude a tie, <= and >=
+    # include it).
+    if stats.below(rho, H4_FAIL):
         return "fails"
     if math.isnan(lo):
         return "undefined"
-    if lo <= 0:
+    if stats.at_most(lo, 0.0):
         return "fails"
-    return "holds" if rho >= H4_HOLD else "indeterminate"
+    return "holds" if stats.at_least(rho, H4_HOLD) else "indeterminate"
 
 
 def _mediation(rho_mu_d: float, rho_traj_d: float) -> Mediation:
@@ -688,11 +712,12 @@ def _mediation(rho_mu_d: float, rho_traj_d: float) -> Mediation:
     right side is then negative and the inequality holds automatically (pr Q5)."""
     if math.isnan(rho_mu_d):
         return "undefined"
-    if abs(rho_mu_d) < H4_MED_MARGIN:
+    if stats.below(abs(rho_mu_d), H4_MED_MARGIN):  # RD-B9: a tie at 0.1 is informative
         return "uninformative"
-    if math.isnan(rho_traj_d):
+    if math.isnan(rho_traj_d):  # RD-B7: also undefined when ρ(slope, d) is NaN
         return "undefined"
-    return "holds" if abs(rho_traj_d) >= abs(rho_mu_d) - H4_MED_MARGIN else "fails"
+    # RD-B9: ">=" includes a tie (0.4 - 0.1 computes as 0.30000000000000004).
+    return "holds" if stats.at_least(abs(rho_traj_d), abs(rho_mu_d) - H4_MED_MARGIN) else "fails"
 
 
 def h4(
@@ -813,6 +838,7 @@ def anchor_ok(
         fragile[cid] = _mc_fragile(boot, _above_zero)
     return AnchorResult(
         ci=MappingProxyType(ci),
-        ok=all(lo > 0 for lo, _ in ci.values()),  # "CI above 0": lower bound > 0 (closure Q2)
+        # "CI above 0": lower bound > 0 (closure Q2), a tie at 0 not above (RD-B9).
+        ok=all(_above_zero(lo) for lo, _ in ci.values()),
         mc_fragile=MappingProxyType(fragile),
     )

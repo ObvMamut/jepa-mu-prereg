@@ -287,9 +287,10 @@ def hand_h3(cells, b, v_bar, layout):
         d_star, s_star = {}, {}
         for c in order:
             rep = stats.resample_cell(rng, c.runs)
-            rp, rs = rep.acc_p.mean(axis=1), rep.acc_s.mean(axis=1)
+            # X10b/X10c: per-run means exact on a constant probe row, d* the one cell_d.
+            rp, rs = stats.arm_mean(rep.acc_p), stats.arm_mean(rep.acc_s)
             s_star[c.cell_id] = stats.pooled_sd(rp, rs)
-            d_star[c.cell_id] = stats.cohen_d(rp.mean() - rs.mean(), s_star[c.cell_id])
+            d_star[c.cell_id] = stats.cell_d(rp, rs)
         if not all(s_star[cid] > 0 for cid in layout):
             discarded += 1
             finite_d += all(math.isfinite(d_star[cid]) for cid in layout)
@@ -311,13 +312,14 @@ def test_rd_b2_h3_draw_order_and_discards():
     whatever the input order. Ruling 1: a replicate in which a layout cell has s* = 0 is counted
     and discarded, never a crash, whether its d* is +-inf (Δ* != 0) or G10's 0 (Δ* = 0): there
     is no d scale in that replicate, the full-data rule for s_pooled = 0. One cell's runs make
-    s* = 0 in about 1 replicate in 10, mostly with Δ* = 0."""
+    s* = 0 in about 1 replicate in 10, mostly with Δ* = 0. Its runs sit at 25.61, where X10b's
+    exact zeros matter: the plain means of equal runs leave an ulp of residue there."""
     d = grid_d(MATCH, BETA, 0.3)
     cells = grid_cells(d)
     risky = "forda__b2"
     i = next(k for k, c in enumerate(cells) if c.cell_id == risky)
-    p = np.repeat(np.array([70.0, 70.0, 71.0])[:, None], 3, axis=1)  # two P runs at 70
-    s = np.repeat(np.array([70.0, 70.0, 70.0, 70.0, 71.0])[:, None], 3, axis=1)  # four S at 70
+    p = np.repeat(np.array([25.61, 25.61, 26.61])[:, None], 3, axis=1)  # two P runs at 25.61
+    s = np.repeat(np.array([25.61, 25.61, 25.61, 25.61, 26.61])[:, None], 3, axis=1)  # four S
     cells[i] = make_input(risky, stats.CellRuns(p, s))
     assert cells[i].benefit.s_pooled > 0  # not degenerate on the full data
     shuffled = cells[::-1]
@@ -507,6 +509,7 @@ def test_mc_fragile_band():
     assert frag(v - v[lo - 1], above) is False
     assert frag(v - v[hi + 1], above) is False
     assert frag(np.zeros(10_000), above) is False  # a degenerate distribution cannot flip
+    assert frag(v - v[lo] + 1e-12, above) is True  # RD-B9: s[lo] = 1e-12 ties 0, so "<= 0"
     assert frag(np.array([1.0]), above) is False
     assert frag(np.array([]), above) is False
 
@@ -584,6 +587,9 @@ def test_rd_b7_h4_outcomes():
     )
     assert res.l1["ts"] == "holds" and res.l2["ts"] == "fails"
     assert res.l1["audio"] == "undefined" and math.isnan(res.l1_rho["audio"])
+    # RD-B7: mediation is also undefined when rho(slope, d) is NaN (rho(mu, d) = 1 is informative).
+    assert math.isnan(res.l2_rho["audio"]) and res.rho_mu_d["audio"] == pytest.approx(1.0)
+    assert res.mediation["audio"] == "undefined"
     assert res.localizing == {"ts": "mechanism_null", "audio": None, "tab": None}
     assert res.verdict == "mechanism_null"
 
@@ -628,9 +634,9 @@ def hand_h4_replicate(rng, cells, slopes):
                 jp = rng.integers(0, 3, (3, 3))
                 i_s = rng.integers(0, 5, 5)
                 j_s = rng.integers(0, 3, (5, 3))
-                rp = c.runs.acc_p[ip[:, None], jp].mean(axis=1)
-                rs = c.runs.acc_s[i_s[:, None], j_s].mean(axis=1)
-                d = float(stats.cohen_d(rp.mean() - rs.mean(), stats.pooled_sd(rp, rs)))
+                rp = stats.arm_mean(c.runs.acc_p[ip[:, None], jp])
+                rs = stats.arm_mean(c.runs.acc_s[i_s[:, None], j_s])
+                d = float(stats.cell_d(rp, rs))
                 slope = float(np.asarray(slopes[c.cell_id], dtype=float)[ip].mean())
                 rows.append((c.cell_id, c.mu, slope, d))
         out[dom] = rows
@@ -738,13 +744,13 @@ def test_h4_refuses_bad_slopes():
         secondary.h4(cells, {**slopes, "adult__b1": [1.0, 2.0]}, b=2)
 
 
-# --------------------------------------------------------------------------- X10 (round 2)
-# Decisive comparisons on exact decimal ties that float arithmetic currently decides wrongly.
-# They pass once round 2 routes them through X10's stats.at_least/above (RD-B9: a tie within
-# TIE_EPS is settled by the prereg's inequality); strict, so a fix that lands unnoticed fails.
+# --------------------------------------------------------------------------- RD-B9 (ties)
+# Decisive comparisons at exact ties, which raw float comparisons decided wrongly before fix
+# round 2 (each fails on the round-1 code): RD-B9 counts |x - θ| <= 1e-9 as x = θ, and the
+# prereg's own inequality settles it (>= and <= include a tie, > and < exclude it).
+TINY = 1e-12  # far inside RD-B9's 1e-9 band
 
 
-@pytest.mark.xfail(strict=True, reason="X10 pending")
 def test_x10_h3_share_tie_passes():
     """(0.03 + 0.3) / (0.03 + 0.3 + 0.22) = 0.6 exactly, and (a) is ">= 0.60"."""
     comp = {"sigma2_b": 0.03, "sigma2_d": 0.3, "sigma2_bc": 0.22}
@@ -752,7 +758,6 @@ def test_x10_h3_share_tie_passes():
     assert secondary._h3_verdict(comp, orders, h1_pass=False) == "pass"
 
 
-@pytest.mark.xfail(strict=True, reason="X10 pending")
 def test_x10_h3_interaction_tie_is_not_dominant():
     """sigma2_BC = 0.8 = 0.1 + 0.7 = sigma2_B + sigma2_D is a tie, and the falsifier is ">"."""
     comp = {"sigma2_b": 0.1, "sigma2_d": 0.7, "sigma2_bc": 0.8}
@@ -760,8 +765,83 @@ def test_x10_h3_interaction_tie_is_not_dominant():
     assert secondary._h3_verdict(comp, orders, h1_pass=False) == "not_supported"
 
 
-@pytest.mark.xfail(strict=True, reason="X10 pending")
 def test_x10_mediation_tie_holds():
     """|rho(slope, d)| = 0.3 = 0.4 - 0.1 meets ">= |rho(mu, d)| - 0.1" (float: 0.30000000000000004
     blocks pass)."""
     assert secondary._mediation(0.4, 0.3) == "holds"
+
+
+def test_rd_b9_h3_components_within_band_are_zero():
+    """RD-B6's "every component is <= 0" with RD-B9's tie: zeroed components summing to under 1e-9
+    are 0, so H3 is not estimable (raw float: a 7/9 share and a pass)."""
+    comp = {"sigma2_b": 4e-10, "sigma2_d": 3e-10, "sigma2_bc": 2e-10}
+    orders = dict.fromkeys(frozen.DOMAIN_ORDER, "match")
+    assert secondary._shares(comp) is None
+    assert secondary._h3_verdict(comp, orders, h1_pass=False) == "not_estimable"
+
+
+def test_rd_b9_h3b_near_tie_is_mismatch():
+    """H3b's order needs each fitted effect strictly above the next: a gap within 1e-9 is a tie,
+    and a tie is a mismatch (pr Q5)."""
+    beta = {"elecdev": 0.0, "forda": 0.4, "pendigits": -0.3}
+    alpha = {"b1": 0.0, "b2": 1.0 + TINY, "b3": 1.0}
+    d = {(bb, ds): alpha[bb] + beta[ds] for bb in alpha for ds in beta}
+    order, fitted = secondary._backbone_order(d)
+    assert 0 < fitted["b2"] - fitted["b3"] < 1e-9
+    assert order == "mismatch"
+
+
+def test_rd_b9_h4_link_and_mediation_ties():
+    """L1/L2: fails iff rho < 0.4 or lo <= 0, holds iff rho >= 0.7; mediation is uninformative iff
+    |rho(mu, d)| < 0.1. Each at a computed tie."""
+    link, med = secondary._link, secondary._mediation
+    assert link(0.7 - TINY, 0.5) == "holds"  # >= 0.7 includes the tie
+    assert link(0.4 - TINY, 0.5) == "indeterminate"  # < 0.4 excludes it
+    assert link(0.8, TINY) == "fails"  # lo <= 0 includes it
+    assert link(0.8, -TINY) == "fails"
+    assert med(0.1 - TINY, 0.0) == "holds"  # informative: < 0.1 excludes the tie
+    assert med(0.1 - 0.01, 0.0) == "uninformative"
+
+
+def test_rd_b9_anchor_bound_tie_is_not_above():
+    """Anchor OK is "CI above 0" (closure Q2): a lower bound within 1e-9 of 0 is a tie, not above."""
+    res = secondary.anchor_ok({"cifar100__b1": [TINY, 1.3, 2.1]}, {"cifar100__b1": 6})
+    assert 0 < res.ci["cifar100__b1"][0] < 1e-9
+    assert res.ok is False
+
+
+def test_x10b_constant_cell_is_degenerate():
+    """Ruling 2 on X10b's exact zeros: eight identical runs, with identical probe seeds, at 25.61
+    have s_pooled exactly 0, so the cell is degenerate (d = 0.0, v-bar NaN) and stays out of v-bar
+    and the mean squares. Under the plain mean, the means of 3 and of 5 equal run means differ
+    by an ulp there: the pre-X10 arithmetic (by hand below) gave s_pooled 3.2e-15 and a d of
+    about -1.1 out of rounding residue. (30.1 is no such trap: its old s_pooled is already 0.)"""
+    v = 25.61
+    p, s = np.full((3, 3), v), np.full((5, 3), v)
+    rp, rs = p.mean(axis=1), s.mean(axis=1)
+    old_ss = ((rp - rp.mean()) ** 2).sum() + ((rs - rs.mean()) ** 2).sum()
+    assert old_ss > 0 and rp.mean() != rs.mean()  # the trap X10b closes
+    full = grid_cells(grid_d(MATCH, BETA, 0.3))
+    x = "adult__b2"
+    cells = [make_input(x, stats.CellRuns(p, s)) if c.cell_id == x else c for c in full]
+    ben = next(c.benefit for c in cells if c.cell_id == x)
+    assert ben.complete and ben.s_pooled == 0.0 and ben.d == 0.0
+    assert math.isnan(ben.v_bar) and ben.label == "unresolvable"
+    res = secondary.h3(cells, h1_pass=False, b=5)
+    assert res.degenerate == (x,) and res.incomplete == ()
+    others = [c for c in cells if c.cell_id != x]
+    v_bar = math.fsum(c.benefit.v_bar for c in others) / len(others)
+    assert res.v_bar == pytest.approx(v_bar, abs=1e-15)
+
+
+def test_x10c_replicate_d_is_benefit_d():
+    """X0.2/X10c: one d. A replicate's (Δ*, s*, d*) come from the cell's run means as ``benefit``
+    takes them (``stats.arm_mean``, exact on a run whose probe seeds agree), so on the unresampled
+    runs they are bit-identical to the cell's filed Δ, s_pooled and d. At 30.1 the plain mean of
+    three equal seeds is 30.100000000000005, and the plain per-run means would break that."""
+    v = 30.1
+    p = np.repeat(np.array([v, v + 1.0, v + 2.0])[:, None], 3, axis=1)
+    s = np.repeat(np.array([v, v, v + 0.5, v + 1.0, v + 1.5])[:, None], 3, axis=1)
+    ben = make_input("adult__b1", stats.CellRuns(p, s)).benefit
+    assert secondary._parts(stats.CellRuns(p, s)) == (ben.delta, ben.s_pooled, ben.d)
+    assert stats.cell_d(p.mean(axis=1), s.mean(axis=1)) != ben.d  # the plain per-run mean

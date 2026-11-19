@@ -354,7 +354,9 @@ READINGS: Mapping[str, Reading] = _readings(
         "nor fail). Mediation is undefined when ρ(μ, d) is NaN. The summary label is pass iff "
         "L1 holds in all 3 domains AND, in every domain, the mediation inequality holds or is "
         "uninformative, else scoping_null if L1 fails in any domain, else mechanism_null, else "
-        "not_supported; `localizing` is reported in every case, including under pass.",
+        "not_supported; `localizing` is reported in every case, including under pass. "
+        # Task 14 fix round 2 (its round-1 concern 2).
+        "Mediation is also undefined when ρ(slope, d) is NaN.",
         "secondary",
     ),
     Reading(
