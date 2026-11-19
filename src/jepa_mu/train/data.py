@@ -162,9 +162,7 @@ def load_train_data(pool_slug: str, data_slug: str, data_root: Path) -> TrainDat
     if pool_slug not in MASK_SPECS:
         raise KeyError(f"{pool_slug!r} is not a 03 §1b pool row (no MASK_SPECS entry)")
     raw = {s: registry.load_arrays(data_slug, s, data_root) for s in ("train", "val")}
-    manifest = registry.read_manifest(data_slug, data_root)
-    if manifest is None:  # unreachable after load_arrays, which needs the manifest
-        raise registry.IntegrityError(f"[{data_slug}] load_train_data: no manifest")
+    manifest = registry.read_manifest(data_slug, data_root)  # present: load_arrays needed it
     spec = spec_for(pool_slug, manifest)
     mask_spec = MASK_SPECS[pool_slug]
     if mask_spec.n_tokens != spec.n_tokens:
@@ -316,6 +314,11 @@ class EpochBatches(torch.utils.data.Sampler[list[int]]):
 
     ``rng`` is the run's stream-1 generator. It is used in place and never copied, so restoring
     its state (``seeding.restore_rng``) moves this sampler too.
+
+    **When to capture it for a checkpoint.** At an epoch boundary: after the epoch's loop has
+    consumed its last batch and before the next ``iter(loader)``. With workers, ``iter()``
+    prefetches batches at once, which already draws the next epoch's permutation, so a state
+    captured after that call would make a resumed run skip one permutation.
     """
 
     def __init__(self, n: int, batch: int, rng: np.random.Generator) -> None:
@@ -358,10 +361,19 @@ class _Rows(torch.utils.data.Dataset):
 
 
 def make_loader(
-    split: SplitTensors, sampler: EpochBatches, cfg: LoaderCfg, worker_base_seed: int
+    split: SplitTensors,
+    sampler: EpochBatches,
+    cfg: LoaderCfg,
+    worker_base_seed: int,
+    *,
+    device: torch.device,
 ) -> torch.utils.data.DataLoader:
     """A loader over ``split`` that yields ``(values (B, T, D_max) float32, y (B,) int64)`` in the
     sampler's order.
+
+    Memory is pinned only when ``cfg.pin_memory`` is set **and** ``device`` is a CUDA device.
+    Pinned host memory only speeds up host-to-GPU copies, and with a GPU visible torch pins (and
+    so initializes CUDA) whenever ``pin_memory`` is True, even for a run whose target is the CPU.
 
     ``num_workers = cfg.num_workers``; workers are persistent when there are any and
     ``cfg.persistent_workers`` is set (``DataLoader`` refuses persistence without workers). Each
@@ -379,7 +391,7 @@ def make_loader(
         batch_sampler=sampler,
         num_workers=workers,
         persistent_workers=bool(cfg.persistent_workers) and workers > 0,
-        pin_memory=bool(cfg.pin_memory),
+        pin_memory=bool(cfg.pin_memory) and device.type == "cuda",
         worker_init_fn=worker_init_fn(worker_base_seed) if workers > 0 else None,
         generator=gen,
     )

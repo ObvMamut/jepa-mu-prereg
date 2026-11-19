@@ -84,14 +84,16 @@ def _labels(rng: np.random.Generator, n: int, classes: int) -> np.ndarray:
     return rng.permutation(y)
 
 
-def _fake(data_root: Path, slug: str, sample_shape: tuple, dtype, classes: int) -> dict:
+def _fake(
+    data_root: Path, slug: str, sample_shape: tuple, dtype, classes: int, sizes: dict = SIZES
+) -> dict:
     rng = np.random.default_rng(20261119)
     arrays = {
         s: {
             "x": rng.standard_normal((n, *sample_shape)).astype(dtype),
             "y": _labels(rng, n, classes),
         }
-        for s, n in SIZES.items()
+        for s, n in sizes.items()
     }
     _write_fake(data_root, slug, arrays)
     return arrays
@@ -148,6 +150,33 @@ def test_load_index_checked(data_root):
     path.write_bytes(bytes(raw))
     with pytest.raises(registry.IntegrityError, match="medprobe"):
         registry.load_index("forda", "medprobe", data_root)
+
+
+def test_load_index_reads_each_file_under_its_own_key(data_root):
+    """Above 2,048 train rows medprobe.json and mu_subsample.json differ, so a load_index that
+    checked or read the wrong ``split_sha256`` key would fail here."""
+    n_train = registry.MEDPROBE_K + 52
+    _fake(data_root, "pendigits", (2, 8), np.float32, 10, sizes={**SIZES, "train": n_train})
+    out = registry.processed_dir("pendigits", PV, data_root)
+    assert (out / "medprobe.json").read_bytes() != (out / "mu_subsample.json").read_bytes()
+    medprobe = registry.load_index("pendigits", "medprobe", data_root)
+    assert medprobe.size == registry.MEDPROBE_K
+    np.testing.assert_array_equal(medprobe, subset(n_train, registry.MEDPROBE_K))
+    sub = registry.load_index("pendigits", "mu_subsample", data_root)
+    np.testing.assert_array_equal(sub, np.arange(n_train))
+    np.testing.assert_array_equal(
+        load_train_data("pendigits", "pendigits", data_root).medprobe_idx, medprobe
+    )
+    for name, other in (("medprobe", "mu_subsample"), ("mu_subsample", "medprobe")):
+        path = out / f"{name}.json"
+        good = path.read_bytes()
+        bad = bytearray(good)
+        bad[len(bad) // 2] ^= 0x01
+        path.write_bytes(bytes(bad))
+        with pytest.raises(registry.IntegrityError, match=name):
+            registry.load_index("pendigits", name, data_root)
+        registry.load_index("pendigits", other, data_root)  # the other file still verifies
+        path.write_bytes(good)
 
 
 def test_load_index_rejects_bad_name_and_bad_contents(data_root):
@@ -441,7 +470,9 @@ def _epochs(num_workers: int, n_epochs: int = 2):
     )
     rng = np.random.default_rng(11)
     before = torch.get_rng_state()
-    loader = make_loader(split, EpochBatches(1000, 256, rng), _Cfg(num_workers), worker_base_seed=5)
+    loader = make_loader(
+        split, EpochBatches(1000, 256, rng), _Cfg(num_workers), 5, device=torch.device("cpu")
+    )
     assert loader.num_workers == num_workers
     assert loader.persistent_workers is (num_workers > 0)
     out = [[(xb.clone(), yb.clone()) for xb, yb in loader] for _ in range(n_epochs)]
@@ -465,3 +496,20 @@ def test_loader_worker_invariance():
             assert torch.equal(x0, x2) and torch.equal(y0, y2)
     # One permutation per epoch, whatever the worker count (resume equivalence, R7).
     assert state0 == state2 == ref.bit_generator.state
+
+
+def test_loader_pins_only_for_a_cuda_target():
+    """Pinned memory only helps host-to-GPU copies, and with a GPU visible torch initializes CUDA
+    to pin. A CPU-target loader therefore never pins, whatever the config says. Only the
+    attribute is checked: a pinned loader is never iterated here (no CUDA in tests)."""
+    split = SplitTensors(values=torch.zeros(300, 2, 3), y=torch.zeros(300, dtype=torch.int64))
+
+    def loader(pin: bool, device: str):
+        sampler = EpochBatches(300, 256, np.random.default_rng(0))
+        cfg = _Cfg(0, pin_memory=pin)
+        return make_loader(split, sampler, cfg, 5, device=torch.device(device))
+
+    assert loader(True, "cpu").pin_memory is False
+    assert loader(True, "cuda").pin_memory is True
+    assert loader(False, "cuda").pin_memory is False
+    assert not torch.cuda.is_initialized()
