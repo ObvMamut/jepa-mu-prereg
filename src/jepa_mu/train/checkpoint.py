@@ -9,9 +9,12 @@ A run lasts days on a laptop that may sleep, lose power or be SIGKILLed at any i
 checkpoint directory must hold a loadable state at *every* instant. ``save_checkpoint`` does::
 
     write ckpt/.tmp.pt completely, fsync it      # a crash here: last/prev untouched
-    os.replace(last.pt, prev.pt)  (if last.pt)   # a crash here: no last.pt, prev.pt = old last
+    os.replace(last.pt, prev.pt)  (*)            # a crash here: no last.pt, prev.pt = old last
     os.replace(.tmp.pt, last.pt)                 # a crash here: last = new, prev = old last
     fsync(ckpt/)                                 # the renames themselves survive power loss
+
+    (*) only if last.pt exists and passes the zip/CRC check; a damaged last.pt is overwritten
+        instead, so it can never push the only good prev.pt out.
 
 ``os.replace`` is atomic on POSIX, so each state between two lines is one a reader can survive:
 ``load_checkpoint`` tries ``last.pt``, then ``prev.pt``. It never loads ``.tmp.pt``. A tmp file is
@@ -74,6 +77,10 @@ PAYLOAD_KEYS: frozenset[str] = frozenset(
 )
 """The exact top-level key set of a schema-1 checkpoint: no key may be missing or extra."""
 
+LOADED_FROM = "loaded_from"
+"""Reserved key that ``load_checkpoint`` adds to what it returns (``"last"``/``"prev"``). It is
+not in ``PAYLOAD_KEYS``: it describes the read, not the run, so it is never written."""
+
 _SUBKEYS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "counters": frozenset({"step", "epoch"}),
@@ -134,9 +141,14 @@ def _schema_problems(payload: object) -> list[str]:
     problems = []
     if "scaler" in keys:
         problems.append("has a 'scaler' key; bf16 training has no GradScaler (K14)")
+    if LOADED_FROM in keys:
+        problems.append(
+            f"has the reserved key {LOADED_FROM!r}: drop {LOADED_FROM!r} from a loaded payload "
+            "before saving"
+        )
     if missing := PAYLOAD_KEYS - keys:
         problems.append(f"missing keys {sorted(missing)}")
-    if extra := keys - PAYLOAD_KEYS - {"scaler"}:
+    if extra := keys - PAYLOAD_KEYS - {"scaler", LOADED_FROM}:
         problems.append(f"unknown keys {sorted(extra)}")
     for name, want in _SUBKEYS.items():
         if name not in payload:
@@ -161,10 +173,21 @@ def _schema_problems(payload: object) -> list[str]:
     return problems
 
 
-def _serialize(obj: Mapping) -> bytes:
+def _serialize(obj: Mapping) -> memoryview:
+    """``torch.save`` into memory; a view of the buffer, so the bytes are not copied a second time.
+
+    Refuses when torch's CRC-32 writing is off: it is a process-global switch
+    (``torch.serialization.set_crc32_options``), and files written without CRCs would fail the
+    CRC check of every later resume.
+    """
+    if torch.serialization.get_crc32_options() is not True:
+        raise RuntimeError(
+            "torch.serialization CRC-32 writing is off in this process; every resume would "
+            "reject the file. Call torch.serialization.set_crc32_options(True)."
+        )
     buf = io.BytesIO()
     torch.save(dict(obj), buf)
-    return buf.getvalue()
+    return buf.getbuffer()
 
 
 def atomic_torch_save(obj: Mapping, path: Path) -> None:
@@ -181,6 +204,40 @@ def _ckpt_dir(run_dir: Path) -> Path:
     return ckpt
 
 
+def _zip_problem(path: Path) -> str | None:
+    """None iff ``path`` opens as a zip archive and every member passes its CRC-32 check;
+    otherwise the reason, as text.
+
+    ``torch.save`` writes a zip archive with a CRC per member, but ``torch.load`` never checks
+    them: a flipped bit in tensor data loads silently as a different weight (and would break the
+    bitwise-resume claim without a trace), and a flipped size field can make it allocate until
+    the process is OOM-killed. ``zipfile.testzip`` reads the file once and catches both first.
+
+    Shared by the loader (before ``torch.load``) and by ``save_checkpoint`` (before it rotates
+    ``last`` over ``prev``). A zipfile warning ("Overlapped entries", "Empty unicode path extra
+    field") cannot come from a file torch wrote, so it is folded into the reason, and the file
+    counts as damaged.
+    """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            with zipfile.ZipFile(path) as zf:
+                bad = zf.testzip()
+        except MemoryError:
+            raise  # a property of the machine, not of the file
+        # A damaged archive can raise almost any type (seen: BadZipFile, OSError, EOFError,
+        # NotImplementedError, UnicodeDecodeError). All mean "damaged", and none is swallowed:
+        # the text reaches the fallback warning or the CheckpointCorrupt message.
+        except Exception as exc:  # noqa: BLE001
+            problem = f"{type(exc).__name__}: {exc}"
+        else:
+            problem = None if bad is None else f"BadZipFile: CRC-32 mismatch in member {bad!r}"
+    if caught:
+        noted = "; ".join(f"{w.category.__name__}: {w.message}" for w in caught)
+        problem = f"{problem}; zipfile warned: {noted}" if problem else f"zipfile warned: {noted}"
+    return problem
+
+
 def save_checkpoint(run_dir: Path, payload: Mapping) -> None:
     """Write ``payload`` as ``ckpt/last.pt``, keeping the previous one as ``ckpt/prev.pt``.
 
@@ -188,6 +245,12 @@ def save_checkpoint(run_dir: Path, payload: Mapping) -> None:
     exists; ``os.replace(tmp, last)``; fsync the directory. Raises ``ValueError`` (and writes
     nothing) if the payload is not a schema-1 checkpoint: a bad key found now costs a test run;
     found on resume it costs the run.
+
+    A damaged ``last`` (fails the zip/CRC check) is *not* rotated: after a resume from ``prev``,
+    ``prev`` may be the only good copy, and rotating the damaged file over it would leave
+    nothing loadable if the process died before the second rename. The damaged ``last`` is
+    overwritten by the new one instead, ``prev`` stays byte-identical, and a ``RuntimeWarning``
+    says so. The check reads ``last`` once per checkpoint (one sequential read, every ~10 min).
     """
     if problems := _schema_problems(payload):
         raise ValueError(f"refusing to write a non-schema-{SCHEMA_VERSION} checkpoint: {problems}")
@@ -205,7 +268,14 @@ def save_checkpoint(run_dir: Path, payload: Mapping) -> None:
         tmp.unlink(missing_ok=True)  # a partial tmp is useless, and disk-full is the likely cause
         raise
     if last.exists():
-        os.replace(last, prev)
+        if (problem := _zip_problem(last)) is None:
+            os.replace(last, prev)
+        else:
+            warnings.warn(
+                f"{last} is damaged ({problem}); overwriting it and keeping {prev} as is",
+                RuntimeWarning,
+                stacklevel=2,
+            )
     os.replace(tmp, last)
     fsync_dir(ckpt)
 
@@ -214,9 +284,15 @@ def _accept(payload: object, path: Path, identity: Identity) -> dict:
     """Schema and identity checks on a readable file; raises rather than fall back, since a
     readable file that fails them was not torn by a crash and ``prev`` would be no better."""
     ident = payload.get("identity") if isinstance(payload, Mapping) else None
-    if isinstance(ident, Mapping) and ident.get("schema_version") != SCHEMA_VERSION:
+    # Another schema version is another experiment (exit 4); no version at all is a broken
+    # file, left to the schema check below (CheckpointCorrupt, exit 6).
+    if (
+        isinstance(ident, Mapping)
+        and "schema_version" in ident
+        and ident["schema_version"] != SCHEMA_VERSION
+    ):
         raise IdentityMismatch(
-            f"{path}: schema_version {ident.get('schema_version')!r} != {SCHEMA_VERSION}"
+            f"{path}: schema_version {ident['schema_version']!r} != {SCHEMA_VERSION}"
         )
     if problems := _schema_problems(payload):
         raise CheckpointCorrupt(
@@ -231,33 +307,23 @@ def _accept(payload: object, path: Path, identity: Identity) -> dict:
     return payload
 
 
-def _read(path: Path) -> object:
-    """``torch.load`` after checking the CRC-32 of every zip member.
-
-    ``torch.save`` writes a zip archive with a CRC per member, but ``torch.load`` never checks
-    them: a flipped bit in tensor data loads silently as a different weight (and would break the
-    bitwise-resume claim without a trace), and a flipped size field can make it allocate until
-    the process is OOM-killed. ``zipfile.testzip`` reads the file once and catches both first.
-    """
-    with zipfile.ZipFile(path) as zf:
-        bad = zf.testzip()
-    if bad is not None:
-        raise zipfile.BadZipFile(f"CRC-32 mismatch in member {bad!r}")
-    return torch.load(path, map_location="cpu", weights_only=False)
-
-
 def load_checkpoint(run_dir: Path, identity: Identity) -> dict | None:
     """The newest usable checkpoint of ``run_dir``, or None for a fresh start.
 
     * None iff neither ``ckpt/last.pt`` nor ``ckpt/prev.pt`` exists (``.tmp.pt`` never counts).
     * ``last.pt`` first, then ``prev.pt``. Only an *unreadable* file (truncated, bad CRC,
-      ``torch.load`` fails) falls through to the next one, with a ``RuntimeWarning`` naming why:
-      resuming from ``prev`` replays an extra interval and loses its GPU-seconds, which must not
-      be silent.
+      ``torch.load`` fails) falls through to the next one.
     * A readable file is then checked, and a failure raises without trying ``prev``:
-      schema violation (incl. a ``scaler`` key) → ``CheckpointCorrupt``; another schema version,
-      or any identity field other than ``code_commit`` differing → ``IdentityMismatch``.
+      schema violation (incl. a ``scaler`` key, or no ``schema_version``) → ``CheckpointCorrupt``;
+      another schema version, or any identity field other than ``code_commit`` differing →
+      ``IdentityMismatch``.
     * Every present file unreadable → ``CheckpointCorrupt``. Nothing is ever deleted.
+
+    The returned payload carries one extra, reserved key: ``loaded_from`` = ``"last"`` or
+    ``"prev"``, for the resume event. It is not part of the schema, so ``save_checkpoint``
+    refuses a payload that still has it. A resume from ``prev`` also emits a ``RuntimeWarning``
+    (after ``prev`` passed every check) with ``last``'s error: it replays an extra interval and
+    loses that interval's GPU-seconds, which must not be silent.
 
     ``weights_only=False`` because the RNG state holds numpy arrays and python tuples. That is
     safe only because these files are our own; never point this at a downloaded file.
@@ -268,21 +334,26 @@ def load_checkpoint(run_dir: Path, identity: Identity) -> dict | None:
         return None
     errors = []
     for path in present:
+        if (problem := _zip_problem(path)) is not None:
+            errors.append(f"{path.name}: {problem}")
+            continue
         try:
-            payload = _read(path)
+            payload = torch.load(path, map_location="cpu", weights_only=False)
         except MemoryError:
             raise  # a property of the machine, not of the file
-        # A damaged zip/pickle can raise almost any type (seen: BadZipFile, EOFError, OSError,
-        # RuntimeError, UnpicklingError, OverflowError, UnicodeDecodeError, NotImplementedError).
-        # All mean "unreadable", and none is swallowed: each one lands in the fallback warning
-        # or in the CheckpointCorrupt message.
+        # A CRC-clean archive can still hold damaged metadata or a damaged pickle, which raises
+        # almost any type (seen: RuntimeError, UnpicklingError, OverflowError, EOFError). All
+        # mean "unreadable", and the text reaches the warning or the CheckpointCorrupt message.
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{path.name}: {type(exc).__name__}: {exc}")
             continue
-        if path.name != LAST:
+        accepted = _accept(payload, path, identity)
+        source = "last" if path.name == LAST else "prev"
+        if source == "prev":
             why = "; ".join(errors) if errors else f"{LAST} missing"
             warnings.warn(f"resuming from {path} ({why})", RuntimeWarning, stacklevel=2)
-        return _accept(payload, path, identity)
+        accepted[LOADED_FROM] = source
+        return accepted
     raise CheckpointCorrupt(f"no readable checkpoint in {ckpt}: {'; '.join(errors)}")
 
 
@@ -314,10 +385,14 @@ class GpuSecondsMeter:
     """GPU-seconds spent inside ``start()``/``stop()`` brackets (02 §2.2; K11).
 
     On CUDA each bracket is a pair of ``torch.cuda.Event(enable_timing=True)`` recorded on the
-    current stream: recording is asynchronous, so ``stop()`` never blocks the host. The events
-    are timed by the GPU itself, which is what the 300 GPU-hour ledger counts (host-side time
-    would include data waits). ``epoch_total()`` synchronizes once, on the last end event (all
-    earlier events on the stream are then complete too), sums the pairs and forgets them.
+    current stream: recording is asynchronous, so ``stop()`` never blocks the host. The GPU
+    timestamps each event when the stream reaches it, so a pair measures the stream's elapsed
+    time between the two points, *including* any time the GPU sits idle inside the bracket
+    (waiting for the host to enqueue work, or for a batch). Data waits are excluded only if the
+    caller places the bracket to exclude them: ``start()`` after the batch is ready, ``stop()``
+    right after the optimizer step. ``epoch_total()`` synchronizes once, on the last end event
+    (all earlier events on the stream are then complete too), sums the pairs and forgets them.
+    The meter assumes the bracketed work runs on that one stream.
 
     On any other device the bracket is ``time.perf_counter`` (the CPU twin that tests run). The
     CUDA branch is only reached when ``device.type == "cuda"``.

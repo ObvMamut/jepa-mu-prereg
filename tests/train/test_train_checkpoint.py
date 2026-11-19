@@ -8,6 +8,8 @@ import os
 import random
 import struct
 import time
+import warnings
+import zipfile
 
 import numpy as np
 import pytest
@@ -15,6 +17,7 @@ import torch
 from torch import nn
 
 from jepa_mu.train.checkpoint import (
+    LOADED_FROM,
     PAYLOAD_KEYS,
     SCHEMA_VERSION,
     CheckpointCorrupt,
@@ -94,7 +97,8 @@ def test_save_load_roundtrip(tmp_path):
     save_checkpoint(tmp_path, p)
     got = load_checkpoint(tmp_path, IDENT)
     assert got is not None
-    assert set(got) == PAYLOAD_KEYS
+    assert set(got) == PAYLOAD_KEYS | {LOADED_FROM}  # loaded_from is added by the read
+    assert got[LOADED_FROM] == "last"
     for name in p["weights"]:
         _assert_tensors_equal(got["weights"][name], p["weights"][name])
         _assert_tensors_equal(got["best_weights"][name], p["best_weights"][name])
@@ -161,6 +165,7 @@ def test_crash_between_rotation_steps(tmp_path, monkeypatch):
     with pytest.warns(RuntimeWarning, match="prev.pt.*last.pt missing"):
         got = load_checkpoint(tmp_path, IDENT)
     assert got["counters"]["step"] == 4  # prev = the previous last; the complete tmp is ignored
+    assert got[LOADED_FROM] == "prev"
     assert (ckpt / ".tmp.pt").exists()
 
 
@@ -172,27 +177,77 @@ def test_corrupt_last_falls_back(tmp_path):
     last.write_bytes(data[: len(data) // 2])
     with pytest.warns(RuntimeWarning, match="prev.pt .last.pt: "):
         got = load_checkpoint(tmp_path, IDENT)  # the fallback is never silent
-    assert got["counters"]["step"] == 4
+    assert got["counters"]["step"] == 4 and got[LOADED_FROM] == "prev"
     assert last.stat().st_size == len(data) // 2  # never deletes or repairs
+
+
+_MARK = torch.full((3, 4), 7.25)  # a byte pattern that occurs once in the file
+
+
+def _marked_payload(step: int) -> dict:
+    p = _payload(step=step)
+    p["best_weights"]["encoder"]["weight"] = _MARK.clone()
+    return p
+
+
+def _flip_marked_bit(path) -> None:
+    """Flip one bit inside the marked tensor's bytes: the zip structure stays intact."""
+    data = bytearray(path.read_bytes())
+    pattern = struct.pack("<f", 7.25) * 12
+    at = data.find(pattern)
+    assert at >= 0 and data.find(pattern, at + 1) < 0
+    data[at + 5] ^= 0x01
+    path.write_bytes(bytes(data))
 
 
 def test_bitflip_in_last_detected(tmp_path):
     save_checkpoint(tmp_path, _payload(step=4))
-    p = _payload(step=8)
-    p["best_weights"]["encoder"]["weight"] = torch.full((3, 4), 7.25)  # a findable byte pattern
-    save_checkpoint(tmp_path, p)
+    save_checkpoint(tmp_path, _marked_payload(step=8))
     last = tmp_path / "ckpt" / "last.pt"
-    data = bytearray(last.read_bytes())
-    at = data.find(struct.pack("<f", 7.25) * 12)
-    assert at >= 0 and data.find(struct.pack("<f", 7.25) * 12, at + 1) < 0
-    data[at + 5] ^= 0x01
-    last.write_bytes(bytes(data))
+    _flip_marked_bit(last)
     # torch.load alone accepts the damaged file and returns a different weight, silently:
     raw = torch.load(last, map_location="cpu", weights_only=False)
-    assert not torch.equal(raw["best_weights"]["encoder"]["weight"], torch.full((3, 4), 7.25))
+    assert not torch.equal(raw["best_weights"]["encoder"]["weight"], _MARK)
     with pytest.warns(RuntimeWarning, match="CRC"):
         got = load_checkpoint(tmp_path, IDENT)
-    assert got["counters"]["step"] == 4
+    assert got["counters"]["step"] == 4 and got[LOADED_FROM] == "prev"
+
+
+def test_damaged_last_is_not_rotated_over_prev(tmp_path):
+    save_checkpoint(tmp_path, _payload(step=4))
+    save_checkpoint(tmp_path, _payload(step=8))
+    ckpt = tmp_path / "ckpt"
+    data = (ckpt / "last.pt").read_bytes()
+    (ckpt / "last.pt").write_bytes(data[: len(data) // 2])
+    good_prev = (ckpt / "prev.pt").read_bytes()
+    with pytest.warns(RuntimeWarning, match="last.pt is damaged"):
+        save_checkpoint(tmp_path, _payload(step=12))  # e.g. the first save after a resume
+    assert (ckpt / "prev.pt").read_bytes() == good_prev  # the only good copy is kept as is
+    got = load_checkpoint(tmp_path, IDENT)
+    assert got["counters"]["step"] == 12 and got[LOADED_FROM] == "last"
+
+
+def test_damaged_last_and_crash_between_renames_keeps_prev(tmp_path, monkeypatch):
+    save_checkpoint(tmp_path, _payload(step=4))
+    save_checkpoint(tmp_path, _marked_payload(step=8))
+    ckpt = tmp_path / "ckpt"
+    _flip_marked_bit(ckpt / "last.pt")
+    good_prev = (ckpt / "prev.pt").read_bytes()
+    real_replace = os.replace
+
+    def crash_on_promote(src, dst):
+        if os.fspath(src) == str(ckpt / ".tmp.pt"):
+            raise OSError("simulated crash before the tmp is promoted")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", crash_on_promote)
+    with pytest.warns(RuntimeWarning, match="damaged"), pytest.raises(OSError, match="simulated"):
+        save_checkpoint(tmp_path, _payload(step=12))
+    monkeypatch.setattr(os, "replace", real_replace)
+    assert (ckpt / "prev.pt").read_bytes() == good_prev
+    with pytest.warns(RuntimeWarning, match="prev.pt .last.pt: BadZipFile: CRC"):
+        got = load_checkpoint(tmp_path, IDENT)  # rotating the damaged last would leave nothing
+    assert got["counters"]["step"] == 4 and got[LOADED_FROM] == "prev"
 
 
 def test_both_corrupt(tmp_path):
@@ -248,6 +303,29 @@ def test_identity_schema_version_refused(tmp_path):
         load_checkpoint(tmp_path, IDENT)
 
 
+def test_identity_without_schema_version_is_corrupt(tmp_path):
+    ckpt = tmp_path / "ckpt"
+    ckpt.mkdir()
+    p = _payload()
+    p["identity"] = {k: v for k, v in p["identity"].items() if k != "schema_version"}
+    atomic_torch_save(p, ckpt / "last.pt")
+    with pytest.raises(CheckpointCorrupt, match="identity keys"):
+        load_checkpoint(tmp_path, IDENT)  # a broken file (exit 6), not another experiment
+
+
+def test_fallback_warns_only_after_prev_is_accepted(tmp_path):
+    foreign = _payload(step=4)
+    foreign["identity"] = dataclasses.asdict(dataclasses.replace(IDENT, config_hash="d" * 64))
+    save_checkpoint(tmp_path, foreign)
+    save_checkpoint(tmp_path, {**foreign, "counters": {"step": 8, "epoch": 2}})
+    last = tmp_path / "ckpt" / "last.pt"
+    last.write_bytes(last.read_bytes()[:100])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # any warning would surface here instead of the refusal
+        with pytest.raises(IdentityMismatch):
+            load_checkpoint(tmp_path, IDENT)
+
+
 def test_identity_mismatch_does_not_fall_back(tmp_path):
     save_checkpoint(tmp_path, _payload(step=4))
     p = _payload(step=8)
@@ -267,6 +345,36 @@ def test_scaler_key_rejected(tmp_path):
     atomic_torch_save(p, ckpt / "last.pt")
     with pytest.raises(CheckpointCorrupt, match="scaler"):
         load_checkpoint(tmp_path, IDENT)  # ... and the loader refuses a file that has one (K14)
+
+
+def test_loaded_payload_must_drop_loaded_from(tmp_path):
+    save_checkpoint(tmp_path, _payload(step=4))
+    got = load_checkpoint(tmp_path, IDENT)
+    with pytest.raises(ValueError, match="drop 'loaded_from' from a loaded payload before saving"):
+        save_checkpoint(tmp_path, got)
+    del got[LOADED_FROM]
+    save_checkpoint(tmp_path, got)  # the schema payload itself round-trips
+
+
+def test_crc32_writing_off_is_refused(tmp_path):
+    torch.serialization.set_crc32_options(False)
+    try:
+        with pytest.raises(RuntimeError, match="CRC-32"):
+            save_checkpoint(tmp_path, _payload())
+    finally:
+        torch.serialization.set_crc32_options(True)
+    assert not (tmp_path / "ckpt" / "last.pt").exists()
+
+
+def test_zipfile_warning_counts_as_damage(tmp_path, monkeypatch):
+    save_checkpoint(tmp_path, _payload())
+
+    def warning_testzip(self):
+        warnings.warn("Overlapped entries: 'archive/data.pkl' (possible zip bomb)", stacklevel=1)
+
+    monkeypatch.setattr(zipfile.ZipFile, "testzip", warning_testzip)
+    with pytest.raises(CheckpointCorrupt, match="zipfile warned: UserWarning: Overlapped"):
+        load_checkpoint(tmp_path, IDENT)
 
 
 def test_save_rejects_incomplete_payload(tmp_path):
@@ -347,6 +455,7 @@ class _FakeEvent:
 def test_meter_cuda_branch_bookkeeping(monkeypatch):
     monkeypatch.setattr(torch.cuda, "Event", _FakeEvent)
     monkeypatch.setattr(_FakeEvent, "synced", 0)
+    monkeypatch.setattr(_FakeEvent, "clock_ms", 0.0)
     meter = GpuSecondsMeter(torch.device("cuda"))
     for ms in (250.0, 750.0, 1000.0):
         meter.start()
