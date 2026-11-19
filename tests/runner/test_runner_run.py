@@ -11,26 +11,44 @@ child gets ``--device cpu``, and the one CUDA-typed path (sidecar, meta, thermal
 fakes and a bare ``torch.device("cuda")``, which initializes nothing.
 """
 
+import contextlib
 import csv
 import dataclasses
+import hashlib
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
+import typing
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
+from fixtures.cells import write_cells
+from fixtures.grid_root import grid_config, make_root
 
 from jepa_mu.data.registry import IntegrityError
+from jepa_mu.eval import stage
+from jepa_mu.eval.cache import read_meta as read_cache_meta
+from jepa_mu.models.encoders import build_encoder
 from jepa_mu.runner import preflight as pf
 from jepa_mu.runner import queue as q
 from jepa_mu.runner import run
-from jepa_mu.runner.resolve import config_hash, dump_yaml, read_run_config, to_dict
+from jepa_mu.runner.plan import GRID_CELLS_PRE_G3
+from jepa_mu.runner.resolve import (
+    RunMeta,
+    config_hash,
+    dump_yaml,
+    identity_hash,
+    read_run_config,
+    to_dict,
+)
 from jepa_mu.runner.run import (
     EXIT_CKPT,
     EXIT_IDENTITY,
@@ -45,10 +63,12 @@ from jepa_mu.runner.run import (
     read_status,
     write_status,
 )
-from jepa_mu.train.checkpoint import CheckpointCorrupt, IdentityMismatch
+from jepa_mu.train.checkpoint import CheckpointCorrupt, IdentityMismatch, write_weights
+from jepa_mu.train.data import tokenizer_spec
 from jepa_mu.train.loop import RunOutcome
-from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.hashing import canonical_json, sha256_file
 from jepa_mu.utils.log import CsvLog, JsonlLog, event
+from jepa_mu.utils.seeding import CUBLAS_WORKSPACE_CONFIG, Arm, init_seed
 
 REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "configs" / "runs"
@@ -569,6 +589,457 @@ def test_module_runs_its_canonical_copy():
     assert r.returncode == 0, r.stderr
 
 
+# --------------------------------------------------------------------------- Phase 3: the grid child
+# Grid configs live in a scratch --root (fixtures.grid_root, R21), never in the repository.
+
+P_SEED0, P_FINAL = "p2-forda-b1-jepa-s0", "p2-forda-b1-jepa-s1"
+S_FINAL, P_SWEEP, S_SWEEP = (
+    "p2-forda-b1-sup-s1",
+    "p2-forda-b1-jepa-s0-lrA",
+    "p2-forda-b1-sup-s0-lrA",
+)
+ANCHOR, RAND = "p6-cifar100-b1-jepa-s1", "p2-forda-b1-rand-s0"
+GRID_SIZES = {"train": 300, "val": 40, "test": 20}  # 1 step per epoch
+GRID_KIND_SET = {"sweep", "final", "anchor", "rand"}
+# train_summary.json as Phase 2 wrote it: RunOutcome's eight Phase-2 fields and the child's own
+# keys; Task 12 added four RunOutcome fields, and that is the only change a P1 summary may see.
+PHASE2_SUMMARY = {"stopped_by", "epochs_trained", "steps", "best_epoch", "gpu_s",
+                  "peak_vram_bytes", "primary_path", "resumed", "run_id", "kind", "spe", "device",
+                  "end_utc", "thermal"}  # fmt: skip
+TASK12_FIELDS = {"plateau_epoch", "primary_stopped_by", "primary_gpu_s", "hfix_path"}
+
+
+def _test_module(name: str, rel: str):
+    """A sibling test module loaded by path (the test directories are not packages)."""
+    spec = importlib.util.spec_from_file_location(name, REPO / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+tiny_recipe = _test_module("_run_jepa_tests", "tests/train/test_train_jepa.py")._tiny_recipe
+
+
+@pytest.fixture
+def process_flags(monkeypatch):
+    """Arm R's child applies the process flags and seeds the global RNG; put both back."""
+    monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", CUBLAS_WORKSPACE_CONFIG)
+    b = torch.backends
+    flags = (b.cudnn.benchmark, torch.are_deterministic_algorithms_enabled(),
+             torch.is_deterministic_algorithms_warn_only_enabled(),
+             b.cuda.matmul.fp32_precision, b.cudnn.fp32_precision)  # fmt: skip
+    rng = torch.get_rng_state()
+    yield
+    bench, det, warn_only, mm_prec, cudnn_prec = flags
+    b.cudnn.benchmark = bench
+    torch.use_deterministic_algorithms(det, warn_only=warn_only)
+    b.cuda.matmul.fp32_precision, b.cudnn.fp32_precision = mm_prec, cudnn_prec
+    torch.set_rng_state(rng)
+
+
+def _derived_file(root: Path, run_id: str, values: dict) -> Path:
+    """``root/configs/derived/{run_id}.json`` as ``runner.sweep`` writes it (``canonical_json``)."""
+    path = root / "configs" / "derived" / f"{run_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(canonical_json(values), encoding="utf-8")
+    return path
+
+
+def _grid_root(tmp_path: Path, *run_ids: str, derived: dict | None = None) -> Path:
+    root = make_root(tmp_path / "root")
+    for rid in run_ids:
+        grid_config(root, rid)
+    for rid, values in (derived or {}).items():
+        _derived_file(root, rid, values)
+    return root
+
+
+def _forda(tmp_path: Path) -> Path:
+    data_root = tmp_path / "data"
+    _fake_processed(data_root, "forda", (1, 500), 2, GRID_SIZES)
+    return data_root
+
+
+def _grid_argv(run_id: str, runs: Path, root: Path, data_root: Path | str = "fake-data",
+               *extra: str) -> list[str]:  # fmt: skip
+    return _argv(run_id, runs, "--root", str(root), "--data-root", str(data_root), *extra)
+
+
+def _fake_stage(monkeypatch) -> list[dict]:
+    """``eval.stage.gpu_stage`` replaced: it records what the child handed it, the run's state and
+    summary at that moment, and writes ``eval/gpu_stage.json`` with its own ``wall_s`` (7 s)."""
+    calls: list[dict] = []
+
+    def gpu_stage(run_dir, cfg, *, device, beat, data_root):
+        beat({})
+        calls.append({"run_id": cfg.run.run_id, "device": device, "data_root": data_root,
+                      "state": read_status(run_dir)["state"],
+                      "summary": json.loads((run_dir / "train_summary.json").read_text())})  # fmt: skip
+        doc = {"run_id": cfg.run.run_id, "checkpoints": {}, "attentive": None, "wall_s": 7.0}
+        (run_dir / "eval").mkdir(exist_ok=True)
+        (run_dir / "eval" / "gpu_stage.json").write_text(json.dumps(doc), encoding="utf-8")
+        return doc
+
+    monkeypatch.setattr(stage, "gpu_stage", gpu_stage)
+    return calls
+
+
+def _p_final_outcome(run_dir: Path, **over) -> RunOutcome:
+    """A P final's outcome as Task 12's loop returns it (paths absolute, in the run directory)."""
+    kw = {"stopped_by": "plateau", "gpu_s": 42.0, "primary_stopped_by": "plateau",
+          "plateau_epoch": 1, "primary_gpu_s": 42.0}  # fmt: skip
+    return _outcome(run_dir, **{**kw, **over})
+
+
+def test_gpu_stage_runs_for_the_grid_kinds_only():
+    """X1 and the ruling on "P1 kinds and smoke runs skip the stage": the stage runs for exactly
+    the four grid kinds, and for none of them under ``--smoke-steps``. The set is pinned against
+    the config schema's whole kind vocabulary."""
+    kinds = set(typing.get_args(typing.get_type_hints(RunMeta)["kind"]))
+    assert kinds == GRID_KIND_SET | {"timing", "smoke", "shape", "s_pilot"}
+
+    def cfg(kind):
+        return SimpleNamespace(run=SimpleNamespace(kind=kind))
+
+    assert {k for k in kinds if run.runs_gpu_stage(cfg(k), None)} == GRID_KIND_SET
+    assert not any(run.runs_gpu_stage(cfg(k), 5) for k in kinds)
+
+
+def test_p1_finish_unchanged(tmp_path, child_env, monkeypatch):
+    """A P1 run (the committed smoke-kind config) runs no stage and writes no ``eval/``; its
+    summary has Phase 2's keys plus Task 12's four RunOutcome fields, nothing else; a restart
+    rewrites it as in Phase 2."""
+    monkeypatch.setattr(stage, "gpu_stage", _must_not_run)
+    monkeypatch.setattr(run, "acquire_run_lock", lambda run_dir, **kw: -1)  # in-process restart
+    runs = tmp_path / "runs"
+    assert run.main(_argv(MULO, runs), preflight_fn=_passes, train_fn=_trainer()) == 0
+    run_dir = runs / MULO
+    summary = json.loads((run_dir / "train_summary.json").read_text())
+    assert set(summary) == PHASE2_SUMMARY | TASK12_FIELDS
+    assert summary["hfix_path"] is None and not (run_dir / "eval").exists()
+    assert not (run_dir / "derived.json").exists()
+    assert read_status(run_dir)["state"] == "done"
+    resumed = _trainer(result=_outcome(run_dir, resumed=True))
+    assert run.main(_argv(MULO, runs), preflight_fn=_passes, train_fn=resumed) == 0
+    assert json.loads((run_dir / "train_summary.json").read_text())["resumed"] is True
+
+
+def test_derived_copied_and_identity(tmp_path, child_env, monkeypatch, process_flags, tf32_off):
+    """C1 (R20, C G-11): a P final and an S final copy their derived file beside ``config.yaml``
+    at the first start and train on the merged values; their identity (``meta.json``'s
+    ``config_hash``) is the frozen + derived hash. A P sweep, an anchor and an Arm R run take
+    none: nothing is copied and they start. A derived file that changed after the start is an
+    identity refusal (exit 4) and the copy is kept; a missing one is a usage refusal (exit 2)."""
+    monkeypatch.setattr(run, "acquire_run_lock", lambda run_dir, **kw: -1)  # in-process restarts
+    monkeypatch.setattr(stage, "load_recipe", tiny_recipe)  # Arm R's encoder, narrowed
+    values = {P_FINAL: {"lr": 1e-3}, S_FINAL: {"compute_cap_gpu_s": 120.0, "lr": 3e-4}}
+    missing = "p2-forda-b1-jepa-s2"
+    root = _grid_root(tmp_path, P_FINAL, S_FINAL, P_SWEEP, ANCHOR, RAND, missing, derived=values)
+    data_root, runs = _forda(tmp_path), tmp_path / "runs"
+    calls = _fake_stage(monkeypatch)
+    for rid, want in values.items():
+        seen: dict = {}
+        rc = run.main(_grid_argv(rid, runs, root, data_root), preflight_fn=_passes,
+                      train_fn=_trainer(seen=seen))  # fmt: skip
+        run_dir = runs / rid
+        assert rc == 0, read_status(run_dir)
+        copy = run_dir / "derived.json"
+        assert copy.read_bytes() == (root / "configs" / "derived" / f"{rid}.json").read_bytes()
+        assert seen["derived"] == copy and seen["config_path"] == run_dir / "config.yaml"
+        assert (seen["cfg"].lr, seen["cfg"].compute_cap_gpu_s) == (
+            want["lr"], want.get("compute_cap_gpu_s")
+        )  # fmt: skip
+        frozen = run_dir / "config.yaml"
+        meta = json.loads((run_dir / "meta.json").read_text())
+        assert meta["config_hash"] == identity_hash(frozen, copy) != config_hash(frozen)
+    for rid in (P_SWEEP, ANCHOR, RAND):
+        seen = {}
+        trainer = _must_not_run if rid == RAND else _trainer(seen=seen)  # Arm R trains nothing
+        rc = run.main(_grid_argv(rid, runs, root, data_root), preflight_fn=_passes,
+                      train_fn=trainer)  # fmt: skip
+        run_dir = runs / rid
+        assert rc == 0, read_status(run_dir)
+        assert not (run_dir / "derived.json").exists()
+        assert seen.get("derived") is None
+        frozen = run_dir / "config.yaml"
+        assert json.loads((run_dir / "meta.json").read_text())["config_hash"] == config_hash(frozen)
+    assert [c["run_id"] for c in calls] == [P_FINAL, S_FINAL, P_SWEEP, ANCHOR, RAND]
+
+    before = (runs / P_FINAL / "derived.json").read_bytes()
+    _derived_file(root, P_FINAL, {"lr": 3e-3})  # the derived layer changed after the start
+    rc = run.main(_grid_argv(P_FINAL, runs, root, data_root), preflight_fn=_passes,
+                  train_fn=_must_not_run)  # fmt: skip
+    st = read_status(runs / P_FINAL)
+    assert rc == EXIT_IDENTITY == st["exit_code"]
+    assert st["exit_cause"].startswith("identity:") and "derived" in st["exit_cause"]
+    assert (runs / P_FINAL / "derived.json").read_bytes() == before  # the run's record is kept
+    assert q.classify_exit(q.recorded_rc(st), susp_delta_s=0.0, boot_changed=False)[0] in (
+        q.BLOCKING_CAUSES
+    )  # fmt: skip
+
+    rc = run.main(_grid_argv(missing, runs, root, data_root), preflight_fn=_passes,
+                  train_fn=_must_not_run)  # fmt: skip
+    st = read_status(runs / missing)
+    assert rc == EXIT_USAGE == st["exit_code"]
+    assert "no derived file" in st["exit_cause"], st["exit_cause"]
+    assert not (runs / missing / "derived.json").exists()
+
+
+def test_train_arm_identity_hashes_the_derived_layer(tmp_path, monkeypatch):
+    """The checkpoint identity ``train_arm`` hands the loop is ``identity_hash(config, derived)``
+    (C G-11: a resume under another derived value is refused by the identity check), and the
+    throughput reference reaches ``run_training``. The arm, the data and the loop are stand-ins."""
+    from jepa_mu.train import data as train_data
+    from jepa_mu.train import jepa as train_jepa
+    from jepa_mu.train import loop
+
+    root = _grid_root(tmp_path, P_FINAL, derived={P_FINAL: {"lr": 1e-3}})
+    frozen = root / "configs" / "runs" / f"{P_FINAL}.yaml"
+    derived = root / "configs" / "derived" / f"{P_FINAL}.json"
+    cfg = read_run_config(frozen, root=root / "configs", derived=derived,
+                          cells_csv=root / "results" / "cells.csv")  # fmt: skip
+    seen: dict = {}
+
+    class Arm:
+        val_masks_sha256 = "v" * 64
+
+        def __init__(self, cfg, data, *, device, fresh):
+            seen["arm_lr"] = cfg.lr
+
+    def run_training(cfg, run_dir, arm, data, *, device, identity, beat, throughput_ref=None):
+        seen.update(identity=identity, throughput_ref=throughput_ref)
+        return _outcome(run_dir)
+
+    monkeypatch.setattr(train_data, "load_train_data", lambda *a: SimpleNamespace(spe=1))
+    monkeypatch.setattr(train_jepa, "JepaArm", Arm)
+    monkeypatch.setattr(loop, "run_training", run_training)
+    for d, want in ((derived, identity_hash(frozen, derived)), (None, config_hash(frozen))):
+        run.train_arm(cfg, tmp_path, config_path=frozen, derived=d, data_root=tmp_path,
+                      device=torch.device("cpu"), beat=lambda f: None, code_commit=COMMIT,
+                      fresh=True, throughput_ref=123.0)  # fmt: skip
+        assert seen["identity"].config_hash == want and seen["throughput_ref"] == 123.0
+    assert identity_hash(frozen, derived) != config_hash(frozen) and seen["arm_lr"] == 1e-3
+
+
+def test_cuda_gpu_s_is_trainer_clock(tmp_path, child_env, monkeypatch):
+    """I1 (R5): ``cuda_gpu_s`` is the trainer's: the GPU stage adds nothing to it, and the stage's
+    own wall time is ``eval/gpu_stage.json``'s ``wall_s``. Through ``main`` on the CPU, and
+    through ``finish`` on a CUDA-typed device (nothing initializes CUDA). The stage runs after
+    the summary, in state ``evaluating``, and ``done`` comes with the exit record."""
+    calls = _fake_stage(monkeypatch)  # its record says wall_s 7.0
+    root = _grid_root(tmp_path, P_FINAL, derived={P_FINAL: {"lr": 1e-3}})
+    runs = tmp_path / "runs"
+    run_dir = runs / P_FINAL
+    rc = run.main(_grid_argv(P_FINAL, runs, root), preflight_fn=_passes,
+                  train_fn=_trainer(result=_p_final_outcome(run_dir)))  # fmt: skip
+    st = read_status(run_dir)
+    assert rc == 0 and (st["state"], st["cuda_gpu_s"]) == ("done", 42.0)
+    assert json.loads((run_dir / "eval" / "gpu_stage.json").read_text())["wall_s"] == 7.0
+    [call] = calls
+    assert call["state"] == "evaluating" and call["summary"]["gpu_s"] == 42.0
+    assert call["data_root"] == REPO / "fake-data" and call["device"] == torch.device("cpu")
+
+    cuda_dir = tmp_path / "cuda" / P_FINAL
+    cuda_dir.mkdir(parents=True)
+    write_status(cuda_dir, run_id=P_FINAL, state="running")
+    meta = {"run_id": P_FINAL, "starts": [{"device": "cuda", "preflight": "passed"}]}
+    (cuda_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    child = run._Child(Namespace(run_id=P_FINAL), cuda_dir, preflight_fn=_passes,
+                       train_fn=_must_not_run)  # fmt: skip
+    child.beats, child.data_root = run._Beats(lambda f: None), tmp_path / "data"
+    cfg = read_run_config(run_dir / "config.yaml", root=root / "configs",
+                          derived=run_dir / "derived.json")  # fmt: skip
+    code, _, fields = child.finish(
+        cfg, torch.device("cuda"), Trained(_p_final_outcome(cuda_dir), 3)
+    )
+    assert (code, fields["state"], fields["cuda_gpu_s"]) == (0, "done", 42.0)
+    assert calls[-1]["device"] == torch.device("cuda") and calls[-1]["state"] == "evaluating"
+    summary = json.loads((cuda_dir / "train_summary.json").read_text())
+    assert summary["device"] == "cuda" and summary["thermal"]["n_samples"] == 0
+    assert not torch.cuda.is_initialized()
+
+
+def test_hfix_path_relative(tmp_path, child_env, monkeypatch):
+    """C G-7: a seed 0's ``hfix_path`` is written relative, ``"hfix.pt"``, by the same rule as
+    ``primary_path`` (so ``results_io.hfix_diverged`` accepts it), before the stage reads it."""
+    calls = _fake_stage(monkeypatch)
+    root = _grid_root(tmp_path, P_SEED0, derived={P_SEED0: {"lr": 1e-3}})
+    runs = tmp_path / "runs"
+    run_dir = runs / P_SEED0
+    out = _p_final_outcome(run_dir, stopped_by="epoch_cap", hfix_path=run_dir / "hfix.pt")
+    assert run.main(_grid_argv(P_SEED0, runs, root), preflight_fn=_passes,
+                    train_fn=_trainer(result=out)) == 0  # fmt: skip
+    summary = json.loads((run_dir / "train_summary.json").read_text())
+    assert (summary["primary_path"], summary["hfix_path"]) == ("primary.pt", "hfix.pt")
+    assert calls[0]["summary"]["hfix_path"] == "hfix.pt"
+    from jepa_mu.analysis.results_io import hfix_diverged
+
+    cfg = read_run_config(run_dir / "config.yaml", root=root / "configs",
+                          derived=run_dir / "derived.json")  # fmt: skip
+    assert hfix_diverged(cfg, summary) is False
+
+
+def test_root_flag(tmp_path, child_env, monkeypatch):
+    """R21: with ``--root scratch`` the config, its derived file and ``cells.csv`` come from
+    scratch (a swapped-in cell, ``sc35b``, that only scratch's ``cells.csv`` places), the
+    throughput table is scratch's and so is the sidecar's ``results/``; nothing under the
+    repository's ``configs/`` or ``results/`` changes. Without ``--root`` every one of those paths
+    is the repository's (a P1 run, as in Phase 2)."""
+    from jepa_mu.runner import throughput
+
+    def tree(path: Path) -> dict[str, bytes]:
+        return {str(p): p.read_bytes() for p in sorted(path.rglob("*")) if p.is_file()}
+
+    repo_before = {**tree(REPO / "configs"), **tree(REPO / "results")}
+    _fake_stage(monkeypatch)
+    tables, sidecars = [], []
+    real_ref_for = throughput.ref_for
+
+    def ref_for(cfg, *, device_type, table):
+        tables.append(table)
+        return real_ref_for(cfg, device_type=device_type, table=table)
+
+    @contextlib.contextmanager
+    def sidecar(run_dir, run_id, device, *, repo_root):
+        sidecars.append(repo_root)
+        yield None
+
+    monkeypatch.setattr(throughput, "ref_for", ref_for)
+    monkeypatch.setattr(run, "gpu_sidecar", sidecar)
+    rid = "p4-sc35b-b1-jepa-s1"  # a G3 swap: in scratch's cells.csv, not in the pre-G3 list
+    root = make_root(tmp_path / "root")
+    write_cells(root / "results" / "cells.csv",
+                [c.replace("sc35__", "sc35b__") for c in GRID_CELLS_PRE_G3])  # fmt: skip
+    grid_config(root, rid)
+    _derived_file(root, rid, {"lr": 1e-3})
+    runs, seen = tmp_path / "runs", {}
+    assert run.main(_grid_argv(rid, runs, root), preflight_fn=_passes,
+                    train_fn=_trainer(seen=seen)) == 0  # fmt: skip
+    assert seen["cfg"].run.cell_int == 23 and seen["cfg"].lr == 1e-3
+    assert (runs / rid / "config.yaml").read_bytes() == (
+        root / "configs" / "runs" / f"{rid}.yaml"
+    ).read_bytes()  # fmt: skip
+    assert tables == [root / "results" / "throughput_ref.csv"] and sidecars == [root]
+    rel = tmp_path / "rel-runs"  # a relative --root resolves against the repository root
+    rc = run.main(_grid_argv(rid, rel, os.path.relpath(root, REPO)), preflight_fn=_passes,
+                  train_fn=_trainer())  # fmt: skip
+    assert rc == 0 and sidecars[-1].resolve() == root.resolve()
+
+    assert run.main(_argv(MULO, runs), preflight_fn=_passes, train_fn=_trainer()) == 0
+    assert tables[-1] == REPO / "results" / "throughput_ref.csv" and sidecars[-1] == REPO
+    assert {**tree(REPO / "configs"), **tree(REPO / "results")} == repo_before
+
+
+def test_smoke_run_reads_the_frozen_layer_only(tmp_path, child_env, monkeypatch):
+    """A phase smoke runs before the derived files of its phase exist (an S sweep point's cap
+    comes after the P finals): a ``--smoke-steps`` run of an S sweep point starts without one,
+    reads no derived file, copies none and runs no GPU stage (its probe child checks features)."""
+    monkeypatch.setattr(stage, "gpu_stage", _must_not_run)
+    root = _grid_root(tmp_path, S_SWEEP)
+    runs, seen = tmp_path / "runs" / "smoke" / "p2-test", {}
+    rc = run.main(_grid_argv(S_SWEEP, runs, root, "fake-data", "--smoke-steps", "5"),
+                  preflight_fn=_passes, train_fn=_trainer(seen=seen))  # fmt: skip
+    assert rc == 0, read_status(runs / S_SWEEP)
+    assert seen["derived"] is None and seen["cfg"].compute_cap_gpu_s is None
+    assert seen["cfg"].horizon.max_steps == 5
+    assert not (runs / S_SWEEP / "derived.json").exists()
+    assert not (runs / S_SWEEP / "eval").exists()
+
+
+def _rand_state(cfg, data_root: Path) -> dict:
+    """X2's rule: ``torch.manual_seed(init_seed(cell, Arm.RAND, k))``, then the encoder."""
+    torch.manual_seed(init_seed(cfg.run.cell_int, Arm.RAND, cfg.run.seed))
+    return build_encoder(
+        tiny_recipe("b1"), tokenizer_spec("forda", "forda", data_root)
+    ).state_dict()
+
+
+def _notes(run_dir: Path) -> list[dict]:
+    return [e for e in JsonlLog(run_dir / "events.jsonl").rows() if e["kind"] == "note"
+            and e.get("what") == "rand_init_equal"]  # fmt: skip
+
+
+def test_rand_child_eval_only(tmp_path, child_env, monkeypatch, process_flags, tf32_off):
+    """X2: an Arm R child trains nothing (the trainer is never called), writes ``primary.pt`` by
+    the ``init_seed`` rule (bitwise the file that rule gives), a summary of 0 epochs and 0 GPU
+    seconds with Task 12's four fields None, then runs the real GPU stage (on the CPU; the
+    recipe narrowed). The equality note appears only when P's ``init.pt`` exists (seed 0 here).
+    A restart of the finished run keeps the summary's and the weights' bytes."""
+    monkeypatch.setattr(stage, "load_recipe", tiny_recipe)
+    monkeypatch.setattr(run, "acquire_run_lock", lambda run_dir, **kw: -1)  # in-process restart
+    rids = (RAND, "p2-forda-b1-rand-s1")
+    root = _grid_root(tmp_path, *rids)
+    data_root, runs = _forda(tmp_path), tmp_path / "runs"
+    configs = {rid: read_run_config(root / "configs" / "runs" / f"{rid}.yaml") for rid in rids}
+    want = {}
+    for rid, cfg in configs.items():
+        want[rid] = write_weights(tmp_path / f"{rid}.pt", {"encoder": _rand_state(cfg, data_root)})
+    twin = runs / P_SEED0  # P's step-0 encoder for seed 0 is Arm R's (A T17)
+    twin.mkdir(parents=True)
+    write_weights(twin / "init.pt", {"encoder": _rand_state(configs[RAND], data_root)})
+    for rid in rids:
+        rc = run.main(_grid_argv(rid, runs, root, data_root), preflight_fn=_passes,
+                      train_fn=_must_not_run)  # fmt: skip
+        run_dir = runs / rid
+        st = read_status(run_dir)
+        assert rc == 0, st
+        assert (st["state"], st["exit_code"], st["cuda_gpu_s"]) == ("done", 0, 0.0)
+        assert sha256_file(run_dir / "primary.pt") == want[rid]
+        summary = json.loads((run_dir / "train_summary.json").read_text())
+        assert set(summary) == PHASE2_SUMMARY | TASK12_FIELDS
+        assert {k: summary[k] for k in ("stopped_by", "epochs_trained", "steps", "gpu_s")} == {
+            "stopped_by": None, "epochs_trained": 0, "steps": 0, "gpu_s": 0.0
+        }  # fmt: skip
+        assert all(summary[k] is None for k in TASK12_FIELDS)
+        assert (summary["primary_path"], summary["kind"], summary["thermal"]) == (
+            "primary.pt", "rand", None
+        )  # fmt: skip
+        assert (summary["spe"], summary["resumed"]) == (GRID_SIZES["train"] // 256, False)
+        assert read_cache_meta(run_dir, "primary")["weights_sha256"] == want[rid]
+        record = json.loads((run_dir / "eval" / "gpu_stage.json").read_text())
+        assert set(record["checkpoints"]) == {"primary"} and record["wall_s"] > 0
+    [note] = _notes(runs / RAND)
+    assert note["equal"] is True and note["jepa_run"] == P_SEED0
+    assert _notes(runs / rids[1]) == []
+
+    kept = {p: p.read_bytes() for p in (runs / RAND / "train_summary.json",
+                                        runs / RAND / "primary.pt")}  # fmt: skip
+    assert run.main(_grid_argv(RAND, runs, root, data_root), preflight_fn=_passes,
+                    train_fn=_must_not_run) == 0  # fmt: skip
+    assert {p: p.read_bytes() for p in kept} == kept
+    assert len(_notes(runs / RAND)) == 1  # not rebuilt
+    assert read_status(runs / RAND)["state"] == "done"
+
+
+def test_gpu_stage_exits(tmp_path, child_env, monkeypatch):
+    """The stage's failures after the summary: an OOM is 5 (an ``oom`` event, the queue resumes
+    it), a data integrity failure and an evaluation refusal (G-A5's ``DeterminismFailure``) are
+    3, refusals that block. ``cuda_gpu_s`` is still the trainer's, never the last beat's."""
+    monkeypatch.setattr(run, "acquire_run_lock", lambda run_dir, **kw: -1)
+    root = _grid_root(tmp_path, P_FINAL, derived={P_FINAL: {"lr": 1e-3}})
+    cases = (
+        (torch.OutOfMemoryError("CUDA out of memory"), EXIT_OOM, "oom: CUDA out of memory"),
+        (IntegrityError("test.npz sha256 differs"), EXIT_PREFLIGHT, "data_integrity: test.npz"),
+        (stage.DeterminismFailure("train.npy differs"), EXIT_PREFLIGHT, "eval_refused:"),
+        (stage.StageRefused("no summary"), EXIT_PREFLIGHT, "eval_refused:"),
+    )
+    for i, (exc, code, cause) in enumerate(cases):
+        runs = tmp_path / f"runs{i}"
+
+        def failing(run_dir, cfg, *, device, beat, data_root, exc=exc):
+            raise exc
+
+        monkeypatch.setattr(stage, "gpu_stage", failing)
+        rc = run.main(_grid_argv(P_FINAL, runs, root), preflight_fn=_passes,
+                      train_fn=_trainer(result=_p_final_outcome(runs / P_FINAL)))  # fmt: skip
+        st = read_status(runs / P_FINAL)
+        assert rc == code == st["exit_code"] and st["exit_cause"].startswith(cause), st
+        assert (st["state"], st["cuda_gpu_s"]) == ("evaluating", 42.0)
+        assert (runs / P_FINAL / "train_summary.json").is_file()
+        kinds = [e["kind"] for e in JsonlLog(runs / P_FINAL / "events.jsonl").rows()]
+        assert ("oom" in kinds) == (code == EXIT_OOM)
+
+
 # --------------------------------------------------------------------------- end to end
 
 
@@ -693,3 +1164,155 @@ def test_run_cpu_end_to_end_sup(tmp_path):
     assert st["exit_cause"] == f"finished: stopped_by={summary['stopped_by']}"
     meta = json.loads((run_dir / "meta.json").read_text())
     assert meta["config_hash"] == config_hash(run_dir / "config.yaml")
+
+
+# The crash points of the GPU stage, injected into a real child: this script patches one call,
+# then runs ``python -m jepa_mu.runner.run`` itself (``runpy``), with the run's own argv.
+CRASH_AT = """
+import os, runpy, signal, sys
+from pathlib import Path
+
+where, marker = sys.argv[1], Path(sys.argv[2])
+sys.argv = ["jepa_mu.runner.run", *sys.argv[3:]]
+
+
+def die():
+    marker.write_text(str(os.getpid()), encoding="utf-8")
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+if where == "cache-meta":  # (a): the primary cache's arrays are written, its meta.json is not
+    from jepa_mu.eval import cache
+
+    write = cache.atomic_write_bytes
+
+    def atomic_write_bytes(path, data):
+        p = Path(path)
+        if p.name == "meta.json" and p.parent.name.startswith(".primary.tmp-"):
+            die()
+        return write(path, data)
+
+    cache.atomic_write_bytes = atomic_write_bytes
+else:  # (b): the third epoch of the first attentive fit
+    from jepa_mu.eval import stage
+
+    protocol = stage.run_protocol
+
+    def run_protocol(*args, **kw):
+        if kw.get("make_head") is stage.attentive_head:
+            beat, n = kw["on_epoch"], [0]
+
+            def on_epoch():
+                beat()
+                n[0] += 1
+                if n[0] == 3:
+                    die()
+
+            kw["on_epoch"] = on_epoch
+        return protocol(*args, **kw)
+
+    stage.run_protocol = run_protocol
+runpy.run_module("jepa_mu.runner.run", run_name="__main__")
+"""
+CRASH_CAP = 4  # the scratch pendigits epoch cap (R22's scratch datasets layer): 4 training steps
+CRASH_TIMEOUT_S = 900  # the whole test, as the resume tests' guard
+
+
+def _cpu_env() -> dict[str, str]:
+    return {
+        "HOME": os.environ.get("HOME", str(Path.home())),
+        "PATH": os.environ.get("PATH", os.defpath),
+        "TZ": "UTC",
+        "CUDA_VISIBLE_DEVICES": "",
+        TEST_SKIP_ENV: TEST_SKIP_VALUE,
+        "OMP_NUM_THREADS": "4",
+        "MKL_NUM_THREADS": "4",
+    }
+
+
+@pytest.mark.slow
+def test_gpu_stage_crash_resume_bitwise(tmp_path):
+    """Review Focus 1 (X1, G-A5, R5): a P seed-0 final (hfix, attentive) on fake pendigits,
+    through the real child on the CPU past the preflight by the test-only skip, its GPU stage
+    SIGKILLed twice: (a) after the primary cache's arrays and before its ``meta.json``, (b) during
+    the attentive fits; each time restarted. Every restart replays the same stop and keeps the
+    summary's bytes and ``primary.pt``; (b)'s extraction reproduces (a)'s arrays bit for bit with
+    no reference to compare against; the final start re-extracts the tokens for the attentive
+    probe against ``meta.json``'s pooled sha256s (G-A5: it refuses on a difference) and leaves
+    them as they were; the two killed attempts never reached ``done``, the last one did."""
+    from jepa_mu.eval.cache import SPLITS
+
+    t0 = time.monotonic()
+    rid = "p2-pendigits-b1-jepa-s0"
+    root = make_root(tmp_path / "root")
+    layer = root / "configs" / "datasets" / "pendigits.yaml"
+    text = layer.read_text(encoding="utf-8")
+    assert "epoch_cap: 300\n" in text
+    layer.write_text(text.replace("epoch_cap: 300\n", f"epoch_cap: {CRASH_CAP}\n"),
+                     encoding="utf-8")  # fmt: skip
+    grid_config(root, rid)
+    _derived_file(root, rid, {"lr": 1e-3})
+    data_root, runs = tmp_path / "data", tmp_path / "runs"
+    _fake_processed(data_root, "pendigits", (2, 8), 10, GRID_SIZES)
+    run_dir = runs / rid
+    features = run_dir / "features"
+    args = [rid, "--device", "cpu", "--data-root", str(data_root), "--runs-root", str(runs),
+            "--root", str(root)]  # fmt: skip
+
+    def child(where: str | None = None) -> subprocess.CompletedProcess:
+        if where is None:
+            cmd = [sys.executable, "-I", "-m", "jepa_mu.runner.run", *args]
+        else:
+            cmd = [sys.executable, "-I", "-c", CRASH_AT, where, str(tmp_path / where), *args]
+        left = CRASH_TIMEOUT_S - (time.monotonic() - t0)
+        assert left > 0, "crash-resume test timed out"
+        return subprocess.run(cmd, cwd=REPO, env=_cpu_env(), capture_output=True, text=True,
+                              timeout=left, check=False)  # fmt: skip
+
+    def killed(r: subprocess.CompletedProcess, where: str) -> None:
+        assert r.returncode == -signal.SIGKILL, r.stdout + r.stderr
+        assert (tmp_path / where).is_file(), "killed elsewhere than " + where
+        st = read_status(run_dir)
+        assert st["state"] == "evaluating" and st.get("exit_code") is None  # no done, no record
+
+    killed(child("cache-meta"), "cache-meta")  # (a)
+    summary_bytes = (run_dir / "train_summary.json").read_bytes()
+    summary = json.loads(summary_bytes)
+    primary_sha = sha256_file(run_dir / "primary.pt")
+    [torn] = features.glob(".primary.tmp-*")
+    arrays = {p.stem: sha256_file(p) for p in torn.glob("*.npy")}
+    assert set(arrays) == {f"{s}{y}" for s in SPLITS for y in ("", "_y")}
+    assert not (features / "primary" / "meta.json").exists()
+
+    killed(child("attentive"), "attentive")  # (b)
+    assert (run_dir / "train_summary.json").read_bytes() == summary_bytes
+    assert sha256_file(run_dir / "primary.pt") == primary_sha
+    assert not list(features.glob(".primary.tmp-*"))  # the torn directory was swept
+    meta = json.loads((features / "primary" / "meta.json").read_text())
+    assert meta["array_sha256"] == arrays  # extracted afresh (no reference): bitwise (a)'s
+    assert (features / "primary" / "audit.npz").is_file()
+
+    r = child()  # (c): to the end
+    assert r.returncode == 0, r.stdout + r.stderr
+    st = read_status(run_dir)
+    assert (st["state"], st["exit_code"], st["exit_cause"]) == (
+        "done", 0, f"finished: stopped_by={summary['stopped_by']}"
+    )  # fmt: skip
+    assert st["cuda_gpu_s"] == 0.0  # a replay trained nothing; the stage is not on this clock
+    assert (run_dir / "train_summary.json").read_bytes() == summary_bytes
+    assert sha256_file(run_dir / "primary.pt") == primary_sha
+    again = json.loads((features / "primary" / "meta.json").read_text())
+    assert again["array_sha256"] == meta["array_sha256"] == arrays
+    for name, sha in arrays.items():
+        got = hashlib.sha256((features / "primary" / f"{name}.npy").read_bytes()).hexdigest()
+        assert got == sha, name
+    record = json.loads((run_dir / "eval" / "gpu_stage.json").read_text())
+    assert record["attentive"] is not None  # fit in (c), on the tokens (c) re-extracted
+    assert set(record["checkpoints"]) == {"primary", "hfix"} and record["wall_s"] > 0
+    assert (features / "hfix" / "meta.json").is_file()
+    starts = json.loads((run_dir / "meta.json").read_text())["starts"]
+    assert [s["fresh"] for s in starts] == [True, False, False]
+    stops = [(e["stopped_by"], e["epoch"], e["step"], e["replayed"])
+             for e in JsonlLog(run_dir / "events.jsonl").rows() if e["kind"] == "stop"]  # fmt: skip
+    stop = (summary["stopped_by"], summary["epochs_trained"], summary["steps"])
+    assert stops == [(*stop, False), (*stop, True), (*stop, True)]  # the same stop, replayed

@@ -497,6 +497,33 @@ def test_data_root_is_required(world):
         stage.gpu_stage(run_dir, cfg, device=CPU, beat=lambda f: None)
 
 
+def test_time_eval_split_load(world, monkeypatch):
+    """R-T21a: the phase smoke's timing hook. On the fake FordA it returns the real load's wall
+    seconds as a positive float; what ``load_eval_split`` returned is no longer referenced once
+    the hook returns (a stand-in result, watched by a weak reference)."""
+    import weakref
+
+    cfg = world.cfg(P1)
+    seconds = stage.time_eval_split_load(cfg, world.data_root)
+    assert type(seconds) is float and seconds > 0
+
+    class Splits:  # stands in for EvalSplits, which holds the test tensors
+        pass
+
+    refs, seen = [], []
+
+    def load_eval_split(c, data_root):
+        seen.append((c.run.run_id, data_root))
+        splits = Splits()
+        refs.append(weakref.ref(splits))
+        return splits
+
+    monkeypatch.setattr(stage, "load_eval_split", load_eval_split)
+    assert type(stage.time_eval_split_load(cfg, world.data_root)) is float
+    assert seen == [(P1, world.data_root)]
+    assert refs[0]() is None  # dropped inside the hook: nothing of the test split escapes
+
+
 class _FakeClock:
     """``runner.run``'s ``time`` with a settable ``monotonic`` (everything else is the real one)."""
 

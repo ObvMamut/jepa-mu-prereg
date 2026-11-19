@@ -36,6 +36,7 @@ from jepa_mu.data import registry
 from jepa_mu.runner import budget, run, smoke
 from jepa_mu.runner import queue as q
 from jepa_mu.runner.p1 import P1_SLOTS
+from jepa_mu.runner.plan import parse_run_id
 from jepa_mu.runner.resolve import read_run_config, to_dict
 from jepa_mu.runner.run import (
     EXIT_PREFLIGHT,
@@ -147,6 +148,53 @@ def test_arm_r_rows_are_no_smoke_shape():
 def test_smoke_shapes_unknown_phase():
     with pytest.raises(FileNotFoundError):
         smoke.smoke_shapes("p7")
+
+
+def test_smoke_grid_targets_18(tmp_path):
+    """D T-16 (D G-18): the P2 queue G3 generates (``runner.grid.write_grid``, here into a scratch
+    root) has 18 shapes, the 3 TS datasets x 3 backbones x Arms P and S, and no Arm R shape. Each
+    is based on its first train row, the ``lrA`` sweep point: the queue trains the sweeps first."""
+    from fixtures.grid_g3 import synthetic_g3
+    from fixtures.grid_root import make_root
+
+    from jepa_mu.runner.grid import write_grid
+
+    root = make_root(tmp_path / "root")
+    write_grid(synthetic_g3(), out_root=root / "configs", results_root=root / "results")
+    targets = smoke.smoke_targets("p2", root=root)
+    shapes = [t.shape for t in targets]
+    assert len(shapes) == 18 == len(set(shapes))
+    assert set(shapes) == {(ds, bb, arm) for ds in ("elecdev", "forda", "pendigits")
+                           for bb in ("b1", "b2", "b3") for arm in ("jepa", "sup")}  # fmt: skip
+    assert [t.row.run_id for t in targets] == [f"p2-{d}-{b}-{a}-s0-lrA" for d, b, a in shapes]
+    assert smoke.smoke_shapes("p2", root=root) == shapes
+    rows = q.read_queue(root / "configs" / "queues" / "p2a.csv")
+    train = [r for r in rows if r.kind == "train"]
+    assert any(parse_run_id(r.run_id).arm == "rand" for r in train)  # skipped, not absent
+
+
+def test_smoke_p1_reads_p1c(tmp_path):
+    """D G-7b: a swapped-in alternate's P1 treatment (``runner.p1.write_p1c``: ``p1c.csv``) adds
+    its shapes after p1a's; without the file the list is p1a's alone. ``run_smoke`` still refuses
+    a shape its phase does not train (the repository has no ``p1c.csv``, so higgs is unknown)."""
+    from fixtures.grid_root import make_root
+
+    from jepa_mu.runner.p1 import SHAPE_COMBOS, write_p1a, write_p1c
+
+    root = make_root(tmp_path / "root")
+    write_p1a(root / "configs")
+    base = smoke.smoke_targets("p1", root=root)
+    assert [t.shape for t in base] == smoke.smoke_shapes("p1")  # the committed p1a's 50
+    write_p1c(["higgs"], out_root=root / "configs")  # step 1: the timing run + 5 shape runs
+    targets = smoke.smoke_targets("p1", root=root)
+    assert targets[: len(base)] == base
+    added = {t.shape: t.row.run_id for t in targets[len(base) :]}
+    assert added == {
+        ("higgs", "b1", "jepa"): "p1-higgs-b1-jepa-s0",
+        **{("higgs", b, a): f"p1-higgs-{b}-{a}-s0-shape" for b, a in SHAPE_COMBOS},
+    }
+    with pytest.raises(smoke.SmokeRefused, match="is not a p1 shape"):
+        smoke._plan("p1", [("higgs", "b1", "jepa")])
 
 
 # --------------------------------------------------------------------------- run.py smoke mode
@@ -782,7 +830,8 @@ def _fake_probe_child(calls: list | None = None):
         if calls is not None:
             calls.append((list(argv), dict(env)))
         opts, dirs = _probe_args(argv)
-        result = {d: {"finite": True, "probe_s": 0.5, "error": None} for d in dirs}
+        result = {d: {"finite": True, "probe_s": 0.5, "eval_load_s": None, "error": None}
+                  for d in dirs}  # fmt: skip
         Path(opts["--out"]).write_text(json.dumps(result), encoding="utf-8")
         return 0
 
@@ -882,9 +931,9 @@ def test_probe_child_records_a_crash_and_probes_the_others(tmp_path, monkeypatch
     assert smoke.main(["probe", "--device", "cpu", "--out", str(out), "--data-root",
                        str(tmp_path / "data"), str(bad), str(good)]) == 0  # fmt: skip
     assert json.loads(out.read_text()) == {
-        str(bad): {"finite": None, "probe_s": None,
+        str(bad): {"finite": None, "probe_s": None, "eval_load_s": None,
                    "error": "probe crashed: RuntimeError: boom second line"},
-        str(good): {"finite": True, "probe_s": 0.25, "error": None},
+        str(good): {"finite": True, "probe_s": 0.25, "eval_load_s": None, "error": None},
     }  # fmt: skip
     err = capsys.readouterr().err
     assert "Traceback" in err and "RuntimeError: boom" in err
@@ -938,6 +987,135 @@ def test_run_smoke_fails_every_shape_when_the_probe_child_leaves_no_result(tmp_p
     assert result["pass"] is False
     assert all(r["errors"][0].startswith("probe: no result (probe child exit 1")
                for r in result["shapes"])  # fmt: skip
+
+
+def test_probe_shape_one_linear_fit(tmp_path, monkeypatch, tf32_off):
+    """Step 4 is "feature cache + 1 probe fit" (06:683, A §1 item 19) on the GPU stage's own
+    code: ONE ``encode_tokens`` pass over 256 train rows, ONE epoch of the attentive head on those
+    tokens (on the run's device), ONE pass of ``audit_views`` over the medprobe rows, and ONE
+    linear fit (``fit``, one LR, on the CPU) on the 256 pooled rows. The recipe is narrowed (b1,
+    d_fam 16), the data is fake."""
+    from jepa_mu.eval import features, linear_probe, retrieval_audit
+    from jepa_mu.eval.attentive import attentive_head
+    from jepa_mu.eval.protocol import PROBE_EPOCHS, PROBE_LRS
+    from jepa_mu.models import recipes
+    from jepa_mu.models.encoders import build_encoder
+    from jepa_mu.train.checkpoint import write_weights
+    from jepa_mu.train.data import load_train_data
+
+    tiny = _load("_smoke_jepa_tests", REPO / "tests" / "train" / "test_train_jepa.py")._tiny_recipe
+    monkeypatch.setattr(recipes, "load_recipe", tiny)
+    fakes = _load("_train_data_fakes", REPO / "tests" / "train" / "test_train_data.py")
+    data_root = tmp_path / "data"
+    fakes._fake(data_root, "forda", (1, 500), np.float32, 2,
+                sizes={"train": 300, "val": 40, "test": 20})  # fmt: skip
+    data = load_train_data("forda", "forda", data_root)
+    [run_dir] = _shape_dirs(tmp_path / "runs" / "smoke" / "x", TIMING)
+    torch.manual_seed(0)
+    write_weights(
+        run_dir / "primary.pt", {"encoder": build_encoder(tiny("b1"), data.spec).state_dict()}
+    )
+    calls: dict[str, list] = {"tokens": [], "heads": [], "fit": [], "audit": []}
+    real = (features.encode_tokens, linear_probe.fit_heads, linear_probe.fit,
+            retrieval_audit.audit_views)  # fmt: skip
+
+    def encode_tokens(encoder, values, **kw):
+        calls["tokens"].append(tuple(values.shape))
+        return real[0](encoder, values, **kw)
+
+    def fit_heads(make_head, x, y, n_classes, lrs, rngs, **kw):
+        calls["heads"].append((make_head, x.shape, tuple(lrs), kw.get("epochs"), kw.get("device")))
+        return real[1](make_head, x, y, n_classes, lrs, rngs, **kw)
+
+    def fit(z, y, n_classes, lr, rngs, **kw):
+        calls["fit"].append((z.shape, lr))
+        return real[2](z, y, n_classes, lr, rngs, **kw)
+
+    def audit_views(encoder, values, idx, mask_spec, **kw):
+        calls["audit"].append(len(idx))
+        return real[3](encoder, values, idx, mask_spec, **kw)
+
+    monkeypatch.setattr(features, "encode_tokens", encode_tokens)
+    monkeypatch.setattr(linear_probe, "fit_heads", fit_heads)
+    monkeypatch.setattr(linear_probe, "fit", fit)
+    monkeypatch.setattr(retrieval_audit, "audit_views", audit_views)
+    got = smoke.probe_shape(run_dir, data, device=torch.device("cpu"))
+    assert got["finite"] is True and got["probe_s"] > 0
+    n_tokens = data.spec.n_tokens
+    assert calls["tokens"] == [(256, *data.train.values.shape[1:])]
+    assert calls["fit"] == [((256, 16), PROBE_LRS[1])]  # the one linear fit
+    heads = {h[0]: h[1:] for h in calls["heads"]}
+    assert len(calls["heads"]) == 2 and set(heads) == {attentive_head, linear_probe.linear_head}
+    assert heads[attentive_head] == ((256, n_tokens, 16), (PROBE_LRS[1],), 1, torch.device("cpu"))
+    assert heads[linear_probe.linear_head] == ((256, 16), (PROBE_LRS[1],), PROBE_EPOCHS, None)
+    assert calls["audit"] == [len(data.medprobe_idx)]
+
+
+def test_probe_child_measures_the_eval_load(tmp_path, monkeypatch):
+    """The hang window (decision 7, R-T21a): the stage's evaluation load is one silent call (it
+    beats only before and after), so for a shape whose runs have that stage (a grid kind) the
+    probe child times it through ``eval.stage.time_eval_split_load``, the real hook, once per
+    ``(pool_slug, dataset)``; only the stage module's loader is replaced. A P1 shape never reads
+    it (R15: no test split) and records null."""
+    from fixtures.grid_root import grid_config, make_root
+
+    from jepa_mu.eval import stage
+    from jepa_mu.runner import plan
+    from jepa_mu.train import data as train_data
+    from jepa_mu.utils import seeding
+
+    monkeypatch.setattr(plan, "CELLS_CSV", tmp_path / "no-cells.csv")  # pre-G3 positions, as here
+    grid = "p2-forda-b1-jepa-s0-lrA"
+    src = grid_config(make_root(tmp_path / "root"), grid)
+    base = tmp_path / "runs" / "smoke" / "x"
+    [p1_dir] = _shape_dirs(base, "p1-adult-b3-sup-s0-shape")
+    grid_dir = base / grid
+    grid_dir.mkdir()
+    (grid_dir / "config.yaml").write_bytes(src.read_bytes())
+    evals: list = []
+    monkeypatch.setattr(train_data, "load_train_data", lambda *a: object())
+    monkeypatch.setattr(stage, "load_eval_split",
+                        lambda cfg, data_root: evals.append(cfg.run.run_id) or object())  # fmt: skip
+    monkeypatch.setattr(seeding, "apply_process_flags", lambda: None)
+    monkeypatch.setattr(smoke, "probe_shape",
+                        lambda run_dir, data, *, device: {"finite": True, "probe_s": 0.25})  # fmt: skip
+    out = tmp_path / "result.json"
+    assert smoke.main(["probe", "--device", "cpu", "--out", str(out), "--data-root",
+                       str(tmp_path / "data"), str(p1_dir), str(grid_dir)]) == 0  # fmt: skip
+    got = json.loads(out.read_text())
+    assert got[str(p1_dir)] == {"finite": True, "probe_s": 0.25, "eval_load_s": None,
+                                "error": None}  # fmt: skip
+    load_s = got[str(grid_dir)]["eval_load_s"]
+    assert isinstance(load_s, float) and load_s >= 0 and got[str(grid_dir)]["error"] is None
+    assert evals == [grid]
+
+
+def test_eval_load_over_the_hang_window_fails_the_shape(tmp_path, monkeypatch):
+    """Decision 7: an eval load above 0.8 x the queue's ``HANG_S`` (240 s of 300) fails its shape
+    with that cause, since the queue would kill the real run as hung mid-stage; the seconds are
+    in the shape's record either way."""
+    monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
+    monkeypatch.setattr(smoke._Smoke, "train", _fake_trained)
+    loads = {TIMING: 250.0, "p1-adult-b3-sup-s0-shape": 10.0}
+
+    def probe_child(argv, env):
+        opts, dirs = _probe_args(argv)
+        result = {d: {"finite": True, "probe_s": 0.5, "eval_load_s": loads[Path(d).name],
+                      "error": None} for d in dirs}  # fmt: skip
+        Path(opts["--out"]).write_text(json.dumps(result), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(smoke, "run_probe_child", probe_child)
+    result = smoke.run_smoke("p1", device="cpu", shapes=[("forda", "b1", "jepa"),
+                             ("adult", "b3", "sup")], runs_root=tmp_path / "runs" / "smoke" / "x",
+                             out=tmp_path / "out.json")  # fmt: skip
+    assert smoke.EVAL_LOAD_LIMIT_S == 0.8 * q.HANG_S == 240.0
+    slow, fast = result["shapes"]
+    assert result["pass"] is False
+    assert (slow["eval_load_s"], fast["eval_load_s"]) == (250.0, 10.0)
+    [cause] = slow["errors"]
+    assert cause.startswith("eval load 250.0 s > 240 s") and "hang" in cause, cause
+    assert fast["errors"] == []
 
 
 # --------------------------------------------------------------------------- an aborted smoke
@@ -1031,7 +1209,7 @@ def probe_child(argv, env):
             opts[a] = tail.pop(0)
         else:
             dirs.append(a)
-    rec = {d: {"finite": True, "probe_s": 0.5, "error": None} for d in dirs}
+    rec = {d: {"finite": True, "probe_s": 0.5, "eval_load_s": None, "error": None} for d in dirs}
     Path(opts["--out"]).write_text(json.dumps(rec))
     return 0
 

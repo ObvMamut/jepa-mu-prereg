@@ -693,6 +693,20 @@ def _previous_stage(run_dir: Path) -> dict:
     return doc
 
 
+def time_eval_split_load(cfg: RunConfig, data_root: Path) -> float:
+    """The wall seconds (``time.monotonic``) of :func:`gpu_stage`'s one ``load_eval_split``
+    call, for ``cfg``'s dataset under ``data_root``.
+
+    It exists **only** for the phase smoke's hang-window check (ruling R-T21a): the call beats
+    only before and after, so ``runner.smoke`` holds it to 0.8 x ``runner.queue.HANG_S``. The
+    loaded splits are dropped as soon as the call returns: no tensor leaves this function and
+    nothing is computed from the test split, which stays read here, in the evaluation stage's
+    module, only (R15)."""
+    t0 = time.monotonic()
+    load_eval_split(cfg, data_root)  # the result is not bound: freed on return
+    return time.monotonic() - t0
+
+
 def gpu_stage(
     run_dir: Path,
     cfg: RunConfig,

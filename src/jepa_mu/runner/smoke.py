@@ -1,10 +1,10 @@
-"""``runner.smoke``: the phase smoke test, a phase's first GPU contact (06:533-540; digest 06 §2.2;
+"""``runner.smoke``: the phase smoke test, a phase's first GPU contact (06:680-686; digest 06 §2.2;
 plan Task 15b; rulings R1, R12, R15, R17).
 
 What it is for
 --------------
 "A phase may not start until its smoke test passed on the exact commit that will run it"
-(06:538-540). Before days of unattended training, every model *shape* the phase will train runs
+(06:685-686). Before days of unattended training, every model *shape* the phase will train runs
 for a few dozen steps through exactly the path the real runs take, so that a crash, a NaN, an
 out-of-memory or a broken resume shows up in minutes, not at hour 30. A shape is
 ``(pool_slug, backbone, arm)``: the data's tokenizer and mask spec, the model family and the
@@ -40,12 +40,24 @@ What one shape goes through
 3. **Checks**: child 2 exits 0 with status ``done``, it resumed, every ``train_loss`` and
    ``val_metric`` in ``train_log.csv`` is finite and the run stopped at its horizon; on CUDA the
    run-wide ``train_summary.peak_vram_bytes`` is within the envelope (below).
-4. **Features and one probe fit**, in the probe child (below), from the run's ``primary.pt``: pooled
-   features (``eval.features.encode_pooled``) of the medprobe set and of the validation split, and
-   ONE linear probe fit (``eval.linear_probe.fit``, LR :data:`PROBE_LR`, probe seed 0) on the
-   medprobe features, scored on val. Only finiteness and seconds are kept: P1 records no benefit
-   numbers, and the test split is never read (R15; ``train.data.load_train_data`` loads train and
-   val only).
+4. **Feature cache + 1 probe fit** (06:683; A §1 item 19), in the probe child (below), from the
+   run's ``primary.pt``, on the GPU stage's own code (``eval.stage``): ONE
+   ``eval.features.encode_tokens`` pass over the first :data:`PROBE_ROWS` train rows (the pooled
+   features and the token sets of one forward), ONE epoch of the attentive head
+   (``eval.attentive.attentive_head`` through ``eval.linear_probe.fit_heads``, on the run's
+   device) on those tokens, ONE pass of ``eval.retrieval_audit.audit_views`` over the medprobe
+   rows, and ONE linear probe fit (``eval.linear_probe.fit``, on the CPU, LR ``PROBE_LRS[1]``,
+   probe seed 0) on the pooled rows, scored on the val split's pooled features
+   (``encode_pooled``). Every shape gets all four, whatever its arm: the smoke exercises the code
+   and the memory, not the stage's plan. Only finiteness and seconds are kept: no benefit
+   numbers, and the probe never reads the test split (R15; ``train.data.load_train_data`` loads
+   train and val only).
+5. **The evaluation load** (grid kinds only; rulings R-T21a): the GPU stage's evaluation load is
+   one call with no heartbeat inside it, so the probe child times it with
+   ``eval.stage.time_eval_split_load`` (the stage's module keeps the only test-split read, R15),
+   once per ``(pool_slug, dataset)``, and the shape records ``eval_load_s``. Above
+   :data:`EVAL_LOAD_LIMIT_S` (0.8 x ``runner.queue.HANG_S``) the shape fails: the queue would
+   kill the real run as hung mid-stage. A P1 shape records null (P1 reads no test split).
 
 Why this process never imports torch, and the probes run in one child
 ---------------------------------------------------------------------
@@ -109,8 +121,8 @@ leftover checkpoint would turn child 1 into a replay (so is an existing ``probe/
 or not it passed: ``{commit, utc, device, steps, runs_root, shapes: [...], determinism_gpu,
 aborted, pass}`` (``aborted``: null, or the exception that cut the smoke short), one
 ``shapes`` entry per planned shape (``pool_slug, backbone, arm, base_run_id, finite, resumed,
-killed_mid_run, peak_vram_bytes, train_wall_s, probe_s, determinism_warnings, exit_codes,
-errors``; ``errors`` empty = the shape passed). ``determinism_warnings`` is ``{count, messages}``:
+killed_mid_run, peak_vram_bytes, train_wall_s, probe_s, eval_load_s, determinism_warnings,
+exit_codes, errors``; ``errors`` empty = the shape passed). ``determinism_warnings`` is ``{count, messages}``:
 the ``determinism_warning`` events of the shape's ``events.jsonl`` (children 1 and 2 append to
 the same file) and their distinct messages. Any nonzero count is a shape error, whether or not
 the GPU resume test covers the shape: a warn-only op without a deterministic CUDA kernel breaks
@@ -119,7 +131,8 @@ the bitwise resume, and the GPU test runs two P1 cases only. The count is in the
 ``killed_mid_run`` is true when child 1 was still running (training, or its stop phase after the
 stopping checkpoint) when the kill landed, false when it had already exited; ``train_wall_s`` is
 both children's wall time, startup and preflight included; ``probe_s`` is step 4 without the
-shared data load. ``run_smoke`` returns what it wrote, read back.
+shared data load; ``eval_load_s`` is step 5's seconds (null for P1). ``run_smoke`` returns what
+it wrote, read back.
 
 The shape list (:func:`smoke_shapes`)
 -------------------------------------
@@ -127,8 +140,10 @@ The unique ``(pool_slug, backbone, arm)`` of the train rows of ``configs/queues/
 first-appearance order, without the Arm R rows (an eval-only child trains no model, so it has no
 shape to smoke: R-T24e), plus, for P1, each slot's ``(slot, "b1", "sup")``, the shape of the p1b
 Arm S plateau pilots (generated mid-P1, so absent from p1a), when the queue does not already
-have it. The base run of a shape is its ``-shape`` run when the queue has one, else its first
-train row (an added S-pilot shape: its p1b run id, whose config must exist by then).
+have it. For P1, once an alternate has been swapped in (D G-7b), the shapes of
+``configs/queues/p1c.csv`` (``runner.p1.write_p1c``) follow, those not already listed. The base
+run of a shape is its ``-shape`` run when the queue has one, else its first train row (an added
+S-pilot shape: its p1b run id, whose config must exist by then).
 """
 
 from __future__ import annotations
@@ -194,6 +209,9 @@ VRAM_ENVELOPE_GIB = 3.3
 # epoch_cap for Arm P and hard_ceiling for Arm S (R11).
 HORIZON_STOPS = frozenset({"max_steps", "epoch_cap", "hard_ceiling"})
 PROBE_LR_INDEX, PROBE_SEED_INDEX = 1, 0  # eval.protocol: PROBE_LRS[1] = 1e-3, PROBE_SEEDS[0] = 0
+PROBE_ROWS = 256  # step 4's train rows: one encode_tokens pass, the attentive epoch, the linear fit
+# Step 5: an eval load this long would leave the stage's heartbeat silent near the hang kill.
+EVAL_LOAD_LIMIT_S = 0.8 * q.HANG_S
 CKPT_LAST = Path("ckpt") / "last.pt"  # train.checkpoint CKPT_DIR / LAST
 
 
@@ -271,12 +289,20 @@ def _targets_from_rows(
 def smoke_targets(phase: str, *, root: Path | None = None) -> list[SmokeTarget]:
     """The phase's shapes with their base runs (module docstring), from the repository's queue
     file and run configs, or, when ``root`` is given, from ``root/configs/queues/{phase}a.csv``
-    and ``root/configs/runs/`` (a report run on another tree counts that tree's shapes)."""
+    and ``root/configs/runs/`` (a report run on another tree counts that tree's shapes). For P1,
+    the alternates' ``p1c.csv`` beside it adds its new shapes after p1a's, when it exists."""
     rel = CONFIGS / "queues" / f"{phase}a.csv"
     path = repo_path(rel) if root is None else Path(root) / rel
     if not path.is_file():
         raise FileNotFoundError(f"{path}: no queue file for phase {phase!r}")
-    return _targets_from_rows(phase, q.read_queue(path), root)
+    targets = _targets_from_rows(phase, q.read_queue(path), root)
+    alternates = path.with_name("p1c.csv")
+    if phase == "p1" and alternates.is_file():
+        have = {t.shape for t in targets}
+        # "p1c": its own queue, so no second round of p1b S-pilot shapes
+        extra = _targets_from_rows("p1c", q.read_queue(alternates), root)
+        targets += [t for t in extra if t.shape not in have]
+    return targets
 
 
 def smoke_shapes(phase: str, *, root: Path | None = None) -> list[Shape]:
@@ -606,14 +632,19 @@ def shape_determinism(run_dir: Path) -> tuple[dict, list[str]]:
 
 
 def probe_shape(run_dir: Path, data: TrainData, *, device: torch.device) -> dict:
-    """Step 4 (module docstring): ``{finite, probe_s}`` for the run's ``primary.pt``. Needs TF32
-    off (``encode_pooled`` refuses otherwise); the val score is computed and discarded."""
+    """Step 4 (module docstring): ``{finite, probe_s}`` for the run's ``primary.pt``: one token
+    extraction of :data:`PROBE_ROWS` train rows, one attentive epoch on them, one audit pass,
+    one CPU linear fit on their pooled features (scored on val, the count discarded). Needs TF32
+    off (the encoders refuse otherwise). Every module is looked up when this runs."""
     import numpy as np
     import torch
 
-    from jepa_mu.eval.features import encode_pooled
-    from jepa_mu.eval.linear_probe import correct, fit, probe_rngs
+    from jepa_mu.data.masks import MASK_SPECS
+    from jepa_mu.eval.attentive import attentive_head
+    from jepa_mu.eval.features import encode_pooled, encode_tokens
+    from jepa_mu.eval.linear_probe import correct, fit, fit_heads, probe_rngs
     from jepa_mu.eval.protocol import PROBE_LRS, PROBE_SEEDS
+    from jepa_mu.eval.retrieval_audit import audit_views
     from jepa_mu.models.encoders import build_encoder
     from jepa_mu.models.recipes import load_recipe
     from jepa_mu.utils.seeding import Arm
@@ -623,19 +654,28 @@ def probe_shape(run_dir: Path, data: TrainData, *, device: torch.device) -> dict
     encoder = build_encoder(load_recipe(cfg.run.backbone, root=repo_path(CONFIGS / "backbones")),
                             data.spec)  # fmt: skip
     weights = torch.load(Path(run_dir) / "primary.pt", map_location="cpu", weights_only=True)
-    encoder.load_state_dict(weights["encoder"], strict=True)  # the online encoder, both arms
+    encoder.load_state_dict(weights["encoder"], strict=True)  # the online encoder, every arm
     encoder.to(device)
-    idx = torch.from_numpy(data.medprobe_idx)
-    z_med = encode_pooled(encoder, data.train.values[idx], device=device)
+    n = min(PROBE_ROWS, len(data.train.values))
+    y = data.train.y[:n].numpy()
+    lr = PROBE_LRS[PROBE_LR_INDEX]
+
+    def rngs():  # fresh, identical streams per call (G10)
+        return probe_rngs(cfg.run.cell_int, Arm[cfg.run.arm.upper()], cfg.run.seed,
+                          PROBE_SEEDS[PROBE_SEED_INDEX])  # fmt: skip
+
+    pooled, tokens = encode_tokens(encoder, data.train.values[:n], device=device)
+    (attentive,) = fit_heads(attentive_head, tokens, y, data.n_classes, (lr,), rngs,
+                             device=device, epochs=1).values()  # fmt: skip
+    del tokens
+    v1, v2 = audit_views(encoder, data.train.values, data.medprobe_idx,
+                         MASK_SPECS[cfg.run.pool_slug], device=device)  # fmt: skip
+    head = fit(pooled, y, data.n_classes, lr, rngs())  # the CPU linear fit
     z_val = encode_pooled(encoder, data.val.values, device=device)
-    rngs = probe_rngs(cfg.run.cell_int, Arm[cfg.run.arm.upper()], cfg.run.seed,
-                      PROBE_SEEDS[PROBE_SEED_INDEX])  # fmt: skip
-    head = fit(z_med, data.train.y[idx].numpy(), data.n_classes, PROBE_LRS[PROBE_LR_INDEX], rngs)
     correct(head, z_val, data.val.y.numpy())  # train -> val; the count is not kept
     finite = bool(
-        np.isfinite(z_med).all()
-        and np.isfinite(z_val).all()
-        and all(bool(torch.isfinite(p).all()) for p in head.parameters())
+        all(np.isfinite(a).all() for a in (pooled, v1, v2, z_val))
+        and all(bool(torch.isfinite(p).all()) for m in (head, attentive) for p in m.parameters())
     )
     return {"finite": finite, "probe_s": time.perf_counter() - t0}
 
@@ -680,9 +720,15 @@ def _one_line(e: BaseException) -> str:
 def probe_main(argv: Sequence[str]) -> int:
     """The probe child's body: step 4 for every run directory given, one data load per
     ``(pool_slug, dataset)``, the result written atomically to ``--out`` as ``{run dir:
-    {finite, probe_s, error}}``. A shape whose config read, data load or probe raises gets
-    ``error`` (``probe crashed: <type>: <msg>``) and its traceback on stderr; the others go on.
-    Exit 0 once the result is written."""
+    {finite, probe_s, eval_load_s, error}}``. A shape whose config read, data load or probe
+    raises gets ``error`` (``probe crashed: <type>: <msg>``) and its traceback on stderr; the
+    others go on. Exit 0 once the result is written.
+
+    Step 5: when the group has a grid kind (``resolve.GRID_KINDS``), the stage's evaluation load
+    is timed once for it by ``eval.stage.time_eval_split_load`` (R-T21a: the test split is read
+    in the stage's module only, R15, and its result is dropped there), before the train load, so
+    the two are never held together; that group's grid shapes record the seconds, and a P1
+    shape records null (its test split is never opened)."""
     ap = argparse.ArgumentParser(prog="python -I -m jepa_mu.runner.smoke probe")
     ap.add_argument("--device", choices=DEVICES, required=True)
     ap.add_argument("--out", type=Path, required=True)
@@ -693,6 +739,8 @@ def probe_main(argv: Sequence[str]) -> int:
     import torch
 
     from jepa_mu.data.registry import DEFAULT_DATA_ROOT
+    from jepa_mu.eval.stage import time_eval_split_load
+    from jepa_mu.runner.resolve import GRID_KINDS
     from jepa_mu.train.data import load_train_data
     from jepa_mu.utils.seeding import apply_process_flags
 
@@ -703,7 +751,7 @@ def probe_main(argv: Sequence[str]) -> int:
 
     def crashed(run_dir: str, e: Exception) -> None:
         traceback.print_exc(file=sys.stderr)
-        results[run_dir] = {"finite": None, "probe_s": None,
+        results[run_dir] = {"finite": None, "probe_s": None, "eval_load_s": None,
                             "error": f"probe crashed: {_one_line(e)}"}  # fmt: skip
 
     # The three catches below are deliberately broad: whatever one shape raises is recorded as
@@ -712,21 +760,27 @@ def probe_main(argv: Sequence[str]) -> int:
     for d in a.run_dirs:
         try:
             cfg = read_run_config(Path(d) / run.RUN_CONFIG)
-            keyed.append(((cfg.run.pool_slug, cfg.run.dataset), d))
+            keyed.append(((cfg.run.pool_slug, cfg.run.dataset), d, cfg))
         except Exception as e:  # noqa: BLE001
             crashed(d, e)
     keyed.sort(key=lambda kd: kd[0])
     for key, group in groupby(keyed, key=lambda kd: kd[0]):
-        dirs = [d for _, d in group]
+        members = [(d, cfg) for _, d, cfg in group]
+        grid = [cfg for _, cfg in members if cfg.run.kind in GRID_KINDS]
+        load_s = None
         try:
+            if grid:  # step 5: the GPU stage's one silent call, timed in the stage's module
+                load_s = time_eval_split_load(grid[0], data_root)
             data = load_train_data(*key, data_root)  # train and val only (R15)
         except Exception as e:  # noqa: BLE001
-            for d in dirs:
+            for d, _ in members:
                 crashed(d, e)
             continue
-        for d in dirs:
+        for d, cfg in members:
+            eval_load_s = load_s if cfg.run.kind in GRID_KINDS else None
             try:
-                results[d] = {**probe_shape(Path(d), data, device=device), "error": None}
+                got = probe_shape(Path(d), data, device=device)
+                results[d] = {**got, "eval_load_s": eval_load_s, "error": None}
             except Exception as e:  # noqa: BLE001
                 crashed(d, e)
         del data
@@ -759,6 +813,7 @@ class _ShapeResult:
     peak_vram_bytes: int | None = None
     train_wall_s: float | None = None
     probe_s: float | None = None
+    eval_load_s: float | None = None  # step 5 (grid kinds); None for P1 or when never measured
     determinism_warnings: dict | None = None  # {count, messages}; None: never counted
     exit_codes: list[int] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -777,6 +832,7 @@ class _ShapeResult:
             "peak_vram_bytes": self.peak_vram_bytes,
             "train_wall_s": self.train_wall_s,
             "probe_s": self.probe_s,
+            "eval_load_s": self.eval_load_s,
             "determinism_warnings": self.determinism_warnings,
             "exit_codes": self.exit_codes,
             "errors": self.errors,
@@ -954,10 +1010,16 @@ class _Smoke:
             elif rec["error"] is not None:
                 res.errors.append(rec["error"])
             else:
-                res.probe_s = rec["probe_s"]
+                res.probe_s, res.eval_load_s = rec["probe_s"], rec["eval_load_s"]
                 if not rec["finite"]:
                     res.finite = False
-                    res.errors.append("medprobe/val features or the probe head not finite")
+                    res.errors.append("features, audit views or a probe head not finite")
+                if res.eval_load_s is not None and res.eval_load_s > EVAL_LOAD_LIMIT_S:
+                    res.errors.append(
+                        f"eval load {res.eval_load_s:.1f} s > {EVAL_LOAD_LIMIT_S:g} s (0.8 x the "
+                        f"queue's {q.HANG_S:g} s hang window): the GPU stage's evaluation load "
+                        "beats only before and after, so the queue would kill the run as hung"
+                    )
             done = res.probe_s is not None
             state = f"{res.probe_s:.1f} s finite={res.finite}" if done else res.errors[-1]
             _say(f"{res.target.row.run_id} probe {state}")
