@@ -50,6 +50,11 @@ can quietly fix what the preflight is about to check.
      hash-checked instead, PF07), `pyproject.toml`, `uv.lock`, `.python-version` or
      `Makefile` (PF01). If one fails, the smoke prints the `PREFLIGHT-FAIL` line that names the
      check, creates nothing, and exits 3.
+   - *Its exit status:* 0 passed; 1 ran and failed (`results/smoke/p1.json` names every failed
+     shape); 2 a usage error or a refusal before anything was launched (for example, an
+     existing run directory, see the re-run note below); 3 the preflight refused; 4 the
+     preflight crashed or timed out instead of answering (nothing created; read the printed
+     traceback, the baseline advice does not apply).
    - *What it does:* for each of P1's 50 model shapes it runs about 50 training steps through
      the real run entry point and the real preflight, kills the run as soon as its first
      checkpoint exists, and checks that the restart resumes and finishes with finite numbers
@@ -313,7 +318,8 @@ fault under full load. Telling them apart needs the kernel log, which only root 
   same bytes", not for any conclusion. *Mitigation:* keep `/tmp` well below full during long
   CPU work.
 
-Details: `docs/architecture/06-engineering.md` §7.1.
+Details: `docs/architecture/06-engineering.md` §7.1; the full debugging report is
+`docs/superpowers/ledgers/2026-11-19-phase2-debug-determinism.md`.
 
 ## 10. Three evaluation rules to pre-declare before P2 (not needed for P1)
 

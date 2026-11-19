@@ -925,7 +925,9 @@ sequenceDiagram
   stopping checkpoint) wrote no checkpoint of its own, so its event has `replayed` true and
   `ckpt_s` 0; `analysis.p1` then reads the stopping checkpoint's duration from that
   checkpoint's own `checkpoint` event (reason `stop`, same step), so a shape run's projection
-  never loses a checkpoint write (ledger ruling from the final whole-branch review, M1).
+  never loses a checkpoint write, and refuses (`ValueError`) a replayed stop whose log holds
+  no such event, rather than counting the write as 0 s (ledger ruling from the final
+  whole-branch review, M1).
 - **`mediators.jsonl` is append-only (ledger rulings T9 c5 and the Task 9 review).** The stop
   phase logs two records, `final` (the online encoder at the last step) and `primary` (the
   encoder with the primary weights, at `primary_step`), each with exactly one role. When a
@@ -1248,4 +1250,4 @@ file or config is edited, and no hypothesis, threshold or μ byte changes.
       phase logs a `primary` record after the `final` one; the stop event's full key list;
       validation beats once per batch; `done` and the exit record are one write; a replayed
       stop's checkpoint time is read from the stopping checkpoint's event (final whole-branch
-      review M1, whose code fix lands separately).
+      review M1, `ece8fcc`).

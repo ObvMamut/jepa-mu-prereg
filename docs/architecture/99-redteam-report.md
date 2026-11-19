@@ -1453,14 +1453,15 @@ was edited.
     momentum holds at m_end past S; `validate(on_batch)` beats once per validation batch;
     a non-finite logit makes Arm S's top-1 NaN, so `diverged` can fire.
 33. *06 Flag 22, 02 Flag 20 — the final whole-branch review (ledger :214–:217):* **ACCEPT** its
-    rulings; their code fixes land separately from this docs pass. (I1) The smoke counts each
+    rulings; their code fixes landed after the first docs commit, and the docs were re-read
+    against them. (I1) The smoke counts each
     shape's `determinism_warning` events, records them as `determinism_warnings` (count and
     distinct messages), and fails on any nonzero count; a failure is a finding for the user
     (accept the residue with a ledger entry, or replace the op). *Why:* the GPU bitwise test
     covers only two Arm P FordA configs. (M1) A replayed stop's checkpoint time is read from
     the stopping checkpoint's event. (M2) `tools/runqueue.py --device cpu` refuses the default
-    ledger `results/budget.csv`. (M3) A crashed or timed-out `--preflight-only` child is
-    reported as a crash, not a refusal. (M4) **DEFERRED to the user, as a documented manual
+    ledger `results/budget.csv` (exit 2). (M3) A crashed or timed-out `--preflight-only` child
+    is reported as a crash, not a refusal (`tools/smoke.py` exit 4). Merged as `ece8fcc`. (M4) **DEFERRED to the user, as a documented manual
     procedure:** P1 has no scripted micro-batch fallback (review page item 12).
 34. *05 Flag 21 — which weights the R16 eval-timing pass loads (05 P1; controller ruling on the
     Task 16c report):* **ACCEPT** `primary.pt` (best-epoch weights) in place of R16's "final

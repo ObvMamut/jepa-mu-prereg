@@ -674,6 +674,8 @@ alignment, P-cores against E-cores, `MKL_CBWR`) changed no bit.
   this exposure: a probe fit run twice might, rarely, differ in its last bits. That matters
   for a "rerun gives identical numbers" check, not for any scientific conclusion. *Mitigation:*
   keep `/tmp` well below full during long CPU work.
+- *The full debugging report* (the probes, the injection experiment and the commands):
+  `docs/superpowers/ledgers/2026-11-19-phase2-debug-determinism.md`.
 
 ### 7.2 Smoke tests (GPU; before every phase and after any change to `train/`, `eval/`, `models/`)
 
@@ -703,10 +705,11 @@ exists to close one way the smoke itself could pass while the real runs would fa
 ```mermaid
 flowchart TD
     accTitle: The phase smoke, one shape at a time
-    accDescr: The smoke first runs the real preflight once and stops, creating nothing, if it refuses. For each of the 50 shapes it launches child 1 through the real run entrypoint, kills its process group as soon as the first checkpoint file exists, waits until the group is empty, then launches child 2, which must resume and finish, and checks the result. After all shapes, one short-lived probe child fits one probe per shape, and on CUDA the GPU variant of the bitwise resume test runs. The result file is always written.
+    accDescr: The smoke first runs the real preflight once and stops, creating nothing, if it refuses (exit 3) or crashes or times out (exit 4). For each of the 50 shapes it launches child 1 through the real run entrypoint, kills its process group as soon as the first checkpoint file exists, waits until the group is empty, then launches child 2, which must resume and finish, and checks the result. After all shapes, one short-lived probe child fits one probe per shape, and on CUDA the GPU variant of the bitwise resume test runs. The result file is always written.
 
     pre["runner.run first base run --preflight-only<br/>the real PF01-PF11, writes nothing"]
     refused["exit 3, nothing created<br/>e.g. PF11 before the baseline"]
+    crashed["exit 4, nothing created<br/>the preflight child crashed or timed out"]
     c1["child 1: real entrypoint, real preflight,<br/>committed config, --smoke-steps 50"]
     kill["ckpt/last.pt exists: SIGKILL the group,<br/>wait until no member is alive"]
     c2["child 2: same command to the end,<br/>must log resume with loaded_from"]
@@ -717,6 +720,7 @@ flowchart TD
     out["results/smoke/p1.json, pass or fail<br/>budget rows, reserve/phase-smoke"]
 
     pre -->|refuses| refused
+    pre -->|crashes| crashed
     pre -->|passes| c1
     c1 --> kill --> c2 --> chk --> more
     more -->|yes| c1
@@ -731,7 +735,9 @@ flowchart TD
   is its `-shape` run when the queue has one, else its first train row.
 - **The preflight first.** Before anything is created, the smoke runs `runner.run <first base
   run> --preflight-only` once, with the children's argv and environment. It writes nothing. A
-  refusal prints the `PREFLIGHT-FAIL` lines and the tool exits 3. *Why:* before
+  refusal (the child's exit 3) prints the `PREFLIGHT-FAIL` lines and the tool exits 3; any
+  other nonzero exit or a timeout (`SmokePreflightCrashed`) prints the child's output and the
+  tool exits 4, with no baseline advice. *Why:* before
   `results/env_baseline.json` exists, PF11 refuses every child, so "record the baseline, run
   the smoke again" must need no clean-up in between.
 - **The real path, not a test path.** Each child is launched the way the queue launches one
@@ -755,11 +761,13 @@ flowchart TD
   envelope (the largest, B3 Arm P, is 1.82 GiB, 01 §7).
 - **No determinism warning on any shape (ledger ruling from the final whole-branch review,
   I1).** With `warn_only=True` (§6.2) an op that has no deterministic CUDA kernel runs anyway,
-  and the loop writes each distinct warning into the run's `events.jsonl` as a
-  `determinism_warning` event. The smoke counts those events in each shape's log (children 1
-  and 2 append to the same file) and records them per shape as `determinism_warnings`, the
-  count plus the distinct messages, also on the shape's `SMOKE` log line. **Any nonzero count
-  fails the smoke.** *Why so strict:* the GPU bitwise test below covers only two Arm P configs
+  and the loop writes each distinct warning, once per process, into the run's `events.jsonl` as
+  a `determinism_warning` event. The smoke counts those events in each shape's log
+  (`runner.smoke.shape_determinism`; children 1 and 2 append to the same file, so one op that
+  warns in both children counts 2) and records them per shape as `determinism_warnings`,
+  `{count, messages}` with the distinct messages in order of first appearance; the count is
+  also on the shape's `SMOKE` log line. **Any nonzero count is a shape error, so it fails the
+  smoke**, whether or not the GPU test covers the shape; the shape's probe still runs. *Why so strict:* the GPU bitwise test below covers only two Arm P configs
   on FordA, so for B3, Arm S, the spectrogram tokenizer and the tabular tokenizer this count is
   the only determinism evidence before real runs depend on bitwise resume. *What a failure
   means:* a finding for the user to rule on, not a smoke bug. The two answers are to accept the
@@ -792,18 +800,20 @@ flowchart TD
   existing one is refused, never reused: a leftover checkpoint would turn child 1 into a
   replay), and `results/smoke/p1.json`, written whether or not it passed: `{commit, utc, device,
   steps, runs_root, shapes, determinism_gpu, aborted, pass}`, one entry per shape with its
-  errors and its `determinism_warnings`. Ctrl-C kills the running child's whole group and still writes the partial result,
-  `pass` false. On CUDA every child attempt, the probe child and the determinism test are rows
+  errors and its `determinism_warnings`; a re-run at the same commit overwrites it. Ctrl-C
+  kills the running child's whole group and still writes the partial result, `pass` false. On CUDA every child attempt, the probe child and the determinism test are rows
   in `results/budget.csv` (run id `p1-smoke`, category `reserve/phase-smoke`, wall time); the
   CPU charges nothing.
 - **Refusals stop it; crashes do not.** A child that refuses (exit 2, 3, 4 or 6) stops the
   smoke, since every later shape would refuse the same way. A crash or a failed check fails only
-  its shape, so one result names every broken shape. Tool exit: 0 passed, 1 ran and failed,
-  2 refused before any launch, 3 the preflight refused. Only a `--preflight-only` child that
-  exits 3 counts as a refusal; one that crashes or times out is reported as a crash, with its
-  traceback and without the "record the baseline" advice, and the tool does not exit 3 for it
-  (ledger ruling from the final review, M3: an exit 3 there would tell a wrapper the preflight
-  refused when it never decided).
+  its shape, so one result names every broken shape. **Tool exit** (`tools/smoke.py`): 0
+  passed; 1 ran and failed (the JSON names every failed shape, a determinism warning
+  included); 2 usage, or a refusal before anything was launched (an existing run directory,
+  for one); 3 the preflight refused, nothing created; 4 the preflight crashed or timed out,
+  nothing created. Only a `--preflight-only` child that exits 3 counts as a refusal; one that
+  exits otherwise or times out raises `SmokePreflightCrashed`, its output is printed without
+  the "record the baseline" advice, and the tool exits 4 (ledger ruling from the final review,
+  M3: an exit 3 there would tell a wrapper the preflight refused when it never decided).
 - **The estimate (not a measurement).** **≈ 0.5–2 GPU-h** (estimate, unmeasured: 50 shapes ×
   ~50 steps + a resume replay + per-child start-up, then the probes and the GPU determinism
   test), charged to `reserve/phase-smoke`. P1 itself is ≈ 15.6 GPU-h estimated (5.2 %); P1 +
@@ -1033,7 +1043,8 @@ stateDiagram-v2
   (05 P1), so the queue does not charge it twice. *Why charge failures:* "spent" means GPU time
   that is gone, whether or not the run produced a result. *A CPU queue cannot charge the real
   ledger (ledger ruling from the final review, M2):* `tools/runqueue.py --device cpu` refuses to
-  start with the default `--budget results/budget.csv` and needs an explicit scratch ledger.
+  start (exit 2) while `--budget` names the real ledger `results/budget.csv`, the default, by
+  any path (`..` and symlinks resolved), and needs an explicit scratch ledger.
   *Why:* on the CPU the loop's meter measures CPU seconds, the ledger has no device column, and
   a forgotten flag in a rehearsal would put CPU seconds into the GPU-hour totals that the
   spend tests read.
@@ -1436,7 +1447,7 @@ and 23). No binding research file is edited.
 adjudication in `99-redteam-report.md` §7, items 13 onward).** Sources: the module docstrings
 of `runner/run.py`, `runner/queue.py`, `runner/smoke.py`, `runner/p1.py`, `tools/smoke.py`,
 `tools/eval_timing.py` and `train/loop.py` on `phase2-train`, the ledger rulings made after
-Task 16a (including those on the final whole-branch review, whose code fixes land separately),
+Task 16a (including those on the final whole-branch review, whose code fixes are `ece8fcc`),
 and the determinism debugging report. No binding research file, prereg file, config or code is
 edited.
 
@@ -1460,7 +1471,8 @@ edited.
       never two trainers). A CPU queue refuses the real budget ledger (final review M2).
     - *§7.2, from the final whole-branch review:* any `determinism_warning` event on any shape
       fails the smoke (I1), a finding for the user to rule on; a crashed `--preflight-only`
-      child is a crash, not a refusal (M3).
+      child is a crash, not a refusal, and the tool exits 4 (M3); the tool's exits are now
+      0/1/2/3/4.
     - *§7.1, §7.2:* the resume test has `[cpu]` and `[cuda]` variants; the smoke is described as
       built, with the why of each piece, and its estimate is ≈ 0.5–2 GPU-h for 50 shapes
       (estimate, unmeasured; the old "~15 min" assumed ≤ 12 shapes). `results/smoke/p1.json` is not yet read
