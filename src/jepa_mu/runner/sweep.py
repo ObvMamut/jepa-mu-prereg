@@ -61,6 +61,7 @@ No torch and no numpy: these rows run as small CPU children of the queue.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import itertools
 import json
@@ -288,7 +289,7 @@ def select_sweep_lr(points: Sequence[SweepPoint], grid: Sequence[float]) -> Swee
     ties go to the lower LR, and if none is eligible ``grid[0]`` with ``rule="all_diverged"``.
 
     ``grid`` must be strictly ascending and ``points`` exactly one per grid LR, all of one cell
-    and arm (one sweep); anything else is a ``ValueError``.
+    and arm (one sweep) and one ``n_val``; anything else is a ``ValueError``.
     """
     grid = tuple(grid)
     if not grid or any(a >= b for a, b in itertools.pairwise(grid)):
@@ -304,6 +305,8 @@ def select_sweep_lr(points: Sequence[SweepPoint], grid: Sequence[float]) -> Swee
     sweeps = {parse_run_id(p.run_id) for p in ordered}
     if len({(r.phase, r.cell_id, r.arm) for r in sweeps}) != 1:
         raise ValueError(f"sweep points of more than one sweep: {[p.run_id for p in ordered]}")
+    if len({p.n_val for p in ordered}) != 1:  # integer counts compare over one val split only
+        raise ValueError(f"sweep points with different n_val: {[p.n_val for p in ordered]}")
     rid = next(iter(sweeps))
     eligible = [p for p in ordered if p.eligible]
     if not eligible:
@@ -618,7 +621,10 @@ def lrsel(row_id: str, *, root: Path = REPO_ROOT, runs_root: Path | None = None)
         points = [read_point_record(runs / i) for i in ids]
         if bad := [(i, p.run_id) for i, p in zip(ids, points, strict=True) if p.run_id != i]:
             raise SweepError(f"point records name other runs: {bad}")
-        decision = select_sweep_lr(points, grid)
+        try:
+            decision = select_sweep_lr(points, grid)
+        except ValueError as e:  # records that are each well formed but disagree (n_val)
+            raise SweepError(str(e)) from None
         point_shas = [sha256_file(runs / i / POINT_FILE) for i in ids]
         inputs = [(f"{i}/{POINT_FILE}", sha) for i, sha in zip(ids, point_shas, strict=True)]
         fields: dict[str, float] = {"lr": decision.winner}
@@ -709,10 +715,14 @@ def _prefix_note(phase: str, cell_id: str, root: Path, runs: Path) -> dict:
     n = p_sweep_epochs(cfg.horizon.schedule_epochs)
     sweep_run = _point_id(phase, cell_id, "jepa", cfg.lr)
     note.update(sweep_run=sweep_run, epochs=n)
-    a, b = (
-        _train_losses(runs / sweep_run / TRAIN_LOG, n),
-        _train_losses(runs / final / TRAIN_LOG, n),
-    )
+    logs = []
+    for run in (sweep_run, final):
+        path = runs / run / TRAIN_LOG
+        try:
+            logs.append(_train_losses(path, n))
+        except (ValueError, KeyError, OSError, csv.Error) as e:  # an audit never gates
+            return {**note, "detail": f"{path}: unreadable: {type(e).__name__}: {e}"}
+    a, b = logs
     if a is None or b is None:
         absent = [r for r, x in ((sweep_run, a), (final, b)) if x is None]
         return {**note, "detail": f"no {TRAIN_LOG} for {absent}"}
@@ -741,7 +751,10 @@ def cap(row_id: str, *, root: Path = REPO_ROOT, runs_root: Path | None = None) -
         summaries = []
         for fid in finals:
             path = runs / fid / SUMMARY_FILE
-            summaries.append((path, _read_json(path, "train summary")))
+            doc = _read_json(path, "train summary")
+            if doc.get("run_id") != fid:  # a copied or moved summary, as lrsel checks points
+                raise SweepError(f"{path}: names run {doc.get('run_id')!r}, not {fid!r}")
+            summaries.append((path, doc))
         gpu = [_primary_gpu_s(f, s, p) for f, (p, s) in zip(finals, summaries, strict=True)]
         cap_value = cap_s(gpu)
         inputs_sha = _inputs_sha256(

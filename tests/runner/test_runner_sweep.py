@@ -9,9 +9,11 @@ scratch run directories: the point records, P-final summaries and train logs are
 formats Task 27's CPU stage and Task 12's loop write (data contracts, not code dependencies).
 """
 
+import dataclasses
 import hashlib
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -78,11 +80,13 @@ def record_points(runs: Path, made) -> None:
         write_point_record(runs / pt.run_id, pt)
 
 
-def summary(runs: Path, run_id: str, **fields) -> Path:
-    """A P final's ``train_summary.json`` as runner.run writes it (canonical_json)."""
-    d = runs / run_id
+def summary(runs: Path, rid: str, **fields) -> Path:
+    """A P final's ``train_summary.json`` as runner.run writes it (canonical_json), naming its
+    own run (``run_id``) unless ``fields`` overrides it."""
+    d = runs / rid
     d.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(d / "train_summary.json", {"epochs_trained": 1, "steps": 1, **fields})
+    doc = {"epochs_trained": 1, "steps": 1, "run_id": rid, **fields}
+    atomic_write_json(d / "train_summary.json", doc)
     return d / "train_summary.json"
 
 
@@ -169,6 +173,21 @@ def test_select_sweep_lr():
         select_sweep_lr(made(812, 845, 845), (1e-3, 3e-4, 3e-3))  # not ascending
     with pytest.raises(ValueError):
         select_sweep_lr([], GRID3)
+
+
+def test_select_sweep_lr_one_n_val(tmp_path):
+    # M4: counts compare only over one val split, so every point must share its n_val; lrsel
+    # refuses such records (exit 3) and writes nothing
+    ids = points("jepa")
+    made = [p_point(i, c) for i, c in zip(ids, (812, 845, 845), strict=True)]
+    made[2] = dataclasses.replace(made[2], n_val=N_VAL + 1)
+    with pytest.raises(ValueError, match="n_val"):
+        select_sweep_lr(made, GRID3)
+    root, runs = cell_root(tmp_path), tmp_path / "runs"
+    record_points(runs, made)
+    before = tree(root)
+    assert lrsel(P_ROW, root=root, runs_root=runs) == 3
+    assert tree(root) == before
 
 
 def test_sweep_point_p_count_is_max_over_probe_lrs():
@@ -430,9 +449,14 @@ def test_rd_c3_cap_from_primary_gpu_s(tmp_path, capsys):
 
     # refusals (exit 3, nothing written): a missing seed; no primary_gpu_s; a seed that never
     # continued whose primary_gpu_s is not its gpu_s; a primary above the run total; a stop
-    # reason no P final has; a value that is not a positive number of seconds
-    s1, s2 = "p2-forda-b1-jepa-s1", "p2-forda-b1-jepa-s2"
+    # reason no P final has; a value that is not a positive number of seconds; a summary that
+    # is another run's, or names none (M3: identity, as lrsel checks its point records)
+    s0, s1, s2 = P_FINALS
     cases = [
+        lambda r: summary(r, s1, run_id=s0, stopped_by="epoch_cap", primary_stopped_by="epoch_cap",
+                          gpu_s=1100.25, primary_gpu_s=1100.25),
+        lambda r: summary(r, s1, run_id=None, stopped_by="epoch_cap",
+                          primary_stopped_by="epoch_cap", gpu_s=1100.25, primary_gpu_s=1100.25),
         lambda r: (r / s2 / "train_summary.json").unlink(),
         lambda r: summary(r, s1, stopped_by="epoch_cap", primary_stopped_by="epoch_cap",
                           gpu_s=1100.25),
@@ -514,6 +538,43 @@ def test_sweep_final_prefix_note(tmp_path):
     assert cap(CAP_ROW, root=root, runs_root=runs) == 0
     note = notes(runs / CAP_ROW, "sweep_final_prefix")[-1]
     assert note["equal"] is False and ids[1] in note["detail"]
+
+
+def test_prefix_note_never_gates_on_a_malformed_log(tmp_path):
+    # M1: the audit never gates, so a train_log.csv it cannot read (no train_loss column, a
+    # ragged row, not UTF-8, a field over csv's limit, unreadable) still lets cap exit 0, and
+    # the failure is in the note's detail, naming the file
+    root, runs = cell_root(tmp_path), tmp_path / "runs"
+    ids = points("jepa")
+    record_points(runs, [p_point(i, c) for i, c in zip(ids, (812, 845, 845), strict=True)])
+    assert lrsel(P_ROW, root=root, runs_root=runs) == 0
+    p_summaries(runs, (1200.5, 1100.25, 1300.125))
+    write_log(runs / ids[1] / "train_log.csv", [repr(0.5)] * 75)
+    log = runs / P_FINALS[0] / "train_log.csv"
+    write_log(log, [repr(0.5)] * 75)
+    good = log.read_bytes()
+    bad = [  # (the log's bytes, what the note's detail says)
+        (b"epoch,loss\n1,0.5\n", "KeyError"),
+        (good + b"76,0.5\n", "ValueError"),
+        (good + b"\xff\xfe\n", "UnicodeDecodeError"),
+        (b"epoch,train_loss\n1," + b"9" * 200_000 + b"\n", "field larger than field limit"),
+    ]
+    for k, (data, said) in enumerate(bad, start=1):
+        log.write_bytes(data)
+        assert cap(CAP_ROW, root=root, runs_root=runs) == 0, said
+        all_notes = notes(runs / CAP_ROW, "sweep_final_prefix")
+        assert len(all_notes) == k, said
+        assert all_notes[-1]["equal"] is False, said
+        assert str(log) in all_notes[-1]["detail"] and said in all_notes[-1]["detail"], said
+    if os.geteuid() != 0:  # root reads a mode-000 file, so this case needs a normal user
+        log.write_bytes(good)
+        log.chmod(0)
+        try:
+            assert cap(CAP_ROW, root=root, runs_root=runs) == 0
+        finally:
+            log.chmod(0o644)
+        note = notes(runs / CAP_ROW, "sweep_final_prefix")[-1]
+        assert note["equal"] is False and "PermissionError" in note["detail"]
 
 
 # --------------------------------------------------------------------------- the CLI (R21)
