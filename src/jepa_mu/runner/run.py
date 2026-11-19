@@ -5,7 +5,7 @@ exit codes, the ``status.json`` schema and its writers, and the heartbeat; and :
 one production entry point every training run goes through::
 
     python -I -m jepa_mu.runner.run <run_id> [--preflight-only] [--device cuda|cpu]
-                                             [--data-root P] [--runs-root P]
+                                             [--data-root P] [--runs-root P] [--smoke-steps N]
 
 The module's top level must stay free of torch and of ``train.*``: the queue imports these
 helpers, and the queue process must never hold a CUDA context (it would fail its own GPU-idle
@@ -66,7 +66,10 @@ another name, or restore the config).
 ``PREFLIGHT-FAIL RUNDEV`` guards the device the same way, from ``meta.json``'s ``starts``: a
 start on a device other than an earlier start's (a run trains on one device from its first
 step; CPU and GPU numerics differ), and on CUDA any earlier start whose preflight was skipped
-(a test run directory must never become a GPU run).
+(a test run directory must never become a GPU run). A ``meta.json`` that cannot be read (torn
+by a crash mid-write elsewhere, edited by hand, missing ``starts`` or a start's ``device`` /
+``preflight``) is a RUNDEV refusal too (``PREFLIGHT-FAIL RUNDEV meta.json unreadable: ...``,
+exit 3), never a crash: a crash would be retried, and the retry would crash again.
 
 The test-only preflight skip
 ----------------------------
@@ -83,6 +86,28 @@ skipped run directory from later becoming a CUDA run; and a skipped run says so 
 skips the whole preflight, the run-directory checks included, which is what lets the test train
 a shrunk copy of a committed config. In-process tests inject ``main(..., preflight_fn=...)``
 instead, a parameter no command line can reach.
+
+The smoke mode (``--smoke-steps N``)
+-----------------------------------
+The phase smoke (``runner.smoke``, ``tools/smoke.py``) is the first GPU contact: about 50 steps
+of every model shape of a phase, through this entrypoint and the *real* preflight. The test
+skip above cannot serve it (it is CPU-only and skips everything), and a shrunk config file
+cannot either: PF07 and RUNCFG would refuse it, rightly. So the horizon is cut in memory:
+
+* ``--smoke-steps N`` (1 <= N <= 200) replaces, in the config that was read, only
+  ``horizon.max_steps`` with N and ``checkpoint.force_epochs`` with ``(1,)`` (so a dataset with
+  fewer than N steps per epoch checkpoints mid-run, where the smoke's kill lands). The run
+  directory's ``config.yaml`` stays the committed bytes, so PF07 and RUNCFG hold as for any run.
+* It is a usage error (exit 2, before any file is written) unless the resolved runs root has
+  the consecutive path components ``runs/smoke`` (production ``<repo>/runs/smoke/{phase}-
+  {commit12}``, tests ``<tmp>/runs/smoke/...``) and is not ``<repo>/runs`` itself: a real run
+  directory can never be truncated. The queue never passes the flag (``runner.queue.
+  child_command`` cannot produce it; a test checks every P1 row).
+* ``meta.json`` records ``"smoke_steps": N`` at the first start. A restart whose
+  ``--smoke-steps`` differs from the recorded value, or is absent where one was recorded (or
+  the reverse), is a usage error (exit 2) before training: the checkpoint identity hashes the
+  committed file, which is the same for both horizons, so this check is what keeps one run
+  directory on one horizon.
 
 ``--preflight-only`` runs the same checks, prints them and exits 0 or 3. It takes no lock and
 writes nothing, not even the run directory: an empty run directory would make the queue halt on
@@ -555,6 +580,14 @@ EXIT_CRASH = 1  # what Python exits with on an uncaught exception
 EXIT_INTERRUPTED = 130  # SIGINT (Ctrl-C) on a run started by hand: 128 + 2
 REFUSAL_CODES = frozenset({EXIT_USAGE, EXIT_PREFLIGHT, EXIT_IDENTITY, EXIT_CKPT})
 SIDECAR_STOP_S = 30.0
+# The smoke mode (module docstring).
+SMOKE_STEPS_FLAG, SMOKE_STEPS_KEY, SMOKE_STEPS_MAX = "--smoke-steps", "smoke_steps", 200
+SMOKE_ROOT_PARTS = ("runs", "smoke")
+SMOKE_FORCE_EPOCHS = (1,)
+
+
+class MetaUnreadable(ValueError):
+    """``meta.json`` exists but is not a meta file this module wrote (module docstring, RUNDEV)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -596,6 +629,67 @@ def preflight_context(
     )
 
 
+def smoke_root_ok(runs_root: Path, repo_root: Path) -> bool:
+    """True iff ``--smoke-steps`` may train under ``runs_root`` (module docstring): its resolved
+    path has the consecutive components ``runs/smoke`` and is not ``<repo>/runs`` itself (which
+    a repository living under some ``runs/smoke`` would otherwise satisfy)."""
+    path = Path(runs_root).resolve()
+    if path == (Path(repo_root) / "runs").resolve():
+        return False
+    parts, n = path.parts, len(SMOKE_ROOT_PARTS)
+    return any(parts[i : i + n] == SMOKE_ROOT_PARTS for i in range(len(parts) - n + 1))
+
+
+def smoke_config(cfg: RunConfig, steps: int) -> RunConfig:
+    """The smoke mode's in-memory horizon: ``max_steps = steps``, ``force_epochs = (1,)``; every
+    other field is the committed config's."""
+    return dataclasses.replace(
+        cfg,
+        horizon=dataclasses.replace(cfg.horizon, max_steps=steps),
+        checkpoint=dataclasses.replace(cfg.checkpoint, force_epochs=SMOKE_FORCE_EPOCHS),
+    )
+
+
+def _smoke_steps_arg(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
+    if not 1 <= n <= SMOKE_STEPS_MAX:
+        raise argparse.ArgumentTypeError(f"must be 1..{SMOKE_STEPS_MAX}, got {n}")
+    return n
+
+
+def read_meta(run_dir: Path) -> dict | None:
+    """``meta.json``, or ``None`` when there is none (no start yet); :class:`MetaUnreadable`
+    when it does not parse, is not an object, or lacks ``starts`` or a start's ``device`` /
+    ``preflight`` (the keys the run-directory checks read)."""
+    path = Path(run_dir) / META_FILE
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        raise MetaUnreadable(f"{path}: {e}") from e
+    try:
+        meta = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise MetaUnreadable(f"{path}: not valid JSON ({e})") from e
+    if not isinstance(meta, dict):
+        raise MetaUnreadable(f"{path}: not a JSON object")
+    starts = meta.get("starts")
+    if not isinstance(starts, list):
+        raise MetaUnreadable(f"{path}: no 'starts' list")
+    for i, s in enumerate(starts):
+        if not isinstance(s, dict) or not {"device", "preflight"} <= set(s):
+            raise MetaUnreadable(f"{path}: starts[{i}] lacks 'device' or 'preflight'")
+    return meta
+
+
+def meta_unreadable_line(e: MetaUnreadable) -> str:
+    return _one_line(f"PREFLIGHT-FAIL RUNDEV meta.json unreadable: {e}")
+
+
 def run_dir_checks(run_dir: Path, run_id: str, repo_root: Path, device: str) -> list[str]:
     """The child's own preflight lines about the run directory (module docstring).
 
@@ -603,7 +697,8 @@ def run_dir_checks(run_dir: Path, run_id: str, repo_root: Path, device: str) -> 
       config. No copy yet, or no committed config (PF07 reports that): no line.
     * RUNDEV: every earlier start in ``meta.json`` ran on this device, and on CUDA none of them
       had its preflight skipped. A run is trained on one device from its first step, and a run
-      directory that began as a test run never becomes a GPU run."""
+      directory that began as a test run never becomes a GPU run. An unreadable ``meta.json``
+      is a RUNDEV line of its own."""
     run_dir = Path(run_dir)
     lines = []
     copy = run_dir / RUN_CONFIG
@@ -615,8 +710,11 @@ def run_dir_checks(run_dir: Path, run_id: str, repo_root: Path, device: str) -> 
             "config changed after this run started; keep the old run under another name or "
             "restore the config"
         )
-    meta = run_dir / META_FILE
-    starts = json.loads(meta.read_text(encoding="utf-8"))["starts"] if meta.is_file() else []
+    try:
+        meta = read_meta(run_dir)
+    except MetaUnreadable as e:
+        return [*lines, meta_unreadable_line(e)]
+    starts = meta["starts"] if meta is not None else []
     if other := sorted({str(s["device"]) for s in starts} - {device}):
         lines.append(
             f"PREFLIGHT-FAIL RUNDEV {run_dir} was started on {', '.join(other)}; this start is "
@@ -774,6 +872,7 @@ def write_meta(
     fresh: bool,
     repo_root: Path,
     nvidia: Callable[[Sequence[str]], dict[str, str]] | None = None,
+    smoke_steps: int | None = None,
 ) -> dict:
     """``meta.json`` (06 §4, digest 06 §1.5): the run's provenance at this process start.
 
@@ -782,7 +881,9 @@ def write_meta(
     describe the CPU environment (it never matches a GPU baseline, by design). The kernel, host
     and boot id are context outside the fingerprint (06 §1.3). The top level describes this
     start; ``starts`` keeps one compact record per process start, because a resumed run may
-    run under a later commit (02 §8.2: only ``code_commit`` may change on resume)."""
+    run under a later commit (02 §8.2: only ``code_commit`` may change on resume). A smoke-mode
+    run also carries ``smoke_steps`` (the caller has checked it against an earlier start's);
+    any other run has no such key. An unreadable earlier file raises :class:`MetaUnreadable`."""
     from jepa_mu.runner.env import GPU_FIELDS, env_fingerprint, fingerprint_fields, nvidia_query
     from jepa_mu.runner.preflight import newest_prereg_tag, verify_manifest_arg
     from jepa_mu.runner.resolve import config_hash
@@ -807,7 +908,7 @@ def write_meta(
         "preflight": preflight_how,
     }
     path = run_dir / META_FILE
-    earlier = json.loads(path.read_text(encoding="utf-8"))["starts"] if path.exists() else []
+    earlier = (read_meta(run_dir) or {"starts": []})["starts"]
     meta = {
         "run_id": run_id,
         **start,
@@ -821,6 +922,8 @@ def write_meta(
         "hostname": platform.node(),
         "starts": [*earlier, start],
     }
+    if smoke_steps is not None:
+        meta[SMOKE_STEPS_KEY] = smoke_steps
     atomic_write_json(path, meta)
     return meta
 
@@ -877,6 +980,7 @@ class _Child:
         train_fn: Callable[..., Trained],
     ) -> None:
         self.args, self.run_id, self.run_dir = args, args.run_id, run_dir
+        self.smoke_steps: int | None = getattr(args, "smoke_steps", None)
         self.preflight_fn, self.train_fn = preflight_fn, train_fn
         self.beats: _Beats | None = None
 
@@ -913,14 +1017,36 @@ class _Child:
 
     def config(self, repo_root: Path) -> tuple[RunConfig, Path]:
         """Step 5a: copy the committed config into the run directory (first start only; RUNCFG
-        has checked an existing copy) and read the copy, which is what the run trains on."""
+        has checked an existing copy) and read the copy, which is what the run trains on; in
+        the smoke mode with its horizon cut in memory (the file keeps the committed bytes)."""
         from jepa_mu.runner.resolve import read_run_config
 
         copy = self.run_dir / RUN_CONFIG
         if not copy.exists():
             source = Path(repo_root) / "configs" / "runs" / f"{self.run_id}.yaml"
             atomic_write_bytes(copy, source.read_bytes())
-        return read_run_config(copy), copy
+        cfg = read_run_config(copy)
+        if self.smoke_steps is not None:
+            cfg = smoke_config(cfg, self.smoke_steps)
+        return cfg, copy
+
+    def smoke_mismatch(self) -> str | None:
+        """Step 5b: a restart must keep the first start's ``--smoke-steps`` (or its absence);
+        the usage cause when it does not. :class:`MetaUnreadable` propagates."""
+        meta = read_meta(self.run_dir)
+        if meta is None:
+            return None  # the first start: write_meta records it
+        recorded = meta.get(SMOKE_STEPS_KEY)
+        if recorded == self.smoke_steps:
+            return None
+
+        def say(n: int | None) -> str:
+            return f"{SMOKE_STEPS_FLAG} {n}" if n is not None else f"no {SMOKE_STEPS_FLAG}"
+
+        return (
+            f"usage: this start has {say(self.smoke_steps)}, but {self.run_dir} was started "
+            f"with {say(recorded)}: a run directory keeps one horizon"
+        )
 
     def train(self, repo_root: Path, how: str) -> tuple[int, str, dict[str, Any]]:
         import torch
@@ -946,9 +1072,17 @@ class _Child:
         device = torch.device(args.device)
         fresh = not has_checkpoint(run_dir)
         commit = git_head(repo_root)
-        write_meta(run_dir, run_id=run_id, config_path=config_path, device=device,
-                   code_commit=commit, preflight_how=how, fresh=fresh,
-                   repo_root=repo_root)  # fmt: skip
+        try:
+            if mismatch := self.smoke_mismatch():
+                return EXIT_USAGE, mismatch, {}
+            write_meta(run_dir, run_id=run_id, config_path=config_path, device=device,
+                       code_commit=commit, preflight_how=how, fresh=fresh,
+                       repo_root=repo_root, smoke_steps=self.smoke_steps)  # fmt: skip
+        except MetaUnreadable as e:  # the test skip skipped run_dir_checks, which reports it
+            line = meta_unreadable_line(e)
+            print(line, flush=True)
+            event(run_dir, "preflight_fail", SOURCE, lines=[line])
+            return EXIT_PREFLIGHT, line, {}
         self.beats = _Beats(beat_writer(run_dir, cfg.heartbeat_s))
         data_root = repo_path(args.data_root) if args.data_root else DEFAULT_DATA_ROOT
         with gpu_sidecar(run_dir, run_id, device, repo_root=repo_root):
@@ -1023,6 +1157,9 @@ def _parser() -> argparse.ArgumentParser:
                     help="processed data (default <repo>/data); relative = to the repo root")  # fmt: skip
     ap.add_argument("--runs-root", type=Path, default=None,
                     help="run directories (default <repo>/runs); relative = to the repo root")  # fmt: skip
+    ap.add_argument(SMOKE_STEPS_FLAG, type=_smoke_steps_arg, default=None, metavar="N",
+                    help=f"phase smoke only (tools/smoke.py): stop after N (1..{SMOKE_STEPS_MAX}) "
+                         "steps, checkpoint at epoch 1; needs a runs root under runs/smoke")  # fmt: skip
     return ap
 
 
@@ -1043,7 +1180,11 @@ def main(
     args = ap.parse_args(argv)
     if not RUN_ID_RE.fullmatch(args.run_id):
         ap.error(f"{args.run_id!r} is not a run id (05 §2.3)")
-    run_dir = repo_path(args.runs_root if args.runs_root is not None else "runs") / args.run_id
+    runs_root = repo_path(args.runs_root if args.runs_root is not None else "runs")
+    if args.smoke_steps is not None and not smoke_root_ok(runs_root, REPO_ROOT):
+        ap.error(f"{SMOKE_STEPS_FLAG} needs a runs root under {'/'.join(SMOKE_ROOT_PARTS)} "
+                 f"(and never {REPO_ROOT / 'runs'}), got {runs_root}")  # fmt: skip
+    run_dir = runs_root / args.run_id
     if args.preflight_only:
         lines = [
             *preflight_fn(preflight_context(args.run_id, REPO_ROOT)),
