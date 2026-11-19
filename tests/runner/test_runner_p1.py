@@ -306,8 +306,9 @@ def test_dataset_yaml_domain_and_cap():
 
 def test_committed_configs_current(tmp_path):
     out = tmp_path / "configs"
-    written = write_p1a(out)
-    assert len(written) == 51
+    g = write_p1a(out)
+    assert len(g.configs) == 51 and len(g.written) == 52 and g.unchanged == ()  # + the queue
+    assert g.manifest_entries == 51
     regenerated = sorted((out / "runs").glob("p1-*.yaml"))
     for p in regenerated:
         assert p.read_bytes() == (RUNS / p.name).read_bytes(), p.name
@@ -375,7 +376,8 @@ def test_gen_refuses_overwrite(tmp_path):
     assert not victim.exists()  # all-or-nothing: nothing was written before the refusal
     target.write_bytes(original)
     before = {p.name: p.read_bytes() for p in (out / "runs").iterdir()}
-    write_p1a(out)  # identical files are a no-op; the missing one is written
+    g = write_p1a(out)  # identical files are a no-op; the missing one is written
+    assert g.written == (victim,) and len(g.unchanged) == 51  # 50 configs + the queue
     assert victim.exists()
     after = {p.name: p.read_bytes() for p in (out / "runs").iterdir()}
     assert {k: v for k, v in after.items() if k in before and "MANIFEST" not in k} == {
@@ -395,18 +397,81 @@ def test_gen_refuses_stale_configs(tmp_path):
         write_p1a(out)
 
 
+def _manifest(out: Path) -> bytes:
+    return (out / "runs" / "MANIFEST-p1.sha256").read_bytes()
+
+
 def test_gen_p1b_then_manifest_covers_both(tmp_path):
     out = tmp_path / "configs"
     write_p1a(out)
-    written = write_p1b(TAB_CAPS, out)
-    assert len(written) == 8
-    manifest = (out / "runs" / "MANIFEST-p1.sha256").read_text(encoding="utf-8").splitlines()
-    assert len(manifest) == 59
+    p1a_lines = set(_manifest(out).splitlines())
+    g = write_p1b(TAB_CAPS, out)
+    assert len(g.configs) == 8 and len(g.written) == 9 and g.manifest_entries == 59
+    both = _manifest(out)
+    assert len(both.splitlines()) == 59
+    assert p1a_lines <= set(both.splitlines())  # adding p1b leaves every p1a digest as it was
     with (out / "queues" / "p1b.csv").open(newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert [r["run_id"] for r in rows] == [f"p1-{s}-b1-sup-s0" for s in P1_SLOTS]
     assert [r["order"] for r in rows] == [str(i) for i in range(8)]
     assert read_run_config(out / "runs" / "p1-adult-b1-sup-s0.yaml").horizon.max_epochs == 57
+    g = write_p1a(out)  # regenerating p1a keeps the p1b pins: the manifest is unchanged
+    assert g.written == () and len(g.unchanged) == 52
+    assert _manifest(out) == both
+
+
+def _edit_lr(path: Path) -> None:
+    text = path.read_bytes()
+    assert b"lr: 0.001\n" in text
+    path.write_bytes(text.replace(b"lr: 0.001\n", b"lr: 0.002\n"))
+
+
+def _snapshot(out: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(out)): p.read_bytes() for p in sorted(out.rglob("*")) if p.is_file()}
+
+
+def test_gen_p1b_refuses_an_edited_p1a_config(tmp_path):
+    out = tmp_path / "configs"
+    write_p1a(out)
+    _edit_lr(out / "runs" / "p1-forda-b1-jepa-s0.yaml")
+    before = _snapshot(out)
+    with pytest.raises(ValueError, match="p1-forda-b1-jepa-s0.*no longer matches"):
+        write_p1b(TAB_CAPS, out)
+    assert _snapshot(out) == before  # nothing written: no p1b config, no queue, same manifest
+
+
+def test_gen_p1a_refuses_an_edited_p1b_config(tmp_path):
+    out = tmp_path / "configs"
+    write_p1a(out)
+    write_p1b(TAB_CAPS, out)
+    _edit_lr(out / "runs" / "p1-adult-b1-sup-s0.yaml")
+    victim = out / "runs" / "p1-elecdev-b1-jepa-s0.yaml"
+    victim.unlink()  # a p1a file the refused call would otherwise have written
+    before = _snapshot(out)
+    with pytest.raises(ValueError, match="p1-adult-b1-sup-s0.*no longer matches"):
+        write_p1a(out)
+    assert _snapshot(out) == before  # the edit was not pinned and nothing was written
+
+
+def test_gen_refuses_unpinned_or_missing_other_phase(tmp_path):
+    out = tmp_path / "configs"
+    write_p1a(out)
+    write_p1b(TAB_CAPS, out)
+    pilot = out / "runs" / "p1-adult-b1-sup-s0.yaml"
+    pinned = pilot.read_bytes()
+    pilot.unlink()
+    with pytest.raises(ValueError, match="pins configs/runs/p1-adult-b1-sup-s0.yaml.*missing"):
+        write_p1a(out)
+    pilot.write_bytes(pinned)
+    lines = _manifest(out).splitlines(keepends=True)
+    kept = [line for line in lines if not line.endswith(b"/p1-adult-b1-sup-s0.yaml\n")]
+    assert len(kept) == 58
+    (out / "runs" / "MANIFEST-p1.sha256").write_bytes(b"".join(kept))
+    with pytest.raises(ValueError, match="p1-adult-b1-sup-s0.yaml is not pinned"):
+        write_p1a(out)
+    write_p1b(TAB_CAPS, out)  # re-running its own phase re-pins it from the generator
+    assert len(_manifest(out).splitlines()) == 59
+    write_p1a(out)
 
 
 def test_gen_configs_cli(tmp_path):
@@ -422,7 +487,12 @@ def test_gen_configs_cli(tmp_path):
     caps = tmp_path / "tab_caps.json"
     caps.write_text(json.dumps(TAB_CAPS), encoding="utf-8")
     out = tmp_path / "configs"
-    for argv in (["--phase", "p1a"], ["--phase", "p1b", "--tab-caps", str(caps)]):
+    runs = (
+        (["--phase", "p1a"], "p1a: 52 files written, 0 unchanged (51 run configs + 1 queue)"),
+        (["--phase", "p1b", "--tab-caps", str(caps)], "p1b: 9 files written, 0 unchanged"),
+        (["--phase", "p1a"], "p1a: 0 files written, 52 unchanged"),
+    )
+    for argv, said in runs:
         r = subprocess.run(
             [sys.executable, "-I", str(tool), *argv, "--out", str(out)],
             capture_output=True,
@@ -431,5 +501,7 @@ def test_gen_configs_cli(tmp_path):
             timeout=120,
         )
         assert r.returncode == 0, r.stderr
+        assert r.stdout.startswith(said), r.stdout
+    assert "MANIFEST-p1.sha256 rewritten with 59 entries" in r.stdout
     assert len(list((out / "runs").glob("p1-*.yaml"))) == 59
     assert p1.read_tab_caps(caps) == TAB_CAPS

@@ -32,14 +32,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         ap.error("--tab-caps PATH is required with --phase p1b and only allowed there")
     try:
         if args.phase == "p1a":
-            written = p1.write_p1a(args.out)
+            g = p1.write_p1a(args.out)
         else:
-            written = p1.write_p1b(p1.read_tab_caps(args.tab_caps), args.out)
+            g = p1.write_p1b(p1.read_tab_caps(args.tab_caps), args.out)
     except (ConfigError, FileExistsError, ValueError, TypeError, OSError) as e:
         print(f"gen_configs: {e}", file=sys.stderr)
         return 1
     print(
-        f"{args.phase}: {len(written)} run configs, queue and {p1.MANIFEST_NAME} under {args.out}"
+        f"{args.phase}: {len(g.written)} files written, {len(g.unchanged)} unchanged "
+        f"({len(g.configs)} run configs + 1 queue) under {args.out}; "
+        f"{p1.MANIFEST_NAME} rewritten with {g.manifest_entries} entries"
     )
     return 0
 

@@ -48,12 +48,12 @@ import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import yaml
 
 from jepa_mu.models.recipes import RECIPE_NAMES, load_recipe, strict_yaml_load
+from jepa_mu.models.recipes import _freeze as freeze_recipe
 from jepa_mu.runner.plan import ARMS, parse_run_id, prediction_rows, seed_cell_int
 from jepa_mu.utils.hashing import sha256_file
 
@@ -64,6 +64,8 @@ OWNED_LAYERS = {"dataset": "datasets", "backbone": "backbones", "arm": "arms"}
 _SLUG_RE = re.compile(r"[a-z0-9]+")
 # Kinds that carry a run-id suffix, and which suffixes; every other kind carries none.
 _KIND_SUFFIXES = {"smoke": ("mulo", "muhi"), "shape": ("shape",), "sweep": ("lrA", "lrB", "lrC")}
+# An unsuffixed P1 run is a timing run (Arm P) or an Arm S plateau pilot (runner.p1).
+_P1_UNSUFFIXED_KIND = {"jepa": "timing", "sup": "s_pilot"}
 
 
 class ConfigError(ValueError):
@@ -141,7 +143,15 @@ class DataCfg:
 
 @dataclass(frozen=True)
 class DatasetCfg:
-    """``epoch_cap`` is the Arm P cap (pr:1970); ``None`` for tabular (the time-cap rule)."""
+    """The dataset's own facts, the same for every run on it.
+
+    ``epoch_cap`` is the dataset's *planned* Arm P cap (pr:1970: TS 300, AudioMNIST 100, SC 80,
+    anchor 200), and ``None`` for tabular (the time-cap rule). It is NOT the run's schedule
+    length. That is ``HorizonCfg.schedule_epochs``: the smoke pair trains 75 epochs on cifar100,
+    whose cap is 200, a timing run 30 against a cap of 300, and a tabular cap is null. The
+    trainer (Tasks 9-10) takes both the LR schedule and the EMA horizon,
+    S = spe x schedule_epochs, from ``horizon.schedule_epochs``, never from this field.
+    """
 
     slug: str
     domain: Literal["ts", "audio", "tab", "anchor"]
@@ -171,7 +181,13 @@ class HorizonCfg:
 @dataclass(frozen=True)
 class RunConfig:
     """One run's whole resolved config. Frozen, so "the config" means one thing for the whole
-    process (06 §3). ``backbone`` is the frozen recipe block, read-only (lists as tuples)."""
+    process (06 §3).
+
+    ``backbone`` is a read-only view of the gate-1-frozen recipe block: mappings are
+    ``MappingProxyType`` and lists become tuples. It is in the config so that the file is
+    self-contained and can be checked against the frozen recipe (``read_run_config``). Build
+    models from ``models.recipes.load_recipe(cfg.run.backbone)``, never from ``cfg.backbone``.
+    """
 
     run: RunMeta
     trainer: TrainerCfg
@@ -232,8 +248,10 @@ def _load(path: Path, only: str | None = None) -> dict:
     try:
         doc = strict_yaml_load(path)
     except FileNotFoundError:
-        raise ConfigError(f"no config layer {path}") from None
-    except (yaml.YAMLError, TypeError) as e:
+        raise ConfigError(f"no config file {path}") from None
+    except TypeError as e:  # strict_yaml_load's message already names the path
+        raise ConfigError(str(e)) from None
+    except yaml.YAMLError as e:  # parsed from a string: PyYAML's marks say "<unicode string>"
         raise ConfigError(f"{path}: {e}") from None
     if only is not None and set(doc) != {only}:
         raise ConfigError(f"{path}: top-level keys {sorted(doc)}, want exactly [{only!r}]")
@@ -285,14 +303,6 @@ def resolve_dict(run_fields: Mapping[str, Any], root: Path = CONFIGS) -> dict:
 # --------------------------------------------------------------------------- typing
 
 
-def _freeze(v: Any) -> Any:
-    if isinstance(v, Mapping):
-        return MappingProxyType({k: _freeze(x) for k, x in v.items()})
-    if isinstance(v, list | tuple):
-        return tuple(_freeze(x) for x in v)
-    return v
-
-
 def _fail(where: str, want: str, v: Any) -> ConfigError:
     return ConfigError(f"{where}: {v!r} ({type(v).__name__}) is not {want}")
 
@@ -332,7 +342,8 @@ def _build(where: str, tp: Any, v: Any) -> Any:
     if origin is Mapping:
         if not isinstance(v, Mapping) or not all(isinstance(k, str) for k in v):
             raise _fail(where, "a mapping with string keys", v)
-        return _freeze(v)
+        # the recipes' own freeze (dicts -> proxies, lists -> tuples), on a plain copy
+        return freeze_recipe(_plain(v))
     if tp is bool:
         if type(v) is not bool:
             raise _fail(where, "a bool", v)
@@ -373,6 +384,9 @@ def _check(cfg: RunConfig) -> None:
         )
     if r.suffix not in _KIND_SUFFIXES.get(r.kind, (None,)):
         raise ConfigError(f"run: kind {r.kind!r} does not go with suffix {r.suffix!r}")
+    if r.phase == "p1" and r.suffix is None and r.kind != _P1_UNSUFFIXED_KIND.get(r.arm):
+        want = _P1_UNSUFFIXED_KIND.get(r.arm, "no P1 kind")
+        raise ConfigError(f"run: an unsuffixed p1 {r.arm} run is {want!r}, not {r.kind!r}")
     try:
         cell_int = seed_cell_int(rid, _rows())
     except ValueError as e:

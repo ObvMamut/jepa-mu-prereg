@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from jepa_mu.models.recipes import strict_yaml_load
-from jepa_mu.runner.p1 import p1a_runs, run_fields, steps_per_epoch
+from jepa_mu.runner.p1 import P1_SLOTS, p1a_runs, p1b_runs, run_fields, steps_per_epoch
 from jepa_mu.runner.plan import prediction_rows
 from jepa_mu.runner.resolve import (
     ConfigError,
@@ -39,10 +39,13 @@ SMOKE_PAIR = REPO / "prereg" / "mu-v1" / "smoke_pair.json"
 
 
 @pytest.fixture(scope="module")
-def runs():
+def spe() -> dict[str, int]:
+    return {s: steps_per_epoch(s) for s in (*P1_SLOTS, "cifar100")}
+
+
+@pytest.fixture(scope="module")
+def runs(spe):
     pair = json.loads(SMOKE_PAIR.read_text(encoding="utf-8"))
-    slugs = ("forda", "elecdev", "pendigits", "sc35", "audiomnist", "adult", "helena", "jannis")
-    spe = {s: steps_per_epoch(s) for s in (*slugs, "cifar100")}
     return {str(r.run_id): r for r in p1a_runs(pair, spe)}
 
 
@@ -166,6 +169,27 @@ def test_from_dict_rejects_str_float_from_yaml(valid):
 def test_from_dict_rejects_inconsistent_identity(valid, edit):
     with pytest.raises(ConfigError):
         from_dict(edit(valid))
+
+
+def test_unsuffixed_p1_kind_follows_the_arm(runs, rows, spe):
+    # an unsuffixed p1 run is the jepa timing run or the sup S pilot, nothing else
+    timing = resolve_dict(run_fields(runs["p1-forda-b1-jepa-s0"], rows))
+    caps = {"adult": 57, "helena": 60, "jannis": 52}
+    pilot = resolve_dict(run_fields(p1b_runs(caps, spe)[0], rows))
+    assert pilot["run"]["run_id"] == "p1-forda-b1-sup-s0"
+    assert from_dict(timing).run.kind == "timing" and from_dict(pilot).run.kind == "s_pilot"
+    for d, wrong in ((timing, "s_pilot"), (timing, "final"), (pilot, "timing"), (pilot, "anchor")):
+        with pytest.raises(ConfigError, match="unsuffixed p1"):
+            from_dict(_set(d, "run.kind", wrong))
+
+
+def test_file_errors_name_the_path_once(tmp_path):
+    p = tmp_path / "bad.yaml"
+    for text in ("- 1\n", "a: [\n"):  # not a mapping; a YAML syntax error
+        p.write_text(text, encoding="utf-8")
+        with pytest.raises(ConfigError) as e:
+            read_run_config(p)
+        assert str(e.value).count(str(p)) == 1, str(e.value)
 
 
 def test_runconfig_frozen(valid):
