@@ -36,6 +36,7 @@ from test_train_jepa import (  # process_state: autouse, restores flags and glob
     by_epoch,
     ckpt_weights,
     crash_after_step,
+    crash_before_primary,
     events,
     one_thread,  # noqa: F401  (a fixture)
     process_state,  # noqa: F401
@@ -647,6 +648,56 @@ def test_s_sweep_truncation(tiny, thirty_s_epochs, tmp_path):
     out, _ = train(cfg, data, tmp_path / "final", hook=scripted(RISING))
     assert (out.stopped_by, out.epochs_trained, out.gpu_s) == ("compute_cap", 33, 990.0)
     assert ts.sup_summary_fields(out, cfg)["cap_residual_s"] == -10.0
+
+
+def test_sweep_resume_equivalence(tiny, thirty_s_epochs, monkeypatch, tmp_path):
+    """R-T12a (C G-8, plan R3): an S sweep resumes like an uninterrupted one at 30 GPU-s per
+    epoch and cap_S 1000, truncating at epoch 9 (270 >= 250). The first attempt dies in epoch 7
+    (the last checkpoint is the forced one at 5, 150 GPU-s), the second after its stopping
+    checkpoint at 9 but before primary.pt, and the third replays the stop only. It recomputes
+    ``compute_cap`` with ``s_sweep_truncated`` from the restored GPU-s; the finals' rule
+    (``compute_cap_stop``: 270 + 15 < 1000) holds nowhere there. Only epoch 9 validates, once
+    over all attempts; rows 1-8 keep their empty val_metric. primary.pt (the truncation's
+    weights) and the log, GPU-s columns included, match; Arm S writes no mediators."""
+    cfg = sweep_cfg(max_epochs=12, compute_cap_gpu_s=1000.0, force_epochs=(5,), heartbeat_s=0.0)
+    data, ref_dir, res_dir = tiny_data(), tmp_path / "ref", tmp_path / "res"
+
+    def attempt(run_dir, calls, **kw):
+        return train(cfg, data, run_dir, hook=by_epoch(lambda e: e / 100, calls), **kw)[0]
+
+    ref_calls, calls = [], ([], [], [])
+    ref = attempt(ref_dir, ref_calls)
+    with pytest.raises(_Crash):
+        attempt(res_dir, calls[0], beat=crash_after_step(6 * SPE + 1))
+    with crash_before_primary(monkeypatch):
+        attempt(res_dir, calls[1])
+    res = attempt(res_dir, calls[2])
+    assert ref_calls == [9] and calls == ([], [9], [])
+    for o in (ref, res):
+        assert (o.stopped_by, o.epochs_trained, o.gpu_s, o.best_epoch) == (
+            "compute_cap", 9, 270.0, None,
+        )  # fmt: skip
+        assert (o.primary_stopped_by, o.primary_gpu_s, o.plateau_epoch) == ("compute_cap", 270.0,
+                                                                            None)  # fmt: skip
+        assert ts.sup_summary_fields(o, cfg)["cap_residual_s"] == -730.0
+    assert res.resumed and not ref.resumed
+    assert [(r["epoch"], r["gpu_s"]) for r in events(res_dir, "resume")] == [(5, 150.0), (9, 270.0)]
+    (stop,) = events(res_dir, "stop")
+    assert (stop["stopped_by"], stop["replayed"], stop["primary"]) == ("compute_cap", True, "final")
+    cks = [(c["epoch"], c["reasons"]) for c in events(res_dir, "checkpoint")]
+    assert cks == [(5, ["force"]), (9, ["stop"])]
+    keep = [c for c in tl.TRAIN_LOG_COLUMNS if c not in tl.TIMING_COLUMNS or c.startswith("gpu_s")]
+    table = [[r[c] for c in keep] for r in log_rows(ref_dir)]
+    assert table == [[r[c] for c in keep] for r in log_rows(res_dir)]
+    assert [r["val_metric"] for r in log_rows(res_dir)] == [""] * 8 + [repr(0.09)]
+    assert [float(r["gpu_s_cum"]) for r in log_rows(res_dir)] == [30.0 * e for e in range(1, 10)]
+    for name in ("init.pt", "primary.pt"):
+        a = torch.load(ref_dir / name, weights_only=True)
+        assert weights_equal(a, torch.load(res_dir / name, weights_only=True)), name
+    primary = torch.load(res_dir / "primary.pt", weights_only=True)
+    assert weights_equal(primary, ckpt_weights(res_dir / "ckpt" / "last.pt"))
+    assert not any((d / "ckpt" / "best.pt").exists() for d in (ref_dir, res_dir))
+    assert not any((d / "mediators.jsonl").exists() for d in (ref_dir, res_dir))
 
 
 def test_sup_plateau_epoch_matches_outcome(tiny, tmp_path):

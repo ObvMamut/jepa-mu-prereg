@@ -14,6 +14,7 @@ Data are in-memory ``TrainData`` (forda and cifar100 specs, n_train 1,024 -> spe
 dataset files are needed. No CUDA anywhere: the suite hides the GPU (tests/conftest.py).
 """
 
+import contextlib
 import dataclasses
 import functools
 import json
@@ -36,6 +37,7 @@ from jepa_mu.models.recipes import load_recipe
 from jepa_mu.runner.resolve import SWEEP_LRS, ConfigError, DataCfg, read_run_config
 from jepa_mu.train import jepa as tj
 from jepa_mu.train import loop as tl
+from jepa_mu.train import supervised as ts
 from jepa_mu.train.checkpoint import (
     LOADED_FROM,
     Identity,
@@ -252,6 +254,22 @@ def crash_after_step(limit):
             raise _Crash(f"simulated crash at step {fields['step']}")
 
     return beat
+
+
+@contextlib.contextmanager
+def crash_before_primary(monkeypatch):
+    """The run inside dies in its stop phase, after the stopping checkpoint (and the stop
+    records, and ``hfix.pt``) but before ``primary.pt``; the next start replays the stop."""
+    real = tl.write_weights
+
+    def write(path, *a, **k):
+        if Path(path).name == "primary.pt":
+            raise _Crash("simulated crash before primary.pt")
+        return real(path, *a, **k)
+
+    with monkeypatch.context() as m, pytest.raises(_Crash):
+        m.setattr(tl, "write_weights", write)
+        yield
 
 
 def by_epoch(value_at, calls=None):
@@ -1067,20 +1085,41 @@ def test_lr_none_refused(tiny):
         tj.JepaArm(cfg, tiny_data(), device=CPU, fresh=True)
 
 
-def test_grid_horizon_guards(tiny, tmp_path):
-    """The loop's own guards on the grid horizons (the resolver refuses these configs too): the
-    continuation needs a plateau rule to continue past, and a sweep is read at truncation."""
+def test_grid_horizon_guards(tiny, monkeypatch, tmp_path):
+    """The loop's own guards on the grid horizons, all five (the resolver refuses these configs
+    too). A sweep is read at truncation, so it takes neither the plateau rule nor the
+    continuation. The continuation is Arm P's, needs a plateau rule to continue past, and runs
+    to the epoch cap, never to a step budget. Each config breaks exactly one condition, and the
+    message names the guard that caught it."""
+    monkeypatch.setattr(ts, "load_recipe", _tiny_recipe)
     data = tiny_data()
+    sup = read_run_config(RUNS / "p1-forda-b1-sup-s0-shape.yaml")
+    sup = dataclasses.replace(
+        sup,
+        run=dataclasses.replace(sup.run, kind="final"),
+        horizon=dataclasses.replace(
+            sup.horizon, max_epochs=3, max_steps=None, plateau_stop=True, hfix=True
+        ),
+        data=DataCfg(num_workers=0, persistent_workers=False, pin_memory=False),
+    )
+    sweep, hfix = "a sweep is read at truncation", "horizon.hfix continues an Arm P run"
     bad = {
-        "plateau rule": grid_cfg("final", hfix=True, max_epochs=3, plateau_stop=False),
-        "truncation": grid_cfg("sweep", max_epochs=3, plateau_stop=True),
+        "sweep-plateau": (sweep, grid_cfg("sweep", max_epochs=3, plateau_stop=True)),
+        "sweep-hfix": (sweep, grid_cfg("sweep", hfix=True, max_epochs=3)),
+        "hfix-no-plateau": (hfix, grid_cfg("final", hfix=True, max_epochs=3)),
+        "hfix-max-steps": (
+            hfix,
+            grid_cfg("final", hfix=True, max_epochs=3, max_steps=5, plateau_stop=True),
+        ),
+        "hfix-arm-s": (hfix, sup),
     }
-    for match, cfg in bad.items():
-        arm = tj.JepaArm(cfg, data, device=CPU, fresh=True)
+    for name, (match, cfg) in bad.items():
+        build = ts.SupArm if cfg.arm.name == "sup" else tj.JepaArm
+        arm = build(cfg, data, device=CPU, fresh=True)
         with pytest.raises(ValueError, match=match):
-            tl.run_training(cfg, tmp_path / match, arm, data, device=CPU,
+            tl.run_training(cfg, tmp_path / name, arm, data, device=CPU,
                             identity=ident(cfg, arm), beat=lambda f: None)  # fmt: skip
-        assert not (tmp_path / match / "init.pt").exists()
+        assert not (tmp_path / name / "init.pt").exists(), name
 
 
 def test_sweep_full_cap_schedule():
@@ -1124,6 +1163,61 @@ def test_p_sweep_validates_once(tiny, tmp_path):
     assert stop_records(tmp_path) == [(13 * SPE, ["final"]), (13 * SPE, ["primary"])]
 
 
+def test_sweep_resume_equivalence(tiny, monkeypatch, tmp_path):
+    """R-T12a (C G-8): a P sweep resumes like an uninterrupted one. The first attempt dies in
+    epoch 8 (the last checkpoint is the forced one at 5), the second after its stopping
+    checkpoint at 13 but before primary.pt, and the third replays the stop only, recomputing
+    ``epoch_cap`` from the restored epoch. Only epoch 13 validates, once over all attempts, and
+    rows 1-12 keep their empty val_metric. primary.pt (the truncation's weights), the log and
+    the mediators match the uninterrupted run; the metered GPU-s columns are not compared."""
+    cfg = grid_cfg("sweep", max_epochs=p_sweep_epochs(50), schedule_epochs=50, force_epochs=(5,),
+                   heartbeat_s=0.0)  # fmt: skip
+    data, ref_dir, res_dir = tiny_data(), tmp_path / "ref", tmp_path / "res"
+
+    def attempt(run_dir, calls, **kw):
+        return train(cfg, data, run_dir, hook=by_epoch(lambda e: 1.0 / e, calls), **kw)[0]
+
+    ref_calls, calls = [], ([], [], [])
+    ref = attempt(ref_dir, ref_calls)
+    with pytest.raises(_Crash):
+        attempt(res_dir, calls[0], beat=crash_after_step(7 * SPE + 1))
+    with crash_before_primary(monkeypatch):
+        attempt(res_dir, calls[1])
+    res = attempt(res_dir, calls[2])
+    assert ref_calls == [13] and calls == ([], [13], [])
+    fields = ("stopped_by", "epochs_trained", "steps", "best_epoch", "primary_stopped_by",
+              "plateau_epoch", "hfix_path")  # fmt: skip
+    assert [getattr(ref, f) for f in fields] == ["epoch_cap", 13, 13 * SPE, None, "epoch_cap",
+                                                 None, None]  # fmt: skip
+    assert [getattr(res, f) for f in fields] == [getattr(ref, f) for f in fields]
+    assert res.resumed and not ref.resumed
+    assert [r["epoch"] for r in events(res_dir, "resume")] == [5, 13]
+    (stop,) = events(res_dir, "stop")
+    assert (stop["stopped_by"], stop["replayed"], stop["primary"]) == ("epoch_cap", True, "final")
+    cks = [(c["epoch"], c["reasons"]) for c in events(res_dir, "checkpoint")]
+    assert cks == [(5, ["force"]), (13, ["stop"])]
+    keep = [c for c in tl.TRAIN_LOG_COLUMNS if c not in tl.TIMING_COLUMNS]
+
+    def table(run_dir):
+        rows = tl.CsvLog(run_dir / tl.TRAIN_LOG, tl.TRAIN_LOG_COLUMNS).rows()
+        return [[r[c] for c in keep] for r in rows]
+
+    assert table(res_dir) == table(ref_dir)
+    rows = tl.CsvLog(res_dir / tl.TRAIN_LOG, tl.TRAIN_LOG_COLUMNS).rows()
+    assert [r["val_metric"] for r in rows] == [""] * 12 + [repr(1.0 / 13)]
+    for name in ("init.pt", "primary.pt"):
+        a = torch.load(ref_dir / name, weights_only=True)
+        assert weights_equal(a, torch.load(res_dir / name, weights_only=True)), name
+    primary = torch.load(res_dir / "primary.pt", weights_only=True)
+    assert weights_equal(primary, ckpt_weights(res_dir / "ckpt" / "last.pt"))
+    assert not any((d / "ckpt" / "best.pt").exists() for d in (ref_dir, res_dir))
+    med = ("step", "roles", "sv", "sv_c", "rankme", "rankme_c")
+    assert [[r[f] for f in med] for r in mediator_rows(res_dir)] == [
+        [r[f] for f in med] for r in mediator_rows(ref_dir)
+    ]
+    assert stop_records(res_dir) == [(13 * SPE, ["final"]), (13 * SPE, ["primary"])]
+
+
 def test_outcome_fields_non_hfix(tiny, tmp_path):
     """C G-7: a run without the continuation reports its primary as its stop:
     ``primary_stopped_by = stopped_by``, ``primary_gpu_s = gpu_s``, ``plateau_epoch`` = the stop
@@ -1146,6 +1240,56 @@ def test_outcome_fields_non_hfix(tiny, tmp_path):
     assert (old.plateau_epoch, old.primary_stopped_by, old.primary_gpu_s, old.hfix_path) == (
         None, None, None, None,
     )  # fmt: skip
+
+
+def _flat(e):
+    return 0.5  # e* = 1: at cap 12 (patience 8, W_ep 3) the plateau fires at max(9, 11) = 11
+
+
+def _rising(e):
+    return 1.0 / e  # improves every epoch: the plateau never fires
+
+
+def _nan_at(at, then=_flat):
+    return lambda e: math.nan if e == at else then(e)
+
+
+@pytest.mark.parametrize(
+    ("seed", "hfix", "value_at", "want"),
+    [
+        pytest.param(1, False, _flat, ("plateau", "plateau", 11), id="seed1-plateau"),
+        pytest.param(2, False, _rising, ("epoch_cap", "epoch_cap", None), id="seed2-cap"),
+        pytest.param(0, False, _flat, ("plateau", "plateau", 11), id="seed0-ladder3-no-hfix"),
+        pytest.param(0, True, _flat, ("epoch_cap", "plateau", 11), id="seed0-hfix"),
+        pytest.param(0, True, _rising, ("epoch_cap", "epoch_cap", None), id="seed0-hfix-never"),
+        pytest.param(
+            0, True, _nan_at(6), ("diverged", "diverged", None), id="seed0-hfix-diverge-before-ep"
+        ),
+        pytest.param(
+            0, True, _nan_at(12), ("diverged", "plateau", 11), id="seed0-hfix-diverge-after-ep"
+        ),
+    ],
+)
+def test_primary_outcome_on_every_final(tiny, tmp_path, seed, hfix, value_at, want):
+    """R-T12b (Task 15's ``cap`` contract): every P final reports its primary's stop. That
+    covers seeds 1-2, a ladder-item-3 seed 0 without the continuation, seed 0 with it, whether
+    the plateau fires or not, and a divergence before or after e_p. ``primary_stopped_by`` is
+    never None; whenever it equals ``stopped_by``, ``primary_gpu_s == gpu_s`` exactly; otherwise
+    the primary stopped at e_p and its GPU-s is row e_p's. ``hfix_path`` is set iff the
+    continuation reached the cap."""
+    cfg = grid_cfg("final", hfix=hfix, max_epochs=12, schedule_epochs=12, plateau_stop=True)
+    cfg = dataclasses.replace(cfg, run=dataclasses.replace(cfg.run, seed=seed))
+    out, _ = train(cfg, tiny_data(), tmp_path, hook=by_epoch(value_at))
+    assert out.primary_stopped_by is not None
+    assert (out.stopped_by, out.primary_stopped_by, out.plateau_epoch) == want
+    if out.stopped_by == out.primary_stopped_by:
+        assert out.primary_gpu_s == out.gpu_s
+    else:
+        rows = tl.CsvLog(tmp_path / tl.TRAIN_LOG, tl.TRAIN_LOG_COLUMNS).rows()
+        assert out.primary_gpu_s == float(rows[out.plateau_epoch - 1]["gpu_s_cum"]) < out.gpu_s
+    reached = hfix and out.stopped_by == "epoch_cap"
+    assert out.hfix_path == (tmp_path / tl.HFIX_FILE if reached else None)
+    assert (tmp_path / tl.HFIX_FILE).exists() == reached
 
 
 def _prefix_weights(cfg, data, run_dir, epochs):
@@ -1213,11 +1357,53 @@ def test_hfix_roles_and_files(tiny, tmp_path):
     assert (stop["stopped_by"], stop["primary"], stop["primary_step"]) == ("epoch_cap", "best", 20)
 
 
-def test_rd_c2_hfix_divergence(tiny, tmp_path):
+def test_hfix_stop_replay_keeps_decision(tiny, monkeypatch, tmp_path):
+    """M1 (C G-6) at e_p = 13 < cap 50: a crash in seed 0's stop phase, after the cap's stopping
+    checkpoint, the stop records and hfix.pt, but before primary.pt. The replay restores
+    ``plateau_fired``, so the rewind keeps the decision record (``final`` at 52) and drops only
+    the stop phase's ``hfix`` (200) and ``primary`` (20). It appends those again, identically,
+    with no second ``final``. primary.pt holds the checkpoint's best (e*) weights, hfix.pt the
+    cap's, and the outcome is an uninterrupted run's (test_hfix_roles_and_files)."""
+    cfg, data = hfix_cfg(), tiny_data()
+    run = tmp_path / "run"
+    with crash_before_primary(monkeypatch):
+        train(cfg, data, run, hook=by_epoch(hfix_val))
+    assert not (run / "primary.pt").exists()
+    med = ("step", "roles", "sv", "sv_c", "rankme", "rankme_c")
+    crashed = [[r[f] for f in med] for r in mediator_rows(run)]
+    hfix0 = torch.load(run / tl.HFIX_FILE, weights_only=True)
+    out, _ = train(cfg, data, run, hook=by_epoch(hfix_val))
+    assert out.resumed and (out.stopped_by, out.epochs_trained, out.best_epoch) == (
+        "epoch_cap", 50, 5,
+    )  # fmt: skip
+    assert (out.primary_stopped_by, out.plateau_epoch, out.hfix_path) == (
+        "plateau", 13, run / tl.HFIX_FILE,
+    )  # fmt: skip
+    rows = tl.CsvLog(run / tl.TRAIN_LOG, tl.TRAIN_LOG_COLUMNS).rows()
+    assert [int(r["epoch"]) for r in rows] == list(range(1, 51))
+    assert out.primary_gpu_s == float(rows[12]["gpu_s_cum"])
+    (resume,) = events(run, "resume")
+    assert resume["epoch"] == 50 and resume["dropped_mediator_steps"] == [200, 20]
+    (stop,) = events(run, "stop")
+    assert (stop["stopped_by"], stop["replayed"], stop["ckpt_s"]) == ("epoch_cap", True, 0.0)
+    cks = [(c["epoch"], c["reasons"]) for c in events(run, "checkpoint")]
+    assert cks == [(13, ["plateau"]), (50, ["stop"])]  # the stop was not re-trained
+    assert stop_records(run) == [(52, ["final"]), (200, ["hfix"]), (20, ["primary"])]
+    assert [[r[f] for f in med] for r in mediator_rows(run)] == crashed
+    last = torch.load(run / "ckpt" / "last.pt", weights_only=False)
+    assert last["primary"] == {"best_epoch": 5, "plateau_fired": True, "stop_epoch": 50}
+    primary = torch.load(run / "primary.pt", weights_only=True)
+    hfix = torch.load(run / tl.HFIX_FILE, weights_only=True)
+    assert weights_equal(primary, last["best_weights"])
+    assert weights_equal(hfix, last["weights"]) and weights_equal(hfix, hfix0)
+
+
+def test_rd_c2_hfix_divergence(tiny, monkeypatch, tmp_path):
     """RD-C2 (C G-2 (a)): seed 0 diverging after e_p (during the continuation) or before it (it
     never continues) leaves no ``hfix.pt`` and ``hfix_path`` None; the primary is unaffected,
     the e* weights. After e_p the primary's stop was the plateau at 13; before it, there is no
-    plateau epoch and no ``["plateau"]`` checkpoint."""
+    plateau epoch and no ``["plateau"]`` checkpoint. The divergence is a validation NaN, and
+    (M2) a train-step ``Diverged`` after e_p, which ends epoch 20 before its row."""
     cfg, data = hfix_cfg(), tiny_data()
     epoch5 = _prefix_weights(cfg, data, tmp_path / "prefix", 5)
     for at in (20, 10):
@@ -1237,6 +1423,41 @@ def test_rd_c2_hfix_divergence(tiny, tmp_path):
             assert (out.primary_stopped_by, out.plateau_epoch) == ("diverged", None)
             assert out.primary_gpu_s == out.gpu_s and cks == []
             assert stop_records(run) == [(at * SPE, ["final"]), (20, ["primary"])]
+    # M2: the real arm's NaN-loss path at step k = 77 (epoch 20's second step). The epoch never
+    # reaches its row: epochs_trained 19, 77 steps done; the primary's stop is still the plateau.
+    bad_k, poisoned = 19 * SPE + 1, {"on": False}
+    real_loss = tj.jepa_per_sample_loss
+
+    def loss(*a, **k):
+        out = real_loss(*a, **k)
+        return out * math.nan if poisoned["on"] else out
+
+    def hook(arm):
+        by_epoch(hfix_val)(arm)
+        step = arm.train_step
+
+        def poison(values, y, k):
+            poisoned["on"] = k == bad_k
+            return step(values, y, k)
+
+        arm.train_step = poison
+
+    monkeypatch.setattr(tj, "jepa_per_sample_loss", loss)
+    run = tmp_path / "diverge-step"
+    out, _ = train(cfg, data, run, hook=hook)
+    assert (out.stopped_by, out.epochs_trained, out.steps, out.best_epoch) == (
+        "diverged", 19, bad_k, 5,
+    )  # fmt: skip
+    rows = tl.CsvLog(run / tl.TRAIN_LOG, tl.TRAIN_LOG_COLUMNS).rows()
+    assert [int(r["epoch"]) for r in rows] == list(range(1, 20))  # no row for epoch 20
+    assert (out.primary_stopped_by, out.plateau_epoch) == ("plateau", 13)
+    assert out.primary_gpu_s == float(rows[12]["gpu_s_cum"]) < out.gpu_s
+    assert not (run / tl.HFIX_FILE).exists() and out.hfix_path is None
+    assert weights_equal(torch.load(run / "primary.pt", weights_only=True), epoch5)
+    (bad,) = events(run, "nonfinite")
+    assert (bad["what"], bad["step"]) == ("train_loss", bad_k)
+    assert [(c["epoch"], c["reasons"]) for c in events(run, "checkpoint")] == [(13, ["plateau"])]
+    assert stop_records(run) == [(52, ["final"]), (20, ["primary"])]
 
 
 def test_hfix_plateau_at_or_past_the_cap(tiny, monkeypatch, tmp_path):
@@ -1261,17 +1482,8 @@ def test_hfix_plateau_at_or_past_the_cap(tiny, monkeypatch, tmp_path):
 
     at_cap = by_epoch(lambda e: 1.0 - 0.1 * min(e, 4))  # e* = 4, then flat
     ref, _ = train(cfg, data, tmp_path / "ref", hook=at_cap)
-    real = tl.write_weights
-
-    def crash_on_primary(path, *a, **k):
-        if Path(path).name == "primary.pt":
-            raise _Crash("simulated crash before primary.pt")
-        return real(path, *a, **k)
-
-    monkeypatch.setattr(tl, "write_weights", crash_on_primary)
-    with pytest.raises(_Crash):
+    with crash_before_primary(monkeypatch):
         train(cfg, data, tmp_path / "res", hook=at_cap)
-    monkeypatch.setattr(tl, "write_weights", real)
     res, _ = train(cfg, data, tmp_path / "res", hook=at_cap)
     for o in (ref, res):
         assert (o.stopped_by, o.primary_stopped_by, o.plateau_epoch, o.best_epoch) == (

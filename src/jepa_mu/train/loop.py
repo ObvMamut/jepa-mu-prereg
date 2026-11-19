@@ -446,8 +446,9 @@ class _Training:
             raise ValueError("a sweep is read at truncation: horizon.plateau_stop and "
                              "horizon.hfix must be false (C G-8)")  # fmt: skip
         if h.hfix and (arm.name != "jepa" or not h.plateau_stop or h.max_steps is not None):
-            raise ValueError("horizon.hfix continues an Arm P run past its plateau rule to the "
-                             "epoch cap: it needs Arm P, plateau_stop and no max_steps (C G-6)")  # fmt: skip
+            raise ValueError("horizon.hfix continues an Arm P run past its plateau rule to "
+                             "the epoch cap: it needs Arm P, plateau_stop and no max_steps "
+                             "(C G-6)")  # fmt: skip
         if h.max_epochs is None and h.max_steps is None:
             raise ValueError("horizon needs max_epochs or max_steps")
         self.spe = spe = data.spe
