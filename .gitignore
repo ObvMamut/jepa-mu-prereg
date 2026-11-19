@@ -1,5 +1,6 @@
 .venv/
-runs/
+# Run output dirs only (runs/{run_id}/). Anchored: configs/runs/ holds committed, hash-pinned configs.
+/runs/
 data/*
 !data/manifests/
 __pycache__/

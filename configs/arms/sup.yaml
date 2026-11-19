@@ -1,0 +1,5 @@
+# Arm S: the matched supervised arm (02 §1.5). Arm layer of the run-config merge (05 §3; see
+# configs/base.yaml). mediators: false = no snapshots: Arm S mediator results are NaN (05:1001-1004).
+arm:
+  name: sup
+  mediators: false

@@ -1,0 +1,12 @@
+# StarLightCurves (slot TS-alt, alternate).
+# Dataset layer of the run-config merge (05 §3; see configs/base.yaml).
+# n_classes = the distinct label_map values of data/manifests/starlightcurves.json;
+# domain = the registry entry's; epoch_cap = the Arm P cap (pr:1970: TS 300, AudioMNIST 100,
+# SC 80, anchor 200; tabular null = the time-cap rule). Tokenizer, mask spec and n_test are not
+# restated: they come from the frozen tokenizers / masks modules and the manifest, so this file
+# cannot drift from the mu inputs.
+dataset:
+  slug: starlightcurves
+  domain: ts
+  epoch_cap: 300
+  n_classes: 3

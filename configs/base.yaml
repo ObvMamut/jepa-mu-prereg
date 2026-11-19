@@ -1,0 +1,36 @@
+# Base layer of every run config (05 §3). Merge order, last wins:
+#   base.yaml <- datasets/{slug}.yaml <- backbones/{bb}.yaml <- arms/{arm}.yaml <- per-run fields
+# tools/gen_configs.py writes the merged result to configs/runs/{run_id}.yaml, which is what a run
+# reads; this file is never read by a run directly. Typed and checked by jepa_mu.runner.resolve.
+#
+# Every value is a prereg §10.7 pin (pr:N = prereg/preregistration.md line N). This file may not
+# set `dataset`, `backbone` or `arm`: those belong to their own layer files.
+#
+# Floats are written with a dot (1.0e-08, not 1e-8): PyYAML reads "1e-8" as a string, and the
+# resolver rejects a string where a float is expected.
+trainer:
+  batch: 256              # pr:1968: the optimizer batch, fixed
+  micro_batch: 256        # pr:1968: per-(cell, arm) {256, 128, 64}, chosen from P1; 256 until then
+  betas: [0.9, 0.999]     # pr:1964: AdamW
+  eps: 1.0e-08            # pr:1964
+  weight_decay: 0.05      # pr:1965: on Linear/Conv weights, 0 elsewhere (train.optim, by module type)
+  grad_clip: 1.0          # pr:1969: global grad norm
+  eta_min_ratio: 0.01     # pr:1967: cosine to eta_min = base / 100
+  warmup_min_epochs: 3    # pr:1967: W = max(3 * spe, round_half_up(0.05 * S))
+  warmup_frac: 0.05       # pr:1967
+precision:
+  autocast_dtype: bfloat16  # pr:2058-2063: bf16 autocast for training; fp32 extraction, no GradScaler
+  tf32: false               # pr:2058-2063: TF32 off
+validation:
+  n_draws: 8              # pr:1982-1994: every epoch, full val split, 8 mask draws
+  seed_base: 2000         # pr:1984-1985: draw d uses np.random.default_rng(2000 + d)
+  batch: 256
+checkpoint:
+  min_interval_s: 600     # pr:2103-2105: an epoch boundary >= 10 min after the previous checkpoint
+  force_epochs: []        # extra forced checkpoint epochs; P1 timing runs set [10, 20] (ruling R12)
+data:
+  num_workers: 4          # pr:1971; ruling R6: workers gather pre-tokenized rows only
+  persistent_workers: true
+  pin_memory: true
+heartbeat_s: 60           # 06 §8.1: the run touches status.json every 60 s
+compute_cap_gpu_s: null   # Arm S compute cap; set per run from configs/derived at G3, never in P1

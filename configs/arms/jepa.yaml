@@ -1,0 +1,5 @@
+# Arm P: the JEPA arm (02 §1.4). Arm layer of the run-config merge (05 §3; see configs/base.yaml).
+# mediators: true = the run takes the mediator snapshots (02:492-499) and writes step0_mu.json.
+arm:
+  name: jepa
+  mediators: true
