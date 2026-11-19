@@ -154,7 +154,6 @@ def test_thermal_discount_explicit_windows():
         ("final", "jepa", "tab", "helena", "row10/tab-p"),
         ("final", "sup", "tab", "helena", "row11/tab-s"),
         ("anchor", "jepa", "anchor", "cifar100", "row12/anchor"),
-        ("anchor", "sup", "anchor", "cifar100", "row12/anchor"),
         ("rand", "rand", "ts", "forda", "row13/eval"),
         ("rand", "rand", "audio", "sc35b", "row13/eval"),
         ("sweep", "jepa", "ts", "forda", "reserve/tuning"),
@@ -173,6 +172,8 @@ def test_category_for_table(kind, arm, domain, dataset, category):
     [
         ("final", "jepa", "anchor", "cifar100"),  # an anchor is kind "anchor"
         ("anchor", "jepa", "ts", "forda"),
+        ("anchor", "sup", "anchor", "cifar100"),  # P6 has no scratch arm (05:918-923)
+        ("final", "jepa", "audio", "scx"),  # an explicit SC set, not a prefix
         ("final", "rand", "ts", "forda"),
         ("rand", "jepa", "ts", "forda"),
         ("final", "jepa", "audio", "forda"),  # not an audio dataset
@@ -228,31 +229,74 @@ def test_project_unscaled_smoke_and_unknown_keys():
         budget.project(10.0, {"Q": 1.0}, {"P": 1.0})
 
 
+def _proj(**kw):
+    args = {
+        "spent": 0.0,
+        "remaining": {},
+        "total": 0.0,
+        "ratios": {"P": 1.1, "S": 1.0, "eval": 0.5, "P_s0": 1.3, "P_s12": 1.0},
+        "remaining_s0_p": 12.0,
+        "ladder_basis": {1: 10.0, 2: 3.0, 4: 0.0},
+        **kw,
+    }
+    return budget.Projection(**args)
+
+
 def test_rd_d8_item3_saving():
-    proj = budget.Projection(
-        spent=0.0,
-        remaining={},
-        total=0.0,
-        ratios={"P": 1.1, "S": 1.0, "eval": 1.0, "P_s0": 1.3, "P_s12": 1.0},
-    )
-    # remaining seed-0 P planned 12.0 h x (1.3 - 1.0) = 3.6 h; remaining_planned[3] is not used
-    out = budget.ladder_savings(proj, {1: 10.0, 2: 3.0, 3: 99.0, 4: 0.0}, remaining_s0_p=12.0)
-    assert out == pytest.approx((11.0, 3.0, 3.6, 0.0))  # items 1, 4: P ratio; item 2: eval ratio
-    with pytest.raises(ValueError, match="item"):
-        budget.ladder_savings(proj, {5: 1.0}, remaining_s0_p=0.0)
+    # remaining seed-0 P planned 12.0 h x (1.3 - 1.0) = 3.6 h; items 1, 4 at the P ratio, 2 at eval
+    out = budget.ladder_savings(_proj())
+    assert out == pytest.approx((11.0, 1.5, 3.6, 0.0))
+
+
+def test_rd_d8_item3_clamped():
+    # R-T9c: seed 0 cheaper than seeds 1-2 -> no saving, never a negative one
+    proj = _proj(ratios={"P": 1.0, "S": 1.0, "eval": 1.0, "P_s0": 0.9, "P_s12": 1.2})
+    assert budget.ladder_savings(proj)[2] == 0.0
+    with pytest.raises(ValueError, match="savings"):
+        budget.ladder_plan(250.0, [1.0, -0.5, 2.0, 0.0])
+
+
+def test_projection_mappings_are_read_only():
+    proj = _proj()
+    for m in (proj.remaining, proj.ratios, proj.ladder_basis):
+        with pytest.raises(TypeError):
+            m["x"] = 1.0
+
+
+def test_spent_h_prefix_needs_a_slash(tmp_path):
+    p = tmp_path / "budget.csv"
+    _charge(p, "a", category="row1/timing", wall_s=3600.0)
+    _charge(p, "b", category="row10/tab-p", wall_s=3600.0)
+    _charge(p, "c", category="row13/eval", wall_s=3600.0)
+    assert budget.spent_h(p, "row1/") == 1.0  # row 1 only
+    assert budget.spent_h(p, "row1") == 3.0  # a bare "row1" also matches row10 and row13
+
+
+def test_sc_datasets_mirror_p1_sc_family():
+    from jepa_mu.runner import p1
+
+    assert budget.SC_DATASETS == frozenset(p1.SC_FAMILY)
 
 
 # --------------------------------------------------------------------------- Phase 3: projection
 
-CELLS_HEADER = "position,cell_id,domain,dataset,backbone,in_grid,planned_gpu_h_P,planned_gpu_h_S\n"
+CELLS_HEADER = (
+    "position,cell_id,domain,dataset,backbone,in_grid,planned_gpu_h_P,planned_gpu_h_S,"
+    "planned_sweep_point_h_P,planned_sweep_point_h_S,planned_eval_ckpt_h,planned_att_h\n"
+)
 QUEUE_HEADER = "order,run_id,kind,depends_on,max_resumes,budget_category\n"
+DOMAIN = {"forda": "ts", "adult": "tab", "cifar100": "anchor"}
 
 
 def _cells(path, rows):
-    lines = [
-        f"{i},{cid},{dom},{cid.split('__')[0]},{cid.split('__')[1]},true,{p},{s}"
-        for i, (cid, dom, p, s) in enumerate(rows)
-    ]
+    """rows: (cell_id, planned P, S, sweep point P, S, eval per ckpt, attentive, in_grid)."""
+    lines = []
+    for i, (cid, p, s, swp, sws, ev, att, in_grid) in enumerate(rows):
+        ds, bb = cid.split("__")
+        dom = DOMAIN[ds]
+        lines.append(
+            f"{i},{cid},{dom},{ds},{bb},{str(in_grid).lower()},{p},{s},{swp},{sws},{ev},{att}"
+        )
     path.write_text(CELLS_HEADER + "\n".join(lines) + "\n")
 
 
@@ -261,8 +305,13 @@ def _queue(path, run_ids):
     for i, rid in enumerate(run_ids):
         parts = rid.split("-")
         ds, arm = parts[1], parts[3]
-        kind = "rand" if arm == "rand" else "sweep" if len(parts) > 5 else "final"
-        category = budget.category_for(kind, arm, "ts" if ds == "forda" else "tab", ds)
+        if arm == "rand":
+            kind = "rand"
+        elif len(parts) > 5:
+            kind = "sweep"
+        else:
+            kind = "anchor" if ds == "cifar100" else "final"
+        category = budget.category_for(kind, arm, DOMAIN[ds], ds)
         lines.append(f"{i},{rid},train,,3,{category}")
     path.write_text(QUEUE_HEADER + "\n".join(lines) + "\n")
 
@@ -280,23 +329,34 @@ def _h(path, rid, hours, category, attempt=1, outcome="done"):
 def _world(tmp_path):
     cells, queue = tmp_path / "cells.csv", tmp_path / "q.csv"
     runs, ledger = tmp_path / "runs", tmp_path / "budget.csv"
-    # forda: P 5 h/run, S 4 h/run; adult: P 8 h/run, S 6 h/run
-    _cells(cells, [("adult__b1", "tab", 8.0, 6.0), ("forda__b1", "ts", 5.0, 4.0)])
+    # forda: P 5 h, S 4 h, sweep point 1.25/1.0, 0.1 h per probed ckpt, attentive 0.2 h
+    # adult: P 8 h, S 6 h, sweep point 2.0/1.5; anchor b3 (not in the grid): P 3 h
+    _cells(
+        cells,
+        [
+            ("adult__b1", 8.0, 6.0, 2.0, 1.5, 0.1, 0.2, True),
+            ("cifar100__b3", 3.0, 0.0, 0.0, 0.0, 0.1, 0.2, False),
+            ("forda__b1", 5.0, 4.0, 1.25, 1.0, 0.1, 0.2, True),
+        ],
+    )
     ids = [
         "p2-forda-b1-jepa-s0-lrA",  # 0: a done sweep: spent, in no ratio
-        "p2-forda-b1-jepa-s0",  # 1: done seed-0 final
+        "p2-forda-b1-jepa-s0",  # 1: done seed-0 final (2 probed ckpts + attentive)
         "p2-forda-b1-jepa-s1",  # 2: done seeds-1-2 final, after a failed attempt
         "p2-forda-b1-jepa-s2",  # 3: interrupted, not done: planned in full
         "p2-forda-b1-sup-s0",  # 4: only a failed attempt: remaining S final
-        "p2-adult-b1-jepa-s0-lrB",  # 5: remaining sweep, 0.25 x 8 = 2.0 h
-        "p2-forda-b1-rand-s0",  # 6: done eval row
-        "p2-forda-b1-rand-s1",  # 7: remaining eval row
+        "p2-adult-b1-jepa-s0-lrB",  # 5: remaining sweep point: adult planned_sweep_point_h_P
+        "p2-forda-b1-rand-s0",  # 6: done Arm R row
+        "p2-forda-b1-rand-s1",  # 7: remaining Arm R row
+        "p2-adult-b1-jepa-s0",  # 8: remaining seed-0 P final (2 ckpts + attentive)
+        "p6-cifar100-b3-jepa-s0",  # 9: remaining anchor (2 ckpts, no attentive: not in_grid)
     ]
     _queue(queue, ids)
     h = 3600.0
     _stage(runs, ids[0], 0.1 * h)  # a sweep's stage stays in reserve/tuning
     _stage(runs, ids[1], 0.1 * h)
     _stage(runs, ids[2], 0.1 * h)
+    _stage(runs, ids[6], 0.04 * h)
     _h(ledger, ids[0], 1.0, "reserve/tuning")
     _h(ledger, ids[1], 6.6, "row4/ts-p")  # 6.5 h training + the 0.1 h stage, inside wall_s (R5)
     # a failed attempt counts toward the done run's measured hours: 0.4 + 5.0 = 5.4 (5.3 + stage)
@@ -313,58 +373,78 @@ def test_gpu_stage_seconds_move_to_row13(tmp_path):
     cells, queues, runs, ledger = _world(tmp_path)
     proj = budget.phase_projection(ledger, cells, queues, runs, smoke_h=0.0)
     # R5: the stage sits inside the final's wall_s. P measures 6.5 + 5.3 = 11.8 h over 10.0 h
-    # planned; the 0.2 h of stage seconds plus the done rand row's 0.05 h are the eval numerator,
-    # over 3 completed units (2 finals, 1 rand) of the 6 eval units (4 finals, 2 rand).
+    # planned; the finals' 0.2 h and the rand row's 0.04 h of stage seconds are the eval numerator
+    # (the sweep's 0.1 h is not). Their planned eval: s0 final 2 x 0.1 + 0.2 = 0.4, s1 final 0.1,
+    # rand 0.1.
     assert proj.ratios["P"] == pytest.approx(1.18)
-    unit = budget.ROW13_PLANNED_H / 6.0
-    assert proj.ratios["eval"] == pytest.approx(0.25 / (3 * unit))
-    assert proj.remaining["eval"] == pytest.approx(3 * unit)
-    assert proj.spent == pytest.approx(
-        1.0 + 6.6 + 5.4 + 1.0 + 0.5 + 0.05
-    )  # moving seconds adds nothing
+    assert proj.ratios["eval"] == pytest.approx(0.24 / 0.6)
+    assert proj.spent == pytest.approx(1.0 + 6.6 + 5.4 + 1.0 + 0.5 + 0.05)  # nothing is added
 
 
 def test_rd_d8_ratios_completed_finals_only(tmp_path):
     cells, queues, runs, ledger = _world(tmp_path)
     proj = budget.phase_projection(ledger, cells, queues, runs, smoke_h=1.5)
-    # the running final and the done sweep's 1.0 h do not enter the ratios
+    # the interrupted final, the failed-only one and the done sweep's 1.0 h do not enter the ratios
     assert proj.ratios["P"] == pytest.approx(1.18)
     assert proj.ratios["P_s0"] == pytest.approx(6.5 / 5.0)
     assert proj.ratios["P_s12"] == pytest.approx(5.3 / 5.0)
     assert proj.ratios["S"] == 1.0  # no completed S final yet: the planning rate
-    # remaining P: the running seed-2 final (5.0) + the adult sweep at 0.25 x 8 = 2.0
-    assert proj.remaining["P"] == pytest.approx(7.0)
+    # remaining P: forda s2 (5) + adult s0 (8) + anchor (3) + the adult sweep point (2.0, R-T9a)
+    assert proj.remaining["P"] == pytest.approx(18.0)
     assert proj.remaining["S"] == pytest.approx(4.0)
+    # remaining eval: forda s2 0.1, sup s0 0.1, rand s1 0.1, adult s0 0.4, anchor 0.2
+    assert proj.remaining["eval"] == pytest.approx(0.9)
     assert proj.remaining["smoke"] == 1.5  # unscaled
-    expect = proj.spent + 7.0 * 1.18 + 4.0 + proj.remaining["eval"] * proj.ratios["eval"] + 1.5
+    expect = proj.spent + 18.0 * 1.18 + 4.0 + 0.9 * proj.ratios["eval"] + 1.5
     assert proj.total == pytest.approx(expect)
     assert budget.project(proj.spent, proj.remaining, proj.ratios) == pytest.approx(proj.total)
+    # R-T9d: one path feeds the ladder
+    assert proj.remaining_s0_p == pytest.approx(11.0)  # adult s0 (8) + anchor s0 (3)
+    assert proj.ladder_basis == pytest.approx({1: 3.0, 2: 0.2, 4: 0.0})
+    assert budget.ladder_savings(proj) == pytest.approx(
+        (3.0 * 1.18, 0.2 * proj.ratios["eval"], 11.0 * (1.3 - 1.06), 0.0)
+    )
 
 
 def test_rd_d8_exact_example(tmp_path):
-    # done P finals 12.0 h measured against 10.0 h planned -> ratio_P 1.2; a remaining 2.0 h
-    # sweep projects at 2.4 h; smoke_h 1.5 is added unscaled; no stage files, no rand rows
+    # done P finals 12.0 h measured (after moving the stage out) against 10.0 h planned -> 1.2; a
+    # remaining sweep point planned at 2.0 h projects at 2.4 h; smoke_h 1.5 is added unscaled
     cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
     runs, ledger = tmp_path / "r", tmp_path / "b.csv"
-    _cells(cells, [("forda__b1", "ts", 5.0, 4.0), ("adult__b1", "tab", 8.0, 6.0)])
-    ids = [
-        "p2-forda-b1-jepa-s0",
-        "p2-forda-b1-jepa-s1",
-        "p2-adult-b1-jepa-s0-lrA",  # sweep: 0.25 x 8.0 = 2.0 h planned
-    ]
+    _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
+    ids = ["p2-forda-b1-jepa-s0", "p2-forda-b1-jepa-s1", "p2-forda-b1-jepa-s0-lrA"]
     _queue(queue, ids)
     for rid in ids[:2]:
-        _h(ledger, rid, 6.0, "row4/ts-p")
+        _h(ledger, rid, 6.2, "row4/ts-p")
+        _stage(runs, rid, 0.2 * 3600.0)
     proj = budget.phase_projection(ledger, cells, [queue], runs, smoke_h=1.5)
     assert proj.ratios["P"] == pytest.approx(1.2)
     assert proj.remaining["P"] == pytest.approx(2.0)
-    assert proj.total == pytest.approx(12.0 + 2.0 * 1.2 + 1.5)  # 12.0 + 2.4 + 1.5
-    assert proj.total == pytest.approx(15.9)
+    assert proj.total == pytest.approx(12.4 + 2.0 * 1.2 + 1.5)  # spent 12.4 + 2.4 + 1.5
+    assert proj.total == pytest.approx(16.3)
 
 
-def test_phase_projection_refuses_unknown_cell_and_bench_rows_skipped(tmp_path):
+def test_rd_d8_stage_file_required_and_bounded(tmp_path):
     cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
-    _cells(cells, [("forda__b1", "ts", 5.0, 4.0)])
+    runs, ledger = tmp_path / "r", tmp_path / "b.csv"
+    _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
+    _queue(queue, ["p2-forda-b1-jepa-s0", "p2-forda-b1-rand-s0"])
+    _h(ledger, "p2-forda-b1-jepa-s0", 6.0, "row4/ts-p")
+    with pytest.raises(FileNotFoundError, match="p2-forda-b1-jepa-s0"):
+        budget.phase_projection(ledger, cells, [queue], runs, smoke_h=0.0)
+    _stage(runs, "p2-forda-b1-jepa-s0", 6.5 * 3600.0)  # more than the run's ledgered 6.0 h
+    with pytest.raises(ValueError, match="R5"):
+        budget.phase_projection(ledger, cells, [queue], runs, smoke_h=0.0)
+    _stage(runs, "p2-forda-b1-jepa-s0", 0.5 * 3600.0)
+    _h(ledger, "p2-forda-b1-rand-s0", 0.1, "row13/eval")  # a done rand row needs its stage too
+    with pytest.raises(FileNotFoundError, match="p2-forda-b1-rand-s0"):
+        budget.phase_projection(ledger, cells, [queue], runs, smoke_h=0.0)
+
+
+def test_phase_projection_refuses_missing_cell_and_ingrid_cell_without_final(tmp_path):
+    cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
+    _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
+    # a bench row is skipped; no ledger yet -> planning rates, all of the eval plan remaining
     queue.write_text(
         QUEUE_HEADER
         + "0,p2-lrsel-forda-b1-jepa,bench,,1,reserve/tuning\n"
@@ -373,11 +453,27 @@ def test_phase_projection_refuses_unknown_cell_and_bench_rows_skipped(tmp_path):
     proj = budget.phase_projection(
         tmp_path / "none.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0
     )
-    assert proj.remaining["P"] == 5.0
-    # no ledger yet, planning rates; the one final is the only eval unit, so all of row 13 remains
-    assert proj.total == pytest.approx(5.0 + budget.ROW13_PLANNED_H)
+    assert proj.total == pytest.approx(5.0 + 2 * 0.1 + 0.2)
     queue.write_text(QUEUE_HEADER + "0,p2-adult-b1-jepa-s0,train,,3,row10/tab-p\n")
     with pytest.raises(ValueError, match=r"adult__b1"):
-        budget.phase_projection(
-            tmp_path / "none.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0
-        )
+        budget.phase_projection(tmp_path / "n.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0)
+    # a partial queue list: forda is in_grid but only a sweep of it is queued
+    queue.write_text(QUEUE_HEADER + "0,p2-forda-b1-jepa-s0-lrA,train,,3,reserve/tuning\n")
+    with pytest.raises(ValueError, match=r"forda__b1.*no final"):
+        budget.phase_projection(tmp_path / "n.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0)
+
+
+@pytest.mark.parametrize(
+    ("run_id", "n"),
+    [
+        ("p2-forda-b1-jepa-s0", 2),  # primary + hfix
+        ("p2-forda-b1-jepa-s1", 1),
+        ("p2-forda-b1-sup-s0", 1),
+        ("p6-cifar100-b3-jepa-s0", 2),  # an anchor carries hfix too
+        ("p2-forda-b1-rand-s0", 1),
+        ("p2-forda-b1-jepa-s0-lrA", 0),
+        ("p2-forda-b1-sup-s2-lrC", 0),
+    ],
+)
+def test_probed_checkpoints(run_id, n):
+    assert budget.probed_checkpoints(budget.parse_run_id(run_id)) == n

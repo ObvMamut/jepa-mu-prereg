@@ -32,9 +32,10 @@ import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from types import MappingProxyType
+from typing import Any, Literal
 
-from jepa_mu.runner.plan import parse_run_id
+from jepa_mu.runner.plan import RunId, parse_run_id
 from jepa_mu.utils.store import LockedCsv
 
 BUDGET_COLUMNS = (
@@ -153,7 +154,8 @@ def charge(
 
 def spent_h(path: Path, prefix: str = "") -> float:
     """GPU-hours charged to categories starting with ``prefix`` (all of them when empty).
-    A missing ledger is 0.0."""
+    A missing ledger is 0.0. The match is a plain string prefix: to select one ED row, end the
+    prefix with "/" (``"row1/"`` is row 1; ``"row1"`` also matches row10 to row13)."""
     rows = _ledger(path).read()
     return sum(float(r["wall_s"]) for r in rows if r["category"].startswith(prefix)) / 3600.0
 
@@ -210,6 +212,9 @@ def tabular_time_cap(epoch_s_by_family: Mapping[str, float], d: float) -> int | 
 
 # --------------------------------------------------------------------------- Phase 3: categories
 
+# The SpeechCommands views (rows 8/9); mirrors runner/p1.py's SC_FAMILY (a test pins them equal).
+SC_DATASETS = frozenset({"sc35", "sc35b", "sc35c", "sc11"})
+
 _FINAL_CATEGORY = {
     ("ts", "jepa"): "row4/ts-p",
     ("ts", "sup"): "row5/ts-s",
@@ -226,7 +231,7 @@ def category_for(kind: str, arm: str, domain: str, dataset: str) -> str:
     """The ledger category a grid train row charges (D G-13).
 
     ``kind`` is ``sweep`` (-> ``reserve/tuning``), ``final`` (a P or S grid final -> its domain's
-    row), ``anchor`` (a P6 anchor final of either arm -> ``row12/anchor``) or ``rand`` (Arm R ->
+    row), ``anchor`` (a P6 anchor final, arm jepa only -> ``row12/anchor``) or ``rand`` (Arm R ->
     ``row13/eval``). ``domain`` is ``ts``, ``audio``, ``tab`` or ``anchor``; an audio dataset is
     AudioMNIST (rows 6/7) or one of the sc* slots (sc35, sc35b, sc35c, sc11: rows 8/9). A
     combination no row has raises, so a typo in the generator never charges the wrong row."""
@@ -239,15 +244,15 @@ def category_for(kind: str, arm: str, domain: str, dataset: str) -> str:
     if kind == "sweep":
         return "reserve/tuning"
     if kind == "anchor":
-        if domain != "anchor":
-            raise ValueError(f"kind anchor needs domain anchor, got {domain!r}")
+        if domain != "anchor" or arm != "jepa":  # P6 is 6 jepa runs, no scratch arm (05:918-923)
+            raise ValueError(
+                f"kind anchor needs domain anchor and arm jepa, got {domain!r}, {arm!r}"
+            )
         return "row12/anchor"
     if kind != "final":
         raise ValueError(f"unknown run kind {kind!r}")
     if domain == "audio":
-        group = (
-            "audiomnist" if dataset == "audiomnist" else "sc" if dataset.startswith("sc") else ""
-        )
+        group = "audiomnist" if dataset == "audiomnist" else "sc" if dataset in SC_DATASETS else ""
     else:
         group = domain
     try:
@@ -262,28 +267,42 @@ def category_for(kind: str, arm: str, domain: str, dataset: str) -> str:
 
 WORKING_CAP_H = 240.0  # 05:1023-1026: above this the ladder is proposed
 HARD_CAP_H = 300.0  # above this even after the full ladder, the grid stops
-# 05:843: row 13 (evaluation) is planned at 3.6 GPU-h for the whole grid.
-ROW13_PLANNED_H = 3.6
-# 02 section 4.2: a sweep point is a quarter of a final (P: ceil(cap/4) epochs; S: 25% of cap_S).
-SWEEP_FRACTION = 0.25
 SWEEP_SUFFIXES = ("lrA", "lrB", "lrC")
+ANCHOR_LADDER_CELL = "cifar100__b3"  # ladder item 1 drops the P6 anchor b3 cell (05:1049)
 UNSCALED = frozenset({"smoke"})  # remaining planned hours that no ratio rescales
-# The ladder items (05 section 5.6) priced at an arm's ratio; item 3 is priced by the
-# seed-0 / seeds-1-2 ratio gap (RD-D8), item 4 (the optional held-out confirmation) at P.
-_LADDER_RATIO = {1: "P", 2: "eval", 4: "P"}
 LADDER_ITEMS = (1, 2, 3, 4)
+# The cells.csv columns RD-D8 reads (D G-20; G3 publishes them, nothing is re-derived here):
+# planned_gpu_h_P/S per final, planned_sweep_point_h_P/S per sweep point (R-T9a),
+# planned_eval_ckpt_h per probed checkpoint and planned_att_h for the attentive delta (R-T9b).
+_CELL_COLUMNS = (
+    "planned_gpu_h_P",
+    "planned_gpu_h_S",
+    "planned_sweep_point_h_P",
+    "planned_sweep_point_h_S",
+    "planned_eval_ckpt_h",
+    "planned_att_h",
+)
 
 
 @dataclass(frozen=True)
 class Projection:
     """RD-D8's phase-gate numbers. ``remaining`` is planned GPU-h by ratio key (``P``, ``S``,
     ``eval`` and the unscaled ``smoke``); ``ratios`` has ``P``, ``S``, ``eval``, ``P_s0`` (the P
-    ratio over seed-0 finals) and ``P_s12`` (over seeds 1-2)."""
+    ratio over seed-0 finals) and ``P_s12`` (over seeds 1-2). ``remaining_s0_p`` is the remaining
+    seed-0 P planned GPU-h (ladder item 3's basis); ``ladder_basis`` is the remaining planned
+    GPU-h each other ladder item removes, by item number (1, 2 and 4). The mappings are
+    read-only."""
 
     spent: float
     remaining: Mapping[str, float]
     total: float
     ratios: Mapping[str, float]
+    remaining_s0_p: float
+    ladder_basis: Mapping[int, float]
+
+    def __post_init__(self) -> None:
+        for name in ("remaining", "ratios", "ladder_basis"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
 
 
 def project(spent: float, remaining: Mapping[str, float], ratios: Mapping[str, float]) -> float:
@@ -300,26 +319,56 @@ def project(spent: float, remaining: Mapping[str, float], ratios: Mapping[str, f
     return total
 
 
-def _stage_h(run_dir: Path) -> float:
-    """The GPU stage's own wall_s in hours (R5): ``eval/gpu_stage.json``, 0 when absent."""
+def probed_checkpoints(run: RunId) -> int:
+    """How many checkpoints a run's evaluation probes (R-T9b): a final or anchor probes its
+    primary, plus ``hfix`` when it is a P seed-0 run; Arm R probes its one primary; a sweep point
+    probes none (its extraction is tuning, not row 13).
+
+    Task 17's ``plan_checkpoints`` and Task 5's ``expected_rows`` encode the same set and must
+    agree with this."""
+    if run.suffix is not None:
+        return 0
+    if run.arm == "rand":
+        return 1
+    return 2 if run.arm == "jepa" and run.seed == 0 else 1
+
+
+def _stage_h(run_dir: Path, run_id: str, wall_h: float) -> float:
+    """The GPU stage's own wall_s in hours (R5, R-T9e): ``eval/gpu_stage.json`` must exist for a
+    completed final, anchor or rand run, and cannot exceed the run's ledgered wall time (the stage
+    runs inside the run child, so it is part of that time)."""
     path = run_dir / "eval" / "gpu_stage.json"
     try:
-        wall_s = float(json.loads(path.read_text(encoding="utf-8"))["wall_s"])
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return 0.0
+        raise FileNotFoundError(f"{run_id}: completed but {path} is missing") from None
+    try:
+        wall_s = float(json.loads(text)["wall_s"])
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"{path}: no usable wall_s ({e!r})") from e
     if not math.isfinite(wall_s) or wall_s < 0:
         raise ValueError(f"{path}: wall_s must be finite and >= 0, got {wall_s!r}")
-    return wall_s / 3600.0
+    stage = wall_s / 3600.0
+    if stage > wall_h + 1e-9:
+        raise ValueError(
+            f"{run_id}: gpu_stage wall_s {stage:.6f} h exceeds the run's ledgered {wall_h:.6f} h "
+            "(R5: the stage is inside the run's wall_s)"
+        )
+    return stage
 
 
-def _cell_planned(cells_csv: Path) -> dict[str, tuple[float, float]]:
+def _read_cells(cells_csv: Path) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
     with Path(cells_csv).open(newline="", encoding="utf-8") as f:
-        return {
-            r["cell_id"]: (float(r["planned_gpu_h_P"]), float(r["planned_gpu_h_S"]))
-            for r in csv.DictReader(f)
-        }
+        for r in csv.DictReader(f):
+            missing = [c for c in (*_CELL_COLUMNS, "in_grid", "domain") if c not in r]
+            if missing:
+                raise ValueError(f"{cells_csv}: no column(s) {missing}")
+            cell: dict[str, Any] = {c: float(r[c]) for c in _CELL_COLUMNS}
+            cell["in_grid"] = r["in_grid"].strip().lower() == "true"
+            cell["domain"] = r["domain"]
+            out[r["cell_id"]] = cell
+    return out
 
 
 def phase_projection(
@@ -332,44 +381,53 @@ def phase_projection(
 ) -> Projection:
     """RD-D8 (D G-8): the projected total at a phase gate, with one measured/planned ratio per arm.
 
-    ``queues`` are every grid phase's queue file (the eval plan below is the whole grid's).
+    Everything planned is read from ``cells.csv``, where G3 published it as the same all-in
+    quantity as its test (ii) (05:1031-1033); nothing is re-derived. ``queues`` are every grid
+    phase's queue file: a ``cells.csv`` ``in_grid`` cell with no final in them raises, because a
+    partial list would silently drop work.
 
-    * ``ratios["P"]`` / ``["S"]`` = sum of measured ``wall_s`` over sum of planned (``cells.csv``
-      ``planned_gpu_h_P/S`` per final) over the COMPLETED (a ledger row with outcome ``done``) grid
-      finals of the arm, and nothing else: a running final, one with only failed attempts and a
-      sweep do not enter; every row of the queues without a done row is remaining. A final's GPU
-      stage is inside its ledger ``wall_s`` (R5); its recorded ``eval/gpu_stage.json`` ``wall_s``
-      moves to row 13, so it leaves the P/S numerator and joins the eval one. ``P_s0`` / ``P_s12``
-      are the P ratio over seed-0 and seeds-1-2 finals. With no completed run the ratio is the
-      planning rate 1.0 (``P_s0`` / ``P_s12`` then follow ``P``).
-    * Sweeps are projected with their arm's ratio, at ``SWEEP_FRACTION`` of the cell's final.
-    * ``ratios["eval"]``: the eval units are every final (its stage) and every Arm R row; row 13's
-      3.6 h plan (``ROW13_PLANNED_H``) is split equally over them. Measured = the completed
-      finals' stage seconds + the completed rand runs' ledger ``wall_s`` (a rand run's own stage is
-      its whole run, so its stage file is not added twice). A sweep's stage stays in
-      ``reserve/tuning`` (A section 7).
+    * **Completed** = the ledger holds a row of this run with outcome ``done``; its measured hours
+      are all its ledger rows (failed, interrupted and lost attempts included). Every other queue
+      row is remaining.
+    * ``ratios["P"]`` / ``["S"]`` = sum of measured ``wall_s`` over sum of planned
+      (``planned_gpu_h_P/S``) over the completed finals and anchors of the arm, and nothing else:
+      a running final, one with only failed attempts and a sweep do not enter. A run's GPU stage
+      is inside its ledger ``wall_s`` (R5); its ``eval/gpu_stage.json`` ``wall_s`` moves to row 13,
+      so it leaves the P/S numerator and joins the eval one. ``P_s0`` / ``P_s12`` are the P ratio
+      over seed-0 and seeds-1-2 runs. With no completed run a ratio is the planning rate 1.0
+      (``P_s0`` / ``P_s12`` then follow ``P``).
+    * A remaining sweep point is planned at its cell's ``planned_sweep_point_h_P/S`` and projected
+      with its arm's ratio (R-T9a).
+    * Eval (R-T9b, RD-D4): a run's planned eval = ``probed_checkpoints`` x ``planned_eval_ckpt_h``
+      of its cell, plus ``planned_att_h`` for a P seed-0 grid (``in_grid``) final. ``ratios["eval"]``
+      = sum of every completed final's, anchor's and rand's ``gpu_stage.json`` ``wall_s`` over the
+      sum of their planned eval (1.0 with none; a missing file raises, R-T9e). A sweep's stage
+      stays in ``reserve/tuning`` and is not in it.
     * ``smoke_h``, the phase smokes still to run (G-18), is added unscaled.
-    * ``spent`` is everything in the ledger, every category: the 300 h budget is one pot."""
+    * ``spent`` is everything in the ledger, every category: the 300 h budget is one pot.
+    * ``remaining_s0_p`` and ``ladder_basis`` come from the same classification (item 1: the
+      remaining ``cifar100__b3`` anchor runs, priced at the P ratio; item 2: the remaining
+      ``planned_att_h``, at the eval ratio; item 4: 0, the held-out confirmation is never queued
+      at a phase gate)."""
     if not math.isfinite(smoke_h) or smoke_h < 0:
         raise ValueError(f"smoke_h must be a finite non-negative number, got {smoke_h!r}")
     from jepa_mu.runner.queue import read_queue  # lazy: queue.py imports this module
 
-    # A run is completed iff the ledger holds a "done" row for it; its measured hours are all of
-    # its charged rows (failed, interrupted and lost attempts included: the ledger charged them).
     wall_h: dict[str, float] = {}
     done_ids: set[str] = set()
     for r in _ledger(budget_csv).read():
         wall_h[r["run_id"]] = wall_h.get(r["run_id"], 0.0) + float(r["wall_s"]) / 3600.0
         if r["outcome"] == "done":
             done_ids.add(r["run_id"])
-    planned_by_cell = _cell_planned(cells_csv)
+    cells = _read_cells(cells_csv)
     runs_root = Path(runs_root)
 
     measured = {"P": 0.0, "S": 0.0, "P_s0": 0.0, "P_s12": 0.0}
     planned = dict(measured)
-    remaining = {"P": 0.0, "S": 0.0}
-    units = units_done = 0
-    eval_measured_h = 0.0
+    remaining = {"P": 0.0, "S": 0.0, "eval": 0.0}
+    remaining_s0_p = anchor_b3_h = remaining_att_h = 0.0
+    eval_measured_h = eval_planned_done_h = 0.0
+    finals_seen: set[str] = set()
     seen: set[str] = set()
     for queue in queues:
         for row in read_queue(queue):
@@ -379,37 +437,48 @@ def phase_projection(
                 raise ValueError(f"{row.run_id} is in two queue files")
             seen.add(row.run_id)
             run = parse_run_id(row.run_id)
-            done = row.run_id in done_ids
-            if run.arm == "rand":
-                units += 1
-                if done:
-                    units_done += 1
-                    eval_measured_h += wall_h.get(row.run_id, 0.0)
-                continue
             if run.suffix is not None and run.suffix not in SWEEP_SUFFIXES:
                 raise ValueError(f"{row.run_id}: a grid queue holds no {run.suffix!r} rows")
             try:
-                p_h, s_h = planned_by_cell[run.cell_id]
+                cell = cells[run.cell_id]
             except KeyError:
                 raise ValueError(f"{row.run_id}: {run.cell_id} is not in {cells_csv}") from None
-            key = "P" if run.arm == "jepa" else "S"
-            plan_h = p_h if key == "P" else s_h
-            if run.suffix is not None:  # a sweep point: spent, never in a ratio
+            done = row.run_id in done_ids
+            key = "P" if run.arm == "jepa" else "S"  # rand rows never read it
+            if run.suffix is not None:  # a sweep point: spent, never in a ratio or the eval plan
                 if not done:
-                    remaining[key] += SWEEP_FRACTION * plan_h
+                    remaining[key] += cell[f"planned_sweep_point_h_{key}"]
                 continue
-            units += 1
+            is_final = run.arm != "rand"
+            if is_final:
+                finals_seen.add(run.cell_id)
+            att = run.arm == "jepa" and run.seed == 0 and cell["in_grid"]
+            eval_h = probed_checkpoints(run) * cell["planned_eval_ckpt_h"]
+            att_h = cell["planned_att_h"] if att else 0.0
             if not done:
-                remaining[key] += plan_h
+                remaining["eval"] += eval_h + att_h
+                remaining_att_h += att_h
+                if is_final:
+                    plan_h = cell[f"planned_gpu_h_{key}"]
+                    remaining[key] += plan_h
+                    if key == "P" and run.seed == 0:
+                        remaining_s0_p += plan_h
+                    if run.cell_id == ANCHOR_LADDER_CELL and cell["domain"] == "anchor":
+                        anchor_b3_h += plan_h
                 continue
             wall = wall_h.get(row.run_id, 0.0)
-            stage = min(_stage_h(runs_root / row.run_id), wall)
-            units_done += 1
+            stage = _stage_h(runs_root / row.run_id, row.run_id, wall)
             eval_measured_h += stage
-            buckets = (key,) if key == "S" else ("P", "P_s0" if run.seed == 0 else "P_s12")
-            for b in buckets:
-                measured[b] += wall - stage
-                planned[b] += plan_h
+            eval_planned_done_h += eval_h + att_h
+            if is_final:
+                buckets = (key,) if key == "S" else ("P", "P_s0" if run.seed == 0 else "P_s12")
+                for b in buckets:
+                    measured[b] += wall - stage
+                    planned[b] += cell[f"planned_gpu_h_{key}"]
+
+    for cell_id, cell in cells.items():
+        if cell["in_grid"] and cell_id not in finals_seen:
+            raise ValueError(f"{cell_id} is in_grid in {cells_csv} but has no final in the queues")
 
     def ratio(k: str, fallback: float) -> float:
         return measured[k] / planned[k] if planned[k] > 0 else fallback
@@ -417,33 +486,31 @@ def phase_projection(
     ratios = {"P": ratio("P", 1.0), "S": ratio("S", 1.0)}
     ratios["P_s0"] = ratio("P_s0", ratios["P"])
     ratios["P_s12"] = ratio("P_s12", ratios["P"])
-    unit_h = ROW13_PLANNED_H / units if units else 0.0
-    ratios["eval"] = eval_measured_h / (units_done * unit_h) if units_done else 1.0
-    remaining["eval"] = (units - units_done) * unit_h
+    ratios["eval"] = eval_measured_h / eval_planned_done_h if eval_planned_done_h > 0 else 1.0
     remaining["smoke"] = smoke_h
     spent = spent_h(budget_csv)
-    return Projection(spent, remaining, project(spent, remaining, ratios), ratios)
+    # Item 4 (the optional held-out confirmation) is never queued at a phase gate: 0 (T-17).
+    basis = {1: anchor_b3_h, 2: remaining_att_h, 4: 0.0}
+    return Projection(
+        spent, remaining, project(spent, remaining, ratios), ratios, remaining_s0_p, basis
+    )
 
 
-def ladder_savings(
-    proj: Projection, remaining_planned: Mapping[int, float], remaining_s0_p: float
-) -> tuple[float, ...]:
-    """The projected saving of each ladder item (05 section 5.6), items 1-4 in order.
+def ladder_savings(proj: Projection) -> tuple[float, ...]:
+    """The projected saving of each ladder item (05 section 5.6), items 1-4 in order, all from
+    ``proj`` (R-T9d).
 
-    Item 3 (drop the seed-0 continuations) saves ``remaining_s0_p`` (the remaining seed-0 P
-    planned GPU-h) x (``P_s0`` - ``P_s12``) (RD-D8). Every other item saves the remaining planned
-    GPU-h of the runs it removes (``remaining_planned[item]``, 0 when absent) x its ratio: P for
-    items 1 and 4, eval for item 2."""
-    bad = sorted(set(remaining_planned) - set(LADDER_ITEMS))
-    if bad:
-        raise ValueError(f"no ladder item {bad}; items are {LADDER_ITEMS}")
-    out = []
-    for item in LADDER_ITEMS:
-        if item == 3:
-            out.append(remaining_s0_p * (proj.ratios["P_s0"] - proj.ratios["P_s12"]))
-        else:
-            out.append(remaining_planned.get(item, 0.0) * proj.ratios[_LADDER_RATIO[item]])
-    return tuple(out)
+    Item 3 (drop the seed-0 continuations) saves ``remaining_s0_p`` x (``P_s0`` - ``P_s12``)
+    (RD-D8), clamped at 0 (R-T9c): a negative gap means no saving. Every other item saves the
+    remaining planned GPU-h of the runs it removes (``ladder_basis``) x its ratio: P for items 1
+    and 4, eval for item 2."""
+    ratios = proj.ratios
+    return (
+        proj.ladder_basis[1] * ratios["P"],
+        proj.ladder_basis[2] * ratios["eval"],
+        max(0.0, proj.remaining_s0_p * (ratios["P_s0"] - ratios["P_s12"])),
+        proj.ladder_basis[4] * ratios["P"],
+    )
 
 
 @dataclass(frozen=True)
@@ -460,7 +527,10 @@ def ladder_plan(total: float, savings: Sequence[float]) -> LadderPlan:
     """RD-D8 (D G-8): at most 240 h -> ``none``; above it the shortest ladder prefix that reaches
     240 h -> ``propose``; if even the full ladder leaves more than 240 h: at most 300 h ->
     ``finish_disclose`` (finish the grid, disclose the breach), above 300 h -> ``stop_user_rules``
-    (stop, the user rules the fallback switch). The ladder's order is fixed (05 section 5.6)."""
+    (stop, the user rules the fallback switch). The ladder's order is fixed (05 section 5.6). A
+    negative saving raises: it would make a longer prefix look worse."""
+    if any(s < 0 for s in savings):
+        raise ValueError(f"ladder savings must be >= 0, got {list(savings)}")
     if total <= WORKING_CAP_H:
         return LadderPlan((), total, "none")
     after = total
