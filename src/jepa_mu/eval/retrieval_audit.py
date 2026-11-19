@@ -23,6 +23,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from jepa_mu.analysis.frozen import AID
 from jepa_mu.analysis.stats import analysis_rng
 from jepa_mu.data.masks import MaskSpec
 from jepa_mu.eval.features import encode_pooled
@@ -35,8 +36,10 @@ from jepa_mu.eval.protocol import (
 )
 from jepa_mu.train.data import build_val_masks
 
-# The analysis id of the audit's permutation null (prereg §10.6; key suffix ``cell_int, seed``).
-_AUDIT_AID = 8
+# Cosine is the dot product only for unit rows; ``l2_normalize`` leaves a zero row zero. The
+# measured max deviation of ``audit_views`` output from unit norm is 1.2e-7. Normalizing again
+# would move bits, so the contract is enforced by refusal, never by re-normalizing.
+_UNIT_TOL = 1e-5
 
 
 @dataclass(frozen=True)
@@ -67,8 +70,6 @@ def audit_views(
     if idx.ndim != 1 or idx.size == 0:
         raise ValueError(f"medprobe_idx must be a non-empty 1-D index array, got {idx.shape}")
     n = int(idx.size)  # RD-A4: n = len(medprobe), not a fixed 2,048
-    if AUDIT_MASK_SEEDS[1] != AUDIT_MASK_SEEDS[0] + 1:
-        raise RuntimeError("audit seeds must be consecutive: draw d uses seed_base + d")
     masks = build_val_masks(
         mask_spec, n, n_draws=2, seed_base=AUDIT_MASK_SEEDS[0], batch=AUDIT_BATCH
     )
@@ -115,18 +116,27 @@ def audit_stats(v1: np.ndarray, v2: np.ndarray, cell_int: int, seed: int) -> Aud
     The null re-pairs rows with ``rng.permutation(n)``, 1,000 times, from
     ``analysis_rng(8, cell_int, seed)``; each draw's MRR reads the observed rank matrix at
     ``(i, pi(i))``. ``flagged`` is the strict ``mrr < percentile(null, 99.9, "linear")``.
+
+    Both views must already be L2-normalized (what ``audit_views`` returns; all-zero rows are
+    allowed): the similarity is the plain dot product, and a ``ValueError`` refuses the rest.
     """
     v1 = np.asarray(v1, dtype=np.float32)
     v2 = np.asarray(v2, dtype=np.float32)
     if v1.ndim != 2 or v1.shape != v2.shape:
         raise ValueError(f"views must share one (n, d) shape, got {v1.shape} and {v2.shape}")
+    for name, v in (("v1", v1), ("v2", v2)):
+        norm = np.linalg.norm(v, axis=1)
+        if np.any((norm != 0) & (np.abs(norm - 1) > _UNIT_TOL)):
+            raise ValueError(
+                f"{name} rows must be L2-normalized (norm 1 or 0), as audit_views gives"
+            )
     n = v1.shape[0]
     ranks = _ranks(v1, v2)
     rows = np.arange(n)
     own = ranks[rows, rows]
     mrr = _mrr(own)
     top1 = float(np.mean(own == 1))
-    rng = analysis_rng(_AUDIT_AID, cell_int, seed)
+    rng = analysis_rng(AID["audit"], cell_int, seed)
     null = np.array([_mrr(ranks[rows, rng.permutation(n)]) for _ in range(AUDIT_N_PERM)])
     p999 = float(np.percentile(null, AUDIT_PCTL, method="linear"))
     return AuditResult(

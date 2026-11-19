@@ -59,7 +59,10 @@ def knn_correct(
     """Correctly classified test rows per k (an integer count; accuracy is count / n_test).
 
     ``z_tr`` is the gallery ``(n_tr, d)`` and ``y_tr`` its classes; ``z_te``/``y_te`` the queries.
-    A k above the gallery size votes over the whole gallery.
+    A k above the gallery size votes over the whole gallery. There is no self-exclusion: the
+    queries must be disjoint from the gallery (a query that is also a gallery row is its own
+    nearest neighbour). Features must be finite; RD-A8's non-finite checkpoints are handled by
+    the stage before this call.
     """
     z_tr = np.asarray(z_tr)
     z_te = np.asarray(z_te)
@@ -72,11 +75,17 @@ def knn_correct(
             f"label rows differ from feature rows: y_tr {y_tr.shape} vs {z_tr.shape}, "
             f"y_te {y_te.shape} vs {z_te.shape}"
         )
+    if not (np.isfinite(z_tr).all() and np.isfinite(z_te).all()):
+        raise ValueError("non-finite features (RD-A8 is the stage's rule, not the kNN's)")
     if n_classes < 1 or (y_tr.size and (y_tr.min() < 0 or y_tr.max() >= n_classes)):
         raise ValueError(f"y_tr must lie in [0, n_classes={n_classes})")
     ks = tuple(ks)
-    if not ks or any(isinstance(k, bool) or not isinstance(k, int) or k < 1 for k in ks):
-        raise ValueError(f"ks must be positive ints (k >= 1), got {ks}")
+    if (
+        not ks
+        or any(isinstance(k, bool) or not isinstance(k, int) or k < 1 for k in ks)
+        or len(set(ks)) != len(ks)
+    ):
+        raise ValueError(f"ks must be distinct positive ints (k >= 1), got {ks}")
     n_tr = z_tr.shape[0]
     if n_tr == 0:
         raise ValueError("empty gallery")

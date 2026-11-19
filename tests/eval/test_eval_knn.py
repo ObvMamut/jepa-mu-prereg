@@ -136,3 +136,11 @@ def test_knn_validates_inputs():
         knn_correct(z, np.array([0, 1, 2, 0]), z, y, 2, (1,))
     with pytest.raises(ValueError, match="k"):
         knn_correct(z, y, z, y, 2, (0,))
+    with pytest.raises(ValueError, match="distinct"):
+        knn_correct(z, y, z, y, 2, (2, 2))
+    bad = z.copy()
+    bad[1, 0] = np.nan
+    with pytest.raises(ValueError, match="non-finite"):
+        knn_correct(bad, y, z, y, 2, (1,))
+    with pytest.raises(ValueError, match="non-finite"):
+        knn_correct(z, y, bad, y, 2, (1,))

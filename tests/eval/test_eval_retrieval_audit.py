@@ -21,6 +21,7 @@ from jepa_mu.train.data import ValMasks, build_val_masks, val_masks_digest
 pytestmark = pytest.mark.usefixtures("tf32_off")
 
 CPU = torch.device("cpu")
+CIFAR100_CTX_WIDTHS = {6, 7, 8, 9, 10, 13, 15}
 
 
 def _draws():
@@ -56,7 +57,7 @@ def test_audit_identity():
 def test_rd_a2_exact_collapse():
     # A T5 (RD-A2): with index tie-breaks, collapse gives the observed MRR H_n / n, equal to every
     # permuted MRR; the strict `<` therefore never flags it, and `null_degenerate` records it.
-    ones = np.ones((2048, 64), dtype=np.float32)
+    ones = l2_normalize(np.ones((2048, 64), dtype=np.float32))  # 1/8 each: s is exactly 1.0
     h = math.fsum(1.0 / r for r in range(1, 2049)) / 2048
     r = audit_stats(ones, ones, 0, 0)
     assert r.mrr == pytest.approx(0.00400492127530162, rel=1e-15, abs=0)
@@ -78,7 +79,7 @@ def test_rd_a2_exact_collapse():
 
 @pytest.mark.slow
 def test_rd_a2_exact_collapse_all_78_keys():
-    ones = np.ones((2048, 64), dtype=np.float32)
+    ones = l2_normalize(np.ones((2048, 64), dtype=np.float32))
     for cell in range(26):
         for seed in range(3):
             r = audit_stats(ones, ones, cell, seed)
@@ -109,10 +110,11 @@ def test_audit_weak_signal():
 
 def test_audit_null_is_keyed_by_cell_and_seed():
     x, noise, _ = _draws()
-    a = audit_stats(x[:256], noise[:256], 3, 1)
-    assert a == audit_stats(x[:256], noise[:256], 3, 1)
-    assert a.null_p999 != audit_stats(x[:256], noise[:256], 4, 1).null_p999
-    assert a.null_p999 != audit_stats(x[:256], noise[:256], 3, 2).null_p999
+    u1, u2 = _u(x[:256]), _u(noise[:256])
+    a = audit_stats(u1, u2, 3, 1)
+    assert a == audit_stats(u1, u2, 3, 1)
+    assert a.null_p999 != audit_stats(u1, u2, 4, 1).null_p999
+    assert a.null_p999 != audit_stats(u1, u2, 3, 2).null_p999
 
 
 def test_audit_stats_validates():
@@ -121,6 +123,22 @@ def test_audit_stats_validates():
         audit_stats(z, z[:3], 0, 0)
     with pytest.raises(ValueError, match="shape"):
         audit_stats(z[0], z[0], 0, 0)
+
+
+def test_audit_stats_refuses_raw_views():
+    # The cosine contract is enforced by refusal: re-normalizing would move bits.
+    x = _u(_draws()[0][:64])
+    raw = np.random.default_rng(1).standard_normal((64, 8)).astype(np.float32)
+    with pytest.raises(ValueError, match="L2-normalized"):
+        audit_stats(raw, raw, 0, 0)
+    with pytest.raises(ValueError, match="L2-normalized"):
+        audit_stats(x, 2 * x, 0, 0)
+    # Zero rows are what l2_normalize leaves for a zero input: allowed.
+    z = x.copy()
+    z[0] = 0
+    assert audit_stats(z, z, 0, 0).n == 64
+    # Unit views as audit_views returns them pass (deviation ~1e-7 against a 1e-5 tolerance).
+    assert audit_stats(x, x, 0, 0).mrr > 0
 
 
 class _AllPositions(nn.Module):
@@ -214,12 +232,16 @@ def test_rd_a4_rd_a9_audit_masks(slug, n, batches, rows, digest):
         assert all(b.ctx.shape[0] == rows for b in d[:-1])
     last = n - 256 * (batches - 1)
     assert all(d[-1].ctx.shape[0] == last for d in two.draws)
-    ctx_sizes = {slug: {b.ctx.shape[1] for d in two.draws for b in d}}
-    expect = {"forda": {15}, "sc35": {32}, "adult": {7}, "wafer": {9}}
-    if slug in expect:
-        assert ctx_sizes[slug] == expect[slug]
-    else:  # the anchor's multiblock context is the minimum over its batch: 6 or more tokens
-        assert min(ctx_sizes[slug]) == 6
+    # The anchor's multiblock context is the minimum over its batch, so its width varies per
+    # batch (the digest prose "6-8" at A:518 is wrong; see the report).
+    expect = {
+        "forda": {15},
+        "sc35": {32},
+        "adult": {7},
+        "wafer": {9},
+        "cifar100": CIFAR100_CTX_WIDTHS,
+    }
+    assert {b.ctx.shape[1] for d in two.draws for b in d} == expect[slug]
 
 
 def test_audit_views_end_to_end_on_a_real_encoder():
