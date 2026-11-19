@@ -524,3 +524,270 @@ def test_gen_configs_cli(tmp_path):
     assert "MANIFEST-p1.sha256 rewritten with 59 entries" in r.stdout
     assert len(list((out / "runs").glob("p1-*.yaml"))) == 59
     assert p1.read_tab_caps(caps) == TAB_CAPS
+
+
+# --------------------------------------------------------------------------- genset refactor (Task 16)
+
+GOLDEN = REPO / "tests" / "fixtures" / "p1b_golden"
+TAB_CAPS_FILE = REPO / "tests" / "fixtures" / "p1b_tab_caps.json"
+GEN = REPO / "tools" / "gen_configs.py"
+BASE = "p1-forda-b1-jepa-s0"
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()
+    }
+
+
+def _gen(*argv: str):
+    return subprocess.run(
+        [sys.executable, "-I", str(GEN), *argv],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+
+
+def _queue(out: Path, phase: str) -> list[dict[str, str]]:
+    with (out / "queues" / f"{phase}.csv").open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def test_write_p1a_byte_identical_after_genset(tmp_path):
+    """Review Focus 4 / D T-22: the genset refactor changes no P1 byte.
+
+    p1a regenerates every committed config, the queue and the manifest. p1b, from the committed
+    tab-caps file, equals the golden recorded from the pre-refactor generator (no p1b is
+    committed, I9), alone and after p1a.
+    """
+    a = tmp_path / "a" / "configs"
+    write_p1a(a)
+    committed = {p.name: p.read_bytes() for p in RUNS.glob("p1-*.yaml")}
+    assert {p.name: p.read_bytes() for p in (a / "runs").glob("p1-*.yaml")} == committed
+    assert (a / "queues" / "p1a.csv").read_bytes() == (CONFIGS / "queues" / "p1a.csv").read_bytes()
+    assert _manifest(a) == (RUNS / "MANIFEST-p1.sha256").read_bytes()
+
+    caps = p1.read_tab_caps(TAB_CAPS_FILE)
+    alone = tmp_path / "b" / "configs"
+    write_p1b(caps, alone)
+    golden = _tree(GOLDEN)
+    after_p1a = golden.pop("MANIFEST-p1.after-p1a.sha256")
+    assert _tree(alone) == golden  # the 8 configs, the queue and the manifest: nothing else
+    write_p1b(caps, a)  # after p1a: the same configs and queue, and the manifest of both
+    assert _manifest(a) == after_p1a
+    for rel, data in golden.items():
+        if not rel.endswith("MANIFEST-p1.sha256"):
+            assert (a / rel).read_bytes() == data, rel
+
+
+# ---- p1mb: the micro-batch retry (X6, C G-14)
+
+
+def _p1a_dir(tmp_path: Path) -> Path:
+    out = tmp_path / "configs"
+    write_p1a(out)
+    return out
+
+
+def test_p1mb_retry(tmp_path):
+    from jepa_mu.runner.resolve import to_dict
+
+    out = _p1a_dir(tmp_path)
+    before = _manifest(out).splitlines(keepends=True)
+    r = _gen("--phase", "p1mb", "--retry", f"{BASE}:128", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    assert (out / f"runs/{BASE}-mb128.yaml").exists()
+    base = read_run_config(out / "runs" / f"{BASE}.yaml")
+    mb = read_run_config(out / "runs" / f"{BASE}-mb128.yaml")  # the resolver's -mb check passes
+    assert (base.trainer.micro_batch, mb.trainer.micro_batch) == (256, 128)
+    assert mb.run.run_id == f"{BASE}-mb128"
+    assert (mb.run.cell_int, mb.run.seed, mb.run.kind) == (
+        base.run.cell_int,
+        base.run.seed,
+        base.run.kind,
+    )
+    assert mb.horizon == base.horizon and mb.checkpoint == base.checkpoint
+    left, right = to_dict(base), to_dict(mb)
+    for d, rid, n in ((left, BASE, 256), (right, f"{BASE}-mb128", 128)):
+        assert d["run"].pop("run_id") == rid and d["trainer"].pop("micro_batch") == n
+    assert left == right  # nothing else differs
+    assert _queue(out, "p1mb") == [
+        {
+            "order": "0",
+            "run_id": f"{BASE}-mb128",
+            "kind": "train",
+            "depends_on": "",
+            "max_resumes": "1",  # the base timing row's (A12)
+            "budget_category": "row1/timing",
+        }
+    ]
+    after = _manifest(out).splitlines(keepends=True)
+    assert len(after) == 52 and set(before) <= set(after)  # every existing line byte-equal
+    (new,) = [ln for ln in after if ln not in before]
+    assert new.endswith(f"configs/runs/{BASE}-mb128.yaml\n".encode())
+    assert after == sorted(after, key=lambda ln: ln.split(b"  ", 1)[1])
+    assert json.loads((out / "p1-mb-retries.json").read_text("utf-8")) == {BASE: [128]}
+    # a later retry appends; the first one's row, config and manifest line stay as they were
+    first = (out / "queues" / "p1mb.csv").read_bytes()
+    p1.write_p1mb({"p1-sc35-b2-sup-s0-shape": 64}, out_root=out)
+    assert [(r["order"], r["run_id"], r["budget_category"]) for r in _queue(out, "p1mb")] == [
+        ("0", f"{BASE}-mb128", "row1/timing"),
+        ("1", "p1-sc35-b2-sup-s0-shape-mb64", "row1/shape"),
+    ]
+    assert (out / "queues" / "p1mb.csv").read_bytes().startswith(first)
+    assert set(after) <= set(_manifest(out).splitlines(keepends=True))
+    # regenerating p1a keeps the retries' pins and changes nothing
+    snap = _tree(out)
+    assert write_p1a(out).written == ()
+    assert _tree(out) == snap
+
+
+def test_p1mb_refusals(tmp_path):
+    out = _p1a_dir(tmp_path)
+    p1.write_p1mb({BASE: 128}, out_root=out)
+    snap = _tree(out)
+    cases = {
+        "a p2 id": "p2-forda-b1-jepa-s0:128",
+        "N = 256": f"{BASE}:256",
+        "an unknown id": "p1-forda-b1-jepa-s3:128",  # in the grammar, in no queue
+        "a repeated retry": f"{BASE}:128",
+        "an mb id": f"{BASE}-mb128:64",
+        "N = 96": f"{BASE}:96",
+        "not an id": "forda:128",
+        "no N": BASE,
+    }
+    for what, arg in cases.items():
+        r = _gen("--phase", "p1mb", "--retry", arg, "--out", str(out))
+        assert r.returncode == 2, (what, r.stdout, r.stderr)
+        assert _tree(out) == snap, what  # a refusal writes nothing
+    # it falls back and never climbs: 64 after 128, never 128 after 64
+    assert _gen("--phase", "p1mb", "--retry", f"{BASE}:64", "--out", str(out)).returncode == 0
+    snap = _tree(out)
+    with pytest.raises(p1.UsageRefusal, match="already retried"):
+        p1.write_p1mb({BASE: 128}, out_root=out)
+    other = "p1-pendigits-b1-jepa-s0"
+    p1.write_p1mb({other: 64}, out_root=out)
+    snap = _tree(out)
+    with pytest.raises(p1.UsageRefusal, match="never up"):
+        p1.write_p1mb({other: 128}, out_root=out)
+    assert _tree(out) == snap
+    assert json.loads((out / "p1-mb-retries.json").read_text("utf-8")) == {
+        BASE: [128, 64],
+        other: [64],
+    }
+    # --retry is p1mb's and required there; --alternate is p1c's
+    assert _gen("--phase", "p1mb", "--out", str(out)).returncode == 2
+    assert _gen("--phase", "p1a", "--retry", f"{BASE}:128").returncode == 2
+
+
+def test_p1mb_refuses_an_unpinned_or_edited_base(tmp_path):
+    out = _p1a_dir(tmp_path)
+    _edit_lr(out / "runs" / f"{BASE}.yaml")
+    snap = _tree(out)
+    with pytest.raises(p1.UsageRefusal, match="not a pinned P1 run"):
+        p1.write_p1mb({BASE: 128}, out_root=out)
+    assert _tree(out) == snap
+    empty = tmp_path / "empty" / "configs"  # no p1a here: no queue knows the id
+    with pytest.raises(p1.UsageRefusal, match="not a pinned P1 run"):
+        p1.write_p1mb({"p1-forda-b1-jepa-s0": 128}, out_root=empty)
+    assert not empty.exists()
+
+
+# ---- p1c: an alternate's P1 treatment (RD-D7, D G-7 and G-7b)
+
+
+def test_rd_d7_alternate_treatment(tmp_path):
+    """RD-D7: the full P1 treatment per alternate, in two steps like p1a and p1b."""
+    out = _p1a_dir(tmp_path)
+    before = _manifest(out).splitlines(keepends=True)
+    written = p1.write_p1c(["higgs"], out_root=out)  # step 1: timing + the 5 shape combos
+    assert len(written) == 7 and written[-1] == out / "queues" / "p1c.csv"
+    rows = _queue(out, "p1c")
+    assert [r["run_id"] for r in rows] == ["p1-higgs-b1-jepa-s0"] + [
+        f"p1-higgs-{b}-{a}-s0-shape" for b, a in SHAPE_COMBOS
+    ]
+    assert [r["order"] for r in rows] == [str(i) for i in range(6)]
+    assert {r["budget_category"] for r in rows} == {"row1/alt-timing"}
+    assert {(r["kind"], r["depends_on"], r["max_resumes"]) for r in rows} == {("train", "", "1")}
+    timing = read_run_config(out / "runs" / "p1-higgs-b1-jepa-s0.yaml")
+    assert (timing.run.kind, timing.horizon.max_epochs) == ("timing", 30)
+    assert timing.checkpoint.force_epochs == (10, 20) and timing.horizon.plateau_stop is False
+    assert timing.run.cell_int == 1000 + prediction_rows().index("higgs__b1")  # D G-7b
+    shape = read_run_config(out / "runs" / "p1-higgs-b3-sup-s0-shape.yaml")
+    assert shape.run.cell_int == 1000 + prediction_rows().index("higgs__b3")
+    assert (shape.run.kind, shape.horizon.max_steps) == (
+        "shape",
+        min(200, steps_per_epoch("higgs")),
+    )
+    assert not (out / "runs" / "p1-higgs-b1-sup-s0.yaml").exists()  # the pilot is step 2
+    mid = _manifest(out).splitlines(keepends=True)
+    assert len(mid) == 51 + 6 and set(before) <= set(mid)
+
+    # step 2, once the time-cap exists: the S pilot, appended to the same queue
+    first = (out / "queues" / "p1c.csv").read_bytes()
+    with pytest.raises(ValueError, match="higgs"):
+        p1.write_p1c(["higgs"], out_root=out, tab_caps={})
+    p1.write_p1c(["higgs"], out_root=out, tab_caps={"higgs": 55})
+    rows = _queue(out, "p1c")
+    assert len(rows) == 7 and (out / "queues" / "p1c.csv").read_bytes().startswith(first)
+    assert rows[6] == {
+        "order": "6",
+        "run_id": "p1-higgs-b1-sup-s0",
+        "kind": "train",
+        "depends_on": "",
+        "max_resumes": "3",
+        "budget_category": "row1/alt-timing",
+    }
+    pilot = read_run_config(out / "runs" / "p1-higgs-b1-sup-s0.yaml")
+    assert (pilot.run.kind, pilot.horizon.max_epochs, pilot.horizon.plateau_stop) == (
+        "s_pilot",
+        55,
+        True,
+    )
+    after = _manifest(out).splitlines(keepends=True)
+    assert len(after) == 58 and set(mid) <= set(after) and set(before) <= set(after)
+
+    # a repeated call is a no-op; regenerating p1a changes nothing; p1b joins the same manifest
+    snap = _tree(out)
+    assert p1.write_p1c(["higgs"], out_root=out) == []
+    assert p1.write_p1c(["higgs"], out_root=out, tab_caps={"higgs": 55}) == []
+    assert write_p1a(out).written == ()
+    assert _tree(out) == snap
+    write_p1b(TAB_CAPS, out)
+    assert len(_manifest(out).splitlines()) == 66
+    # an edited alternate config is not pinned by regenerating another phase
+    _edit_lr(out / "runs" / "p1-higgs-b1-jepa-s0.yaml")
+    with pytest.raises(ValueError, match="p1-higgs-b1-jepa-s0.*no longer matches"):
+        write_p1a(out)
+
+
+def test_p1c_refuses_what_is_not_an_alternate(tmp_path):
+    out = _p1a_dir(tmp_path)
+    snap = _tree(out)
+    for bad in (["forda"], ["higgs", "higgs"], [], ["cifar100"], ["nosuchdata"]):
+        with pytest.raises(p1.UsageRefusal):
+            p1.write_p1c(bad, out_root=out)
+    assert _tree(out) == snap
+    # the pilot of a non-tabular alternate takes its planned P cap, so it needs no time-cap
+    p1.write_p1c(["wafer"], out_root=out, tab_caps={})
+    wafer = read_run_config(out / "runs" / "p1-wafer-b1-sup-s0.yaml")
+    assert wafer.horizon.max_epochs == 300 and wafer.run.kind == "s_pilot"
+    with pytest.raises(ValueError, match="already"):
+        p1.write_p1c(["wafer"], out_root=out, tab_caps={"wafer": 5})
+
+
+def test_p1c_cli(tmp_path):
+    out = _p1a_dir(tmp_path)
+    r = _gen("--phase", "p1c", "--alternate", "higgs", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("p1c: 7 files written"), r.stdout
+    assert "MANIFEST-p1.sha256 now has 57 entries" in r.stdout
+    caps = tmp_path / "caps.json"
+    caps.write_text('{"higgs": 55}', encoding="utf-8")
+    r = _gen("--phase", "p1c", "--alternate", "higgs", "--tab-caps", str(caps), "--out", str(out))
+    assert r.returncode == 0 and r.stdout.startswith("p1c: 2 files written"), r.stdout
+    assert _gen("--phase", "p1c", "--out", str(out)).returncode == 2  # no --alternate
+    assert _gen("--phase", "p1c", "--alternate", "forda", "--out", str(out)).returncode == 2
+    assert _gen("--phase", "p1a", "--alternate", "higgs").returncode == 2
