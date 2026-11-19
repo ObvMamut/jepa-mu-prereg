@@ -60,6 +60,10 @@ CASES = (("p1-forda-b1-jepa-s0", 0), ("p1-forda-b2-jepa-s0-shape", 2))  # (confi
 THREADS = "4"
 TIMEOUT_S = 900
 ALLOW_CUDA_ENV = "JEPA_MU_ALLOW_CUDA_TESTS"  # tests/conftest.py
+# The checkpoint counters that measure the machine, not the run: TIMING_COLUMNS' twin. The run-wide
+# peak VRAM depends on each process's allocator history (a resumed process also loads a
+# checkpoint), so on CUDA it differs from an uninterrupted run's by design. It is 0 on the CPU.
+MACHINE_COUNTERS = ("peak_vram_bytes",)
 CUDA_OK = os.environ.get(ALLOW_CUDA_ENV) == "1" and torch.cuda.is_available()
 DEVICES = (
     "cpu",
@@ -111,6 +115,17 @@ def _checkpoint_seen(run_dir: Path, epoch: int) -> bool:
 
 def _weights(path: Path) -> dict:
     return torch.load(path, map_location="cpu", weights_only=True)
+
+
+def _assert_machine_counters(a: dict, b: dict, device: str, where: str) -> None:
+    """Both checkpoints carry every machine counter as an int: 0 on the CPU, positive on CUDA."""
+    for k in MACHINE_COUNTERS:
+        va, vb = a[k], b[k]
+        assert type(va) is int and type(vb) is int, (where, k, va, vb)
+        if device == "cpu":
+            assert va == vb == 0, (where, k, va, vb)
+        else:
+            assert va > 0 and vb > 0, (where, k, va, vb)
 
 
 def _assert_tree_equal(a, b, where: str) -> None:
@@ -266,6 +281,12 @@ def test_resume_equivalence_two_processes(tmp_path, device):
             b = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
             keys = ("weights", "best_weights", "optimizer", "counters", "stopper", "flags", "rng")
             for key in keys:  # rng: torch CPU, numpy legacy, python, both generators, the arm's
+                if key == "counters":  # minus the machine counters, as the log drops TIMING_COLUMNS
+                    _assert_machine_counters(a[key], b[key], device, f"{run_id}:{ckpt}")
+                    a_key = {k: v for k, v in a[key].items() if k not in MACHINE_COUNTERS}
+                    b_key = {k: v for k, v in b[key].items() if k not in MACHINE_COUNTERS}
+                    _assert_tree_equal(a_key, b_key, f"{run_id}:{ckpt}[{key}]")
+                    continue
                 _assert_tree_equal(a[key], b[key], f"{run_id}:{ckpt}[{key}]")
             assert a["snapshot_cursor"] == b["snapshot_cursor"] and a["sv_c0"] == b["sv_c0"]
             assert a["primary"] == b["primary"]
