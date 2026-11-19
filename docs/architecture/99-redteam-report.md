@@ -1462,6 +1462,10 @@ was edited.
     ledger `results/budget.csv`. (M3) A crashed or timed-out `--preflight-only` child is
     reported as a crash, not a refusal. (M4) **DEFERRED to the user, as a documented manual
     procedure:** P1 has no scripted micro-batch fallback (review page item 12).
+34. *05 Flag 21 — which weights the R16 eval-timing pass loads (05 P1; controller ruling on the
+    Task 16c report):* **ACCEPT** `primary.pt` (best-epoch weights) in place of R16's "final
+    checkpoints", because the timing does not depend on the weight values (`analysis.p1`
+    `eval_timing` docstring), and only seconds are kept.
 
 ---
 

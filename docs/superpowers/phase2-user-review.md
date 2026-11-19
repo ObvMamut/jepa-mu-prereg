@@ -19,6 +19,7 @@ and its price before the data that could tempt a change exists.
 | Before P2, not P1 | 10: three evaluation rules to pre-declare | ≈ 15 min | the Phase-3 plan |
 | Optional | 11: implementation-time rulings with a cost if wrong | ≈ 10 min skim | nothing unless you overturn one |
 | Optional, before P1 if you want a safety net | 12: the micro-batch fallback is manual | ≈ 5 min to read | nothing; it says what an out-of-memory run would cost |
+| After this page | the P1 smoke, then the P1 queue (list below) | smoke ≈ 0.5–2 GPU-h (estimate, unmeasured), charged to `reserve/phase-smoke`; P1 ≈ 15.6 GPU-h est. (5.2%); P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of 300 | G2 |
 
 The default for items 1–3 is **confirm**. A rejection is not a problem: it becomes a dated
 entry in `prereg/amendment-0-g1-confirmations.md` (tag `prereg-v1.0.1`) before any GPU run.
@@ -48,9 +49,9 @@ can quietly fix what the preflight is about to check.
      the GPU version of the bitwise resume test runs. The result is `results/smoke/p1.json`;
      its time is charged to `reserve/phase-smoke`. The why of each piece is in
      `docs/architecture/06-engineering.md` §7.2.
-   - *How long (an estimate, nothing on this GPU is measured yet):* about 1–2 minutes per
-     shape, so **roughly 0.5–2 h of GPU wall time** in all, ≈ 0.2–0.7 % of the 300 GPU-h, and
-     not part of P1's 15.6.
+   - *How long:* **≈ 0.5–2 GPU-h** (estimate, unmeasured: 50 shapes × ~50 steps + a resume
+     replay + per-child start-up, then the probes and the GPU determinism test), charged to
+     `reserve/phase-smoke`. P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of the 300 GPU-h budget.
    - *Failures that would be findings, not bugs:* the runs allow an operation that has no
      deterministic CUDA kernel, with a warning (06 §6.2). The smoke counts those warnings for
      every shape (`determinism_warnings` in `results/smoke/p1.json`, with the messages), and
@@ -70,8 +71,9 @@ can quietly fix what the preflight is about to check.
    Watch it with `uv run --frozen --offline --no-sync python -I tools/status.py --queue configs/queues/p1a.csv`.
 
 P1 is ≈ **15.6 GPU-h** estimated (the ~10.4 GPU-h of timing runs, smoke pair and re-bench plus
-the ≈ 5.2 GPU-h timing pass), which is 5.2% of the 300 GPU-h budget. Peak VRAM is projected at
-≤ 1.82 GiB of the 3.3 GiB usable. These are the plan's estimates, not measurements.
+the ≈ 5.2 GPU-h timing pass), which is 5.2% of the 300 GPU-h budget; with the smoke, P1 + smoke
+≈ 16–18 GPU-h ≈ 5.4–5.9%. Peak VRAM is projected at ≤ 1.82 GiB of the 3.3 GiB usable. These
+are estimates, not measurements.
 
 **What the CPU rehearsal showed** (Task 15b, on the CPU, in a scratch directory, nothing written
 under `runs/` or `results/`). Four real P1 rows (the smoke pair, one timing run and one shape

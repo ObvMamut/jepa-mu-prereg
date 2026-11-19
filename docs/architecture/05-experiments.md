@@ -484,6 +484,10 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
   spent **0 GPU-h**. The P1 it prepares is ≈ **15.6 GPU-h** (the ~10.4 GPU-h of rows 1–3
   plus the ≈ 5.2 GPU-h timing pass; 5.2% of the 300 GPU-h budget), with peak VRAM projected
   at ≤ 1.82 GiB against 3.3 GiB usable. These are the plan's estimates, not measurements.
+  Before P1, the phase smoke (06 §7.2) costs ≈ 0.5–2 GPU-h (estimate, unmeasured: 50 shapes ×
+  ~50 steps + a resume replay + per-child start-up, then the probes and the GPU determinism
+  test), charged to `reserve/phase-smoke`; P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of the 300
+  GPU-h budget.
   - *Horizons (R12).*
     - Timing runs: an LR/EMA schedule of their own 30 epochs, never plateau-stopped, with 2
       forced checkpoints at epochs 10 and 20, so checkpoint I/O is inside the timed loop.
@@ -525,9 +529,8 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     only seconds are kept. *Why:* row 13 (evaluation) otherwise enters G3 at its planning
     value, unmeasured (digest 04 G21). Both change no protocol and can be dropped. The pass
     loads each smoke run's `primary.pt` (its best-epoch weights; `analysis.p1.eval_timing`),
-    while the plan's R16 says "final checkpoints". Only seconds are kept, so the choice of
-    weights file is not expected to matter; the code is followed here, and the difference is
-    noted for the controller (Flag 21).
+    not the "final checkpoints" the plan's R16 names. Accepted (controller ruling, Flag 21):
+    the timing does not depend on the weight values, and only seconds are kept.
   - *The queue (`configs/queues/p1a.csv`, 53 rows; as built, ledger rulings from the Task 16a
     report and the Task 14b review; Flag 21).*
 
@@ -1492,7 +1495,9 @@ after Task 16a. No threshold, hypothesis or filed prediction changes.
     `p1a.csv` was regenerated for it; the configs and `MANIFEST-p1` are byte-identical, since
     the manifest pins configs only. Each bench row declares the operational flags its tool
     accepts (`BenchCommand`). An Arm S pilot at its ceiling records `hard_ceiling`. The pass
-    times each smoke run's `primary.pt`, where the plan's R16 says "final checkpoints" (open
-    for the controller; only seconds are kept). Flag 19's
+    times each smoke run's `primary.pt` (best-epoch weights), not R16's "final checkpoints";
+    the controller accepted this, because the timing does not depend on the weight values.
+    The phase smoke before P1 is ≈ 0.5–2 GPU-h (estimate, unmeasured), charged to
+    `reserve/phase-smoke`; P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of 300. Flag 19's
     queue bullet ("re-bench first, then the smoke pair, the timing runs and the shape runs")
     gains the eval-timing row after the smoke pair.

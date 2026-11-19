@@ -696,7 +696,7 @@ uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device
 *Why it is built this carefully:* it is the code's **first contact with the GPU**. Every test
 so far ran on the CPU with the GPU hidden (§7.1), so the CUDA branches (bf16 autocast, CUDA-event
 metering, the sidecar, peak-VRAM measurement, cuBLAS determinism, a killed process releasing
-its CUDA context) have never run. The smoke's job is to make each of those fail in minutes, on
+its CUDA context) have never run. The smoke's job is to make each of those fail early, on
 every model shape, before days of unattended training could fail at hour 30. Each piece below
 exists to close one way the smoke itself could pass while the real runs would fail.
 
@@ -804,12 +804,11 @@ flowchart TD
   traceback and without the "record the baseline" advice, and the tool does not exit 3 for it
   (ledger ruling from the final review, M3: an exit 3 there would tell a wrapper the preflight
   refused when it never decided).
-- **The estimate (not a measurement).** 50 shapes at about 1–2 min each (two process starts with
-  the real preflight and a data load, 50 steps, one full validation, snapshots and checkpoints;
-  05 P1 puts a 200-step shape run at ≈ 2 min), plus the probe child and the determinism test:
-  **roughly 0.5–2 h of wall time**, charged to `reserve/phase-smoke`, which is ≈ 0.2–0.7 % of
-  the 300 GPU-h budget and outside P1's ≈ 15.6 GPU-h. Peak VRAM ≤ 1.82 GiB planned, checked
-  against 3.3 GiB.
+- **The estimate (not a measurement).** **≈ 0.5–2 GPU-h** (estimate, unmeasured: 50 shapes ×
+  ~50 steps + a resume replay + per-child start-up, then the probes and the GPU determinism
+  test), charged to `reserve/phase-smoke`. P1 itself is ≈ 15.6 GPU-h estimated (5.2 %); P1 +
+  smoke ≈ 16–18 GPU-h ≈ 5.4–5.9 % of the 300 GPU-h budget. Peak VRAM ≤ 1.82 GiB planned,
+  checked against 3.3 GiB.
 - **What the CPU covers.** `tests/runner/test_runner_smoke.py::test_smoke_cpu` drives two shapes
   through real `runner.run` children on the CPU, on fake data, at 4 steps (with the test-only
   preflight skip),
@@ -1463,8 +1462,8 @@ edited.
       fails the smoke (I1), a finding for the user to rule on; a crashed `--preflight-only`
       child is a crash, not a refusal (M3).
     - *§7.1, §7.2:* the resume test has `[cpu]` and `[cuda]` variants; the smoke is described as
-      built, with the why of each piece, and its estimate is about 0.5–2 h of wall time for 50
-      shapes (the old "~15 min" assumed ≤ 12 shapes). `results/smoke/p1.json` is not yet read
+      built, with the why of each piece, and its estimate is ≈ 0.5–2 GPU-h for 50 shapes
+      (estimate, unmeasured; the old "~15 min" assumed ≤ 12 shapes). `results/smoke/p1.json` is not yet read
       by any code, so "the smoke passed on this commit" is a procedure, not a check.
 23. **An open risk: one unreproduced CPU training divergence (§7.1; ledger determinism
     ruling).** Two identical CPU processes once differed in the last bit under load, with the
