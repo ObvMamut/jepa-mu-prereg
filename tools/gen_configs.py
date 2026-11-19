@@ -174,6 +174,7 @@ def _grid_main(args: argparse.Namespace) -> int:
     print(started)
     print(f"draft prereg manifest: {r.draft}")
     print(r.pf05)
+    print(r.filing)
     return 0
 
 

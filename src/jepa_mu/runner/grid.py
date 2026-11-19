@@ -71,7 +71,10 @@ an amendment number above the original's and moves the old bytes to
 ``configs/runs/superseded/amendment-{N}/``. Each redrafts amendment N's prereg manifest
 (``MANIFEST-v1.N.sha256.draft``): the per-phase manifest it changed is pinned by the filed
 prereg manifest, so PF05 refuses every queue row until amendment N is filed and tagged
-(``prereg-v1.N``). A supersede interrupted by a crash resumes when the same call runs again.
+(``prereg-v1.N``). The draft lacks one pin, amendment N's own .md, which the executor adds
+before filing (N2). Amendments are filed in order: N is refused while a lower amendment that
+has records under ``superseded/`` is unfiled (N1). A supersede interrupted by a crash resumes
+when the same call runs again.
 
 * RD-C5 [frozen reading], :func:`micro_batch_override`: an OOM that recurs at the G3 micro-batch
   re-runs the *whole* (cell, arm) set, sweep included, at a lower micro-batch. It returns the
@@ -97,7 +100,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
-from jepa_mu.analysis.g3 import G3Cell, G3Result
+from jepa_mu.analysis.g3 import SC_SOURCE, G3Cell, G3Result
 from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
 from jepa_mu.models.recipes import strict_yaml_load
 from jepa_mu.runner import genset
@@ -567,6 +570,17 @@ class Reemit:
             f"PF05 refuses every queue row until amendment {n} is filed and tagged (prereg-v1.{n})"
         )
 
+    @property
+    def filing(self) -> str:
+        """The executor's step before filing (N2): the draft holds every pin but amendment N's
+        own text, which the tool never writes."""
+        n = self.amendment
+        return (
+            f"before filing, the executor adds the sha256 line of amendment {n}'s .md "
+            f"(prereg/amendment-{n}-*.md) to {self.draft}, after the last re-emit of amendment {n} "
+            f"(each one rewrites the draft), and files the result as prereg/MANIFEST-v1.{n}.sha256"
+        )
+
 
 _FILED_RE = re.compile(r"MANIFEST-v1((?:\.\d+)*)\.sha256")
 
@@ -581,14 +595,30 @@ def _filed(prereg_root: Path) -> list[tuple[tuple[int, ...], Path]]:
     return sorted(out)
 
 
-def _check_unfiled(amendment: object, prereg_root: Path) -> int:
-    """A re-emit's amendment number: at least 2, and above every amendment already filed."""
+def _check_unfiled(amendment: object, *, out_root: Path, prereg_root: Path) -> int:
+    """A re-emit's amendment number: at least 2, above every amendment already filed, and next
+    in filing order (N1): no lower amendment M that has records under
+    ``out_root/runs/superseded/`` may still be unfiled (no ``prereg_root/MANIFEST-v1.M.sha256``).
+    N's draft builds on the newest filed manifest, so it would leave M's pins out, and M's own
+    draft would go stale under N's writes."""
     if type(amendment) is not int or amendment < 2:
         raise UsageRefusal(f"amendment {amendment!r}: want a number >= 2 (amendment 1 is G3's)")
     if filed := [p.name for v, p in _filed(prereg_root) if v and v[0] >= amendment]:
         raise UsageRefusal(
             f"amendment {amendment} is not above the amendments already filed ({filed}): a new "
             "change needs a new number"
+        )
+    prereg = repo_path(prereg_root)
+    if unfiled := [
+        m
+        for m in genset.record_dirs(out_root)
+        if m < amendment and not (prereg / f"MANIFEST-v1.{m}.sha256").is_file()
+    ]:
+        raise UsageRefusal(
+            f"amendment {amendment}: amendment(s) {unfiled} have records under "
+            f"{repo_path(out_root) / 'runs' / genset.SUPERSEDED} but are not filed "
+            f"({', '.join(f'MANIFEST-v1.{m}.sha256' for m in unfiled)} is not in {prereg}): "
+            "file and tag them first, in order"
         )
     return amendment
 
@@ -618,7 +648,7 @@ def draft_manifest(
     ``out_root``. Amendment N is not filed yet, and may still grow (a ladder drop over two
     phases is two re-emits), so the draft is rewritten from the files each time. The executor
     files it, with amendment N's own text pinned in it, as ``prereg/MANIFEST-v1.{N}.sha256``."""
-    _check_unfiled(amendment, prereg_root)
+    _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     base = out_root.parent
     filed = _filed(prereg_root)
@@ -738,7 +768,7 @@ def micro_batch_override(
     cell_id, arm, n = m.group(1), m.group(2), int(m.group(3))
     if n not in MB_VALUES:
         raise UsageRefusal(f"{spec}: micro-batch {n}, want a lower fallback, one of {MB_VALUES}")
-    _check_unfiled(amendment, prereg_root)
+    _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     cells_csv = results_root / "cells.csv"
     for phase in TRAIN_PHASES:
@@ -795,7 +825,7 @@ def drop_continuation(
     the first write."""
     if not phases or set(phases) - set(TRAIN_PHASES):
         raise UsageRefusal(f"phases {list(phases)}: want grid phases from {TRAIN_PHASES}")
-    _check_unfiled(amendment, prereg_root)
+    _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
     plans, kept = [], []
@@ -842,13 +872,20 @@ _CELL_TABLE = (
     "planned_gpu_h_P",
     "planned_gpu_h_S",
 )  # the amendment's cells table: a view of cells.csv, which carries the rest
-_SC_TABLE = (
+_SC_FILED = (
     "cell_id",
-    "planned_gpu_h_P",
-    "planned_gpu_h_S",
-    "planned_sweep_point_h_P",
-    "planned_sweep_point_h_S",
-)
+    "role",
+    "unstable_count",
+    "frac_unstable",
+    "mu_max",
+    "h2_predicted_positive",
+)  # the SC record's filed-mu table: columns of predictions-v1.csv, verbatim
+_S_PRICED = {  # how the walk priced Arm S (ScRecord.s_priced_by; g3_cost.s_run_h, RD-D1)
+    "epoch": "each S final is min(the S pilot's stop epoch x its s/epoch, cap_S_proj_wall)",
+    "cap_S_proj_wall": (
+        "the S pilot is censored, so every S final costs cap_S_proj_wall and no S epoch is read"
+    ),
+}
 
 
 def _num(v: float) -> str:
@@ -863,15 +900,68 @@ def _table(columns: Sequence[str], rows: Sequence[Mapping[str, str]]) -> list[st
     ]
 
 
+def _sc_record(g3: G3Result) -> list[str]:
+    """The gate-3 SC record (amendment 1, pr:2174-2177; R-X11), quoted from ``g3.sc`` and never
+    re-derived: the candidate, the re-budgeted whole-grid total as judged, the projected block
+    cost, the measured s/epoch the walk priced with (a dash for Arm S on the cap path), then the
+    candidate's already-filed mu, verbatim from predictions-v1.csv (``frozen.load_predictions``
+    checks the file against the freeze manifest), marked as *the* audio predictions. The record
+    must name the swaps' candidate and carry the chosen row's (i)/(ii)."""
+    rec = g3.sc
+    swapped = g3.swaps.get(SC_SOURCE, SC_SOURCE)
+    if rec.candidate != swapped:
+        raise ValueError(
+            f"g3 record: the SC record's candidate is {rec.candidate}, but the swaps give "
+            f"{SC_SOURCE} -> {swapped}"
+        )
+    judged = [(r.test_i_h, r.test_ii_h) for r in g3.rows if r.combo == g3.choice]
+    if judged != [(rec.test_i_h, rec.grid_total_h)]:
+        raise ValueError(
+            f"g3 record: the SC record's (i)/(ii) are {_num(rec.test_i_h)}/"
+            f"{_num(rec.grid_total_h)} GPU-h, but {g3.choice} was judged at "
+            f"{', '.join(f'{_num(i)}/{_num(ii)}' for i, ii in judged) or 'no row'}"
+        )
+    filed = [r for r in load_predictions() if r["dataset"] == rec.candidate]
+    return [
+        '### The SpeechCommands record (prereg, "the gate-3 record"; pr:2174-2177)',
+        "",
+        "Quoted from `g3.json`'s `sc` record, as the walk judged and priced it:",
+        "",
+        f"- Chosen candidate: `{rec.candidate}`.",
+        (
+            "- Re-budgeted whole-grid total, the two-threshold test as judged (pr:2157-2161): "
+            f"(i) {_num(rec.test_i_h)} GPU-h, (ii) {_num(rec.grid_total_h)} GPU-h."
+        ),
+        (
+            f"- Projected block cost: {_num(rec.block_h)} GPU-h (its three cells' marginal "
+            "all-in, R-T28c)."
+        ),
+        (
+            "- Measured s/epoch per backbone/arm, as the walk priced it (Arm P: `Rates.epoch_s`; "
+            f"Arm S priced by `{rec.s_priced_by}`: {_S_PRICED[rec.s_priced_by]}; RD-D2 for "
+            "SC-B/C):"
+        ),
+        "",
+        "| backbone/arm | s/epoch |",
+        "|---|---|",
+        *(f"| {k} | {'—' if s is None else _num(s)} |" for k, s in rec.s_per_epoch.items()),
+        "",
+        (
+            f"The already-filed mu values of the `{rec.candidate}` cells, verbatim from "
+            "`prereg/predictions-v1.csv`, are *the* audio predictions:"
+        ),
+        "",
+        *_table(_SC_FILED, filed),
+    ]
+
+
 def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> str:
     """Amendment 1's markdown, final bytes (R16, R-T23c; prereg section 2, 05 section 4.4): what
     G3 changed, the rule that authorized it, the record as ``g3.json`` holds it, every frozen
     reading verbatim from ``analysis.frozen.READINGS`` (X0.3) and the files it freezes
     (``(path, sha256)`` pairs). Nothing is left to fill in: the approval is the user's A07
     ledger line, never an edit of this file, whose sha256 MANIFEST-v1.1 pins. No timestamp."""
-    filed = {r["cell_id"]: r for r in load_predictions()}
     rows = cells_rows(g3)
-    sc = g3.swaps.get("sc35", "sc35")
     swaps = ", ".join(f"{a} -> {b}" for a, b in sorted(g3.swaps.items())) or "none"
     caps = ", ".join(f"{s} {c}" for s, c in sorted(g3.caps.items())) or "none"
     one = ", ".join(g3.one_class_domains) or "none"
@@ -927,29 +1017,7 @@ def amendment_text(g3: G3Result, *, files: Sequence[tuple[str, str]] = ()) -> st
         "",
         *_table(_CELL_TABLE, rows),
         "",
-        '### The SpeechCommands record (prereg, "the gate-3 record")',
-        "",
-        (
-            f"The chosen candidate is `{sc}`. Its already-filed mu values (predictions-v1.csv) "
-            "are *the* audio predictions:"
-        ),
-        "",
-        "| cell_id | unstable_count | frac_unstable | h2_predicted_positive |",
-        "|---|---|---|---|",
-        *(
-            f"| {cid} | {filed[cid]['unstable_count']} | {filed[cid]['frac_unstable']} "
-            f"| {filed[cid]['h2_predicted_positive']} |"
-            for cid in (f"{sc}__b{k}" for k in (1, 2, 3))
-        ),
-        "",
-        (
-            f"Measured at P1 and projected by G3: the longest epoch of a grid run is "
-            f"{_num(g3.longest_epoch_s)} s, and the `{sc}` cells' planned GPU-hours (one final "
-            "and one sweep point of each arm) are below. The whole grid's projected cost is "
-            "the combination table above."
-        ),
-        "",
-        *_table(_SC_TABLE, [r for r in rows if r["dataset"] == sc]),
+        *_sc_record(g3),
         "",
         "## Why, and which pre-listed rule authorized it",
         "",

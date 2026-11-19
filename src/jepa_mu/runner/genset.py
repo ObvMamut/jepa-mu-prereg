@@ -181,7 +181,7 @@ def _amendment_of(path: Path) -> object:
     return run.get("amendment") if isinstance(run, Mapping) else None
 
 
-def _record_dirs(out_root: Path) -> dict[int, Path]:
+def record_dirs(out_root: Path) -> dict[int, Path]:
     """``{N: runs/superseded/amendment-N}`` for every record directory present."""
     root = repo_path(out_root) / "runs" / SUPERSEDED
     found = {}
@@ -194,7 +194,7 @@ def _record_dirs(out_root: Path) -> dict[int, Path]:
 def record_amendments(out_root: Path, manifest: str) -> list[int]:
     """The amendments, ascending, whose record directory holds ``manifest``'s record: those
     that superseded configs ``manifest`` pins."""
-    return [n for n, d in _record_dirs(out_root).items() if (d / manifest).is_file()]
+    return [n for n, d in record_dirs(out_root).items() if (d / manifest).is_file()]
 
 
 def verify_record(out_root: Path, amendment: int, manifest: str) -> int:
@@ -207,7 +207,7 @@ def verify_record(out_root: Path, amendment: int, manifest: str) -> int:
     before that amendment, unchanged since N since no record in between holds them), else from
     the live file. Raises ``ValueError`` on a missing record or any pin that does not hold."""
     out_root = repo_path(out_root)
-    base, dirs = out_root.parent, _record_dirs(out_root)
+    base, dirs = out_root.parent, record_dirs(out_root)
     record = out_root / "runs" / SUPERSEDED / f"amendment-{amendment}" / manifest
     if not record.is_file():
         raise ValueError(f"{record}: no record of {manifest} for amendment {amendment}")

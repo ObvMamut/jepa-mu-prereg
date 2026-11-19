@@ -28,6 +28,7 @@ import yaml
 from fixtures.grid_g3 import synthetic_g3
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
+from jepa_mu.analysis.g3 import SC_EPOCH_KEYS
 from jepa_mu.runner import budget, genset, grid
 from jepa_mu.runner.grid import (
     CELLS_COLUMNS,
@@ -38,6 +39,7 @@ from jepa_mu.runner.grid import (
     queue_rows,
     write_grid,
 )
+from jepa_mu.runner.p1 import UsageRefusal
 from jepa_mu.runner.plan import GRID_ANCHORS, parse_run_id, read_cell_positions
 from jepa_mu.runner.queue import QUEUE_COLUMNS
 from jepa_mu.runner.resolve import (
@@ -693,10 +695,7 @@ def test_rd_c5_override_needs_amendment(tmp_path):
     assert r.returncode == 0, r.stderr
     # R-T23e: the set's started run, and what the executor does with it; R-T23d (c): PF05
     assert "p6-cifar100-b1-jepa-s1" in r.stdout and ".failed.{n}" in r.stdout
-    assert (
-        "PF05 refuses every queue row until amendment 2 is filed and tagged (prereg-v1.2)"
-        in r.stdout
-    )
+    _assert_filing_notice(r.stdout, 2, results)
     after = _tree(out)
     record = "runs/superseded/amendment-2"
     for rid in ids:
@@ -727,9 +726,62 @@ def test_rd_c5_override_needs_amendment(tmp_path):
 
     r = _main("--micro-batch-override", "cifar100__b1:jepa:128", "--amendment", "2", *common)
     assert r.returncode == 0 and _tree(out) == after  # the same amendment again: a no-op
-    b3 = micro_batch_override(
-        "cifar100__b3:jepa:64", amendment=3, out_root=out, results_root=results, runs_root=runs_root
+
+
+def _assert_filing_notice(stdout: str, n: int, results: Path) -> None:
+    """R-T23d (c) and N2: the PF05 line, then the executor's filing step right under it."""
+    lines = stdout.splitlines()
+    pf05 = f"PF05 refuses every queue row until amendment {n} is filed and tagged (prereg-v1.{n})"
+    assert pf05 in lines, stdout
+    notice = lines[lines.index(pf05) + 1]
+    draft = results / f"amendment-{n}-draft" / f"MANIFEST-v1.{n}.sha256.draft"
+    for needle in (f"amendment {n}'s .md", str(draft), f"prereg/MANIFEST-v1.{n}.sha256"):
+        assert needle in notice, (needle, notice)
+    assert notice.index(str(draft)) < notice.index(f"prereg/MANIFEST-v1.{n}.sha256")
+
+
+def _file(prereg: Path, results: Path, n: int, md: str) -> None:
+    """File amendment n as the executor does: its draft prereg manifest plus the pin of its own
+    text, ``prereg/{md}``, as ``prereg/MANIFEST-v1.{n}.sha256``."""
+    (prereg / md).write_text(f"# Amendment {n}\n", "utf-8")
+    entries = genset.read_manifest(
+        results / f"amendment-{n}-draft" / f"MANIFEST-v1.{n}.sha256.draft"
     )
+    entries[f"prereg/{md}"] = _sha(prereg / md)
+    text = "".join(f"{entries[k]}  {k}\n" for k in sorted(entries))
+    (prereg / f"MANIFEST-v1.{n}.sha256").write_text(text, "utf-8")
+
+
+def test_amendments_are_filed_in_order(tmp_path):
+    # N1: amendment N waits while a lower amendment that has records under runs/superseded/ is
+    # unfiled (no prereg MANIFEST-v1.M.sha256): N's draft builds on the newest filed manifest,
+    # so it would leave M's pins out, and M's own draft would go stale under N's writes
+    out, results = _p6_on_disk(tmp_path)
+    runs_root = tmp_path / "runs"
+    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    micro_batch_override("cifar100__b1:jepa:128", amendment=2, **common)
+    snap = _tree(tmp_path)
+    for refused in (
+        lambda **kw: micro_batch_override("cifar100__b3:jepa:64", amendment=3, **kw),
+        lambda **kw: drop_continuation(["p6"], amendment=3, **kw),
+    ):
+        with pytest.raises(UsageRefusal, match=r"amendment\(s\) \[2\] .* not filed"):
+            refused(**common)
+        assert _tree(tmp_path) == snap
+    with pytest.raises(UsageRefusal, match="MANIFEST-v1.2.sha256"):
+        grid.draft_manifest(3, out_root=out, results_root=results)
+    argv = ("p6", "--amendment", "3", "--out", out, "--results-root", results)
+    r = _main("--ladder-drop-hfix", *argv, "--runs-root", runs_root)
+    assert r.returncode == 2 and "MANIFEST-v1.2.sha256" in r.stderr, r.stderr
+    assert _tree(tmp_path) == snap
+    # amendment 2 itself is unfiled but not lower: it may still run (here a no-op repeat)
+    assert micro_batch_override("cifar100__b1:jepa:128", amendment=2, **common).written == ()
+
+    prereg = tmp_path / "prereg"  # amendment 2 filed: MANIFEST-v1 and MANIFEST-v1.2
+    prereg.mkdir()
+    shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg)
+    _file(prereg, results, 2, "amendment-2-oom.md")
+    b3 = micro_batch_override("cifar100__b3:jepa:64", amendment=3, prereg_root=prereg, **common)
     assert (b3.amendment, b3.started) == (3, ())
     assert sorted(p.name for p in b3.written if p.parent == out / "runs") == [
         f"p6-cifar100-b3-jepa-s{k}.yaml" for k in (0, 1, 2)
@@ -737,11 +789,24 @@ def test_rd_c5_override_needs_amendment(tmp_path):
     # each record still checks with a later amendment's on top
     assert genset.verify_record(out, 2, "MANIFEST-p6.sha256") == 6
     assert genset.verify_record(out, 3, "MANIFEST-p6.sha256") == 6
-    assert set(_draft_pins(results, 3)) == {
-        "configs/runs/MANIFEST-p6.sha256",
-        "configs/runs/superseded/amendment-3/MANIFEST-p6.sha256",
-        *(f"configs/runs/superseded/amendment-3/p6-cifar100-b3-jepa-s{k}.yaml" for k in (0, 1, 2)),
+    # amendment 3's draft builds on the filed v1.2: its pins (amendment 2's records and .md) are
+    # carried, the per-phase manifest's moves to its current bytes, and amendment 3's are added
+    v1 = genset.read_manifest(prereg / "MANIFEST-v1.sha256")
+    v12 = genset.read_manifest(prereg / "MANIFEST-v1.2.sha256")
+    a3 = "configs/runs/superseded/amendment-3"
+    pins = _draft_pins(results, 3)
+    assert set(pins) == (set(v12) - set(v1)) | {
+        f"{a3}/MANIFEST-p6.sha256",
+        *(f"{a3}/p6-cifar100-b3-jepa-s{k}.yaml" for k in (0, 1, 2)),
     }
+    assert "prereg/amendment-2-oom.md" in pins
+    assert pins["configs/runs/MANIFEST-p6.sha256"] != v12["configs/runs/MANIFEST-p6.sha256"]
+    assert all(_sha(tmp_path / rel) == digest for rel, digest in pins.items())
+    # and amendment 4 waits for 3
+    snap = _tree(tmp_path)
+    with pytest.raises(UsageRefusal, match=r"amendment\(s\) \[3\]"):
+        drop_continuation(["p6"], amendment=4, prereg_root=prereg, **common)
+    assert _tree(tmp_path) == snap
 
 
 def test_rd_c5_override_resumes_after_a_crash(tmp_path, monkeypatch):
@@ -768,8 +833,14 @@ def test_rd_c5_override_resumes_after_a_crash(tmp_path, monkeypatch):
     monkeypatch.setattr(genset, "atomic_write_bytes", real)
     assert _sha256sum_c(tmp_path / "crash", "configs/runs/MANIFEST-p6.sha256").returncode != 0
     snap = _tree(tmp_path / "crash")
+    with pytest.raises(UsageRefusal, match=r"amendment\(s\) \[2\]"):  # N1: 2 is unfiled
+        micro_batch_override(spec, amendment=3, **common)
+    prereg = tmp_path / "prereg"  # even with a MANIFEST-v1.2 in place, only 2 may resume it
+    prereg.mkdir()
+    for name in ("MANIFEST-v1.sha256", "MANIFEST-v1.2.sha256"):
+        shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg / name)
     with pytest.raises(ValueError, match="interrupted supersede of amendment 3"):
-        micro_batch_override(spec, amendment=3, **common)  # only amendment 2 may resume it
+        micro_batch_override(spec, amendment=3, prereg_root=prereg, **common)
     assert _tree(tmp_path / "crash") == snap
     micro_batch_override(spec, amendment=n, **common)
     assert _tree(tmp_path / "crash") == _tree(tmp_path / "clean")
@@ -815,7 +886,7 @@ def test_ladder_drop_hfix(tmp_path):
     r = _main("--ladder-drop-hfix", *argv, "--runs-root", runs_root)
     assert r.returncode == 0, r.stderr
     assert "keep their continuation: p6-cifar100-b1-jepa-s0" in r.stdout
-    assert "PF05 refuses every queue row until amendment 2 is filed and tagged" in r.stdout
+    _assert_filing_notice(r.stdout, 2, results)
     after = _tree(out)
     changed = {k for k in before if after[k] != before[k]}
     assert changed == {"runs/p6-cifar100-b3-jepa-s0.yaml", "runs/MANIFEST-p6.sha256"}
@@ -898,6 +969,54 @@ def test_amendment_draft_bytes_are_final(tmp_path):
     assert "no grid run has started" in text
     with pytest.raises(ValueError, match="already pinned"):  # MANIFEST-v1's lines never move
         grid.amendment_draft_bytes(g3, files=[("prereg/predictions-v1.csv", "2" * 64)])
+
+
+def _sc_record(g3, **changes):
+    return replace(g3, sc=replace(g3.sc, **changes))
+
+
+def test_amendment_draft_quotes_the_sc_record():
+    # R-X11, pr:2174-2177: the gate-3 record is g3.sc's values, quoted (distinct values here, so
+    # a re-derived figure shows), and the chosen cells' already-filed mu, *the* audio predictions
+    epochs = {k: 100.0 + i + 0.125 for i, k in enumerate(SC_EPOCH_KEYS)}
+    g3 = _sc_record(synthetic_g3(swaps=SC_B, dropped="adult"), s_per_epoch=epochs, block_h=41.375)
+    md, _ = grid.amendment_draft_bytes(g3, files=[])
+    text = md.decode("utf-8")
+    assert "TODO(" not in text
+    for needle in (
+        "- Chosen candidate: `sc35b`.",
+        "(i) 170.5 GPU-h",
+        "(ii) 205.25 GPU-h",
+        "- Projected block cost: 41.375 GPU-h",
+        "Arm S priced by `epoch`",
+        "| backbone/arm | s/epoch |",
+        *(f"| {k} | {v!r} |" for k, v in epochs.items()),
+        "are *the* audio predictions",
+    ):
+        assert needle in text, needle
+    rows = {
+        r["cell_id"]: (
+            f"| {r['cell_id']} | {r['role']} | {r['unstable_count']} | {r['frac_unstable']} "
+            f"| {r['mu_max']} | {r['h2_predicted_positive']} |"
+        )
+        for r in load_predictions()
+        if r["dataset"] in ("sc35", "sc35b", "sc35c")
+    }
+    assert len(rows) == 9
+    for cid, row in rows.items():  # verbatim, and only the chosen candidate's
+        assert (row in text) == cid.startswith("sc35b__"), row
+    # the cap path: no Arm S epoch was read, so its s/epoch is a dash, never a number
+    cap = {k: None if k.endswith("/sup") else v for k, v in epochs.items()}
+    capped = _sc_record(g3, s_priced_by="cap_S_proj_wall", s_per_epoch=cap)
+    text = grid.amendment_text(capped)
+    assert "Arm S priced by `cap_S_proj_wall`" in text
+    for k, v in cap.items():
+        assert f"| {k} | {'—' if v is None else repr(v)} |" in text, k
+    # a record that does not match the choice is refused, never rendered
+    with pytest.raises(ValueError, match="sc35c"):
+        grid.amendment_text(_sc_record(g3, candidate="sc35c"))
+    with pytest.raises(ValueError, match="205.25"):
+        grid.amendment_text(_sc_record(g3, grid_total_h=199.0))
 
 
 def test_amendment_draft_never_under_prereg(tmp_path):
