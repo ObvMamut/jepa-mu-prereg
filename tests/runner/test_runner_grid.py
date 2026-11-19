@@ -28,7 +28,7 @@ import yaml
 from fixtures.grid_g3 import synthetic_g3
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
-from jepa_mu.analysis.g3 import SC_EPOCH_KEYS, sc_record_lines
+from jepa_mu.analysis.g3 import G3_JSON, SC_EPOCH_KEYS, g3_json_bytes, read_g3, sc_record_lines
 from jepa_mu.runner import budget, genset, grid
 from jepa_mu.runner.grid import (
     CELLS_COLUMNS,
@@ -1042,6 +1042,47 @@ def test_amendment_draft_quotes_the_sc_record():
         grid.amendment_text(_sc_record(g3, grid_total_h=199.0))
 
 
+def _g3_json(results: Path, g3) -> Path:
+    """``results/g3/g3.json`` holding exactly ``g3``, as ``analysis.g3.write_g3`` writes it."""
+    path = results / G3_JSON
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(g3_json_bytes(g3))
+    return path
+
+
+def test_amendment_draft_pins_g3_json(tmp_path):
+    # R-T23h: the draft manifest pins results/g3/g3.json, whose bytes must be this record's, so
+    # the exact block cost and s/epoch behind the text's 3-decimal display stay frozen. The grid
+    # files are stand-ins (the draft only hashes them), so this runs before Task 22.
+    g3 = _sc_record(synthetic_g3(swaps=SC_B), block_h=41.0 + 1 / 3)  # no 3-decimal form
+    out, results = tmp_path / "configs", tmp_path / "results"
+    _cells_file(results / "cells.csv", g3)
+    for rel in (
+        *(f"queues/{p}a.csv" for p in PHASES),
+        *(f"runs/MANIFEST-{p}.sha256" for p in TRAIN),
+    ):
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        (out / rel).write_text(f"stand-in {rel}\n", "utf-8")
+    draft = results / "g3" / "amendment-1-draft"
+    common = {"out_dir": draft, "out_root": out, "results_root": results}
+    with pytest.raises(ValueError, match=r"g3\.json is missing"):
+        grid.draft_amendment(g3, **common)
+    g3_json = _g3_json(results, replace(g3, smoke_h=9.0))  # another record's bytes
+    with pytest.raises(ValueError, match=r"g3\.json is not this G3 record"):
+        grid.draft_amendment(g3, **common)
+    assert not draft.exists()  # refused before anything is written
+    _g3_json(results, g3)
+    md = grid.draft_amendment(g3, **common)
+    pins = genset.read_manifest(draft / "MANIFEST-v1.1.sha256.draft")
+    assert pins["results/g3/g3.json"] == _sha(g3_json)
+    text = md.read_text("utf-8")
+    files = text[text.index("## The files this amendment freezes") :]
+    assert f"{_sha(g3_json)}  results/g3/g3.json" in files.splitlines()
+    assert "41.333 GPU-h" in text  # the display rounds; the pinned bytes keep the exact figure
+    assert read_g3(g3_json).sc.block_h == 41.0 + 1 / 3
+    assert grid.draft_amendment(g3, **common) == md  # a repeat is a no-op
+
+
 def test_amendment_draft_never_under_prereg(tmp_path):
     with pytest.raises(ValueError, match="prereg"):
         grid.draft_amendment(synthetic_g3(), out_dir=REPO / "prereg" / "amendment-1-draft")
@@ -1052,6 +1093,7 @@ def test_amendment_draft_readings_verbatim(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
     write_grid(g3, out_root=out, results_root=results)
+    _g3_json(results, g3)
     prereg_before = _tree(REPO / "prereg")
     draft = results / "g3" / "amendment-1-draft"
     md = grid.draft_amendment(g3, out_dir=draft, out_root=out, results_root=results)
@@ -1066,6 +1108,7 @@ def test_amendment_draft_readings_verbatim(tmp_path):
     new = {k: v for k, v in manifest.items() if k not in v1}
     assert new.pop("prereg/amendment-1-g3-grid-freeze.md") == _sha(md)
     assert set(new) == {
+        "results/g3/g3.json",  # R-T23h
         "results/cells.csv",
         *(f"configs/queues/{p}a.csv" for p in PHASES),
         *(f"configs/runs/MANIFEST-{p}.sha256" for p in TRAIN),  # R-T23f: no MANIFEST-p7
@@ -1104,12 +1147,8 @@ def test_gen_configs_usage_errors(tmp_path):
 
 
 def test_gen_configs_grid_cli(tmp_path):
-    from jepa_mu.analysis.g3 import g3_json_bytes
-
     g3 = synthetic_g3(swaps=SC_B)
-    g3_json = tmp_path / "results" / "g3" / "g3.json"
-    g3_json.parent.mkdir(parents=True)
-    g3_json.write_bytes(g3_json_bytes(g3))
+    g3_json = _g3_json(tmp_path / "results", g3)
     argv = ("--phase", "grid", "--g3", g3_json, "--out", tmp_path / "configs")
     r = _tool(*argv, "--results-root", tmp_path / "results")
     _ok(r)
@@ -1117,7 +1156,8 @@ def test_gen_configs_grid_cli(tmp_path):
     assert (tmp_path / "results" / "cells.csv").read_bytes() == grid.cells_csv_bytes(g3)
     draft = tmp_path / "results" / "g3" / "amendment-1-draft"
     assert (draft / "amendment-1-g3-grid-freeze.md").exists()
-    assert (draft / "MANIFEST-v1.1.sha256.draft").exists()
+    pins = genset.read_manifest(draft / "MANIFEST-v1.1.sha256.draft")
+    assert pins["results/g3/g3.json"] == _sha(g3_json)  # R-T23h
     snap = _tree(tmp_path)
     _ok(_tool(*argv, "--results-root", tmp_path / "results"))
     assert _tree(tmp_path) == snap

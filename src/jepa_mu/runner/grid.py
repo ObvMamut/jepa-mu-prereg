@@ -13,8 +13,10 @@ What it writes (Stage B of the freeze, prereg section 1; 05 section 2.4, D G-12,
 * ``configs/runs/MANIFEST-p{2..6}.sha256``: the per-phase pins PF07 checks. P7 has none
   (R-T23f): it has no config, only its bench row, and an empty manifest fails ``sha256sum -c``.
 * ``results/g3/amendment-1-draft/``: the amendment-1 draft and its draft manifest
-  (:func:`draft_amendment`, R16), final bytes. It never writes ``prereg/``. The user approves
-  the draft (the A07 ledger line), then the controller files it and tags ``prereg-v1.1``.
+  (:func:`draft_amendment`, R16), final bytes. The draft manifest pins ``results/g3/g3.json``
+  too (R-T23h), so the record's exact figures stay frozen behind the text's 3-decimal display.
+  It never writes ``prereg/``. The user approves the draft (the A07 ledger line), then the
+  controller files it and tags ``prereg-v1.1``.
 
 **cells.csv (RD-D5, R19, G-20).** One row per cell of the post-swap, pre-drop 26-row list, sorted
 by ``cell_id`` in byte order. ``position`` is the row index, stated explicitly. An L1-dropped
@@ -100,7 +102,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
-from jepa_mu.analysis.g3 import G3Cell, G3Result, sc_record_lines
+from jepa_mu.analysis.g3 import G3_JSON, G3Cell, G3Result, g3_json_bytes, sc_record_lines
 from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
 from jepa_mu.models.recipes import strict_yaml_load
 from jepa_mu.runner import genset
@@ -1020,10 +1022,12 @@ def draft_amendment(
 ) -> Path:
     """R16 (D G-14): write ``out_dir/amendment-1-g3-grid-freeze.md`` and
     ``out_dir/MANIFEST-v1.1.sha256.draft`` (:func:`amendment_draft_bytes`); return the
-    amendment's path. ``files`` are ``results/cells.csv``, ``configs/queues/p{2..7}a.csv`` and
-    ``configs/runs/MANIFEST-p{2..6}.sha256`` (P7 has none, R-T23f), relative to the directory
-    that holds ``out_root``. ``out_dir`` may never be under ``prereg/``. ``cells.csv`` must be
-    this record's, and every grid file must exist (``write_grid`` first). A repeat is a no-op;
+    amendment's path. ``files`` are ``results/g3/g3.json``, ``results/cells.csv``,
+    ``configs/queues/p{2..7}a.csv`` and ``configs/runs/MANIFEST-p{2..6}.sha256`` (P7 has none,
+    R-T23f), relative to the directory that holds ``out_root``. ``out_dir`` may never be under
+    ``prereg/``. ``g3.json`` must hold exactly this record (``g3_json_bytes``; R-T23h): pinned,
+    it keeps the exact figures behind the draft's 3-decimal display. ``cells.csv`` must be this
+    record's too, and every grid file must exist (``write_grid`` first). A repeat is a no-op;
     other bytes are refused, both files checked before either is written."""
     out_dir, out_root = repo_path(out_dir), repo_path(out_root)
     for prereg in (PREREG, out_root.parent / "prereg"):  # the repository's, or a copy's
@@ -1031,10 +1035,16 @@ def draft_amendment(
             raise ValueError(f"{out_dir}: the draft never goes under prereg/ (R16)")
     results_root = repo_path(results_root)
     base = out_root.parent
+    g3_json = results_root / G3_JSON
+    if not g3_json.exists():
+        raise ValueError(f"{g3_json} is missing: the draft pins G3's record (analysis.g3.write_g3)")
+    if g3_json.read_bytes() != g3_json_bytes(g3):
+        raise ValueError(f"{g3_json} is not this G3 record (g3_json_bytes): draft from that file")
     cells_csv = results_root / "cells.csv"
     if not cells_csv.exists() or cells_csv.read_bytes() != cells_csv_bytes(g3):
         raise ValueError(f"{cells_csv} is not this G3 record's cells.csv: run write_grid first")
     paths = [
+        g3_json,
         cells_csv,
         *(out_root / "queues" / f"{p}a.csv" for p in GRID_PHASES),
         *(out_root / "runs" / _manifest_name(p) for p in TRAIN_PHASES),
