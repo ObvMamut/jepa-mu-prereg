@@ -305,8 +305,8 @@ def p1b_runs(
 
 def alternate_slugs() -> tuple[str, ...]:
     """The datasets that the frozen predictions mark ``role == alternate``, in file order."""
-    # plan's reader, not analysis.frozen.load_predictions (sha-checked): runner modules never
-    # import the analysis package, and the file is frozen by the prereg manifest anyway.
+    # plan's reader, not analysis.frozen.load_predictions (sha-checked): the run path imports
+    # only analysis.results_io, and the file is frozen by the prereg manifest anyway.
     rows = _prediction_table(Path("prereg/predictions-v1.csv"))
     return tuple(dict.fromkeys(r["dataset"] for r in rows if r["role"] == "alternate"))
 

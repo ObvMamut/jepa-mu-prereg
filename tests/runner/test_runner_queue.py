@@ -16,6 +16,7 @@ the results_io tests' own row builders). Grid configs live in a scratch ``--root
 waits on files the fakes write, never on ``pgrep``; every such wait is bounded by ``TIMEOUT_S``.
 """
 
+import dataclasses
 import fcntl
 import importlib.util
 import itertools
@@ -123,7 +124,7 @@ time.sleep(b.get("sleep", 0))
 if b.get("rc", 0) == 0 and not b.get("silent"):
     beat({"state": "evaluating"})
     if "gpu_stage_s" in b:  # the GPU stage runs inside the child, before done (X1, R5)
-        time.sleep(b["gpu_stage_s"])
+        time.sleep(b.get("gpu_stage_sleep", b["gpu_stage_s"]))  # a test may stand 1 s in for 30
         (run_dir / "eval").mkdir(exist_ok=True)
         (run_dir / "eval" / "gpu_stage.json").write_text(json.dumps({"wall_s": b["gpu_stage_s"]}))
     beat({"state": "done"})
@@ -137,11 +138,12 @@ sys.exit(b.get("process_rc", b.get("rc", 0)))  # process_rc: how the process rea
 # The CPU stage's stand-in. argv: <run_dir> <plan.json>; one behaviour per launch, counted in
 # <run_dir>/fake_stage_launches. Like ``eval.stage cpu`` it holds the run lock for its life. It
 # records its pid, group and environment, then stages rows, writes a sweep point record, waits for
-# a file that may never come (so a test can SIGKILL the queue mid-stage), and exits.
+# a file that may never come (so a test can SIGKILL the queue mid-stage), and exits. With
+# ``ignore_term`` it notes a SIGTERM in ``fake_stage_term`` and runs on, so only a SIGKILL ends it;
+# the handler is set before the first jepa_mu import, so a short stage timeout cannot beat it.
 FAKE_STAGE = r"""
-import json, os, sys, time
+import json, os, signal, sys, time
 from pathlib import Path
-from jepa_mu.runner.run import acquire_run_lock
 
 run_dir, plan_path = Path(sys.argv[1]), Path(sys.argv[2])
 plan = json.loads(plan_path.read_text())
@@ -149,6 +151,10 @@ counter = run_dir / "fake_stage_launches"
 n = int(counter.read_text()) if counter.exists() else 0
 counter.write_text(str(n + 1))
 b = plan[min(n, len(plan) - 1)]
+if b.get("ignore_term"):
+    signal.signal(signal.SIGTERM, lambda *a: (run_dir / "fake_stage_term").write_text("1"))
+from jepa_mu.runner.run import acquire_run_lock
+
 LOCK_FD = acquire_run_lock(run_dir)
 names = ("CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 info = {"pid": os.getpid(), "pgid": os.getpgrp(), "env": {k: os.environ.get(k) for k in names}}
@@ -1779,7 +1785,9 @@ def test_generated_queues_valid(tmp_path, variant):
 
 def test_bench_regex_lookup():
     """R11, D G-12: the CPU rows are found by pattern (flags --root and --runs-root, never
-    charged); the P1 dictionary is looked up first and is Phase 2's, byte for byte."""
+    charged); the P1 dictionary is looked up first and is Phase 2's, byte for byte. Each pattern
+    builds its BenchCommand from the match (the brief's interface). R-T22b: p7-reeval's timeout
+    is 1.5 x the plan's 7 h upper CPU-stage total; every other bench row keeps BENCH_TIMEOUT_S."""
     sweep = ("python", "-I", "-m", "jepa_mu.runner.sweep")
     ops = frozenset({"--root", "--runs-root"})
     want = {
@@ -1788,8 +1796,12 @@ def test_bench_regex_lookup():
         "p3-cap-audiomnist-b2": (*sweep, "cap", "p3-cap-audiomnist-b2"),
         P7: ("python", "-I", "-m", "jepa_mu.eval.stage", "reeval", "--phase", "p7"),
     }
+    assert q.P7_REEVAL_TIMEOUT_S == 37800.0 == 1.5 * 7 * 3600
     for rid, argv in want.items():
-        assert q.bench_command(rid) == q.BenchCommand(argv, ops, charged=False), rid
+        timeout = q.P7_REEVAL_TIMEOUT_S if rid == P7 else q.BENCH_TIMEOUT_S
+        cmd = q.BenchCommand(argv, ops, charged=False, timeout_s=timeout)
+        assert q.bench_command(rid) == cmd, rid
+        assert [make(m) for p, make in q.BENCH_PATTERNS if (m := p.fullmatch(rid))] == [cmd]
         assert q._BENCH_ID_RE.fullmatch(rid)
     unknown = (
         "p6-lrsel-cifar100-b1-jepa", "p1-lrsel-forda-b1-jepa", "p2-lrsel-forda-b4-jepa",
@@ -1815,6 +1827,25 @@ def test_bench_regex_lookup():
         ),
     }
     assert all(q.bench_command(k) is v and v.charged for k, v in q.BENCH_COMMANDS.items())
+    assert all(v.timeout_s == q.BENCH_TIMEOUT_S for v in q.BENCH_COMMANDS.values())
+
+
+def test_bench_row_hangs_on_its_commands_timeout(h, monkeypatch):
+    """R-T22b: a bench row writes no heartbeat, so it is hung once it outlives its own command's
+    timeout_s. Here p7-reeval's is cut to 1 s: its first attempt is killed as hung and retried;
+    the lrsel row beside it, at BENCH_TIMEOUT_S, outlives that 1 s untouched."""
+    pattern, make = q.BENCH_PATTERNS[2]
+    assert pattern.fullmatch(P7)
+    short = (pattern, lambda m: dataclasses.replace(make(m), timeout_s=1.0))
+    monkeypatch.setattr(q, "BENCH_PATTERNS", (*q.BENCH_PATTERNS[:2], short))
+    h.plans[P7] = [{"silent": True, "sleep": 60}, {"silent": True}]
+    h.plans[LRSEL] = [{"silent": True, "sleep": 1.5}]
+    assert h.run(h.queue_file([_cpu_row(0, P7), _cpu_row(1, LRSEL)])) == q.QUEUE_OK
+    first, second = _history(h, P7)
+    assert (first["cause"], second["state"]) == ("hang", "done")
+    (entry,) = _history(h, LRSEL)
+    assert (entry["state"], entry["cause"]) == ("done", "ok") and entry["wall_s"] > 1.0
+    assert h.launched == [P7, P7, LRSEL]
 
 
 def _phase2_argv(row, *, device=None, data_root=None, runs_root=None, budget_path=None):
@@ -2073,6 +2104,50 @@ def test_reconcile_evaluating_dead_staged_reruns(h, tmp_path):
     assert h.status(T)["state"] == "gc" and len(h.results()) == 17
 
 
+def test_stale_rows_set_aside_on_every_relaunch(h):
+    """Minor 4: a grid run relaunched with uncommitted rows.csv has it set aside first, whatever
+    finished its attempt. Here: the launch record of a SIGKILLed queue (T's child died after
+    staging), and a crash the queue watched (T2's child staged, then exited 1). The rows are
+    renamed, never committed or deleted, and the stage re-makes them after the exit 0."""
+    root = h.grid_root()
+    for rid in (T, T2):
+        grid_config(root, rid)
+        h.stage_plans[rid] = [{"rows": h.rows_file(rid, jepa_rows(rid))}]
+    tdir = h.runs / T
+    tdir.mkdir(parents=True)
+    rio.stage_rows(tdir, jepa_rows(T))
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    now, boot, susp = time.monotonic(), current_boot_id(), suspend_offset()
+    when = "2026-11-19T00:00:00.000Z"
+    write_status(
+        tdir, run_id=T, state="evaluating", pid=dead.pid, pid_starttime=1, boot_id=boot,
+        attempts=1, launch_mono=now - 50.0, launch_utc=when, mono_s=now - 20.0,
+        susp_offset_start=susp,
+    )  # fmt: skip
+    record = {
+        "run_id": T, "attempt": 1, "pgid": dead.pid, "pgid_starttime": 1, "boot_id": boot,
+        "launch_mono": now - 50.0, "launch_utc": when, "susp_offset_start": susp,
+    }  # fmt: skip
+    (h.runs / q.RECORD_NAME).write_text(json.dumps(record), encoding="utf-8")
+    scratch = h.tmp / "elsewhere" / T2  # stage_rows wants a directory named for the run
+    scratch.mkdir(parents=True)
+    rio.stage_rows(scratch, jepa_rows(T2))
+    t2_rows = (scratch / rio.STAGED).read_text(encoding="utf-8")
+    h.plans[T] = [{"files": {"train_summary.json": summary()}}]
+    h.plans[T2] = [{"files": {rio.STAGED: t2_rows}, "rc": 1}, {"files": h.plans[T][0]["files"]}]
+    assert h.run(h.queue_file([_grid_row(0, T), _grid_row(1, T2)])) == q.QUEUE_OK
+    assert h.launched == [T, T2, T2] and h.staged == [T, T2]
+    for rid in (T, T2):
+        first, second = _history(h, rid)
+        assert (first["attempt"], first["state"], second["state"]) == (1, "interrupted", "done")
+        (note,) = _notes(h, rid, "stale_rows_set_aside")
+        assert (note["path"], note["attempt"]) == ("rows.stale-a1.csv", 1)
+        assert h.status(rid)["state"] == "gc"
+    assert (h.runs / T2 / "rows.stale-a1.csv").read_text(encoding="utf-8") == t2_rows
+    assert len(h.results()) == 34
+
+
 # ----------------------------------------------------------------- the evaluation actions
 
 
@@ -2194,6 +2269,71 @@ def test_reeval_lock_held_skips(h):
     assert h.status(T2)["state"] == "gc"
 
 
+def test_stage_wait_is_bounded(h):
+    """R-T22a (i): a stage past stage_timeout_s gets SIGTERM, then SIGKILL after term_grace_s,
+    both to its pid (it is in the queue's own group). The row is blocked (cause re_eval, the
+    reason naming stage.log) and the queue halts before the next row. The restart re-runs it."""
+    grid_config(h.grid_root(), T)
+    qf = h.queue_file([_grid_row(0, T), _row(1, B)])
+    h.plans[T] = [{"files": {"train_summary.json": summary()}}]
+    h.stage_plans[T] = [
+        {"ignore_term": True, "wait_for": str(h.tmp / NEVER)},
+        {"rows": h.rows_file(T, jepa_rows(T))},
+    ]
+    t0 = time.monotonic()
+    assert h.run(qf, stage_timeout_s=3.0) == q.QUEUE_HALT
+    assert time.monotonic() - t0 < TIMEOUT_S
+    st = h.status(T)
+    assert (st["state"], st["cause"]) == ("blocked", "re_eval")
+    assert "3 s" in st["blocked_reason"] and q.STAGE_LOG in st["blocked_reason"]
+    assert (h.runs / T / "fake_stage_term").exists()  # SIGTERM first ...
+    assert h.stage_procs[0].returncode == -signal.SIGKILL  # ... then SIGKILL
+    (note,) = _notes(h, T, "re_eval")
+    assert (note["rc"], note["timed_out"]) == (-signal.SIGKILL, True) and note["wall_s"] >= 3.0
+    assert h.launched == [T]
+
+    assert h.run(qf) == q.QUEUE_OK
+    assert h.launched == [T, B] and h.staged == [T, T]
+    assert h.status(T)["state"] == "gc" and len(h.results()) == 17
+    assert [n["timed_out"] for n in _notes(h, T, "re_eval")] == [True, False]
+
+
+def test_held_lock_halts_once_nothing_else_can_launch(h):
+    """R-T22a (ii): a held run lock's deferral is timed from the row's first one (an injected
+    clock). While another row can launch the queue never halts over it. Once nothing else can and
+    the oldest deferral is STAGE_TIMEOUT_S old, that row is blocked (cause re_eval, naming the
+    holder's pid) and the queue halts. A restart waits that long again; with the holder gone, it
+    goes on."""
+    grid_config(h.grid_root(), T)
+    holder = h.hold_lock(h.done_run(T))
+    h.stage_plans[T] = [{"rows": h.rows_file(T, jepa_rows(T))}]
+    qf = h.queue_file([_grid_row(0, T), _row(1, B)])
+    ticks = itertools.count(0.0, 6000.0)  # each reading is 6000 s after the one before
+    assert h.run(qf, clock=lambda: next(ticks)) == q.QUEUE_HALT
+    assert h.launched == [B] and h.sleeps == []  # B launched first, though T was overdue
+    st = h.status(T)
+    assert (st["state"], st["cause"]) == ("blocked", "re_eval")
+    assert st["blocked_reason"].startswith(
+        f"run lock held by pid {holder.pid} for > 5400 s with nothing else to launch: "
+        f"kill {holder.pid} or let it finish, then restart"
+    )
+
+    now = [0.0]
+
+    def sleep(s):
+        h.sleeps.append(s)
+        now[0] += s
+
+    assert h.run(qf, clock=lambda: now[0], sleep=sleep) == q.QUEUE_HALT
+    assert h.sleeps == [q.REPREFLIGHT_S] * 18 and h.launched == [B] and h.staged == []
+    assert h.status(T)["cause"] == "re_eval"
+
+    holder.kill()
+    holder.wait()
+    assert h.run(qf) == q.QUEUE_OK
+    assert h.staged == [T] and h.status(T)["state"] == "gc"
+
+
 def test_reeval_dies_with_queue(h):
     """The stage runs in the queue's own process group (no start_new_session), so a SIGKILL of
     that group leaves no stage behind to race a restarted queue on the same run directory."""
@@ -2307,6 +2447,33 @@ def test_throughput_halt(h):
     assert h.status(s0)["state"] == "gc" and h.launched[-1] == C
 
 
+def test_throughput_nan_ratio_never_halts(h):
+    """Minor 2: a CUDA run that diverged inside epoch 1 logged no epoch, so its ratio is NaN. It
+    is recorded as null with nonfinite ["ratio"] and never halts. The restart after its failed
+    stage does not ask again: the null verdict is a verdict."""
+    root = h.grid_root()
+    grid_config(root, T)
+    (root / tp.THROUGHPUT_REF_REL).write_text(
+        ",".join(tp.REF_COLUMNS) + "\nforda,b1,jepa,256,1000.0,25,timing\n", encoding="utf-8"
+    )
+    diverged = summary(device="cuda", spe=12, stopped_by="diverged")
+    h.plans[T] = [
+        {"files": {"train_log.csv": "epoch,step,t_train_s\n", "train_summary.json": diverged}}
+    ]
+    h.stage_plans[T] = [{"rc": 1}, {"rows": h.rows_file(T, jepa_rows(T))}]
+    qf = h.queue_file([_grid_row(0, T)])
+    assert h.run(qf) == q.QUEUE_HALT  # the failed stage halts it, not the throughput check
+    st = h.status(T)
+    assert (st["state"], st["cause"]) == ("blocked", "re_eval")
+    want = {"ratio": None, "ref": 1000.0, "spe": 12, "halt": False, "nonfinite": ["ratio"]}
+    assert st["history"][-1]["throughput"] == want
+    (note,) = _notes(h, T, "throughput")
+    assert {k: note[k] for k in want} == want
+    assert h.run(qf) == q.QUEUE_OK
+    assert len(_notes(h, T, "throughput")) == 1 and h.staged == [T, T]
+    assert h.status(T)["state"] == "gc"
+
+
 # ----------------------------------------------------------------- uncharged rows and R5
 
 
@@ -2328,18 +2495,18 @@ def test_uncharged_row_attempts_and_notes(h):
     assert [e["state"] for e in _history(h, CAP)] == ["done"] and _notes(h, CAP, "uncharged_row")
 
 
-@pytest.mark.slow
 def test_cpu_rows_never_charged_gpu_stage_in_wall(h):
     """Review Focus 3 (R5, R10, X1): one budget.csv row per train attempt. Its wall_s covers the
-    child's whole life, its 30 s GPU stage included, and its cuda_gpu_s is the trainer's 100 with
-    nothing added. Zero rows for lrsel, cap, p7-reeval and every RE_EVAL / COMMIT_STAGED / GC,
-    even across a queue SIGKILLed mid-RE_EVAL and restarted."""
+    child's whole life, its GPU stage included (a 1 s sleep standing in for the 30 s the stage
+    records), and its cuda_gpu_s is the trainer's 100 with nothing added. Zero rows for lrsel,
+    cap, p7-reeval and every RE_EVAL / COMMIT_STAGED / GC, even across a queue SIGKILLed
+    mid-RE_EVAL and restarted."""
     grid_config(h.grid_root(), T)
     qf = h.queue_file([_cpu_row(0, LRSEL), _grid_row(1, T, depends_on=[LRSEL]),
                        _cpu_row(2, CAP, depends_on=[T]), _cpu_row(3, P7)])  # fmt: skip
     for rid in (LRSEL, CAP, P7):
         h.plans[rid] = [{"silent": True}]
-    h.plans[T] = [{"gpu_s": 100.0, "gpu_stage_s": 30.0, "life": True,
+    h.plans[T] = [{"gpu_s": 100.0, "gpu_stage_s": 30.0, "gpu_stage_sleep": 1.0, "life": True,
                    "files": {"train_summary.json": summary()}}]  # fmt: skip
     h.stage_plans[T] = [{"wait_for": str(h.tmp / NEVER)}, {"rows": h.rows_file(T, jepa_rows(T))}]
     t0 = time.monotonic()
@@ -2364,7 +2531,7 @@ def test_cpu_rows_never_charged_gpu_stage_in_wall(h):
     life = json.loads((h.runs / T / "fake_life.json").read_text())
     gpu_stage = json.loads((h.runs / T / "eval" / "gpu_stage.json").read_text())
     assert gpu_stage["wall_s"] == 30.0
-    assert time.monotonic() - t0 > float(row["wall_s"]) >= life["t1"] - life["t0"] >= 30.0
+    assert time.monotonic() - t0 > float(row["wall_s"]) >= life["t1"] - life["t0"] >= 1.0
     for rid in (LRSEL, CAP, P7):  # wall time in status/history and a note, never the ledger
         (entry,) = _history(h, rid)
         (note,) = _notes(h, rid, "uncharged_row")

@@ -68,17 +68,23 @@ Phase 3 (plan Task 22)
   queue's ``--device``, and their attempts never reach ``budget.csv``: the wall time goes into
   ``status.json`` and a ``note`` event (``what=uncharged_row``). The category ``uncharged`` is
   accepted on these rows only. Their attempt numbers come from their own history, since the
-  ledger holds none of them.
+  ledger holds none of them. Each bench row is hung after its command's ``timeout_s``:
+  ``p7-reeval`` gets :data:`P7_REEVAL_TIMEOUT_S`, the others :data:`BENCH_TIMEOUT_S`.
 * **Evaluation actions** (R6, R9). After a train row's exit 0, and at startup for every row in
   queue order, the queue runs the row's actions synchronously before the next launch, as its
   :func:`rows_state` says. ``RE_EVAL`` is the CPU stage, ``nice -n 10 ... eval.stage cpu RUN_DIR``.
   It runs in the queue's own process group, so a SIGKILLed queue takes it along. ``COMMIT_STAGED``
   is ``results_io.commit_staged``. ``GC`` is ``cache_gc.gc_run``, done only on runs that have
   expected rows (final, anchor, rand). Each action runs at most once per pass. A failure blocks the
-  row (cause ``re_eval``, ``commit_staged`` or ``gc``) and halts the queue. A run lock still held
-  (an orphan stage of a queue whose pid alone died) defers the row: it is not blocked and does
-  not halt, and the queue retries it before every launch. Its dependents wait, because
-  :func:`next_runnable` needs a dependency's rows committed (or a sweep point's record).
+  row (cause ``re_eval``, ``commit_staged`` or ``gc``) and halts the queue. A stage still running
+  after :data:`STAGE_TIMEOUT_S` gets ``SIGTERM``, then ``SIGKILL``, and is such a failure. A run
+  lock still held (an orphan stage of a queue whose pid alone died) defers the row: it is not
+  blocked and does not halt, and the queue retries it before every launch. Its dependents wait,
+  because :func:`next_runnable` needs a dependency's rows committed (or a sweep point's record).
+  Once nothing else can launch and a deferral is :data:`STAGE_TIMEOUT_S` old, that row is
+  blocked (cause ``re_eval``, the holder's pid named) and the queue halts. A grid run relaunched
+  with uncommitted rows first has its ``rows.csv`` set aside (renamed, never committed): those
+  rows came from an attempt that never got to done.
 * **Throughput** (C section 6 item 12, A10). After a CUDA grid train run's exit 0,
   ``throughput.throughput_verdict`` compares the run with G3's reference rate. Below 75 % the row
   is blocked with cause ``throughput`` and the queue halts. A table that cannot answer halts the
@@ -86,7 +92,8 @@ Phase 3 (plan Task 22)
 * **Resuming after a post-run halt.** A row blocked after its exit 0 (the four causes above) is
   never relaunched, since its training is done. Restarting the queue is the human's go-ahead:
   the row goes back to ``done`` (a ``note`` with ``what=unblocked``), and the queue retries its
-  remaining actions.
+  remaining actions. **Any** restart is the go-ahead, a reboot recovery included, so a
+  throughput halt is overridden by restarting: its verdict is never asked again.
 * **``--root``** (R21). ``results_root`` holds ``configs/`` (the frozen grid configs) and
   ``results/`` (``results.csv``, ``throughput_ref.csv``). It is passed as ``--root`` to every
   train child, CPU row and stage. ``None`` means the repository, and then no ``--root`` is passed
@@ -196,8 +203,16 @@ BACKOFF_BASE_S = 30.0
 BACKOFF_MAX_S = 600.0
 DISK_CHECK_S = 600.0  # monitor.disk: "the queue's main loop calls check every 600 s"
 # A bench child writes no heartbeat (tools/thermal_rebench.py runs a frozen 3600 s); it is
-# supervised by a wall-clock ceiling of 1.5x that duration instead.
+# supervised by a wall-clock ceiling of 1.5x that duration instead (BenchCommand.timeout_s).
 BENCH_TIMEOUT_S = 5400.0
+# p7-reeval re-runs the CPU stage over the P7 runs: 1.5x the plan's 7 h upper CPU-stage total
+# (R-T22b).
+P7_REEVAL_TIMEOUT_S = 1.5 * 7 * 3600.0
+# One run's CPU stage, and how long a held run lock may defer a row while nothing else can launch
+# (R-T22a). The plan's 1.6-7 h CPU-stage total over ~296 checkpoints is about 20-85 s a checkpoint,
+# and a run has at most 2, so 5400 s is a ~30x margin. Re-pin it from P2's measured re_eval wall_s
+# (the note events) before P3.
+STAGE_TIMEOUT_S = 5400.0
 
 # run_queue return codes
 QUEUE_OK = 0  # every row done
@@ -262,11 +277,13 @@ class BenchCommand:
 
     ``charged=False`` marks a CPU-only row (X1, R10). It launches with the GPU hidden and
     ``finish`` never charges it. It is the only kind of row that may carry the category
-    ``uncharged``."""
+    ``uncharged``. ``timeout_s`` is the wall-clock ceiling after which the row is hung (a bench
+    child writes no heartbeat)."""
 
     argv: tuple[str, ...]
     flags: frozenset[str]
     charged: bool = True
+    timeout_s: float = BENCH_TIMEOUT_S
 
 
 # The re-bench charges its own attempt (row3/rebench), so it takes the ledger path; the
@@ -283,17 +300,26 @@ BENCH_COMMANDS = {
 
 _CPU_FLAGS = frozenset({"--root", "--runs-root"})
 _SWEEP_CLI = ("python", "-I", "-m", "jepa_mu.runner.sweep")
-# The grid's CPU rows (D G-12, R11), found by pattern after BENCH_COMMANDS: (pattern, argv of the
-# id). The phases are the cell phases p2-p5 exactly: P6 has no sweep and no cap (anchors only).
-BENCH_PATTERNS: tuple[tuple[re.Pattern[str], Callable[[str], tuple[str, ...]]], ...] = (
+# The grid's CPU rows (D G-12, R11), found by pattern after BENCH_COMMANDS: (pattern, the command
+# of a match). The phases are the cell phases p2-p5 exactly: P6 has no sweep and no cap (anchors
+# only). All three run on the CPU, uncharged, and take --root and --runs-root.
+BENCH_PATTERNS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], BenchCommand]], ...] = (
     (
         re.compile(r"^p[2-5]-lrsel-([a-z0-9]+)-(b[123])-(jepa|sup)$"),
-        lambda run_id: (*_SWEEP_CLI, "lrsel", run_id),
+        lambda m: BenchCommand((*_SWEEP_CLI, "lrsel", m[0]), _CPU_FLAGS, charged=False),
     ),
-    (re.compile(r"^p[2-5]-cap-([a-z0-9]+)-(b[123])$"), lambda run_id: (*_SWEEP_CLI, "cap", run_id)),
+    (
+        re.compile(r"^p[2-5]-cap-([a-z0-9]+)-(b[123])$"),
+        lambda m: BenchCommand((*_SWEEP_CLI, "cap", m[0]), _CPU_FLAGS, charged=False),
+    ),
     (
         re.compile(r"^p7-reeval$"),
-        lambda run_id: ("python", "-I", "-m", "jepa_mu.eval.stage", "reeval", "--phase", "p7"),
+        lambda m: BenchCommand(
+            ("python", "-I", "-m", "jepa_mu.eval.stage", "reeval", "--phase", "p7"),
+            _CPU_FLAGS,
+            charged=False,
+            timeout_s=P7_REEVAL_TIMEOUT_S,
+        ),
     ),
 )
 
@@ -302,13 +328,13 @@ _BENCH_ID_RE = re.compile(r"p[0-7](?:-[a-z0-9]+)+")
 
 
 def bench_command(run_id: str) -> BenchCommand | None:
-    """The command of bench row ``run_id``: the P1 dictionary first, then :data:`BENCH_PATTERNS`
-    (flags ``--root`` and ``--runs-root``, ``charged=False``); ``None`` for an unknown id."""
+    """The command of bench row ``run_id``: the P1 dictionary first, then the first of
+    :data:`BENCH_PATTERNS` that matches it whole; ``None`` for an unknown id."""
     if run_id in BENCH_COMMANDS:
         return BENCH_COMMANDS[run_id]
-    for pattern, argv in BENCH_PATTERNS:
-        if pattern.fullmatch(run_id):
-            return BenchCommand(argv(run_id), _CPU_FLAGS, charged=False)
+    for pattern, make in BENCH_PATTERNS:
+        if (m := pattern.fullmatch(run_id)) is not None:
+            return make(m)
     return None
 
 
@@ -997,7 +1023,9 @@ class _Queue:
     repreflight_s: float
     cooldown_s: float
     disk_every_s: float
-    bench_timeout_s: float
+    bench_timeout_s: float | None  # None: each bench command's own timeout_s
+    stage_timeout_s: float
+    clock: Callable[[], float]  # times a held run lock's deferral (R-T22a)
     commit: str
     boot: str
     root: Path  # --root: configs/ and results/ (R21)
@@ -1008,6 +1036,7 @@ class _Queue:
     _last_beat: dict[str, float] = field(default_factory=dict)  # run_id -> last readable mono_s
     by_id: dict[str, QueueRow] = field(init=False)
     deferred: dict[str, QueueRow] = field(default_factory=dict)  # rows whose run lock was held
+    deferred_since: dict[str, float] = field(default_factory=dict)  # run_id -> first deferral
     _lock_noted: set[str] = field(default_factory=set)  # the held-lock note: once per row
 
     def __post_init__(self) -> None:
@@ -1138,6 +1167,8 @@ class _Queue:
         run_dir = self.run_dir(row)
         if run_lock_held(run_dir):
             return self.halt_locked(row, run_dir)
+        if (run_dir / results_io.STAGED).is_file() and self.rows_state_of(row) == "staged":
+            self.set_aside_staged(row, run_dir)  # an attempt that never got to done staged them
         run_dir.mkdir(parents=True, exist_ok=True)
         write_status(run_dir, run_id=row.run_id, state="preflight")
         if not self.preflight_gate(row, run_dir):
@@ -1217,11 +1248,15 @@ class _Queue:
             return True  # already gone and reaped: nothing left to kill wrongly
 
     def hung(self, row: QueueRow, run_dir: Path, launch_mono: float) -> bool:
-        """Heartbeat older than ``hang_s`` (bench rows: running longer than ``bench_timeout_s``).
-        An unreadable ``status.json`` does not stop the clock: it runs on from the last good beat."""
+        """Heartbeat older than ``hang_s`` (bench rows: running longer than their command's
+        ``timeout_s``, or ``bench_timeout_s`` when one is given). An unreadable ``status.json``
+        does not stop the clock: it runs on from the last good beat."""
         now = time.monotonic()
         if row.kind == "bench":
-            return now - launch_mono > self.bench_timeout_s
+            if (limit := self.bench_timeout_s) is None:
+                cmd = bench_command(row.run_id)  # read_queue refused a bench row without one
+                limit = BENCH_TIMEOUT_S if cmd is None else cmd.timeout_s
+            return now - launch_mono > limit
         try:
             mono = (read_status(run_dir) or {}).get(F_MONO)
         except StatusError as e:
@@ -1684,6 +1719,24 @@ class _Queue:
                 "stage?); its dependents wait, and it is retried before every launch",
             )
         self.deferred[row.run_id] = row
+        if row.run_id not in self.deferred_since:
+            self.deferred_since[row.run_id] = self.clock()
+
+    def deferral_expired(self) -> int | None:
+        """With nothing else to launch (R-T22a): the oldest deferral, once ``stage_timeout_s``
+        old, blocks its row (cause ``re_eval``) and halts the queue. Never called while another
+        row can launch."""
+        run_id = min(self.deferred, key=lambda rid: self.deferred_since[rid])
+        if self.clock() - self.deferred_since[run_id] < self.stage_timeout_s:
+            return None
+        row = self.deferred[run_id]
+        run_dir = self.run_dir(row)
+        pid = run_lock_holder(run_dir)
+        reason = (
+            f"run lock held by pid {pid} for > {self.stage_timeout_s:g} s with nothing else to "
+            f"launch: kill {pid} or let it finish, then restart"
+        )
+        return self.block_after_run(row, run_dir, RE_EVAL, reason)
 
     def evaluate(self, row: QueueRow, run_dir: Path) -> int | None:
         """The evaluation actions of a done row, as its :func:`rows_state` says, until its rows
@@ -1744,15 +1797,41 @@ class _Queue:
                 "(no new session), or a SIGKILLed queue would leave it running"
             )
             return self.block_after_run(row, run_dir, RE_EVAL, reason)
-        rc = proc.wait()
+        try:
+            rc, timed_out = proc.wait(timeout=self.stage_timeout_s), False
+        except subprocess.TimeoutExpired:
+            rc, timed_out = self.stop_stage(row, proc), True
         wall_s = time.monotonic() - t0
-        event(run_dir, "note", "queue", what=RE_EVAL, rc=rc, wall_s=wall_s)
+        event(run_dir, "note", "queue", what=RE_EVAL, rc=rc, wall_s=wall_s, timed_out=timed_out)
+        log = run_dir / STAGE_LOG
+        if timed_out:
+            reason = (
+                f"the CPU stage ran past {self.stage_timeout_s:g} s and was stopped (see {log})"
+            )
+            return self.block_after_run(row, run_dir, RE_EVAL, reason)
         if rc != 0:
             return self.block_after_run(
-                row, run_dir, RE_EVAL, f"the CPU stage exited {rc} (see {run_dir / STAGE_LOG})"
+                row, run_dir, RE_EVAL, f"the CPU stage exited {rc} (see {log})"
             )
         self.say(row.run_id, f"{RE_EVAL}: CPU stage done in {wall_s:.0f} s")
         return None
+
+    def stop_stage(self, row: QueueRow, proc: subprocess.Popen) -> int:
+        """A stage past ``stage_timeout_s`` (R-T22a): ``SIGTERM``, then ``SIGKILL`` after
+        ``term_grace_s``. Both go to its pid, never to a group: the stage is in the queue's own
+        group. Returns its exit code."""
+        self.say(
+            row.run_id,
+            f"{RE_EVAL}: CPU stage past {self.stage_timeout_s:g} s: SIGTERM to pid {proc.pid}, "
+            f"SIGKILL after {self.term_grace_s:g} s",
+        )
+        proc.terminate()
+        try:
+            return proc.wait(timeout=self.term_grace_s)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            self.say(row.run_id, "SIGKILL sent")
+            return proc.wait()
 
     @staticmethod
     def _in_queue_group(proc: subprocess.Popen) -> bool:
@@ -1785,17 +1864,22 @@ class _Queue:
         return None
 
     def retry_deferred(self) -> int | None:
-        """Before each launch: the rows a held run lock deferred, once more each."""
+        """Before each launch: the rows a held run lock deferred, once more each. A row that got
+        through loses its deferral time, so a later deferral is timed afresh."""
         for row in list(self.deferred.values()):
             del self.deferred[row.run_id]  # defer() puts it back if the lock is still held
             code = self.post_run(row)
             if code is not None:
                 return code
+            if row.run_id not in self.deferred:
+                del self.deferred_since[row.run_id]
         return None
 
     def set_aside_staged(self, row: QueueRow, run_dir: Path) -> None:
-        """A dead ``evaluating`` child's ``rows.csv`` is renamed, never committed and never
-        deleted. The rows are re-made by the stage after the run's next exit 0."""
+        """Before a relaunch, the uncommitted ``rows.csv`` of an attempt that never got to done
+        (a child that died or was killed after staging, whichever path finished its attempt) is
+        renamed, never committed and never deleted. The stage re-makes the rows after the run's
+        next exit 0."""
         attempt = (read_status(run_dir) or {}).get(F_ATTEMPTS)
         dst = run_dir / f"rows.stale-a{attempt}.csv"
         n = 2
@@ -1833,11 +1917,9 @@ class _Queue:
                 write_status(run_dir, run_id=row.run_id, state="blocked", blocked_reason=reason)
                 self.say(row.run_id, f"blocked: {reason}; halting")
                 return QUEUE_HALT
-            # RE_EVAL on a dead evaluating child: set its rows aside, then finish the attempt like
-            # any dead child's (a relaunch follows; the stage re-runs after its exit 0).
+            # RE_EVAL on a dead evaluating child: finish the attempt like any dead child's. The
+            # relaunch sets its rows aside (attempt), and the stage re-runs after its exit 0.
             rerun = action == RE_EVAL and (read_status(run_dir) or {}).get(F_STATE) == "evaluating"
-            if rerun:
-                self.set_aside_staged(row, run_dir)
             if rerun or action in (ADOPT, HANG_KILL, RESUME, RESTART):
                 out = self.reconcile_status(row, run_dir, action)
                 if out.state == "blocked":  # a refusal: never fall through to a relaunch
@@ -1861,6 +1943,9 @@ class _Queue:
             if row is None:
                 if not self.deferred:
                     break
+                code = self.deferral_expired()
+                if code is not None:
+                    return code
                 self.say(
                     "-",
                     f"nothing to launch while {sorted(self.deferred)} wait for their run lock; "
@@ -1928,10 +2013,12 @@ def run_queue(
     repreflight_s: float = REPREFLIGHT_S,
     cooldown_s: float = COOLDOWN_S,
     disk_every_s: float = DISK_CHECK_S,
-    bench_timeout_s: float = BENCH_TIMEOUT_S,
+    bench_timeout_s: float | None = None,
     out: Callable[[str], None] | None = None,
     results_root: Path | None = None,
     stage_launch: Callable[[Path], subprocess.Popen] | None = None,
+    stage_timeout_s: float = STAGE_TIMEOUT_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """Run the queue to the end; return a ``QUEUE_*`` code (see the module docstring).
 
@@ -1942,7 +2029,10 @@ def run_queue(
     ``commit`` is the queue's start commit when the caller has already read ``HEAD`` (default:
     ``head(repo_root)`` now); every launch and stage first checks ``head(repo_root)`` against it.
     ``sleep`` is used for the long waits only (backoff, cooldown, re-preflight, a held run lock);
-    supervision polls with real time. ``results_root`` is the ``--root`` (R21), holding
+    supervision polls with real time. ``bench_timeout_s`` overrides every bench row's
+    ``BenchCommand.timeout_s`` (``None``: each command's own). ``stage_timeout_s`` bounds the CPU
+    stage's wait and a held run lock's deferral; ``clock`` times that deferral (R-T22a).
+    ``results_root`` is the ``--root`` (R21), holding
     ``configs/`` and ``results/``. ``None`` reads the queue's own ``repo_root``, which in
     production is the repository. Relative ``budget_path``, ``runs_root`` and ``results_root``
     resolve against ``repo_root`` (:func:`repo_path`)."""
@@ -1983,6 +2073,8 @@ def run_queue(
             cooldown_s=cooldown_s,
             disk_every_s=disk_every_s,
             bench_timeout_s=bench_timeout_s,
+            stage_timeout_s=stage_timeout_s,
+            clock=clock,
             commit=commit,
             boot=current_boot_id(),
             root=results_root or repo_root,

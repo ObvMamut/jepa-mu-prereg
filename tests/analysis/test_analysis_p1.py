@@ -8,7 +8,8 @@ write, so these tests pin what ``analysis.p1`` reads without running the loop or
 The builders live in ``tests/fixtures/p1_runs.py`` (plan Task 7), shared with the G3 tests. Task 7
 adds the S-pilot reader, A14's late window (RD-D6, attempts per R18) and ``p1_complete``.
 ``analysis.p1`` imports ``runner.run`` (for ``read_status``) and ``runner.queue`` (for
-``read_queue``); ``runner/*`` must never import ``analysis`` (an import cycle).
+``read_queue``). Against an import cycle, the run path (queue, run, budget, throughput) imports
+only ``analysis.results_io``; ``runner.grid`` also reads the G3 record and frozen readings.
 """
 
 import csv

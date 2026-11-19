@@ -27,6 +27,18 @@ every child, CPU row and stage reads and writes (default: the repository, with n
 passed on). A CPU queue must not write the real ``results/`` or ``configs/derived/``, so
 ``--device cpu`` is also refused (exit 2) unless ``--root`` names a scratch tree. See
 ``jepa_mu.runner.queue`` for what the queue does.
+
+Resuming after a post-run halt. A row whose training ended done can still halt the queue after
+it: the throughput check (cause ``throughput``, its run mean below 75 % of G3's reference, or a
+check that could not answer), or a failed evaluation action (cause ``re_eval``, ``commit_staged``
+or ``gc``; the CPU stage's output is in ``runs/<run_id>/stage.log``). The row's ``status.json``
+says why in ``blocked_reason``, and the throughput verdict is on its last ``history`` entry. Such
+a row is never retrained. To resume, run this same command again. The restart is the go-ahead:
+the row goes back to ``done`` (a ``note`` event with ``what=unblocked``), and only what was left
+after its training runs. **Any restart counts as the go-ahead, a reboot recovery included.** A
+throughput halt is therefore overridden simply by restarting, because its verdict is recorded on
+the attempt and never asked again. Anything to change about the row (retiring its run directory,
+editing the queue file) must happen before that restart.
 """
 
 from __future__ import annotations

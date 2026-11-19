@@ -42,15 +42,32 @@ def _module_name(path: Path) -> str:
     return ".".join(parts)
 
 
-def _imported_names(source: str, module: str, is_package: bool) -> set[tuple[str, int]]:
+def _is_type_checking(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _imported_names(
+    source: str, module: str, is_package: bool, *, type_checking: bool = True
+) -> set[tuple[str, int]]:
     """``{(absolute name, line)}`` of every static import (inside functions too).
 
     ``from p import n`` yields both ``p`` and ``p.n``: the caller keeps what resolves to a file.
-    Relative imports are resolved against ``module``.
+    Relative imports are resolved against ``module``. ``type_checking=False`` leaves out the
+    body of an ``if TYPE_CHECKING:`` block, which never runs.
     """
     package = module if is_package else module.rpartition(".")[0]
+    tree = ast.parse(source)
+    skip: set[int] = set()
+    if not type_checking:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.If) and _is_type_checking(node.test):
+                skip.update(id(n) for stmt in node.body for n in ast.walk(stmt))
     names: set[tuple[str, int]] = set()
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
+        if id(node) in skip:
+            continue
         if isinstance(node, ast.Import):
             names.update((a.name, node.lineno) for a in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -188,6 +205,89 @@ def test_phase3_tools_never_import_predict():
         if hits:
             offenders[p.name] = hits
     assert not offenders, f"tools import mu.predict / mu.verify in-process: {offenders}"
+
+
+# --------------------------------------------------------------------------- the run path (Task 22)
+
+ANALYSIS = "jepa_mu.analysis"
+RESULTS_IO = "jepa_mu.analysis.results_io"
+# The run path (queue, run, budget, throughput) imports only analysis.results_io. runner.grid is
+# the offline config generator (tools/gen_configs.py at G3), never on the queue or run path: it
+# also reads the G3 record and the frozen readings.
+GRID = "jepa_mu.runner.grid"
+NOT_UNDER_RESULTS_IO = ("jepa_mu.runner.queue", "jepa_mu.runner.run", GRID, "jepa_mu.mu")
+
+
+def _module_of(name: str) -> str:
+    """The module an imported name lives in: its longest dotted prefix that is a file."""
+    parts = name.split(".")
+    while parts and _module_file(".".join(parts)) is None:
+        parts.pop()
+    return ".".join(parts)
+
+
+def test_runner_imports_only_results_io_from_analysis():
+    """Rule (a): every ``jepa_mu.runner`` module but ``runner.grid`` imports, from the analysis
+    package, ``analysis.results_io`` and nothing else, at module level or inside a function."""
+    files = {_module_name(p): p for p in sorted((PACKAGE_DIR / "runner").rglob("*.py"))}
+    assert {"jepa_mu.runner.queue", "jepa_mu.runner.run", GRID} <= set(files)
+    offenders, grid_reads = {}, set()
+    for module, p in files.items():
+        names = _imported_names(p.read_text(encoding="utf-8"), module, p.name == "__init__.py")
+        got = {_module_of(n) for n, _ in names if n == ANALYSIS or n.startswith(ANALYSIS + ".")}
+        extra = got - {ANALYSIS, RESULTS_IO}
+        if module == GRID:
+            grid_reads = extra
+        elif extra:
+            offenders[p.relative_to(REPO).as_posix()] = sorted(extra)
+    assert not offenders, f"runner modules import analysis beyond results_io: {offenders}"
+    assert grid_reads, (
+        "runner.grid no longer imports analysis beyond results_io: drop its exemption"
+    )
+
+
+def test_results_io_closure_stays_off_the_run_path():
+    """Rule (b): the static import closure of ``analysis.results_io`` (every import, function-level
+    ones too, followed transitively with each module's parent packages) holds no
+    ``runner.queue``, ``runner.run``, ``runner.grid`` or ``jepa_mu.mu`` module. So the queue's
+    import of it can never close a cycle, nor pull the trainer or μ into the queue process.
+    Only ``if TYPE_CHECKING:`` bodies are left out: they never run (results_io names
+    ``runner.resolve.RunConfig`` there, for its annotations)."""
+    seen: set[str] = set()
+    todo = [RESULTS_IO]
+    while todo:
+        module = todo.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        parts = module.split(".")
+        todo += [".".join(parts[:i]) for i in range(1, len(parts))]  # import runs each __init__
+        p = _module_file(module)
+        names = _imported_names(
+            p.read_text(encoding="utf-8"), module, p.name == "__init__.py", type_checking=False
+        )
+        todo += [_module_of(n) for n, _ in names if n.startswith("jepa_mu.") and _module_of(n)]
+    assert {RESULTS_IO, "jepa_mu.runner.plan"} <= seen
+    bad = sorted(
+        m for m in seen if any(m == f or m.startswith(f + ".") for f in NOT_UNDER_RESULTS_IO)
+    )
+    assert not bad, f"analysis.results_io reaches the run path: {bad}"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("if TYPE_CHECKING:\n    import jepa_mu.runner.queue\n", set()),
+        ("if typing.TYPE_CHECKING:\n    pass\nelse:\n    import jepa_mu.runner.run\n", {"run"}),
+        ("def f():\n    from jepa_mu.runner import queue\n", {"queue"}),
+        ("try:\n    import jepa_mu.runner.run\nexcept ImportError:\n    pass\n", {"run"}),
+    ],
+)
+def test_closure_detector_skips_only_type_checking(source, expected):
+    names = _imported_names(source, "jepa_mu.analysis.x", False, type_checking=False)
+    assert {_module_of(n) for n, _ in names} - {"jepa_mu.runner"} == {
+        f"jepa_mu.runner.{m}" for m in expected
+    }
 
 
 # --------------------------------------------------------------------------- R15 (test split)

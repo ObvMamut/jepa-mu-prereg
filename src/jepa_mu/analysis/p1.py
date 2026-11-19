@@ -7,8 +7,10 @@ reads run directories (no log is repaired, nothing is trained), and it imports n
 training loop: they write the files below, and their formats are the contract. The runner's
 passive modules are imported (``runner.budget``, ``runner.resolve``, ``runner.plan``), and so are
 ``runner.queue.read_queue`` and ``runner.run.read_status``, for ``p1_complete``: a state is read
-through the runner's own readers, never re-parsed here. The dependency runs one way: ``runner/*``
-must never import ``analysis`` (an import cycle).
+through the runner's own readers, never re-parsed here. The dependency runs one way, or it would be
+an import cycle: the run path (queue, run, budget, throughput) imports only
+``analysis.results_io``; ``runner.grid`` also reads the G3 record and frozen readings
+(``tests/test_phase3_guards.py``).
 
 What a run directory holds (what is read here)
 ----------------------------------------------

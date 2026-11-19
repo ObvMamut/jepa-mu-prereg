@@ -1047,7 +1047,13 @@ stateDiagram-v2
   any path (`..` and symlinks resolved), and needs an explicit scratch ledger.
   *Why:* on the CPU the loop's meter measures CPU seconds, the ledger has no device column, and
   a forgotten flag in a rehearsal would put CPU seconds into the GPU-hour totals that the
-  spend tests read.
+  spend tests read. *Nor the real results (Task 22, R21):* `--root DIR` holds the `configs/`
+  and `results/` that every child, CPU row and stage reads and writes (default: the
+  repository, and then no `--root` is passed on). `--device cpu` also refuses to start
+  (exit 2) without `--root`, or with a `--root` that is the repository by any path, and needs
+  a scratch tree. *Why:* a CPU rehearsal's rows would otherwise be appended to the study's
+  `results/results.csv`, which is append-only for the life of the study, and its configs
+  written into the real `configs/derived/`.
 
 #### The run child (`runner.run`, as built; ledger rulings for Task 14b and 15b; Flag 22)
 

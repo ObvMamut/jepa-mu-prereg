@@ -30,8 +30,10 @@ projected from sc35's measurements). The comparison is with the **raw** pilot ra
 it. If the thermal factor D is below 0.85 at G3, the user rules whether to use ref x D (X8);
 nothing here applies D.
 
-``runner`` never imports ``analysis``. So :data:`REF_COLUMNS` and :data:`SC_VARIANTS` restate Task
-18's values as a data contract, and a test pins them equal to ``analysis.g3_cost``'s.
+The run path (queue, run, budget, throughput) imports only ``analysis.results_io``; ``runner.grid``
+also reads the G3 record and frozen readings (``tests/test_phase3_guards.py``). So
+:data:`REF_COLUMNS` and :data:`SC_VARIANTS` restate Task 18's values as a data contract, and a test
+pins them equal to ``analysis.g3_cost``'s.
 
 Refusals (R-T19a, R-T19b)
 -------------------------

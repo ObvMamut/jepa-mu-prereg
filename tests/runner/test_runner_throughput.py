@@ -5,9 +5,11 @@ Spec: 05:1035-1039 (the 75% stop), 06:516-518 (the 60% alert, tested in
 R12.
 
 ``results/throughput_ref.csv`` is Task 18's layout (``analysis.g3_cost.REF_COLUMNS``), written by
-Task 28's ``write_g3``. ``runner`` never imports ``analysis``, so ``runner.throughput`` restates
-the layout, and these tests (which may import anything) pin the two equal and read a table that
-``analysis.g3_cost.ref_table`` itself produced. Every other table is a fixture CSV in ``tmp_path``.
+Task 28's ``write_g3``. The run path (queue, run, budget, throughput) imports only
+``analysis.results_io``; ``runner.grid`` also reads the G3 record and frozen readings. So
+``runner.throughput`` restates the layout, and these tests (which may import anything) pin the
+two equal and read a table that ``analysis.g3_cost.ref_table`` itself produced. Every other table
+is a fixture CSV in ``tmp_path``.
 The grid configs come from ``fixtures.grid_root``, typed through the real resolver.
 """
 
@@ -74,8 +76,8 @@ def write_train_log(run_dir: Path, rows: list[dict]) -> Path:
 
 
 def test_ref_columns_pinned_to_g3_cost():
-    """REF_COLUMNS and SC_VARIANTS restate analysis.g3_cost's (runner never imports analysis);
-    the table sits where R12 puts it."""
+    """REF_COLUMNS and SC_VARIANTS restate analysis.g3_cost's (the run path imports only
+    analysis.results_io); the table sits where R12 puts it."""
     assert tp.REF_COLUMNS == g3_cost.REF_COLUMNS
     assert dict(tp.SC_VARIANTS) == dict(g3_cost.SC_VARIANTS)
     assert tp.THROUGHPUT_REF_CSV == REPO_ROOT / "results/throughput_ref.csv"
