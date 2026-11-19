@@ -210,12 +210,40 @@ def test_rewrite_replaces_cache_and_removes_stale_dirs(run_dir):
     assert sorted(p.name for p in features.iterdir()) == [".hfix.tmp-5", "primary"]
 
 
-def test_rewrite_keeps_audit_sidecars(run_dir):
+def test_audit_carried_only_for_same_weights(run_dir):
+    """A same-weights rewrite (the determinism re-run) keeps the audit; other weights, or an old
+    cache with no valid meta, drop it: a stale audit never sits next to new weights."""
     d = write_cache(run_dir, "primary", _arrays(), _meta())
-    (d / "audit.npz").write_bytes(b"npz")
-    (d / "audit.json").write_text("{}")
-    write_cache(run_dir, "primary", _arrays(), _meta())
+
+    def plant():
+        (d / "audit.npz").write_bytes(b"npz")
+        (d / "audit.json").write_text("{}")
+        (d / "notes.txt").write_text("other")
+
+    def audit_files():
+        return sorted(p.name for p in d.iterdir() if p.name.startswith("audit"))
+
+    plant()
+    write_cache(run_dir, "primary", _arrays(), _meta())  # same weights
+    assert audit_files() == ["audit.json", "audit.npz"]
     assert (d / "audit.npz").read_bytes() == b"npz" and (d / "audit.json").read_text() == "{}"
+    assert not (d / "notes.txt").exists()  # only the audit sidecars are carried
+
+    write_cache(run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64))  # other weights
+    assert audit_files() == []
+
+    plant()
+    write_cache(run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64))  # same, again
+    assert audit_files() == ["audit.json", "audit.npz"]
+
+    (d / "meta.json").unlink()  # old meta missing: nothing vouches for the audit
+    write_cache(run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64))
+    assert audit_files() == []
+
+    plant()
+    (d / "meta.json").write_text("not json")  # old meta invalid
+    write_cache(run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64))
+    assert audit_files() == []
 
 
 def test_missing_cache_dir_is_incomplete(run_dir):

@@ -18,9 +18,10 @@ renames the tmp dir into place, fsyncs ``features/`` and only then deletes the o
 at any point leaves either the old cache whole (its recorded ``array_sha256`` is what the G-A5
 determinism check compares a re-extraction against) or the new one whole; the one window where
 ``features/{checkpoint}/`` is missing reads as "incomplete". ``write_cache`` and ``gc_cache``
-remove stale ``.{checkpoint}.tmp-*`` and ``.{checkpoint}.old-*`` dirs. Files in the old directory
-that are not cache files (``audit.npz``, ``audit.json``) are carried into the new one, so the audit
-stage must rewrite them after any ``write_cache``.
+remove stale ``.{checkpoint}.tmp-*`` and ``.{checkpoint}.old-*`` dirs. ``audit.npz`` and
+``audit.json`` are carried into the new directory only if the old meta is valid and pins the same
+``weights_sha256`` as the new one (a same-weights re-extraction); otherwise they are dropped, and the
+audit stage must write them again.
 
 **Contract for the evaluation stage (Task 27).** Treat both ``cache_complete(...) == False`` and a
 ``StaleCache`` from ``load_cache`` as "re-extract", and call ``read_meta`` **before** re-extracting:
@@ -57,6 +58,7 @@ from jepa_mu.utils.log import atomic_write_bytes, fsync_dir
 CHECKPOINTS = ("primary", "hfix")
 SPLITS = ("train", "val", "test")
 ARRAY_NAMES = (*SPLITS, *(f"{s}_y" for s in SPLITS))
+AUDIT_FILES = ("audit.npz", "audit.json")  # written by the audit stage, kept by gc
 
 # What the caller states about the extraction (``write_cache`` adds the rest).
 _CALLER_KEYS = (
@@ -186,10 +188,14 @@ def write_cache(
         tmp.mkdir()
         for k in ARRAY_NAMES:
             atomic_write_bytes(tmp / f"{k}.npy", blobs[k])
-        if final.is_dir():  # keep the audit sidecars; they are not part of the swap
-            for p in sorted(final.iterdir()):
-                if p.is_file() and p.name != "meta.json" and p.suffix != ".npy":
-                    atomic_write_bytes(tmp / p.name, p.read_bytes())
+        # The audit sidecars are not part of the swap. Carry them over only for a same-weights
+        # re-extraction (the determinism re-run), where they stay valid; for other weights, or an
+        # old cache whose meta is missing or invalid, a stale audit must not sit next to new weights.
+        old_meta = read_meta(run_dir, checkpoint)
+        if old_meta is not None and old_meta["weights_sha256"] == meta["weights_sha256"]:
+            for name in AUDIT_FILES:
+                if (final / name).is_file():
+                    atomic_write_bytes(tmp / name, (final / name).read_bytes())
         atomic_write_bytes(tmp / "meta.json", canonical_json(full).encode("utf-8"))
         if final.exists():
             os.replace(final, old)
