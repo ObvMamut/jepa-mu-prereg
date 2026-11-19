@@ -104,9 +104,10 @@ def hand_replicate(rng, cells, *, empty_clusters=False):
                 if not c.benefit.complete:
                     continue
                 boot, draw = stats.resample_cell_draw(rng, c.runs)
-                rp, rs = boot.acc_p.mean(axis=1), boot.acc_s.mean(axis=1)
-                d = float(stats.cohen_d(rp.mean() - rs.mean(), stats.pooled_sd(rp, rs)))
-                out.append((c, d, draw))
+                # d* as the module defines it: cell_d on the per-run means (arm_mean, exact
+                # where a run's resampled probe seeds agree, X10b).
+                d = stats.cell_d(stats.arm_mean(boot.acc_p), stats.arm_mean(boot.acc_s))
+                out.append((c, float(d), draw))
         copies[dom] = out
     return copies, picks
 
@@ -678,7 +679,7 @@ def test_rd_b4_global_gate_by_hand(monkeypatch):
     rho = stats.spearman([c.mu for c in full], [c.benefit.d for c in full])
     rs = []
     for a_p, a_s, b_p, b_s in stats.SPLITS:
-        per = [(c.runs.acc_p.mean(axis=1), c.runs.acc_s.mean(axis=1)) for c in full]
+        per = [(stats.arm_mean(c.runs.acc_p), stats.arm_mean(c.runs.acc_s)) for c in full]
         da = [stats.half_d(p[list(a_p)], q[list(a_s)]) for p, q in per]
         db = [stats.half_d(p[list(b_p)], q[list(b_s)]) for p, q in per]
         rs.append(stats.spearman(da, db))
