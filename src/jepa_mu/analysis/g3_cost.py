@@ -1,6 +1,6 @@
 """Gate 3's cost model: P1's measurements turned into per-cell GPU-hours and the two G3 tests
 (plan Task 18; digest D G-1 to G-4 = readings RD-D1 to RD-D4, digest C G-13; rulings X1, R12 and
-the controller's fix-round-1 rulings R-T18a to R-T18d).
+the controller's rulings R-T18a to R-T18e, fix rounds 1 and 2).
 
 Why this module exists. Gate 3 decides how big the grid may be: it passes iff (i) the projected
 training matrix is <= 180 GPU-h and (ii) the all-in projection is <= 240 GPU-h (pr:2303-2310). The
@@ -25,7 +25,8 @@ per epoch, because cap_S is projected from them (RD-D1). The rates file has the 
 row but not of a timing row, and has no CUDA seconds at all, so ``Rates.load`` also reads each
 source run's ``train_log.csv``: a timing or smoke row's parts are those of the steady epoch(s)
 R13's median selects, so they sum to the rates file's epoch exactly. ``Rates`` also carries
-``launch_s`` (R-T18c), measured from the P1 attempts by ``launch_overhead_s``.
+``launch_s`` (R-T18c), measured from the P1 attempts by ``launch_overhead_s`` (their mean,
+R-T18e).
 
 The readings implemented here, each as its one recommended reading (X0.2, no switch):
 
@@ -35,7 +36,8 @@ The readings implemented here, each as its one recommended reading (X0.2, no swi
   variant (the amendment of R-T18b, below). An S run costs min(epochs_trained x S_epoch_wall/D,
   cap_S_proj_wall); the b1 S epoch is the pilot's own (its R13 median), the b2/b3 S epochs come
   from the shape pass; a censored pilot (anything but a plateau stop, divergence included) costs
-  cap_S_proj_wall; an S sweep point costs 0.25 x cap_S_proj_wall.
+  cap_S_proj_wall; an S sweep point costs 0.25 x cap_S_proj_wall. Every S final and every S
+  sweep point also pays one ``launch_s`` (R-T18c/R-T18e).
 * **RD-D2** (SC-B, SC-C). Only the step part scales, by the variant's own spe (165, 82 against
   sc35's 331): ``per_step_s x spe + val_s + snap_s + ckpt_s``. Validation stays on the full val
   split at any fraction (pr:2279), and the variants share sc35's tokenization, so the per-step
@@ -43,11 +45,12 @@ The readings implemented here, each as its one recommended reading (X0.2, no swi
 * **RD-D3** (pre-G3 spend). (i) = matrix + rows 1-3 spent (G2 debugging included); (ii) = (i) +
   projected sweeps + continuations (0 h) + the reserve spent before G3.
 * **RD-D4** (rows 13 and 14). Row 14 is 0 h: every projected epoch already contains a snapshot.
-  Row 13 is priced per probed checkpoint: extraction scaled from the R16 pass, plus the audit
-  views and the attentive deltas; the linear and kNN fits run in the uncharged CPU stage (X1), so
-  they are reported (``cpu_fit_h``) and never charged.
+  Row 13 is priced per probed checkpoint: extraction scaled from the R16 pass and ``load_s``,
+  plus the attentive deltas, the audit views and one ``launch_s`` per Arm R child; the linear
+  and kNN fits run in the uncharged CPU stage (X1), so they are reported (``cpu_fit_h``) and
+  never charged.
 
-The controller's fix-round-1 rulings:
+The controller's rulings (fix rounds 1 and 2; RD-D1 and RD-D4's texts now state c to e):
 
 * **R-T18a** (P sweep points). A sweep run has no per-epoch validation, only one at truncation
   (02:512; digest C item 7; digest D T2), so a P sweep point is ceil(cap/4) epochs (pr:2039) of
@@ -62,6 +65,10 @@ The controller's fix-round-1 rulings:
   row 13 (R-T9h), so they ride in ``planned_eval_ckpt_h``.
 * **R-T18d** (``load_s``). Each probed checkpoint pays the R16 pass's ``load_s`` (encoder build,
   checkpoint load, device move): GPU stage (X1), so in ``planned_eval_ckpt_h``.
+* **R-T18e** (the mean). ``launch_s`` is the mean, not the median, over the fresh, done P1
+  attempts. G3 projects a *total* over 270 to 366 launches, and the total of n draws is n x
+  their mean; under right skew (a slow first import, a cold disk) a median under-projects it,
+  and with test (i)'s headroom near 1.4 h that could pass a combination wrongly.
 
 Per-cell output (``CellPlan``). G3 publishes these in ``results/cells.csv``, and the phase-gate
 projection (``runner.budget.phase_projection``, RD-D8) reads them back as the planned figures, so
@@ -188,8 +195,10 @@ def p_sweep_epochs(cap_p: int) -> int:
 
 
 def launch_overhead_s(runs_root: Path, budget_csv: Path) -> float:
-    """R-T18c: the per-child launch overhead, the median over P1 attempts that started fresh of
-    (the attempt's ledger ``wall_s`` - the ``epoch_wall_s`` it logged).
+    """R-T18c/R-T18e: the per-child launch overhead, the mean over P1 attempts that started
+    fresh of (the attempt's ledger ``wall_s`` - the ``epoch_wall_s`` it logged). The mean, not
+    the median (R-T18e): G3 multiplies it by every child it launches, so it must price their
+    total, and a right-skewed sample's median would under-price it.
 
     An attempt is delimited by its ``attempt_start`` event (the queue writes one, carrying the
     ledger's attempt number, before it launches the child) and the next one; a log row belongs to
@@ -199,7 +208,8 @@ def launch_overhead_s(runs_root: Path, budget_csv: Path) -> float:
     includes a partial epoch that was never logged). What is left after its epochs is start-up
     (imports, data, model build, CUDA context), the stop-time checkpoint and final snapshot,
     which no epoch row holds, and teardown. Every P1 run counts (timing, smoke, shape, S pilot):
-    each is one child. No qualifying attempt raises: the overhead is measured, never assumed."""
+    each is one child; a run of any other phase is not P1's and does not count. No qualifying
+    attempt raises: the overhead is measured, never assumed."""
     runs_root, budget_csv = repo_path(runs_root), repo_path(budget_csv)
     ledger = {
         (r["run_id"], int(r["attempt"])): r
@@ -246,7 +256,7 @@ def launch_overhead_s(runs_root: Path, budget_csv: Path) -> float:
             f"no fresh, completed P1 attempt under {runs_root} with a row in {budget_csv}: the "
             "launch overhead cannot be measured (R-T18c)"
         )
-    return statistics.median(values)
+    return statistics.fmean(values)
 
 
 # --------------------------------------------------------------------------- rates

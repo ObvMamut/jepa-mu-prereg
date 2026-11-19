@@ -333,16 +333,30 @@ def test_readings_keep_their_pinned_detail():
             "cap_S_proj_wall",
             "shape pass",
             "0.25 x",
-            # R-T18b: the SC-B/C wall ratio is rescaled to the variant.
+            # R-T18b: the SC-B/C wall ratio is rescaled to the variant (ASCII, as every reading).
             (
-                "ratio_v = ratio_pilot × (epoch_wall(v, b1, sup) / epoch_wall(sc35, b1, sup)) ÷ "
+                "ratio_v = ratio_pilot x (epoch_wall(v, b1, sup) / epoch_wall(sc35, b1, sup)) / "
                 "(spe_v / spe_sc35)"
             ),
+            # R-T18c/R-T18e: every S child pays one launch, the measured mean.
+            "Every S final and every S sweep point also pays one per-child `launch_s`",
+            "the mean, as measured",
         ],
         "RD-B3": ["ids 2 to 7"],
         "RD-B7": ["per domain", "consistently beats", "at least 2 informative domains"],
         "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],
-        "RD-D4": ["296", "260", "n_train/45,000", "1.5-3.5 h"],
+        # D G-4, with R-T18c-e: every charged row-13 term is stated.
+        "RD-D4": [
+            "296",
+            "260",
+            "n_train/45,000",
+            "1.5-3.5 h",
+            "priced at the 2.5 h midpoint, 1/24 on each grid cell's P seed-0 primary",
+            "0.05 h over the 78 P runs",
+            "plus `load_s`",
+            "one `launch_s` (R-T18c/R-T18e, the mean, as measured) per Arm R child, 3 per grid cell",
+            "extraction, `load_s`, the audit views, the attentive fits and the Arm R launches",
+        ],
         "RD-D6": ["2,400", "3,600", "/ D"],
         "RD-D8": ["240 h", "300 h"],
     }

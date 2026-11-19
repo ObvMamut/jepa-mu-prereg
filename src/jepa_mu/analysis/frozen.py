@@ -421,13 +421,15 @@ READINGS: Mapping[str, Reading] = _readings(
         "cap_S_proj is the P run's projected `cuda_gpu_s` at its epoch cap (conservative: the "
         "real cap_S uses plateau GPU-s, which are <= that), converted to wall with the S pilot's "
         "sum of `epoch_wall_s` / sum of `gpu_s_epoch`; for an RD-D2 subsample variant (SC-B, "
-        "SC-C) that ratio is rescaled to the variant, ratio_v = ratio_pilot × (epoch_wall(v, b1, "
-        "sup) / epoch_wall(sc35, b1, sup)) ÷ (spe_v / spe_sc35), from the P1 sup shape rows, "
+        "SC-C) that ratio is rescaled to the variant, ratio_v = ratio_pilot x (epoch_wall(v, b1, "
+        "sup) / epoch_wall(sc35, b1, sup)) / (spe_v / spe_sc35), from the P1 sup shape rows, "
         "because validation does not shrink with the subsample (RD-D2). An S run costs "
         "min(`epochs_trained` x S_epoch_wall(dataset, family)/D, cap_S_proj_wall), with the stop "
         "epoch because that is what a run pays, D the thermal discount, and the b2/b3 S epochs "
         "taken from the shape pass. A censored run (`stopped_by` not `plateau`, divergence "
-        "included) costs cap_S_proj_wall; an S sweep point costs 0.25 x cap_S_proj_wall.",
+        "included) costs cap_S_proj_wall; an S sweep point costs 0.25 x cap_S_proj_wall. Every "
+        "S final and every S sweep point also pays one per-child `launch_s` (R-T18c/R-T18e, the "
+        "mean, as measured), on top of these costs.",
         "g3",
     ),
     Reading(
@@ -460,11 +462,15 @@ READINGS: Mapping[str, Reading] = _readings(
         "Row 14 is 0 h, with the reason recorded: every projected epoch already contains a "
         "snapshot (analysis/p1.py:55-65), so a separate 3.0 h double-counts. Row 13 is per "
         "probed checkpoint (296 at L0, 260 at L1): extraction = `extract_s` / the CIFAR b1 jepa "
-        "train-epoch s x that cell's train-epoch s x (n_train + n_val + n_test)/n_train; fits = "
-        "`probe_fits_s` x n_train/45,000; plus the attentive deltas (A44, 1.5-3.5 h) and the "
-        "audit (digest A). Charged row 13 is the GPU stage only (X1): extraction, the audit "
-        "views and the attentive fits; the linear and kNN fits run in the uncharged CPU stage "
-        "and are reported, never charged.",
+        "projected full-protocol epoch s x that cell's Arm P projected full-protocol epoch s x "
+        "(n_train + n_val + n_test)/n_train, plus `load_s` (encoder build, checkpoint load and "
+        "device move; the R16 median, as measured); fits = `probe_fits_s` x n_train/45,000; plus "
+        "the attentive deltas (A44, 1.5-3.5 h, priced at the 2.5 h midpoint, 1/24 on each grid "
+        "cell's P seed-0 primary), the audit (digest A, 0.05 h over the 78 P runs) and one "
+        "`launch_s` (R-T18c/R-T18e, the mean, as measured) per Arm R child, 3 per grid cell. "
+        "Charged row 13 is the GPU stage only (X1): extraction, `load_s`, the audit views, the "
+        "attentive fits and the Arm R launches; the linear and kNN fits run in the uncharged CPU "
+        "stage and are reported, never charged.",
         "g3",
     ),
     Reading(

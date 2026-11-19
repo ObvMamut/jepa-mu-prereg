@@ -1,5 +1,5 @@
 """G3 cost model (plan Task 18; digest D G-1 to G-4 = RD-D1 to RD-D4, T-1 to T-6, T-10, T-20;
-digest C G-13; controller rulings X1, the Task-18 column rulings and fix round 1's R-T18a-d).
+digest C G-13; controller rulings X1, the Task-18 column rulings and R-T18a-e of fix rounds 1-2).
 
 Pinned numbers are quoted from digest D section 6 and recomputed through the code. Two inputs are
 used: synthetic P1 run directories built with ``tests/fixtures/p1_runs.py`` (so ``Rates.load``
@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from fixtures import g3_scenario_h as H
+from fixtures.grid_root import grid_config, make_root
 from fixtures.p1_runs import (
     MUHI,
     MULO,
@@ -44,12 +45,19 @@ T0 = datetime(2026, 11, 19, tzinfo=UTC)  # attempts_dir's first attempt start (a
 # --------------------------------------------------------------------------- builders
 
 
-def _charge(path: Path, run_id: str, attempt: int, wall_s: float, outcome: str = "done") -> None:
+def _charge(
+    path: Path,
+    run_id: str,
+    attempt: int,
+    wall_s: float,
+    outcome: str = "done",
+    category: str = "row1/timing",
+) -> None:
     charge(
         path,
         run_id=run_id,
         attempt=attempt,
-        category="row1/timing",
+        category=category,
         wall_s=wall_s,
         cuda_gpu_s=0.0,
         start_utc="2026-11-19T00:00:00.000Z",
@@ -502,11 +510,12 @@ def test_g3_tests_are_not_collected_and_eval_timing_is_keyword_only():
 
 
 def test_launch_overhead_r_t18c(tmp_path):
-    """R-T18c: launch_s is the median over P1 attempts that started fresh (no ``resume`` event
-    in the attempt) and completed (``done``) of the attempt's ledger wall_s minus its logged
-    epoch_wall_s. Here: a 1-epoch run, 10 s logged in 40 s (30); a 2-epoch run, 200 s in 250 s
-    (50); a run whose first attempt failed (100 s, out) and whose second resumed (out); a 1-epoch
-    run, 20 s in 30 s (10); an attempt without a ledger row yet (out). Median of 30, 50, 10 = 30."""
+    """R-T18c/R-T18e: launch_s is the mean over P1 attempts that started fresh (no ``resume``
+    event in the attempt) and completed (``done``) of the attempt's ledger wall_s minus its
+    logged epoch_wall_s. Here: a 1-epoch run, 10 s logged in 40 s (30); a 2-epoch run, 200 s in
+    250 s (50); a run whose first attempt failed (100 s, out) and whose second resumed (out); a
+    1-epoch run, 20 s in 30 s (10); an attempt without a ledger row yet (out). Mean of 30, 50,
+    10 = 30."""
     ledger = tmp_path / "budget.csv"
     attempts_dir(tmp_path, "p1-forda-b2-jepa-s0-shape", [[10.0]])
     _charge(ledger, "p1-forda-b2-jepa-s0-shape", 1, 40.0)
@@ -522,7 +531,8 @@ def test_launch_overhead_r_t18c(tmp_path):
     assert g3.launch_overhead_s(tmp_path, ledger) == pytest.approx(30.0, rel=1e-12)
     # The value is the attempt's own: its epochs, not the run's, are subtracted.
     _charge(ledger, "p1-adult-b3-jepa-s0-shape", 1, 21.0)
-    assert g3.launch_overhead_s(tmp_path, ledger) == pytest.approx(20.0, rel=1e-12)  # 1,10,30,50
+    # 1, 10, 30, 50: the mean 22.75, not the median 20 (R-T18e).
+    assert g3.launch_overhead_s(tmp_path, ledger) == pytest.approx(22.75, rel=1e-12)
     with pytest.raises(ValueError, match="R-T18c"):
         g3.launch_overhead_s(tmp_path, tmp_path / "none.csv")  # no ledger: nothing measured
     bad = tmp_path / "bad"
@@ -531,6 +541,47 @@ def test_launch_overhead_r_t18c(tmp_path):
     _charge(bad / "budget.csv", "p1-forda-b2-jepa-s0-shape", 1, 9.0)
     with pytest.raises(ValueError, match="less than its logged epochs"):
         g3.launch_overhead_s(bad, bad / "budget.csv")
+
+
+def test_launch_overhead_is_the_mean_r_t18e(tmp_path):
+    """R-T18e: G3 multiplies launch_s by every child it launches (270 to 366), so it must price
+    their total: n x the mean. Under right skew the median under-prices it. Overheads 10, 10
+    and 70 s (one slow cold start): the median is 10, the mean 30, and 3 launches cost 90 s."""
+    ledger = tmp_path / "budget.csv"
+    rids = (
+        "p1-forda-b2-jepa-s0-shape",
+        "p1-adult-b2-jepa-s0-shape",
+        "p1-adult-b3-jepa-s0-shape",
+    )
+    overheads = (10.0, 10.0, 70.0)
+    for rid, launch in zip(rids, overheads, strict=True):
+        attempts_dir(tmp_path, rid, [[20.0]])
+        _charge(ledger, rid, 1, 20.0 + launch)
+    assert statistics.median(overheads) == 10.0  # what a median reading would give
+    measured = g3.launch_overhead_s(tmp_path, ledger)
+    assert measured == pytest.approx(30.0, rel=1e-12)
+    assert len(overheads) * measured == pytest.approx(sum(overheads), rel=1e-12)
+
+
+def test_launch_overhead_counts_p1_runs_only(tmp_path):
+    """R-T18c: only P1 attempts measure the overhead. A grid run (here a P2 final, its frozen
+    layer written by the G3 generator's fixture) with a done, fresh attempt and a ledger row
+    is skipped, however large its overhead; a P1 attempt beside it is the whole sample."""
+    ledger = tmp_path / "budget.csv"
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    attempts_dir(runs, "p1-forda-b2-jepa-s0-shape", [[10.0]])
+    _charge(ledger, "p1-forda-b2-jepa-s0-shape", 1, 40.0)  # 30 s
+    rid = "p2-forda-b1-jepa-s0"
+    config = grid_config(make_root(tmp_path / "root"), rid)
+    d = runs / rid
+    d.mkdir()
+    (d / "config.yaml").write_bytes(config.read_bytes())
+    write_event_at(d, "attempt_start", T0, attempt=1)
+    write_log(d, [log_row(1, 10, 10.0, ts_utc="2026-11-19T00:00:10.000Z")])
+    _charge(ledger, rid, 1, 1010.0, category="row4/ts-p")  # 1,000 s, were it counted
+    assert g3._config(d).run.phase == "p2"  # a valid run directory, not a malformed one
+    assert g3.launch_overhead_s(runs, ledger) == pytest.approx(30.0, rel=1e-12)
 
 
 # --------------------------------------------------------------------------- RD-D4
@@ -685,6 +736,18 @@ def test_scenario_h_port_reproduces_the_filed_numbers():
     assert H.matrix_filed("B") + H.sweep_filed("B", 2) == pytest.approx(201.7917, abs=5e-5)
     assert H.matrix_filed("A") == pytest.approx(201.3, abs=0.05)
     assert H.sweep_filed("A", 3) == pytest.approx(48.25, abs=1e-9)
+    # The variants' definitions, ported (T28_PINS rests on them): L1 as 2 tabular slots (digest
+    # D T-7), high validation and B2/B3 x1.25 (register section 4.3), each filed to 0.1 h.
+    filed = {
+        ("A", 2, H.CENTRAL): (183.2, 210.6),
+        ("B", 2, H.CENTRAL): (157.0, 178.9),
+        ("C", 2, H.CENTRAL): (143.9, 163.0),
+        ("B", 3, H.HIGH_VAL): (178.9, 205.5),
+        ("C", 3, H.B23_125): (172.7, 200.6),
+    }
+    for (sc, slots, v), pins in filed.items():
+        m = H.matrix_filed(sc, slots, v)
+        assert (round(m, 1), round(m + H.sweep_filed(sc, 2, slots, v), 1)) == pins, (sc, slots, v)
 
 
 def test_cell_plans_sum_to_totals():
@@ -775,6 +838,65 @@ def test_scenario_h_under_the_readings(sc, pins, tmp_path):
     if sc == "B":
         filed = H.matrix_filed("B")
         assert (round(filed, 3), round(filed + H.sweep_filed("B", 2), 3)) == (175.125, 201.792)
+
+
+# Task 28's walk pins (D T-7, T-8, T-21), as T28_PINS states them (3 dp): the choice, its (i)/(ii)
+# headroom, and the combinations each digest case names. Every variant runs the 2-point grid and
+# its L1 drops jannis.
+T28_EXPECTED = {
+    "T-7": {
+        "choice": "L0-B",
+        "headroom": (1.393, 32.976),
+        "rows": {
+            "L0-A": (201.332, 235.294),
+            "L0-B": (178.607, 207.024),
+            "L0-C": (167.271, 192.919),
+            "L1-A": (182.408, 211.358),
+            "L1-B": (159.683, 183.088),
+            "L1-C": (148.347, 168.983),
+        },
+    },
+    "T-8 high validation": {
+        "choice": "L0-C",
+        "headroom": (8.157, 42.508),
+        "rows": {"L0-B": (183.168, 211.586), "L0-C": (171.843, 197.492)},
+    },
+    "T-8 B2/B3 x1.25": {
+        "choice": "L0-C",
+        "headroom": (1.127, 33.666),
+        "rows": {"L0-B": (191.597, 222.289), "L0-C": (178.873, 206.334)},
+    },
+    "T-21": {
+        "choice": "L0-C",
+        "headroom": (7.729, 42.081),
+        "rows": {"L0-B": (183.607, 212.024), "L0-C": (172.271, 197.919)},
+    },
+}
+
+
+@pytest.mark.parametrize("name", list(T28_EXPECTED))
+def test_t28_pins_are_the_models_figures(name, tmp_path):
+    """T28_PINS (the fixture's oracle, never this module) against the model: on each variant's
+    inputs, at every combination L0-A ... L2-C, the model's test (i) and (ii) equal the oracle's
+    within 1e-9 h, and the pinned figures round to the expected values. L2-x = L1-x, because the
+    2-point grid already applies everywhere (L0-A's 3-point estimate is above 25 h)."""
+    pin, want, v = H.T28_PINS[name], T28_EXPECTED[name], H.VARIANTS[name]
+    ledger = H.write_ledger(tmp_path / "budget.csv", v)
+    for combo_name, (i, ii, ok) in pin["rows"].items():
+        level, sc = combo_name.split("-")
+        rates, combo, pilots, et = H.model_inputs(sc, v, None if level == "L0" else "jannis")
+        model_i = g3.test_i(ledger, g3.matrix_h(combo, rates, pilots, eval_timing=et))
+        model_ii = g3.test_ii(ledger, g3.allin_h(combo, rates, pilots, ledger, eval_timing=et))
+        assert (model_i, model_ii) == (pytest.approx(i, abs=1e-9), pytest.approx(ii, abs=1e-9))
+        assert ok == (i <= 180 and ii <= 240)
+        if level == "L2":
+            assert (i, ii) == pin["rows"][f"L1-{sc}"][:2]
+    assert pin["sweep_3pt_L0A_h"] > 25 and pin["points"] == 2
+    assert pin["dropped"] == "jannis"
+    assert pin["choice"] == want["choice"]
+    assert tuple(round(h, 3) for h in pin["headroom"]) == want["headroom"]
+    for combo_name, pins in want["rows"].items():
+        assert tuple(round(x, 3) for x in pin["rows"][combo_name][:2]) == pins, combo_name
 
 
 # --------------------------------------------------------------------------- Rates details
