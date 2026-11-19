@@ -644,7 +644,11 @@ def child_env(
     """A minimal child environment (digest 06 §1.5): ``HOME`` and ``PATH`` for ``uv``, ``TZ=UTC``,
     ``CUBLAS_WORKSPACE_CONFIG=:4096:8`` (deterministic cuBLAS; runner.run also sets and asserts
     it), and the queue's start commit. A CPU run hides the GPU (``CUDA_VISIBLE_DEVICES=""``):
-    on this machine even a CPU optimizer step would otherwise create a CUDA context."""
+    on this machine even a CPU optimizer step would otherwise create a CUDA context. No thread
+    count is set, so a CPU rehearsal of the queue should add ``OMP_NUM_THREADS`` and
+    ``MKL_NUM_THREADS`` to its launcher's environment (torch's one-thread-per-core default
+    oversubscribes a loaded machine: 38 s/step on cifar100 b1 at load 45 in Task 15b's rehearsal,
+    about 10 s/step with 4 threads)."""
     environ = os.environ if environ is None else environ
     env = {
         "HOME": environ.get("HOME", str(Path.home())),

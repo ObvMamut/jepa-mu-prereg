@@ -5,7 +5,9 @@ It is the first GPU contact after the user's review and the prerequisite of the 
 may not start until its smoke test passed on the exact commit that will run it". It trains under
 ``runs/smoke/{phase}-{commit12}/`` and writes ``results/smoke/{phase}.json``. On CUDA it uses the
 GPU (each P1 shape: two short child processes plus one feature pass), so it refuses to start
-without ``--i-confirm-gpu`` (ruling R1)::
+without ``--i-confirm-gpu`` (ruling R1). On CUDA it then runs the GPU variant of the
+resume-determinism test (``pytest -m gpu tests/train/test_train_resume.py``, digest 06 D13), and
+the smoke passes only if that passes too::
 
     uv run --frozen --offline python -I tools/smoke.py --phase p1 --i-confirm-gpu
 
@@ -78,6 +80,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{r['pool_slug']:>12} {r['backbone']} {r['arm']:<4} {r['base_run_id']:<34} "
               f"train {r['train_wall_s'] or 0:7.1f} s  probe {r['probe_s'] or 0:5.1f} s  "
               f"VRAM {vram:>9}  {verdict}")  # fmt: skip
+    det = result["determinism_gpu"]
+    if det is not None:
+        verdict = "ok" if det["passed"] else "FAIL: " + "; ".join(det["errors"])
+        print(f"GPU resume determinism (pytest -m gpu): {det['wall_s'] or 0:.1f} s, "
+              f"{det['determinism_warnings']} determinism warnings  {verdict}")  # fmt: skip
     print(f"smoke {a.phase} on {a.device} at {result['commit'][:12]}: "
           f"{'PASS' if result['pass'] else 'FAIL'}")  # fmt: skip
     return 0 if result["pass"] else 1

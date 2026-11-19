@@ -12,6 +12,14 @@ The runs use the real frozen b1 and b2 recipes on a fake forda split (n_train 1,
 so the epoch-boundary capture of the data-order generator is exercised on the path where
 ``iter(loader)`` prefetches the next permutation. The four first-wave children run at once; each
 gets the same fixed thread count, so CPU kernels reduce in the same order in every process.
+
+One test, two devices (digest 06 D13: "CPU variant in make check + GPU variant in the P1 smoke;
+both exclude timing columns"). The ``cpu`` variant runs in ``make check``. The ``cuda`` variant is
+the same code with ``--device cuda`` and the GPU left visible to the children. It carries the
+``gpu`` marker, so the default ``-m 'not network and not gpu'`` deselects it, and it skips unless
+``JEPA_MU_ALLOW_CUDA_TESTS=1`` and CUDA is available. Only ``tools/smoke.py --device cuda`` runs
+it, as ``pytest -m gpu`` (``runner.smoke``), after the user's checkpoint. The availability check
+reads the environment first, so a default run never queries CUDA.
 """
 
 import json
@@ -37,6 +45,18 @@ EPOCHS = 4
 CASES = (("p1-forda-b1-jepa-s0", 0), ("p1-forda-b2-jepa-s0-shape", 2))  # (config, workers)
 THREADS = "4"
 TIMEOUT_S = 900
+ALLOW_CUDA_ENV = "JEPA_MU_ALLOW_CUDA_TESTS"  # tests/conftest.py
+CUDA_OK = os.environ.get(ALLOW_CUDA_ENV) == "1" and torch.cuda.is_available()
+DEVICES = (
+    "cpu",
+    pytest.param(
+        "cuda",
+        marks=[
+            pytest.mark.gpu,
+            pytest.mark.skipif(not CUDA_OK, reason=f"needs {ALLOW_CUDA_ENV}=1 and a CUDA device"),
+        ],
+    ),
+)
 
 
 def _config(tmp: Path, run_id: str, workers: int) -> Path:
@@ -49,17 +69,21 @@ def _config(tmp: Path, run_id: str, workers: int) -> Path:
     return path
 
 
-def _launch(config: Path, run_dir: Path, data_root: Path, log: Path) -> subprocess.Popen:
+def _launch(
+    config: Path, run_dir: Path, data_root: Path, log: Path, device: str
+) -> subprocess.Popen:
     env = {
         **os.environ,
-        "CUDA_VISIBLE_DEVICES": "",  # hide the GPU before the child imports torch
         "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
         "OMP_NUM_THREADS": THREADS,
         "MKL_NUM_THREADS": THREADS,
     }
+    if device == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = ""  # hide the GPU before the child imports torch
+    # train.jepa's debugging CLI has no --i-confirm-gpu (R1 gates runner.run and the tools).
     cmd = [
         sys.executable, "-I", "-m", "jepa_mu.train.jepa", "--config", str(config),
-        "--run-dir", str(run_dir), "--data-root", str(data_root), "--device", "cpu",
+        "--run-dir", str(run_dir), "--data-root", str(data_root), "--device", device,
     ]  # fmt: skip
     return subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log.open("wb"), stderr=subprocess.STDOUT)
 
@@ -96,7 +120,8 @@ def _assert_tree_equal(a, b, where: str) -> None:
 
 
 @pytest.mark.slow
-def test_resume_equivalence_two_processes(tmp_path):
+@pytest.mark.parametrize("device", DEVICES)
+def test_resume_equivalence_two_processes(tmp_path, device):
     t0 = time.monotonic()
     data_root = tmp_path / "data"
     _fake(data_root, "forda", (1, 500), np.float32, 2, sizes=SIZES)
@@ -108,8 +133,8 @@ def test_resume_equivalence_two_processes(tmp_path):
             "cfg": cfg,
             "ref": ref,
             "res": res,
-            "p_ref": _launch(cfg, ref, data_root, tmp_path / f"{run_id}.ref.log"),
-            "p_kill": _launch(cfg, res, data_root, tmp_path / f"{run_id}.kill.log"),
+            "p_ref": _launch(cfg, ref, data_root, tmp_path / f"{run_id}.ref.log", device),
+            "p_kill": _launch(cfg, res, data_root, tmp_path / f"{run_id}.kill.log", device),
             "p_resume": None,
         }
     try:
@@ -121,7 +146,7 @@ def test_resume_equivalence_two_processes(tmp_path):
                         r["p_kill"].wait()
                 elif r["p_resume"] is None:
                     r["p_resume"] = _launch(
-                        r["cfg"], r["res"], data_root, tmp_path / f"{r['res'].name}.log"
+                        r["cfg"], r["res"], data_root, tmp_path / f"{r['res'].name}.log", device
                     )
             procs = [p for r in runs.values() for p in (r["p_ref"], r["p_kill"], r["p_resume"])]
             if all(p is not None and p.poll() is not None for p in procs):
@@ -181,4 +206,4 @@ def test_resume_equivalence_two_processes(tmp_path):
         assert med_ref == med_res, run_id
         outcome = json.loads((tmp_path / f"{res.name}.log").read_text().strip().splitlines()[-1])
         assert outcome["resumed"] is True and outcome["stopped_by"] == "epoch_cap"
-    print(f"\nresume test wall time: {time.monotonic() - t0:.1f} s")
+    print(f"\nresume test ({device}) wall time: {time.monotonic() - t0:.1f} s")

@@ -6,10 +6,12 @@ the real entrypoint (``python -I -m jepa_mu.runner.run ... --smoke-steps N``) an
 preflight, with one kill/resume cycle per shape. Here it runs on the CPU only. The fast tests pin
 the shape list, the ``--smoke-steps`` guards in ``runner.run``, the queue's inability to emit the
 flag, the refusals before any launch, the per-shape verdict (VRAM on a CUDA-typed summary
-included) and the ledger charge of the CUDA path. The slow test runs two shapes end to end on fake
-data past the preflight through the test-only skip. Nothing here touches the GPU: CUDA is hidden
-(tests/conftest.py), every child gets ``--device cpu``, and ``torch.device("cuda")`` is only ever
-a value, which initializes nothing.
+included), the ledger charge of the CUDA path, the wait for a killed child's process group to
+empty before child 2 starts (real ``sh`` processes), and the GPU resume-determinism step of a
+CUDA smoke, wired through a fake runner (nothing is executed). The slow test runs two shapes end
+to end on fake data past the preflight through the test-only skip. Nothing here touches the
+GPU: CUDA is hidden (tests/conftest.py), every child gets ``--device cpu``, and
+``torch.device("cuda")`` is only ever a value, which initializes nothing.
 """
 
 import importlib.util
@@ -17,6 +19,9 @@ import itertools
 import json
 import math
 import os
+import signal
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -346,6 +351,207 @@ def test_charge_attempt_cuda_path(tmp_path):
                                                                     25.0 / 3600)  # fmt: skip
 
 
+# --------------------------------------------------------------------------- the killed group
+
+
+def _sh(script: str) -> list[str]:
+    return ["sh", "-c", script]
+
+
+def test_run_attempt_waits_until_the_killed_group_is_gone(tmp_path):
+    """Child 1's whole group (grandchildren included) is SIGKILLed at its checkpoint, and the call
+    returns only once no member is alive: child 2 never meets a dying process (on CUDA, a dying
+    context that PF10 would see)."""
+    run_dir = tmp_path / TIMING
+    (run_dir / "ckpt").mkdir(parents=True)
+    script = f"sleep 300 & sleep 300 & touch {run_dir / 'ckpt' / 'last.pt'}; wait"
+    a = smoke.run_attempt(_sh(script), {"PATH": os.environ["PATH"]}, run_dir,
+                          kill_at_checkpoint=True)  # fmt: skip
+    assert (a.killed, a.rc, a.group_gone) == (True, -signal.SIGKILL, True)
+    assert not q.group_alive(a.pgid)
+
+
+def _target(run_id: str) -> smoke.SmokeTarget:
+    return next(t for t in smoke.smoke_targets("p1") if t.row.run_id == run_id)
+
+
+def test_child_2_launches_only_after_child_1s_group_is_gone(tmp_path, monkeypatch):
+    launched: list[subprocess.Popen] = []
+    real_empty_group = q.empty_group
+
+    def fake_launch(argv, env, run_dir):
+        if launched and launched[-1].args[-1].endswith("wait"):  # child 2 of a shape
+            assert not q.group_alive(launched[-1].pid), "child 2 launched beside child 1's group"
+            script = "exit 0"
+        else:  # child 1: a grandchild in its group, then the checkpoint file
+            (run_dir / "ckpt").mkdir()
+            script = f"sleep 300 & touch {run_dir / 'ckpt' / 'last.pt'}; wait"
+        launched.append(subprocess.Popen(_sh(script), start_new_session=True))
+        return launched[-1]
+
+    monkeypatch.setattr(smoke, "launch_child", fake_launch)
+    cpu = torch.device("cpu")
+    runner = smoke._Smoke("p1", cpu, 4, tmp_path / "runs" / "smoke" / "a", None, {}, "c" * 40)
+    res = smoke._ShapeResult(_target(TIMING), tmp_path / "runs" / "smoke" / "a" / TIMING)
+    try:
+        assert runner.train(res) is True
+        assert len(launched) == 2 and res.exit_codes == [-signal.SIGKILL, 0]
+        assert res.killed_mid_run is True
+        assert not any("process group" in e for e in res.errors)  # (no status: other errors)
+        # A group that keeps a live member past the grace: the shape fails, child 2 never starts,
+        # and the smoke goes on (not a refusal).
+        monkeypatch.setattr(q, "empty_group", lambda pgid, *, grace_s: False)
+        res = smoke._ShapeResult(_target(TIMING), tmp_path / "runs" / "smoke" / "b" / TIMING)
+        assert runner.train(res) is True
+        assert len(launched) == 3 and res.exit_codes == [-signal.SIGKILL] and not res.trained
+        want = (
+            f"still had a live member {smoke.GROUP_GRACE_S:g} s after SIGKILL; child 2 not launched"
+        )
+        assert any(want in e for e in res.errors), res.errors
+    finally:
+        for p in launched:
+            real_empty_group(p.pid, grace_s=5.0)
+
+
+# --------------------------------------------------------------------------- GPU determinism
+
+
+def _arg(argv, flag: str) -> Path:
+    return Path(next(a for a in argv if a.startswith(flag + "=")).split("=", 1)[1])
+
+
+def _fake_pytest(
+    rc: int, *, tests=1, skipped=0, failures=0, warnings=(2, 1), junit=True, calls=None
+):
+    """A fake ``DeterminismRunner``: per entry of ``warnings`` one run directory under pytest's
+    basetemp with that many ``determinism_warning`` events (plus an unrelated event), a JUnit
+    report with the given counts, and exit ``rc``. Nothing is executed."""
+
+    def runner(argv, env, log):
+        if calls is not None:
+            calls.append((list(argv), dict(env), log))
+        for i, n in enumerate(warnings):
+            d = _arg(argv, "--basetemp") / "test_resume_equivalence_two_p0" / f"run{i}.res"
+            d.mkdir(parents=True)
+            for k in range(n):
+                event(d, "determinism_warning", "trainer", message=f"op{k} does not have a "
+                      "deterministic implementation", filename="x.py", lineno=1)  # fmt: skip
+            event(d, "stop", "trainer", stopped_by="epoch_cap", epoch=4, step=16)
+        if junit:
+            _arg(argv, "--junitxml").write_text(
+                f'<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" '
+                f'errors="0" failures="{failures}" skipped="{skipped}" tests="{tests}"/></testsuites>',
+                encoding="utf-8",
+            )
+        log.write_text("fake pytest\n", encoding="utf-8")
+        return rc
+
+    return runner
+
+
+def test_determinism_gpu_record_and_charge(tmp_path):
+    """The wiring of the GPU resume-determinism step, with a fake runner (never CUDA): the
+    command and environment, the warning count, the pass rule (a skip or a missing report is not
+    a pass) and one ledger row per run."""
+    assert (REPO / smoke.DETERMINISM_TEST).is_file()
+    calls: list = []
+    ledger = tmp_path / "budget.csv"
+    kw = {"phase": "p1", "commit": "c" * 40, "budget_path": ledger}
+    root = tmp_path / "runs" / "smoke" / "p1-ok"
+    rec = smoke.determinism_gpu(root, runner=_fake_pytest(0, calls=calls), **kw)
+    assert (rec["passed"], rec["determinism_warnings"], rec["exit_code"], rec["errors"]) == (
+        True, 3, 0, [],
+    )  # fmt: skip
+    ((argv, env, log),) = calls
+    assert argv[:13] == ["uv", "run", "--frozen", "--offline", "--no-sync", "python", "-I", "-m",
+                         "pytest", "-m", "gpu", "-q", "tests/train/test_train_resume.py"]  # fmt: skip
+    assert _arg(argv, "--basetemp") == root / "determinism-gpu" / "basetemp"
+    assert env["JEPA_MU_ALLOW_CUDA_TESTS"] == "1" and "CUDA_VISIBLE_DEVICES" not in env
+    assert env["CUBLAS_WORKSPACE_CONFIG"] == ":4096:8" and set(env) >= {"HOME", "PATH"}
+    assert log == root / "determinism-gpu" / "pytest.log" and rec["log"] == str(log)
+    bad = {
+        "failed": _fake_pytest(1, failures=1, warnings=(4,)),
+        "skipped": _fake_pytest(0, skipped=1),  # no CUDA in the child: pytest exits 0
+        "no report": _fake_pytest(0, junit=False, warnings=()),
+        "none collected": _fake_pytest(5, tests=0, warnings=()),
+    }
+    for name, runner in bad.items():
+        rec = smoke.determinism_gpu(tmp_path / "runs" / "smoke" / name, runner=runner, **kw)
+        assert rec["passed"] is False and rec["errors"], name
+    assert rec["determinism_warnings"] == 0
+    rows = budget._ledger(ledger).read()
+    assert [(r["run_id"], r["attempt"], r["category"], r["outcome"]) for r in rows] == [
+        ("p1-smoke", str(i), "reserve/phase-smoke", "done" if i == 1 else "failed")
+        for i in range(1, 6)
+    ]
+    assert rows[0]["note"].startswith("determinism_gpu: pytest -m gpu")
+
+
+def test_run_determinism_child_mechanics(tmp_path):
+    """The default runner, on a harmless command (never its real pytest argv, which would see
+    the GPU): exit code returned, output appended to the log, its group gone afterwards."""
+    log = tmp_path / "pytest.log"
+    log.write_text("earlier\n", encoding="utf-8")
+    pid_file = tmp_path / "pgid"
+    script = f"echo $$ > {pid_file}; sleep 300 & echo from-child; exit 3"  # leaves a sleep behind
+    assert smoke.run_determinism_child(_sh(script), {"PATH": os.environ["PATH"]}, log) == 3
+    assert log.read_text(encoding="utf-8") == "earlier\nfrom-child\n"
+    assert not q.group_alive(int(pid_file.read_text()))  # its own session: pgid = the shell's pid
+
+
+def test_run_smoke_cuda_path_requires_the_determinism_test(tmp_path, monkeypatch):
+    """``run_smoke`` on CUDA runs the determinism step after the shapes and probes, records it
+    and passes only if it passed; on the CPU it records null and never runs it. Driven with no
+    shapes and a fake runner: ``torch.device("cuda")`` stays a value, nothing initializes CUDA."""
+    monkeypatch.setattr(smoke, "BUDGET", tmp_path / "budget.csv")  # never the repository's ledger
+    cuda, smoke_root = torch.device("cuda"), tmp_path / "runs" / "smoke"
+    for name, runner, want in (("ok", _fake_pytest(0), True), ("bad", _fake_pytest(1), False)):
+        out = tmp_path / f"{name}.json"
+        result = smoke.run_smoke("p1", device=cuda, shapes=[], runs_root=smoke_root / name, out=out,
+                                 determinism_runner=runner)  # fmt: skip
+        assert result["determinism_gpu"]["passed"] is want and result["pass"] is want
+        assert result["determinism_gpu"]["determinism_warnings"] == 3
+        assert json.loads(out.read_text()) == result
+    assert [r["outcome"] for r in budget._ledger(tmp_path / "budget.csv").read()] == [
+        "done",
+        "failed",
+    ]
+    with pytest.raises(smoke.SmokeRefused, match="determinism-gpu already exists"):
+        smoke.run_smoke("p1", device=cuda, shapes=[], runs_root=smoke_root / "ok",
+                        out=tmp_path / "x.json", determinism_runner=_must_not_run)  # fmt: skip
+    result = smoke.run_smoke("p1", device=torch.device("cpu"), shapes=[], runs_root=smoke_root / "c",
+                             out=tmp_path / "cpu.json", determinism_runner=_must_not_run)  # fmt: skip
+    assert result["determinism_gpu"] is None and result["pass"] is True
+
+    def refused(self, res):  # child 1 refuses (PF11 before the baseline): the smoke stops
+        res.exit_codes.append(EXIT_PREFLIGHT)
+        res.errors.append("child 1 refused (exit 3): PREFLIGHT-FAIL PF11 no env baseline")
+        return False
+
+    monkeypatch.setattr(smoke._Smoke, "train", refused)
+    result = smoke.run_smoke("p1", device=cuda, shapes=[("forda", "b1", "jepa")],
+                             runs_root=smoke_root / "r", out=tmp_path / "r.json",
+                             determinism_runner=_must_not_run)  # fmt: skip
+    det = result["determinism_gpu"]
+    assert result["pass"] is False and det["passed"] is False and det["wall_s"] is None
+    assert det["errors"] == [f"not run: the smoke stopped at {TIMING} (a refusal)"]
+    assert not torch.cuda.is_initialized()
+
+
+def test_gpu_marker_selects_exactly_the_cuda_resume_variant():
+    """``pytest -m gpu`` (the smoke's selection) collects the resume test's cuda variant and
+    nothing else of the file; without the opt-in it would skip, which the smoke counts as failed."""
+    r = subprocess.run(
+        [sys.executable, "-I", "-m", "pytest", "-m", "gpu", "--collect-only", "-q",
+         "-p", "no:cacheprovider", str(smoke.DETERMINISM_TEST)],
+        cwd=REPO, capture_output=True, text=True, timeout=120, check=False,
+    )  # fmt: skip
+    nodes = [ln for ln in r.stdout.splitlines() if "::" in ln]
+    assert r.returncode == 0 and nodes == [
+        "tests/train/test_train_resume.py::test_resume_equivalence_two_processes[cuda]"
+    ], r.stdout + r.stderr
+
+
 # --------------------------------------------------------------------------- the tool
 
 
@@ -402,6 +608,7 @@ def test_smoke_cpu(tmp_path, tf32_off, monkeypatch):
     assert result["pass"] is True, errors
     assert json.loads(out.read_text()) == result  # returns what it wrote
     assert (result["device"], result["steps"], len(result["commit"])) == ("cpu", 4, 40)
+    assert result["determinism_gpu"] is None  # the CPU variant is make check's
     assert [(r["pool_slug"], r["backbone"], r["arm"]) for r in result["shapes"]] == shapes
     for r in result["shapes"]:
         assert r["resumed"] is True and r["finite"] is True, r

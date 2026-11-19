@@ -17,7 +17,10 @@ What one shape goes through
    run's ``child.log``). It goes through ``runner.run``'s lock, the *real* preflight PF01-PF11
    and RUNCFG (the config file is the committed one; ``--smoke-steps`` cuts the horizon in
    memory only, see ``runner.run``), and trains. The smoke polls (every 50 ms) until
-   ``ckpt/last.pt`` exists or the child exits, then ``SIGKILL``\\ s its process group.
+   ``ckpt/last.pt`` exists or the child exits, then ``SIGKILL``\\ s its process group and waits
+   until the group has no live member (at most :data:`GROUP_GRACE_S`; a group still alive then
+   fails the shape, and child 2 is not launched). On CUDA a dying process can still hold its
+   context for a moment, and child 2's preflight would see the GPU busy (PF10).
 2. **Child 2**: the same command, run to completion. It must resume: an ``events.jsonl``
    ``resume`` event with ``loaded_from``. That holds whether child 1 died mid-training (a dataset
    with fewer than N steps per epoch checkpoints at epoch 1, ``force_epochs (1,)``) or had already
@@ -42,6 +45,23 @@ creates one while a GPU is visible (tests/conftest.py). So the training phase ma
 call (this module imports no torch at its top level), and the probes run once every child has
 finished, one dataset load per ``(pool_slug, dataset)``.
 
+The GPU resume-determinism test (CUDA only)
+-------------------------------------------
+Digest 06 D13: "CPU variant in ``make check`` + GPU variant in the P1 smoke; both exclude timing
+columns". After the shapes and the probes, a CUDA smoke runs the ``cuda`` variant of
+``tests/train/test_train_resume.py`` (two processes, a kill after the epoch-2 checkpoint, a
+resume, bitwise equality with an uninterrupted run) as
+``uv run --frozen --offline --no-sync python -I -m pytest -m gpu -q <that file>``, in the
+queue's minimal environment plus ``JEPA_MU_ALLOW_CUDA_TESTS=1``. Its pytest temporary directory
+and log live under ``<runs root>/determinism-gpu/``. The result is
+``determinism_gpu: {passed, wall_s, determinism_warnings, exit_code, log, errors}``.
+``determinism_warnings`` counts the ``determinism_warning`` events its training processes
+recorded (``train.loop``: an op that ran without a deterministic kernel under ``warn_only``).
+``passed`` needs pytest exit 0 *and* a JUnit report with at least one test passed and none
+skipped, failed or errored. A skipped test (no CUDA in the child) is not a pass. The smoke
+passes only if it passed. Its wall time is one ledger row. On the CPU it is ``null``: the
+CPU variant runs in ``make check``. It is not run when a child refused (the smoke stopped).
+
 VRAM, budget, refusals
 ----------------------
 * VRAM: on CUDA ``peak_vram_bytes <= max(planning peak, 3.3 GiB)`` (the controller's ruling). The
@@ -49,7 +69,8 @@ VRAM, budget, refusals
   1.82 GiB), so the limit is the envelope for every shape. On the CPU the peak is ``null``.
 * Budget: on CUDA every child attempt (killed ones included) is one ledger row in
   ``results/budget.csv``, run id ``{phase}-smoke``, category ``reserve/phase-smoke``, its
-  ``CLOCK_MONOTONIC`` wall time. The CPU charges nothing.
+  ``CLOCK_MONOTONIC`` wall time. So is the determinism test, with ``cuda_gpu_s`` 0, because
+  nothing meters its CUDA seconds. The CPU charges nothing.
 * A child that *refuses* (R17 exit 2, 3, 4 or 6) stops the smoke: the refusal is a fact about
   the code, the data or the environment, and every later shape would refuse the same way (e.g.
   PF11 before ``results/env_baseline.json`` is recorded). A crash or a failed check fails its
@@ -59,11 +80,12 @@ Where it writes
 ---------------
 Run directories under ``runs/smoke/{phase}-{commit12}/`` (the only place ``--smoke-steps`` may
 train, ``runner.run``); an existing run directory there is refused, never reused, because a
-leftover checkpoint would turn child 1 into a replay. The result is
-``results/smoke/{phase}.json``, written atomically whether or not it passed:
-``{commit, utc, device, steps, runs_root, shapes: [...], pass}``, one entry per planned shape
-(``pool_slug, backbone, arm, base_run_id, finite, resumed, killed_mid_run, peak_vram_bytes,
-train_wall_s, probe_s, exit_codes, errors``; ``errors`` empty = the shape passed).
+leftover checkpoint would turn child 1 into a replay (so is an existing ``determinism-gpu/`` on
+CUDA). The result is ``results/smoke/{phase}.json``, written atomically whether or not it
+passed: ``{commit, utc, device, steps, runs_root, shapes: [...], determinism_gpu, pass}``, one
+``shapes`` entry per planned shape (``pool_slug, backbone, arm, base_run_id, finite, resumed,
+killed_mid_run, peak_vram_bytes, train_wall_s, probe_s, exit_codes, errors``; ``errors`` empty =
+the shape passed).
 ``killed_mid_run`` is true when child 1 was still running (training, or its stop phase after the
 stopping checkpoint) when the kill landed, false when it had already exited; ``train_wall_s`` is
 both children's wall time, startup and preflight included; ``probe_s`` is step 4 without the
@@ -86,11 +108,12 @@ import os
 import signal
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from xml.etree import ElementTree
 
 from jepa_mu.runner import budget, run
 from jepa_mu.runner import queue as q
@@ -118,7 +141,12 @@ BUDGET = Path("results/budget.csv")
 CATEGORY = "reserve/phase-smoke"
 POLL_S = 0.05  # the kill poll (ruling: <= 50 ms)
 CHILD_TIMEOUT_S = 1800.0  # a child that runs this long is hung: killed, the shape fails
-GROUP_GRACE_S = 30.0
+GROUP_GRACE_S = 30.0  # after a kill, the longest wait for the group to have no live member
+DETERMINISM_DIR = "determinism-gpu"  # under the smoke runs root: pytest's basetemp and log
+DETERMINISM_TEST = Path("tests/train/test_train_resume.py")
+ALLOW_CUDA_TESTS_ENV = "JEPA_MU_ALLOW_CUDA_TESTS"  # tests/conftest.py
+DETERMINISM_TIMEOUT_S = 3600.0  # the test's own limit is 900 s; this is the outer bound
+DETERMINISM_EVENT = "determinism_warning"  # utils.log EVENT_KINDS, written by train.loop
 # prereg §12.2 "The VRAM envelope" (analysis.p1.VRAM_LIMIT_GIB; restated: that module imports torch)
 VRAM_ENVELOPE_GIB = 3.3
 # A smoke run stops at its horizon: max_steps = N, or, where the config's max_epochs * spe < N
@@ -209,6 +237,8 @@ class _Attempt:
     killed: bool  # SIGKILLed by the planned kill while it still ran
     timed_out: bool
     status: Mapping[str, Any]  # status.json after the attempt (empty if there is none)
+    pgid: int
+    group_gone: bool  # no live member of its process group was left on return
 
 
 def _killpg(pgid: int) -> None:
@@ -223,8 +253,11 @@ def run_attempt(
 ) -> _Attempt:
     """One child: with ``kill_at_checkpoint``, ``SIGKILL`` its group as soon as
     ``ckpt/last.pt`` exists (or let it exit first); else run it to completion. Either way a
-    child alive after :data:`CHILD_TIMEOUT_S` is killed, and on return its group is empty, so
-    no writer of the run is left (the next child takes the run lock at once)."""
+    child alive after :data:`CHILD_TIMEOUT_S` is killed. Then whatever is left of the group is
+    killed, and the call waits until no live member remains, for at most :data:`GROUP_GRACE_S`
+    (``runner.queue.empty_group``). ``group_gone`` says whether that happened. The caller launches
+    the next child only when it did, so that child never races a writer of the run, and on CUDA
+    never meets a dying context in its PF10 check."""
     run_dir = Path(run_dir)
     t0, start_utc = time.monotonic(), utc_now()
     proc = launch_child(argv, env, run_dir)
@@ -247,11 +280,11 @@ def run_attempt(
             timed_out = True
             _killpg(proc.pid)
             rc = proc.wait()
-    if not q.empty_group(proc.pid, grace_s=GROUP_GRACE_S):
-        raise RuntimeError(f"process group {proc.pid} of {run_dir.name} survives SIGKILL")
+    gone = q.empty_group(proc.pid, grace_s=GROUP_GRACE_S)
     killed = killed and rc == -signal.SIGKILL  # it may have exited on its own just before
     status = run.read_status(run_dir) or {}
-    return _Attempt(rc, time.monotonic() - t0, start_utc, killed, timed_out, status)
+    wall_s = time.monotonic() - t0
+    return _Attempt(rc, wall_s, start_utc, killed, timed_out, status, proc.pid, gone)
 
 
 def charge_attempt(
@@ -267,6 +300,21 @@ def charge_attempt(
     outcome: str,
 ) -> None:
     """One ledger row for one CUDA child attempt (module docstring); the CPU never calls it."""
+    _charge(budget_path, phase=phase, commit=commit, wall_s=wall_s, cuda_gpu_s=cuda_gpu_s,
+            start_utc=start_utc, outcome=outcome, note=f"{run_id} child {child}")  # fmt: skip
+
+
+def _charge(
+    budget_path: Path,
+    *,
+    phase: str,
+    commit: str,
+    wall_s: float,
+    cuda_gpu_s: float,
+    start_utc: str,
+    outcome: str,
+    note: str,
+) -> None:
     ledger_id = f"{phase}-smoke"
     budget.charge(
         budget_path,
@@ -279,8 +327,108 @@ def charge_attempt(
         end_utc=utc_now(),
         outcome=outcome,
         code_commit=commit,
-        note=f"{run_id} child {child}",
+        note=note,
     )
+
+
+# --------------------------------------------------------------------------- GPU determinism
+
+# (argv, env, log path) -> exit code: the seam a test replaces with a fake (never CUDA).
+DeterminismRunner = Callable[[Sequence[str], Mapping[str, str], Path], int]
+
+
+def determinism_command(basetemp: Path, junit: Path) -> list[str]:
+    """The pytest run of the GPU resume-determinism variant (module docstring). ``--basetemp``
+    puts the test's run directories where their warnings can be counted; ``--junitxml`` tells a
+    skip from a pass; ``-p no:cacheprovider`` keeps pytest from writing into the repository."""
+    return [
+        "uv", "run", "--frozen", "--offline", "--no-sync", "python", "-I", "-m", "pytest",
+        "-m", "gpu", "-q", str(DETERMINISM_TEST), "-p", "no:cacheprovider",
+        f"--basetemp={basetemp}", f"--junitxml={junit}",
+    ]  # fmt: skip
+
+
+def determinism_env(commit: str) -> dict[str, str]:
+    """The queue's minimal CUDA child environment plus the opt-in of tests/conftest.py."""
+    return {**q.child_env(commit, device="cuda"), ALLOW_CUDA_TESTS_ENV: "1"}
+
+
+def run_determinism_child(argv: Sequence[str], env: Mapping[str, str], log: Path) -> int:
+    """The default :data:`DeterminismRunner`: like a smoke child (cwd = repo root, stdin closed,
+    output to ``log``, its own session), at most :data:`DETERMINISM_TIMEOUT_S`, then the group
+    emptied. A timed-out run returns the kill's ``-SIGKILL``."""
+    with open(log, "ab") as out:
+        proc = subprocess.Popen(
+            list(argv),
+            cwd=REPO_ROOT,
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    try:
+        rc = proc.wait(timeout=DETERMINISM_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        _killpg(proc.pid)
+        rc = proc.wait()
+    q.empty_group(proc.pid, grace_s=GROUP_GRACE_S)
+    return rc
+
+
+def _junit_counts(path: Path) -> dict[str, int] | None:
+    """``{tests, failures, errors, skipped}`` summed over the report's test suites, or ``None``
+    when there is no readable report."""
+    try:
+        root = ElementTree.parse(path).getroot()
+    except (OSError, ElementTree.ParseError):
+        return None
+    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    keys = ("tests", "failures", "errors", "skipped")
+    return {k: sum(int(s.get(k, 0)) for s in suites) for k in keys}
+
+
+def count_determinism_warnings(basetemp: Path) -> int:
+    """The ``determinism_warning`` events of every run directory under ``basetemp``."""
+    return sum(
+        e.get("kind") == DETERMINISM_EVENT
+        for path in sorted(Path(basetemp).rglob("events.jsonl"))
+        for e in _read_events(path)
+    )
+
+
+def determinism_gpu(
+    root: Path, *, phase: str, commit: str, budget_path: Path, runner: DeterminismRunner
+) -> dict:
+    """Run the GPU resume-determinism test once (module docstring); its ledger row; the record."""
+    base = Path(root) / DETERMINISM_DIR
+    base.mkdir(parents=True)
+    basetemp, junit, log = base / "basetemp", base / "junit.xml", base / "pytest.log"
+    t0, start_utc = time.monotonic(), utc_now()
+    rc = runner(determinism_command(basetemp, junit), determinism_env(commit), log)
+    wall_s = time.monotonic() - t0
+    errors = []
+    if rc != 0:
+        errors.append(f"pytest -m gpu exit {rc} (see {log})")
+    counts = _junit_counts(junit)
+    if counts is None:
+        errors.append(f"no readable JUnit report at {junit}")
+    else:
+        ran = counts["tests"] - counts["skipped"] - counts["failures"] - counts["errors"]
+        if counts["skipped"] or ran < 1 or counts["failures"] or counts["errors"]:
+            errors.append(f"pytest -m gpu: {ran} passed of {counts['tests']} ({counts})")
+    passed = not errors
+    _charge(budget_path, phase=phase, commit=commit, wall_s=wall_s, cuda_gpu_s=0.0,
+            start_utc=start_utc, outcome="done" if passed else "failed",
+            note=f"determinism_gpu: pytest -m gpu {DETERMINISM_TEST}")  # fmt: skip
+    return {
+        "passed": passed,
+        "wall_s": wall_s,
+        "determinism_warnings": count_determinism_warnings(basetemp),
+        "exit_code": rc,
+        "log": str(log),
+        "errors": errors,
+    }
 
 
 # --------------------------------------------------------------------------- checks
@@ -467,6 +615,14 @@ class _Smoke:
                 res.killed_mid_run = a.killed
             if a.timed_out:
                 res.errors.append(f"child {child} timed out after {CHILD_TIMEOUT_S:g} s")
+            if not a.group_gone:  # the shape fails; the next child would race the survivors
+                after = "; child 2 not launched" if child == 1 else ""
+                res.errors.append(
+                    f"child {child}'s process group {a.pgid} still had a live member "
+                    f"{GROUP_GRACE_S:g} s after SIGKILL{after}"
+                )
+                res.train_wall_s = sum(walls)
+                return True
             if _refusal(a):
                 cause = a.status.get(run.F_EXIT_CAUSE)
                 res.errors.append(f"child {child} refused (exit {a.rc}): {cause}")
@@ -504,6 +660,10 @@ class _Smoke:
                     res.errors.append("medprobe/val features or the probe head not finite")
                 _say(f"{res.target.row.run_id} probe {res.probe_s:.1f} s finite={res.finite}")
             del data
+        import torch
+
+        if torch.cuda.is_initialized():  # hand the cached blocks back before the determinism test
+            torch.cuda.empty_cache()
 
 
 def run_smoke(
@@ -516,14 +676,17 @@ def run_smoke(
     shapes: Sequence[Shape] | None = None,
     child_env_extra: Mapping[str, str] | None = None,
     out: Path | None = None,
+    determinism_runner: DeterminismRunner | None = None,
 ) -> dict:
     """Run the phase smoke (module docstring); write and return ``results/smoke/{phase}.json``.
 
     ``runs_root`` defaults to ``runs/smoke/{phase}-{commit12}``, ``out`` to
     ``results/smoke/{phase}.json`` (relative paths: to the repository root). ``shapes`` (a
     subset of :func:`smoke_shapes`, in the order given), ``child_env_extra`` (merged over the
-    queue's child environment) and ``out`` are test seams; ``tools/smoke.py`` exposes none of
-    them. :class:`SmokeRefused` before anything is launched when the request cannot run."""
+    queue's child environment), ``out`` and ``determinism_runner`` (replaces
+    :func:`run_determinism_child`; a fake lets a CPU test drive the CUDA path) are test seams;
+    ``tools/smoke.py`` exposes none of them. :class:`SmokeRefused` before anything is launched
+    when the request cannot run."""
     if not 1 <= steps <= run.SMOKE_STEPS_MAX:
         raise SmokeRefused(f"steps must be 1..{run.SMOKE_STEPS_MAX}, got {steps}")
     commit = q.git_head(REPO_ROOT)
@@ -542,6 +705,8 @@ def run_smoke(
                 f"{root / t.row.run_id} already exists (an earlier smoke at this commit?): "
                 "a smoke trains fresh run directories only; move it away to re-run"
             )
+    if device.type == "cuda" and (root / DETERMINISM_DIR).exists():
+        raise SmokeRefused(f"{root / DETERMINISM_DIR} already exists: move it away to re-run")
     data_abs = repo_path(data_root) if data_root is not None else None
     env = {**q.child_env(commit, device=device.type), **(child_env_extra or {})}
     smoke = _Smoke(phase, device, steps, root, data_abs, env, commit)
@@ -562,6 +727,18 @@ def run_smoke(
         if not res.exit_codes:
             res.errors.append(f"not run: the smoke stopped at {stopped_at} (a refusal)")
     smoke.probes(results)
+    det = None  # the CPU: the CPU variant runs in make check
+    if device.type == "cuda":
+        if stopped_at is None:
+            _say(f"GPU resume-determinism test: pytest -m gpu {DETERMINISM_TEST}")
+            det = determinism_gpu(root, phase=phase, commit=commit, budget_path=smoke.budget_path,
+                                  runner=determinism_runner or run_determinism_child)  # fmt: skip
+            _say(f"determinism_gpu passed={det['passed']} {det['wall_s']:.1f} s, "
+                 f"{det['determinism_warnings']} determinism warnings")  # fmt: skip
+        else:
+            det = {"passed": False, "wall_s": None, "determinism_warnings": None,
+                   "exit_code": None, "log": None,
+                   "errors": [f"not run: the smoke stopped at {stopped_at} (a refusal)"]}  # fmt: skip
     doc = {
         "commit": commit,
         "utc": utc_now(),
@@ -569,7 +746,8 @@ def run_smoke(
         "steps": steps,
         "runs_root": str(root),
         "shapes": [r.record() for r in results],
-        "pass": all(not r.errors for r in results),
+        "determinism_gpu": det,
+        "pass": all(not r.errors for r in results) and (det is None or det["passed"]),
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(out_path, doc)
