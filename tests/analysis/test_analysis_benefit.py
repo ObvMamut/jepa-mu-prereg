@@ -360,6 +360,29 @@ def test_hybrid_edges():
     assert flat_runs.label == "unresolvable" and not flat_runs.resolvable
 
 
+def test_dstar_ci_with_pos_inf_top():
+    """R-T11d through cell_benefit: more than 2.5% of the replicates have s* = 0, so d* = +inf
+    (G10) at the top; the d CI is (finite, +inf) and does not raise."""
+    p = np.array([[72.0] * 3, [72.0] * 3, [73.0] * 3])  # run means constant across probe seeds
+    s = np.array([[70.0] * 3] * 4 + [[71.0] * 3])
+    res = benefit.cell_benefit(stats.CellRuns(p, s), 4, b=2000, **CTX)
+    # The same stream, one replicate at a time (RD-B2's order): d* = +inf wherever s* = 0.
+    rng = stats.analysis_rng(frozen.AID["cell"], 4)
+    d_star = []
+    for _ in range(2000):
+        r = stats.resample_cell(rng, stats.CellRuns(p, s))
+        mp, ms = r.acc_p.mean(axis=1), r.acc_s.mean(axis=1)
+        d_star.append(stats.cohen_d(float(mp.mean() - ms.mean()), stats.pooled_sd(mp, ms)))
+    d_star = np.array(d_star)
+    assert np.mean(d_star == math.inf) > 0.025 and np.isfinite(d_star).any()
+    assert res.label == "ok" and math.isfinite(res.d)
+    assert res.d_ci[1] == math.inf
+    assert math.isfinite(res.d_ci[0])
+    assert res.d_ci[0] == float(np.percentile(d_star, 2.5, method="linear"))
+    assert math.isnan(res.var_d_boot)  # RD-B5: an infinite d* leaves Var*(d*) undefined
+    assert all(math.isfinite(v) for v in res.delta_ci)
+
+
 # --------------------------------------------------------------------------- RD-B4
 
 

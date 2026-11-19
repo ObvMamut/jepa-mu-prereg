@@ -143,23 +143,77 @@ def test_pctl_bit_identical_to_numpy():
         assert stats.pctl(t, q) == float(np.percentile(t, q, method="linear")), q
 
 
-def test_pctl_equal_infinite_neighbours():
-    """R-T11b, G10: equal neighbours give that value exactly, ±inf included; (-inf, +inf) and a
-    NaN input still raise."""
-    inf = math.inf
-    with np.errstate(invalid="ignore"):  # numpy alone computes inf - inf here
-        assert math.isnan(np.percentile([inf] * 10_000, 50, method="linear"))
+INF = math.inf
+
+
+def _numpy_nan(x, q):
+    """numpy's own value is NaN here, so the case reaches R-T11d's extended-real rule."""
+    with np.errstate(invalid="ignore"):
+        return math.isnan(np.percentile(x, q, method="linear"))
+
+
+def test_pctl_ext_t0_is_the_order_statistic():
+    """R-T11d row 1: t == 0 returns a exactly, whatever b is (numpy: a + inf * 0 = NaN)."""
+    # n = 3, q = 50: h = 1.0, a = 2.0, b = +inf.
+    assert _numpy_nan([1.0, 2.0, INF], 50) and stats.pctl([1.0, 2.0, INF], 50) == 2.0
+    # n = 9, q = 50: h = 4.0, a = -inf and b = +inf, yet t == 0, so no inf - inf: -inf.
+    x = [-INF] * 5 + [INF] * 4
+    assert _numpy_nan(x, 50) and stats.pctl(x, 50) == -INF
+    assert stats.pctl([-INF, INF], 0) == -INF and stats.pctl([-INF, INF], 100) == INF
+
+
+def test_pctl_ext_equal_neighbours():
+    """R-T11d row 2: a == b, both +inf or both -inf included, returns a (numpy: inf - inf)."""
+    assert _numpy_nan([INF] * 10_000, 50)
     for q in (2.5, 50, 97.5):
-        assert stats.pctl([inf] * 10_000, q) == inf
-        assert stats.pctl([-inf] * 7, q) == -inf
-    # A +inf tail (d* of replicates whose s* is 0): the upper bound is +inf, the lower numpy's.
-    x = np.concatenate([np.linspace(0.0, 1.0, 9000), np.full(1000, inf)])
-    assert stats.pctl(x, 97.5) == inf
+        assert stats.pctl([INF] * 10_000, q) == INF
+        assert stats.pctl([-INF] * 7, q) == -INF
+    assert _numpy_nan([0.0, INF, INF], 75) and stats.pctl([0.0, INF, INF], 75) == INF
+    assert _numpy_nan([-INF, -INF, 0.0], 25) and stats.pctl([-INF, -INF, 0.0], 25) == -INF
+
+
+def test_pctl_ext_finite_then_pos_inf():
+    """R-T11d row 3: a finite, b = +inf, t > 0 gives +inf, on both sides of numpy's t = 0.5."""
+    assert _numpy_nan([0.0, INF], 75) and stats.pctl([0.0, INF], 75) == INF  # b - inf (1 - t)
+    assert stats.pctl([0.0, INF], 25) == INF  # numpy's own a + inf t, unchanged
+    assert stats.pctl([0.0, INF], 1e-10) == INF  # any t > 0
+
+
+def test_pctl_ext_neg_inf_then_finite():
+    """R-T11d row 4: a = -inf, b finite gives -inf for every t < 1."""
+    assert _numpy_nan([-INF, 0.0], 25) and stats.pctl([-INF, 0.0], 25) == -INF  # -inf + inf t
+    assert stats.pctl([-INF, 0.0], 75) == -INF  # numpy's own b - inf (1 - t), unchanged
+    assert stats.pctl([-INF, 0.0], 99.9999) == -INF
+    assert stats.pctl([-INF, 0.0], 100) == 0.0  # h = n - 1: the last value itself
+
+
+def test_pctl_ext_neg_inf_pos_inf_raises():
+    """R-T11d row 5: neighbours (-inf, +inf) with t > 0 are the one true inf - inf (G10)."""
+    for q in (25, 50, 75):
+        with pytest.raises(ValueError, match="inf - inf"):
+            stats.pctl([-INF, INF], q)
+    with pytest.raises(ValueError, match="inf - inf"):
+        stats.pctl([-INF] * 5 + [INF] * 5, 50)  # n = 10: h = 4.5
+
+
+def test_pctl_nan_input_raises():
+    """R-T11d row 6: any NaN input raises, unchanged."""
+    for x in ([0.1, math.nan, 0.3], [math.nan], [INF, math.nan]):
+        with pytest.raises(ValueError, match="NaN"):
+            stats.pctl(x, 50)
+
+
+def test_pctl_dstar_ci_with_pos_inf_top():
+    """R-T11d: a d* CI where more than 2.5% of replicates are +inf (s* = 0, G10) at the top is
+    (finite, +inf), and does not raise."""
+    # 1 of 21 (4.8%) at the top: h = 19.5, neighbours (1.0, +inf) at t = 0.5, numpy's NaN case.
+    x = np.append(np.linspace(0.0, 1.0, 20), INF)
+    assert _numpy_nan(x, 97.5)
+    assert (stats.pctl(x, 2.5), stats.pctl(x, 97.5)) == (float(np.percentile(x, 2.5)), INF)
+    # 10% at the top: both 97.5% neighbours +inf; the lower bound is numpy's, bit for bit.
+    x = np.concatenate([np.linspace(0.0, 1.0, 9000), np.full(1000, INF)])
+    assert stats.pctl(x, 97.5) == INF
     assert stats.pctl(x, 2.5) == float(np.percentile(x, 2.5, method="linear"))
-    with pytest.raises(ValueError, match="NaN"):
-        stats.pctl([-inf] * 5 + [inf] * 5, 50)  # neighbours -inf and +inf: undefined
-    with pytest.raises(ValueError, match="NaN"):
-        stats.pctl([0.1, math.nan, 0.3], 50)
 
 
 def test_pooled_sd_sums_of_squares():
@@ -553,9 +607,12 @@ def test_degenerate_denominators():
     assert stats.half_d([68.0, 68.0], [69.0, 69.0]) == -math.inf
     # Zero variance in both arms: the Welch df is undefined (the cell is then unresolvable).
     assert math.isnan(stats.welch_df(0.0, 3, 0.0, 5))
-    # pctl raises on NaN rather than propagating it, in the input or from inf - inf.
+    # pctl raises on NaN rather than propagating it, in the input or from inf - inf. R-T11d: it
+    # interpolates in the extended reals, so (0, +inf) at q = 75 is +inf (it raised before R-T11d);
+    # only neighbours (-inf, +inf) are a true inf - inf, and raise.
     with pytest.raises(ValueError, match="NaN"):
         stats.pctl([0.1, math.nan, 0.3], 50)
     with pytest.raises(ValueError, match="NaN"):
-        stats.pctl([0.0, math.inf], 75)
+        stats.pctl([-math.inf, math.inf], 75)
+    assert stats.pctl([0.0, math.inf], 75) == math.inf
     assert stats.pctl([0.0, math.inf], 25) == math.inf

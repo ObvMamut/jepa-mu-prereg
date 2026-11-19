@@ -23,9 +23,10 @@ The pieces
   correlate: it is *undefined* (NaN, no warning), and the callers drop that domain and renormalize
   the pooling weights (:func:`pooled`, G17).
 * **Percentiles** are ``np.percentile(..., method="linear")`` (pr:1884), and :func:`pctl` refuses
-  NaN instead of passing an undefined bound into a verdict (G10). Its one extension: when the two
-  order statistics it interpolates are equal, the percentile is that value, even an infinite one
-  (a degenerate d* of ±inf, G10), where numpy's arithmetic computes inf - inf.
+  NaN instead of passing an undefined bound into a verdict (G10). Its one extension (R-T11d): it
+  interpolates in the extended reals, so a degenerate d* of ±inf (G10) gives the exact infinite
+  bound where numpy's arithmetic computes inf - inf or 0 * inf. Only neighbours -inf and +inf, the
+  one true inf - inf, still raise.
 * **Streams.** :func:`analysis_rng` is the only door to analysis randomness, keyed
   ``[20261118, 900, analysis_id, *extra]`` (pr:1857-1878). 900 is the analysis namespace: a
   training key has a cell id (0-25) in that slot, so the two families cannot collide.
@@ -146,31 +147,46 @@ def pctl(x: ArrayLike, q: float) -> float:
     **``q`` is a percent in [0, 100]**, as numpy takes it: ``pctl(ba, 2.5)`` is the 2.5% bound.
     (:func:`order_band` takes a fraction instead: ``order_band(b, 0.025)``.)
 
-    The linear rule interpolates the sorted values at ``floor(h)`` and ``ceil(h)``, with
-    ``h = (n - 1) q/100`` (one value when ``h`` is an integer), as ``a + (b - a) t``. **When those
-    two neighbours are equal, the percentile is that value exactly**, including both +inf or both
-    -inf: numpy's arithmetic then computes ``inf - inf = NaN``, but every point between two equal
-    values is that value (a degenerate d* of ±inf, G10). On every input where numpy's result is not
-    NaN, this function returns numpy's result unchanged (bit for bit: ``a + 0 t == a``).
+    The linear rule takes ``h = (n - 1) q/100`` and interpolates the sorted values ``a = s[i]`` and
+    ``b = s[i + 1]`` (``i = floor(h)``; ``b = a`` at the last index) at the fraction ``t = h - i``
+    in [0, 1). numpy computes it as ``a + (b - a) t`` (``b - (b - a)(1 - t)`` for t >= 0.5), which
+    gives NaN for some infinite neighbours. **R-T11d: this function interpolates in the extended
+    reals instead**, so a degenerate d* of ±inf (G10) gives its exact bound:
 
-    Raises ``ValueError`` if ``x`` holds a NaN, or if the result is NaN for unequal neighbours
-    (``-inf`` and ``+inf``, or one infinite neighbour on the far side of the fraction): that bound
-    is undefined, and an undefined bound must not pass silently into a verdict; the callers drop
-    undefined replicates and count them.
+    * ``t == 0``: ``a`` exactly, whatever ``b`` is (the order statistic itself);
+    * ``a == b``, both +inf or both -inf included: ``a``;
+    * ``a`` finite and ``b = +inf``, ``t > 0``: +inf;
+    * ``a = -inf`` and ``b`` finite, ``t < 1`` (always): -inf;
+    * ``a = -inf`` and ``b = +inf``, ``t > 0``: ``ValueError``, the one true inf - inf (G10: raise
+      rather than propagate it).
+
+    Wherever numpy's result is not NaN it is already that value, and it is returned unchanged:
+    finite data are bit-identical to ``np.percentile(method="linear")``. Raises ``ValueError`` too
+    if ``x`` holds a NaN: an undefined bound must not pass silently into a verdict.
     """
     a = np.asarray(x, dtype=np.float64)
     if np.isnan(a).any():
         raise ValueError("pctl: input has NaN")
     with np.errstate(invalid="ignore"):
         v = float(np.percentile(a, q, method="linear"))
-    if math.isnan(v):
-        s = np.sort(a, axis=None)
-        h = (s.size - 1) * (q / 100.0)  # numpy's "linear" virtual index, the same expression
-        lo, hi = s[math.floor(h)], s[math.ceil(h)]
-        if lo == hi:  # equal neighbours, both +inf or both -inf: the value itself
-            return float(lo)
-        raise ValueError(f"pctl: the {q}th percentile is NaN (inf - inf in the interpolation)")
-    return v
+    if not math.isnan(v):
+        return v
+    # numpy computed inf - inf or 0 * inf: redo its interpolation in the extended reals, on its
+    # own neighbours and fraction (the "linear" virtual index is the same expression).
+    s = np.sort(a, axis=None)
+    h = (s.size - 1) * (q / 100.0)
+    i = math.floor(h)
+    t = h - i
+    lo, hi = float(s[i]), float(s[min(i + 1, s.size - 1)])
+    if t == 0.0 or lo == hi:
+        return lo
+    if lo == -math.inf and hi == math.inf:
+        raise ValueError(f"pctl: the {q}th percentile is NaN (-inf and +inf neighbours: inf - inf)")
+    if hi == math.inf:  # a finite, t > 0
+        return math.inf
+    if lo == -math.inf:  # b finite, t < 1
+        return -math.inf
+    raise ValueError(f"pctl: the {q}th percentile is NaN between finite neighbours {lo}, {hi}")
 
 
 # --------------------------------------------------------------------------- streams
