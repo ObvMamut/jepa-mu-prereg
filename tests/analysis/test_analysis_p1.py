@@ -337,6 +337,32 @@ def test_shape_rate_counts_merged_cadence_records_and_falls_back_to_the_final(tm
     assert r["n_snapshots"] == 0 and r["snap_s"] == pytest.approx(0.7)
 
 
+def test_shape_rate_replayed_stop_takes_the_stop_checkpoint_time_from_its_event(tmp_path):
+    # A child killed between its stopping checkpoint and ``done`` restarts and replays only the
+    # stop: that stop event carries ckpt_s 0.0 and replayed True, and the real write time stays
+    # in the first process's ``checkpoint`` event (reason "stop").
+    d = _run_dir(tmp_path, "p1-forda-b2-sup-s0-shape")
+    _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
+    _write_log(d, [_log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
+    event(d, "checkpoint", "trainer", epoch=1, step=6, reasons=["cadence"], duration_s=9.0)
+    event(d, "checkpoint", "trainer", epoch=1, step=12, reasons=["stop"], duration_s=0.25)
+    event(d, "stop", "trainer", stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.25,
+          final_snapshot_s=0.0, replayed=False)  # fmt: skip
+    event(d, "stop", "trainer", stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.0,
+          final_snapshot_s=0.0, replayed=True)  # fmt: skip
+    r = p1.shape_rate(d)
+    assert r["ckpt_s"] > 0 and r["ckpt_s"] == 0.25
+    assert r["epoch_s"] == pytest.approx(1.2 + 0.5 + 0.25)
+    # A replayed stop with no stop checkpoint event to take the time from fails loudly.
+    e = _run_dir(tmp_path / "b", "p1-forda-b2-sup-s0-shape")
+    _write_summary(e, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
+    _write_log(e, [_log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
+    event(e, "stop", "trainer", stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.0,
+          final_snapshot_s=0.0, replayed=True)  # fmt: skip
+    with pytest.raises(ValueError, match="stop checkpoint"):
+        p1.shape_rate(e)
+
+
 def test_shape_rate_sup_has_no_snapshot_and_refuses_partial_runs(tmp_path):
     d = _run_dir(tmp_path, "p1-forda-b2-sup-s0-shape")  # spe 12 <= 200: one whole epoch
     _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)

@@ -19,8 +19,10 @@ marks the re-executed process. ``zzz``/``ZZZ`` write ``/sys/power/state`` direct
 inhibited: do not use them while a queue runs.
 
 ``--device``, ``--runs-root`` and ``--data-root`` are passed to every training child (the Task 15
-CPU rehearsal uses ``--device cpu``); ``--budget`` is the GPU-hour ledger. See
-``jepa_mu.runner.queue`` for what the queue does.
+CPU rehearsal uses ``--device cpu``); ``--budget`` is the GPU-hour ledger. A CPU run's meter
+counts CPU seconds, and the ledger has no device column, so ``--device cpu`` is refused (exit 2)
+while ``--budget`` is the real ledger, ``results/budget.csv`` (the default): pass a scratch
+``--budget`` for a rehearsal. See ``jepa_mu.runner.queue`` for what the queue does.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INHIBITED_ENV = "JEPA_MU_INHIBITED"
 INHIBITORS = ("elogind-inhibit", "systemd-inhibit")
+REAL_LEDGER = Path("results/budget.csv")
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -49,8 +52,13 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     ap.add_argument("--device", choices=("cuda", "cpu"), default=None)
     ap.add_argument("--runs-root", type=Path, default=None)
     ap.add_argument("--data-root", type=Path, default=None)
-    ap.add_argument("--budget", type=Path, default=Path("results/budget.csv"))
+    ap.add_argument("--budget", type=Path, default=REAL_LEDGER)
     return ap.parse_args(list(argv))
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether two paths name the same file (``..`` and symlinks resolved; nothing need exist)."""
+    return a.resolve() == b.resolve()
 
 
 def inhibit_argv(
@@ -77,6 +85,14 @@ def main(
 ) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parse_args(argv)  # a missing --lid is an argparse error: exit 2
+    if args.device == "cpu" and _same_file(REPO_ROOT / args.budget, REPO_ROOT / REAL_LEDGER):
+        print(
+            "refusing --device cpu with the real ledger results/budget.csv: a CPU run's meter "
+            "counts CPU seconds, and they must never enter the GPU-hour ledger. Pass a scratch "
+            "--budget (e.g. --budget /tmp/scratch-budget.csv).",
+            file=sys.stderr,
+        )
+        return 2
     environ = os.environ if environ is None else environ
     if environ.get(INHIBITED_ENV) != "1":
         cmd = inhibit_argv(args.lid, argv, which=which)

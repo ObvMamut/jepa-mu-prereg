@@ -16,7 +16,10 @@ The smoke first runs ``runner.run <first base run> ... --preflight-only`` once, 
 children's argv and environment. It writes nothing. If it refuses (PF11 before
 ``results/env_baseline.json`` is recorded, a dirty tree, a busy GPU), its lines are printed and
 :class:`SmokePreflightRefused` is raised (``tools/smoke.py`` exits 3): no run directory, no
-result file. So "PF11 refuses, record the baseline, run again" needs no clean-up in between.
+result file. So "PF11 refuses, record the baseline, run again" needs no clean-up in between. Only
+the entrypoint's own refusal exit (``run.EXIT_PREFLIGHT``) counts as a refusal; any other exit,
+or a timeout, raises :class:`SmokePreflightCrashed` (``tools/smoke.py`` exits 4), the child's
+output is printed, and no baseline advice is given: the traceback is the lead.
 
 What one shape goes through
 ---------------------------
@@ -106,8 +109,13 @@ leftover checkpoint would turn child 1 into a replay (so is an existing ``probe/
 or not it passed: ``{commit, utc, device, steps, runs_root, shapes: [...], determinism_gpu,
 aborted, pass}`` (``aborted``: null, or the exception that cut the smoke short), one
 ``shapes`` entry per planned shape (``pool_slug, backbone, arm, base_run_id, finite, resumed,
-killed_mid_run, peak_vram_bytes, train_wall_s, probe_s, exit_codes, errors``; ``errors`` empty =
-the shape passed).
+killed_mid_run, peak_vram_bytes, train_wall_s, probe_s, determinism_warnings, exit_codes,
+errors``; ``errors`` empty = the shape passed). ``determinism_warnings`` is ``{count, messages}``:
+the ``determinism_warning`` events of the shape's ``events.jsonl`` (children 1 and 2 append to
+the same file) and their distinct messages. Any nonzero count is a shape error, whether or not
+the GPU resume test covers the shape: a warn-only op without a deterministic CUDA kernel breaks
+the bitwise resume, and the GPU test runs two P1 cases only. The count is in the shape's
+``SMOKE`` log line.
 ``killed_mid_run`` is true when child 1 was still running (training, or its stop phase after the
 stopping checkpoint) when the kill landed, false when it had already exited; ``train_wall_s`` is
 both children's wall time, startup and preflight included; ``probe_s`` is step 4 without the
@@ -195,6 +203,17 @@ class SmokeRefused(ValueError):
 class SmokePreflightRefused(SmokeRefused):
     """The preflight of the first base run (``runner.run ... --preflight-only``) refused, before
     the smoke created anything; ``lines`` are what it printed, ``code`` its exit code."""
+
+    def __init__(self, message: str, *, code: int, lines: Sequence[str]) -> None:
+        super().__init__(message)
+        self.code, self.lines = code, list(lines)
+
+
+class SmokePreflightCrashed(RuntimeError):
+    """The ``--preflight-only`` child died or timed out instead of answering: it neither passed
+    nor refused (a refusal exits :data:`run.EXIT_PREFLIGHT`). Nothing was created. ``code`` is its
+    exit code (negative: killed by that signal, as on a timeout); ``lines`` what it printed. Not
+    a :class:`SmokeRefused`: there is no baseline to record, the traceback is the lead."""
 
     def __init__(self, message: str, *, code: int, lines: Sequence[str]) -> None:
         super().__init__(message)
@@ -555,6 +574,22 @@ def trained_checks(run_dir: Path, device_type: str) -> tuple[dict, list[str]]:
     return {"finite": finite, "resumed": bool(resumes), "peak_vram_bytes": peak}, errors
 
 
+def shape_determinism(run_dir: Path) -> tuple[dict, list[str]]:
+    """``({count, messages}, errors)``: the ``determinism_warning`` events in a shape run's
+    ``events.jsonl`` (``train.loop`` writes ``message``, ``filename``, ``lineno``; each process
+    writes a distinct message once, and children 1 and 2 append to the same file, so ``count``
+    is per process) and the distinct messages, in order of first appearance. Any warning is an
+    error: a warn-only op without a deterministic CUDA kernel breaks the bitwise resume, and
+    the GPU resume test covers only some shapes."""
+    events = _read_events(Path(run_dir) / "events.jsonl")
+    messages = [str(e.get("message")) for e in events if e.get("kind") == DETERMINISM_EVENT]
+    record = {"count": len(messages), "messages": list(dict.fromkeys(messages))}
+    errors = []
+    if messages:
+        errors.append(f"determinism warnings: {len(messages)} ({messages[0]})")
+    return record, errors
+
+
 def probe_shape(run_dir: Path, data: TrainData, *, device: torch.device) -> dict:
     """Step 4 (module docstring): ``{finite, probe_s}`` for the run's ``primary.pt``. Needs TF32
     off (``encode_pooled`` refuses otherwise); the val score is computed and discarded."""
@@ -709,6 +744,7 @@ class _ShapeResult:
     peak_vram_bytes: int | None = None
     train_wall_s: float | None = None
     probe_s: float | None = None
+    determinism_warnings: dict | None = None  # {count, messages}; None: never counted
     exit_codes: list[int] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     trained: bool = False  # child 2 finished cleanly and left primary.pt: the probe may run
@@ -726,6 +762,7 @@ class _ShapeResult:
             "peak_vram_bytes": self.peak_vram_bytes,
             "train_wall_s": self.train_wall_s,
             "probe_s": self.probe_s,
+            "determinism_warnings": self.determinism_warnings,
             "exit_codes": self.exit_codes,
             "errors": self.errors,
         }
@@ -776,14 +813,23 @@ class _Smoke:
 
     def preflight(self, target: SmokeTarget) -> None:
         """``runner.run <base run> ... --preflight-only`` with the children's argv and
-        environment; it writes nothing. Its lines are printed; a non-zero exit raises
-        :class:`SmokePreflightRefused` before the smoke has created anything."""
+        environment; it writes nothing. Its lines are printed. Exit :data:`run.EXIT_PREFLIGHT`
+        raises :class:`SmokePreflightRefused`; any other non-zero exit (a crash, a timeout)
+        raises :class:`SmokePreflightCrashed`; both before the smoke has created anything."""
         run_id = target.row.run_id
         _say(f"preflight: runner.run {run_id} {PREFLIGHT_ONLY_FLAG}")
         rc, text = run_preflight_child([*self.argv(target.row), PREFLIGHT_ONLY_FLAG], self.env)
         lines = text.splitlines()
         for line in lines:
             print(line, flush=True)
+        if rc not in (0, run.EXIT_PREFLIGHT):  # a crash or a timeout (SIGKILL: -9), not a refusal
+            raise SmokePreflightCrashed(
+                f"runner.run {run_id} {PREFLIGHT_ONLY_FLAG} crashed (exit {rc}, or timed out "
+                f"after {PREFLIGHT_TIMEOUT_S:g} s): it reached no verdict, and nothing was "
+                "created; its output is printed above, read that first",
+                code=rc,
+                lines=lines,
+            )
         if rc != 0:
             raise SmokePreflightRefused(
                 f"runner.run {run_id} {PREFLIGHT_ONLY_FLAG} exited {rc}: the preflight refused "
@@ -861,7 +907,9 @@ class _Smoke:
         res.errors += errors
         if not res.errors and not (res.run_dir / "primary.pt").is_file():
             res.errors.append("no primary.pt after child 2: nothing to probe")
-        res.trained = not res.errors
+        res.trained = not res.errors  # a determinism warning fails the shape but not its probe
+        res.determinism_warnings, det_errors = shape_determinism(res.run_dir)
+        res.errors += det_errors
         return True
 
     def probes(self, results: Sequence[_ShapeResult]) -> None:
@@ -993,8 +1041,10 @@ def run_smoke(
                 break
             current = None
             state = "ok" if not res.errors else "; ".join(res.errors)
+            warned = (res.determinism_warnings or {}).get("count", "-")
             _say(f"{res.target.row.run_id} trained {res.train_wall_s:.1f} s "
-                 f"killed_mid_run={res.killed_mid_run}: {state}")  # fmt: skip
+                 f"killed_mid_run={res.killed_mid_run} determinism_warnings={warned}: "
+                 f"{state}")  # fmt: skip
         current = None
         for res in results:
             if not res.exit_codes:

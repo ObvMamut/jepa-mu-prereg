@@ -1005,11 +1005,48 @@ def test_runqueue_inhibited_runs_the_queue():
         raise AssertionError("must not re-exec when already inhibited")
 
     argv = ["--queue", str(P1A), "--lid", "allow", "--device", "cpu", "--runs-root", "/tmp/r"]
+    argv += ["--budget", "/tmp/r/budget.csv"]  # a CPU queue needs a scratch ledger
     env = {"JEPA_MU_INHIBITED": "1"}
     assert tool.main(argv, environ=env, which=lambda n: None, execvpe=no_exec, run=fake_run) == 0
     ((queue_csv, kw),) = calls
     assert queue_csv == P1A
     assert (kw["device"], kw["runs_root"], kw["repo_root"]) == ("cpu", Path("/tmp/r"), REPO)
+
+
+def test_runqueue_refuses_a_cpu_queue_on_the_real_ledger(tmp_path, capsys):
+    """CPU seconds must never enter the GPU-hour ledger: ``--device cpu`` with the default
+    ``--budget`` (or any spelling of ``<repo>/results/budget.csv``) exits 2 before the re-exec;
+    a scratch ``--budget`` or a CUDA queue is not refused."""
+    tool = _load_tool("runqueue")
+
+    def no_exec(*a):
+        raise AssertionError("must not re-exec a refused queue")
+
+    def no_run(*a, **kw):
+        raise AssertionError("must not run a refused queue")
+
+    real = REPO / "results" / "budget.csv"
+    base = ["--queue", str(P1A), "--lid", "allow", "--device", "cpu"]
+    for extra in ([], ["--budget", "results/budget.csv"], ["--budget", str(real)],
+                  ["--budget", "results/../results/budget.csv"]):  # fmt: skip
+        capsys.readouterr()
+        rc = tool.main([*base, *extra], environ={}, which=lambda n: "/x", execvpe=no_exec,
+                       run=no_run)  # fmt: skip
+        err = capsys.readouterr().err
+        assert rc == 2, extra
+        assert "--budget" in err and "scratch" in err and "GPU" in err
+    calls = []
+
+    def fake_run(queue_csv, **kw):
+        calls.append(kw)
+        return 0
+
+    env = {"JEPA_MU_INHIBITED": "1"}
+    scratch = str(tmp_path / "budget.csv")
+    assert tool.main([*base, "--budget", scratch], environ=env, run=fake_run) == 0
+    cuda = ["--queue", str(P1A), "--lid", "allow", "--device", "cuda"]
+    assert tool.main(cuda, environ=env, run=fake_run) == 0
+    assert [kw["budget_path"] for kw in calls] == [Path(scratch), Path("results/budget.csv")]
 
 
 def test_status_lines(tmp_path):

@@ -22,6 +22,7 @@ import itertools
 import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -444,6 +445,51 @@ def test_run_smoke_preflights_first_and_creates_nothing_on_refusal(tmp_path, mon
     assert not (tmp_path / "runs").exists() and not out.exists()
 
 
+def test_preflight_crash_is_not_a_refusal(tmp_path, monkeypatch, capsys):
+    """Only the entrypoint's own refusal exit (3) is a refusal, with the baseline advice. Any other
+    exit (a crash, rc 1) is ``SmokePreflightCrashed``: its output printed, the tool exiting 4,
+    nothing created, and no "record the baseline" advice anywhere."""
+    monkeypatch.setattr(smoke, "launch_child", _must_not_run)
+    lines = ["Traceback (most recent call last):", "RuntimeError: boom"]
+
+    def crashing(argv, env):
+        return 1, "".join(ln + "\n" for ln in lines)
+
+    monkeypatch.setattr(smoke, "run_preflight_child", crashing)
+    root, out = tmp_path / "runs" / "smoke" / "p1-test", tmp_path / "out.json"
+    shapes = [("forda", "b1", "jepa")]
+    with pytest.raises(smoke.SmokePreflightCrashed) as e:
+        smoke.run_smoke("p1", device="cpu", steps=4, runs_root=root, shapes=shapes, out=out)
+    assert not isinstance(e.value, smoke.SmokeRefused)  # nor a SmokePreflightRefused
+    assert e.value.code == 1 and e.value.lines == lines
+    assert "baseline" not in str(e.value) and "refused" not in str(e.value)
+    assert lines[1] in capsys.readouterr().out.splitlines()
+    assert not (tmp_path / "runs").exists() and not out.exists()
+    tool = _load("tool_smoke_pf_crash", REPO / "tools" / "smoke.py")
+    real_run_smoke = smoke.run_smoke
+    monkeypatch.setattr(
+        smoke, "run_smoke",
+        lambda phase, *, device, steps: real_run_smoke(phase, device=device, steps=steps,
+                                                       runs_root=root, shapes=shapes, out=out),
+    )  # fmt: skip
+    assert tool.main(["--phase", "p1", "--device", "cpu", "--steps", "4"]) == 4
+    err = capsys.readouterr().err
+    assert "crashed" in err and "baseline" not in err
+    assert not (tmp_path / "runs").exists() and not out.exists()
+
+
+def test_preflight_timeout_is_a_crash(tmp_path, monkeypatch, capsys):
+    """A preflight child that outlives its timeout is killed (rc -9) and reported as a crash."""
+    monkeypatch.setattr(smoke, "PREFLIGHT_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(smoke._Smoke, "argv", lambda self, row: ["sh", "-c", "echo hung; sleep 60"])
+    sm = smoke._Smoke("p1", "cpu", 4, tmp_path, None, {"PATH": os.environ["PATH"]}, "0" * 40)
+    with pytest.raises(smoke.SmokePreflightCrashed) as e:
+        sm.preflight(_target(TIMING))
+    assert e.value.code == -signal.SIGKILL and "hung" in e.value.lines
+    assert "baseline" not in str(e.value)
+    assert "hung" in capsys.readouterr().out
+
+
 def _trained_dir(tmp_path: Path, *, peak, device: str, loss="0.5", stopped_by="max_steps"):
     """A finished-looking smoke child's run directory (what child 2 leaves behind)."""
     d = tmp_path / TIMING
@@ -481,6 +527,54 @@ def test_trained_checks(tmp_path):
     (d / "events.jsonl").unlink()  # child 2 started fresh: no resume
     fields, errors = smoke.trained_checks(d, "cpu")
     assert fields["resumed"] is False and any("resume" in e for e in errors)
+
+
+def test_shape_determinism_counts_the_events_of_both_children(tmp_path):
+    """Children 1 and 2 append to one ``events.jsonl``; each writes a distinct message once. Any
+    count is a shape error (the GPU resume test covers two shapes only), with the first message."""
+    d = _trained_dir(tmp_path / "a", peak=None, device="cpu")
+    msg = "adaptive_avg_pool2d_backward_cuda does not have a deterministic implementation"
+    for _ in range(2):  # child 1 and child 2 each log it
+        event(d, "determinism_warning", "trainer", message=msg, filename="f.py", lineno=7)
+    record, errors = smoke.shape_determinism(d)
+    assert record == {"count": 2, "messages": [msg]}
+    assert errors == [f"determinism warnings: 2 ({msg})"]
+    event(d, "determinism_warning", "trainer", message="other op", filename="f.py", lineno=9)
+    record, errors = smoke.shape_determinism(d)
+    assert record == {"count": 3, "messages": [msg, "other op"]}
+    clean = _trained_dir(tmp_path / "b", peak=None, device="cpu")
+    assert smoke.shape_determinism(clean) == ({"count": 0, "messages": []}, [])
+    (clean / "events.jsonl").unlink()
+    assert smoke.shape_determinism(clean) == ({"count": 0, "messages": []}, [])
+
+
+@pytest.mark.parametrize("n_warnings", [2, 0])
+def test_a_determinism_warning_fails_the_shape_and_is_recorded(tmp_path, monkeypatch, n_warnings):
+    """Through ``_Smoke.train`` (the children faked: child 2 leaves a finished run directory, the
+    checks are real): two warning events give ``determinism_warnings`` {count 2, messages} in the
+    shape's record and an error, the shape still going on to its probe; none give count 0 and no
+    error."""
+    done = _trained_dir(tmp_path / "done", peak=None, device="cpu")
+    (done / "primary.pt").write_bytes(b"x")
+    for _ in range(n_warnings):
+        event(done, "determinism_warning", "trainer", message="op X", filename="f", lineno=1)
+
+    def fake_attempt(argv, env, run_dir, *, kill_at_checkpoint):
+        if not kill_at_checkpoint:
+            shutil.copytree(done, run_dir, dirs_exist_ok=True)
+        return smoke._Attempt(rc=0, wall_s=0.1, start_utc="t", killed=kill_at_checkpoint,
+                              timed_out=False, status={}, pgid=1, group_gone=True)  # fmt: skip
+
+    monkeypatch.setattr(smoke, "run_attempt", fake_attempt)
+    res = smoke._ShapeResult(_target(TIMING), tmp_path / "shape" / TIMING)
+    sm = smoke._Smoke("p1", "cpu", 4, tmp_path, None, {}, "0" * 40)
+    assert sm.train(res) is True
+    rec = res.record()
+    assert rec["determinism_warnings"] == {
+        "count": n_warnings, "messages": ["op X"] if n_warnings else []
+    }  # fmt: skip
+    assert res.trained  # a determinism warning fails the shape but its features are still measured
+    assert rec["errors"] == (["determinism warnings: 2 (op X)"] if n_warnings else [])
 
 
 def test_charge_attempt_cuda_path(tmp_path):

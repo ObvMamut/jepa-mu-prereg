@@ -23,8 +23,10 @@ This process never imports torch (a CUDA context here would make every child's G
 PF10, refuse); the feature pass runs in its own short-lived child (``runner.smoke``). Ctrl-C
 stops the running child's whole process group and writes the partial result (``pass`` false).
 
-Exit status: 0 the smoke passed, 1 it ran and failed (the JSON names every failed shape),
-2 usage or a refusal before anything was launched, 3 the preflight refused (nothing created).
+Exit status: 0 the smoke passed, 1 it ran and failed (the JSON names every failed shape; a
+shape with any determinism warning fails), 2 usage or a refusal before anything was launched,
+3 the preflight refused (nothing created), 4 the preflight crashed or timed out (nothing created;
+its output is printed, read that first).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 PHASES = ("p1",)
 EXIT_PREFLIGHT_REFUSED = 3
+EXIT_PREFLIGHT_CRASHED = 4
 
 
 def parser() -> argparse.ArgumentParser:
@@ -45,7 +48,10 @@ def parser() -> argparse.ArgumentParser:
         "shape (runner.run <run> --preflight-only). Before results/env_baseline.json exists it "
         "refuses (PF11: no baseline), on CUDA and on the CPU: the smoke prints its lines and "
         "exits 3 having created nothing, which is correct. Record the baseline "
-        "(tools/env_baseline.py), then run the smoke again.",
+        "(tools/env_baseline.py), then run the smoke again. A preflight that crashes or times "
+        "out is not a refusal: its output is printed and the exit status is 4. Exit status: "
+        "0 passed, 1 ran and failed, 2 usage or refusal, 3 preflight refused, 4 preflight "
+        "crashed.",
     )
     ap.add_argument("--phase", choices=PHASES, required=True)
     ap.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
@@ -65,13 +71,21 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("the smoke trains on the GPU; pass --i-confirm-gpu to start it")
     # No torch here, not even an import (it imports torch.cuda): this process must hold no CUDA
     # context while a child preflights (PF10). Every child gets the queue's own environment.
-    from jepa_mu.runner.smoke import SmokePreflightRefused, SmokeRefused, run_smoke
+    from jepa_mu.runner.smoke import (
+        SmokePreflightCrashed,
+        SmokePreflightRefused,
+        SmokeRefused,
+        run_smoke,
+    )
 
     try:
         result = run_smoke(a.phase, device=a.device, steps=a.steps)
     except SmokePreflightRefused as e:
         print(f"smoke: refused by the preflight: {e}", file=sys.stderr)
         return EXIT_PREFLIGHT_REFUSED
+    except SmokePreflightCrashed as e:
+        print(f"smoke: the preflight crashed (not a refusal): {e}", file=sys.stderr)
+        return EXIT_PREFLIGHT_CRASHED
     except SmokeRefused as e:
         print(f"smoke: refused: {e}", file=sys.stderr)
         return 2

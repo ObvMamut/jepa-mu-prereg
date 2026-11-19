@@ -118,9 +118,14 @@ make the queue halt on an "orphan" (``runner.queue.reconcile``). The phase smoke
 before it creates anything, so a smoke that cannot pass the preflight stops cleanly.
 
 Known residual (accepted, controller ruling for Task 14b): a ``SIGKILL`` of the queue while the
-child is still starting its interpreter, before it has taken the run lock, can cost one extra
-*counted* attempt, because nothing on disk yet shows that the child is alive. It can never
-produce two trainers: whichever child comes second fails to take the lock and refuses.
+child is still starting its interpreter, before it has taken the run lock, leaves nothing on
+disk that shows the child is alive, so a restarted queue's reconcile can launch a second child.
+It can never produce two trainers: the run lock lets only one of them train. If the first child
+wins the lock, the second exits 3 (``PREFLIGHT-FAIL RUNLOCK``), the queue classifies that as a
+refusal, writes ``blocked`` into ``status.json`` while the first child is alive and writing it
+(two writers), and halts; that run's GPU time is never charged, because the ledger row for the
+attempt is the second child's. Parked, not fixed; if it ever is, treat ``RUNLOCK`` as "adopt the
+holder", not as a refusal.
 
 Exit codes (R17)
 ----------------

@@ -359,13 +359,30 @@ def _stop_event(run_dir: Path, where: str) -> dict:
     can hold earlier ones); its stop-time durations must be finite and non-negative."""
     path = run_dir / EVENTS
     lines = complete_lines(path.read_bytes()) if path.is_file() else []
-    stops = [e for e in map(json.loads, lines) if e.get("kind") == "stop"]
+    events = [json.loads(line) for line in lines]
+    stops = [e for e in events if e.get("kind") == "stop"]
     if not stops:
         raise ValueError(f"{where}: no stop event in {path}")
     stop = stops[-1]
     missing = [k for k in STOP_FIELDS if k not in stop]
     if missing:
         raise ValueError(f"{where}: the stop event lacks {missing}")
+    if stop.get("replayed"):
+        # A child killed between its stopping checkpoint and ``done`` replays only the stop,
+        # with ckpt_s 0.0; the real write time is in the earlier ``checkpoint`` event.
+        writes = [
+            e
+            for e in events
+            if e.get("kind") == "checkpoint"
+            and "stop" in e.get("reasons", ())
+            and e.get("step") == stop["step"]
+        ]
+        if not writes or "duration_s" not in writes[-1]:
+            raise ValueError(
+                f"{where}: the stop event is a replay (ckpt_s {stop['ckpt_s']!r}) and "
+                f"{path} holds no stop checkpoint event at step {stop['step']} to take the time from"
+            )
+        stop = {**stop, "ckpt_s": writes[-1]["duration_s"]}
     for k in ("ckpt_s", "final_snapshot_s"):
         v = _num(stop[k], f"{where}: stop event {k}")
         if not (math.isfinite(v) and v >= 0):
