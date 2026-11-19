@@ -12,7 +12,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from jepa_mu.analysis.g3 import G3Cell, G3Result, G3Row, TabCheck
+from jepa_mu.analysis.g3 import SC_EPOCH_KEYS, G3Cell, G3Result, G3Row, ScRecord, TabCheck
 from jepa_mu.runner.plan import GRID_ANCHORS, GRID_CELLS_PRE_G3
 
 REPO = Path(__file__).resolve().parents[2]
@@ -88,4 +88,12 @@ def synthetic_g3(
         smoke_h=2.25,
         slot_costs={s: 20.0 + i for i, s in enumerate(tab_slots)},
         sweep_3pt_h=30.0,
+        sc=ScRecord(  # R-X11: the gate-3 SC record, matching the one row's (i)/(ii)
+            candidate=swaps.get("sc35", "sc35"),
+            s_priced_by="epoch",
+            s_per_epoch={k: 150.0 for k in SC_EPOCH_KEYS},
+            block_h=40.0,
+            test_i_h=170.5,
+            grid_total_h=205.25,
+        ),
     )
