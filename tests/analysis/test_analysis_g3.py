@@ -104,8 +104,11 @@ def _check_pins(r: g3.G3Result, pin: dict) -> None:
     assert list(r.sc.s_per_epoch) == list(sc["s_per_epoch"])
     for key, s in sc["s_per_epoch"].items():
         assert r.sc.s_per_epoch[key] == pytest.approx(s, abs=TOL), key
+    assert r.sc.s_priced_by == sc["s_priced_by"]
     assert r.sc.block_h == pytest.approx(sc["block_h"], abs=TOL)
+    assert r.sc.test_i_h == pytest.approx(sc["test_i_h"], abs=TOL)
     assert r.sc.grid_total_h == pytest.approx(sc["grid_total_h"], abs=TOL)
+    assert (r.sc.test_i_h, r.sc.grid_total_h) == (chosen.test_i_h, chosen.test_ii_h)  # as judged
 
 
 # --------------------------------------------------------------------------- the walk (D T-7)
@@ -138,13 +141,14 @@ def test_walk_scenario_h(tmp_path):
     assert dict(r.caps) == {"adult": 160, "helena": 160, "jannis": 160}
     # R-X11, the gate-3 SC record (pr:2174-2177): SC-B; its s/epoch is RD-D2's (165/331 of sc35's
     # steps plus the full validation: P 165 s x (165/331 + 0.21), S 28.8 s x (165/331 + 0.04));
-    # its block costs 36.762 h of L0-B's all-in 207.024 h, which is (ii) (no reserve spent).
-    assert r.sc.candidate == "sc35b"
+    # its block costs 36.762 h; the re-budgeted whole-grid total is L0-B's (i) 178.607 h and
+    # (ii) 207.024 h as judged (pr:2157-2161).
+    assert r.sc.candidate == "sc35b" and r.sc.s_priced_by == "epoch"
     assert {k: round(s, 3) for k, s in r.sc.s_per_epoch.items()} == {
         f"{b}/{arm}": {"jepa": 116.901, "sup": 15.508}[arm] for b in H.BACKBONES for arm in g3.ARMS
     }
     assert r.sc.block_h == pytest.approx(36.762, abs=5e-4)
-    assert r.sc.grid_total_h == chosen.test_ii_h
+    assert (r.sc.test_i_h, r.sc.grid_total_h) == pytest.approx((178.607, 207.024), abs=5e-4)
 
 
 @pytest.mark.parametrize("name", ["T-8 high validation", "T-8 B2/B3 x1.25"])
@@ -185,6 +189,74 @@ def test_walk_reserve_enters_ii_only(tmp_path):
         assert by[row.combo].test_ii_h == pytest.approx(row.test_ii_h + 12.5, abs=1e-12)
     assert more.smoke_h == base.smoke_h  # reserve/lost is not P1's phase smoke
     assert "reserve_h" not in g3.walk.__code__.co_varnames
+
+
+def test_sc_record_total_is_test_ii_as_judged(tmp_path):
+    """R-X11b: the re-budgeted whole-grid total is the two-threshold test (pr:2157-2161), so the
+    SC record holds the chosen row's (i) and (ii) as judged. With reserve spent before G3, (ii)
+    is the all-in plus that reserve, not the all-in; the block cost, a difference of all-ins, is
+    unchanged (the reserve cancels)."""
+    base = _walk(tmp_path)
+    more = _walk(tmp_path / "x", reserve_h=12.5)
+    chosen = {row.combo: row for row in more.rows}[more.choice]
+    assert more.choice == base.choice == "L0-B"
+    assert (more.sc.test_i_h, more.sc.grid_total_h) == (chosen.test_i_h, chosen.test_ii_h)
+    rates, combo, pilots, eval_timing = H.model_inputs("B")  # L0-B on the 2-point grid
+    allin = allin_h(combo, rates, pilots, tmp_path / "x/budget.csv", eval_timing=eval_timing)
+    assert more.sc.grid_total_h == pytest.approx(allin + 12.5, abs=1e-12)
+    assert more.sc.grid_total_h != allin
+    assert more.sc.block_h == base.sc.block_h
+    assert more.sc.test_i_h == base.sc.test_i_h
+
+
+def _sc35_pilot(pilots, **kw) -> dict:
+    """``pilots`` with sc35's S pilot (SC-B/C's too) replaced by ``kw``."""
+    return {**pilots, "sc35": dataclasses.replace(pilots["sc35"], **kw)}
+
+
+def test_sc_record_s_epoch_is_the_priced_one(tmp_path):
+    """R-X11a: an Arm S key holds the epoch the walk priced the S finals at
+    (``g3_cost.s_epoch_wall_s``): b1's from the S pilot's median epoch / D (RD-D1; rescaled for
+    SC-B/C by RD-D2), b2/b3's from the S shape rows; an Arm P key holds ``Rates.epoch_s``, as
+    ``p_run_h`` prices. Here the pilot's epochs are 1.5x the shape row's (its CUDA seconds too,
+    so wall/cuda and cap_S_proj_wall do not move): b1/sup is 1.5x the S row's epoch, b2/b3 are
+    not, and the record is no longer the shape rows' epochs."""
+    rates, pilots, _ = _inputs()
+    p = pilots["sc35"]
+    slow = _sc35_pilot(pilots, epoch_wall_s=tuple(1.5 * w for w in p.epoch_wall_s),
+                       gpu_s_epoch=tuple(1.5 * s for s in p.gpu_s_epoch))  # fmt: skip
+    r = _walk(tmp_path, pilots=slow)
+    slug = r.sc.candidate
+    assert r.sc.s_priced_by == "epoch"
+    for b in H.BACKBONES:
+        assert r.sc.s_per_epoch[f"{b}/jepa"] == pytest.approx(H._p_epoch_s(slug, b), abs=1e-9)
+        factor = 1.5 if b == "b1" else 1.0  # the oracle's terms, not g3_cost's
+        assert r.sc.s_per_epoch[f"{b}/sup"] == pytest.approx(factor * H._s_epoch_s(slug), abs=1e-9)
+    assert r.sc.s_per_epoch["b1/sup"] != pytest.approx(rates.epoch_s(slug, "b1", "sup"))
+
+
+def test_sc_record_censored_pilot_names_the_cap_path(tmp_path):
+    """R-X11a: a censored S pilot prices every S final at cap_S_proj_wall (``s_run_h``), so no S
+    epoch is read: the Arm S keys are None, ``s_priced_by`` names the cap path, and nothing
+    raises, even for a pilot with no epoch in the R13 window (where ``s_epoch_wall_s`` would).
+    The record round-trips with its nulls."""
+    _, pilots, _ = _inputs()
+    p = pilots["sc35"]
+    short = _sc35_pilot(pilots, stopped_by="compute_cap", censored=True, epochs_trained=3,
+                        epoch_wall_s=p.epoch_wall_s[:3], gpu_s_epoch=p.gpu_s_epoch[:3])  # fmt: skip
+    r = _walk(tmp_path, pilots=short)
+    assert r.sc.s_priced_by == "cap_S_proj_wall"
+    for b in H.BACKBONES:
+        assert r.sc.s_per_epoch[f"{b}/sup"] is None
+        assert r.sc.s_per_epoch[f"{b}/jepa"] == pytest.approx(
+            H._p_epoch_s(r.sc.candidate, b), abs=1e-9
+        )
+    (tmp_path / "g3.json").write_bytes(g3.g3_json_bytes(r))
+    assert g3.read_g3(tmp_path / "g3.json") == r
+    with pytest.raises(ValueError, match="b1/sup is None"):  # None only on the cap path
+        dataclasses.replace(r.sc, s_priced_by="epoch")
+    with pytest.raises(ValueError, match="s_priced_by 'pilot'"):
+        dataclasses.replace(r.sc, s_priced_by="pilot")
 
 
 def test_l2_reachable():
@@ -607,7 +679,8 @@ def test_read_g3_round_trip(tmp_path):
              ("sweep_3pt_h", "50"), ("sc", []), ("sc", {**good["sc"], "candidate": 3}),
              ("sc", {**good["sc"], "s_per_epoch": {**good["sc"]["s_per_epoch"], "b1/sup": "9"}}),
              ("sc", {**good["sc"], "block_h": True}),
-             ("sc", {**good["sc"], "grid_total_h": None})]  # fmt: skip
+             ("sc", {**good["sc"], "grid_total_h": None}), ("sc", {**good["sc"], "test_i_h": "1"}),
+             ("sc", {**good["sc"], "s_priced_by": None})]  # fmt: skip
     for name, value in wrong:
         (tmp_path / "bad.json").write_text(json.dumps({**good, name: value}), encoding="utf-8")
         with pytest.raises(TypeError, match=name):

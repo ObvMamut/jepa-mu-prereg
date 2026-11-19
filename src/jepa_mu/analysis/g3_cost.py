@@ -576,9 +576,11 @@ def cap_s_proj_wall_h(rates: Rates, cell: Cell, pilot: SPilot, cap_p: int) -> fl
     return cap_s_proj_gpu_s(rates, cell, cap_p) * _wall_per_cuda(rates, cell, pilot) / 3600
 
 
-def _s_epoch_wall_s(rates: Rates, cell: Cell, pilot: SPilot) -> float:
+def s_epoch_wall_s(rates: Rates, cell: Cell, pilot: SPilot) -> float:
     """RD-D1's S_epoch_wall(dataset, family)/D. b1: the pilot's R13 median epoch / D (RD-D2 for a
-    variant, from the b1 S shape pass's decomposition); b2/b3: the S shape pass."""
+    variant, from the b1 S shape pass's decomposition); b2/b3: the S shape pass. Public because
+    the gate-3 SC record holds the epoch the S finals were priced at (``analysis.g3.ScRecord``,
+    R-X11a); ``s_run_h`` reads it only for a pilot that is not censored."""
     if cell.backbone != "b1":
         return rates.epoch_s(cell.dataset, cell.backbone, "sup")
     steady = pilot.epoch_wall_s[STEADY_FROM_EPOCH - 1 :]
@@ -597,7 +599,7 @@ def s_run_h(rates: Rates, cell: Cell, pilot: SPilot, cap_p: int) -> float:
     cap_wall = cap_s_proj_wall_h(rates, cell, pilot, cap_p)
     if pilot.censored:
         return cap_wall
-    return min(pilot.epochs_trained * _s_epoch_wall_s(rates, cell, pilot) / 3600, cap_wall)
+    return min(pilot.epochs_trained * s_epoch_wall_s(rates, cell, pilot) / 3600, cap_wall)
 
 
 # --------------------------------------------------------------------------- row 13 (RD-D4)
@@ -708,7 +710,8 @@ class CellPlan:
     planned_att_h: float
 
 
-def _pilot_for(pilots: Mapping[str, SPilot], cell: Cell) -> SPilot:
+def pilot_for(pilots: Mapping[str, SPilot], cell: Cell) -> SPilot:
+    """The S pilot that prices ``cell``'s Arm S runs: its slot's, sc35's for an SC variant."""
     slot = SC_VARIANTS.get(cell.dataset, cell.dataset)
     try:
         return pilots[slot]
@@ -734,7 +737,7 @@ def cell_plans(
         if cell.is_anchor:
             s = sweep_p = sweep_s = 0.0
         else:
-            pilot = _pilot_for(pilots, cell)
+            pilot = pilot_for(pilots, cell)
             s = s_run_h(rates, cell, pilot, cap) + launch_h
             # R-T18a: steps without per-epoch validation, then one train + val extraction.
             sweep_epoch = rates.sweep_epoch_s(cell.dataset, cell.backbone, "jepa")

@@ -103,6 +103,7 @@ def _g3() -> G3Result:
         smoke_h=2.5,
         sc=ScRecord(
             candidate="sc35b",
+            s_priced_by="epoch",
             s_per_epoch={
                 "b1/jepa": 116.9,
                 "b1/sup": 15.5,
@@ -112,6 +113,7 @@ def _g3() -> G3Result:
                 "b3/sup": 16.0,
             },
             block_h=36.762,
+            test_i_h=175.125,
             grid_total_h=201.792,
         ),
         slot_costs={"adult": 20.0, "helena": 20.0, "jannis": 19.0},
@@ -317,16 +319,18 @@ def test_g3_block_fields():
     three = gate_blocks.g3_block(dataclasses.replace(r, sweep_points=3))
     assert "the record's sweep grid: 3 points" in three and "3-point sweep;" in three
     assert "`sc35` -> `sc35b`" in text
-    # the gate-3 SC record (amendment 1, pr:2174-2177; R-X11): the candidate, its s/epoch, the
-    # block cost and the re-budgeted grid total from g3.sc, then SC-B's filed μ, verbatim from
-    # predictions-v1.csv
+    # the gate-3 SC record (amendment 1, pr:2174-2177; R-X11): the candidate, the re-budgeted
+    # whole-grid total as judged (R-X11b), the block cost and the priced s/epoch (R-X11a) from
+    # g3.sc, then SC-B's filed μ, verbatim from predictions-v1.csv
     pred = frozen.PREDICTIONS
     lines = text.splitlines()
     assert (
-        "  - SC record (pr:2174-2177): SC-B, `sc35b`, chosen with the grid at L0-B (test (i) "
-        "175.125 GPU-h); projected block cost 36.762 GPU-h (its 3 cells' marginal all-in, "
-        "R-T28c); re-budgeted grid total 201.792 GPU-h (L0-B's all-in); measured s/epoch, as "
-        "the walk priced it (`Rates.epoch_s`; RD-D2 for SC-B/C):" in lines
+        "  - SC record (pr:2174-2177): SC-B, `sc35b`, chosen with the grid at L0-B; re-budgeted "
+        "whole-grid total (the two-threshold test as judged, pr:2157-2161): (i) 175.125 GPU-h, "
+        "(ii) 201.792 GPU-h; projected block cost 36.762 GPU-h (its 3 cells' marginal all-in, "
+        "R-T28c); s/epoch as the walk priced it (Arm P `Rates.epoch_s`; Arm S "
+        "`g3_cost.s_epoch_wall_s`: b1 the S pilot's median epoch / D, b2/b3 the S shape rows; "
+        "RD-D2 for SC-B/C):" in lines
     )
     for row in (
         "    | backbone | Arm P s/epoch | Arm S s/epoch |",
@@ -335,6 +339,23 @@ def test_g3_block_fields():
         "    | b3 | 121.500 | 16.000 |",
     ):
         assert row in lines, row
+    # R-X11a: a censored S pilot prices every S final at cap_S_proj_wall: no S epoch, the path named
+    capped = dataclasses.replace(
+        r.sc,
+        s_priced_by="cap_S_proj_wall",
+        s_per_epoch={k: None if k.endswith("/sup") else s for k, s in r.sc.s_per_epoch.items()},
+    )
+    cap_lines = gate_blocks.g3_block(dataclasses.replace(r, sc=capped)).splitlines()
+    assert "    | b1 | 116.900 | - |" in cap_lines
+    assert any(
+        "Arm S none: the censored S pilot prices every S final at cap_S_proj_wall (RD-D1)" in x
+        for x in cap_lines
+    )
+    # R-X11b: the record's (i) and (ii) are the chosen row's, or the record is inconsistent
+    with pytest.raises(ValueError, match=r"SC record's \(i\)/\(ii\) are 175.125/201.000"):
+        gate_blocks.g3_block(
+            dataclasses.replace(r, sc=dataclasses.replace(r.sc, grid_total_h=201.0))
+        )
     assert f"sha256 `{hashlib.sha256(pred.read_bytes()).hexdigest()}`" in text
     assert "its already-filed μ, verbatim from" in text and "are *the* audio predictions:" in text
     for row in (
@@ -345,7 +366,10 @@ def test_g3_block_fields():
         assert row in lines, row
     assert "`sc35__b1`" not in text and "`sc35c__b1`" not in text  # the chosen candidate only
     sc_a = dataclasses.replace(
-        r, choice="L0-A", swaps={}, sc=dataclasses.replace(r.sc, candidate="sc35")
+        r,
+        choice="L0-A",
+        swaps={},
+        sc=dataclasses.replace(r.sc, candidate="sc35", test_i_h=201.3, grid_total_h=233.5),
     )
     assert "SC-A, `sc35`," in gate_blocks.g3_block(sc_a)
     with pytest.raises(ValueError, match="SC-A"):  # choice and swaps must agree
@@ -375,6 +399,7 @@ def test_g3_block_names_the_dropped_slot():
         choice="L1-B",
         dropped="helena",
         cells=(*_g3().cells, _cell("helena__b1", in_grid=False)),
+        sc=dataclasses.replace(_g3().sc, test_i_h=170.0, grid_total_h=190.0),
     )
     text = gate_blocks.g3_block(r)
     assert "    | `helena__b1` | no (dropped `helena`) | 256 | 256 | 300 |" in text.splitlines()
@@ -384,7 +409,7 @@ def test_g3_block_names_the_dropped_slot():
     with pytest.raises(ValueError, match=r"jannis__b1 is out of the grid.*'helena'"):
         gate_blocks.g3_block(stray)
     with pytest.raises(ValueError, match="dropped slot is None"):
-        gate_blocks.g3_block(dataclasses.replace(stray, dropped=None, choice="L0-B"))
+        gate_blocks.g3_block(dataclasses.replace(stray, dropped=None, choice="L0-B", sc=_g3().sc))
 
 
 # --------------------------------------------------------------------------- G4

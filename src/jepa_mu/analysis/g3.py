@@ -47,8 +47,9 @@ combination; this module makes the decisions on top of those prices, in the prer
    any drop (R19, X3), with the per-cell planned figures ``cells.csv`` publishes (G-20), copied
    from Task 18's ``CellPlan``. The longest measured epoch (05:618). The remaining phase smokes
    (G-18). The gate-3 SC record (amendment 1, pr:2174-2177; R-X11, ``ScRecord``): the chosen
-   candidate, its s/epoch as the walk priced it, its block cost (R-T28c's marginal all-in) and
-   the re-budgeted grid total. ``write_g3`` writes it once, with its inputs' hashes and the
+   candidate, the s/epoch its runs were priced at, its block cost (R-T28c's marginal all-in) and
+   the re-budgeted whole-grid total, the chosen row's (i) and (ii) as judged (pr:2157-2161).
+   ``write_g3`` writes it once, with its inputs' hashes and the
    throughput reference (R12, C G-13); ``read_g3`` is its exact inverse.
 
 P1 completeness (D G-10, controller ruling 2). G3 runs only once every P1 row is done
@@ -88,6 +89,8 @@ from jepa_mu.analysis.g3_cost import (
     cell_plans,
     matrix_h,
     p_epochs,
+    pilot_for,
+    s_epoch_wall_s,
     sweep_h,
     test_i,
     test_ii,
@@ -205,6 +208,8 @@ class TabCheck:
 
 
 SC_EPOCH_KEYS = tuple(f"{b}/{arm}" for b in BACKBONES for arm in ARMS)  # ScRecord.s_per_epoch
+SPricedBy = Literal["epoch", "cap_S_proj_wall"]
+S_PRICED_BY = get_args(SPricedBy)
 
 
 @dataclass(frozen=True)
@@ -213,20 +218,33 @@ class ScRecord:
     the G3 block quotes verbatim from the predictions file next to it.
 
     ``candidate``: the chosen SpeechCommands candidate, ``sc35``, ``sc35b`` or ``sc35c``.
+
+    ``s_priced_by``: how the walk priced the candidate's Arm S finals (``g3_cost.s_run_h``).
+    ``"epoch"``: min(the S pilot's stop epoch x the S epoch, cap_S_proj_wall), RD-D1.
+    ``"cap_S_proj_wall"``: the S pilot (sc35's, for every candidate) is censored, so every S
+    final costs cap_S_proj_wall and no S epoch is read.
+
     ``s_per_epoch``: its measured s/epoch, per ``backbone/arm`` of the grid (``SC_EPOCH_KEYS``),
-    as the walk priced it: ``Rates.epoch_s``, P1's measured row at the thermal discount and, for
-    SC-B/C, RD-D2's ``g3_cost.sc_variant_epoch_s`` on sc35's decomposition. It is the value the
-    walk's ``Rates`` returns, never recomputed here. (b1's Arm S final is priced from the S pilot
-    instead, RD-D1, rescaled for SC-B/C by this ``b1/sup`` epoch over sc35's, RD-D2.)
+    exactly the value the walk priced with, never recomputed here (R-X11a).
+    Arm P: ``Rates.epoch_s``, as ``g3_cost.p_run_h`` prices: P1's measured row at the thermal
+    discount, RD-D2's ``sc_variant_epoch_s`` on sc35's decomposition for SC-B/C.
+    Arm S: ``g3_cost.s_epoch_wall_s``. b1 is the S pilot's R13 median epoch / D (rescaled for
+    SC-B/C, RD-D2) and b2/b3 the S shape rows. On the cap path it is None (``s_priced_by``).
+
     ``block_h``: the projected block cost, the SC cells' share of the choice's all-in by R-T28c's
     rule: ``allin_h`` of the choice minus ``allin_h`` of the choice without its three SC cells (so
-    their finals, launches, sweep points and row-13 share).
-    ``grid_total_h``: the re-budgeted grid total, the choice's ``allin_h`` (its test (ii) without
-    the reserve spent before G3)."""
+    their finals, launches, sweep points and row-13 share). The reserve spent before G3 is in
+    neither, so it cancels.
+
+    ``test_i_h``, ``grid_total_h``: the re-budgeted whole-grid total, which pr:2157-2161 makes the
+    two-threshold test, so the chosen row's (i) and (ii) as judged (R-X11b). (ii) includes the
+    reserve spent before G3."""
 
     candidate: str
-    s_per_epoch: Mapping[str, float]
+    s_priced_by: SPricedBy
+    s_per_epoch: Mapping[str, float | None]
     block_h: float
+    test_i_h: float
     grid_total_h: float
 
     def __post_init__(self) -> None:
@@ -234,11 +252,20 @@ class ScRecord:
             raise ValueError(
                 f"SC record: candidate {self.candidate!r} not in {tuple(SC_SLUG.values())}"
             )
+        if self.s_priced_by not in S_PRICED_BY:
+            raise ValueError(f"SC record: s_priced_by {self.s_priced_by!r} not in {S_PRICED_BY}")
         if set(self.s_per_epoch) != set(SC_EPOCH_KEYS):
             raise ValueError(
                 f"SC record: s/epoch for {sorted(self.s_per_epoch)}, not {list(SC_EPOCH_KEYS)}"
             )
         epochs = {k: self.s_per_epoch[k] for k in SC_EPOCH_KEYS}  # one order, however it was built
+        for key, s in epochs.items():
+            unpriced = key.endswith("/sup") and self.s_priced_by == "cap_S_proj_wall"
+            if (s is None) != unpriced:
+                raise ValueError(
+                    f"SC record: s/epoch {key} is {s!r} with Arm S priced by {self.s_priced_by!r} "
+                    "(None exactly for the Arm S keys of the cap path)"
+                )
         object.__setattr__(self, "s_per_epoch", MappingProxyType(epochs))
 
 
@@ -604,15 +631,32 @@ class _Pricer:
             s: full - self.allin(sc, [t for t in tab_slots if t != s], points) for s in tab_slots
         }
 
-    def sc_record(self, sc: str, tab_slots: Sequence[str], points: int) -> ScRecord:
+    def sc_record(self, sc: str, tab_slots: Sequence[str], points: int, chosen: G3Row) -> ScRecord:
         """R-X11: the gate-3 SC record of the chosen grid (SC-``sc``, ``tab_slots``, ``points``
-        sweep points): the s/epoch the same ``Rates`` priced the candidate at, the block cost by
-        R-T28c's rule (the all-in minus the all-in without the three SC cells) and the all-in."""
+        sweep points), whose judged row is ``chosen``. The s/epoch is what the cost model priced
+        the candidate's runs at: Arm P ``Rates.epoch_s`` (``p_run_h``), Arm S ``s_epoch_wall_s``
+        on the pilot ``cell_plans`` uses, unless that pilot is censored (``s_run_h`` then prices
+        at cap_S_proj_wall and never reads an epoch). The block cost follows R-T28c's rule (the
+        all-in minus the all-in without the three SC cells). (i) and (ii) are ``chosen``'s."""
         slug, cells = SC_SLUG[sc], self.cells(sc, tab_slots)
         full = self.allin_of(f"SC-{sc}", cells, points)
         rest = self.allin_of(f"SC-{sc}", tuple(c for c in cells if c.dataset != slug), points)
-        epochs = {f"{b}/{arm}": self.rates.epoch_s(slug, b, arm) for b in BACKBONES for arm in ARMS}
-        return ScRecord(candidate=slug, s_per_epoch=epochs, block_h=full - rest, grid_total_h=full)
+        sc_cells = {c.backbone: c for c in cells if c.dataset == slug}
+        pilot = pilot_for(self.pilots, sc_cells["b1"])
+        epochs: dict[str, float | None] = {}
+        for b in BACKBONES:
+            epochs[f"{b}/jepa"] = self.rates.epoch_s(slug, b, "jepa")
+            epochs[f"{b}/sup"] = (
+                None if pilot.censored else s_epoch_wall_s(self.rates, sc_cells[b], pilot)
+            )
+        return ScRecord(
+            candidate=slug,
+            s_priced_by="cap_S_proj_wall" if pilot.censored else "epoch",
+            s_per_epoch=epochs,
+            block_h=full - rest,
+            test_i_h=chosen.test_i_h,
+            grid_total_h=chosen.test_ii_h,
+        )
 
     def l2c(self, slot: str, partner: str | None) -> bool:
         """L2-C with ``slot`` and ``partner`` (the cheapest other primary) passes both tests; with
@@ -859,7 +903,7 @@ def walk(
         tab=tab,
         longest_epoch_s=_longest_epoch_s(rates, cells, in_grid),
         smoke_h=smoke_projection_h(spent_h(budget_csv, PHASE_SMOKE_CATEGORY), len(in_grid)),
-        sc=pricer.sc_record(sc, chosen_tab, sweep_points),
+        sc=pricer.sc_record(sc, chosen_tab, sweep_points, chosen),
         slot_costs=slot_costs,
         sweep_3pt_h=s3,
     )
@@ -1124,8 +1168,10 @@ def _sc_record(obj: Any, where: str) -> ScRecord:
         )
     return ScRecord(
         candidate=_typed(obj["candidate"], (str,), f"{where}.candidate"),
-        s_per_epoch=_items(obj["s_per_epoch"], (float,), f"{where}.s_per_epoch"),
+        s_priced_by=_typed(obj["s_priced_by"], (str,), f"{where}.s_priced_by"),
+        s_per_epoch=_items(obj["s_per_epoch"], (float, None), f"{where}.s_per_epoch"),
         block_h=_typed(obj["block_h"], (float,), f"{where}.block_h"),
+        test_i_h=_typed(obj["test_i_h"], (float,), f"{where}.test_i_h"),
         grid_total_h=_typed(obj["grid_total_h"], (float,), f"{where}.grid_total_h"),
     )
 

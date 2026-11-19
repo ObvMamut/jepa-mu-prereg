@@ -21,7 +21,8 @@ Who fills what (D's table): **T** is rendered here; **U** is the user's; **X** i
   an unedited block (G3 waits for the user).
 * **G3** (entry 8): T: (i) and (ii) per combination, the 25 h sweep test, slot costs, swaps, TAB
   ID, the choice and dropped slug, the sweep grid (the record's, never re-derived), the SC record
-  (the record's ``sc``: candidate, s/epoch, block cost, re-budgeted grid total; R-X11) with the
+  (the record's ``sc``: candidate, priced s/epoch, block cost, the re-budgeted whole-grid total
+  as judged; R-X11) with the
   filed ``sc35x__b*`` μ (pr:2174-2177), micro-batch per (cell, arm), tabular caps,
   one-class domains and "H2 scores at most N", D, the longest epoch, the input and output
   sha256s. X/U: the amendment-1 draft, the approval line.
@@ -59,6 +60,7 @@ from jepa_mu.analysis.g3 import (
     TEST_I_H,
     TEST_II_H,
     G3Result,
+    G3Row,
     g3_json_bytes,
 )
 from jepa_mu.analysis.p1 import G2Verdict
@@ -250,12 +252,13 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
 # --------------------------------------------------------------------------- G3 (entry 8)
 
 
-def _sc_record(g3: G3Result, chosen_i_h: float, predictions_csv: Path) -> list[str]:
+def _sc_record(g3: G3Result, chosen: G3Row, predictions_csv: Path) -> list[str]:
     """The gate-3 SC record (amendment 1, pr:2174-2177): the record's ``sc`` (R-X11: the chosen
-    candidate, its measured s/epoch, the projected block cost, the re-budgeted grid total), then
-    its cells' already-filed μ, verbatim from ``predictions-v1.csv`` (read through
-    ``frozen.load_predictions``, which checks the file against the freeze manifest), marked as
-    *the* audio predictions. The choice, the swaps and ``sc`` must name the same candidate."""
+    candidate, the re-budgeted whole-grid total as judged, the projected block cost, the s/epoch
+    its runs were priced at), then its cells' already-filed μ, verbatim from
+    ``predictions-v1.csv`` (read through ``frozen.load_predictions``, which checks the file
+    against the freeze manifest), marked as *the* audio predictions. The choice, the swaps and
+    ``sc`` must name the same candidate, and ``sc``'s (i)/(ii) must be ``chosen``'s."""
     letter = g3.choice.split("-")[1]
     slug = SC_SLUG[letter]
     if g3.swaps.get(SC_SOURCE, SC_SOURCE) != slug:
@@ -268,27 +271,45 @@ def _sc_record(g3: G3Result, chosen_i_h: float, predictions_csv: Path) -> list[s
             f"g3 record: choice {g3.choice} is SC-{letter} (`{slug}`), but the SC record's "
             f"candidate is `{g3.sc.candidate}`"
         )
+    if (g3.sc.test_i_h, g3.sc.grid_total_h) != (chosen.test_i_h, chosen.test_ii_h):
+        raise ValueError(
+            f"g3 record: the SC record's (i)/(ii) are {g3.sc.test_i_h:.3f}/"
+            f"{g3.sc.grid_total_h:.3f} GPU-h, but {chosen.combo} was judged at "
+            f"{chosen.test_i_h:.3f}/{chosen.test_ii_h:.3f}"
+        )
     rows = [r for r in load_predictions(predictions_csv) if r["dataset"] == slug]
     if not rows:
         raise ValueError(f"{predictions_csv}: no filed prediction for {slug}")
     sha = hashlib.sha256(Path(predictions_csv).read_bytes()).hexdigest()
+    if g3.sc.s_priced_by == "epoch":
+        s_how = (
+            "Arm S `g3_cost.s_epoch_wall_s`: b1 the S pilot's median epoch / D, b2/b3 the S shape "
+            "rows"
+        )
+    else:  # the censored pilot: s_run_h never reads an S epoch
+        s_how = "Arm S none: the censored S pilot prices every S final at cap_S_proj_wall (RD-D1)"
     lines = _list(
         [
             (
                 f"SC record (pr:2174-2177): SC-{letter}, `{slug}`, chosen with the grid at "
-                f"{g3.choice} (test (i) {chosen_i_h:.3f} GPU-h); projected block cost "
-                f"{g3.sc.block_h:.3f} GPU-h (its 3 cells' marginal all-in, R-T28c); re-budgeted "
-                f"grid total {g3.sc.grid_total_h:.3f} GPU-h ({g3.choice}'s all-in); measured "
-                "s/epoch, as the walk priced it (`Rates.epoch_s`; RD-D2 for SC-B/C):"
+                f"{g3.choice}; re-budgeted whole-grid total (the two-threshold test as judged, "
+                f"pr:2157-2161): (i) {g3.sc.test_i_h:.3f} GPU-h, (ii) {g3.sc.grid_total_h:.3f} "
+                f"GPU-h; projected block cost {g3.sc.block_h:.3f} GPU-h (its 3 cells' marginal "
+                f"all-in, R-T28c); s/epoch as the walk priced it (Arm P `Rates.epoch_s`; {s_how}; "
+                "RD-D2 for SC-B/C):"
             )
         ]
     )
+
+    def s(v: float | None) -> str:
+        return "-" if v is None else f"{v:.3f}"
+
     epoch = g3.sc.s_per_epoch
     lines += [
         "",
         "    | backbone | Arm P s/epoch | Arm S s/epoch |",
         "    |---|---|---|",
-        *(f"    | {b} | {epoch[f'{b}/jepa']:.3f} | {epoch[f'{b}/sup']:.3f} |" for b in BACKBONES),
+        *(f"    | {b} | {s(epoch[f'{b}/jepa'])} | {s(epoch[f'{b}/sup'])} |" for b in BACKBONES),
         "",
     ]
     lines += _list(
@@ -383,7 +404,7 @@ def g3_block(
             ),
         ]
     )
-    details += _sc_record(g3, chosen.test_i_h, predictions_csv)
+    details += _sc_record(g3, chosen, predictions_csv)
     details += _list(["micro-batch per (cell, arm), fixed at G3 (A21):"])
     details += [
         "",

@@ -390,7 +390,12 @@ def _g3_record() -> g3.G3Result:
         longest_epoch_s=100.0,
         smoke_h=SMOKE_H,
         sc=g3.ScRecord(
-            "sc35", {f"{b}/{a}": 150.0 for b in plan.BACKBONES for a in g3.ARMS}, 40.0, 120.0
+            candidate="sc35",
+            s_priced_by="epoch",
+            s_per_epoch={f"{b}/{a}": 150.0 for b in plan.BACKBONES for a in g3.ARMS},
+            block_h=40.0,
+            test_i_h=100.0,
+            grid_total_h=120.0,
         ),
     )
 

@@ -479,8 +479,10 @@ def _s_epoch_s(slot: str) -> float:
 
 
 def sc_epoch_oracle(sc: str, v: Variant = CENTRAL) -> dict[str, float]:
-    """R-X11's measured s/epoch of SpeechCommands at ``sc``, per ``backbone/arm``: Arm P's
-    full-protocol epoch (``_p_epoch_s``) and Arm S's (``_s_epoch_s``)."""
+    """R-X11a's priced s/epoch of SpeechCommands at ``sc``, per ``backbone/arm``: Arm P's
+    full-protocol epoch (``_p_epoch_s``) and Arm S's (``_s_epoch_s``). b1's Arm S epoch is priced
+    from the S pilot's median epoch (rescaled for SC-B/C), which in scenario H is the S row's
+    epoch exactly (``_pilot``), so one formula serves the three backbones."""
     slug = SC_SLUG[sc]
     return {
         f"{b}/{arm}": _p_epoch_s(slug, b, v) if arm == "jepa" else _s_epoch_s(slug)
@@ -517,8 +519,9 @@ def walk_oracle(v: Variant = CENTRAL) -> dict:
     L1 drops the tabular slot with the highest ``slot_cost`` (ties: byte order); L2 is L1 on the
     2-point grid; the first of L0-A ... L2-C with (i) <= 180 and (ii) <= 240 is the choice.
     ``rows`` maps each combination to ``(test (i), test (ii), passes)``; no reserve is spent.
-    ``sc`` is the choice's gate-3 SC record (R-X11; pr:2174-2177): the candidate, its s/epoch,
-    its block cost and the choice's all-in, which is its test (ii) here."""
+    ``sc`` is the choice's gate-3 SC record (R-X11; pr:2174-2177): the candidate, its priced
+    s/epoch, its block cost and the re-budgeted whole-grid total, the choice's (i) and (ii)
+    (pr:2157-2161)."""
     s3 = sweep_model("A", 3, v)
     points = 2 if s3 > SWEEP_CUT_H else 3
     costs = {slot: slot_cost(slot, points, v) for slot in TAB_SLOTS}
@@ -534,12 +537,14 @@ def walk_oracle(v: Variant = CENTRAL) -> dict:
     choice = next((name for name, (_, _, ok) in rows.items() if ok), None)
     headroom = None if choice is None else (TEST_I_H - rows[choice][0], TEST_II_H - rows[choice][1])
     sc_record = None
-    if choice is not None:  # R-X11: the gate-3 SC record of the choice (no reserve: (ii) = all-in)
+    if choice is not None:  # R-X11: the gate-3 SC record of the choice (its pilots plateau)
         level, sc = choice.split("-")
         sc_record = {
             "candidate": SC_SLUG[sc],
+            "s_priced_by": "epoch",
             "s_per_epoch": sc_epoch_oracle(sc, v),
             "block_h": sc_block_oracle(sc, 2 if level == "L2" else points, v),
+            "test_i_h": rows[choice][0],
             "grid_total_h": rows[choice][1],
         }
     return {
