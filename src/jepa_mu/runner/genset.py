@@ -76,6 +76,22 @@ ladder item 3's dropped continuation (C G-15). Their bytes change, which the rul
   only the changes it recorded.
 * A config that is already as given is left alone, so a repeated call is a no-op. A changed
   config not named in ``supersede`` is still refused.
+
+Removing rows (ladder item 1, RD-C6)
+------------------------------------
+``remove`` (run ids) with ``amendment`` (N) takes runs out of a whole-file set: ladder item 1
+drops the P6 b3 anchor (``runner.grid.drop_anchor_b3``). The ids leave the queue and the
+manifest, and nothing else changes:
+
+* The new queue must be the old one less the removed rows, renumbered, and the old file must be
+  in the generator's format; any other change to it is still refused.
+* Each removed config must still match its pin, and was frozen under an amendment below N. It
+  is **moved**: its bytes go to ``runs/superseded/amendment-{N}/{run_id}.yaml``, the old queue's
+  to ``runs/superseded/amendment-{N}/{phase}.csv``, then the manifest's record as above, all
+  before the first live write. The live queue is rewritten, then the configs are unlinked (each
+  only once its record holds its bytes), then the manifest pins the rest.
+* The number rules are the supersede's, and the same call resumes an interrupted removal byte
+  for byte: a removed config already gone must have its record, and so must the old queue.
 """
 
 import csv
@@ -228,12 +244,14 @@ class SetPlan:
     """What :func:`apply_set` writes for one set, every byte computed by :func:`plan_set`.
 
     ``writes`` is in write order: superseded records first (the old bytes are kept before
-    anything replaces them), then configs, then the queue. ``manifest`` is written last, and is
-    None when its bytes do not change or the set pins nothing (P7, R-T23f)."""
+    anything replaces them), then configs, then the queue. ``removes`` are the removed configs
+    with their records, unlinked after the writes. ``manifest`` is written last, and is None when
+    its bytes do not change or the set pins nothing (P7, R-T23f)."""
 
     phase: str
     writes: tuple[tuple[Path, bytes], ...]
     manifest: tuple[Path, bytes] | None
+    removes: tuple[tuple[Path, Path], ...] = ()  # (live config, its record)
 
 
 def plan_set(
@@ -246,6 +264,7 @@ def plan_set(
     append: bool = False,
     supersede: Collection[str] = (),
     amendment: int | None = None,
+    remove: Collection[str] = (),
 ) -> SetPlan:
     """Run every refusal of one set (module docstring) against the disk as it is now and compute
     every byte the set would write; write nothing (R-T23b).
@@ -256,25 +275,27 @@ def plan_set(
     the ``configs``. ``manifest`` is the manifest's file name under ``runs/``, rewritten (sorted,
     ``sha256sum`` format) only if its text changes. A set that pins nothing writes no manifest:
     an empty one fails ``sha256sum -c``. ``supersede`` names the configs whose committed bytes
-    amendment ``amendment`` replaces (module docstring, "Superseding"). Raises ``ValueError`` or
-    ``FileExistsError``."""
+    amendment ``amendment`` replaces (module docstring, "Superseding"), ``remove`` the runs it
+    takes out of the set ("Removing rows"). Raises ``ValueError`` or ``FileExistsError``."""
     if not _PHASE_RE.fullmatch(phase):
         raise ValueError(f"phase {phase!r} is not a name [a-z0-9]+")
     named = _MANIFEST_RE.fullmatch(manifest)
     if named is None:
         raise ValueError(f"manifest {manifest!r}: want MANIFEST-<prefix>.sha256")
     prefix = named.group(1)
-    supersede = frozenset(supersede)
-    if supersede or amendment is not None:
+    supersede, remove = frozenset(supersede), frozenset(remove)
+    if supersede or remove or amendment is not None:
         if append:
             raise ValueError(f"{phase}: an append set is never superseded (ruling 4)")
         if type(amendment) is not int or amendment < 2:
             raise ValueError(
-                f"{phase}: superseding {sorted(supersede)} needs an amendment number >= 2 "
-                f"(amendment 1 froze the grid), got {amendment!r}"
+                f"{phase}: superseding {sorted(supersede | remove)} needs an amendment number "
+                f">= 2 (amendment 1 froze the grid), got {amendment!r}"
             )
         if unknown := sorted(supersede - set(configs)):
             raise ValueError(f"{phase}: supersede names {unknown}, which are not in the set")
+        if kept := sorted(remove & (set(configs) | {r.get("run_id") for r in queue_rows})):
+            raise ValueError(f"{phase}: remove names {kept}, which the set keeps")
     out_root = repo_path(out_root)
     runs_dir, queues_dir, base = out_root / "runs", out_root / "queues", out_root.parent
     manifest_path, queue_path = runs_dir / manifest, queues_dir / f"{phase}.csv"
@@ -317,6 +338,28 @@ def plan_set(
             queue_bytes = old_bytes + queue_text(new, first_order=len(prior), header=False).encode()
     else:
         queue_bytes = queue_text(rows).encode()  # a whole-file set carries no earlier rows
+    record_dir = runs_dir / SUPERSEDED / f"amendment-{amendment}"
+    queue_record = record_dir / queue_path.name
+    old_queue: dict[Path, bytes] = {}  # "Removing rows": the old queue's record and bytes
+    if remove and old_bytes is not None and old_bytes != queue_bytes:
+        old_rows = [{k: r[k] for k in ROW_FIELDS} for r in read_queue_rows(queue_path)]
+        if old_bytes != queue_text(old_rows).encode():
+            raise FileExistsError(
+                f"{queue_path} is not in the generator's format; refusing to remove rows from it"
+            )
+        if [r for r in old_rows if r["run_id"] not in remove] != rows:
+            raise FileExistsError(
+                f"{queue_path}: the rows this call keeps are not the file's rows less "
+                f"{sorted(remove)}; refusing to change any other row"
+            )
+        if queue_record.exists() and queue_record.read_bytes() != old_bytes:
+            raise FileExistsError(f"{queue_record} exists with other bytes than {queue_path}'s")
+        old_queue[queue_record] = old_bytes
+    elif remove and not queue_record.is_file():
+        raise ValueError(
+            f"{queue_path} holds none of {sorted(remove)}, and {record_dir} holds no old queue: "
+            "nothing records the removal"
+        )
     mine = set(configs)
     prior_ids = _train_ids(prior) - mine
 
@@ -335,7 +378,7 @@ def plan_set(
     carried = {i for i in (others_train | prior_ids) if i.startswith(f"{prefix}-")} - mine
 
     # --- refusals ---
-    known_ids = mine | carried
+    known_ids = mine | carried | remove  # a removed config is moved below, never left stale
     if stale := sorted(
         p.name for p in runs_dir.glob(f"{prefix}-*.yaml") if p.stem not in known_ids
     ):
@@ -345,7 +388,8 @@ def plan_set(
     mine_rel = {_rel(p, base) for p in texts}
     carried_rel = {_rel(runs_dir / f"{i}.yaml", base) for i in carried}
     pinned = read_manifest(manifest_path)
-    if foreign := sorted(set(pinned) - mine_rel - carried_rel):
+    removed_rel = {_rel(runs_dir / f"{i}.yaml", base) for i in remove}
+    if foreign := sorted(set(pinned) - mine_rel - carried_rel - removed_rel):
         raise ValueError(f"{manifest_path}: {foreign} are not {prefix} configs of a queue")
     kept: dict[str, str] = {}  # the other phases' pins, carried over verbatim
     for r in sorted(carried_rel):
@@ -368,8 +412,44 @@ def plan_set(
     digests = {_rel(p, base): hashlib.sha256(t.encode()).hexdigest() for p, t in texts.items()}
     if append and (moved := sorted(r for r in mine_rel & set(pinned) if pinned[r] != digests[r])):
         raise ValueError(f"{manifest_path}: refusing to change the existing pin of {moved}")
-    records = _supersede_records(texts, configs, supersede, amendment, out_root, manifest)
-    if old_bytes is not None and not append and old_bytes != queue_bytes:
+    removes: list[tuple[Path, Path]] = []
+    moved_configs: dict[Path, bytes] = {}
+    for rid in sorted(remove):
+        path = runs_dir / f"{rid}.yaml"
+        rel, record = _rel(path, base), record_dir / path.name
+        if path.exists():
+            data = path.read_bytes()
+            if pinned.get(rel) != hashlib.sha256(data).hexdigest():
+                raise ValueError(
+                    f"{path} is not pinned as it is in {manifest_path}: a removal moves the "
+                    "committed bytes only"
+                )
+            old_amendment = _amendment_of(path)
+            if type(old_amendment) is not int or not old_amendment < amendment:
+                raise ValueError(
+                    f"{path}: amendment {amendment} cannot remove a config frozen under "
+                    f"{old_amendment!r}; it needs a number above it (a config with none, every "
+                    "P1 config, is never removed: X0.4)"
+                )
+            if record.exists() and record.read_bytes() != data:
+                raise FileExistsError(f"{record} exists with other bytes than {path}'s; refusing")
+            moved_configs[record] = data
+            removes.append((path, record))
+        elif not record.is_file() or (rel in pinned and sha256_file(record) != pinned[rel]):
+            raise ValueError(
+                f"{path} is gone, but {record_dir} holds no {path.name} as {manifest_path} "
+                "pinned it: nothing records the removal"
+            )
+    records = _supersede_records(
+        texts,
+        configs,
+        supersede,
+        amendment,
+        out_root,
+        manifest,
+        moved={**moved_configs, **old_queue},
+    )
+    if old_bytes is not None and not append and old_bytes != queue_bytes and not remove:
         raise FileExistsError(
             f"{queue_path} exists with different content; refusing to overwrite "
             "a generated file (delete it deliberately to regenerate)"
@@ -386,7 +466,8 @@ def plan_set(
     if not lines and manifest_path.exists():
         raise ValueError(f"{manifest_path}: this call would leave it empty; refusing")
     changed = bool(lines) and not _holds(manifest_path, lines)
-    return SetPlan(phase, tuple(writes), (manifest_path, lines) if changed else None)
+    manifest_write = (manifest_path, lines) if changed else None
+    return SetPlan(phase, tuple(writes), manifest_write, tuple(removes))
 
 
 def _holds(path: Path, data: bytes) -> bool:
@@ -400,11 +481,13 @@ def _supersede_records(
     amendment: int | None,
     out_root: Path,
     manifest: str,
+    *,
+    moved: Mapping[Path, bytes],
 ) -> dict[Path, bytes]:
     """``{record: the old bytes it keeps}`` for every config this call changes, refusing any
-    change that is not an amendment-gated supersede (module docstring, "Superseding"). The
-    manifest's own record comes last, so its presence marks a supersede whose config records
-    are all kept."""
+    change that is not an amendment-gated supersede (module docstring, "Superseding"), then
+    ``moved``, the records of a removal ("Removing rows"). The manifest's own record comes
+    last, so its presence marks a supersede whose config records are all kept."""
     runs_dir = out_root / "runs"
     record_dir = runs_dir / SUPERSEDED / f"amendment-{amendment}"
     records: dict[Path, bytes] = {}
@@ -438,6 +521,7 @@ def _supersede_records(
         if record.exists() and record.read_bytes() != old:
             raise FileExistsError(f"{record} exists with other bytes than {path}'s; refusing")
         records[record] = old
+    records.update(moved)
     if not records:
         return records
     # Amendment numbers only grow per manifest (05 section 4.4; Minor 6). The same number again
@@ -466,14 +550,19 @@ def _supersede_records(
 
 def apply_set(plan: SetPlan) -> list[Path]:
     """Write what :func:`plan_set` computed, in its order and the manifest last; return the files
-    written (not the manifest). A file that already holds its planned bytes is skipped, so a plan
-    applied after a crash part-way completes byte for byte."""
+    written (not the manifest, not the removed configs). A file that already holds its planned
+    bytes is skipped, so a plan applied after a crash part-way completes byte for byte."""
     written: list[Path] = []
     for path, data in plan.writes:
         if not _holds(path, data):
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_bytes(path, data)
             written.append(path)
+    for path, record in plan.removes:  # moved, never deleted: the record holds the bytes first
+        if path.exists():
+            if not _holds(record, path.read_bytes()):
+                raise RuntimeError(f"{record} does not hold {path}'s bytes: not removing it")
+            path.unlink()
     if plan.manifest is not None and not _holds(*plan.manifest):
         path, data = plan.manifest
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -491,6 +580,7 @@ def write_set(
     append: bool = False,
     supersede: Collection[str] = (),
     amendment: int | None = None,
+    remove: Collection[str] = (),
 ) -> list[Path]:
     """``apply_set(plan_set(...))``: one set, every refusal before the first write. Returns the
     files written now: configs, the queue and any superseded record (not the manifest)."""
@@ -503,5 +593,6 @@ def write_set(
         append=append,
         supersede=supersede,
         amendment=amendment,
+        remove=remove,
     )
     return apply_set(plan)

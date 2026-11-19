@@ -19,10 +19,12 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+import yaml
 from fixtures import synthetic_grid as sg
 
-from jepa_mu.analysis import confirm, frozen, robustness, scorecard, secondary, stats
+from jepa_mu.analysis import benefit, confirm, frozen, robustness, scorecard, secondary, stats
 from jepa_mu.analysis.frozen import READINGS
+from jepa_mu.runner.resolve import dump_yaml
 
 SMALL_B = 200
 ROWS = [r.outcome for r in scorecard.TREE_ROWS]
@@ -561,6 +563,34 @@ def test_rd_c2_delta_fix_status_and_arm_r_count(grid, small, tmp_path, monkeypat
     assert rows["helena__b1"]["delta_fix_status"] == scorecard.DELTA_FIX_DIVERGED
     assert rows["forda__b1"]["arm_r_n"] == "2" and rows["forda__b2"]["arm_r_n"] == "3"
     assert "over 2 runs (< 3)" in scorecard.render(v, done, interim=None)
+
+
+def test_rd_c6_attentive_n_params_follows_the_bit(grid, tmp_path):
+    """RD-C6 with G-A15: a run's attentive n_params is read from its eval/primary.json exactly
+    when it has attentive rows, and a sidecar without the block is then refused at load. Ladder
+    item 2 re-emits a P seed-0 final with eval.attentive false: it fits no attentive probe, so it
+    has no attentive rows, its sidecar no block, and it is complete. Attentive rows on such a run
+    are refused, never read."""
+    paths = copy_grid(grid, tmp_path / "root")
+    run, cell = "p2-forda-b1-jepa-s0", "forda__b1"
+    side = paths.runs_root / run / "eval" / "primary.json"
+    side.write_text("{}", encoding="utf-8")  # the bit is true: the block must be there
+    with pytest.raises(ValueError, match=rf"{run}: attentive rows .*no attentive n_params"):
+        load(paths)
+    cfg = paths.runs_root / run / "config.yaml"
+    doc = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    doc["eval"], doc["run"]["amendment"] = {"attentive": False}, 2
+    cfg.write_text(dump_yaml(doc), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"{run}: attentive rows .*eval\.attentive is false"):
+        load(paths)
+    drop_rows(paths, lambda r: not (r["run_id"] == run and r["endpoint"] == "attentive"))
+    inputs = load(paths)
+    assert inputs.runs[run].missing == 0 and inputs.runs[run].attentive is False
+    assert run not in inputs.sidecars and cell in inputs.complete
+    assert benefit.cell_attentive_delta(inputs.results, cell) is None
+    dom = next(c.domain for c in inputs.cells if c.cell_id == cell)
+    att = benefit.attentive_delta(inputs.results, inputs.sidecars)
+    assert cell not in att[dom].n_params and att[dom].n_cells == len(att[dom].n_params)
 
 
 @pytest.mark.parametrize("rid", ["RD-B9", "RD-B10"])

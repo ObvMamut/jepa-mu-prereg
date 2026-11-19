@@ -404,3 +404,56 @@ def test_supersede_never_touches_a_p1_config_or_an_append_set(out):
     with pytest.raises(ValueError, match="append"):
         write_set("p1x", edited, _rows("p1-a-b1-jepa-s0"), append=True, **common)
     assert _tree(out) == snap
+
+
+def test_remove_moves_and_refuses_anything_else(out):
+    """RD-C6 (ladder item 1): ``remove`` takes runs out of a whole-file set under an amendment.
+    Their configs, the old queue and the old manifest are moved to the record, never deleted,
+    and the live manifest pins the rest. Anything but that removal is refused before any write:
+    no amendment or amendment 1, a removed id the set keeps, a queue changed beyond the removed
+    rows, a removed config that no longer matches its pin, or one frozen outside an amendment."""
+    ids = ("p2-a-b1-jepa-s0", "p2-b-b1-jepa-s0", "p2-c-b1-jepa-s0")
+    _grid_put(out, _grid_cfgs(1, *ids))
+    runs, gone = out / "runs", ids[1]
+    snap = _tree(out)
+    kept = _grid_cfgs(1, ids[0], ids[2])
+    for kw, match in (
+        ({"remove": {gone}}, "amendment"),
+        ({"remove": {gone}, "amendment": 1}, "amendment"),
+        ({"remove": {gone, ids[0]}, "amendment": 2}, "which the set keeps"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _grid_put(out, kept, **kw)
+        assert _tree(out) == snap
+    reordered = _rows(ids[2], ids[0], cat="row4/ts-p")  # not the old order less the removed row
+    with pytest.raises(FileExistsError, match="rows less"):
+        write_set("p2a", kept, reordered, out_root=out, manifest=GRID_MANIFEST, remove={gone},
+                  amendment=2)  # fmt: skip
+    (runs / f"{gone}.yaml").write_bytes(snap[f"runs/{gone}.yaml"] + b"# edited\n")
+    with pytest.raises(ValueError, match="not pinned as it is"):
+        _grid_put(out, kept, remove={gone}, amendment=2)
+    (runs / f"{gone}.yaml").write_bytes(snap[f"runs/{gone}.yaml"])
+    assert _tree(out) == snap
+    written = _grid_put(out, kept, remove={gone}, amendment=2)
+    record = runs / "superseded" / "amendment-2"
+    assert sorted(p.relative_to(out).as_posix() for p in written) == [
+        "queues/p2a.csv",
+        f"runs/superseded/amendment-2/{GRID_MANIFEST}",
+        f"runs/superseded/amendment-2/{gone}.yaml",
+        "runs/superseded/amendment-2/p2a.csv",
+    ]
+    assert not (runs / f"{gone}.yaml").exists()
+    assert (record / f"{gone}.yaml").read_bytes() == snap[f"runs/{gone}.yaml"]
+    assert (record / "p2a.csv").read_bytes() == snap["queues/p2a.csv"]
+    assert (record / GRID_MANIFEST).read_bytes() == snap[f"runs/{GRID_MANIFEST}"]
+    assert set(read_manifest(runs / GRID_MANIFEST)) == {f"configs/runs/{i}.yaml" for i in kept}
+    assert genset.verify_record(out, 2, GRID_MANIFEST) == 3
+    after = _tree(out)
+    assert _grid_put(out, kept, remove={gone}, amendment=2) == [] and _tree(out) == after
+    # a P1 config (no run.amendment) is never removed (X0.4)
+    _put(out, "p1x", ["p1-a-b1-jepa-s0", "p1-b-b1-jepa-s0"])
+    snap = _tree(out)
+    with pytest.raises(ValueError, match="never removed"):
+        write_set("p1x", _cfgs("p1-a-b1-jepa-s0"), _rows("p1-a-b1-jepa-s0"), out_root=out,
+                  manifest=MANIFEST, remove={"p1-b-b1-jepa-s0"}, amendment=2)  # fmt: skip
+    assert _tree(out) == snap

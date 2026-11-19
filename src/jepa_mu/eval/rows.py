@@ -376,6 +376,7 @@ def _endpoints(cfg: RunConfig, summary: Mapping, checkpoint: str) -> frozenset[s
         kind=cfg.run.kind,
         hfix=cfg.horizon.hfix,
         hfix_diverged=hfix_diverged(cfg, summary),
+        attentive=cfg.attentive,  # RD-C6: no attentive endpoint once ladder item 2 dropped it
     )
     return frozenset(k[_ENDPOINT] for k in keys if k[_CHECKPOINT] == checkpoint)
 

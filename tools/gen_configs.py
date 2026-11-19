@@ -8,6 +8,8 @@
     uv run --frozen python -I tools/gen_configs.py --phase grid --g3 results/g3/g3.json
     uv run --frozen python -I tools/gen_configs.py --micro-batch-override CELL:ARM:N --amendment N
     uv run --frozen python -I tools/gen_configs.py --ladder-drop-hfix PHASE [...] --amendment N
+    uv run --frozen python -I tools/gen_configs.py --ladder-drop-attentive PHASE [...] --amendment N
+    uv run --frozen python -I tools/gen_configs.py --ladder-drop-anchor-b3 --amendment N
 
 ``grid`` (Task 23) is G3's grid, written all or nothing: ``results/cells.csv``, every P2-P6
 config, the queues ``configs/queues/p{2..7}a.csv``, the manifests
@@ -19,10 +21,13 @@ that file's record; anything else is refused before the first write. ``--layers-
 ``results``) is where cells.csv and the drafts go.
 
 ``--micro-batch-override`` (RD-C5) re-emits a whole (cell, arm) set at a lower micro-batch, and
-``--ladder-drop-hfix`` (C G-15, ladder item 3) the named phases' seed-0 P configs without the
-continuation, skipping any run already started under ``--runs-root`` (default ``runs``). Both
-supersede committed configs, so both need ``--amendment N`` above the configs' own and every
-filed amendment; the old bytes go to ``configs/runs/superseded/amendment-N/``. Both redraft
+the ladder modes carry out 05 section 5.6's items: ``--ladder-drop-hfix`` (C G-15, item 3) the
+named phases' seed-0 P configs without the continuation, ``--ladder-drop-attentive`` (RD-C6,
+item 2) their Arm P seed-0 finals with ``eval.attentive: false``, each skipping any run already
+started under ``--runs-root`` (default ``runs``), and ``--ladder-drop-anchor-b3`` (RD-C6, item
+1) takes the ``cifar100__b3`` anchor out of ``p6a.csv``, refused once any of its runs has
+started. All change committed configs, so all need ``--amendment N`` above the configs' own and
+every filed amendment; the old bytes go to ``configs/runs/superseded/amendment-N/``. All redraft
 ``results/amendment-N-draft/MANIFEST-v1.N.sha256.draft`` and print that PF05 refuses every queue
 row until amendment N is filed and tagged. The override also prints the set's runs that already
 have a run directory: retiring them (A09, ``runs/{id}`` to ``runs/{id}.failed.{n}``) before the
@@ -54,10 +59,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from jepa_mu.analysis.g3 import read_g3
-from jepa_mu.runner import genset, grid, p1
+from jepa_mu.runner import budget, genset, grid, p1
 from jepa_mu.runner.resolve import ConfigError, repo_path
 
 P1_PHASES = ("p1a", "p1b", "p1mb", "p1c")
+AMENDING = "--micro-batch-override or a --ladder-drop-* mode"
 
 
 def _retries(ap: argparse.ArgumentParser, specs: Sequence[str]) -> dict[str, int]:
@@ -75,7 +81,10 @@ def _retries(ap: argparse.ArgumentParser, specs: Sequence[str]) -> dict[str, int
 def _grid_modes(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Refuse a flag the mode does not take (exit 2), before anything is read or written."""
     grid_mode = args.phase == "grid"
-    amending = args.micro_batch_override is not None or args.ladder_drop_hfix is not None
+    amending = args.ladder_drop_anchor_b3 or any(
+        v is not None
+        for v in (args.micro_batch_override, args.ladder_drop_hfix, args.ladder_drop_attentive)
+    )
     if grid_mode and args.g3 is None:
         ap.error("--g3 PATH (results/g3/g3.json) is required with --phase grid")
     for flag, value in (("--g3", args.g3), ("--layers-root", args.layers_root)):
@@ -85,13 +94,13 @@ def _grid_modes(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         ap.error("--results-root is only allowed with --phase grid and the amendment modes")
     if amending and args.amendment is None:
         ap.error(
-            "--amendment N is required: --micro-batch-override and --ladder-drop-hfix change "
-            "frozen configs, which only a new amendment may do (RD-C5, ruling 4)"
+            "--amendment N is required: --micro-batch-override and the --ladder-drop-* modes "
+            "change frozen configs, which only a new amendment may do (RD-C5, RD-C6, ruling 4)"
         )
     if args.amendment is not None and not amending:
-        ap.error("--amendment N is only allowed with --micro-batch-override or --ladder-drop-hfix")
+        ap.error(f"--amendment N is only allowed with {AMENDING}")
     if args.runs_root is not None and not amending:
-        ap.error("--runs-root is only allowed with --micro-batch-override or --ladder-drop-hfix")
+        ap.error(f"--runs-root is only allowed with {AMENDING}")
     if args.phase not in P1_PHASES and (args.tab_caps is not None or args.retry or args.alternate):
         ap.error("--tab-caps, --retry and --alternate are P1 flags (--phase p1*)")
 
@@ -164,13 +173,37 @@ def _grid_main(args: argparse.Namespace) -> int:
             )
         else:
             started = "no run of the re-emitted set has a run directory"
-    else:
+    elif args.ladder_drop_hfix is not None:
         r = grid.drop_continuation(args.ladder_drop_hfix, runs_root=runs, **common)
         what = f"continuation dropped in {' '.join(args.ladder_drop_hfix)}"
         started = (
             f"started runs that keep their continuation: {' '.join(r.started)}"
             if r.started
             else "no continuing run had started"
+        )
+    elif args.ladder_drop_attentive is not None:
+        phases = " ".join(args.ladder_drop_attentive)
+        r = grid.drop_attentive(args.ladder_drop_attentive, runs_root=runs, **common)
+        what = f"attentive deltas dropped in {phases}"
+        started = (
+            f"started runs that keep their attentive probe: {' '.join(r.started)}"
+            if r.started
+            else "no P seed-0 final with the attentive probe had started"
+        )
+        if not r.written:  # the controller's ruling: not a refusal, an empty re-emit
+            started += (
+                f"\nnothing was re-emitted: no unstarted P seed-0 final in {phases} still fits "
+                "the attentive probe"
+            )
+    else:
+        r = grid.drop_anchor_b3(runs_root=runs, **common)
+        what = f"the {budget.ANCHOR_LADDER_CELL} anchor dropped"
+        record = repo_path(args.out) / "runs" / genset.SUPERSEDED / f"amendment-{r.amendment}"
+        started = (
+            f"removed from p6a.csv: {' '.join(r.removed)}; their configs, the old queue and the "
+            f"old MANIFEST-p6.sha256 are kept in {record}"
+            if r.removed
+            else f"nothing was re-emitted: the anchor is already dropped (its record: {record})"
         )
     print(f"amendment {r.amendment}, {what}: {len(r.written)} files written under {args.out}")
     print(started)
@@ -186,6 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode.add_argument("--phase", choices=(*P1_PHASES, "grid"))
     mode.add_argument("--micro-batch-override", metavar="CELL:ARM:N", help="RD-C5")
     mode.add_argument("--ladder-drop-hfix", nargs="+", metavar="PHASE", help="C G-15, item 3")
+    mode.add_argument("--ladder-drop-attentive", nargs="+", metavar="PHASE", help="RD-C6, item 2")
+    mode.add_argument("--ladder-drop-anchor-b3", action="store_true", help="RD-C6, item 1")
     ap.add_argument("--tab-caps", type=Path, metavar="PATH", help="p1b, p1c: tabular time-caps")
     ap.add_argument("--retry", action="append", default=[], metavar="RUN_ID:N", help="p1mb only")
     ap.add_argument("--alternate", action="append", default=[], metavar="SLUG", help="p1c only")

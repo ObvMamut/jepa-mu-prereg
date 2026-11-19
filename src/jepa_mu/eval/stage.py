@@ -1177,6 +1177,7 @@ def reeval(
                 kind=cfg.run.kind,
                 hfix=cfg.horizon.hfix,
                 hfix_diverged=hfix_diverged(cfg, summary),
+                attentive=cfg.attentive,  # RD-C6
             )
             if not expected:
                 continue  # a sweep point: no rows, never collected

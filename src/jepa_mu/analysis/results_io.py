@@ -123,6 +123,11 @@ its plateau decision e_p, the hfix checkpoint has exactly 6 slots, the linear te
 seeds 0-2 and the 3 kNN rows, each with ``value=""``, ``probe_lr=""``, ``stopped_by=diverged`` and
 ``note=hfix_diverged``; no val rows. The primary is unaffected (its frozen best weights are e*'s).
 ``hfix_diverged(cfg, summary)`` is the predicate the queue passes to ``expected_rows``.
+
+**RD-C6** (ladder item 2, 05 section 5.6): a P seed-0 final whose config states
+``eval.attentive: false`` (``RunConfig.attentive``; amendment >= 2 only) fits no attentive probe,
+so its 12 attentive slots are not expected: 32 rows (17 without hfix, 23 with a diverged hfix).
+Every caller passes the config's bit; on any other run the bit is never false.
 """
 
 from __future__ import annotations
@@ -706,15 +711,16 @@ def _knn_slots(run_id: str, checkpoint: str) -> list[tuple[str, ...]]:
 
 
 def expected_rows(
-    run_id: str, *, kind: str, hfix: bool, hfix_diverged: bool = False
+    run_id: str, *, kind: str, hfix: bool, hfix_diverged: bool = False, attentive: bool = True
 ) -> frozenset[tuple[str, ...]]:
     """The dedupe keys ``run_id`` must have in ``results.csv`` (module docstring's table).
 
-    ``kind`` is the config's ``run.kind``, ``hfix`` its ``horizon.hfix`` and ``hfix_diverged``
-    ``hfix_diverged(cfg, summary)``. A combination the grid never builds raises ``ValueError``:
-    a run that may have no rows (the predicate ``validate_row`` uses), a P seed-0 final or anchor
-    without ``hfix`` (or any other run with it), an arm the kind does not train, an anchor-cell
-    final, a non-anchor anchor.
+    ``kind`` is the config's ``run.kind``, ``hfix`` its ``horizon.hfix``, ``hfix_diverged``
+    ``hfix_diverged(cfg, summary)`` and ``attentive`` its ``RunConfig.attentive`` (RD-C6). A
+    combination the grid never builds raises ``ValueError``: a run that may have no rows (the
+    predicate ``validate_row`` uses), a P seed-0 final or anchor without ``hfix`` (or any other
+    run with it), ``attentive`` false on any run but a P seed-0 final, an arm the kind does not
+    train, an anchor-cell final, a non-anchor anchor.
     """
     run = parse_run_id(run_id)
     if hfix_diverged and not hfix:
@@ -735,11 +741,14 @@ def expected_rows(
         raise ValueError(f"{run_id}: hfix={hfix}, but hfix is Arm P seed 0's only")
     # Arm P seed 0 without hfix is ladder item 3 (C G-15, R-T2a): read_run_config admits it only
     # at amendment >= 2, so ``hfix`` here comes from a config that has already passed that rule.
+    # RD-C6: so is a false ``attentive`` (ladder item 2), on the one run that has the probe.
+    if not attentive and not (p_seed0 and kind == "final"):
+        raise ValueError(f"{run_id}: attentive=False, but only a P seed-0 final has the probe")
 
     keys = _probe_slots(run_id, "linear", "primary") + _knn_slots(run_id, "primary")
     if run.arm == "jepa":
         keys += [(run_id, "retrieval", "-1", LAYER, "primary", m, "") for m in ("mrr", "top1_acc")]
-    if p_seed0 and kind == "final":
+    if p_seed0 and kind == "final" and attentive:
         keys += _probe_slots(run_id, "attentive", "primary")
     if hfix and hfix_diverged:
         # RD-C2 (C G-2 (a)), R15: no hfix.pt, so 6 empty rows and no val rows.

@@ -1,8 +1,11 @@
 """Budget ledger and the two P1 sizing helpers (plan Task 13)."""
 
+from pathlib import Path
+
 import pytest
 
 from jepa_mu.runner import budget
+from jepa_mu.runner.resolve import ConfigError
 from jepa_mu.utils.store import DuplicateKeyError
 
 
@@ -315,7 +318,21 @@ def _cells(path, rows):
     path.write_text(CELLS_HEADER + "\n".join(lines) + "\n")
 
 
+QUEUE = Path("configs") / "queues" / "q.csv"  # genset's layout: configs/runs/ beside it
+
+
+def _configs(queue, run_ids):
+    """Each run's config beside ``queue`` (``configs/runs/``), where ``phase_projection`` reads
+    ``eval.attentive`` (RD-C6); the block left out (absent means true, R1)."""
+    runs = queue.parent.parent / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    for rid in run_ids:
+        (runs / f"{rid}.yaml").write_text(f"run:\n  run_id: {rid}\n")
+
+
 def _queue(path, run_ids):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _configs(path, run_ids)
     lines = []
     for i, rid in enumerate(run_ids):
         parts = rid.split("-")
@@ -342,7 +359,7 @@ def _h(path, rid, hours, category, attempt=1, outcome="done"):
 
 
 def _world(tmp_path):
-    cells, queue = tmp_path / "cells.csv", tmp_path / "q.csv"
+    cells, queue = tmp_path / "cells.csv", tmp_path / QUEUE
     runs, ledger = tmp_path / "runs", tmp_path / "budget.csv"
     # forda: P 5 h, S 4 h, sweep point 1.25/1.0, 0.1 h per probed ckpt, attentive 0.2 h
     # adult: P 8 h, S 6 h, sweep point 2.0/1.5, 0.2 h per probed ckpt; anchors b1 (0.15 h per
@@ -448,7 +465,7 @@ def test_rd_d8_ratios_completed_finals_only(tmp_path):
 def test_rd_d8_exact_example(tmp_path):
     # done P finals 12.0 h measured (after moving the stage out) against 10.0 h planned -> 1.2; a
     # remaining sweep point planned at 2.0 h projects at 2.4 h; smoke_h 1.5 is added unscaled
-    cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
+    cells, queue = tmp_path / "c.csv", tmp_path / QUEUE
     runs, ledger = tmp_path / "r", tmp_path / "b.csv"
     _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
     ids = ["p2-forda-b1-jepa-s0", "p2-forda-b1-jepa-s1", "p2-forda-b1-jepa-s0-lrA"]
@@ -464,7 +481,7 @@ def test_rd_d8_exact_example(tmp_path):
 
 
 def test_rd_d8_stage_file_required_and_bounded(tmp_path):
-    cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
+    cells, queue = tmp_path / "c.csv", tmp_path / QUEUE
     runs, ledger = tmp_path / "r", tmp_path / "b.csv"
     _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
     _queue(queue, ["p2-forda-b1-jepa-s0", "p2-forda-b1-rand-s0"])
@@ -481,8 +498,10 @@ def test_rd_d8_stage_file_required_and_bounded(tmp_path):
 
 
 def test_phase_projection_refuses_missing_cell_and_ingrid_cell_without_final(tmp_path):
-    cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
+    cells, queue = tmp_path / "c.csv", tmp_path / QUEUE
     _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
+    queue.parent.mkdir(parents=True)
+    _configs(queue, ["p2-forda-b1-jepa-s0"])
     # a bench row is skipped; no ledger yet -> planning rates, all of the eval plan remaining
     queue.write_text(
         QUEUE_HEADER
@@ -493,6 +512,17 @@ def test_phase_projection_refuses_missing_cell_and_ingrid_cell_without_final(tmp
         tmp_path / "none.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0
     )
     assert proj.total == pytest.approx(5.0 + 2 * 0.1 + 0.2)
+    # RD-C6: the P seed-0 final's eval.attentive is read from its config beside the queue; a
+    # missing config raises rather than guessing the bit
+    config = queue.parent.parent / "runs" / "p2-forda-b1-jepa-s0.yaml"
+    config.unlink()
+    with pytest.raises(ConfigError, match="no config file"):
+        budget.phase_projection(tmp_path / "n.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0)
+    config.write_text("run:\n  run_id: p2-forda-b1-jepa-s0\neval:\n  attentive: false\n")
+    proj = budget.phase_projection(
+        tmp_path / "none.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0
+    )
+    assert proj.total == pytest.approx(5.0 + 2 * 0.1)  # ladder item 2 applied: no planned_att_h
     queue.write_text(QUEUE_HEADER + "0,p2-adult-b1-jepa-s0,train,,3,row10/tab-p\n")
     with pytest.raises(ValueError, match=r"adult__b1"):
         budget.phase_projection(tmp_path / "n.csv", cells, [queue], tmp_path / "runs", smoke_h=0.0)
@@ -532,9 +562,10 @@ def test_probed_checkpoints(run_id, n):
 
 
 def test_cells_in_grid_must_be_true_or_false(tmp_path):
-    cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
+    cells, queue = tmp_path / "c.csv", tmp_path / QUEUE
     _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
     cells.write_text(cells.read_text().replace(",true,", ",True,"))
+    queue.parent.mkdir(parents=True)
     queue.write_text(QUEUE_HEADER + "0,p2-forda-b1-jepa-s0,train,,3,row4/ts-p\n")
     with pytest.raises(ValueError, match="in_grid"):
         budget.phase_projection(tmp_path / "n.csv", cells, [queue], tmp_path / "r", smoke_h=0.0)
@@ -543,7 +574,7 @@ def test_cells_in_grid_must_be_true_or_false(tmp_path):
 def test_rand_measured_is_whole_ledger_wall(tmp_path):
     # R-T9h: Arm R is an eval-only child, so its whole ledgered wall_s is row 13 (0.3 h), not just
     # its 0.1 h stage; planned = 1 probed checkpoint x 0.1 h
-    cells, queue = tmp_path / "c.csv", tmp_path / "q.csv"
+    cells, queue = tmp_path / "c.csv", tmp_path / QUEUE
     runs, ledger = tmp_path / "r", tmp_path / "b.csv"
     _cells(cells, [("forda__b1", 5.0, 4.0, 2.0, 1.0, 0.1, 0.2, True)])
     _queue(queue, ["p2-forda-b1-jepa-s0", "p2-forda-b1-rand-s0"])

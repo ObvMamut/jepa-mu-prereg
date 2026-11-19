@@ -87,6 +87,19 @@ when the same call runs again.
 * C G-15, ladder item 3, :func:`drop_continuation`: the named phases' seed-0 P runs lose the
   continuation. A run that has already started keeps its config, because nothing changes
   mid-run.
+* RD-C6 [frozen reading], ladder item 2, :func:`drop_attentive`: the named phases' Arm P
+  seed-0 finals not yet started are re-emitted with ``eval.attentive: false`` (the resolver
+  admits it from amendment 2 on), so they fit no attentive probe. A started run keeps its
+  config.
+* RD-C6, ladder item 1, :func:`drop_anchor_b3`: every ``cifar100__b3`` row leaves
+  ``p6a.csv``. Its configs, the old queue and the old ``MANIFEST-p6`` are moved to the record
+  (``genset.plan_set``'s ``remove``), never deleted, and the draft re-pins the new queue, which
+  the filed prereg manifest pins as it was. Refused once any b3 run has started: RD-B10 reads a
+  b3 anchor with no rows as dropped, and one with rows but no slopes as not evaluable.
+
+Each ladder executor leaves its activation in the configs and the queues, which is where
+``budget.phase_projection`` reads it (never a flag file), so a projection after it no longer
+counts what it dropped.
 
 Runner modules that a run child imports never import this one: it is a generator, run at G3 by
 ``tools/gen_configs.py``.
@@ -106,11 +119,18 @@ from jepa_mu.analysis.g3 import G3_JSON, G3Cell, G3Result, g3_json_bytes, sc_rec
 from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
 from jepa_mu.models.recipes import strict_yaml_load
 from jepa_mu.runner import genset
-from jepa_mu.runner.budget import SC_DATASETS, SWEEP_SUFFIXES, UNCHARGED, category_for
+from jepa_mu.runner.budget import (
+    ANCHOR_LADDER_CELL,
+    SC_DATASETS,
+    SWEEP_SUFFIXES,
+    UNCHARGED,
+    category_for,
+)
 from jepa_mu.runner.p1 import MB_VALUES, UsageRefusal
 from jepa_mu.runner.plan import GRID_ANCHORS, GRID_CELLS_PRE_G3, parse_run_id
 from jepa_mu.runner.resolve import (
     ANCHOR_LR,
+    ANCHOR_PHASE,
     CONFIGS,
     REPO_ROOT,
     SWEEP_LRS,
@@ -556,14 +576,16 @@ class Reemit:
 
     ``written``: the files written now (``genset.apply_set``'s). ``started``: for
     :func:`micro_batch_override`, the re-emitted set's runs that have a run directory, which the
-    executor must retire before the set re-runs (A09); for :func:`drop_continuation`, the runs
-    that kept their continuation because they had started. ``draft``: amendment N's draft prereg
-    manifest."""
+    executor must retire before the set re-runs (A09); for :func:`drop_continuation` and
+    :func:`drop_attentive`, the runs that kept their config because they had started (never any
+    for :func:`drop_anchor_b3`, which refuses then). ``draft``: amendment N's draft prereg
+    manifest. ``removed``: the runs :func:`drop_anchor_b3` took out of the queue."""
 
     amendment: int
     written: tuple[Path, ...]
     started: tuple[str, ...]
     draft: Path
+    removed: tuple[str, ...] = ()
 
     @property
     def pf05(self) -> str:
@@ -645,11 +667,13 @@ def draft_manifest(
     ``results_root/amendment-{N}-draft/MANIFEST-v1.{N}.sha256.draft`` (R-T23d).
 
     It is the newest filed prereg manifest with the current pin of every per-phase grid manifest
-    (``configs/runs/MANIFEST-p{2..6}.sha256``) and of every record amendment N keeps
-    (``configs/runs/superseded/amendment-{N}/``), paths relative to the directory that holds
-    ``out_root``. Amendment N is not filed yet, and may still grow (a ladder drop over two
-    phases is two re-emits), so the draft is rewritten from the files each time. The executor
-    files it, with amendment N's own text pinned in it, as ``prereg/MANIFEST-v1.{N}.sha256``."""
+    (``configs/runs/MANIFEST-p{2..6}.sha256``), of every record amendment N keeps
+    (``configs/runs/superseded/amendment-{N}/``) and of every queue whose old bytes are among
+    them (``configs/queues/{name}.csv``: ladder item 1 rewrote it, RD-C6), paths relative to the
+    directory that holds ``out_root``. Amendment N is not filed yet, and may still grow (a ladder
+    drop over two phases is two re-emits), so the draft is rewritten from the files each time.
+    The executor files it, with amendment N's own text pinned in it, as
+    ``prereg/MANIFEST-v1.{N}.sha256``."""
     _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     base = out_root.parent
@@ -663,6 +687,9 @@ def draft_manifest(
     records = out_root / "runs" / genset.SUPERSEDED / f"amendment-{amendment}"
     for path in sorted(records.iterdir()) if records.is_dir() else []:
         new[path.relative_to(base).as_posix()] = _sha(path)
+        if path.suffix == ".csv":  # RD-C6: a queue amendment N rewrote, pinned as it is now
+            live = out_root / "queues" / path.name
+            new[live.relative_to(base).as_posix()] = _sha(live)
     data = _manifest_bytes(genset.read_manifest(filed[-1][1]), new, replace=True)
     path = results_root / f"amendment-{amendment}-draft" / f"MANIFEST-v1.{amendment}.sha256.draft"
     if not path.exists() or path.read_bytes() != data:
@@ -858,6 +885,140 @@ def drop_continuation(
         amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
     )
     return Reemit(amendment, tuple(written), tuple(kept), draft)
+
+
+def drop_attentive(
+    phases: Sequence[str],
+    *,
+    amendment: int,
+    out_root: Path,
+    results_root: Path = REPO_ROOT / "results",
+    runs_root: Path = REPO_ROOT / "runs",
+    prereg_root: Path = PREREG,
+) -> Reemit:
+    """Ladder item 2 (05 section 5.6), RD-C6 [frozen reading]: in each of ``phases`` (p2-p6),
+    every Arm P seed-0 final whose ``eval.attentive`` is still true and that has not started under
+    ``runs_root`` is re-emitted with ``eval.attentive: false`` under amendment ``amendment``, so
+    it fits no attentive probe and expects no attentive rows. A started run keeps its config
+    (nothing changes mid-run; they are ``Reemit.started``), and so does every other run. A phase
+    with none left to re-emit (all re-emitted or started, or P6, which has no P final) re-emits
+    nothing: an empty ``Reemit``, as :func:`drop_continuation` gives. Every phase is planned
+    before the first write."""
+    if not phases or set(phases) - set(TRAIN_PHASES):
+        raise UsageRefusal(f"phases {list(phases)}: want grid phases from {TRAIN_PHASES}")
+    _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
+    out_root, results_root = repo_path(out_root), repo_path(results_root)
+    runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
+    plans, kept = [], []
+    for phase in dict.fromkeys(phases):
+        configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
+        fitting = []
+        for i, doc in configs.items():
+            cfg = from_dict(doc, cells_csv=cells_csv)
+            r = cfg.run
+            if (r.kind, r.arm, r.seed) == ("final", "jepa", 0) and cfg.attentive:
+                fitting.append(i)
+        kept += [i for i in fitting if _started(runs_root, i)]
+        ids = [i for i in fitting if not _started(runs_root, i)]  # RD-C6: unstarted only
+        _check_amendment(amendment, configs, ids)
+        changed = {}
+        for i in ids:
+            cfg = to_dict(from_dict(configs[i], cells_csv=cells_csv))
+            cfg["eval"], cfg["run"]["amendment"] = {"attentive": False}, amendment
+            changed[i] = cfg
+        plans.append(
+            _plan_reemit(
+                phase,
+                configs,
+                rows,
+                changed,
+                amendment=amendment,
+                out_root=out_root,
+                cells_csv=cells_csv,
+            )
+        )
+    written = [path for plan in plans for path in genset.apply_set(plan)]
+    draft = draft_manifest(
+        amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
+    )
+    return Reemit(amendment, tuple(written), tuple(kept), draft)
+
+
+def drop_anchor_b3(
+    *,
+    amendment: int,
+    out_root: Path,
+    results_root: Path = REPO_ROOT / "results",
+    runs_root: Path = REPO_ROOT / "runs",
+    prereg_root: Path = PREREG,
+) -> Reemit:
+    """Ladder item 1 (05 section 5.6), RD-C6 [frozen reading]: every ``cifar100__b3``
+    (``budget.ANCHOR_LADDER_CELL``) row leaves ``p6a.csv`` under amendment ``amendment``. Its
+    configs, the old queue and the old ``MANIFEST-p6`` are moved to
+    ``configs/runs/superseded/amendment-{N}/`` (``genset.plan_set``'s ``remove``: never
+    deleted), the live manifest pins the b1 anchor only, and ``genset.verify_record`` checks
+    the old one.
+
+    Refused (``UsageRefusal``) once any b3 run has started under ``runs_root`` (a run directory,
+    or a retired ``.failed.{n}``): RD-B10 reads a b3 anchor with no rows as dropped and one with
+    rows but missing slopes as not evaluable, so a partial drop would turn row 1's anchor check
+    into "not evaluable". The b3 runs are those of the queue, the manifest and the live configs,
+    so a call interrupted by a crash resumes byte for byte. A repeat under the same amendment is
+    a no-op; under another, the anchor is already dropped (refused)."""
+    _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
+    out_root, results_root = repo_path(out_root), repo_path(results_root)
+    runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
+    phase, runs_dir = ANCHOR_PHASE, out_root / "runs"
+    configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
+
+    def b3(run_id: str) -> bool:
+        return parse_run_id(run_id).cell_id == ANCHOR_LADDER_CELL
+
+    pins = genset.read_manifest(runs_dir / _manifest_name(phase))
+    ids = sorted(
+        {r["run_id"] for r in rows if b3(r["run_id"])}
+        | {Path(rel).stem for rel in pins if b3(Path(rel).stem)}
+        | {p.stem for p in runs_dir.glob(f"{phase}-*.yaml") if b3(p.stem)}
+    )
+    if not ids:  # done: the amendment whose record holds the old queue removed them
+        done = [
+            n for n, d in genset.record_dirs(out_root).items() if (d / f"{phase}a.csv").is_file()
+        ]
+        if not done:
+            raise ValueError(
+                f"{out_root}: no {ANCHOR_LADDER_CELL} run in {phase}a.csv, its manifest or "
+                f"{runs_dir}, and no amendment's record holds the queue they were in"
+            )
+        if done[-1] != amendment:
+            raise UsageRefusal(
+                f"{ANCHOR_LADDER_CELL} is already dropped under amendment {done[-1]} "
+                f"(ladder item 1): nothing for amendment {amendment} to do"
+            )
+        draft = draft_manifest(
+            amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
+        )
+        return Reemit(amendment, (), (), draft)
+    if started := [i for i in ids if _started(runs_root, i)]:
+        raise UsageRefusal(
+            f"ladder item 1 is refused: the {ANCHOR_LADDER_CELL} anchor has started ({started} "
+            f"under {runs_root}). RD-C6: RD-B10 reads a b3 anchor with no rows as dropped and "
+            "one with rows but no slopes as not evaluable, so it is dropped whole or not at all"
+        )
+    _check_amendment(amendment, configs, [i for i in ids if i in configs])
+    plan = genset.plan_set(
+        f"{phase}a",
+        {i: cfg for i, cfg in configs.items() if not b3(i)},
+        [r for r in rows if not b3(r["run_id"])],
+        out_root=out_root,
+        manifest=_manifest_name(phase),
+        amendment=amendment,
+        remove=ids,
+    )
+    written = genset.apply_set(plan)
+    draft = draft_manifest(
+        amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
+    )
+    return Reemit(amendment, tuple(written), (), draft, removed=tuple(ids))
 
 
 # --------------------------------------------------------------------------- amendment 1

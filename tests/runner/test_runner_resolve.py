@@ -559,6 +559,85 @@ def test_grid_hfix_ladder_item_3(build, no_cells, rule):
             from_dict(build(rule, s1, hfix=True, amendment=amendment), cells_csv=no_cells)
 
 
+def _dropped(d: dict, block=None) -> dict:
+    """``d`` with ladder item 2's ``eval`` block (``{attentive: false}`` unless given)."""
+    return {**copy.deepcopy(d), "eval": {"attentive": False} if block is None else block}
+
+
+# sha256 over (run id, NUL, dump_yaml bytes, NUL) of every config grid_runs(synthetic_g3(swaps=
+# {"sc35": "sc35b"})) gives, sorted by phase and run id: computed on the generator before the
+# attentive bit existed (phase3-grid at eccb627), so the absent bit provably changes no grid byte.
+GRID_L0B_DIGEST = "ea0e6a548e9d6db033c62bdbeb3a0323d89d08856faf014cee96dc1184c1e221"
+
+
+def test_attentive_bit_rules(build, no_cells, valid):
+    # RD-C6 (ladder item 2): eval.attentive is absent on every config, which reads as true (R1);
+    # it is stated, as false, only on an Arm P seed-0 final (the one run with attentive rows,
+    # results_io._PROBED) and only from amendment 2 on, the gate of R-T2a's hfix.
+    cfg = from_dict(build("P final"), cells_csv=no_cells)
+    assert (cfg.eval, cfg.attentive) == (None, True) and "eval" not in to_dict(cfg)
+    dropped = from_dict(_dropped(build("P final", amendment=2)), cells_csv=no_cells)
+    assert (dropped.attentive, dropped.horizon.hfix, dropped.run.amendment) == (False, True, 2)
+    text = dump_yaml(to_dict(dropped))
+    assert "eval:\n  attentive: false\n" in text
+    assert from_dict(yaml.safe_load(text), cells_csv=no_cells) == dropped
+    # with ladder item 3 too (both seed-0 extras dropped, at amendment >= 2)
+    both = from_dict(_dropped(build("P final", hfix=False, amendment=3)), cells_csv=no_cells)
+    assert (both.attentive, both.horizon.hfix) == (False, False)
+    # the resolver refuses false at amendment < 2
+    with pytest.raises(
+        ConfigError, match=r"^P final: eval\.attentive .*amendment 1.*ladder item 2"
+    ):
+        from_dict(_dropped(build("P final", amendment=1)), cells_csv=no_cells)
+    # ... and the bit on every run but a P seed-0 final, at any amendment
+    for rule, run_id in (
+        ("P final", "p2-forda-b1-jepa-s1"),
+        ("P final", "p2-forda-b1-jepa-s2"),
+        ("S final", None),
+        ("P sweep", None),
+        ("S sweep", None),
+        ("anchor", None),
+        ("anchor", "p6-cifar100-b1-jepa-s1"),
+        ("rand", None),
+    ):
+        hfix = {"hfix": False} if run_id is not None else {}
+        d = _dropped(build(rule, run_id, amendment=2, **hfix))
+        with pytest.raises(ConfigError, match=f"^{re.escape(rule)}: eval\\.attentive .*seed-0"):
+            from_dict(d, cells_csv=no_cells)
+    with pytest.raises(ConfigError, match=r"eval\.attentive .*grid-only"):
+        from_dict(_dropped(valid))  # a P1 kind
+    # one spelling (R1): true is the block's absence; a null block, an unknown key, a non-bool
+    # and an empty block are refused as from_dict refuses any malformed block
+    p0 = build("P final", amendment=2)
+    for block, why in (
+        ({"attentive": True}, r"P final: eval\.attentive is true; leave the eval block out"),
+        (None, r"eval: null; leave the key out"),
+        ({"attentive": False, "probe": "x"}, r"eval: unknown key"),
+        ({"attentive": 0}, r"eval\.attentive: 0 .* is not a bool"),
+        ({}, r"eval: missing key"),
+    ):
+        d = {**copy.deepcopy(p0), "eval": block}
+        with pytest.raises(ConfigError, match=why):
+            from_dict(d, cells_csv=no_cells)
+    # absent gives true, and no committed P1 config nor any generated grid config changes a byte
+    for p in _committed():
+        doc = strict_yaml_load(p)
+        assert "eval" not in doc, p.name
+        c = from_dict(doc)
+        assert c.attentive is True and dump_yaml(to_dict(c)).encode() == p.read_bytes(), p.name
+    from fixtures.grid_g3 import synthetic_g3
+
+    from jepa_mu.runner.grid import grid_runs
+
+    runs = grid_runs(synthetic_g3(swaps={"sc35": "sc35b"}))
+    h = hashlib.sha256()
+    for phase in sorted(runs):
+        for rid in sorted(runs[phase]):
+            assert "eval" not in runs[phase][rid], rid
+            h.update(rid.encode() + b"\0" + dump_yaml(runs[phase][rid]).encode() + b"\0")
+    assert sum(map(len, runs.values())) == 366 and h.hexdigest() == GRID_L0B_DIGEST
+
+
 def test_grid_check_rules_scale_with_epoch_cap(tmp_path, build, no_cells):
     # R22: a scratch TS layer with E = 16 (the rehearsal's) passes with P sweep max 4, S max 48
     root = tmp_path / "configs"

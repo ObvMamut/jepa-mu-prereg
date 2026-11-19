@@ -423,7 +423,15 @@ def phase_projection(
     quantity as its test (ii) (05:1031-1033); nothing is re-derived. ``queues`` are every grid
     phase's queue file: an ``in_grid`` cell or a ``domain == "anchor"`` cell of ``cells.csv`` with
     no final in them raises, because a partial list (say, without ``p6a.csv``) would silently drop
-    work.
+    work. The one exception is ladder item 1 once executed (RD-C6): ``ANCHOR_LADDER_CELL`` with
+    no final while another anchor's finals are queued and no config of it is left beside their
+    queue (``grid.drop_anchor_b3`` moved them to the amendment's record).
+
+    Ladder activations are read where the executors leave them, never from a flag file (RD-C6):
+    item 1 in the queues (no b3 row left), item 2 in each P seed-0 grid final's config,
+    ``eval.attentive`` (``resolve.read_attentive``), read from ``../runs/{run_id}.yaml`` beside
+    its queue file (``configs/queues/`` and ``configs/runs/``, genset's layout; a missing config
+    raises). An executed item therefore saves 0 at the next gate.
 
     * **Completed** = the ledger holds a row of this run with outcome ``done``; its measured hours
       are all its ledger rows (failed, interrupted and lost attempts included). Every other queue
@@ -438,7 +446,8 @@ def phase_projection(
     * A remaining sweep point is planned at its cell's ``planned_sweep_point_h_P/S`` and projected
       with its arm's ratio (R-T9a).
     * Eval (R-T9b, RD-D4): a run's planned eval = ``probed_checkpoints`` x ``planned_eval_ckpt_h``
-      of its cell, plus ``planned_att_h`` for a P seed-0 grid (``in_grid``) final.
+      of its cell, plus ``planned_att_h`` for a P seed-0 grid (``in_grid``) final whose
+      ``eval.attentive`` is true (ladder item 2 not applied to it).
       ``planned_eval_ckpt_h`` is GPU-stage scope (R-T9i): extraction plus audit views; the linear
       and kNN fits are the uncharged CPU stage (X1). ``ratios["eval"]`` = measured over planned of
       the completed runs (1.0 with none). Measured is every completed final's and anchor's
@@ -456,6 +465,7 @@ def phase_projection(
     if not math.isfinite(smoke_h) or smoke_h < 0:
         raise ValueError(f"smoke_h must be a finite non-negative number, got {smoke_h!r}")
     from jepa_mu.runner.queue import read_queue  # lazy: queue.py imports this module
+    from jepa_mu.runner.resolve import read_attentive  # lazy: resolve imports this module too
 
     wall_h: dict[str, float] = {}
     done_ids: set[str] = set()
@@ -474,6 +484,7 @@ def phase_projection(
     eval_measured_h = eval_planned_done_h = 0.0
     finals_seen: set[str] = set()
     seen: set[str] = set()
+    anchor_queues: dict[Path, str] = {}  # queue file -> the phase of its anchor finals (P6)
     for queue in queues:
         for row in read_queue(queue):
             if row.kind != "train":
@@ -497,7 +508,12 @@ def phase_projection(
             is_final = run.arm != "rand"
             if is_final:
                 finals_seen.add(run.cell_id)
+                if cell["domain"] == "anchor":
+                    anchor_queues[Path(queue)] = run.phase
             att = run.arm == "jepa" and run.seed == 0 and cell["in_grid"]
+            if att:  # RD-C6: ladder item 2 leaves its activation in the config
+                config = _runs_beside(queue) / f"{row.run_id}.yaml"
+                att = read_attentive(config, row.run_id)
             eval_h = probed_checkpoints(run) * cell["planned_eval_ckpt_h"]
             att_h = cell["planned_att_h"] if att else 0.0
             if not done:
@@ -526,6 +542,8 @@ def phase_projection(
 
     for cell_id, cell in cells.items():
         if (cell["in_grid"] or cell["domain"] == "anchor") and cell_id not in finals_seen:
+            if cell_id == ANCHOR_LADDER_CELL and _anchor_dropped(anchor_queues):
+                continue  # RD-C6: ladder item 1 executed; nothing of it is left to project
             raise ValueError(
                 f"{cell_id} (in_grid or anchor) in {cells_csv} has no final in the queues"
             )
@@ -550,6 +568,23 @@ def phase_projection(
         remaining_s0_p,
         basis,
         eval_basis,
+    )
+
+
+def _runs_beside(queue: Path) -> Path:
+    """The run configs of the queue file ``queue``: ``configs/runs/`` beside ``configs/queues/``
+    (genset's layout)."""
+    return Path(queue).parent.parent / "runs"
+
+
+def _anchor_dropped(anchor_queues: Mapping[Path, str]) -> bool:
+    """Ladder item 1 executed (RD-C6): the anchors' queue is in the list (another anchor's finals
+    are queued; ``anchor_queues`` maps it to their phase) and no ``ANCHOR_LADDER_CELL`` config of
+    that phase is left beside it. A hand-deleted row with its config in place is no drop."""
+    return bool(anchor_queues) and not any(
+        parse_run_id(p.stem).cell_id == ANCHOR_LADDER_CELL
+        for queue, phase in anchor_queues.items()
+        for p in _runs_beside(queue).glob(f"{phase}-*.yaml")
     )
 
 

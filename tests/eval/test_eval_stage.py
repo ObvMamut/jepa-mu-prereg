@@ -788,6 +788,64 @@ def test_hfix_diverged_stages_six_rows(world, monkeypatch):
     assert len(rows) == len(expected) and not rio.missing_rows(rows, expected)
 
 
+# --------------------------------------------------------------------------- ladder item 2
+
+
+def _dropped_p0(world: World):
+    """P0 as ladder item 2 re-emits it: ``eval.attentive: false`` under amendment 2 (RD-C6)."""
+    grid_config(world.root, P0, amendment=2, attentive=False)
+    return make_run(world, P0)
+
+
+def test_expected_rows_without_attentive(world):
+    # RD-C6: with the bit false, a P seed-0 final expects its 44 rows less the 12 attentive slots
+    # (9 val + 3 test top-1); nothing else changes. The bit exists only on that run, so a false
+    # bit on any other run is refused, not ignored.
+    full = rio.expected_rows(P0, kind="final", hfix=True)
+    dropped = rio.expected_rows(P0, kind="final", hfix=True, attentive=False)
+    assert dropped == {k for k in full if k[1] != "attentive"} and len(dropped) == 44 - 12
+    assert len(rio.expected_rows(P0, kind="final", hfix=False, attentive=False)) == 29 - 12
+    diverged = rio.expected_rows(P0, kind="final", hfix=True, hfix_diverged=True, attentive=False)
+    assert len(diverged) == 29 + 6 - 12
+    for run_id, kind, hfix in (
+        (P1, "final", False),
+        (S0, "final", False),
+        (R0, "rand", False),
+        ("p6-cifar100-b3-jepa-s0", "anchor", True),
+    ):
+        assert rio.expected_rows(run_id, kind=kind, hfix=hfix, attentive=True) == (
+            rio.expected_rows(run_id, kind=kind, hfix=hfix)
+        )
+        with pytest.raises(ValueError, match="attentive"):
+            rio.expected_rows(run_id, kind=kind, hfix=hfix, attentive=False)
+    # the rows a stage run on the CPU fixture stages are exactly that set: complete
+    run_dir, cfg = _dropped_p0(world)
+    assert cfg.attentive is False
+    stage.gpu_stage(run_dir, cfg, device=CPU, beat=lambda f: None, data_root=world.data_root)
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 0
+    rows = staged(run_dir)
+    assert len(rows) == len(dropped) and not rio.missing_rows(rows, dropped)
+    assert not any(r["endpoint"] == "attentive" for r in rows)
+
+
+def test_gpu_stage_skips_attentive_when_dropped(world, monkeypatch):
+    # RD-C6: the GPU stage fits no attentive probe and extracts no tokens for a run whose bit is
+    # false; gpu_stage.json's attentive is None and the primary sidecar has no attentive block.
+    run_dir, cfg = _dropped_p0(world)
+
+    def no_attentive(*a, **kw):
+        raise AssertionError("the attentive probe is dropped (ladder item 2)")
+
+    monkeypatch.setattr(stage, "_fit_attentive", no_attentive)
+    monkeypatch.setattr(stage, "encode_tokens", no_attentive)
+    rec = _gpu(world, run_dir, cfg)
+    assert rec["attentive"] is None and set(rec["checkpoints"]) == {"primary", "hfix"}
+    assert json.loads((run_dir / stage.GPU_STAGE_FILE).read_text())["attentive"] is None
+    assert stage.cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS) == 0
+    side = json.loads(stage.sidecar_path(run_dir, "primary").read_text())
+    assert "attentive" not in side and side["linear"] is not None and "audit" in side
+
+
 # --------------------------------------------------------------------------- sidecars (G-A15)
 
 

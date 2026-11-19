@@ -59,12 +59,13 @@ def _horizon(kind: str, arm: str, seed: int, e: int) -> tuple[int, int, bool, bo
     return (e, e, True, seed == 0)  # P final and anchor: seed 0 continues (amendment 1)
 
 
-def grid_config(root: Path, run_id: str, *, amendment: int = 1) -> Path:
+def grid_config(root: Path, run_id: str, *, amendment: int = 1, attentive: bool = True) -> Path:
     """Write ``run_id``'s frozen layer under ``root/configs/runs`` and return its path.
 
     The kind follows the id: an ``lrA/B/C`` suffix is a sweep point, arm ``rand`` is Arm R, phase
     p6 is the anchor, anything else a final. Values the derived layer supplies stay null (R20):
-    a final's ``lr``, Arm S's ``compute_cap_gpu_s``.
+    a final's ``lr``, Arm S's ``compute_cap_gpu_s``. ``attentive=False`` states ladder item 2's
+    ``eval: {attentive: false}`` (RD-C6: a P seed-0 final at amendment >= 2 only).
     """
     rid = parse_run_id(run_id)
     if rid.suffix in SWEEP_LRS:
@@ -107,6 +108,8 @@ def grid_config(root: Path, run_id: str, *, amendment: int = 1) -> Path:
             "hfix": hfix,
         },
     }
+    if not attentive:
+        fields["eval"] = {"attentive": False}
     cfg = from_dict(resolve_dict(fields, configs), cells_csv=cells_csv)
     path = configs / "runs" / f"{run_id}.yaml"
     path.write_text(dump_yaml(to_dict(cfg)), encoding="utf-8")

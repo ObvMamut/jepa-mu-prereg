@@ -669,6 +669,7 @@ def phase_completeness(queue_csv: Path, runs_root: Path, *, root: Path = REPO_RO
             kind=cfg.run.kind,
             hfix=cfg.horizon.hfix,
             hfix_diverged=hfix_diverged(cfg, summary),
+            attentive=cfg.attentive,  # RD-C6
         )
         missing = missing_rows(by_run.get(row.run_id, []), expected)
         runs[row.run_id] = (

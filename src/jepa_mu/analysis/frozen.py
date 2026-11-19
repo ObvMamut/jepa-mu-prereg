@@ -10,11 +10,12 @@ Three things live here so the analysis, the gates and the scorecard cannot drift
   sha256 is not the one ``prereg/MANIFEST-v1.sha256`` lists. μ reaches the analysis through this
   CSV and nowhere else: this package imports nothing from ``jepa_mu.mu`` (digest B R2), and a
   guard test pins that.
-* **READINGS**: the 29 frozen readings (rulings X0.2, X0.3): the plan's 27, RD-B9, the tie
-  rule at the thresholds (Task X10a), and RD-B10, the decision tree's rows (Task 20 fix round
-  1). Each is a place where the frozen text admits two readings. Each is implemented as its one
-  recommended reading, with no flag, no config key and no second code path, so the choice is
-  visibly made before any grid data exist.
+* **READINGS**: the 30 frozen readings (rulings X0.2, X0.3): the plan's 27, RD-B9, the tie
+  rule at the thresholds (Task X10a), RD-B10, the decision tree's rows (Task 20 fix round 1),
+  and RD-C6, the executors of ladder items 1 and 2 (Task X12). Each is a place where the
+  frozen text admits two readings. Each is implemented as its one recommended reading, with no
+  flag, no config key and no second code path, so the choice is visibly made before any grid
+  data exist.
   The owner modules carry the ID in a comment at the implementing code; the user page
   (``docs/superpowers/phase3-user-review.md``) lists them; amendment 1 files the confirmed set.
 
@@ -477,6 +478,33 @@ READINGS: Mapping[str, Reading] = _readings(
         "carries it in the optional `run.amendment` field, so P1 bytes are unchanged). Lowering "
         "it for the failing seed only is rejected: seeds at different micro-batches are not one "
         "protocol.",
+        "bookkeeping",
+    ),
+    # Task X12 (controller cross-task, R-X12): ladder items 1 and 2 get their executors.
+    Reading(
+        "RD-C6",
+        "C G-15",
+        ("analysis/results_io.py", "runner/grid.py", "runner/resolve.py"),
+        "A phase gate can propose ladder items 1 (drop the P6 b3 anchor) and 2 (drop the "
+        "attentive-probe deltas) of 05 section 5.6, but the grid is frozen. How is each carried "
+        "out: which runs change, when is it refused, and how does a config say that a run fits "
+        "no attentive probe?",
+        "Each is an amendment-gated re-emit, as ladder item 3 is (C G-15): a numbered amendment "
+        "N >= 2, the old bytes kept under `configs/runs/superseded/amendment-N/`, and amendment "
+        "N's draft prereg manifest. Item 1 (`--ladder-drop-anchor-b3`) removes every "
+        "`cifar100__b3` row from `p6a.csv`; its configs, the old queue and the old `MANIFEST-p6` "
+        "are moved to the amendment's record, never deleted, and the live manifest pins b1 only. "
+        "Item 1 is refused once any b3-anchor run has started (a run directory, or a retired "
+        "`.failed.{n}`): RD-B10 reads a b3 anchor with no rows as dropped and one with rows but "
+        "no slopes as not evaluable, so a partial drop is never made. Item 2 re-emits only the "
+        "Arm P seed-0 finals not yet started, in the phases named "
+        "(`--ladder-drop-attentive PHASE ...`), with `eval.attentive: false`; a started run "
+        "keeps its config. "
+        "`eval.attentive: false` is legal only on an Arm P seed-0 final, at amendment >= 2; "
+        "absent means true (R1), so no P1 or G3 byte changes. With the bit false the run expects "
+        "no attentive rows (`results_io.expected_rows`), the GPU stage fits no attentive probe "
+        "and its `eval/primary.json` has no attentive block. The budget projection reads the "
+        "activation from the configs and the queues, never a flag file, so a done item saves 0.",
         "bookkeeping",
     ),
     # ----- D: gates and queues (digest D) -----

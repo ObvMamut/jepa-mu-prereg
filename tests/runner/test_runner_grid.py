@@ -26,13 +26,23 @@ from pathlib import Path
 import pytest
 import yaml
 from fixtures.grid_g3 import synthetic_g3
+from fixtures.grid_root import make_root
 
 from jepa_mu.analysis.frozen import READINGS, load_predictions
-from jepa_mu.analysis.g3 import G3_JSON, SC_EPOCH_KEYS, g3_json_bytes, read_g3, sc_record_lines
+from jepa_mu.analysis.g3 import (
+    G3_JSON,
+    SC_EPOCH_KEYS,
+    g3_json_bytes,
+    read_g3,
+    remaining_smoke_h,
+    sc_record_lines,
+)
 from jepa_mu.runner import budget, genset, grid
 from jepa_mu.runner.grid import (
     CELLS_COLUMNS,
     cells_rows,
+    drop_anchor_b3,
+    drop_attentive,
     drop_continuation,
     grid_runs,
     micro_batch_override,
@@ -41,7 +51,7 @@ from jepa_mu.runner.grid import (
 )
 from jepa_mu.runner.p1 import UsageRefusal
 from jepa_mu.runner.plan import GRID_ANCHORS, parse_run_id, read_cell_positions
-from jepa_mu.runner.queue import QUEUE_COLUMNS
+from jepa_mu.runner.queue import QUEUE_COLUMNS, read_queue
 from jepa_mu.runner.resolve import (
     ANCHOR_LR,
     SWEEP_LRS,
@@ -128,17 +138,27 @@ def _cells_file(path: Path, g3) -> Path:
     return path
 
 
-def _p6_on_disk(root: Path, g3=None):
-    """``root/configs`` + ``root/results`` holding cells.csv and the P6 set, written exactly as
-    ``write_grid`` writes them."""
+def _phase_on_disk(root: Path, phase: str, g3=None):
+    """``root/configs`` + ``root/results`` holding cells.csv and one phase's set, written exactly
+    as ``write_grid`` writes them."""
     g3 = synthetic_g3(swaps=SC_B) if g3 is None else g3
     out, results = root / "configs", root / "results"
-    _cells_file(results / "cells.csv", g3)
-    runs = grid_runs(g3)["p6"]
+    if not (results / "cells.csv").exists():
+        _cells_file(results / "cells.csv", g3)
+    runs = grid_runs(g3)[phase]
     genset.write_set(
-        "p6a", runs, queue_rows("p6", runs), out_root=out, manifest="MANIFEST-p6.sha256"
+        f"{phase}a",
+        runs,
+        queue_rows(phase, runs),
+        out_root=out,
+        manifest=f"MANIFEST-{phase}.sha256",
     )
     return out, results
+
+
+def _p6_on_disk(root: Path, g3=None):
+    """``root/configs`` + ``root/results`` holding cells.csv and the P6 set."""
+    return _phase_on_disk(root, "p6", g3)
 
 
 def _sha(path: Path) -> str:
@@ -929,6 +949,314 @@ def test_ladder_drop_hfix_leaves_earlier_phases(tmp_path):
     }
     assert len(seed0) == 3 + 9
     assert changed == seed0 | {"runs/MANIFEST-p4.sha256", "runs/MANIFEST-p5.sha256"}
+
+
+# --------------------------------------------------------------------------- ladder items 1, 2
+
+B1_IDS = tuple(f"p6-cifar100-b1-jepa-s{k}" for k in (0, 1, 2))
+B3_IDS = tuple(f"p6-cifar100-b3-jepa-s{k}" for k in (0, 1, 2))
+
+
+def _p_s0_finals(runs: dict[str, dict]) -> set[str]:
+    return {
+        rid
+        for rid, cfg in runs.items()
+        if (cfg["run"]["kind"], cfg["run"]["arm"], cfg["run"]["seed"]) == ("final", "jepa", 0)
+    }
+
+
+def _file_copy(tmp_path: Path, results: Path, n: int) -> Path:
+    """A prereg directory with MANIFEST-v1 and amendment n filed (``_file``)."""
+    prereg = tmp_path / "prereg"
+    prereg.mkdir(exist_ok=True)
+    shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg)
+    _file(prereg, results, n, f"amendment-{n}-ladder.md")
+    return prereg
+
+
+def test_ladder_drop_attentive_reemits_unstarted_s0_finals(tmp_path):
+    # Ladder item 2 (05 section 5.6; RD-C6): in each named phase every P seed-0 final not yet
+    # started is re-emitted with eval.attentive false under the amendment, its old bytes kept in
+    # the record. A started run keeps its config (nothing changes mid-run): Reemit.started.
+    g3 = synthetic_g3(swaps=SC_B)
+    out, results = tmp_path / "configs", tmp_path / "results"
+    write_grid(g3, out_root=out, results_root=results)
+    runs_root, started = tmp_path / "runs", "p2-forda-b1-jepa-s0"
+    (runs_root / started).mkdir(parents=True)
+    before = _tree(out)
+    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    for phases, n, why in (
+        (["p2"], 1, "amendment"),
+        (["p1"], 2, "p1"),
+        (["p7"], 2, "p7"),
+        ([], 2, "phases"),
+    ):
+        with pytest.raises(UsageRefusal, match=why):
+            drop_attentive(phases, amendment=n, **common)
+    assert _tree(out) == before
+    r = drop_attentive(["p2", "p5"], amendment=2, **common)
+    runs = grid_runs(g3)
+    p_s0 = _p_s0_finals(runs["p2"]) | _p_s0_finals(runs["p5"])
+    assert len(p_s0) == 9 + 9 and started in p_s0
+    after = _tree(out)
+    record = "runs/superseded/amendment-2/"
+    reemitted = {f"runs/{rid}.yaml" for rid in p_s0 - {started}}
+    changed = {k for k in before if after[k] != before[k]}
+    assert changed == reemitted | {"runs/MANIFEST-p2.sha256", "runs/MANIFEST-p5.sha256"}
+    assert {k for k in after if k.startswith(record)} == {
+        record + k.removeprefix("runs/") for k in changed
+    }
+    for k in reemitted:  # the bit and the amendment changed, nothing else; the old bytes kept
+        old, new = yaml.safe_load(before[k]), yaml.safe_load(after[k])
+        assert new == {**old, "eval": {"attentive": False}, "run": {**old["run"], "amendment": 2}}
+        assert from_dict(new, cells_csv=results / "cells.csv").attentive is False
+        assert after[record + k.removeprefix("runs/")] == before[k]
+    assert "eval" not in yaml.safe_load(after[f"runs/{started}.yaml"])
+    assert (r.amendment, r.started) == (2, (started,))
+    assert {k for k in after if k.startswith("queues/")} == {k for k in before if "queues/" in k}
+    assert all(after[k] == before[k] for k in before if k.startswith("queues/"))
+    # the records verify, the live manifests check, and the draft pins both
+    for phase in ("p2", "p5"):
+        manifest = f"MANIFEST-{phase}.sha256"
+        assert genset.verify_record(out, 2, manifest) == len(runs[phase])
+        assert _sha256sum_c(tmp_path, f"configs/runs/{manifest}").returncode == 0
+    assert r.draft == results / "amendment-2-draft" / "MANIFEST-v1.2.sha256.draft"
+    pins = _draft_pins(results, 2)
+    assert {"configs/runs/MANIFEST-p2.sha256", "configs/runs/MANIFEST-p5.sha256"} <= set(pins)
+    assert {f"configs/{record}{k.removeprefix('runs/')}" for k in changed} <= set(pins)
+    assert all(_sha(tmp_path / rel) == digest for rel, digest in pins.items())
+    # A repeat is a no-op. A phase with no unstarted P seed-0 final left (all re-emitted, or
+    # P6, which has none) re-emits nothing: an empty Reemit, not a refusal.
+    again = drop_attentive(["p2", "p5"], amendment=2, **common)
+    assert (again.written, again.started) == ((), (started,))
+    assert drop_attentive(["p6"], amendment=2, **common).written == ()
+    assert _tree(out) == after
+
+
+def test_ladder_drop_anchor_b3_removes_rows_and_refuses_once_started(tmp_path):
+    # Ladder item 1 (05 section 5.6; RD-C6): every cifar100__b3 row leaves p6a.csv; its configs,
+    # the old queue and the old manifest move to amendment N's record (never deleted), and
+    # MANIFEST-p6 is rewritten without them. Refused once any b3-anchor run has started (a run
+    # directory, or only a retired .failed.{n}): RD-B10 reads a b3 anchor with no rows as dropped
+    # and one with rows but no slopes as not evaluable, so a partial drop is never made.
+    g3 = synthetic_g3(swaps=SC_B)
+    out, results = _p6_on_disk(tmp_path, g3)
+    runs_root = tmp_path / "runs"
+    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    before, everything = _tree(out), _tree(tmp_path)
+    with pytest.raises(UsageRefusal, match="amendment"):
+        drop_anchor_b3(amendment=1, **common)
+    for started in (B3_IDS[2], f"{B3_IDS[1]}.failed.1"):
+        (runs_root / started).mkdir(parents=True)
+        with pytest.raises(UsageRefusal, match=r"has started.*RD-B10"):
+            drop_anchor_b3(amendment=2, **common)
+        assert _tree(tmp_path) == everything
+        shutil.rmtree(runs_root / started)
+    (runs_root / B1_IDS[0]).mkdir(parents=True)  # a started b1 run is no reason to refuse
+    r = drop_anchor_b3(amendment=2, **common)
+    assert (r.amendment, r.started) == (2, ())
+    after = _tree(out)
+    record = "runs/superseded/amendment-2/"
+    for rid in B3_IDS:  # moved, never deleted
+        assert f"runs/{rid}.yaml" not in after
+        assert after[f"{record}{rid}.yaml"] == before[f"runs/{rid}.yaml"]
+    assert after[f"{record}p6a.csv"] == before["queues/p6a.csv"]
+    assert after[f"{record}MANIFEST-p6.sha256"] == before["runs/MANIFEST-p6.sha256"]
+    assert {k for k in after if k.startswith(record)} == {
+        f"{record}{name}"
+        for name in ("p6a.csv", "MANIFEST-p6.sha256", *(f"{i}.yaml" for i in B3_IDS))
+    }
+    # the queue keeps b1's rows, renumbered, and still reads; b1's configs are untouched
+    assert tuple(row.run_id for row in read_queue(out / "queues" / "p6a.csv")) == B1_IDS
+    b1_rows = [row for row in queue_rows("p6", grid_runs(g3)["p6"]) if row["run_id"] in B1_IDS]
+    assert after["queues/p6a.csv"] == genset.queue_text(b1_rows).encode()
+    assert all(after[f"runs/{rid}.yaml"] == before[f"runs/{rid}.yaml"] for rid in B1_IDS)
+    live = genset.read_manifest(out / "runs" / "MANIFEST-p6.sha256")
+    assert sorted(Path(rel).stem for rel in live) == list(B1_IDS)
+    assert _sha256sum_c(tmp_path, "configs/runs/MANIFEST-p6.sha256").returncode == 0
+    assert genset.verify_record(out, 2, "MANIFEST-p6.sha256") == 6  # the old manifest checks
+    # the draft pins the new queue (MANIFEST-v1.1 pins the old one), the new manifest, the record
+    pins = _draft_pins(results, 2)
+    assert set(pins) == {
+        "configs/queues/p6a.csv",
+        "configs/runs/MANIFEST-p6.sha256",
+        *(f"configs/{k}" for k in after if k.startswith(record)),
+    }
+    assert all(_sha(tmp_path / rel) == digest for rel, digest in pins.items())
+    # a repeat is a no-op; a later amendment is refused: b3 is already dropped
+    again = drop_anchor_b3(amendment=2, **common)
+    assert (again.written, again.started) == ((), ()) and _tree(out) == after
+    prereg = _file_copy(tmp_path, results, 2)
+    snap = _tree(out)
+    with pytest.raises(UsageRefusal, match="already dropped under amendment 2"):
+        drop_anchor_b3(amendment=3, prereg_root=prereg, **common)
+    assert _tree(out) == snap
+
+
+@pytest.mark.parametrize("crash", ["queue", "remove", "manifest"])
+def test_rd_c6_drop_anchor_b3_resumes_after_a_crash(tmp_path, monkeypatch, crash):
+    # RD-C6, all or nothing: a crash before the queue rewrite, between two config moves or before
+    # the manifest rewrite leaves a state the same call completes byte for byte; the record is
+    # written first, so no b3 byte is ever lost.
+    runs_root = tmp_path / "runs"
+    clean_out, clean_results = _p6_on_disk(tmp_path / "clean")
+    drop_anchor_b3(amendment=2, out_root=clean_out, results_root=clean_results, runs_root=runs_root)
+    out, results = _p6_on_disk(tmp_path / "crash")
+    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    real_write, real_unlink = genset.atomic_write_bytes, Path.unlink
+    target = {"queue": out / "queues" / "p6a.csv", "manifest": out / "runs" / "MANIFEST-p6.sha256"}
+
+    def write(path, data):
+        if Path(path) == target.get(crash):
+            raise OSError("simulated crash")
+        real_write(path, data)
+
+    unlinked = []
+
+    def unlink(self, *a, **kw):
+        if crash == "remove" and self.parent == out / "runs":
+            if unlinked:
+                raise OSError("simulated crash")
+            unlinked.append(self)
+        real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(genset, "atomic_write_bytes", write)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(OSError, match="simulated crash"):
+        drop_anchor_b3(amendment=2, **common)
+    monkeypatch.setattr(genset, "atomic_write_bytes", real_write)
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    record = out / "runs" / "superseded" / "amendment-2"
+    assert all((record / f"{rid}.yaml").is_file() for rid in B3_IDS)  # the record came first
+    assert _tree(tmp_path / "crash") != _tree(tmp_path / "clean")
+    drop_anchor_b3(amendment=2, **common)
+    assert _tree(tmp_path / "crash") == _tree(tmp_path / "clean")
+
+
+def test_projection_after_ladder_activation(tmp_path):
+    # RD-C6 with RD-D8: the projection sees an activation in the configs and the queues, never a
+    # flag file. After item 1 p6a.csv holds no b3 row; after item 2 no unstarted P seed-0 final
+    # keeps its attentive bit. Each time the total falls by exactly the saving ladder_savings
+    # predicted (every remaining run here is unstarted), and the item then saves 0, so a second
+    # ladder_plan never counts it again. Done runs give ratios other than the planning 1.0.
+    g3 = synthetic_g3(swaps=SC_B)
+    root = make_root(tmp_path / "root")  # the layers too: remaining_smoke_h reads the configs
+    out, results = root / "configs", root / "results"
+    write_grid(g3, out_root=out, results_root=results)
+    runs_root, ledger = tmp_path / "runs", results / "budget.csv"
+    for rid, hours, category, stage_h in (
+        ("p2-forda-b1-jepa-s0", 1.3, "row4/ts-p", 0.25),  # started and done: keeps its bit
+        ("p2-forda-b1-jepa-s1", 0.9, "row4/ts-p", 0.05),
+        ("p2-forda-b1-sup-s0", 0.4, "row5/ts-s", 0.02),
+    ):
+        budget.charge(ledger, run_id=rid, attempt=1, category=category, wall_s=hours * 3600.0,
+                      cuda_gpu_s=hours * 3000.0, start_utc="2026-11-20T00:00:00.000Z",
+                      end_utc="2026-11-20T01:00:00.000Z", outcome="done",
+                      code_commit="abc1234")  # fmt: skip
+        (runs_root / rid / "eval").mkdir(parents=True)
+        (runs_root / rid / "eval" / "gpu_stage.json").write_text(f'{{"wall_s": {stage_h * 3600}}}')
+    queues = sorted((out / "queues").glob("p[2-7]a.csv"))
+    cells = results / "cells.csv"
+
+    def project() -> budget.Projection:
+        return budget.phase_projection(ledger, cells, queues, runs_root, smoke_h=0.0)
+
+    p0 = project()
+    s0 = budget.ladder_savings(p0)
+    assert s0[0] > 0 and s0[1] > 0 and p0.ratios["P"] != 1.0 and p0.ratios["eval"] != 1.0
+    n = sum(c.in_grid for c in g3.cells)
+    smoke_before = remaining_smoke_h(4.0, n, root=root)
+
+    drop_anchor_b3(amendment=2, out_root=out, results_root=results, runs_root=runs_root)
+    p1 = project()
+    s1 = budget.ladder_savings(p1)
+    assert p1.total == pytest.approx(p0.total - s0[0], rel=0, abs=1e-9)
+    assert s1[0] == 0.0 and s1[1:] == pytest.approx(s0[1:], rel=0, abs=1e-12)
+    assert p1.ratios == p0.ratios
+    # G-18's smoke term: b3's shape left P6's queue, so its share of smoke_h is no longer to run
+    assert smoke_before == 4.0
+    assert remaining_smoke_h(4.0, n, root=root) == pytest.approx(4.0 * (2 * n + 1) / (2 * n + 2))
+
+    drop_attentive(  # items 1-2 under one amendment, as a ladder plan proposes them
+        ["p2", "p3", "p4", "p5"],
+        amendment=2,
+        out_root=out,
+        results_root=results,
+        runs_root=runs_root,
+    )
+    p2 = project()
+    s2 = budget.ladder_savings(p2)
+    assert p2.total == pytest.approx(p1.total - s1[1], rel=0, abs=1e-9)
+    assert s2[:2] == (0.0, 0.0) and s2[2:] == pytest.approx(s1[2:], rel=0, abs=1e-12)
+    assert p2.ratios == p1.ratios  # the done seed-0 run kept its bit, so its planned eval too
+
+
+def test_gen_configs_ladder_items(tmp_path):
+    # RD-C6's CLI: --ladder-drop-attentive PHASE [...] and --ladder-drop-anchor-b3, each with
+    # --amendment N, argued, refused and reported as --ladder-drop-hfix is. One amendment can
+    # carry both items (items 1-2 of a ladder plan): its draft pins every change.
+    g3 = synthetic_g3(swaps=SC_B)
+    out, results = _phase_on_disk(tmp_path, "p3", g3)
+    _phase_on_disk(tmp_path, "p6", g3)
+    runs_root = tmp_path / "runs"
+    p3 = grid_runs(g3)["p3"]
+    started, *rest = sorted(_p_s0_finals(p3))
+    (runs_root / started).mkdir(parents=True)
+    common = ("--amendment", "2", "--out", out, "--results-root", results, "--runs-root", runs_root)
+    everything = _tree(tmp_path)
+    for argv, why in (
+        (("--ladder-drop-attentive", "p3", "--out", out), "--amendment"),
+        (("--ladder-drop-anchor-b3", "--out", out), "--amendment"),
+        (("--ladder-drop-attentive", "p1", *common), "p1"),
+        (("--ladder-drop-attentive", "p3", *common[2:], "--amendment", "1"), "amendment"),
+        (("--ladder-drop-anchor-b3", *common[2:], "--amendment", "1"), "amendment"),
+        (("--ladder-drop-anchor-b3", "--ladder-drop-attentive", "p3", *common), "not allowed"),
+        (("--ladder-drop-attentive", "p3", "--g3", tmp_path / "g3.json", *common), "--g3"),
+    ):
+        r = _main(*argv)
+        assert r.returncode == 2 and why in r.stderr, (argv, r.stderr)
+        assert _tree(tmp_path) == everything
+    (runs_root / B3_IDS[0]).mkdir()  # item 1 is refused once a b3 run has started: exit 2
+    r = _main("--ladder-drop-anchor-b3", *common)
+    assert r.returncode == 2 and "has started" in r.stderr and B3_IDS[0] in r.stderr
+    shutil.rmtree(runs_root / B3_IDS[0])
+    assert _tree(tmp_path) == everything
+
+    before = _tree(out)
+    r = _main("--ladder-drop-attentive", "p3", *common)
+    assert r.returncode == 0, r.stderr
+    assert f"amendment 2, attentive deltas dropped in p3: {2 * len(rest) + 1} files" in r.stdout
+    assert f"started runs that keep their attentive probe: {started}" in r.stdout
+    _assert_filing_notice(r.stdout, 2, results)
+    after = _tree(out)
+    assert {k for k in before if after[k] != before[k]} == {
+        *(f"runs/{rid}.yaml" for rid in rest),
+        "runs/MANIFEST-p3.sha256",
+    }
+    r = _main("--ladder-drop-attentive", "p3", "p6", *common)  # a repeat, and P6 has none
+    assert r.returncode == 0 and "0 files written" in r.stdout and _tree(out) == after
+    assert "nothing was re-emitted" in r.stdout
+
+    r = _main("--ladder-drop-anchor-b3", *common)
+    assert r.returncode == 0, r.stderr
+    record = out / "runs" / "superseded" / "amendment-2"
+    assert f"amendment 2, the cifar100__b3 anchor dropped: {3 + 2 + 1} files" in r.stdout
+    assert f"removed from p6a.csv: {' '.join(B3_IDS)}" in r.stdout and str(record) in r.stdout
+    _assert_filing_notice(r.stdout, 2, results)
+    pins = _draft_pins(results, 2)
+    assert {
+        "configs/queues/p6a.csv",
+        "configs/runs/MANIFEST-p3.sha256",
+        "configs/runs/MANIFEST-p6.sha256",
+        "configs/runs/superseded/amendment-2/p6a.csv",
+        "configs/runs/superseded/amendment-2/MANIFEST-p3.sha256",
+        "configs/runs/superseded/amendment-2/MANIFEST-p6.sha256",
+    } <= set(pins)
+    assert all(_sha(tmp_path / rel) == digest for rel, digest in pins.items())
+    done = _tree(tmp_path)
+    r = _main("--ladder-drop-anchor-b3", *common)
+    assert r.returncode == 0 and "nothing was re-emitted" in r.stdout
+    assert _tree(tmp_path) == done
 
 
 # --------------------------------------------------------------------------- amendment-1 draft

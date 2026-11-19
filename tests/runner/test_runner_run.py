@@ -1010,6 +1010,50 @@ def test_rand_child_eval_only(tmp_path, child_env, monkeypatch, process_flags, t
     assert read_status(runs / RAND)["state"] == "done"
 
 
+def test_child_gpu_stage_honours_a_dropped_attentive_probe(
+    tmp_path, child_env, monkeypatch, process_flags, tf32_off
+):
+    """RD-C6 on the real child path, ``run.main`` -> ``finish`` -> ``eval.stage.gpu_stage``: a P
+    seed-0 final that ladder item 2 re-emitted (``eval.attentive: false``, amendment 2) is typed
+    with its bit from ``config.yaml`` through the derived merge, and the real GPU stage (on the
+    CPU; the recipe narrowed) extracts both checkpoints and the audit but fits no attentive probe
+    and extracts no tokens: its record's ``attentive`` is None."""
+    monkeypatch.setattr(stage, "load_recipe", tiny_recipe)
+
+    def no_attentive(*a, **kw):
+        raise AssertionError("ladder item 2 dropped the attentive probe")
+
+    monkeypatch.setattr(stage, "_fit_attentive", no_attentive)
+    monkeypatch.setattr(stage, "encode_tokens", no_attentive)
+    root = make_root(tmp_path / "root")
+    grid_config(root, P_SEED0, amendment=2, attentive=False)
+    _derived_file(root, P_SEED0, {"lr": 1e-3})
+    data_root, runs = _forda(tmp_path), tmp_path / "runs"
+    spec = tokenizer_spec("forda", "forda", data_root)
+    seen = {}
+
+    def train(cfg, run_dir, **kw):
+        seen["cfg"] = cfg
+        for name, seed in (("primary.pt", 1), ("hfix.pt", 2)):
+            torch.manual_seed(seed)
+            enc = build_encoder(tiny_recipe("b1"), spec)
+            write_weights(run_dir / name, {"encoder": enc.state_dict()})
+        kw["beat"]({"epoch": 1, "step": 3, "cuda_gpu_s": 1.5})
+        out = _p_final_outcome(run_dir, stopped_by="epoch_cap", hfix_path=run_dir / "hfix.pt")
+        return Trained(outcome=out, spe=3)
+
+    rc = run.main(_grid_argv(P_SEED0, runs, root, data_root), preflight_fn=_passes, train_fn=train)
+    run_dir = runs / P_SEED0
+    st = read_status(run_dir)
+    assert rc == 0 and st["state"] == "done", st
+    cfg = seen["cfg"]
+    assert (cfg.attentive, cfg.run.amendment, cfg.lr) == (False, 2, 1e-3)
+    record = json.loads((run_dir / "eval" / "gpu_stage.json").read_text())
+    assert record["attentive"] is None and set(record["checkpoints"]) == {"primary", "hfix"}
+    assert all(record["checkpoints"][c]["extracted"] for c in ("primary", "hfix"))
+    assert record["checkpoints"]["primary"]["audit_written"] is True
+
+
 def test_gpu_stage_exits(tmp_path, child_env, monkeypatch):
     """The stage's failures after the summary: an OOM is 5 (an ``oom`` event, the queue resumes
     it), a data integrity failure and an evaluation refusal (G-A5's ``DeterminismFailure``) are

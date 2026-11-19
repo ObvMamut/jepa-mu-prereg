@@ -567,7 +567,11 @@ def rows_state(run_dir: Path, row: QueueRow, *, root: Path) -> str:
         summary = json.loads((run_dir / SUMMARY_FILE).read_text(encoding="utf-8"))
         diverged = results_io.hfix_diverged(cfg, summary)
     expected = results_io.expected_rows(
-        row.run_id, kind=cfg.run.kind, hfix=cfg.horizon.hfix, hfix_diverged=diverged
+        row.run_id,
+        kind=cfg.run.kind,
+        hfix=cfg.horizon.hfix,
+        hfix_diverged=diverged,
+        attentive=cfg.attentive,  # RD-C6: ladder item 2's bit
     )
     return "missing" if results_io.missing_rows(results, expected) else "committed"
 

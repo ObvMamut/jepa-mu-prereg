@@ -97,7 +97,7 @@ from jepa_mu.analysis.g3_cost import (
     test_ii,
 )
 from jepa_mu.analysis.p1 import GIB, MICRO_BATCHES, VRAM_LIMIT_GIB, SPilot, p1_complete
-from jepa_mu.runner.budget import TABULAR_CAP_FLOOR, spent_h
+from jepa_mu.runner.budget import ANCHOR_LADDER_CELL, TABULAR_CAP_FLOOR, spent_h
 from jepa_mu.runner.p1 import MB_VALUES, SMOKE_RUN_IDS
 from jepa_mu.runner.plan import BACKBONES, GRID_ANCHORS, SMOKE_CELL, RunId, parse_run_id
 from jepa_mu.runner.queue import DONE_STATES, read_queue
@@ -440,17 +440,25 @@ def remaining_smoke_h(smoke_h: float, n_grid_cells: int, *, root: Path = REPO_RO
     ledger), so adding all of ``smoke_h`` again counts it twice, and the extra hours can turn a
     ``none`` ladder plan into ``propose`` and drop the b3 anchor. Refuses (``ValueError``) unless
     the queues hold exactly the 2n + 2 shapes ``smoke_projection_h`` priced, so the fraction is of
-    the same shapes; a missing queue file raises ``FileNotFoundError``."""
-    shapes = {p: len(smoke_shapes(p, root=root)) for p in GRID_SMOKE_PHASES}
+    the same shapes; a missing queue file raises ``FileNotFoundError``.
+
+    Once ladder item 1 has run (RD-C6: ``runner.grid.drop_anchor_b3``), P6's queue has no b3
+    shape: the queues then hold 2n + 1, and the b3 shape's share of ``smoke_h`` is no longer to
+    run, so the fraction stays over the 2n + 2 priced."""
+    listed = {p: smoke_shapes(p, root=root) for p in GRID_SMOKE_PHASES}
+    shapes = {p: len(v) for p, v in listed.items()}
     total = sum(shapes.values())
     priced = len(ARMS) * n_grid_cells + len(GRID_ANCHORS)
-    if total != priced:
+    dataset, backbone = ANCHOR_LADDER_CELL.split("__")
+    dropped = int((dataset, backbone, "jepa") not in listed["p6"])  # ladder item 1 (RD-C6)
+    if total + dropped != priced:
         raise ValueError(
             f"the P2-P6 queues under {root} hold {total} smoke shapes {shapes}, but G3's smoke_h "
-            f"priced {priced} (2 x {n_grid_cells} in-grid cells + {len(GRID_ANCHORS)} anchors)"
+            f"priced {priced} (2 x {n_grid_cells} in-grid cells + {len(GRID_ANCHORS)} anchors"
+            f"{', the b3 anchor dropped by ladder item 1' if dropped else ''})"
         )
     todo = sum(n for p, n in shapes.items() if not phase_smoked(p, root=root))
-    return smoke_h * todo / total
+    return smoke_h * todo / priced
 
 
 # --------------------------------------------------------------------------- micro-batches (X6)

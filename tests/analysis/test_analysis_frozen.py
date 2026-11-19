@@ -285,6 +285,8 @@ EXPECTED_READINGS = {
     "RD-C3": (("runner/sweep.py",), "bookkeeping"),
     "RD-C4": (("runner/sweep.py", "runner/grid.py"), "bookkeeping"),
     "RD-C5": (("runner/grid.py",), "bookkeeping"),
+    # Task X12 (controller cross-task): the executors of ladder items 1 and 2.
+    "RD-C6": (("analysis/results_io.py", "runner/grid.py", "runner/resolve.py"), "bookkeeping"),
     "RD-D1": (("analysis/g3_cost.py",), "g3"),
     "RD-D2": (("analysis/g3_cost.py",), "g3"),
     "RD-D3": (("analysis/g3_cost.py",), "g3"),
@@ -306,14 +308,16 @@ GAPS = {
     # RD-B10 has no digest gap either: it reads B R28's tree rows (05:1175-1182) field by field.
     "RD-B10": "B R28",
     **{f"RD-C{n}": f"C G-{n}" for n in range(1, 6)},
+    # RD-C6 executes C G-15's ladder (05 section 5.6) items 1 and 2, as drop_continuation item 3.
+    "RD-C6": "C G-15",
     **{f"RD-D{n}": f"D G-{n}" for n in range(1, 9)},
 }
 
 
 def test_readings_registry_complete():
-    # The 27 readings of the plan, plus RD-B9 (Task X10a, filed after the Task 29 review) and
-    # RD-B10 (Task 20 fix round 1, the tree rows).
-    assert len(EXPECTED_READINGS) == len(GAPS) == 29
+    # The 27 readings of the plan, plus RD-B9 (Task X10a, filed after the Task 29 review),
+    # RD-B10 (Task 20 fix round 1, the tree rows) and RD-C6 (Task X12, ladder items 1 and 2).
+    assert len(EXPECTED_READINGS) == len(GAPS) == 30
     assert list(frozen.READINGS) == sorted(EXPECTED_READINGS)
     for rid, r in frozen.READINGS.items():
         owners, stakes = EXPECTED_READINGS[rid]
@@ -424,6 +428,15 @@ def test_readings_keep_their_pinned_detail():
                 "row 1 does not hold"
             ),
             "a final scorecard without b1 rows is refused",
+        ],
+        # Task X12: the two executors' rules, as the brief states them.
+        "RD-C6": [
+            "Item 1 is refused once any b3-anchor run has started",
+            "Item 2 re-emits only the Arm P seed-0 finals not yet started",
+            "`eval.attentive: false` is legal only on an Arm P seed-0 final, at amendment >= 2",
+            "absent means true",
+            "never a flag file",
+            "moved to the amendment's record, never deleted",
         ],
         "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],
         # D G-4, with R-T18c-e: every charged row-13 term is stated.

@@ -28,10 +28,15 @@ probe's ``eval/primary.json`` (its parameter count, G-A15).
   filed one (B C4), or the scorecard refuses. String, not numeric: "9216.0" for a filed "9216"
   means the copy was re-serialized, and the file is then not the one G3 froze.
 * **Expected rows.** Every run with rows must have all of ``results_io.expected_rows`` for its
-  config (its kind, its ``horizon.hfix`` and whether seed 0's continuation diverged). The final
-  scorecard and the exports refuse a partial run (parked ruling 1): only then does a missing
-  Δ_fix mean what its status says, "diverged" or "no continuation" (ladder item 3), rather than
-  "not evaluated yet". The interim allows partial runs; their cells are simply not complete.
+  config (its kind, its ``horizon.hfix``, whether seed 0's continuation diverged, and its
+  ``eval.attentive``). The final scorecard and the exports refuse a partial run (parked ruling
+  1): only then does a missing Δ_fix mean what its status says, "diverged" or "no
+  continuation" (ladder item 3), rather than "not evaluated yet". The interim allows partial
+  runs; their cells are simply not complete.
+* **The attentive n_params.** A run with attentive rows must have an ``attentive`` block with
+  ``n_params`` in its ``eval/primary.json``, or the scorecard refuses. Ladder item 2 (RD-C6)
+  re-emits a P seed-0 final with ``eval.attentive: false``: it has no attentive rows and no
+  block, its sidecar is not read for one, and attentive rows on it are refused.
 * **Slopes.** H4's early-rank slope is not a ``results.csv`` column, so it is recomputed from
   ``runs/{id}/mediators.jsonl`` with ``trajectory_summary`` (B R3), read by
   ``analysis.p1.read_snapshots`` (as P1 and the eval stage read it); an Arm P run with rows but
@@ -219,6 +224,7 @@ class RunState:
     kind: str
     hfix: bool  # the config's horizon.hfix (False at seed 0: ladder item 3)
     hfix_diverged: bool  # RD-C2: hfix configured, but train_summary records no hfix.pt
+    attentive: bool  # the config's eval.attentive (RD-C6: False once ladder item 2 dropped it)
     missing: int  # expected rows (results_io.expected_rows) not in results.csv
 
 
@@ -306,7 +312,11 @@ def _run_state(
         sources.append(run_dir / SUMMARY)
     diverged = rio.hfix_diverged(cfg, summary) if cfg.horizon.hfix else False
     expected = rio.expected_rows(
-        run_id, kind=cfg.run.kind, hfix=cfg.horizon.hfix, hfix_diverged=diverged
+        run_id,
+        kind=cfg.run.kind,
+        hfix=cfg.horizon.hfix,
+        hfix_diverged=diverged,
+        attentive=cfg.attentive,  # RD-C6
     )
     state = RunState(
         run_id=run_id,
@@ -316,6 +326,7 @@ def _run_state(
         kind=cfg.run.kind,
         hfix=cfg.horizon.hfix,
         hfix_diverged=diverged,
+        attentive=cfg.attentive,
         missing=len(rio.missing_rows(rows, expected)),
     )
     if summary is None:
@@ -428,8 +439,23 @@ def load_inputs(
     )
     sidecars = {}
     for run_id in attentive_runs:
+        # RD-C6: a run whose eval.attentive is false fits no attentive probe, so it has no
+        # attentive rows and its sidecar no attentive block: neither is read for it. Rows it
+        # should not have are refused; a run with the probe needs the block's n_params (G-A15).
+        if not runs[run_id].attentive:
+            raise ValueError(
+                f"{run_id}: attentive rows in {results_csv}, but its config's eval.attentive is "
+                "false (ladder item 2 dropped its attentive probe, RD-C6)"
+            )
         path = runs_root / run_id / SIDECAR
-        sidecars[run_id] = MappingProxyType(json.loads(path.read_text(encoding="utf-8")))
+        side = json.loads(path.read_text(encoding="utf-8"))
+        block = side.get("attentive") if isinstance(side, Mapping) else None
+        if not isinstance(block, Mapping) or "n_params" not in block:
+            raise ValueError(
+                f"{run_id}: attentive rows in {results_csv}, but {path} has no attentive n_params "
+                "(G-A15: the GPU stage records it with the fit)"
+            )
+        sidecars[run_id] = MappingProxyType(side)
         sources.append(path)
     slopes = {c: s for c, by in early.items() if (s := _per_seed(by)) is not None}
     c6 = {c: s for c, by in one_epoch.items() if (s := _per_seed(by)) is not None}
