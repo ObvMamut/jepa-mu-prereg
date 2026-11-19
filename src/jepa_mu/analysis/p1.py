@@ -608,14 +608,40 @@ def shape_rate(run_dir: Path) -> dict:
 _Member = tuple[Path, RunConfig, dict]  # run dir, its config, its train_summary.json
 
 
+def rate_runs(runs_root: Path) -> list[tuple[tuple, list[_Member]]]:
+    """The P1 run selection behind the rates file, shared by ``p1_rates`` and
+    ``analysis.g3_cost.ref_table`` so the two can never measure different runs: every finished
+    (``train_summary.json`` written) P1 timing, smoke and shape run under ``runs_root``, a shape
+    run only if it reached its horizon, grouped by rates key and sorted by it. A key measured by
+    several runs must be the smoke pair (pooled); anything else raises. Relative paths resolve
+    against the repository root."""
+    runs_root = repo_path(runs_root)
+    groups: dict[tuple, list[_Member]] = {}
+    for run_dir in sorted(p for p in runs_root.iterdir() if p.is_dir()):
+        if not (run_dir / CONFIG).is_file() or not (run_dir / SUMMARY).is_file():
+            continue  # not a run directory, or not finished
+        cfg = _config(run_dir)
+        if cfg.run.phase != "p1" or cfg.run.kind not in RATE_KINDS:
+            continue
+        summary = _read_json(run_dir / SUMMARY)
+        if cfg.run.kind == "shape" and summary["stopped_by"] not in SHAPE_STOPS:
+            continue  # stopped before its horizon: no full-protocol measurement
+        key = (cfg.run.dataset, cfg.run.backbone, cfg.run.arm, cfg.trainer.micro_batch)
+        groups.setdefault(key, []).append((run_dir, cfg, summary))
+    out = sorted(groups.items())
+    for key, members in out:
+        ids = [cfg.run.run_id for _, cfg, _ in members]
+        kinds = {cfg.run.kind for _, cfg, _ in members}
+        if len(kinds) != 1 or (len(members) > 1 and kinds != {"smoke"}):
+            raise ValueError(
+                f"rates key {key}: measured by several runs {ids}; only the smoke pair is pooled"
+            )
+    return out
+
+
 def _rate_row(key: tuple, members: Sequence[_Member]) -> dict:
     ids = [cfg.run.run_id for _, cfg, _ in members]
-    kinds = {cfg.run.kind for _, cfg, _ in members}
-    if len(kinds) != 1 or (len(members) > 1 and kinds != {"smoke"}):
-        raise ValueError(
-            f"rates key {key}: measured by several runs {ids}; only the smoke pair is pooled"
-        )
-    (kind,) = kinds
+    (kind,) = {cfg.run.kind for _, cfg, _ in members}  # one kind: rate_runs checked it
     summaries = [s for _, _, s in members]
     spes = {int(s["spe"]) for s in summaries}
     if len(spes) != 1:
@@ -651,20 +677,8 @@ def _rate_row(key: tuple, members: Sequence[_Member]) -> dict:
 def p1_rates(runs_root: Path, out: Path = DEFAULT_RATES) -> Path:
     """Rewrite the P1 rates file from every finished timing, smoke and shape run under
     ``runs_root``; returns ``out``. Relative paths resolve against the repository root."""
-    runs_root, out = repo_path(runs_root), repo_path(out)
-    groups: dict[tuple, list[_Member]] = {}
-    for run_dir in sorted(p for p in runs_root.iterdir() if p.is_dir()):
-        if not (run_dir / CONFIG).is_file() or not (run_dir / SUMMARY).is_file():
-            continue  # not a run directory, or not finished
-        cfg = _config(run_dir)
-        if cfg.run.phase != "p1" or cfg.run.kind not in RATE_KINDS:
-            continue
-        summary = _read_json(run_dir / SUMMARY)
-        if cfg.run.kind == "shape" and summary["stopped_by"] not in SHAPE_STOPS:
-            continue  # stopped before its horizon: no full-protocol measurement
-        key = (cfg.run.dataset, cfg.run.backbone, cfg.run.arm, cfg.trainer.micro_batch)
-        groups.setdefault(key, []).append((run_dir, cfg, summary))
-    rows = [_rate_row(key, members) for key, members in sorted(groups.items())]
+    out = repo_path(out)
+    rows = [_rate_row(key, members) for key, members in rate_runs(runs_root)]
     data = encode_csv_line(RATE_COLUMNS) + b"".join(
         encode_csv_line([format_cell(r[c]) for c in RATE_COLUMNS]) for r in rows
     )

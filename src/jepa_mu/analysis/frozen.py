@@ -420,7 +420,10 @@ READINGS: Mapping[str, Reading] = _readings(
         "runs project (the pilot is b1 only), and how a wall projection meets a GPU-s cap?",
         "cap_S_proj is the P run's projected `cuda_gpu_s` at its epoch cap (conservative: the "
         "real cap_S uses plateau GPU-s, which are <= that), converted to wall with the S pilot's "
-        "sum of `epoch_wall_s` / sum of `gpu_s_epoch`. An S run costs "
+        "sum of `epoch_wall_s` / sum of `gpu_s_epoch`; for an RD-D2 subsample variant (SC-B, "
+        "SC-C) that ratio is rescaled to the variant, ratio_v = ratio_pilot × (epoch_wall(v, b1, "
+        "sup) / epoch_wall(sc35, b1, sup)) ÷ (spe_v / spe_sc35), from the P1 sup shape rows, "
+        "because validation does not shrink with the subsample (RD-D2). An S run costs "
         "min(`epochs_trained` x S_epoch_wall(dataset, family)/D, cap_S_proj_wall), with the stop "
         "epoch because that is what a run pays, D the thermal discount, and the b2/b3 S epochs "
         "taken from the shape pass. A censored run (`stopped_by` not `plateau`, divergence "

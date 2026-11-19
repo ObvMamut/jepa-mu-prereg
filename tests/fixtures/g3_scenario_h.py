@@ -4,34 +4,44 @@ Scenario H is the closure register's central planning case (§4.3,
 ``docs/superpowers/phase2-prep/closure-register.md``): ``corrected(...)`` with ``CENTRAL`` and
 ``tab_timecap=True``. As filed it gives **L0-B 175.125 / 201.79** (matrix (i) / all-in (ii)). The
 session scripts that computed it live on a tmpfs, so no test may depend on them; this file carries
-three things instead:
+four things instead:
 
 1. **The inputs**, verbatim from the closure script: the ED §6 rows (GPU-h), the validation
-   overheads, the corrected row 13, the P1 additions.
+   overheads, the corrected row 13, the P1 additions; plus the two per-child overheads the filed
+   arithmetic never had (``LAUNCH_S``, ``LOAD_S``; how each was chosen is at its definition).
 2. **The filed arithmetic, ported** for scenario H only (``mB = 1``, Arm S "planned", the tabular
    time-cap): ``matrix_filed``, ``p_perrun_sum`` and ``sweep_filed``. They reproduce the filed
    numbers, so the port is pinned.
 3. **The same scenario as the G3 cost model's inputs** (``model_inputs``): a ``Rates`` table,
    the cells, the S pilots, an ``eval_timing.json`` document and the P1 ledger rows, built so that
-   every P and S run costs exactly what scenario H says it costs. Then ``train_model`` and
-   ``sweep_model`` state, in the scenario's own terms (ED rows, overheads, spe), what the model
-   must give once the frozen readings and the controller's column rulings are applied. Those
-   differ from the filed numbers on purpose, term by term:
+   every P and S run costs exactly what scenario H says it costs.
+4. **The oracle** (``train_model``, ``row13_model``, ``sweep_model``): what the model must give
+   on those inputs once the frozen readings and the controller's rulings are applied, stated in
+   the scenario's own terms (ED rows, overheads, spe, the manifests' split counts) and computed
+   without ``analysis.g3_cost``, so a test comparing the two checks the model against an
+   independent derivation. The plan rule's digest figures predate RD-D1 to RD-D4 and are
+   superseded for scenario H (controller, fix round 1); the readings move the filed numbers on
+   purpose, term by term:
 
    * RD-D4: row 14 is 0 h (filed 3.0); row 13 is its components, extraction 1.0 h + attentive
      2.5 h (the midpoint of A44's 1.5-3.5 h) + audit 0.05 h = 3.55 h (filed 3.6, the rounded
-     midpoint of A61's 2.6-4.6 h).
+     midpoint of A61's 2.6-4.6 h), plus ``load_s`` per probed checkpoint (R-T18d) and one launch
+     per Arm R child (R-T18c).
    * RD-D2: SC-B/C scale only the step part, by the spe ratio (165/331, 82/331), and keep the
      full validation; the filed model scaled the whole SC row by 0.5 / 0.25.
-   * Sweep columns: a P sweep point is 0.25 x one P run (05:961), and a P run is projected from
-     the full-protocol epoch, so it carries per-epoch validation; an S sweep point is
-     0.25 x cap_S_proj_wall (RD-D1), i.e. the P run's CUDA seconds x the S pilot's wall/cuda. The
-     filed sweep used the bare ED P row for both arms (f = 1).
+   * R-T18a: a P sweep point is the sweep run's own cost, ceil(cap/4) epochs with no per-epoch
+     validation (02:512) plus one truncation extraction of train + val; an S sweep point is
+     0.25 x cap_S_proj_wall (RD-D1, literally), i.e. the P run's CUDA seconds x the S pilot's
+     wall/cuda, rescaled to the variant for SC-B/C (R-T18b). The filed sweep used the bare ED P
+     row for both arms (f = 1).
+   * R-T18c: one launch per child, every final, anchor run, sweep point and Arm R run.
 
 Every number in part 3 is planning arithmetic, D = 1 (the scenario's rates are already
 projected), micro-batch 256, no VRAM peak (one row per key, as on the CPU).
 """
 
+import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -40,7 +50,8 @@ from fixtures.p1_runs import MUHI, MULO
 from jepa_mu.analysis.g3_cost import Cell, Combo, RateRow, Rates
 from jepa_mu.analysis.p1 import SPilot
 from jepa_mu.runner.budget import charge
-from jepa_mu.runner.p1 import steps_per_epoch
+from jepa_mu.runner.p1 import MANIFESTS, steps_per_epoch
+from jepa_mu.runner.resolve import repo_path
 
 # --------------------------------------------------------------------------- 1. inputs (GPU-h)
 
@@ -62,6 +73,15 @@ EXTRACTION_H = 1.0  # "extraction ~ 1 h" over the L0 probed checkpoints
 ATTENTIVE_MID_H = 2.5  # A44's 1.5-3.5 GPU-h, midpoint
 AUDIT_TOTAL_H = 0.05  # "retrieval ~ 0.05 h"
 PROBE_FITS_S = 36.6  # 9 CPU fits at cifar100 (D G-4's synthetic 0.61 min); reported, never charged
+
+# R-T18c: the per-child launch overhead (P1 measures it as the median of fresh attempts' wall_s
+# minus their epochs). Chosen here as digest A section 5's only figure for it: Arm R's 72
+# eval-only launches cost "plausibly 0.3-1.2 h" in total; the midpoint 0.75 h / 72 = 37.5 s.
+LAUNCH_S = 37.5
+# R-T18d: eval_timing's load_s (encoder build + checkpoint load + device move). Chosen as 1.0 s:
+# the encoders have at most 367,204 parameters (RD-A7), so a local checkpoint loads and moves in
+# about a second; P1's R16 pass measures the real value.
+LOAD_S = 1.0
 
 # --------------------------------------------------------------------------- 2. filed arithmetic
 
@@ -108,7 +128,9 @@ def group(slot: str) -> str:
         return "ts"
     if slot in TAB_SLOTS:
         return "tab"
-    return {"audiomnist": "audiomnist", "sc35": "sc", "cifar100": "anchor"}[slot]
+    if slot.startswith("sc35"):
+        return "sc"
+    return {"audiomnist": "audiomnist", "cifar100": "anchor"}[slot]
 
 
 # Per group: (P run GPU-h without validation, P validation fraction, S run GPU-h without validation)
@@ -119,6 +141,12 @@ _PER_RUN = {
     "tab": (TAB_P / 27, 0.0, TAB_S / 45),  # the time-cap's 1.6 h already holds validation
     "anchor": (ANCHOR / 6, R_VAL, None),  # P6: Arm P only
 }
+
+
+def _p_train_s(slot: str) -> float:
+    """The step part of one Arm P epoch of the slot's source rows (sc35's for SC-B/C)."""
+    g = group(slot)
+    return _PER_RUN[g][0] * 3600 / CAPS[g]
 
 
 def _row(kind: str, slot: str, train_s: float, val_frac: float) -> RateRow:
@@ -141,15 +169,13 @@ def _row(kind: str, slot: str, train_s: float, val_frac: float) -> RateRow:
 
 
 def _slot_rows(slot: str) -> dict:
-    g = group(slot)
-    p_h, p_val, s_h = _PER_RUN[g]
-    p_train = p_h * 3600 / CAPS[g]
+    p_val, s_h = _PER_RUN[group(slot)][1:]
     rows = {}
     for b in BACKBONES:
         if slot == "cifar100" and b == "b2":
             continue  # the anchor runs b1 and b3
         kind = "shape" if b != "b1" else ("smoke" if slot == "cifar100" else "timing")
-        rows[(slot, b, "jepa", MB)] = _row(kind, slot, p_train, p_val)
+        rows[(slot, b, "jepa", MB)] = _row(kind, slot, _p_train_s(slot), p_val)
         if s_h is not None:  # b1 sup is a shape row too (P1's 5 shape combos)
             rows[(slot, b, "sup", MB)] = _row("shape", slot, s_h * 3600 / PILOT_EPOCHS, S_VAL)
     return rows
@@ -176,26 +202,48 @@ def grid_cell_ids(sc: str) -> tuple[str, ...]:
     return (*(f"{s}__{b}" for s in slots for b in BACKBONES), *ANCHOR_CELLS)
 
 
-def _extract_train_s(rates: Rates, cells: tuple[Cell, ...]) -> float:
-    """The eval-timing ``extract_train_s`` for which the L0 probed checkpoints' extraction totals
-    ``EXTRACTION_H`` (encoding A61's "extraction ~ 1 h"; RD-D4's scaling, 12 / 4 checkpoints)."""
-    ref = rates.epoch_s("cifar100", "b1", "jepa")
-    per_unit = sum(
-        (4 if c.is_anchor else 12)
-        * rates.epoch_s(c.dataset, c.backbone, "jepa")
-        / ref
-        * (c.n_train + c.n_val + c.n_test)
-        / c.n_train
-        for c in cells
-    )
+def _splits(slot: str) -> tuple[int, int, int]:
+    """``(n_train, n_val, n_test)`` from the slot's manifest, read here directly."""
+    manifest = json.loads(repo_path(MANIFESTS / f"{slot}.json").read_text(encoding="utf-8"))
+    c = manifest["split_counts"]
+    return c["train"], c["val"], c["test"]
+
+
+def _spe_v(slot: str) -> float:
+    """RD-D2: the step part of an SC epoch scales by the spe ratio (1 outside SC-B/C)."""
+    return steps_per_epoch(slot) / steps_per_epoch("sc35") if slot in ("sc35b", "sc35c") else 1.0
+
+
+def _p_epoch_s(slot: str) -> float:
+    """One full-protocol Arm P epoch in scenario terms: steps (x the spe ratio for SC-B/C) plus
+    the full validation."""
+    return _p_train_s(slot) * (_spe_v(slot) + _PER_RUN[group(slot)][1])
+
+
+def _n_probed(cell_id: str) -> int:
+    return 4 if cell_id in ANCHOR_CELLS else 12  # D T-15
+
+
+def _extract_train_s() -> float:
+    """The eval-timing ``extract_train_s`` for which the L0-B probed checkpoints' extraction
+    totals ``EXTRACTION_H`` (encoding A61's "extraction ~ 1 h"; RD-D4's scaling). Solved at L0-B
+    only, so at A and C the same measurement prices other SC epochs."""
+    ref = _p_epoch_s("cifar100")
+    per_unit = 0.0
+    for cid in grid_cell_ids("B"):
+        slot = cid.split("__")[0]
+        n_tr, n_va, n_te = _splits(slot)
+        per_unit += _n_probed(cid) * _p_epoch_s(slot) / ref * (n_tr + n_va + n_te) / n_tr
     return EXTRACTION_H * 3600 / per_unit
+
+
+EXTRACT_TRAIN_S = _extract_train_s()
 
 
 def model_inputs(sc: str) -> tuple[Rates, Combo, Mapping[str, SPilot], dict]:
     """Scenario H at L0 with SpeechCommands ``sc`` ("A", "B" or "C") as the cost model's inputs:
-    ``(rates, combo, pilots, eval_timing)``. The combo runs the 2-point sweep (the filed 25 h rule:
-    L0-A's 3-point estimate is 48.25 h). The eval-timing document's extraction is solved at L0-B,
-    so the same ``extract_train_s`` serves every SC choice."""
+    ``(rates, combo, pilots, eval_timing)``. The combo runs the 2-point sweep (the 25 h rule:
+    L0-A's 3-point sweep is far above 25 h, filed and modelled)."""
     rates = Rates(
         d=1.0,
         rows={
@@ -203,12 +251,13 @@ def model_inputs(sc: str) -> tuple[Rates, Combo, Mapping[str, SPilot], dict]:
             for s in (*TS_SLOTS, "sc35", "audiomnist", *TAB_SLOTS, "cifar100")
             for k, v in _slot_rows(s).items()
         },
+        launch_s=LAUNCH_S,
     )
     cells = tuple(Cell.of(c) for c in grid_cell_ids(sc))
     pilots = {s: _pilot(s) for s in (*TS_SLOTS, "sc35", "audiomnist", *TAB_SLOTS)}
-    x = _extract_train_s(rates, tuple(Cell.of(c) for c in grid_cell_ids("B")))
+    x = EXTRACT_TRAIN_S
     run = {
-        "load_s": 1.0,
+        "load_s": LOAD_S,
         "extract_train_s": x,
         "extract_val_s": x / 9,
         "probe_fits_s": PROBE_FITS_S,
@@ -242,32 +291,60 @@ def write_ledger(path: Path) -> Path:
     return path
 
 
-# --------------------------------------------------------------------------- 4. under the readings
+# --------------------------------------------------------------------------- 4. the oracle
+
+LAUNCH_H = LAUNCH_S / 3600
+N_GRID, N_ANCHOR = 24, len(ANCHOR_CELLS)
+FINAL_LAUNCHES = N_GRID * (3 + 5) + N_ANCHOR * 3  # 198: every final and anchor run
+R_LAUNCHES = N_GRID * 3  # 72: digest A's "Arm R, 72 eval-only launches", charged in row 13
+PROBED = N_GRID * 12 + N_ANCHOR * 4  # 296
 
 
-def _spe_frac(sc: str) -> float:
-    """RD-D2: the step part of an SC epoch scales by the spe ratio, not by the sample fraction."""
-    return steps_per_epoch(SC_SLUG[sc]) / steps_per_epoch("sc35")
-
-
-ROW13_MODEL_B = EXTRACTION_H + ATTENTIVE_MID_H + AUDIT_TOTAL_H  # row 13 at L0-B, where it is solved
+def _extraction_h(slot: str, n_rows: int) -> float:
+    """RD-D4's extraction rate model: extract_s / the CIFAR b1 epoch x the cell's epoch x the
+    extracted rows over n_train."""
+    n_tr = _splits(slot)[0]
+    return EXTRACT_TRAIN_S / _p_epoch_s("cifar100") * _p_epoch_s(slot) * n_rows / n_tr / 3600
 
 
 def train_model(sc: str) -> float:
-    """Test (i) minus row 13, as the model must give it on ``model_inputs(sc)``: the filed matrix
-    without its rows 13 and 14 (RD-D4 puts row 14 at 0), the SC rows scaled by RD-D2 in both arms.
-    Row 13 is left out because the eval-timing document is solved at L0-B only: at A and C the
-    same measurement prices other SC epochs, so their extraction is not 1.0 h."""
-    v, fr = _spe_frac(sc), SCFRAC[sc]
+    """Test (i) minus row 13 on ``model_inputs(sc)``: the filed matrix without its rows 13 and 14
+    (RD-D4 puts row 14 at 0), the SC rows scaled by RD-D2 in both arms, plus one launch per final
+    and anchor run (R-T18c)."""
+    v, fr = _spe_v(SC_SLUG[sc]), SCFRAC[sc]
     d_sc_p = SC_P * (v + R_VAL) - SC_P * fr * (1 + R_VAL)
     d_sc_s = SC_S * (v + S_VAL) - SC_S * fr * (1 + S_VAL)
-    return matrix_filed(sc) - ROW14 - ROW13 + d_sc_p + d_sc_s
+    return matrix_filed(sc) - ROW14 - ROW13 + d_sc_p + d_sc_s + FINAL_LAUNCHES * LAUNCH_H
+
+
+def row13_model(sc: str) -> float:
+    """Charged row 13 (RD-D4, X1, R-T18c/d): per probed checkpoint the extraction of all three
+    splits and ``load_s``; the attentive midpoint; the audit (0.05 h over the 78 P runs, all of
+    which are in L0); one launch per Arm R child."""
+    total = ATTENTIVE_MID_H + AUDIT_TOTAL_H + R_LAUNCHES * LAUNCH_H
+    for cid in grid_cell_ids(sc):
+        slot = cid.split("__")[0]
+        total += _n_probed(cid) * (_extraction_h(slot, sum(_splits(slot))) + LOAD_S / 3600)
+    return total
 
 
 def sweep_model(sc: str, points: int) -> float:
-    """The sweeps the model must give: P point = 0.25 x one P run with its validation (05:961);
-    S point = 0.25 x the P run's CUDA seconds x the pilot's wall/cuda (RD-D1)."""
-    v = _spe_frac(sc)
-    p_runs = TS_P / 3 * (1 + R_VAL) + AU_P / 3 * (1 + R_AU) + SC_P / 3 * (v + R_VAL) + TAB_P / 3
-    cap_s_wall = (1 + S_VAL) * (TS_P / 3 + AU_P / 3 + SC_P / 3 * v + TAB_P / 3)
-    return points * 0.25 * (p_runs + cap_s_wall)
+    """The sweeps on ``model_inputs(sc)``, ``points`` per (grid cell, arm), each one child:
+
+    * P point (R-T18a): ceil(cap/4) epochs of steps only (the scenario's rows put no snapshot or
+      checkpoint in an epoch; SC-B/C at the spe ratio) + one truncation extraction of train + val
+      + a launch.
+    * S point (RD-D1): 0.25 x cap x the P epoch's CUDA seconds (= its step part here) x the S
+      pilot's wall/cuda (1 + S_VAL), rescaled for SC-B/C by R-T18b to
+      (1 + S_VAL) x ((v + S_VAL) / (1 + S_VAL)) / v = (v + S_VAL) / v; + a launch."""
+    total = 0.0
+    for cid in grid_cell_ids(sc)[:N_GRID]:
+        slot = cid.split("__")[0]
+        cap, v = CAPS[group(slot)], _spe_v(slot)
+        n_tr, n_va, _ = _splits(slot)
+        step_s = _p_train_s(slot) * v
+        ratio = (v + S_VAL) / v if v != 1.0 else 1 + S_VAL
+        p_point = math.ceil(cap / 4) * step_s / 3600 + _extraction_h(slot, n_tr + n_va) + LAUNCH_H
+        s_point = 0.25 * cap * step_s * ratio / 3600 + LAUNCH_H
+        total += points * (p_point + s_point)
+    return total

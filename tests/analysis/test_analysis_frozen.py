@@ -328,7 +328,17 @@ def test_readings_keep_their_pinned_detail():
             "[941, 1059]",
         ],
         # D G-1: the wall conversion with the thermal discount, and the censored case.
-        "RD-D1": ["S_epoch_wall(dataset, family)/D", "cap_S_proj_wall", "shape pass", "0.25 x"],
+        "RD-D1": [
+            "S_epoch_wall(dataset, family)/D",
+            "cap_S_proj_wall",
+            "shape pass",
+            "0.25 x",
+            # R-T18b: the SC-B/C wall ratio is rescaled to the variant.
+            (
+                "ratio_v = ratio_pilot × (epoch_wall(v, b1, sup) / epoch_wall(sc35, b1, sup)) ÷ "
+                "(spe_v / spe_sc35)"
+            ),
+        ],
         "RD-B3": ["ids 2 to 7"],
         "RD-B7": ["per domain", "consistently beats", "at least 2 informative domains"],
         "RD-A7": ["84,771", "367,204", "normal_(0, 0.02)", "xavier_uniform_", "kaiming_uniform_"],

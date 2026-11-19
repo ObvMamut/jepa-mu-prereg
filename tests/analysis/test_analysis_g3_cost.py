@@ -1,15 +1,17 @@
-"""G3 cost model (plan Task 18; digest D G-1 to G-4 = RD-D1 to RD-D4, T-1, T-2, T-4 to T-6, T-10,
-T-20; digest C G-13; controller rulings X1 and the Task-18 column rulings).
+"""G3 cost model (plan Task 18; digest D G-1 to G-4 = RD-D1 to RD-D4, T-1 to T-6, T-10, T-20;
+digest C G-13; controller rulings X1, the Task-18 column rulings and fix round 1's R-T18a-d).
 
 Pinned numbers are quoted from digest D section 6 and recomputed through the code. Two inputs are
 used: synthetic P1 run directories built with ``tests/fixtures/p1_runs.py`` (so ``Rates.load``
-reads what ``analysis.p1.p1_rates`` and the loop write), and the closure register's scenario H
-(``tests/fixtures/g3_scenario_h.py``), whose filed totals and whose values under the readings are
-both stated there in the scenario's own terms.
+reads what ``analysis.p1.p1_rates``, the loop and the queue write), and the closure register's
+scenario H (``tests/fixtures/g3_scenario_h.py``), whose filed totals and whose values under the
+readings are both stated there in the scenario's own terms, independently of this module.
 """
 
+import inspect
 import math
 import statistics
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,9 +19,11 @@ from fixtures import g3_scenario_h as H
 from fixtures.p1_runs import (
     MUHI,
     MULO,
+    attempts_dir,
     log_row,
     make_run_dir,
     s_pilot_dir,
+    write_event_at,
     write_log,
     write_stop,
     write_summary,
@@ -27,16 +31,32 @@ from fixtures.p1_runs import (
 
 from jepa_mu.analysis import frozen
 from jepa_mu.analysis import g3_cost as g3
-from jepa_mu.analysis.g3_cost import Cell, CellPlan, RateRow, Rates
+from jepa_mu.analysis.g3_cost import Cell, RateRow, Rates
 from jepa_mu.analysis.p1 import SPilot, p1_rates, s_pilot_summary
 from jepa_mu.runner.budget import charge, probed_checkpoints, tabular_time_cap, thermal_discount
 from jepa_mu.runner.p1 import steps_per_epoch
 from jepa_mu.runner.plan import RunId
 
 SRC = Path(g3.__file__)
+T0 = datetime(2026, 11, 19, tzinfo=UTC)  # attempts_dir's first attempt start (a day apart)
 
 
 # --------------------------------------------------------------------------- builders
+
+
+def _charge(path: Path, run_id: str, attempt: int, wall_s: float, outcome: str = "done") -> None:
+    charge(
+        path,
+        run_id=run_id,
+        attempt=attempt,
+        category="row1/timing",
+        wall_s=wall_s,
+        cuda_gpu_s=0.0,
+        start_utc="2026-11-19T00:00:00.000Z",
+        end_utc="2026-11-19T01:00:00.000Z",
+        outcome=outcome,
+        code_commit="0" * 40,
+    )
 
 
 def _timing(
@@ -51,20 +71,22 @@ def _timing(
     img: float = 1000.0,
     epochs: int = 30,
 ) -> Path:
-    """A finished timing run: epochs 1-5 slower (R13 ignores them), epochs 6..N at ``wall``."""
+    """A finished timing run: epochs 1-5 slower (R13 ignores them), epochs 6..N at ``wall``. As
+    in the loop, ``t_other_s`` is the rest of the epoch, so the components sum to the wall."""
     d = make_run_dir(root, run_id)
     write_summary(d, stopped_by="epoch_cap", epochs=epochs, steps=epochs * spe, spe=spe)
     rows = []
     for e in range(1, epochs + 1):
-        slow = e <= 5
+        slow = 5.0 if e <= 5 else 0.0
         rows.append(
             log_row(
                 e,
                 e * spe,
-                wall + (5.0 if slow else 0.0),
+                wall + slow,
                 gpu_s_epoch=gpu,
                 t_train_s=t_train,
-                t_val_s=t_val + (5.0 if slow else 0.0),
+                t_val_s=t_val + slow,
+                t_other_s=wall - t_train - t_val,
                 img_per_s=img / 2 if slow else img + (e % 2) * 100.0,
             )
         )
@@ -84,11 +106,12 @@ def _shape(
     ckpt: float = 0.5,
     snap: float = 0.0,
     img: float = 900.0,
+    stopped_by: str | None = None,
 ) -> Path:
     """A finished shape run of ``steps`` steps (``min(200, spe)``); its epoch projects to
     ``t_train/steps * spe + t_val + snap + ckpt`` (``analysis.p1.shape_rate``)."""
     d = make_run_dir(root, run_id)
-    stop = "epoch_cap" if steps == spe else "max_steps"
+    stop = stopped_by or ("epoch_cap" if steps == spe else "max_steps")
     write_summary(d, stopped_by=stop, epochs=1, steps=steps, spe=spe)
     write_log(
         d,
@@ -108,8 +131,24 @@ def _shape(
     return d
 
 
-def _rates(root: Path, d: float, a14: dict) -> Rates:
-    return Rates.load(p1_rates(root, root / "p1_rates.csv"), d, a14, root)
+def _launch_ledger(root: Path, launch: float) -> Path:
+    """Give every run under ``root`` one fresh, completed queue attempt whose ledger ``wall_s``
+    is its logged epochs plus ``launch`` (R-T18c); idempotent, so ``_rates`` can be called twice."""
+    ledger = root / "budget.csv"
+    for d in sorted(p for p in root.iterdir() if (p / "config.yaml").is_file()):
+        events = d / "events.jsonl"
+        if events.is_file() and b"attempt_start" in events.read_bytes():
+            continue
+        write_event_at(d, "attempt_start", T0, attempt=1)
+        logged = (d / "train_log.csv").read_text().splitlines()
+        col = logged[0].split(",").index("epoch_wall_s")
+        _charge(ledger, d.name, 1, sum(float(r.split(",")[col]) for r in logged[1:]) + launch)
+    return ledger
+
+
+def _rates(root: Path, d: float, a14: dict, launch: float = 30.0) -> Rates:
+    ledger = _launch_ledger(root, launch)
+    return Rates.load(p1_rates(root, root / "p1_rates.csv"), d, a14, root, ledger)
 
 
 def _row(
@@ -130,22 +169,38 @@ def _row(
     )
 
 
-def _eval_timing(extract: tuple[float, float], fits: tuple[float, float]) -> dict:
+def _eval_timing(
+    extract: tuple[float, float], fits: tuple[float, float], load: tuple[float, float] = (1.0, 1.0)
+) -> dict:
     return {
         "dataset": "cifar100",
         "n_train": 45000,
         "n_val": 5000,
         "runs": {
             rid: {
-                "load_s": 1.0,
+                "load_s": ld,
                 "extract_train_s": x,
                 "extract_val_s": 1.0,
                 "probe_fits_s": f,
                 "total_s": 9.0,
             }
-            for rid, x, f in zip((MULO, MUHI), extract, fits, strict=True)
+            for rid, x, f, ld in zip((MULO, MUHI), extract, fits, load, strict=True)
         },
     }
+
+
+def _pilot(slot: str, walls: list[float], gpus: list[float], stopped_by: str = "plateau"):
+    """An in-memory S pilot, as ``s_pilot_summary`` returns it."""
+    return SPilot(
+        slot=slot,
+        stopped_by=stopped_by,
+        epochs_trained=len(walls),
+        best_epoch=len(walls) - 5 if walls else None,
+        censored=stopped_by != "plateau",
+        epoch_wall_s=tuple(walls),
+        gpu_s_epoch=tuple(gpus),
+        wall_per_cuda=sum(walls) / sum(gpus) if sum(gpus) > 0 else math.nan,
+    )
 
 
 # --------------------------------------------------------------------------- D T-1, T-2, T-4
@@ -171,7 +226,7 @@ def test_spe_from_manifests():
     """D T-4: spe = train // 256 from the manifests; the SC variants read sc35's rows (RD-D2)."""
     assert [steps_per_epoch(s) for s in ("sc35", "sc35b", "sc35c")] == [331, 165, 82]
     assert dict(g3.SC_VARIANTS) == {"sc35b": "sc35", "sc35c": "sc35"}
-    rates = Rates(d=1.0, rows={("sc35", "b2", "jepa", 256): _row(331.0, spe=331)})
+    rates = Rates(d=1.0, rows={("sc35", "b2", "jepa", 256): _row(331.0, spe=331)}, launch_s=0.0)
     assert rates.epoch_s("sc35b", "b2", "jepa") == pytest.approx(165.0, abs=1e-9)
     assert rates.epoch_s("sc35c", "b2", "jepa") == pytest.approx(82.0, abs=1e-9)
     assert rates.cuda_epoch_s("sc35b", "b2", "jepa") == pytest.approx(165.0, abs=1e-9)
@@ -206,15 +261,19 @@ def test_rd_d2_sc_scaling(tmp_path):
     assert literal_a == pytest.approx(1.5987, abs=5e-5)
     # The CUDA clock brackets the steps only, so it scales by spe exactly: 50/200 s per step.
     assert rates.cuda_epoch_s("sc35b", "b2", "jepa") == pytest.approx(0.25 * 165 / 0.85)
+    # R-T18a: a sweep epoch keeps the steps, the snapshot and the checkpoint, not the validation.
+    assert rates.sweep_epoch_s("sc35b", "b2", "jepa") == pytest.approx((0.30 * 165 + 3.0) / 0.85)
 
 
 def test_rd_d2_timing_row_and_a14(tmp_path):
-    """A timing row has no shape decomposition: its step part is the R13 median of
-    (t_train_s + t_other_s), the rest of the steady epoch does not scale (RD-D2). A14's
+    """A timing row's parts are its median epoch's (R13): steps (t_train_s + t_other_s), then
+    validation, snapshot and checkpoint as logged; only the step part scales (RD-D2). A14's
     late-window epoch replaces / D for the row and everything scaled from it (RD-D6)."""
     rid = "p1-sc35-b1-jepa-s0"
     _timing(tmp_path, rid, 331, wall=119.3, gpu=90.0, t_train=99.3, t_val=20.0)
     rates = _rates(tmp_path, 0.85, {rid: None})
+    row = rates.row("sc35", "b1", "jepa")
+    assert (row.per_step_s, row.val_s, row.snap_s, row.ckpt_s) == pytest.approx((0.3, 20, 0, 0))
     assert rates.epoch_s("sc35", "b1", "jepa") == pytest.approx(119.3 / 0.85, rel=1e-12)
     assert rates.epoch_s("sc35b", "b1", "jepa") == pytest.approx((0.3 * 165 + 20.0) / 0.85)
     late = _rates(tmp_path, 0.85, {rid: 130.0})
@@ -226,6 +285,54 @@ def test_rd_d2_timing_row_and_a14(tmp_path):
         _rates(tmp_path, 0.85, {})  # every timing/smoke run must be measured for A14
 
 
+@pytest.mark.parametrize(
+    ("steady", "mid"),
+    [
+        # 5 steady epochs: the median is the middle one by wall (10.5 s).
+        ([(10.0, 0.5), (12.0, 0.5), (10.5, 1.0), (11.0, 0.5), (9.8, 0.3)], [2]),
+        # 6: the mean of the two middle ones (10.5 and 11.0), part by part.
+        ([(10.0, 0.5), (12.0, 0.5), (10.5, 1.0), (11.0, 0.5), (9.8, 0.3), (13.0, 0.5)], [2, 3]),
+    ],
+)
+def test_timing_row_decomposes_its_median_epoch(tmp_path, steady, mid):
+    """R-T18a needs a timing row's validation apart from its other parts; they are taken from the
+    epoch(s) the R13 median selects, so they sum to the rates file's epoch exactly. Each steady
+    epoch here is (wall, t_val) with 2.0 s of snapshot on the 12.0 s epoch and 1.0 s of
+    checkpoint on the 11.0 s one; the rest is steps."""
+    spe, rid = 12, "p1-forda-b1-jepa-s0"
+    d = make_run_dir(tmp_path, rid)
+    rows, parts = [], []
+    for e, (wall, val) in enumerate([(20.0, 5.0)] * 5 + steady, start=1):
+        snap, ckpt = (2.0 if wall == 12.0 else 0.0), (1.0 if wall == 11.0 else 0.0)
+        train = wall - val - snap - ckpt - 0.2
+        rows.append(
+            log_row(
+                e,
+                e * spe,
+                wall,
+                gpu_s_epoch=8.0,
+                t_train_s=train,
+                t_val_s=val,
+                t_snap_s=snap,
+                t_ckpt_s=ckpt,
+                t_other_s=0.2,
+            )
+        )
+        if e > 5:
+            parts.append(((train + 0.2) / spe, val, snap, ckpt))
+    write_summary(d, stopped_by="epoch_cap", epochs=len(rows), steps=len(rows) * spe, spe=spe)
+    write_log(d, rows)
+    rates = _rates(tmp_path, 1.0, {rid: None})
+    row = rates.row("forda", "b1", "jepa")
+    order = sorted(range(len(steady)), key=lambda i: steady[i][0])
+    want = [statistics.fmean(parts[order[i]][k] for i in mid) for k in range(4)]
+    assert (row.per_step_s, row.val_s, row.snap_s, row.ckpt_s) == pytest.approx(want, rel=1e-12)
+    assert row.epoch_s == statistics.median(w for w, _ in steady)
+    assert rates.sweep_epoch_s("forda", "b1", "jepa") == pytest.approx(
+        want[0] * spe + want[2] + want[3], rel=1e-12
+    )
+
+
 # --------------------------------------------------------------------------- RD-D1 (D T-10)
 
 
@@ -233,7 +340,7 @@ def test_rd_d1_s_projection(tmp_path):
     """D T-10 at D = 1: P cap 300, P epoch 10.0 s wall / 8.0 s cuda, S epoch 4.0 / 3.0.
     cap_S_proj = 300 x 8.0 = 2,400 GPU-s; a plateau at 120 epochs costs 120 x 4.0 / 3600 =
     0.1333 h (0.1569 h at D = 0.85); a censored pilot costs cap_S_proj_wall = 2400 x 4/3 s =
-    0.8889 h; an S sweep point is 0.25 of that."""
+    0.8889 h."""
     _timing(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0)
     a14 = {"p1-forda-b1-jepa-s0": None}
     plateau = s_pilot_summary(
@@ -303,6 +410,50 @@ def test_rd_d1_b2_b3_from_shape_pass(tmp_path):
     assert g3.cap_s_proj_wall_h(rates, b2, pilot, 300) == pytest.approx(300 * 8.0 * 4 / 3 / 3600)
 
 
+def _sc_world() -> Rates:
+    """sc35's Arm P rows (b1 timing, b2 shape) and its b1 S shape row, each with validation."""
+
+    def row(kind: str, per_step: float, val: float, cuda: float) -> RateRow:
+        epoch = per_step * 331 + val
+        return RateRow(kind, 331, epoch, epoch, cuda, per_step, val, 0.0, 0.0, None)
+
+    rows = {
+        ("sc35", "b1", "jepa", 256): row("timing", 0.3, 20.7, 90.0),  # 120.0 s
+        ("sc35", "b2", "jepa", 256): row("shape", 0.25, 10.0, 70.0),
+        ("sc35", "b1", "sup", 256): row("shape", 0.2, 13.8, 60.0),  # 80.0 s
+    }
+    return Rates(d=1.0, rows=rows, launch_s=0.0)
+
+
+def test_rd_d1_variant_wall_ratio_r_t18b():
+    """RD-D1 as amended (R-T18b): for SC-B/C the pilot's wall/cuda is rescaled to the variant,
+    ratio_v = ratio_pilot x (epoch(v, b1, sup) / epoch(sc35, b1, sup)) / (spe_v / spe_sc35),
+    because the variant's validation does not shrink. Pilot 80 s wall / 60 s cuda (4/3); the
+    b1 S epoch is 80.0 s at SC-A, 0.2 x 165 + 13.8 = 46.8 s at SC-B, 0.2 x 82 + 13.8 = 30.2 s at
+    SC-C. cap_S_proj_wall = cap x CUDA epoch_v x ratio_v, in which the spe ratios cancel:
+    80 x 90 x 4/3 x 46.8/80 / 3600 = 1.56 h for sc35b__b1 (0.997 h with the pilot's ratio)."""
+    rates = _sc_world()
+    plateau = _pilot("sc35", [80.0] * 120, [60.0] * 120)
+    censored = _pilot("sc35", [80.0] * 30, [60.0] * 30, stopped_by="diverged")
+    sc_a, sc_b, sc_c = Cell.of("sc35__b1"), Cell.of("sc35b__b1"), Cell.of("sc35c__b1")
+    ratio_b = 4 / 3 * (46.8 / 80) / (165 / 331)
+    assert g3.cap_s_proj_wall_h(rates, sc_a, plateau, 80) == pytest.approx(80 * 90 * 4 / 3 / 3600)
+    want_b = 80 * 90 * 165 / 331 * ratio_b / 3600
+    assert want_b == pytest.approx(1.56, rel=1e-12)
+    assert g3.cap_s_proj_wall_h(rates, sc_b, plateau, 80) == pytest.approx(want_b, rel=1e-12)
+    assert g3.cap_s_proj_wall_h(rates, sc_c, plateau, 80) == pytest.approx(
+        80 * 90 * 4 / 3 * 30.2 / 80 / 3600, rel=1e-12
+    )
+    # The same ratio serves every backbone of the variant (the pilot and the sup rows are b1).
+    b2 = Cell.of("sc35b__b2")
+    assert g3.cap_s_proj_wall_h(rates, b2, plateau, 80) == pytest.approx(
+        80 * 70 * 4 / 3 * 46.8 / 80 / 3600, rel=1e-12
+    )
+    # A censored SC-A pilot prices a variant's S run at the variant's cap_S_proj_wall.
+    assert g3.s_run_h(rates, sc_b, censored, 80) == pytest.approx(want_b, rel=1e-12)
+    assert g3.s_run_h(rates, sc_a, censored, 80) == pytest.approx(80 * 90 * 4 / 3 / 3600)
+
+
 # --------------------------------------------------------------------------- RD-D3 (D T-20)
 
 
@@ -338,24 +489,54 @@ def test_rd_d3_tests(tmp_path):
     assert g3.test_ii(path, 12.4) - 12.4 == pytest.approx(1.2, abs=1e-9)
 
 
+def test_g3_tests_are_not_collected_and_eval_timing_is_keyword_only():
+    """test_i / test_ii are module functions, not pytest tests (M5); eval_timing is keyword-only
+    wherever it is taken, so a positional ledger path can never land in it (M8)."""
+    assert g3.test_i.__test__ is False and g3.test_ii.__test__ is False
+    for fn in (g3.cell_plans, g3.row13_h, g3.matrix_h, g3.allin_h):
+        kind = inspect.signature(fn).parameters["eval_timing"].kind
+        assert kind is inspect.Parameter.KEYWORD_ONLY, fn.__name__
+
+
+# --------------------------------------------------------------------------- R-T18c launch
+
+
+def test_launch_overhead_r_t18c(tmp_path):
+    """R-T18c: launch_s is the median over P1 attempts that started fresh (no ``resume`` event
+    in the attempt) and completed (``done``) of the attempt's ledger wall_s minus its logged
+    epoch_wall_s. Here: a 1-epoch run, 10 s logged in 40 s (30); a 2-epoch run, 200 s in 250 s
+    (50); a run whose first attempt failed (100 s, out) and whose second resumed (out); a 1-epoch
+    run, 20 s in 30 s (10); an attempt without a ledger row yet (out). Median of 30, 50, 10 = 30."""
+    ledger = tmp_path / "budget.csv"
+    attempts_dir(tmp_path, "p1-forda-b2-jepa-s0-shape", [[10.0]])
+    _charge(ledger, "p1-forda-b2-jepa-s0-shape", 1, 40.0)
+    attempts_dir(tmp_path, "p1-sc35-b1-jepa-s0", [[100.0, 100.0]])
+    _charge(ledger, "p1-sc35-b1-jepa-s0", 1, 250.0)
+    d = attempts_dir(tmp_path, "p1-forda-b1-jepa-s0", [[5.0], [5.0]])
+    write_event_at(d, "resume", T0 + timedelta(days=1, seconds=1), epoch=1, step=10)
+    _charge(ledger, "p1-forda-b1-jepa-s0", 1, 100.0, outcome="failed")
+    _charge(ledger, "p1-forda-b1-jepa-s0", 2, 20.0)
+    attempts_dir(tmp_path, "p1-adult-b2-jepa-s0-shape", [[20.0]])
+    _charge(ledger, "p1-adult-b2-jepa-s0-shape", 1, 30.0)
+    attempts_dir(tmp_path, "p1-adult-b3-jepa-s0-shape", [[20.0]])  # still running: no charge
+    assert g3.launch_overhead_s(tmp_path, ledger) == pytest.approx(30.0, rel=1e-12)
+    # The value is the attempt's own: its epochs, not the run's, are subtracted.
+    _charge(ledger, "p1-adult-b3-jepa-s0-shape", 1, 21.0)
+    assert g3.launch_overhead_s(tmp_path, ledger) == pytest.approx(20.0, rel=1e-12)  # 1,10,30,50
+    with pytest.raises(ValueError, match="R-T18c"):
+        g3.launch_overhead_s(tmp_path, tmp_path / "none.csv")  # no ledger: nothing measured
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    attempts_dir(bad, "p1-forda-b2-jepa-s0-shape", [[10.0]])
+    _charge(bad / "budget.csv", "p1-forda-b2-jepa-s0-shape", 1, 9.0)
+    with pytest.raises(ValueError, match="less than its logged epochs"):
+        g3.launch_overhead_s(bad, bad / "budget.csv")
+
+
 # --------------------------------------------------------------------------- RD-D4
 
 
-def _pilot(slot: str, walls: list[float], gpus: list[float], stopped_by: str = "plateau"):
-    """An in-memory S pilot, as ``s_pilot_summary`` returns it."""
-    return SPilot(
-        slot=slot,
-        stopped_by=stopped_by,
-        epochs_trained=len(walls),
-        best_epoch=len(walls) - 5 if walls else None,
-        censored=stopped_by != "plateau",
-        epoch_wall_s=tuple(walls),
-        gpu_s_epoch=tuple(gpus),
-        wall_per_cuda=sum(walls) / sum(gpus) if sum(gpus) > 0 else math.nan,
-    )
-
-
-def _d4_world():
+def _d4_world(launch: float = 0.0):
     """forda b1 (P epoch 10 s, S epoch 2 s) and the cifar100 b1 anchor (the R16 reference, 60 s)."""
     rows = {
         ("forda", "b1", "jepa", 256): _row(10.0),
@@ -364,7 +545,7 @@ def _d4_world():
     }
     pilot = _pilot("forda", [2.0] * 50, [2.0] * 50)
     return (
-        Rates(d=1.0, rows=rows),
+        Rates(d=1.0, rows=rows, launch_s=launch),
         (Cell.of("forda__b1"), Cell.of("cifar100__b1")),
         {"forda": pilot},
     )
@@ -373,30 +554,36 @@ def _d4_world():
 def test_rd_d4_rows_13_14():
     """Row 14 = 0 h with its reason. Row 13 per probed checkpoint (12 per grid cell, 4 per anchor):
     extraction = extract_s / (CIFAR b1 jepa epoch) x the cell's epoch x (n_train+n_val+n_test)/
-    n_train, plus the audit (0.05 h over 78 P runs) and the attentive delta (A44 midpoint 2.5 h
-    over the 24 grid cells); the CPU fits (probe_fits_s x n_train/45,000) are reported, never
-    charged (X1). extract_s and probe_fits_s are the medians over the two smoke runs."""
+    n_train, plus load_s (R-T18d), the audit (0.05 h over 78 P runs), one launch per Arm R child
+    (R-T18c: 3 x 20 s per grid cell) and the attentive delta (A44 midpoint 2.5 h over the 24 grid
+    cells); the CPU fits (probe_fits_s x n_train/45,000) are reported, never charged (X1).
+    extract_s, probe_fits_s and load_s are the medians over the two smoke runs."""
     h, reason = g3.row14_h()
     assert h == 0.0 and "snapshot" in reason
-    rates, (forda, cifar), pilots = _d4_world()
-    et = _eval_timing((30.0, 34.0), (40.0, 44.0))
+    rates, (forda, cifar), pilots = _d4_world(launch=20.0)
+    et = _eval_timing((30.0, 34.0), (40.0, 44.0), load=(1.0, 3.0))
     ext_f = 32.0 / 60.0 * 10.0 * (3241 + 360 + 1320) / 3241
     ext_c = 32.0 * (45000 + 5000 + 10000) / 45000
-    audit = 3 * 0.05 / 78
-    want = 12 * ext_f / 3600 + audit + 2.5 / 24 + 4 * ext_c / 3600 + audit
-    assert g3.row13_h(rates, (forda, cifar), et) == pytest.approx(want, rel=1e-12)
-    plans = {p.cell_id: p for p in g3.cell_plans(rates, (forda, cifar), pilots, et)}
-    assert plans["forda__b1"].planned_eval_ckpt_h == pytest.approx(ext_f / 3600 + audit / 12)
+    audit, load, r_launch = 3 * 0.05 / 78, 2.0, 3 * 20.0 / 3600
+    want = 12 * (ext_f + load) / 3600 + audit + r_launch + 2.5 / 24
+    want += 4 * (ext_c + load) / 3600 + audit
+    assert g3.row13_h(rates, (forda, cifar), eval_timing=et) == pytest.approx(want, rel=1e-12)
+    plans = {p.cell_id: p for p in g3.cell_plans(rates, (forda, cifar), pilots, eval_timing=et)}
+    assert plans["forda__b1"].planned_eval_ckpt_h == pytest.approx(
+        (ext_f + load) / 3600 + audit / 12 + r_launch / 12
+    )
     assert plans["forda__b1"].planned_att_h == pytest.approx(2.5 / 24)
-    assert plans["cifar100__b1"].planned_eval_ckpt_h == pytest.approx(ext_c / 3600 + audit / 4)
+    assert plans["cifar100__b1"].planned_eval_ckpt_h == pytest.approx(
+        (ext_c + load) / 3600 + audit / 4
+    )
     assert plans["cifar100__b1"].planned_att_h == 0.0
     assert plans["forda__b1"].cpu_fit_h == pytest.approx(12 * 42.0 * 3241 / 45000 / 3600)
     assert plans["cifar100__b1"].cpu_fit_h == pytest.approx(4 * 42.0 / 3600)
     # X1: the fits never reach the charged row.
-    slower = _eval_timing((30.0, 34.0), (400.0, 440.0))
-    assert g3.row13_h(rates, (forda, cifar), slower) == pytest.approx(want, rel=1e-12)
+    slower = _eval_timing((30.0, 34.0), (400.0, 440.0), load=(1.0, 3.0))
+    assert g3.row13_h(rates, (forda, cifar), eval_timing=slower) == pytest.approx(want, rel=1e-12)
     with pytest.raises(ValueError, match="45000"):
-        g3.row13_h(rates, (forda,), {**et, "n_train": 50000})
+        g3.row13_h(rates, (forda,), eval_timing={**et, "n_train": 50000})
 
 
 def test_n_probed_agrees_with_budget():
@@ -411,39 +598,81 @@ def test_n_probed_agrees_with_budget():
     assert 24 * 12 + 2 * 4 == 296 and 21 * 12 + 2 * 4 == 260  # D24's L0 / L1 counts
 
 
-# --------------------------------------------------------------------------- sweeps (D T-6)
+# --------------------------------------------------------------------------- sweeps and children
 
 
-def _filed_sweep_plans(sc: str) -> tuple[CellPlan, ...]:
-    """Scenario H's filed sweep base per cell: one bare ED P run, S at f = 1."""
-    base = {
-        "ts": H.TS_P / 27,
-        "audiomnist": H.AU_P / 9,
-        "sc": H.SC_P / 9 * H.SCFRAC[sc],
-        "tab": H.TAB_P / 27,
-        "anchor": 0.0,
+def test_child_costs_r_t18a_r_t18c():
+    """Each cell column is one child's cost, a launch included (R-T18c, 20 s here), at D 0.85:
+
+    * P final = cap x the full epoch; S final = RD-D1's S run.
+    * P sweep point (R-T18a) = ceil(cap/4) epochs of steps, snapshot and checkpoint, no per-epoch
+      validation (02:512), plus one truncation extraction of train + val at row 13's rate. forda
+      b2: 0.5 s x 12 steps + 0.4 snap + 0.6 ckpt (+ 2.0 val, left out), cap 300 -> 75 epochs.
+      adult b2 (the tabular time-cap, D T-2 -> 163 epochs) runs ceil(163/4) = 41.
+    * S sweep point = 0.25 x cap_S_proj_wall (RD-D1, literally)."""
+    assert [g3.p_sweep_epochs(c) for c in (300, 100, 80, 200, 163, 1)] == [75, 25, 20, 50, 41, 1]
+    d, launch = 0.85, 20.0
+    forda_p = RateRow("shape", 12, 9.0, 9.0 / d, 5.0, 0.5, 2.0, 0.4, 0.6, None)
+    rows = {
+        ("forda", "b2", "jepa", 256): forda_p,
+        ("forda", "b2", "sup", 256): _row(3.0, d=d),
+        ("cifar100", "b1", "jepa", 256): _row(60.0, spe=175, kind="smoke", d=d),
+        **{
+            ("adult", b, "jepa", 256): _row(e, spe=137, d=d)
+            for b, e in (("b1", 30.0), ("b2", 25.0), ("b3", 35.0))
+        },
+        ("adult", "b2", "sup", 256): _row(10.0, spe=137, d=d),
     }
-    plans = []
-    for cid in H.grid_cell_ids(sc):
-        slot = cid.split("__")[0]
-        p = base[H.group("sc35" if slot.startswith("sc35") else slot)]
-        plans.append(CellPlan(cid, p, 0.0, 0.25 * p, 0.25 * p * H.F_CAP, 0.0, 0.0, 0.0))
-    return tuple(plans)
+    rates = Rates(d=d, rows=rows, launch_s=launch)
+    pilots = {
+        "forda": _pilot("forda", [2.0] * 50, [2.0] * 50),
+        "adult": _pilot("adult", [5.0] * 40, [4.0] * 40),
+    }
+    cells = (Cell.of("forda__b2"), Cell.of("adult__b2"), Cell.of("cifar100__b1"))
+    et = _eval_timing((30.0, 34.0), (40.0, 44.0))
+    by = {p.cell_id: p for p in g3.cell_plans(rates, cells, pilots, eval_timing=et)}
+    lh, ref = launch / 3600, 60.0 / d
+
+    f, fc = by["forda__b2"], cells[0]
+    assert f.planned_gpu_h_P == pytest.approx(300 * 9.0 / d / 3600 + lh, rel=1e-12)
+    s_f = g3.s_run_h(rates, fc, pilots["forda"], 300)
+    assert f.planned_gpu_h_S == pytest.approx(s_f + lh, rel=1e-12)
+    trunc_f = 32.0 / ref * (9.0 / d) * (3241 + 360) / 3241 / 3600
+    assert f.planned_sweep_point_h_P == pytest.approx(
+        75 * (6.0 + 0.4 + 0.6) / d / 3600 + trunc_f + lh, rel=1e-12
+    )
+    cap_wall_f = g3.cap_s_proj_wall_h(rates, fc, pilots["forda"], 300)
+    assert cap_wall_f == pytest.approx(300 * 5.0 / d / 3600, rel=1e-12)  # wall/cuda 1.0
+    assert f.planned_sweep_point_h_S == pytest.approx(0.25 * cap_wall_f + lh, rel=1e-12)
+
+    a, ac = by["adult__b2"], cells[1]
+    assert g3.p_epochs(rates, ac) == 163
+    n_tr, n_va = ac.n_train, ac.n_val
+    trunc_a = 32.0 / ref * (25.0 / d) * (n_tr + n_va) / n_tr / 3600
+    assert a.planned_sweep_point_h_P == pytest.approx(41 * 25.0 / d / 3600 + trunc_a + lh)
+    cap_wall_a = 163 * 25.0 / d * 5 / 4 / 3600
+    assert a.planned_sweep_point_h_S == pytest.approx(0.25 * cap_wall_a + lh, rel=1e-12)
+
+    anchor = by["cifar100__b1"]
+    assert anchor.planned_gpu_h_P == pytest.approx(200 * 60.0 / d / 3600 + lh, rel=1e-12)
+    assert (anchor.planned_gpu_h_S, anchor.planned_sweep_point_h_P) == (0.0, 0.0)
+    assert anchor.planned_sweep_point_h_S == 0.0
 
 
 def test_sweep_h():
-    """D T-6 (f = 1): L0-A sum of one P run per cell 32.1667; 3-point 48.25 (> 25 h, so the
-    2-point grid applies everywhere) against 2-point 32.1667; L0-B 2-point 26.6667. Anchors run no
-    sweep (P6: the LR is pinned)."""
-    a, b = _filed_sweep_plans("A"), _filed_sweep_plans("B")
-    assert sum(p.planned_gpu_h_P for p in a) == pytest.approx(32.1667, abs=5e-5)
-    assert g3.sweep_h(a, 3) == pytest.approx(48.25, abs=1e-9)
-    assert g3.sweep_h(a, 3) > 25
-    assert g3.sweep_h(a, 2) == pytest.approx(32.1667, abs=5e-5)
-    assert g3.sweep_h(b, 2) == pytest.approx(26.6667, abs=5e-5)
-    assert g3.sweep_h(b, 2) == pytest.approx(H.sweep_filed("B", 2), abs=1e-9)
+    """M4: through cell_plans on scenario H. L0-A's 3-point sweep is above 25 h (so the 2-point
+    grid applies everywhere, D T-6's rule), and each sweep equals the fixture's oracle; a point
+    count other than 2 or 3 raises."""
+    plans = {}
+    for sc in ("A", "B"):
+        rates, combo, pilots, et = H.model_inputs(sc)
+        plans[sc] = g3.cell_plans(rates, combo.cells, pilots, eval_timing=et)
+    assert g3.sweep_h(plans["A"], 3) > 25
+    assert g3.sweep_h(plans["A"], 3) == pytest.approx(H.sweep_model("A", 3), abs=1e-9)
+    assert g3.sweep_h(plans["A"], 2) == pytest.approx(H.sweep_model("A", 2), abs=1e-9)
+    assert g3.sweep_h(plans["B"], 2) == pytest.approx(H.sweep_model("B", 2), abs=1e-9)
     with pytest.raises(ValueError, match="points"):
-        g3.sweep_h(a, 1)
+        g3.sweep_h(plans["A"], 1)
 
 
 # --------------------------------------------------------------------------- scenario H
@@ -462,67 +691,88 @@ def test_cell_plans_sum_to_totals():
     """Scenario H at L0-B: the per-cell columns sum to the totals G3 tests, so the phase gate
     (budget.phase_projection, reading cells.csv) sees the same quantity. Sweeps: sum of points x
     (P + S point). Row 13 (charged, GPU stage only, X1): sum of n_probed x planned_eval_ckpt_h +
-    planned_att_h. The filed 3.6 h excludes the fits (linear/kNN on the CPU, A61), so row13_h
-    itself is compared with it: 1.0 + 2.5 + 0.05 = 3.55 h, the filed figure being the rounded
-    midpoint of A61's 2.6-4.6 h. Each identity within 1e-9."""
+    planned_att_h. Each identity within 1e-9."""
     rates, combo, pilots, et = H.model_inputs("B")
-    plans = g3.cell_plans(rates, combo.cells, pilots, et)
+    plans = g3.cell_plans(rates, combo.cells, pilots, eval_timing=et)
     assert [p.cell_id for p in plans] == [c.cell_id for c in combo.cells]
     n = {c.cell_id: g3.n_probed(c) for c in combo.cells}
     assert sorted(set(n.values())) == [4, 12] and sum(n.values()) == 296
     for points in (2, 3):
         total = sum(points * (p.planned_sweep_point_h_P + p.planned_sweep_point_h_S) for p in plans)
         assert g3.sweep_h(plans, points) == pytest.approx(total, abs=1e-9)
-    row13 = g3.row13_h(rates, combo.cells, et)
+    row13 = g3.row13_h(rates, combo.cells, eval_timing=et)
     per_cell = sum(n[p.cell_id] * p.planned_eval_ckpt_h + p.planned_att_h for p in plans)
     assert row13 == pytest.approx(per_cell, abs=1e-9)
-    assert row13 == pytest.approx(H.EXTRACTION_H + H.ATTENTIVE_MID_H + H.AUDIT_TOTAL_H, abs=1e-9)
-    assert H.ROW13 - row13 == pytest.approx(0.05, abs=1e-9)
+    assert row13 == pytest.approx(H.row13_model("B"), abs=1e-9)
     assert sum(p.cpu_fit_h for p in plans) > 0  # reported, never charged
     by = {p.cell_id: p for p in plans}
-    # Every run costs what scenario H says (P with its validation; S planned, uncensored).
-    assert by["forda__b2"].planned_gpu_h_P == pytest.approx(H.TS_P / 27 * (1 + H.R_VAL))
-    assert by["forda__b2"].planned_gpu_h_S == pytest.approx(H.TS_S / 45 * (1 + H.S_VAL))
-    assert by["jannis__b3"].planned_gpu_h_P == pytest.approx(H.TAB_P / 27)
-    assert by["audiomnist__b1"].planned_gpu_h_P == pytest.approx(H.AU_P / 9 * (1 + H.R_AU))
+    lh = H.LAUNCH_H
+    # Every final costs what scenario H says (P with its validation; S planned), plus a launch.
+    assert by["forda__b2"].planned_gpu_h_P == pytest.approx(H.TS_P / 27 * (1 + H.R_VAL) + lh)
+    assert by["forda__b2"].planned_gpu_h_S == pytest.approx(H.TS_S / 45 * (1 + H.S_VAL) + lh)
+    assert by["jannis__b3"].planned_gpu_h_P == pytest.approx(H.TAB_P / 27 + lh)
+    assert by["audiomnist__b1"].planned_gpu_h_P == pytest.approx(H.AU_P / 9 * (1 + H.R_AU) + lh)
     for anchor in H.ANCHOR_CELLS:
         p = by[anchor]
-        assert p.planned_gpu_h_P == pytest.approx(H.ANCHOR / 6 * (1 + H.R_VAL))
+        assert p.planned_gpu_h_P == pytest.approx(H.ANCHOR / 6 * (1 + H.R_VAL) + lh)
         assert (
             p.planned_gpu_h_S,
             p.planned_sweep_point_h_P,
             p.planned_sweep_point_h_S,
             p.planned_att_h,
         ) == (0.0, 0.0, 0.0, 0.0)
-    # The column rulings: P point = 0.25 x one P run; S point = 0.25 x cap_S_proj_wall (RD-D1).
+    # R-T18a / RD-D1 at sc35b__b1: P point = 20 epochs of steps only (SC 80 -> 20) + a train+val
+    # extraction + a launch; S point = 0.25 x cap_S_proj_wall (variant ratio, R-T18b) + a launch.
     cell = next(c for c in combo.cells if c.cell_id == "sc35b__b1")
-    cap = g3.p_epochs(rates, cell)
-    assert by["sc35b__b1"].planned_sweep_point_h_P == 0.25 * by["sc35b__b1"].planned_gpu_h_P
+    v = 165 / 331
+    steps_h = 20 * H.SC_P / 9 / 80 * v
+    assert by["sc35b__b1"].planned_sweep_point_h_P > steps_h + lh
     assert by["sc35b__b1"].planned_sweep_point_h_S == pytest.approx(
-        0.25 * g3.cap_s_proj_wall_h(rates, cell, pilots["sc35"], cap)
+        0.25 * g3.cap_s_proj_wall_h(rates, cell, pilots["sc35"], 80) + lh
+    )
+    assert g3.cap_s_proj_wall_h(rates, cell, pilots["sc35"], 80) == pytest.approx(
+        H.SC_P / 9 * (v + H.S_VAL)
     )
 
 
-@pytest.mark.parametrize("sc", ["A", "B", "C"])
-def test_scenario_h_under_the_readings(sc, tmp_path):
-    """Scenario H through the model, at each SpeechCommands choice: test (i) without row 13, and
-    the all-in projection, equal the filed arithmetic with each reading applied term by term
-    (fixture part 4). At L0-B, where row 13 is 3.55 h, that is 175.712 / 205.070 against the
-    filed 175.125 / 201.792: RD-D4 row 14 -3.0 and row 13 -0.05; RD-D2 SC-B P +3.415 and S
-    +0.222; the sweep columns +2.691 (P points carry their validation; S points carry the
-    pilot's wall/cuda). Test (ii) adds no pre-G3 reserve here (the ledger has none)."""
+@pytest.mark.parametrize(
+    ("sc", "pins"),
+    [("A", (201.332, 235.294)), ("B", (178.607, 207.024)), ("C", (167.271, 192.919))],
+)
+def test_scenario_h_under_the_readings(sc, pins, tmp_path):
+    """Scenario H through the model at each SpeechCommands choice equals the fixture's oracle
+    (``train_model`` + ``row13_model`` for test (i), plus ``sweep_model`` for the all-in), which
+    re-derives each term in the scenario's own terms without this module. Test (ii) adds no pre-G3
+    reserve here (the ledger has none). These pins supersede the plan's pre-reading digest figures
+    for scenario H (controller, fix round 1).
+
+    L0-B against the filed 175.125 / 201.792. The readings first give 175.712 / 202.895: row 14
+    -3.0 (RD-D4); row 13 -0.05 (3.55 h of components against 3.6); RD-D2 SC-B P +3.415 and S
+    +0.222; and sweeps of 27.183 h against 26.667 (R-T18a: P points without per-epoch validation,
+    SC-B at its spe; S points at the pilot's wall/cuda 1.04). Then, each with its own number:
+
+    * launch, 37.5 s per child (the fixture's LAUNCH_S, digest A's Arm R midpoint):
+      198 finals and anchor runs +2.0625 h and 72 Arm R runs +0.75 h in (i); 96 sweep points
+      +1.0 h in the sweeps;
+    * load_s, 1.0 s per probed checkpoint x 296: +0.0822 h in (i);
+    * the sweep's truncation extraction, train + val once per P point x 48: +0.1244 h;
+    * the SC-B wall ratio (R-T18b), (v + 0.04) / v = 1.0802 against 1.04 on the 6 SC-B S points:
+      +0.1103 h.
+
+    So (i) = 175.712 + 2.0625 + 0.75 + 0.0822 = 178.607 and the all-in = 202.895 + 2.8947 +
+    1.0 + 0.1244 + 0.1103 = 207.024."""
     rates, combo, pilots, et = H.model_inputs(sc)
     ledger = H.write_ledger(tmp_path / "budget.csv")
-    matrix = g3.matrix_h(combo, rates, pilots, et)
-    row13 = g3.row13_h(rates, combo.cells, et)
+    matrix = g3.matrix_h(combo, rates, pilots, eval_timing=et)
+    row13 = g3.row13_h(rates, combo.cells, eval_timing=et)
     i = g3.test_i(ledger, matrix)
-    allin = g3.allin_h(combo, rates, pilots, et, ledger)
+    allin = g3.allin_h(combo, rates, pilots, ledger, eval_timing=et)
+    assert row13 == pytest.approx(H.row13_model(sc), abs=1e-9)
     assert i - row13 == pytest.approx(H.train_model(sc), abs=1e-9)
     assert allin - i == pytest.approx(H.sweep_model(sc, 2), abs=1e-9)
     assert g3.test_ii(ledger, allin) == pytest.approx(allin, abs=1e-12)
+    assert (round(i, 3), round(allin, 3)) == pins
     if sc == "B":
-        assert row13 == pytest.approx(H.ROW13_MODEL_B, abs=1e-9)
-        assert (round(i, 3), round(allin, 3)) == (175.712, 205.07)
         filed = H.matrix_filed("B")
         assert (round(filed, 3), round(filed + H.sweep_filed("B", 2), 3)) == (175.125, 201.792)
 
@@ -565,7 +815,7 @@ def test_rates_micro_batch_and_tab_cap():
         ("adult", b, "jepa", 256): _row(e, spe=137, d=0.85)
         for b, e in (("b1", 30.0), ("b2", 25.0), ("b3", 35.0))
     }
-    rates = Rates(d=0.85, rows={**rows, **tab})
+    rates = Rates(d=0.85, rows={**rows, **tab}, launch_s=0.0)
     assert rates.micro_batch("sc35", "b3", "jepa") == 128
     assert rates.micro_batch("sc35c", "b3", "jepa") == 128
     assert rates.epoch_s("sc35", "b3", "jepa") == 60.0
@@ -576,14 +826,17 @@ def test_rates_micro_batch_and_tab_cap():
     slow = Rates(
         d=0.85,
         rows={("adult", b, "jepa", 256): _row(100.0, spe=137, d=0.85) for b in ("b1", "b2", "b3")},
+        launch_s=0.0,
     )
     assert slow.tab_cap("adult") is None
     with pytest.raises(ValueError, match="infeasible"):
         g3.p_epochs(slow, adult)
-    oom = Rates(d=1.0, rows={("sc35", "b3", "jepa", 256): big})
+    oom = Rates(d=1.0, rows={("sc35", "b3", "jepa", 256): big}, launch_s=0.0)
     assert oom.micro_batch("sc35", "b3", "jepa") is None
     with pytest.raises(ValueError, match="micro-batch"):
         oom.epoch_s("sc35", "b3", "jepa")
+    with pytest.raises(ValueError, match="launch_s"):
+        Rates(d=1.0, rows={}, launch_s=math.nan)
 
 
 def test_cell_of_reads_configs_and_manifests():
@@ -591,7 +844,7 @@ def test_cell_of_reads_configs_and_manifests():
     assert (c.dataset, c.backbone, c.domain, c.is_anchor) == ("sc35b", "b1", "audio", False)
     assert (c.n_train, c.n_val, c.n_test) == (42422, 9981, 11005)
     assert Cell.of("cifar100__b3").is_anchor
-    assert g3.p_epochs(Rates(d=1.0, rows={}), c) == 80  # pr:1970: SC 80
+    assert g3.p_epochs(Rates(d=1.0, rows={}, launch_s=0.0), c) == 80  # pr:1970: SC 80
     with pytest.raises(ValueError):
         Cell.of("forda_b1")
 
@@ -610,10 +863,21 @@ def test_censored_pilot_without_epochs_raises():
 
 def test_throughput_ref_table(tmp_path):
     """C G-13: the reference is the median img_per_s over epochs >= 6 of a timing run (R13), or
-    the single row of a shape run; SC variants use sc35's row. Columns REF_COLUMNS exactly."""
+    the single row of a shape run; SC variants use sc35's row. Columns REF_COLUMNS exactly. The
+    run selection is the rates file's (I4: one helper, analysis.p1.rate_runs): a shape run that
+    stopped before its horizon is in neither."""
     _timing(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0, img=1000.0)
     _shape(
         tmp_path, "p1-sc35-b2-jepa-s0-shape", spe=331, steps=200, t_train=60.0, gpu=50.0, img=2000.0
+    )
+    _shape(
+        tmp_path,
+        "p1-forda-b3-jepa-s0-shape",
+        spe=12,
+        steps=7,
+        t_train=6.0,
+        gpu=5.0,
+        stopped_by="nonfinite",
     )
     assert g3.REF_COLUMNS == (
         "slot",
@@ -633,6 +897,9 @@ def test_throughput_ref_table(tmp_path):
         ("sc35b", "b2", "jepa"),
         ("sc35c", "b2", "jepa"),
     ]
+    rates_csv = p1_rates(tmp_path, tmp_path / "p1_rates.csv").read_text().splitlines()[1:]
+    in_rates = {tuple(line.split(",")[:3]) for line in rates_csv}
+    assert in_rates == {k for k in by if k[0] not in g3.SC_VARIANTS}
     steady = [1000.0 + (e % 2) * 100.0 for e in range(6, 31)]
     assert by[("forda", "b1", "jepa")] == {
         "slot": "forda",
@@ -658,3 +925,4 @@ def test_rd_d1_to_d4_owned_here():
     for rid in ("RD-D1", "RD-D2", "RD-D3", "RD-D4"):
         assert "analysis/g3_cost.py" in frozen.READINGS[rid].owners
         assert rid in text, rid
+    assert "ratio_v" in frozen.READINGS["RD-D1"].reading  # R-T18b's amendment
