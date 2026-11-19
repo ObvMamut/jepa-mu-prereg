@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from jepa_mu.mediators.snapshots import Snapshot, snapshot_steps
+from jepa_mu.runner.budget import charge
 from jepa_mu.utils.hashing import canonical_json
 from jepa_mu.utils.log import CsvLog, JsonlLog, atomic_write_json, event
 
@@ -243,3 +244,120 @@ def write_queue_file(path: Path, rows: list[tuple[str, str]]) -> Path:
     lines += [f"{i},{rid},train,,1,{cat}" for i, (rid, cat) in enumerate(rows, 1)]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+# --------------------------------------------------------------------------- ledgered runs
+# The G3 cost model's builders (Task 18), shared with Task 28's tests: runs with every column
+# ``analysis.p1.p1_rates`` reads, and one ledger attempt per run (R-T18c).
+
+
+def charge_attempt(
+    path: Path,
+    run_id: str,
+    attempt: int,
+    wall_s: float,
+    outcome: str = "done",
+    category: str = "row1/timing",
+) -> None:
+    charge(
+        path,
+        run_id=run_id,
+        attempt=attempt,
+        category=category,
+        wall_s=wall_s,
+        cuda_gpu_s=0.0,
+        start_utc="2026-11-19T00:00:00.000Z",
+        end_utc="2026-11-19T01:00:00.000Z",
+        outcome=outcome,
+        code_commit="0" * 40,
+    )
+
+
+def timing_run(
+    root: Path,
+    run_id: str,
+    spe: int,
+    *,
+    wall: float,
+    gpu: float,
+    t_train: float = 0.0,
+    t_val: float = 0.0,
+    img: float = 1000.0,
+    epochs: int = 30,
+) -> Path:
+    """A finished timing run: epochs 1-5 slower (R13 ignores them), epochs 6..N at ``wall``. As
+    in the loop, ``t_other_s`` is the rest of the epoch, so the components sum to the wall
+    (``timing_dir`` with its GPU, time-component and img/s columns set)."""
+    d = make_run_dir(root, run_id)
+    write_summary(d, stopped_by="epoch_cap", epochs=epochs, steps=epochs * spe, spe=spe)
+    rows = []
+    for e in range(1, epochs + 1):
+        slow = 5.0 if e <= 5 else 0.0
+        rows.append(
+            log_row(
+                e,
+                e * spe,
+                wall + slow,
+                gpu_s_epoch=gpu,
+                t_train_s=t_train,
+                t_val_s=t_val + slow,
+                t_other_s=wall - t_train - t_val,
+                img_per_s=img / 2 if slow else img + (e % 2) * 100.0,
+            )
+        )
+    write_log(d, rows)
+    return d
+
+
+def shape_run(
+    root: Path,
+    run_id: str,
+    *,
+    spe: int,
+    steps: int,
+    t_train: float,
+    gpu: float,
+    t_val: float = 1.0,
+    ckpt: float = 0.5,
+    snap: float = 0.0,
+    img: float = 900.0,
+    stopped_by: str | None = None,
+) -> Path:
+    """A finished shape run of ``steps`` steps (``min(200, spe)``); its epoch projects to
+    ``t_train/steps * spe + t_val + snap + ckpt`` (``analysis.p1.shape_rate``)."""
+    d = make_run_dir(root, run_id)
+    stop = stopped_by or ("epoch_cap" if steps == spe else "max_steps")
+    write_summary(d, stopped_by=stop, epochs=1, steps=steps, spe=spe)
+    write_log(
+        d,
+        [
+            log_row(
+                1,
+                steps,
+                t_train + t_val,
+                t_train_s=t_train,
+                t_val_s=t_val,
+                gpu_s_epoch=gpu,
+                img_per_s=img,
+            )
+        ],
+    )
+    write_stop(d, stopped_by=stop, epoch=1, step=steps, ckpt_s=ckpt, final_snapshot_s=snap)
+    return d
+
+
+def launch_ledger(root: Path, launch: float) -> Path:
+    """Give every run under ``root`` one fresh, completed queue attempt whose ledger ``wall_s``
+    is its logged epochs plus ``launch`` (R-T18c); idempotent, so a test can call it twice."""
+    ledger = root / "budget.csv"
+    for d in sorted(p for p in root.iterdir() if (p / "config.yaml").is_file()):
+        events = d / "events.jsonl"
+        if events.is_file() and b"attempt_start" in events.read_bytes():
+            continue
+        write_event_at(d, "attempt_start", _T0, attempt=1)
+        logged = (d / "train_log.csv").read_text().splitlines()
+        col = logged[0].split(",").index("epoch_wall_s")
+        charge_attempt(
+            ledger, d.name, 1, sum(float(r.split(",")[col]) for r in logged[1:]) + launch
+        )
+    return ledger

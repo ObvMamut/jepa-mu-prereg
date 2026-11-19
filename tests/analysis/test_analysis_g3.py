@@ -21,14 +21,16 @@ from fixtures.p1_runs import (
     MUHI,
     MULO,
     REPO,
+    launch_ledger,
     log_row,
     s_pilot_dir,
     set_state,
+    shape_run,
     smoke_dir,
+    timing_run,
     write_log,
     write_queue_file,
 )
-from test_analysis_g3_cost import _launch_ledger, _shape, _timing
 
 from jepa_mu.analysis import g3
 from jepa_mu.analysis.frozen import load_predictions
@@ -899,11 +901,41 @@ def test_tool_pilots_follow_mb_retry(tmp_path):
     s_pilot_dir(runs, "p1-helena-b1-sup-s0", stopped_by="plateau", walls=walls, gpus=gpus,
                 best_epoch=20)  # fmt: skip
     set_state(runs, "p1-helena-b1-sup-s0", "done")
-    pilots, dirs = tool.load_pilots(runs, ("adult", "helena"))
+    listed = {"p1-adult-b1-sup-s0", "p1-adult-b1-sup-s0-mb128", "p1-helena-b1-sup-s0"}
+    pilots, dirs = tool.load_pilots(runs, ("adult", "helena"), among=listed)
     assert pilots["adult"].epoch_wall_s[0] == 12.0 and pilots["helena"].epoch_wall_s[0] == 10.0
     assert [d.name for d in dirs] == ["p1-adult-b1-sup-s0-mb128", "p1-helena-b1-sup-s0"]
     with pytest.raises(g3.G3Refused, match="jannis"):
-        tool.load_pilots(runs, ("jannis",))
+        tool.load_pilots(runs, ("jannis",), among=listed)
+
+
+def test_tool_reads_only_queued_mb_retries(p1_tree, tmp_path, capsys):
+    """Ruling 2 / minor 14, as ``p1_pending``: G3 reads an S pilot's ``-mbN`` retry only when a
+    queue it reads lists that retry. A done ``-mb128`` directory beside a done base is ignored
+    (the base is read), and with the base failed it covers nothing: P1 stays incomplete. Listed
+    in p1mb.csv, it is the pilot G3 reads."""
+    shutil.copytree(p1_tree, tmp_path / "t")
+    root, runs, tool = tmp_path / "t/root", tmp_path / "t/runs", _tool()
+    base, retry = "p1-adult-b1-sup-s0", "p1-adult-b1-sup-s0-mb128"
+    s_pilot_dir(runs, retry, stopped_by="plateau", walls=[99.0] * 30, gpus=[50.0] * 30,
+                best_epoch=20)  # fmt: skip
+    set_state(runs, retry, "done")
+    queues = [root / f"configs/queues/{q}.csv" for q in ("p1a", "p1b")]
+    inp = tool.load_inputs(root, runs, 0.9, queues)
+    assert runs / base / "train_summary.json" in inp.paths
+    assert runs / retry / "train_summary.json" not in inp.paths
+    assert inp.pilots["adult"].epoch_wall_s[0] == pytest.approx(0.7 * WALL_S["adult"])
+
+    _status(runs, base, "failed", (OOM,))
+    code, _, err = _run(tool, root, runs, capsys)
+    assert code == 1 and f"P1 is not complete: 1 row(s) not done ({base})" in err
+    with pytest.raises(g3.G3Refused, match="adult: no done S pilot"):
+        tool.load_inputs(root, runs, 0.9, queues)
+
+    p1mb = write_queue_file(root / "configs/queues/p1mb.csv", [(retry, "row1/s-pilot")])
+    inp = tool.load_inputs(root, runs, 0.9, [*queues, p1mb])
+    assert runs / retry / "train_summary.json" in inp.paths
+    assert inp.pilots["adult"].epoch_wall_s[0] == 99.0
 
 
 def test_g2_ledger_outcome(tmp_path):
@@ -958,18 +990,18 @@ def p1_tree(tmp_path_factory):
     runs.mkdir()
     for slot in P1_SLOTS:
         spe, w = steps_per_epoch(slot), WALL_S[slot]
-        _timing(runs, f"p1-{slot}-b1-jepa-s0", spe, wall=w, gpu=0.8 * w, t_train=0.7 * w,
+        timing_run(runs, f"p1-{slot}-b1-jepa-s0", spe, wall=w, gpu=0.8 * w, t_train=0.7 * w,
                 t_val=0.2 * w)  # fmt: skip
         for b, arm in SHAPE_COMBOS:
             steps = min(200, spe)
             f = {"b1": 1.0, "b2": 1.2, "b3": 1.5}[b] * (0.6 if arm == "sup" else 1.0)
-            _shape(runs, f"p1-{slot}-{b}-{arm}-s0-shape", spe=spe, steps=steps,
+            shape_run(runs, f"p1-{slot}-{b}-{arm}-s0-shape", spe=spe, steps=steps,
                    t_train=0.7 * w * f * steps / spe, gpu=0.6 * w * f * steps / spe,
                    t_val=0.2 * w, ckpt=0.05 * w, snap=0.0)  # fmt: skip
         s_pilot_dir(runs, f"p1-{slot}-b1-sup-s0", stopped_by="plateau", walls=[0.7 * w] * 30,
                     gpus=[0.5 * w] * 30, best_epoch=20)  # fmt: skip
     spe = steps_per_epoch("cifar100")
-    _shape(runs, "p1-cifar100-b3-jepa-s0-shape", spe=spe, steps=min(200, spe),
+    shape_run(runs, "p1-cifar100-b3-jepa-s0-shape", spe=spe, steps=min(200, spe),
            t_train=0.7 * 5 * 1.5, gpu=0.6 * 5 * 1.5, t_val=1.0, ckpt=0.25)  # fmt: skip
     for rid, slope, count in ((MULO, 0.1, 3), (MUHI, 0.5, 12)):
         d = smoke_dir(runs, rid, slope=slope, count=count)
@@ -977,7 +1009,7 @@ def p1_tree(tmp_path_factory):
         write_log(d, [log_row(e, e * 175, 60.0, val_metric=1.0 / e, gpu_s_epoch=40.0,
                               t_train_s=45.0, t_val_s=10.0, t_other_s=5.0, img_per_s=900.0 + e)
                       for e in range(1, 76)])  # fmt: skip
-    shutil.move(_launch_ledger(runs, 30.0), root / "results/budget.csv")
+    shutil.move(launch_ledger(runs, 30.0), root / "results/budget.csv")
     shutil.copyfile(REPO / "configs/queues/p1a.csv", root / "configs/queues/p1a.csv")
     write_queue_file(root / "configs/queues/p1b.csv",
                      [(f"p1-{s}-b1-sup-s0", "row1/s-pilot") for s in P1_SLOTS])  # fmt: skip

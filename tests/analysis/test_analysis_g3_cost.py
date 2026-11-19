@@ -21,12 +21,15 @@ from fixtures.p1_runs import (
     MUHI,
     MULO,
     attempts_dir,
+    charge_attempt,
+    launch_ledger,
     log_row,
     make_run_dir,
     s_pilot_dir,
+    shape_run,
+    timing_run,
     write_event_at,
     write_log,
-    write_stop,
     write_summary,
 )
 
@@ -45,117 +48,8 @@ T0 = datetime(2026, 11, 19, tzinfo=UTC)  # attempts_dir's first attempt start (a
 # --------------------------------------------------------------------------- builders
 
 
-def _charge(
-    path: Path,
-    run_id: str,
-    attempt: int,
-    wall_s: float,
-    outcome: str = "done",
-    category: str = "row1/timing",
-) -> None:
-    charge(
-        path,
-        run_id=run_id,
-        attempt=attempt,
-        category=category,
-        wall_s=wall_s,
-        cuda_gpu_s=0.0,
-        start_utc="2026-11-19T00:00:00.000Z",
-        end_utc="2026-11-19T01:00:00.000Z",
-        outcome=outcome,
-        code_commit="0" * 40,
-    )
-
-
-def _timing(
-    root: Path,
-    run_id: str,
-    spe: int,
-    *,
-    wall: float,
-    gpu: float,
-    t_train: float = 0.0,
-    t_val: float = 0.0,
-    img: float = 1000.0,
-    epochs: int = 30,
-) -> Path:
-    """A finished timing run: epochs 1-5 slower (R13 ignores them), epochs 6..N at ``wall``. As
-    in the loop, ``t_other_s`` is the rest of the epoch, so the components sum to the wall."""
-    d = make_run_dir(root, run_id)
-    write_summary(d, stopped_by="epoch_cap", epochs=epochs, steps=epochs * spe, spe=spe)
-    rows = []
-    for e in range(1, epochs + 1):
-        slow = 5.0 if e <= 5 else 0.0
-        rows.append(
-            log_row(
-                e,
-                e * spe,
-                wall + slow,
-                gpu_s_epoch=gpu,
-                t_train_s=t_train,
-                t_val_s=t_val + slow,
-                t_other_s=wall - t_train - t_val,
-                img_per_s=img / 2 if slow else img + (e % 2) * 100.0,
-            )
-        )
-    write_log(d, rows)
-    return d
-
-
-def _shape(
-    root: Path,
-    run_id: str,
-    *,
-    spe: int,
-    steps: int,
-    t_train: float,
-    gpu: float,
-    t_val: float = 1.0,
-    ckpt: float = 0.5,
-    snap: float = 0.0,
-    img: float = 900.0,
-    stopped_by: str | None = None,
-) -> Path:
-    """A finished shape run of ``steps`` steps (``min(200, spe)``); its epoch projects to
-    ``t_train/steps * spe + t_val + snap + ckpt`` (``analysis.p1.shape_rate``)."""
-    d = make_run_dir(root, run_id)
-    stop = stopped_by or ("epoch_cap" if steps == spe else "max_steps")
-    write_summary(d, stopped_by=stop, epochs=1, steps=steps, spe=spe)
-    write_log(
-        d,
-        [
-            log_row(
-                1,
-                steps,
-                t_train + t_val,
-                t_train_s=t_train,
-                t_val_s=t_val,
-                gpu_s_epoch=gpu,
-                img_per_s=img,
-            )
-        ],
-    )
-    write_stop(d, stopped_by=stop, epoch=1, step=steps, ckpt_s=ckpt, final_snapshot_s=snap)
-    return d
-
-
-def _launch_ledger(root: Path, launch: float) -> Path:
-    """Give every run under ``root`` one fresh, completed queue attempt whose ledger ``wall_s``
-    is its logged epochs plus ``launch`` (R-T18c); idempotent, so ``_rates`` can be called twice."""
-    ledger = root / "budget.csv"
-    for d in sorted(p for p in root.iterdir() if (p / "config.yaml").is_file()):
-        events = d / "events.jsonl"
-        if events.is_file() and b"attempt_start" in events.read_bytes():
-            continue
-        write_event_at(d, "attempt_start", T0, attempt=1)
-        logged = (d / "train_log.csv").read_text().splitlines()
-        col = logged[0].split(",").index("epoch_wall_s")
-        _charge(ledger, d.name, 1, sum(float(r.split(",")[col]) for r in logged[1:]) + launch)
-    return ledger
-
-
 def _rates(root: Path, d: float, a14: dict, launch: float = 30.0) -> Rates:
-    ledger = _launch_ledger(root, launch)
+    ledger = launch_ledger(root, launch)
     return Rates.load(p1_rates(root, root / "p1_rates.csv"), d, a14, root, ledger)
 
 
@@ -248,7 +142,7 @@ def test_rd_d2_sc_scaling(tmp_path):
     run is 1.8954 h under RD-D2 (b), against 1.5987 h for the rejected whole-epoch x 0.5 (a).
     The SC-B value is read through Rates.load from a real sc35 shape run (200 of 331 steps)."""
     assert g3.sc_variant_epoch_s(0.30, 331, 20.0, 2.0, 1.0) == pytest.approx(122.3, abs=1e-9)
-    _shape(
+    shape_run(
         tmp_path,
         "p1-sc35-b2-jepa-s0-shape",
         spe=331,
@@ -278,7 +172,7 @@ def test_rd_d2_timing_row_and_a14(tmp_path):
     validation, snapshot and checkpoint as logged; only the step part scales (RD-D2). A14's
     late-window epoch replaces / D for the row and everything scaled from it (RD-D6)."""
     rid = "p1-sc35-b1-jepa-s0"
-    _timing(tmp_path, rid, 331, wall=119.3, gpu=90.0, t_train=99.3, t_val=20.0)
+    timing_run(tmp_path, rid, 331, wall=119.3, gpu=90.0, t_train=99.3, t_val=20.0)
     rates = _rates(tmp_path, 0.85, {rid: None})
     row = rates.row("sc35", "b1", "jepa")
     assert (row.per_step_s, row.val_s, row.snap_s, row.ckpt_s) == pytest.approx((0.3, 20, 0, 0))
@@ -349,7 +243,7 @@ def test_rd_d1_s_projection(tmp_path):
     cap_S_proj = 300 x 8.0 = 2,400 GPU-s; a plateau at 120 epochs costs 120 x 4.0 / 3600 =
     0.1333 h (0.1569 h at D = 0.85); a censored pilot costs cap_S_proj_wall = 2400 x 4/3 s =
     0.8889 h."""
-    _timing(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0)
+    timing_run(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0)
     a14 = {"p1-forda-b1-jepa-s0": None}
     plateau = s_pilot_summary(
         s_pilot_dir(
@@ -398,9 +292,9 @@ def test_rd_d1_b2_b3_from_shape_pass(tmp_path):
     """The pilot is b1 only: a b2 S run pays the pilot's stop epoch at the b2 S shape-pass epoch
     (7.5 s), not the pilot's (4.0 s); its cap_S_proj is the b2 P run's CUDA seconds (8.0/epoch)
     converted with the b1 pilot's wall/cuda."""
-    _timing(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0)
-    _shape(tmp_path, "p1-forda-b2-jepa-s0-shape", spe=12, steps=12, t_train=10.0, gpu=8.0)
-    _shape(tmp_path, "p1-forda-b2-sup-s0-shape", spe=12, steps=12, t_train=6.0, gpu=5.0)
+    timing_run(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0)
+    shape_run(tmp_path, "p1-forda-b2-jepa-s0-shape", spe=12, steps=12, t_train=10.0, gpu=8.0)
+    shape_run(tmp_path, "p1-forda-b2-sup-s0-shape", spe=12, steps=12, t_train=6.0, gpu=5.0)
     pilot = s_pilot_summary(
         s_pilot_dir(
             tmp_path,
@@ -518,19 +412,19 @@ def test_launch_overhead_r_t18c(tmp_path):
     10 = 30."""
     ledger = tmp_path / "budget.csv"
     attempts_dir(tmp_path, "p1-forda-b2-jepa-s0-shape", [[10.0]])
-    _charge(ledger, "p1-forda-b2-jepa-s0-shape", 1, 40.0)
+    charge_attempt(ledger, "p1-forda-b2-jepa-s0-shape", 1, 40.0)
     attempts_dir(tmp_path, "p1-sc35-b1-jepa-s0", [[100.0, 100.0]])
-    _charge(ledger, "p1-sc35-b1-jepa-s0", 1, 250.0)
+    charge_attempt(ledger, "p1-sc35-b1-jepa-s0", 1, 250.0)
     d = attempts_dir(tmp_path, "p1-forda-b1-jepa-s0", [[5.0], [5.0]])
     write_event_at(d, "resume", T0 + timedelta(days=1, seconds=1), epoch=1, step=10)
-    _charge(ledger, "p1-forda-b1-jepa-s0", 1, 100.0, outcome="failed")
-    _charge(ledger, "p1-forda-b1-jepa-s0", 2, 20.0)
+    charge_attempt(ledger, "p1-forda-b1-jepa-s0", 1, 100.0, outcome="failed")
+    charge_attempt(ledger, "p1-forda-b1-jepa-s0", 2, 20.0)
     attempts_dir(tmp_path, "p1-adult-b2-jepa-s0-shape", [[20.0]])
-    _charge(ledger, "p1-adult-b2-jepa-s0-shape", 1, 30.0)
+    charge_attempt(ledger, "p1-adult-b2-jepa-s0-shape", 1, 30.0)
     attempts_dir(tmp_path, "p1-adult-b3-jepa-s0-shape", [[20.0]])  # still running: no charge
     assert g3.launch_overhead_s(tmp_path, ledger) == pytest.approx(30.0, rel=1e-12)
     # The value is the attempt's own: its epochs, not the run's, are subtracted.
-    _charge(ledger, "p1-adult-b3-jepa-s0-shape", 1, 21.0)
+    charge_attempt(ledger, "p1-adult-b3-jepa-s0-shape", 1, 21.0)
     # 1, 10, 30, 50: the mean 22.75, not the median 20 (R-T18e).
     assert g3.launch_overhead_s(tmp_path, ledger) == pytest.approx(22.75, rel=1e-12)
     with pytest.raises(ValueError, match="R-T18c"):
@@ -538,7 +432,7 @@ def test_launch_overhead_r_t18c(tmp_path):
     bad = tmp_path / "bad"
     bad.mkdir()
     attempts_dir(bad, "p1-forda-b2-jepa-s0-shape", [[10.0]])
-    _charge(bad / "budget.csv", "p1-forda-b2-jepa-s0-shape", 1, 9.0)
+    charge_attempt(bad / "budget.csv", "p1-forda-b2-jepa-s0-shape", 1, 9.0)
     with pytest.raises(ValueError, match="less than its logged epochs"):
         g3.launch_overhead_s(bad, bad / "budget.csv")
 
@@ -556,7 +450,7 @@ def test_launch_overhead_is_the_mean_r_t18e(tmp_path):
     overheads = (10.0, 10.0, 70.0)
     for rid, launch in zip(rids, overheads, strict=True):
         attempts_dir(tmp_path, rid, [[20.0]])
-        _charge(ledger, rid, 1, 20.0 + launch)
+        charge_attempt(ledger, rid, 1, 20.0 + launch)
     assert statistics.median(overheads) == 10.0  # what a median reading would give
     measured = g3.launch_overhead_s(tmp_path, ledger)
     assert measured == pytest.approx(30.0, rel=1e-12)
@@ -571,7 +465,7 @@ def test_launch_overhead_counts_p1_runs_only(tmp_path):
     runs = tmp_path / "runs"
     runs.mkdir()
     attempts_dir(runs, "p1-forda-b2-jepa-s0-shape", [[10.0]])
-    _charge(ledger, "p1-forda-b2-jepa-s0-shape", 1, 40.0)  # 30 s
+    charge_attempt(ledger, "p1-forda-b2-jepa-s0-shape", 1, 40.0)  # 30 s
     rid = "p2-forda-b1-jepa-s0"
     config = grid_config(make_root(tmp_path / "root"), rid)
     d = runs / rid
@@ -579,7 +473,7 @@ def test_launch_overhead_counts_p1_runs_only(tmp_path):
     (d / "config.yaml").write_bytes(config.read_bytes())
     write_event_at(d, "attempt_start", T0, attempt=1)
     write_log(d, [log_row(1, 10, 10.0, ts_utc="2026-11-19T00:00:10.000Z")])
-    _charge(ledger, rid, 1, 1010.0, category="row4/ts-p")  # 1,000 s, were it counted
+    charge_attempt(ledger, rid, 1, 1010.0, category="row4/ts-p")  # 1,000 s, were it counted
     assert g3._config(d).run.phase == "p2"  # a valid run directory, not a malformed one
     assert g3.launch_overhead_s(runs, ledger) == pytest.approx(30.0, rel=1e-12)
 
@@ -988,11 +882,11 @@ def test_throughput_ref_table(tmp_path):
     the single row of a shape run; SC variants use sc35's row. Columns REF_COLUMNS exactly. The
     run selection is the rates file's (I4: one helper, analysis.p1.rate_runs): a shape run that
     stopped before its horizon is in neither."""
-    _timing(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0, img=1000.0)
-    _shape(
+    timing_run(tmp_path, "p1-forda-b1-jepa-s0", 12, wall=10.0, gpu=8.0, img=1000.0)
+    shape_run(
         tmp_path, "p1-sc35-b2-jepa-s0-shape", spe=331, steps=200, t_train=60.0, gpu=50.0, img=2000.0
     )
-    _shape(
+    shape_run(
         tmp_path,
         "p1-forda-b3-jepa-s0-shape",
         spe=12,

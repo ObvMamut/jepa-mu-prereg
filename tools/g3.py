@@ -29,7 +29,7 @@ import json
 import math
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,12 +66,15 @@ class Inputs:
     throughput_ref: Sequence[Mapping[str, str]]
 
 
-def load_pilots(runs_root: Path, slots: Sequence[str]) -> tuple[dict[str, SPilot], list[Path]]:
+def load_pilots(
+    runs_root: Path, slots: Sequence[str], *, among: Iterable[str]
+) -> tuple[dict[str, SPilot], list[Path]]:
     """Each slot's Arm S plateau pilot ``p1-{slot}-b1-sup-s0`` (or its done ``-mbN`` retry), and
-    the directories read; a slot with no done pilot refuses (G-19)."""
+    the directories read; a slot with no done pilot refuses (G-19). Only the run ids ``among``
+    lists (the queues G3 read) count, as in ``p1_pending``."""
     pilots, dirs = {}, []
     for slot in slots:
-        d = g3.done_run(runs_root, RunId("p1", slot, "b1", "sup", 0))
+        d = g3.done_run(runs_root, RunId("p1", slot, "b1", "sup", 0), among=among)
         if d is None:
             raise g3.G3Refused(f"{slot}: no done S pilot under {runs_root} (G-19)")
         pilots[slot] = s_pilot_summary(d)
@@ -101,12 +104,13 @@ def load_inputs(root: Path, runs_root: Path, d: float, queues: Sequence[Path]) -
         if cfg.run.kind in A14_KINDS
     }
     rates = g3_cost.Rates.load(rates_csv, d, a14, runs_root, budget)
+    listed = g3.queued_run_ids(queues)
     alternates = [
         a
         for a in g3.TAB_ALTERNATES
-        if g3.done_run(runs_root, RunId("p1", a, "b1", "sup", 0)) is not None
+        if g3.done_run(runs_root, RunId("p1", a, "b1", "sup", 0), among=listed) is not None
     ]
-    pilots, pilot_dirs = load_pilots(runs_root, (*P1_SLOTS, *alternates))
+    pilots, pilot_dirs = load_pilots(runs_root, (*P1_SLOTS, *alternates), among=listed)
     crashes, ooms = g3.tab_failures(runs_root, queues)
     return Inputs(
         rates=rates,

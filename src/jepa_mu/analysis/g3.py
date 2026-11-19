@@ -816,14 +816,19 @@ def _chain(rid: RunId) -> list[RunId]:
     return [rid, *(replace(rid, micro_batch=m) for m in lower)]
 
 
+def queued_run_ids(queues: Sequence[Path]) -> frozenset[str]:
+    """The run ids the rows of ``queues`` list (the queues G3 reads)."""
+    return frozenset(row.run_id for queue in queues for row in read_queue(Path(queue)))
+
+
 def done_run(
     runs_root: Path, run_id: RunId | str, *, among: Iterable[str] | None = None
 ) -> Path | None:
     """Ruling 2 and minor 14, the one helper for "the run or its done retry": the directory of
     ``run_id`` or of a lower ``-mbN`` retry of its base, the first in fall-back order whose state
-    is done (or gc); ``None`` when none is. With ``among`` (the run ids of the queues G3 reads),
-    only those count. ``p1_pending`` passes it; the G3 tool's S-pilot reader runs after
-    ``p1_pending`` has passed, so it reads the run directories alone."""
+    is done (or gc); ``None`` when none is. With ``among`` (``queued_run_ids`` of the queues G3
+    reads), only those count. ``p1_pending`` and the G3 tool's S-pilot reader both pass it, so a
+    done ``-mbN`` directory that no queue lists is never read."""
     rid = parse_run_id(run_id) if isinstance(run_id, str) else run_id
     allowed = None if among is None else set(among)
     for r in _chain(rid):
@@ -858,7 +863,7 @@ def p1_pending(runs_root: Path, queues: Sequence[Path]) -> list[str]:
     TAB-settled, and a tabular timing or shape run that is itself TAB-settled
     (``tab_settled``). ``[]`` lets G3 run."""
     pending = p1_complete(runs_root, queues)
-    listed = {row.run_id for queue in queues for row in read_queue(Path(queue))}
+    listed = queued_run_ids(queues)
     settled = {str(rid) for rid, st in _tab_runs(runs_root, queues) if tab_settled(rid, st)}
 
     def covered(run_id: str) -> bool:
@@ -879,7 +884,7 @@ def oom_retries(runs_root: Path, queues: Sequence[Path], run_ids: Iterable[str])
     of memory (its last counted cause) above micro-batch 64, the ``gen_configs --phase p1mb``
     call that retries its base at the next micro-batch no queue lists yet; each call once, under
     the first run that needs it. The smoke pair has no retry (``runner.p1.write_p1mb``)."""
-    listed = {row.run_id for queue in queues for row in read_queue(Path(queue))}
+    listed = queued_run_ids(queues)
     out: list[str] = []
     calls: set[str] = set()
     for run_id in run_ids:
