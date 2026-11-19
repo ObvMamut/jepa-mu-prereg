@@ -235,12 +235,14 @@ frozen evaluation constants in one place), `runner/{plan,p1,env,preflight,smoke}
 identity and seed cell ids, the P1 run set, the fingerprint, the preflight, the GPU smoke),
 `monitor/rebench.py` (the thermal re-bench), `analysis/p1.py` (P1 rates and the G2 verdict),
 `utils/store.py` (a locked append-only CSV, for the budget ledger now and `results.csv` later)
-and `data/registry.load_index`. `tools/` gains `env_baseline.py`, `thermal_rebench.py` and
-`status.py`. At the time of writing `train/loop.py`, `train/jepa.py`, `train/supervised.py`,
-`runner/run.py`, `runner/queue.py`, `runner/smoke.py`, `tools/runqueue.py`, `tools/status.py`
-and `tools/smoke.py` are still being written or reviewed. The analysis modules above
-(`results_io`, `scorecard`, `stats`), `eval/knn.py`, `eval/attentive.py` and
-`eval/retrieval_audit.py` are Phase 3.
+and `data/registry.load_index`. `tools/` gains `env_baseline.py`, `thermal_rebench.py`,
+`status.py`, `runqueue.py`, `smoke.py` and `eval_timing.py` (the R16 eval-timing pass, a P1
+queue row, 05 P1). All of these, with `train/jepa.py`, `train/supervised.py`, `runner/run.py`
+and `runner/queue.py`, are merged on `phase2-train` and tested on the CPU only; nothing has
+run on the GPU (Task 16c re-read this document against them; Flag 22). `runner/run.py` does
+less than the tree's comment says: it locks, preflights, trains and records, and evaluation
+(the probe rows) is Phase 3. The analysis modules above (`results_io`, `scorecard`, `stats`),
+`eval/knn.py`, `eval/attentive.py` and `eval/retrieval_audit.py` are Phase 3.
 
 **Phase-2 code and the frozen set.** All code written after the freeze (training, probes,
 evaluation, the runner) must live outside `src/jepa_mu/mu/`, `data/tokenizers.py`,
@@ -386,25 +388,43 @@ and **one directory per run** holding everything about it.
 
 ```
 runs/{run_id}/
-  config.yaml        # resolved config, copied at launch (05 §3)
-  meta.json          # code_commit, config_hash, env_fingerprint (+ fields), gpu, driver, tag,
-                     #   manifest sha, boot_id, kernel, start/end UTC
+  .run.lock          # flock held by the run's child for its whole life: never two trainers (§8.1)
+  config.yaml        # the committed configs/runs/{run_id}.yaml, copied at the first start (05 §3)
+  meta.json          # this start: code_commit, config_hash, env_fingerprint (+ fields), gpu, driver
+                     #   (CUDA only), tag, manifest + sha256, boot_id, kernel, start_utc, pid,
+                     #   attempt, device, fresh, preflight, hostname; starts: one record per
+                     #   process start; end_utc at finish; smoke_steps on a phase-smoke run only
   status.json        # lifecycle state + heartbeat (§8.1): the 9 states of the diagram there
+  child.log          # the child's stdout and stderr, appended by the queue's launcher
   train_log.csv      # one row per epoch: loss(es), lr, val metric, img/s, epoch wall-clock + parts
-  events.jsonl       # structured events: resume, OOM, nan, throttle alert, checkpoint, stop(reason)
-  mediators.jsonl    # one object per SVD snapshot: step, epoch_frac, rankme, rankme_c,
-                     #   full singular-value vector (≤ d_fam = 256), realized_unstable_count, probe_set_hash
-  gpu_log.csv        # monitor sidecar output for this run's window (§5)
+  events.jsonl       # structured events: resume, oom, nonfinite, checkpoint, stop, preflight_fail,
+                     #   determinism_warning, note, gc, ...
+  mediators.jsonl    # one object per SVD snapshot: step, epoch_frac, roles, rankme, rankme_c, n_rows,
+                     #   full singular-value vectors sv, sv_c (≤ d_fam = 256), probe_set_hash, encoder;
+                     #   the realized unstable count is derived from them (trajectory_summary)
+  gpu_log.csv        # monitor sidecar output for this run's window (§5), CUDA only
   step0_mu.json      # Arm P fresh start only: the run's own step-0 |U| (02 §1.8)
-  train_summary.json # stopped_by, epochs, steps, best epoch, GPU-s, peak VRAM, P1 timings
+  train_summary.json # every RunOutcome field (stopped_by, epochs_trained, steps, best_epoch, gpu_s,
+                     #   peak_vram_bytes, primary_path, resumed) + run_id, kind, spe, device,
+                     #   end_utc, thermal (CUDA; null on CPU); Arm S adds plateau_epoch, share_of_ceiling
   init.pt, primary.pt  # weights only: step 0, and the primary (best-epoch) weights
   ckpt/last.pt, prev.pt, best.pt
-  features/          # cached frozen features for probes — evictable (§8 GC policy)
+  features/          # cached frozen features for probes — evictable (§8 GC policy), Phase 3
 ```
 
 *Phase 2 (plan ruling R2; Flag 16).* The tree used to hold `tb/`, TensorBoard's event files.
 There is none: TensorBoard is not in the certified `uv.lock` (§1.2). The files added above are
-the ones the Phase-2 plan pins (its Task 9 and 14 interfaces).
+the ones the Phase-2 plan pins (its Task 9 and 14 interfaces), as merged (Flag 22).
+
+*What `train_summary.json` is, and is not (ledger ruling 14b c5; Flag 22).* It holds the run's
+raw outcome only, and `runner.run` writes it **before** it moves `status.json` to `evaluating`
+and then `done`, so a run whose status says `done` always has its summary. It holds no P1
+timing statistic: the steady-state s/epoch, the shape-pass projection and the eval timings are
+computed later by `analysis.p1` from `train_log.csv`, `events.jsonl` and `mediators.jsonl`
+(05 P1, R13). *Why keep them out:* the summary is written once, by the run, while the
+statistics are definitions that a reviewer may want recomputed from the raw logs without
+touching any run directory. `primary_path` is relative to the run directory, so the directory
+may be moved.
 
 - **`train_log.csv` / `mediators.jsonl` / `events.jsonl` are the analysis inputs.**
   Written with line-buffered appends and flushed every write, so a crash loses at most
@@ -621,20 +641,186 @@ likewise set `CUDA_VISIBLE_DEVICES=""` before importing torch.
 checkpoint/resume row above is a two-process test: a run is SIGKILLed after its epoch-2
 checkpoint, resumed in a fresh `python -I` process, and compared bitwise with an uninterrupted
 run. It is slow (≈ 2 min), and it stays in `make check` anyway, because it is the resume
-guarantee the project's rules require.
+guarantee the project's rules require. *As merged* it is parametrized by device: the `[cpu]`
+case runs in `make check`; the `[cuda]` case carries the `gpu` marker, which `make check`
+deselects, and only the P1 smoke runs it (§7.2). On CUDA its trainers run one after another, so
+only one CUDA context exists at a time on the 4 GB card.
 
-### 7.2 Smoke tests (GPU, ~15 min; before every phase and after any change to `train/`, `eval/`, `models/`)
+**An open risk: one unreproduced CPU divergence (ledger, 2026-11-19; Flag 23).** Once, during
+a `make check` under heavy load, this test failed: two *fresh*, identical CPU training
+processes differed in the last bit of their epoch-1 training loss, before any checkpoint, kill
+or resume, so the resume logic was not involved. At that moment the RAM-backed `/tmp` (a 16 GB
+tmpfs on a 31 GB machine with no swap) was 92 % full, right after a run that had died of
+`ENOSPC`. A debugging pass then tried to reproduce it and could not: 96 fresh training
+processes gave bit-identical results, 20 of 20 full runs of the test passed under load averages
+of 18–45 (which bounds the per-run failure rate below 13.9 % at 95 % confidence; it rules out a
+common failure, not a rare one), and op-level probes (load, a deliberately slow thread, operand
+alignment, P-cores against E-cores, `MKL_CBWR`) changed no bit.
+
+- *The one mechanism found.* When one of MKL's internal work-buffer allocations fails, MKL's
+  SGEMM silently falls back to a path that rounds differently, with no error and no NaN, and
+  `MKL_CBWR` (MKL's reproducibility mode) does not prevent it. One injected failure at step 3
+  reproduces the failing run's training loss digit for digit. That match is weak evidence,
+  because any one-ulp change of a step-1–3 loss gives the same value, and the *trigger* was not
+  shown: in the kernel's default overcommit mode `malloc` should not fail at these sizes. A
+  transient hardware fault under all-core load is the other open candidate; reading the kernel
+  log needs root (`docs/superpowers/phase2-user-review.md` item 9).
+- *What was decided.* The bitwise test is kept unchanged: no tolerance, no retry, no masking,
+  so a recurrence is caught again rather than hidden. `MKL_CBWR` was not set, because it is a
+  fix with no demonstrated cause and does not stop the one mechanism found.
+- *What it means for the study.* GPU training runs on cuBLAS, a separate path; the P1 smoke's
+  GPU determinism test checks it (§7.2). The CPU side of evaluation (CPU feature work and the
+  linear-probe fits, which run on the CPU, 04 §2) uses the same CPU SGEMM path, so it shares
+  this exposure: a probe fit run twice might, rarely, differ in its last bits. That matters
+  for a "rerun gives identical numbers" check, not for any scientific conclusion. *Mitigation:*
+  keep `/tmp` well below full during long CPU work.
+
+### 7.2 Smoke tests (GPU; before every phase and after any change to `train/`, `eval/`, `models/`)
 
 `tools/smoke.py --phase pX`: for each (backbone × domain) shape appearing in the phase,
 run ~50 training steps + 1 mediator snapshot + feature cache + 1 probe fit + a kill/resume
 cycle, assert: no NaN, peak VRAM within 10% of the phase's planning number, all expected
 artifacts exist and validate against schemas. **A phase may not start until its smoke test
 passed on the exact commit that will run it** — recorded in the gate ledger with the
-commit hash. *Phase 2 (the plan's Task 15 interface; the tool is still being written;
-Flag 20):* `tools/smoke.py --phase p1` writes
-`results/smoke/p1.json` (commit, UTC time, device, shapes, pass). With `--device cuda` it
-refuses to start without `--i-confirm-gpu`, because it is a GPU run; the P1 smoke runs only
-after the user's Phase-2 review (`docs/superpowers/phase2-user-review.md`).
+commit hash. (This section's heading used to say "~15 min"; that assumed ≤ 12 shapes, and P1
+has 50, see the estimate below.)
+
+**As built in Phase 2 (`runner/smoke.py`, `tools/smoke.py`, `runner.run --smoke-steps`; plan
+Task 15b and the ledger rulings from its review; Flag 22).** The command, after the user's
+review page and the environment baseline:
+
+```text
+uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device cuda --i-confirm-gpu
+```
+
+*Why it is built this carefully:* it is the code's **first contact with the GPU**. Every test
+so far ran on the CPU with the GPU hidden (§7.1), so the CUDA branches (bf16 autocast, CUDA-event
+metering, the sidecar, peak-VRAM measurement, cuBLAS determinism, a killed process releasing
+its CUDA context) have never run. The smoke's job is to make each of those fail in minutes, on
+every model shape, before days of unattended training could fail at hour 30. Each piece below
+exists to close one way the smoke itself could pass while the real runs would fail.
+
+```mermaid
+flowchart TD
+    accTitle: The phase smoke, one shape at a time
+    accDescr: The smoke first runs the real preflight once and stops, creating nothing, if it refuses. For each of the 50 shapes it launches child 1 through the real run entrypoint, kills its process group as soon as the first checkpoint file exists, waits until the group is empty, then launches child 2, which must resume and finish, and checks the result. After all shapes, one short-lived probe child fits one probe per shape, and on CUDA the GPU variant of the bitwise resume test runs. The result file is always written.
+
+    pre["runner.run first base run --preflight-only<br/>the real PF01-PF11, writes nothing"]
+    refused["exit 3, nothing created<br/>e.g. PF11 before the baseline"]
+    c1["child 1: real entrypoint, real preflight,<br/>committed config, --smoke-steps 50"]
+    kill["ckpt/last.pt exists: SIGKILL the group,<br/>wait until no member is alive"]
+    c2["child 2: same command to the end,<br/>must log resume with loaded_from"]
+    chk["checks: exit 0 and done, resumed,<br/>finite losses, its horizon, VRAM within 3.3 GiB,<br/>zero determinism warnings"]
+    more{"another shape?"}
+    probe["one probe child: pooled features of<br/>medprobe and val, one linear probe per shape"]
+    det["CUDA only: pytest -m gpu, the bitwise<br/>resume test on the GPU, one trainer at a time"]
+    out["results/smoke/p1.json, pass or fail<br/>budget rows, reserve/phase-smoke"]
+
+    pre -->|refuses| refused
+    pre -->|passes| c1
+    c1 --> kill --> c2 --> chk --> more
+    more -->|yes| c1
+    more -->|no| probe --> det --> out
+```
+
+- **The shapes.** A shape is `(pool_slug, backbone, arm)`: the data's tokenizer and mask spec,
+  the model family and the arm fix the code path and the memory footprint, while seeds, LRs
+  and horizons do not. The list is the unique shapes of `configs/queues/p1a.csv`'s train rows,
+  plus each slot's `(slot, b1, sup)` shape of the p1b plateau pilots if the queue lacks it.
+  Today that is **50 shapes** (26 Arm P, 24 Arm S; none had to be added). Each shape's base run
+  is its `-shape` run when the queue has one, else its first train row.
+- **The preflight first.** Before anything is created, the smoke runs `runner.run <first base
+  run> --preflight-only` once, with the children's argv and environment. It writes nothing. A
+  refusal prints the `PREFLIGHT-FAIL` lines and the tool exits 3. *Why:* before
+  `results/env_baseline.json` exists, PF11 refuses every child, so "record the baseline, run
+  the smoke again" must need no clean-up in between.
+- **The real path, not a test path.** Each child is launched the way the queue launches one
+  (`runner.queue.child_command` plus `--smoke-steps 50`, `runner.queue.child_env`, its own
+  session, output in `child.log`), so it takes the real run lock, runs the real preflight
+  PF01–PF11 and RUNCFG on the committed config, and trains. `--smoke-steps` cuts the horizon in
+  memory only (§8.1, the run child). *Why:* a smoke that took a shortcut past the preflight or
+  past the config check would test the shortcut, not the runs.
+- **A deterministic kill and resume.** The smoke polls every 50 ms until `ckpt/last.pt` exists,
+  then SIGKILLs child 1's process group, waits (≤ 30 s) until the group has no live member, and
+  only then launches child 2, which must log a `resume` event with `loaded_from`. *Why keyed on
+  a file and not a timer:* a timer would land at a different point each time. With
+  `force_epochs (1,)`, a dataset with fewer than 50 steps per epoch checkpoints mid-run, and a
+  larger one has already reached its stopping checkpoint, so child 2 either resumes training
+  or replays the stop; both are real resumes. *Why wait for the group:* on CUDA a dying process
+  can hold its context for a moment, and child 2's own PF10 would see a busy GPU.
+- **The checks.** Child 2 exits 0 with status `done`; it resumed; every `train_loss` and
+  `val_metric` is finite; the run stopped at its horizon (`max_steps`, `epoch_cap` or
+  `hard_ceiling`); on CUDA, the run-wide `peak_vram_bytes` is ≤ 3.3 GiB. *Why 3.3 GiB for every
+  shape:* the ruling was max(planning peak, 3.3 GiB), and every planning peak is below the
+  envelope (the largest, B3 Arm P, is 1.82 GiB, 01 §7).
+- **No determinism warning on any shape (ledger ruling from the final whole-branch review,
+  I1).** With `warn_only=True` (§6.2) an op that has no deterministic CUDA kernel runs anyway,
+  and the loop writes each distinct warning into the run's `events.jsonl` as a
+  `determinism_warning` event. The smoke counts those events in each shape's log (children 1
+  and 2 append to the same file) and records them per shape as `determinism_warnings`, the
+  count plus the distinct messages, also on the shape's `SMOKE` log line. **Any nonzero count
+  fails the smoke.** *Why so strict:* the GPU bitwise test below covers only two Arm P configs
+  on FordA, so for B3, Arm S, the spectrogram tokenizer and the tabular tokenizer this count is
+  the only determinism evidence before real runs depend on bitwise resume. *What a failure
+  means:* a finding for the user to rule on, not a smoke bug. The two answers are to accept the
+  residue with a dated ledger entry (the op stays non-deterministic, and resumes of that shape
+  are then not bitwise) or to replace the op. *Cost if the rule is too strict:* the user rules
+  once on a benign warning.
+- **The probes run last, in their own child.** After every shape child, one short-lived child
+  (`python -I -m jepa_mu.runner.smoke probe`) loads each dataset once, extracts pooled features
+  of the medprobe set and the validation split from each shape's `primary.pt`, and fits one
+  linear probe (LR 1e-3, probe seed 0) on the medprobe features, scored on val. Only finiteness
+  and seconds are kept, and the test split is never read (R15). *Why a separate child, and why
+  the smoke process imports no torch at all:* PF10 refuses a child when any process holds a CUDA
+  context, importing torch imports `torch.cuda`, and on this laptop even a CPU optimizer step
+  creates a context while a GPU is visible. A probe in the smoke process would make every later
+  child refuse.
+- **The GPU determinism test.** On CUDA, the smoke then runs the `[cuda]` cases of the bitwise
+  resume test (§7.1) through `pytest -m gpu`, with a JUnit report, and records it as
+  `determinism_gpu` with the number of `determinism_warning` events its trainers logged. Its
+  two cases are the real B1 and B2 recipes of `p1-forda-b1-jepa-s0` and
+  `p1-forda-b2-jepa-s0-shape` on a small fake FordA split: an uninterrupted run, and a run
+  SIGKILLed after its epoch-2 checkpoint and resumed in a new process, must end bitwise equal,
+  one CUDA trainer at a time. It passes only with ≥ 1 test passed and none skipped, failed or
+  errored. *Why the JUnit
+  report:* a skipped test also exits 0, so exit 0 alone could be a false pass. *What a failure
+  means:* `warn_only=True` (§6.2) lets an op without a deterministic CUDA kernel run, so this
+  test may legitimately fail; its log and warning count then name the op. As with the
+  per-shape warnings above, that is a finding for the user, not a smoke bug. The smoke passes
+  only if this test passes.
+- **What it writes and charges.** Run directories under `runs/smoke/p1-{commit12}/` (an
+  existing one is refused, never reused: a leftover checkpoint would turn child 1 into a
+  replay), and `results/smoke/p1.json`, written whether or not it passed: `{commit, utc, device,
+  steps, runs_root, shapes, determinism_gpu, aborted, pass}`, one entry per shape with its
+  errors and its `determinism_warnings`. Ctrl-C kills the running child's whole group and still writes the partial result,
+  `pass` false. On CUDA every child attempt, the probe child and the determinism test are rows
+  in `results/budget.csv` (run id `p1-smoke`, category `reserve/phase-smoke`, wall time); the
+  CPU charges nothing.
+- **Refusals stop it; crashes do not.** A child that refuses (exit 2, 3, 4 or 6) stops the
+  smoke, since every later shape would refuse the same way. A crash or a failed check fails only
+  its shape, so one result names every broken shape. Tool exit: 0 passed, 1 ran and failed,
+  2 refused before any launch, 3 the preflight refused. Only a `--preflight-only` child that
+  exits 3 counts as a refusal; one that crashes or times out is reported as a crash, with its
+  traceback and without the "record the baseline" advice, and the tool does not exit 3 for it
+  (ledger ruling from the final review, M3: an exit 3 there would tell a wrapper the preflight
+  refused when it never decided).
+- **The estimate (not a measurement).** 50 shapes at about 1–2 min each (two process starts with
+  the real preflight and a data load, 50 steps, one full validation, snapshots and checkpoints;
+  05 P1 puts a 200-step shape run at ≈ 2 min), plus the probe child and the determinism test:
+  **roughly 0.5–2 h of wall time**, charged to `reserve/phase-smoke`, which is ≈ 0.2–0.7 % of
+  the 300 GPU-h budget and outside P1's ≈ 15.6 GPU-h. Peak VRAM ≤ 1.82 GiB planned, checked
+  against 3.3 GiB.
+- **What the CPU covers.** `tests/runner/test_runner_smoke.py::test_smoke_cpu` drives two shapes
+  through real `runner.run` children on the CPU, on fake data, at 4 steps (with the test-only
+  preflight skip),
+  and the fast tests cover the refusals, the kill/group wait, the probe child, the determinism
+  record and the Ctrl-C path with stand-in processes.
+- **Not enforced by code (Flag 22).** No code reads `results/smoke/p1.json` yet: PF02's "the
+  phase's smoke commit" exists only in the preflight's docstring, so "the exact commit that will
+  run it" is a procedure. Run the smoke and the P1 queue on the same commit, and commit nothing
+  in between or while the queue runs (the queue stops before its next launch once `HEAD`
+  moves). `docs/` and `results/` are outside PF01's clean-tree check, so a ledger note can be
+  written then and committed after the queue.
 
 ### 7.3 Preflight (automated, runs at every launch; `runner/run.py`)
 
@@ -680,6 +866,10 @@ shows everything that is wrong; any line means exit 3.
 | PF10 | the GPU is idle: `nvidia-smi --query-compute-apps=pid` prints nothing. A plain `nvidia-smi` lists Xorg on this laptop, so it cannot be used |
 | PF11 | the environment fingerprint equals `results/env_baseline.json`, recorded at P1 start (§1.3; R19). This replaces "the one recorded at gate 3" above, because nothing was recorded at G1 and P1 runs before G3 |
 
+The run child adds four refusal lines of its own, in the same `PREFLIGHT-FAIL <name> <detail>`
+form and with the same exit 3: `RUNLOCK`, `RUNCFG`, `RUNDEV` and `TESTSKIP`. They guard the run
+directory rather than the machine, so they are described with the child in §8.1.
+
 Four rules behind the table, and why:
 
 - **A check never changes what it checks.** PF05 runs `uv run --frozen --offline --no-sync`.
@@ -715,16 +905,16 @@ failure mode gets a concrete mechanism:
 
 ### 8.1 Run lifecycle and supervision
 
-*Updated in Phase 2 (plan rulings R17 and R18, ledger rulings from the Task 14a review;
-Flag 18).* The diagram is the `status.json` lifecycle as the queue and the run child now
-share it. The queue (`runner/queue.py`) is under review and `runner.run`'s `main` is still
-being written, so this section is their contract from the rulings, not a description of
-finished code.
+*Updated in Phase 2 (plan rulings R17 and R18, ledger rulings from the Task 14a and 14b
+reviews; Flags 18 and 22).* The diagram is the `status.json` lifecycle as the queue
+(`runner/queue.py`) and the run child (`runner/run.py`) share it. Both are merged, and this
+section was re-read against them in Task 16c; their module docstrings are the authority if the
+two ever disagree.
 
 ```mermaid
 stateDiagram-v2
     accTitle: Run lifecycle in status.json, as supervised by the queue
-    accDescr: A queued run is preflighted, then launched. Integrity failures and the refusal exit codes 2, 3, 4 and 6 block the run for a human and stop the queue, while disk, power and GPU-busy failures block it only until a re-check passes. A crash, hang, out-of-memory exit or suspend interrupts the run, which resumes after a backoff; suspends are never counted, and a counted attempt counter that resets on every new checkpoint fails the run once it exceeds max_resumes. A normal finish, divergence included, goes through evaluating to done, and garbage collection then prunes prev.pt.
+    accDescr: A queued run is preflighted, then launched. Integrity failures and the refusal exit codes 2, 3, 4 and 6 block the run for a human and stop the queue, while disk, power and GPU-busy failures block it only until a re-check passes. A crash, hang, out-of-memory exit or suspend interrupts the run, which resumes after a backoff; suspends are never counted, and a counted attempt counter that resets on every new checkpoint fails the run once it exceeds max_resumes. A normal finish, divergence included, writes train_summary.json, passes through evaluating and writes done together with its exit record. In Phase 2 a human prunes prev.pt of done runs with tools/gc.py, which logs a gc event but leaves the state done; no Phase-2 code writes the gc state.
 
     [*] --> queued
     queued --> preflight: first runnable row in file order, its dependencies done
@@ -736,9 +926,9 @@ stateDiagram-v2
     running --> interrupted: crash, hang kill, OOM exit 5, or a suspend
     interrupted --> running: backoff min(30 x 2^(k-1), 600) s, resume from last.pt
     interrupted --> failed: counted no-progress attempts exceed max_resumes
-    running --> evaluating: the loop returned, exit 0, diverged included
-    evaluating --> done: train_summary.json written
-    done --> gc: prev.pt pruned
+    running --> evaluating: the loop returned, diverged included, train_summary.json written
+    evaluating --> done: written with exit_code 0 in one write
+    done --> gc: Phase 3 cache GC, in Phase 2 tools/gc.py prunes prev.pt and the state stays done
     failed --> [*]: a human decides, and only its dependents wait
 ```
 
@@ -760,7 +950,12 @@ stateDiagram-v2
   suspend does not make a heartbeat look two hours old. A heartbeat older than 5 min with a
   live child is a **hang**: SIGTERM to the child's process group, 30 s of grace, then SIGKILL;
   counted as an attempt. A dead child is a crash. *The checkpoint step is beaten at once
-  after every checkpoint*, never throttled, so the queue always knows the newest one.
+  after every checkpoint*, never throttled, so the queue always knows the newest one. *As
+  built,* the loop beats (throttled) after every training step **and after every validation
+  batch** (the arm's `validate(on_batch)`, 02 §8.6), because a full validation pass on a large
+  split can take minutes and must not look like a hang. The two bench rows (the re-bench and
+  the eval-timing pass) write no heartbeat; the queue gives them a fixed timeout instead
+  (`BENCH_TIMEOUT_S`, 90 min).
 - **A suspend is not an attempt (R18).** `CLOCK_BOOTTIME` keeps counting during a suspend
   and `CLOCK_MONOTONIC` does not, so BOOTTIME − MONOTONIC grows by exactly the time spent
   suspended. If it grew by more than 5 s during the child's life, the interruption's cause is
@@ -780,14 +975,17 @@ stateDiagram-v2
   |---|---|---|
   | 0 | finished, `stopped_by = diverged` included (a divergence is a normal stop, never retried) | `done` |
   | 2 | usage error | `blocked`; the queue exits nonzero |
-  | 3 | preflight refused (§7.3) | `blocked`; the queue exits nonzero |
+  | 3 | preflight refused (§7.3, and the child's own RUNLOCK, RUNCFG, RUNDEV, TESTSKIP below), or the processed data failed its integrity check while loading (`exit_cause` `data_integrity: ...`) | `blocked`; the queue exits nonzero |
   | 4 | resume refused: the config or manifest identity changed (02 §8.3) | `blocked`; the queue exits nonzero |
   | 5 | CUDA out of memory | `interrupted`, cause `oom`, counted |
   | 6 | checkpoint corrupt: both `last.pt` and `prev.pt` (02 §8.3) | `blocked`; the queue exits nonzero |
   | other, or a signal | crash | `interrupted`, cause `crash`, counted |
 
   *Why 2, 3, 4 and 6 stop the queue:* each is a fact about the code, the data or the
-  environment, so retrying cannot fix it, and a human must look. *The child records its own
+  environment, so retrying cannot fix it, and a human must look. *Why a data integrity failure
+  is 3 and not a crash (ledger ruling 14b M3):* the data registry treats a corrupt processed
+  file as a hard abort, and it fails the same way on every retry, so as a crash it would only
+  use up the run's attempts before a human looked. *The child records its own
   exit code* (with the cause) in `status.json` as its last act. A restarted queue that
   adopted a still-running child cannot collect that child's exit status from the operating
   system, so it reads the recorded code; if none is there, the exit counts as a crash. A
@@ -798,20 +996,145 @@ stateDiagram-v2
   file, which is replaced atomically. *Why:* two processes doing read-modify-write on one file
   lose each other's updates. The child is identified by its PID **and** its process start
   time and the boot id, because Linux reuses PIDs.
-- **No second trainer on one run (ledger, Task 14a review).** The queue blocks SIGINT, SIGTERM
-  and SIGHUP from the moment it launches a child until it has written its launch record. The
-  review reproduced the failure: a signal in that window left a child the restarted queue did
-  not know about, and it launched a second trainer into the same run directory. As a second
-  guard, the child holds an exclusive lock on `runs/{run_id}/.run.lock`, and the queue treats a
-  held lock as a live child. One queue runs at a time (a lock on `runs/.queue.lock`), and it
-  refuses to launch if `HEAD` moved since it started.
+- **No second trainer on one run (ledger, Task 14a review and its deviation ruling).** From the
+  moment the queue launches a child until it has written its launch record, it **holds**
+  SIGINT, SIGTERM and SIGHUP: temporary handlers catch them, and they are replayed once the
+  record is on disk (`runner.queue.signals_deferred`). The review reproduced the failure: a
+  signal in that window left a child the restarted queue did not know about, and it launched a
+  second trainer into the same run directory. *Why handlers and not a blocked signal mask
+  (`pthread_sigmask`), which the plan first said:* a blocked mask is inherited by the child
+  across fork and exec (verified, `SigBlk 0x4003`), so the trainer would have ignored the
+  queue's own hang-kill SIGTERM for its whole life; a caught signal reverts to its default in
+  the child at exec. SIGKILL cannot be held, which is what the second guard is for: the child
+  takes an exclusive lock on `runs/{run_id}/.run.lock` as its very first act, and the queue
+  treats a held lock as a live child. One queue runs at a time (a lock on `runs/.queue.lock`),
+  and it stops before its next launch if `HEAD` moved since it started.
+- **Two residual races, accepted (ledger rulings for Task 14b; the first corrected by the final
+  whole-branch review).** (1) *The trigger:* the queue is SIGKILLed after it launched child A
+  but before it wrote its launch record, and a human restarts the queue within A's interpreter
+  startup (about 1–2 s), before A holds the run lock. Nothing on disk shows A, the lock is
+  free, so the restarted queue launches child B under the same attempt number. If B wins the
+  lock, A exits 3 (RUNLOCK) having written nothing, and no harm is done. **If A wins**, B exits
+  3 (RUNLOCK), and the queue, reading exit 3 as a refusal, writes `blocked` into `status.json`
+  while A is alive and writing it (two writers, against the rule above), then halts; and A's
+  whole run is never charged to the budget, because the ledger row for that attempt is B's.
+  The lock still guarantees there are never two trainers. *Why accepted:* the window needs a
+  SIGKILL plus a hand restart within seconds. *The fix, if it is ever needed:* treat a RUNLOCK
+  exit as "adopt the lock's holder", not as a refusal. (2) A run started by hand that
+  takes the lock in the sub-millisecond before the queue's launch of the same run: the lock
+  still prevents concurrent training, and the worst case is one `status.json` that a human
+  must correct. Both were accepted because the run lock already rules out the failure that
+  matters, two trainers in one run directory; the second is also a misuse (never start a run
+  by hand while a queue is running).
 - **Every attempt is charged (D22).** Each attempt, failed and interrupted ones included, is a
   row in `results/budget.csv`: `wall_s` is the attempt's `CLOCK_MONOTONIC` lifetime (suspends
   excluded, lost work included), and `cuda_gpu_s` the child's CUDA-event seconds for the
   caps. An attempt that ended without a new checkpoint lost its work and is charged to
   `reserve/lost`. The thermal re-bench charges itself, under the next free attempt number
   (05 P1), so the queue does not charge it twice. *Why charge failures:* "spent" means GPU time
-  that is gone, whether or not the run produced a result.
+  that is gone, whether or not the run produced a result. *A CPU queue cannot charge the real
+  ledger (ledger ruling from the final review, M2):* `tools/runqueue.py --device cpu` refuses to
+  start with the default `--budget results/budget.csv` and needs an explicit scratch ledger.
+  *Why:* on the CPU the loop's meter measures CPU seconds, the ledger has no device column, and
+  a forgotten flag in a rehearsal would put CPU seconds into the GPU-hour totals that the
+  spend tests read.
+
+#### The run child (`runner.run`, as built; ledger rulings for Task 14b and 15b; Flag 22)
+
+Every training run, from the queue, from the smoke or by hand, goes through one entry point:
+
+```text
+python -I -m jepa_mu.runner.run <run_id> [--preflight-only] [--device cuda|cpu]
+                                         [--data-root P] [--runs-root P] [--smoke-steps N]
+```
+
+The queue starts it as `uv run --frozen --offline --no-sync python -I -m jepa_mu.runner.run
+<run_id> --device ...`, in its own session, with a minimal whitelisted environment
+(`runner.queue.child_env`: `HOME`, `PATH`, `TZ=UTC`, `CUBLAS_WORKSPACE_CONFIG`,
+`JEPA_MU_QUEUE_COMMIT`, and `CUDA_VISIBLE_DEVICES=""` on the CPU; no thread count is set,
+which matters only for CPU runs). *Why one entry point:* every check below then holds for
+every run, and the smoke exercises exactly the path the real runs take.
+
+```mermaid
+flowchart TD
+    accTitle: What the run child does, in order
+    accDescr: The child takes the run lock first and refuses without writing if another process holds it. It then sets CUBLAS_WORKSPACE_CONFIG and, on the CPU, hides the GPU, before torch is imported. It runs the preflight with the child's own run-directory checks, writes status running, copies the config and writes meta.json, starts the GPU sidecar on CUDA, trains, and finishes by writing train_summary.json, meta.json's end time, status evaluating, and status done with its exit record. A preflight refusal exits 3 after recording the exit code in status.json, except a refused test-only skip, which writes nothing beyond the lock.
+
+    lock["step 1: take runs/id/.run.lock<br/>held: RUNLOCK, exit 3, nothing written"]
+    env["step 2: CUBLAS_WORKSPACE_CONFIG, and on cpu<br/>CUDA_VISIBLE_DEVICES empty, before torch"]
+    pf["step 3: preflight PF01-PF11<br/>plus RUNCFG and RUNDEV"]
+    run["step 4: status running, with the child's identity"]
+    files["step 5: config.yaml copy, meta.json with this start"]
+    side["step 6: GPU sidecar, CUDA only"]
+    train["step 7: train, JepaArm or SupArm"]
+    fin["step 8: train_summary.json, end_utc,<br/>evaluating, done plus exit record"]
+    ref["exit 3, exit code recorded<br/>a refused test skip writes nothing"]
+
+    lock --> env --> pf
+    pf -->|any line fails| ref
+    pf -->|passes| run --> files --> side --> train --> fin
+```
+
+- **The run lock comes first.** The child takes an exclusive `flock` on
+  `runs/{run_id}/.run.lock` before it reads or writes anything else, and holds it until it
+  exits. A child that cannot take it prints `PREFLIGHT-FAIL RUNLOCK <detail>` and exits 3
+  **without writing `status.json`**, because the holder is that run's writer (one writer per
+  file, above).
+- **The environment before torch.** `CUBLAS_WORKSPACE_CONFIG=:4096:8` is read by cuBLAS when
+  CUDA initializes, so it cannot be set later (§6.2). On the CPU, `CUDA_VISIBLE_DEVICES=""`,
+  because on this laptop even a CPU optimizer step creates a CUDA context while a GPU is
+  visible, and that context would trip the next run's PF10.
+- **The run directory's own preflight lines.** PF01–PF11 check the machine and the repository;
+  the child adds checks on the run directory, in the same form and with the same exit 3:
+  - `RUNCFG`: an existing `config.yaml` copy is not byte-identical to the committed
+    `configs/runs/{run_id}.yaml`. *Why:* PF07 proves the committed file is the pinned one,
+    but a restarted run reads its copy. If the committed file was regenerated after the run
+    started, PF07 passes and the checkpoint identity (which hashes the copy) matches too, so
+    the run would resume under the old bytes while its id names the new ones.
+  - `RUNDEV`: the device differs from an earlier start's in `meta.json`'s `starts` (a run
+    trains on one device from its first step, since CPU and GPU numerics differ); or this is a
+    CUDA start of a run directory whose earlier start skipped its preflight (a test directory
+    must never become a GPU run); or `meta.json` cannot be read (torn, hand-edited, missing
+    `starts`). *Why a refusal and not a crash for the last case:* a crash is retried, and the
+    retry would crash the same way (ledger, Task 14b re-review minor, fixed in Task 15b).
+  - `TESTSKIP`: the test-only skip below, used where it is not allowed.
+- **The test-only preflight skip.** The real preflight cannot pass in a test (it runs
+  `nvidia-smi`, wants AC power, a clean tree and a recorded baseline), so the end-to-end tests
+  need a way past it: the environment variable `JEPA_MU_TEST_SKIP_PREFLIGHT=cpu-only-test`.
+  Four things keep it out of production. The queue's `child_env` never forwards it. It is
+  honoured only with `--device cpu` and a run directory outside `<repo>/runs`; any other use is
+  `PREFLIGHT-FAIL TESTSKIP`, exit 3, writing nothing beyond the lock. RUNDEV refuses a later
+  CUDA start of a skipped directory. And a skipped run says so: `"preflight":
+  "skipped-test-only"` in `meta.json`, a WARNING on stderr and a `note` event. *Why "outside
+  `runs/`" (14b I1):* a CPU rehearsal inside `runs/` would feed CPU timings to P1, or be
+  resumed later on the GPU.
+- **The smoke mode, `--smoke-steps N`** (1 ≤ N ≤ 200; ruling 15b r1). It cuts the horizon in
+  memory only: in the config that was read it replaces `horizon.max_steps` with N and
+  `checkpoint.force_epochs` with `(1,)`, so a dataset with fewer than N steps per epoch
+  checkpoints mid-run, where the smoke's kill lands. The run directory's `config.yaml` stays
+  the committed bytes, so PF07 and RUNCFG hold as for any run. *Why not a shrunk config file
+  or the test skip:* PF07 and RUNCFG would rightly refuse the file, and the skip is CPU-only
+  and skips every check, while the smoke's point is the real preflight on the GPU. The guards:
+  it is a usage error (exit 2, before any file is written) unless the run directory, resolved
+  with its symlinks, lies under `<repo>/runs/smoke` (or, for tests outside `<repo>/runs`,
+  under consecutive `runs/smoke` components), so a real run directory can never be truncated.
+  `meta.json` records `"smoke_steps": N` at the first start, and a restart with a different
+  or missing value is exit 2, because the checkpoint identity is the same for both horizons.
+  The queue's `child_command` cannot produce the flag (a test checks every P1 row), and
+  `analysis.p1` refuses a run directory whose meta records it.
+- **`--preflight-only`** makes the same decision a start would (the checks, or the test-only
+  skip under its conditions, or a TESTSKIP refusal), prints it and exits 0 or 3. It takes no
+  lock and writes nothing, not even the run directory, because an empty run directory would
+  make the queue halt on an "orphan". The smoke runs it once before it creates anything.
+- **Exit codes and the exit record.** Exceptions map to the table above: a returned outcome
+  (`diverged` included) 0; a config that cannot be read or an arm with no trainer 2; a data
+  `IntegrityError` while loading 3; `IdentityMismatch` 4; CUDA OOM 5; `CheckpointCorrupt` 6;
+  anything else propagates as a crash (exit 1). On every exit after the lock, except a refused
+  test skip, the child's last act is to record `exit_code`, `exit_cause` and its final
+  `cuda_gpu_s` in `status.json`. On an exit 4, 5 or 6 the status's `cuda_gpu_s` may lag the
+  true value by about one epoch's metered seconds plus the heartbeat throttle (ledger 14b c2,
+  M2): accepted, because the cap clock lives in the checkpoint and the budget charges wall
+  time, so no decision reads the lagging value.
 
 ### 8.2 Suspend/resume and power
 
@@ -1057,9 +1380,9 @@ line 32).**
 R1–R20 (`docs/superpowers/plans/2026-11-19-phase2-train-stack.md`), the Phase-2 ledger's
 `Ruling:` lines (`.superpowers/sdd/2026-11-19-phase2-train-stack/progress.md`, a local working
 file) and the machine facts in digest 06 §0. The queue, `runner.run`'s `main`, the epoch loop
-and the smoke tool were still being written or reviewed when this was written, so their
-sections state the contract from the rulings and must be re-read against the code when it
-lands. No binding research file is edited.
+and the smoke tool were then still being written or reviewed, so these flags stated their
+contract from the rulings; Task 16c re-read those sections against the merged code (Flags 22
+and 23). No binding research file is edited.
 
 16. **TensorBoard is dropped (§1.2, §4, §8.3; R2).** The `tb/` directory, the "TensorBoard as a
     window" bullet and the "added in the task that first logs scalars" sentence are gone; the
@@ -1109,3 +1432,45 @@ lands. No binding research file is edited.
     the disk watchdog's second limit on the project's own footprint (warn 50 GB, halt 58 GB),
     because the free-space rule cannot fire on a disk with ≈ 450 GB free; and Phase 2's GC of
     `prev.pt` only.
+
+**Added 2026-11-19 (Phase 2, Task 16c: the docs re-read against the merged stack;
+adjudication in `99-redteam-report.md` §7, items 13 onward).** Sources: the module docstrings
+of `runner/run.py`, `runner/queue.py`, `runner/smoke.py`, `runner/p1.py`, `tools/smoke.py`,
+`tools/eval_timing.py` and `train/loop.py` on `phase2-train`, the ledger rulings made after
+Task 16a (including those on the final whole-branch review, whose code fixes land separately),
+and the determinism debugging report. No binding research file, prereg file, config or code is
+edited.
+
+22. **The supervision stack as merged (§2.1, §4, §7.1, §7.2, §8.1).**
+    - *§2.1:* the "still being written" sentence is gone; `runner/run.py` locks, preflights,
+      trains and records, and evaluation is Phase 3.
+    - *§4:* the run-directory tree gains `.run.lock`, `child.log` and the `meta.json` fields;
+      `train_summary.json` holds every `RunOutcome` field plus `run_id`, `kind`, `spe`,
+      `device`, `end_utc`, `thermal`, and Arm S's `plateau_epoch` and `share_of_ceiling`, and is
+      written before status `evaluating`. It holds no P1 timing statistic: `analysis.p1`
+      computes those from the logs (14b c5).
+    - *§8.1:* the status diagram's finish order (summary, `evaluating`, `done` with the exit
+      record in one write); the `gc` edge is not taken in Phase 2; heartbeats per validation
+      batch; exit 3 includes `data_integrity` (14b M3); the run child's subsection (RUNLOCK
+      first, RUNCFG, RUNDEV including an unreadable `meta.json`, TESTSKIP and the test-only skip
+      outside `<repo>/runs` (14b I1), `--smoke-steps` (15b r1), `--preflight-only`).
+      *Superseded from Flag 18:* "a blocked signal window" is a held one (caught and replayed
+      by temporary handlers), because a blocked mask is inherited across exec (14a deviation).
+      The two residual races are stated, the first with the consequence the final whole-branch
+      review corrected (a halted queue, two writers of one `status.json`, one run uncharged;
+      never two trainers). A CPU queue refuses the real budget ledger (final review M2).
+    - *§7.2, from the final whole-branch review:* any `determinism_warning` event on any shape
+      fails the smoke (I1), a finding for the user to rule on; a crashed `--preflight-only`
+      child is a crash, not a refusal (M3).
+    - *§7.1, §7.2:* the resume test has `[cpu]` and `[cuda]` variants; the smoke is described as
+      built, with the why of each piece, and its estimate is about 0.5–2 h of wall time for 50
+      shapes (the old "~15 min" assumed ≤ 12 shapes). `results/smoke/p1.json` is not yet read
+      by any code, so "the smoke passed on this commit" is a procedure, not a check.
+23. **An open risk: one unreproduced CPU training divergence (§7.1; ledger determinism
+    ruling).** Two identical CPU processes once differed in the last bit under load, with the
+    RAM-backed `/tmp` 92 % full; 96 fresh processes and 20 of 20 test runs were clean
+    afterwards. One mechanism was found (a failed MKL work-buffer allocation silently changes
+    SGEMM bits, and `MKL_CBWR` does not prevent it), but its trigger was not shown. The bitwise
+    test is kept unchanged. GPU training runs on cuBLAS, which the smoke checks; the CPU
+    evaluation work shares the CPU SGEMM path. Mitigation: keep `/tmp` well below full. The
+    user can read the kernel log for the window (review page item 9).

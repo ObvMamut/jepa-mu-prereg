@@ -1251,10 +1251,11 @@ How to read these lines:
   item 2), and so is R16 (item 3). If the user rejects one, it becomes an amendment-0 entry
   (`prereg/amendment-0-g1-confirmations.md`, tag `prereg-v1.0.1`) before any GPU run. The
   TensorBoard drop reads `constraints.md` line 60 and is user item 8.
-- **What is a contract, not code.** The epoch loop and its fix round, Arm S, `runner.run`'s
-  `main`, the queue and the smoke tool were not all merged when this was written. Lines that
-  describe them adjudicate the *contract* in the rulings, and a residual risk (§9) records
-  that the docs must be re-read against the code when it lands.
+- **What was a contract, not code.** The epoch loop and its fix round, Arm S, `runner.run`'s
+  `main`, the queue and the smoke tool were not all merged when items 1–12 were written, so
+  those lines adjudicate the *contract* in the rulings. All of it is merged now
+  (`phase2-train`), and Task 16c re-read the docs against it; items 13 onward adjudicate the
+  rulings made after Task 16a, and the §9 residual on doc drift is closed.
 - The binding hierarchy is unchanged. No binding research file, prereg file, config or
   gate-ledger entry was edited, and no hypothesis, threshold or μ byte changed.
 
@@ -1282,7 +1283,9 @@ How to read these lines:
    :118, :135, :136): the row before the checkpoint; the stop-time durations in the `stop`
    event; `mediators.jsonl` never rewritten. R9 (cut back, then append, and `events.jsonl`
    never cut) is **ACCEPT, pending the user's review** (item 2). Its cost if rejected is a
-   log-format amendment.
+   log-format amendment. *Re-read against the merged loop in Task 16c (02 Flag 20):* the
+   code follows the contract; the §8.6 diagram lost a "wait for pending snapshot writes"
+   step that never existed and gained the `primary` record of the stop phase.
 4. *02 Flag 18 — seeds and the sweep (02 §7.3, §4.2):* **ACCEPT** R3 (P1 cell id = 1000 + the
    prediction row; jepa 0, sup 1, rand 2; the smoke pair keys on 1009). The parked item
    (ledger :71: the sweep's "probe seed 0 only" needs a `run_protocol` entry point) is
@@ -1321,6 +1324,9 @@ How to read these lines:
      the launch record, which closes a reproduced double-trainer race; a per-run `flock`;
      the child records its own exit code for an adopted child.
    - Every attempt is charged, including the lost ones.
+
+   *Superseded in part (item 16):* the signals are held by temporary handlers and replayed,
+   not masked, because a blocked mask is inherited across exec.
 10. *06 Flag 19 — preflight and fingerprint (06 §1.3, §7.3):* **ACCEPT**:
     - The Task 12 review rulings (ledger :74, :75, :89): PF05 runs
       `--frozen --offline --no-sync` and is evaluated last, because the review found that
@@ -1345,6 +1351,117 @@ How to read these lines:
     - the disk watchdog's footprint limit (warn 50 GB, halt 58 GB), because the free-space
       rule cannot fire on a disk with ≈ 450 GB free (D12)
     - Phase 2's GC of `prev.pt` only
+
+**Added 2026-11-19 (Phase 2, Task 16c: the rulings made after Task 16a, against the merged
+code on `phase2-train`).** Each line adjudicates one ledger ruling made after the Task 16a docs
+round, and names the doc flag that now describes it (02 Flag 20, 05 Flag 21, 06 Flags 22–23).
+The same caveat holds: these record controller rulings, most made with a review open; they are
+not a fresh red-team pass. No binding research file, prereg file, config or gate-ledger entry
+was edited.
+
+13. *02 Flag 20 — Arm S's ceiling (02 §1.7, §2.2; ledger :160, ruling T10 c1):* **ACCEPT**. The
+    loop's ceiling is `horizon.max_epochs`, and `SupArm` refuses a compute-capped config unless
+    `max_epochs = 3 × schedule_epochs` (prereg/preregistration.md:2030). The P1 pilots' ceiling
+    is the slot's planned epoch cap (prereg/preregistration.md:2259), so the loop must not
+    compute 3 × itself. **Requirement for Phase 3:** the grid's S-config generator writes that
+    value whenever it sets `compute_cap_gpu_s`.
+14. *(tests only) — the one-thread pin (ledger :161, ruling T10 c2):* **ACCEPT**. Task 9's
+    micro-batch gradient test pins torch to one thread, because fp32 summation order depends on
+    a thread count that earlier tests change. No doc text depends on it.
+15. *02 Flag 20 — what Arm S's tests cover (02 §2.2; ledger :162, ruling T10 c3/c4):*
+    **ACCEPT**. The compute cap is tested in-process only, since CPU "GPU-seconds" are wall
+    clock and differ between processes; the resume case uses an injected fixed epoch time. Raw
+    test-split accuracy is not computed (R15). `cap_residual_s` is **DEFERRED to Phase 3**.
+16. *06 Flag 22 — how the queue holds signals (06 §8.1; ledger :141, the 14a deviation):*
+    **ACCEPT** temporary handlers that catch and replay SIGINT, SIGTERM and SIGHUP from launch to
+    the launch record, instead of the plan's `pthread_sigmask`. *Why:* a blocked mask is
+    inherited across fork and exec (verified, `SigBlk 0x4003`), so every trainer would have
+    ignored the queue's hang-kill SIGTERM. The double-trainer race stays closed; SIGKILL is
+    covered by the run lock (item 29). Item 9's "signal mask" is superseded.
+17. *06 Flag 22 — the test-only preflight skip (06 §8.1; ledger :170, :180, :189, ruling 14b
+    I1):* **ACCEPT**. The skip is honoured only on the CPU and outside `<repo>/runs`, never
+    forwarded by the queue, and marked in `meta.json`, on stderr and in `events.jsonl`; any
+    other use is `PREFLIGHT-FAIL TESTSKIP`. RUNDEV refuses a device change, a CUDA start after a
+    skipped one, and (the 14b re-review minor, fixed in 15b) an unreadable `meta.json`.
+18. *02 Flag 20 — run-wide peak VRAM (02 §8.2; ledger :181, ruling 14b I2):* **ACCEPT**. The
+    checkpoint counters carry the running maximum, and the outcome is max(restored, this
+    process). *Why:* P1 picks the micro-batch against 3.3 GiB from this number, and a replayed
+    stop reported only the replaying process's peak. The checkpoint gains one key with no
+    version bump; no checkpoint existed outside tests.
+19. *05 Flag 21 — bench flags (05 P1; ledger :182, ruling 14b M1):* **ACCEPT**. Each
+    `BENCH_COMMANDS` entry declares the operational flags its tool accepts; the eval-timing
+    tool takes `--device`, `--data-root` and `--runs-root`, the re-bench `--budget`.
+20. *06 Flag 22 — corrupt data is a refusal (06 §8.1; ledger :183, ruling 14b M3):* **ACCEPT**.
+    A `data.registry.IntegrityError` while loading exits 3 with cause `data_integrity`, which
+    blocks the queue. *Cost if wrong:* one fewer retry.
+21. *06 Flag 22 — status-only lags (06 §8.1; ledger :171, :184, rulings 14b c2, M2/M5):*
+    **ACCEPT**. `status.json`'s `cuda_gpu_s` may lag by about one epoch's metered seconds plus
+    the throttle on exits 4/5/6 (the cap clock is the checkpoint's); M5 concerns only a
+    hand-restart of a finished run.
+22. *06 Flag 22 — the smoke mode (06 §7.2, §8.1; ledger :176, :206, rulings 15b r1, M3/M4/M6):*
+    **ACCEPT** `--smoke-steps N`: in-memory `max_steps = N` and `force_epochs (1,)`, legal only
+    in a resolved run directory under `<repo>/runs/smoke`, recorded and guarded in `meta.json`,
+    never emitted by the queue, refused by `analysis.p1`. *Why:* the first GPU contact must
+    pass the real preflight and RUNCFG on the committed configs.
+23. *06 Flag 22 — how the CPU rehearsal ran (ledger :177, ruling 15b r2):* **ACCEPT**. A scratch
+    driver used `run_queue`'s launch and preflight seams, with the children on the CPU-only test
+    skip, because PF11 cannot pass before the user records the baseline. *Not covered:* the
+    real preflight through the queue (covered by the Task 14b tests and the fake-`nvidia-smi`
+    check of item 10).
+24. *(rehearsal only) — the smoke pair in the rehearsal (ledger :178, ruling 15b r3):*
+    **ACCEPT**. `-muhi` was added beside `-mulo`, so `g2_verdict` had its pair.
+25. *06 Flag 22 — GPU determinism in the smoke (06 §7.1, §7.2; ledger :197, :203, rulings 15b C4,
+    I1):* **ACCEPT**. The two-process resume test gains a `[cuda]` case, run by the smoke
+    through `pytest -m gpu` with a JUnit report (a skip is not a pass), sequentially (one CUDA
+    trainer at a time on the 4 GB card), recorded as `determinism_gpu`, and gating the pass.
+26. *06 Flag 22 — wait for the killed group (06 §7.2; ledger :198, ruling 15b C3):* **ACCEPT**.
+    Child 2 starts only once child 1's process group is empty, so its PF10 never sees a
+    dying context.
+27. *06 Flag 22 — smaller smoke rulings (06 §7.2; ledger :199, :204, :205, :207, rulings 15b
+    C1/C2/C5, I2, M5):* **ACCEPT**. spe 175 for the anchor (45000 // 256; the addendum's 352
+    was wrong); no thread cap in `child_env` (a CPU-only matter); the rehearsal's limits; partial
+    results survive a crash or Ctrl-C (`pass` false); the up-front `--preflight-only` gate; CUDA
+    Ctrl-C attempts and the probe child are charged.
+28. *06 Flag 23 — one unreproduced CPU divergence (06 §7.1; ledger :187, :194, :195):* **OPEN
+    RISK, ACCEPT** the ruling. Two identical CPU training processes once differed in the last
+    bit under load, with the RAM-backed `/tmp` 92 % full; 96 fresh processes and 20/20 test runs
+    were clean afterwards. A failed MKL work-buffer allocation silently changes SGEMM bits
+    (`MKL_CBWR` does not prevent it), but the trigger was not shown. The bitwise test stays
+    unchanged, with no masking. GPU training uses cuBLAS, which the smoke checks; the CPU
+    evaluation work shares the exposure. Mitigation: keep `/tmp` well below full. The user's
+    kernel-log check is review page item 9.
+29. *06 Flag 22 — the residual queue races (06 §8.1; ledger :142, :143, :153, :214):* **ACCEPT
+    as residual, with the consequence the final whole-branch review corrected (its parked
+    item (d))**. The run lock is the child's first act, and a locked child exits 3 without
+    writing. If the queue is SIGKILLed between a launch and its launch record and a human
+    restarts it within the child's ≈ 1–2 s interpreter startup, reconcile can launch a second
+    child. The lock guarantees never two trainers; but if the *first* child wins the lock, the
+    queue reads the second's RUNLOCK exit as a refusal, writes `blocked` into `status.json`
+    while the first child is alive (two writers), halts, and that run's GPU time is never
+    charged. The earlier note ("one extra counted attempt") understated it. *Fix, if ever
+    needed:* treat RUNLOCK as "adopt the holder". Separately, a hand-started run in the
+    sub-millisecond before a launch can leave a `status.json` for a human (ledger :143).
+30. *02 Flag 20, 05 Flag 21 — the Task 16a report's rulings (ledger :148–:151):* **ACCEPT**. The
+    timing configs record `epoch_cap` (c2a); Arm S at its ceiling records `hard_ceiling`, which
+    Phase 3's `results.csv` maps to `epoch_cap` (c2b); R16's eval-timing pass is the queue row
+    `p1-evaltiming` (c2c); the ledger is copied into `docs/superpowers/ledgers/` at the end
+    (c3, the controller's step).
+31. *06 Flag 22, 05 Flag 21 — the Task 14b concerns (ledger :172, :173, rulings 14b c3, c5):*
+    **ACCEPT**. `p1-evaltiming` writes no heartbeat and is charged its wall time to `row1/eval`,
+    under the bench timeout; the four docs discrepancies are the ones Task 16c fixed.
+32. *02 Flag 20 — the Task 9 and Task 10 fix-round minors (ledger :139, :164):* **ACCEPT**. EMA
+    momentum holds at m_end past S; `validate(on_batch)` beats once per validation batch;
+    a non-finite logit makes Arm S's top-1 NaN, so `diverged` can fire.
+33. *06 Flag 22, 02 Flag 20 — the final whole-branch review (ledger :214–:217):* **ACCEPT** its
+    rulings; their code fixes land separately from this docs pass. (I1) The smoke counts each
+    shape's `determinism_warning` events, records them as `determinism_warnings` (count and
+    distinct messages), and fails on any nonzero count; a failure is a finding for the user
+    (accept the residue with a ledger entry, or replace the op). *Why:* the GPU bitwise test
+    covers only two Arm P FordA configs. (M1) A replayed stop's checkpoint time is read from
+    the stopping checkpoint's event. (M2) `tools/runqueue.py --device cpu` refuses the default
+    ledger `results/budget.csv`. (M3) A crashed or timed-out `--preflight-only` child is
+    reported as a crash, not a refusal. (M4) **DEFERRED to the user, as a documented manual
+    procedure:** P1 has no scripted micro-batch fallback (review page item 12).
 
 ---
 
@@ -1518,13 +1635,22 @@ How to read these lines:
 - experiment-design §1's "github soundata mirror" vs 03's canonical
   `soerenab/AudioMNIST`: 03's verify-URL-at-download + pinned-commit procedure covers
   either origin; whichever resolves is hashed and frozen.
-- *Added 2026-11-19 (Phase 2, §7).* Parts of 02 §8.6, 06 §4 and 06 §8.1 describe code that
+- *Added 2026-11-19 (Phase 2, §7).* Parts of 02 §8.6, 06 §4 and 06 §8.1 described code that
   was not yet merged when they were written: the epoch loop's fix round, Arm S,
-  `runner.run`'s `main`, the queue, `tools/status.py` and the smoke tool. They state the
-  contract from the rulings. The risk is a doc that drifts from the code, so the controller's
-  closing step re-reads those sections against the merged code before P1, and any difference
-  becomes a dated fix. Smaller residuals from the same pass: whether polkit grants
+  `runner.run`'s `main`, the queue, `tools/status.py` and the smoke tool. They stated the
+  contract from the rulings. *Closed by Task 16c (§7 items 13 onward):* those sections were
+  re-read against the merged code on `phase2-train`, and each difference is a dated fix
+  (02 Flag 20, 05 Flag 21, 06 Flags 22–23). Smaller residuals from the same pass: whether polkit grants
   `handle-lid-switch` to the user's session is untested (06 §8.2); a `last.pt` whose zip
   CRCs are clean but that torch cannot load is still rotated over `prev.pt` (02 §8.3, outside
   the Task 6 ruling's scope); and the laptop's clock is unsynchronized until the user decides
   on NTP (06 §8.2).
+- *Added 2026-11-19 (Phase 2, Task 16c).* Four residuals that the merged code carries
+  knowingly. (1) One unreproduced bitwise divergence of two identical CPU training processes
+  (§7 item 28; 06 §7.1). (2) A SIGKILL of the queue before its launch record, plus a hand
+  restart within the child's interpreter startup, can halt the queue with two writers on one
+  `status.json` and one run's GPU time uncharged; never a second trainer (§7 item 29; 06
+  §8.1). (3) No code reads `results/smoke/p1.json`, so "the smoke passed on the commit that
+  runs P1" is a procedure the user follows, not a preflight check (06 §7.2). (4) The
+  micro-batch fallback for an OOM in P1 is a manual procedure of about 1 h (§7 item 33; review
+  page item 12).

@@ -523,13 +523,44 @@ them with measured ones. "QC gate" = the standard per-phase checklist in §5.5.
     (≈ 2 min, an estimate, like every shape run's). (2) An eval-timing pass on both smoke runs' weights:
     pooled extraction of train and val, then the 9 linear CPU fits on train scored on val;
     only seconds are kept. *Why:* row 13 (evaluation) otherwise enters G3 at its planning
-    value, unmeasured (digest 04 G21). Both change no protocol and can be dropped.
-  - *The queue (`configs/queues/p1a.csv`).* Row 0 is `p1-rebench`, so it can start on a cold
-    GPU. The smoke pair comes next, before any timing, because a G2 code fix would invalidate
-    every later timing. Then the 8 timing runs, then the 41 shape runs. `p1b.csv`, the 8
-    plateau pilots, follows the tabular time-caps. `max_resumes` is 1 for timing and shape
-    rows, because a crash that recurs on one re-run makes the slot infeasible (A12); 3 for the
-    smoke pair and the pilots (06 §8.1); 0 for the re-bench.
+    value, unmeasured (digest 04 G21). Both change no protocol and can be dropped. The pass
+    loads each smoke run's `primary.pt` (its best-epoch weights; `analysis.p1.eval_timing`),
+    while the plan's R16 says "final checkpoints". Only seconds are kept, so the choice of
+    weights file is not expected to matter; the code is followed here, and the difference is
+    noted for the controller (Flag 21).
+  - *The queue (`configs/queues/p1a.csv`, 53 rows; as built, ledger rulings from the Task 16a
+    report and the Task 14b review; Flag 21).*
+
+    | Order | Row | Kind | `depends_on` | `max_resumes` | Budget category |
+    |---|---|---|---|---|---|
+    | 0 | `p1-rebench` | bench | none | 0 | `row3/rebench` |
+    | 1, 2 | the smoke pair `-mulo`, `-muhi` | train | none | 3 | `row2/smoke-pair` |
+    | 3 | `p1-evaltiming` | bench | both smoke runs | 1 | `row1/eval` |
+    | 4–11 | the 8 timing runs | train | none | 1 | `row1/timing` |
+    | 12–52 | the 41 shape runs (40 + R16's anchor B3) | train | none | 1 | `row1/shape` |
+
+    - *Why this order.* The re-bench comes first so it starts on a cold GPU. The smoke pair
+      comes before any timing, because a G2 code fix would invalidate every later timing.
+      `p1b.csv`, the 8 plateau pilots, follows once the tabular time-caps exist.
+    - *Why `max_resumes` differs by row.* 1 for timing, shape and eval-timing rows, because a
+      crash that recurs on one re-run makes the slot infeasible (A12); 3 for the smoke pair and
+      the pilots (06 §8.1); 0 for the re-bench, which cannot resume on a cold GPU.
+    - *The eval-timing row (R16).* `p1-evaltiming` is the bench row that runs
+      `tools/eval_timing.py --i-confirm-gpu`, which calls `analysis.p1.eval_timing` on both
+      smoke runs' `primary.pt` and writes the seconds to `results/p1/eval_timing.json`. It is
+      the queue's only dependency: it reads both smoke runs' weights, so a failed smoke run
+      holds it back instead of letting it fail on a missing file. It writes no `status.json`
+      heartbeat (like the re-bench), the queue's bench timeout supervises it, and the queue
+      charges its wall time to `row1/eval`; the tool charges nothing itself.
+    - *Which flags a bench row gets (14b M1).* Each bench row's tool is declared in
+      `runner.queue.BENCH_COMMANDS` as a `BenchCommand(argv, flags)`, and the queue forwards
+      only the operational flags that tool accepts: `--budget` for the re-bench, which charges
+      itself, and `--device`, `--data-root` and `--runs-root` for the eval-timing pass, so a
+      `--device cpu` rehearsal queue runs it on the CPU. *Why:* a tool given a flag it does not
+      define exits 2, which the queue reads as a refusal and stops on.
+  - *How an S pilot reports its ceiling.* A pilot that never plateaus stops at its
+    `max_epochs` and records `stopped_by = hard_ceiling`, Arm S's name for its epoch horizon
+    (02 §1.7); a shape run records `max_steps`.
 - **Gate G2 (go/no-go):**
   - All 8 slots measured; any slot that fails to download/parse → pre-listed alternate
     substituted (logged; its prediction is already filed per §4.2).
@@ -1448,3 +1479,20 @@ frozen.
     pass's step horizon). At one Arm S boundary the priority is plateau > compute_cap >
     hard_ceiling. `results.csv` rows are Phase-3 work; the enum is fixed now so that P1's
     `train_summary.json` files already use it.
+
+**Added 2026-11-19 (Phase 2, Task 16c: the P1 queue as merged; adjudication in
+`99-redteam-report.md` §7, items 13 onward).** Sources: `runner/p1.py`, `runner/queue.py`,
+`tools/eval_timing.py` and `analysis/p1.py` on `phase2-train`, and the ledger rulings made
+after Task 16a. No threshold, hypothesis or filed prediction changes.
+
+21. **The eval-timing row and the bench flags (P1 queue; R16, ledger rulings from the Task 16a
+    report and the Task 14b review).** R16's eval-timing pass is the queue row
+    `p1-evaltiming` (order 3, kind `bench`, depending on both smoke runs, `max_resumes` 1,
+    `row1/eval`), which runs `tools/eval_timing.py` and writes `results/p1/eval_timing.json`.
+    `p1a.csv` was regenerated for it; the configs and `MANIFEST-p1` are byte-identical, since
+    the manifest pins configs only. Each bench row declares the operational flags its tool
+    accepts (`BenchCommand`). An Arm S pilot at its ceiling records `hard_ceiling`. The pass
+    times each smoke run's `primary.pt`, where the plan's R16 says "final checkpoints" (open
+    for the controller; only seconds are kept). Flag 19's
+    queue bullet ("re-bench first, then the smoke pair, the timing runs and the shape runs")
+    gains the eval-timing row after the smoke pair.

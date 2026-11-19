@@ -15,21 +15,76 @@ and its price before the data that could tempt a change exists.
 | **Before P1** | 1–3: confirm or reject readings of frozen text | ≈ 40 min of reading | an amendment-0 entry only if you reject one |
 | **Before P1** | 4–7: lid, package holds, clock, how the queue starts | ≈ 10 min to decide, ≈ 5 min of root commands | the P1 baseline and the queue's launch command |
 | **Before P1** | 8: TensorBoard is dropped | 2 min | nothing; it is already the default |
-| Before P2, not P1 | 9: three evaluation rules to pre-declare | ≈ 15 min | the Phase-3 plan |
-| Optional | 10: implementation-time rulings with a cost if wrong | ≈ 10 min skim | nothing unless you overturn one |
+| **Before P1** | 9: read the kernel log for the one CPU divergence | ≈ 2 min, one root command | nothing, unless it shows a hardware error |
+| Before P2, not P1 | 10: three evaluation rules to pre-declare | ≈ 15 min | the Phase-3 plan |
+| Optional | 11: implementation-time rulings with a cost if wrong | ≈ 10 min skim | nothing unless you overturn one |
+| Optional, before P1 if you want a safety net | 12: the micro-batch fallback is manual | ≈ 5 min to read | nothing; it says what an out-of-memory run would cost |
 
 The default for items 1–3 is **confirm**. A rejection is not a problem: it becomes a dated
 entry in `prereg/amendment-0-g1-confirmations.md` (tag `prereg-v1.0.1`) before any GPU run.
 It is honest because no benefit data exists yet, so the only thing a rejection can be informed
 by is P0's μ values (prereg §16.4 lead).
 
-**After this page, in order** (`docs/00-PROJECT.md` §3 has the same list): any amendment-0 →
-the package hold, if you choose it → `tools/env_baseline.py --record` → the P1 smoke test on
-the exact commit (`tools/smoke.py --phase p1 --device cuda --i-confirm-gpu`, minutes of GPU) →
-the P1 queue. P1 is ≈ **15.6 GPU-h** estimated (the ~10.4 GPU-h of timing runs, smoke pair and
-re-bench plus the ≈ 5.2 GPU-h timing pass), which is 5.2% of the 300 GPU-h budget. Peak VRAM
-is projected at ≤ 1.82 GiB of the 3.3 GiB usable. These are the plan's estimates, not
-measurements.
+**After this page, in order** (`docs/00-PROJECT.md` §3 has the same list). Run every command
+from the repository root. The prefix `uv run --frozen --offline --no-sync python -I` is the one
+the queue uses for its own children: `--no-sync` stops uv from "repairing" the venv, so nothing
+can quietly fix what the preflight is about to check.
+
+1. **Amendment-0, only if you rejected something in items 1–3.** It is written with you and
+   tagged `prereg-v1.0.1`, before any GPU run.
+2. **The package hold and the clock, if you chose them (items 5 and 6):**
+   `sudo xbps-pkgdb -m hold nvidia linux6.18 linux`, and chronyd allowed to settle. Both come
+   before the baseline, because the baseline records the driver and kernel.
+3. **Record the environment baseline:**
+   `uv run --frozen --offline --no-sync python -I tools/env_baseline.py --record`.
+   It writes `results/env_baseline.json`, which the preflight (PF11) compares against at every
+   launch. Until it exists, every GPU launch is refused, the smoke included.
+4. **The P1 smoke, the first time the code touches the GPU:**
+   `uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device cuda --i-confirm-gpu`.
+   - *What it does:* for each of P1's 50 model shapes it runs about 50 training steps through
+     the real run entry point and the real preflight, kills the run as soon as its first
+     checkpoint exists, and checks that the restart resumes and finishes with finite numbers
+     and peak memory within 3.3 GiB. Then one short process fits one probe per shape, and
+     the GPU version of the bitwise resume test runs. The result is `results/smoke/p1.json`;
+     its time is charged to `reserve/phase-smoke`. The why of each piece is in
+     `docs/architecture/06-engineering.md` §7.2.
+   - *How long (an estimate, nothing on this GPU is measured yet):* about 1–2 minutes per
+     shape, so **roughly 0.5–2 h of GPU wall time** in all, ≈ 0.2–0.7 % of the 300 GPU-h, and
+     not part of P1's 15.6.
+   - *Failures that would be findings, not bugs:* the runs allow an operation that has no
+     deterministic CUDA kernel, with a warning (06 §6.2). The smoke counts those warnings for
+     every shape (`determinism_warnings` in `results/smoke/p1.json`, with the messages), and
+     **any warning on any shape fails the smoke**; the GPU determinism test can also fail for
+     the same reason. Either way the message names the op, and it comes back to you as a
+     question about the study, not as a smoke bug to patch: **accept the residue** with a
+     dated ledger entry (that shape's resumes are then not bit-identical), or **replace the
+     op**. *Why so strict:* the GPU bitwise test covers only two FordA Arm P configs, so for the
+     other shapes these warnings are the only determinism evidence before real runs depend on
+     resuming exactly. *Cost if too strict:* you rule once on a harmless warning.
+   - *Same commit:* the smoke must pass on the commit that runs P1, so commit nothing between
+     the smoke and the queue, or while the queue runs (it stops before its next launch when
+     `HEAD` moves). A note in `results/` or `docs/` can be written and committed afterwards;
+     those paths are outside the preflight's clean-tree check.
+5. **The P1 queue** (item 7 decides how it is started; item 4 decides `--lid`):
+   `uv run --frozen --offline --no-sync python -I tools/runqueue.py --queue configs/queues/p1a.csv --lid inhibit`.
+   Watch it with `uv run --frozen --offline --no-sync python -I tools/status.py --queue configs/queues/p1a.csv`.
+
+P1 is ≈ **15.6 GPU-h** estimated (the ~10.4 GPU-h of timing runs, smoke pair and re-bench plus
+the ≈ 5.2 GPU-h timing pass), which is 5.2% of the 300 GPU-h budget. Peak VRAM is projected at
+≤ 1.82 GiB of the 3.3 GiB usable. These are the plan's estimates, not measurements.
+
+**What the CPU rehearsal showed** (Task 15b, on the CPU, in a scratch directory, nothing written
+under `runs/` or `results/`). Four real P1 rows (the smoke pair, one timing run and one shape
+run) went through the real queue, the real `runner.run` children and real data, with their
+horizons cut to 2 epochs (the shape run to 5 steps). All 4 finished `done`. The queue process
+(a scratch driver around the real queue code) was SIGKILLed mid-epoch and restarted, and the restarted queue **adopted** the child that was
+still training instead of launching a second trainer. The smoke run's mediator snapshots
+landed on exactly the planned steps. The G2 verdict code ran end to end on the two real run
+directories; its answer means nothing at 2 epochs, and it correctly said "not finished". The
+budget ledger got one row per attempt, four in all, with the killed queue's attempt charged
+once. *Not covered:* the preflight (bypassed, because PF11 cannot pass before you record the
+baseline) and a kill of the *child* through the queue (the queue's tests cover it, and the
+smoke kills and resumes one child per shape, outside the queue).
 
 ---
 
@@ -113,7 +168,9 @@ You fixed P1's contents at closure question Q7. Phase 2 added two things.
 
 - *Recommended:* **keep both.** They change no protocol, produce no endpoint and read no test
   split.
-- *Cost:* minutes of GPU. If you drop them, delete their queue rows; B3 and evaluation then
+- *Cost:* minutes of GPU. If you drop them, delete their queue rows
+  (`p1-cifar100-b3-jepa-s0-shape`, and `p1-evaltiming`, the bench row right after the smoke
+  pair that runs `tools/eval_timing.py` once both smoke runs are done); B3 and evaluation then
   enter G3 at planning values. Details: `docs/architecture/05-experiments.md` P1.
 
 ## 4. Lid close during runs (digest 06 D08)
@@ -175,7 +232,7 @@ timestamps in logs and the ledger, which are part of the evidence trail, do care
 ## 7. How the queue starts
 
 - *Recommended:* **start it by hand**, in a terminal or tmux:
-  `uv run --frozen --offline python tools/runqueue.py --queue configs/queues/p1a.csv --lid …`.
+  `uv run --frozen --offline --no-sync python -I tools/runqueue.py --queue configs/queues/p1a.csv --lid …`.
   - *Why:* all state lives in `status.json` files, so a restart after a reboot or a crash
     continues exactly where things stood.
   - *Cost:* if the laptop reboots at night, the GPU idles until you restart the queue.
@@ -205,7 +262,37 @@ line 60 says tracking "stays local (CSV/JSON logs + TensorBoard); no hosted trac
 
 Details: 06 §1.2 and §4.
 
-## 9. Three evaluation rules to pre-declare before P2 (not needed for P1)
+## 9. Read the kernel log for the one CPU divergence (≈ 2 min)
+
+**The fact.** Once, during a full test run on 2026-11-19, two identical CPU training processes
+produced results that differed in the last bit. The machine was heavily loaded, and `/tmp`,
+which lives in RAM here, was 92 % full. It never happened again: 96 fresh processes and 20 of
+20 repeats of the test were identical. The debugging found one way it can happen (when MKL, the
+CPU maths library, fails to get a work buffer, it silently computes a matrix product with
+different rounding), but not what triggered it. The other candidate is a transient hardware
+fault under full load. Telling them apart needs the kernel log, which only root can read.
+
+- *What to run:* `sudo dmesg -T | grep -iE "mce|edac|hardware error|out of memory|oom|allocation"`,
+  and look at **2026-11-19 03:27–03:34 UTC**, which is **04:27–04:34** in local time (UTC+1;
+  `dmesg -T` prints local time). Two caveats: `-T` times can drift after a suspend, so look a
+  little around the window; and if the laptop has rebooted since, that log is gone and the
+  check cannot tell you anything.
+- *Recommended:*
+  - **If it shows hardware errors** (`mce`, `edac`, `hardware error` lines in the window):
+    **stop and investigate before P1.** A CPU or memory fault would threaten every run, not
+    only bitwise equality.
+  - **If it shows nothing, or only out-of-memory lines:** **proceed.** Out-of-memory lines
+    would fit the mechanism found. Either way the bitwise resume test was kept exactly as it
+    was, so a recurrence is caught again, and the P1 smoke checks the GPU's own determinism.
+- *Cost:* ≈ 2 min. *What it means for the study:* GPU training uses a different library path
+  (cuBLAS); the CPU parts of evaluation (the linear probes) share the CPU path, so a rerun of
+  a probe fit could, rarely, differ in its last digits. That matters for "a rerun gives the
+  same bytes", not for any conclusion. *Mitigation:* keep `/tmp` well below full during long
+  CPU work.
+
+Details: `docs/architecture/06-engineering.md` §7.1.
+
+## 10. Three evaluation rules to pre-declare before P2 (not needed for P1)
 
 These come from the Phase-2 evaluation digest (`docs/superpowers/phase2-prep/digests/04-evaluation.md`
 §4). Nothing in P1 reads them. G2 is already covered, because a smoke run that diverges does
@@ -233,13 +320,14 @@ which is why they are listed now.
     Spearman, also disclosed.
   - *Cost:* the same as G6.
 
-## 10. Implementation-time rulings you may want to overturn
+## 11. Implementation-time rulings you may want to overturn
 
 The controller made these while building Phase 2, and each was checked by that task's review.
 They change no hypothesis, threshold or μ value. The line numbers refer to the Phase-2 ledger,
 `.superpowers/sdd/2026-11-19-phase2-train-stack/progress.md`. That file is a local working file,
-excluded from git, and append-only; the controller's closing step should copy it to
-`docs/superpowers/ledgers/`, as Phase 1 did.
+excluded from git, and append-only; the controller's closing step copies it to
+`docs/superpowers/ledgers/2026-11-19-phase2-train-stack.md` (ledger :151), as Phase 1 did, so
+these line numbers resolve in a clone.
 
 | Ruling | Why | Cost if wrong | Ledger |
 |---|---|---|---|
@@ -254,12 +342,44 @@ excluded from git, and append-only; the controller's closing step should copy it
 | The log row is written before the checkpoint, and the stop-time durations go in the `stop` event | a crash between them loses only the row, which the resume rewrites | a one-epoch shift in a timing, which a median ignores | :113, :118 |
 | `mediators.jsonl` is never rewritten; a final or primary role on an existing step is an appended copy | append-only logs | none | :136 |
 | G2 gates on exactly the frozen statistic; a slope point count ≠ 21 is a note, never a fail | the frozen text names no point condition | your ruling later, if a snapshot is missing | :114 |
-| The queue blocks signals between a launch and its record; each run holds a lock file; the child records its own exit code | the review reproduced two trainers on one run directory | one extra counted attempt | :122, :129 |
+| The queue holds signals (catches them and replays them) between a launch and its record; each run holds a lock file, taken first; the child records its own exit code | the review reproduced two trainers on one run directory; a blocked signal mask would have been inherited by the trainer, which would then ignore the queue's hang kill | see the next row | :122, :129, :141, :142 |
+| Accepted race: if the queue is SIGKILLed between a launch and its record and you restart it within the child's 1–2 s startup, it can launch a second child. The lock still allows only one trainer, but if the first child wins, the queue writes `blocked` into that run's `status.json` while the child is alive, halts, and never charges that run's GPU time | it needs a SIGKILL plus a restart within seconds | a halted queue, a `status.json` to correct by hand, a missing budget row; if it ever matters, the fix is to adopt the lock's holder | :153, :214 |
 | The re-bench is charged under the next free attempt number; a setup failure charges nothing | a fixed attempt number could drop a GPU-hour from the ledger | none | :65 |
 | `max_resumes`: 1 for timing and shape runs, 3 for the smoke pair and pilots, 0 for the re-bench | a crash that recurs on a re-run makes a slot infeasible (A12); a re-bench cannot resume cold | a slot marked failed one retry early | :68, :123 |
 | The slow two-process resume test stays in `make check` | it is the resume guarantee the project's rules require | ≈ 2 min per check | :133 |
 | Parked for Phase 3: the LR sweep's "probe seed 0 only" needs an entry point `run_protocol` lacks | nothing in P1 sweeps | none for P1 | :71 |
+| Arm S stops at its config's `max_epochs`; a config with a compute cap must set it to 3 × the P cap, or it is refused | the P1 pilots' ceiling is their P cap (prereg :2259), so the code cannot compute 3 × itself | Phase 3's config generator must write the value | :160 |
+| A non-finite logit makes Arm S's validation accuracy NaN, so the run stops `diverged` | otherwise a broken network got a finite, meaningless accuracy | none | :164 |
+| The run-wide peak VRAM is carried in the checkpoint | P1 picks each micro-batch from it; a restarted run under-reported it | one checkpoint key | :181 |
+| Corrupt processed data stops the queue (exit 3) instead of being retried | it fails the same way on every retry | one fewer retry | :183 |
+| A test-only preflight skip: CPU only, outside `runs/`, never passed by the queue, marked in the run's files | the end-to-end tests cannot pass the real preflight | none | :170, :180 |
+| `--smoke-steps` cuts a run's horizon in memory, only under `runs/smoke/` | the smoke must pass the real preflight on the committed configs | one flag to remove | :176 |
+| The smoke's GPU determinism test runs one trainer at a time, and its probes run in one short-lived child | four CUDA trainers would not fit in 4 GB; a CUDA context in the smoke process would make every later launch fail PF10 | a few more GPU minutes | :203 |
+| The bitwise resume test is kept unchanged after the one CPU divergence (item 9) | loosening it would hide a recurrence | a rare CPU nondeterminism stays undiagnosed until it recurs | :195 |
 
-Where each lives in the specs: `docs/architecture/02-training.md` Flags 15–19,
-`05-experiments.md` Flags 18–20, `06-engineering.md` Flags 16–21, and the adjudications in
+Where each lives in the specs: `docs/architecture/02-training.md` Flags 15–20,
+`05-experiments.md` Flags 18–21, `06-engineering.md` Flags 16–23, and the adjudications in
 `99-redteam-report.md` §7.
+
+## 12. The micro-batch fallback is manual (optional; ≈ 5 min to read)
+
+**The fact.** All 51 P1 configs train with micro-batch 256, the whole batch in one pass. The
+prereg's fallback for running out of GPU memory (A21) is gradient accumulation: the 256-sample
+batch is split into micro-batches of 128 (or 64), the learning rate unchanged, and the
+micro-batch is fixed per (cell, arm) at G3 from P1's measurements. Peak memory is projected at
+≤ 1.82 GiB against the 3.3 GiB envelope, so an out-of-memory error is unlikely. But nothing
+steps down automatically. A P1 row that runs out of memory exits 5, the queue retries it once
+with the same config (`max_resumes` 1), and a second out-of-memory exit marks it `failed`.
+Running it at 128 then takes about an hour of work, because nothing for it exists today: a
+micro-batch suffix in the run-id grammar (`runner/plan.py`, 05 §2.3), a generator flag, a
+regenerated and committed `configs/runs/MANIFEST-p1.sha256` (PF07 checks it), and a queue row.
+
+- *Recommended:* **accept the manual path** (controller ruling, ledger :217).
+  - *Cost:* if a P1 row runs out of memory twice, P1 pauses for about an hour while the
+    fallback is set up with you. The projections say this should not happen.
+- *Alternative:* **script the fallback before P1** (the suffix, the flag, the manifest update
+  and a queue row that depends on the failed one).
+  - *Cost:* about the same hour now, plus its review, for a case that is projected not to
+    occur.
+
+Details: `docs/architecture/99-redteam-report.md` §7 item 33.
