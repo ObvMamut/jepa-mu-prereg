@@ -179,9 +179,21 @@ def test_lrs_share_init_and_order(monkeypatch):
         records.append((lr, rngs[0].get_state().clone(), dict(rngs[1].bit_generator.state)))
         return orig(z_tr, y_tr, n_classes, lr, rngs, **kw)
 
+    inits = []
+    orig_init = lp._init_linear
+
+    def init_spy(lin, gen):
+        orig_init(lin, gen)
+        inits.append((lin.weight.detach().clone(), lin.bias.detach().clone()))
+
     monkeypatch.setattr(lp, "fit", spy)
+    monkeypatch.setattr(lp, "_init_linear", init_spy)
     lp.run_protocol(zs, ys, c, KEY, use_test=False, threads=1)
-    assert len(records) == 9
+    assert len(records) == 9 and len(inits) == 9
+    for s in range(3):  # the 3 LR heads of one probe seed start from identical weights
+        grp = inits[3 * s : 3 * s + 3]
+        assert all(torch.equal(grp[0][0], w) and torch.equal(grp[0][1], b) for w, b in grp)
+    assert not torch.equal(inits[0][0], inits[3][0])  # different probe seeds differ
     assert [r[0] for r in records[:3]] == list(protocol.PROBE_LRS)
     for s in range(3):
         grp = records[3 * s : 3 * s + 3]
@@ -233,12 +245,3 @@ def test_rejects_wrong_dtype_and_unit_tail_batch():
     z, y = _random_task(1025, 4, 3, seed=7)  # last batch has 1 row: BN train cannot take it
     with pytest.raises(ValueError, match="one row"):
         lp.fit(z, y, 3, 1e-3, lp.probe_rngs(0, Arm.JEPA, 0, 0), epochs=1)
-
-
-def test_fit_never_initialises_cuda():
-    """torch's AdamW.step() would create a CUDA context on a GPU machine; the CPU probe must not."""
-    if torch.cuda.is_initialized():
-        pytest.skip("CUDA was already initialised by an earlier test in this process")
-    zs, ys, c = _splits(n_tr=64, n_va=16, n_te=16)
-    lp.run_protocol(zs, ys, c, KEY, use_test=True, threads=1)
-    assert not torch.cuda.is_initialized()

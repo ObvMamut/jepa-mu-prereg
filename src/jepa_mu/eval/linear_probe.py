@@ -134,10 +134,6 @@ def fit(
     head = LinearProbe(d, n_classes)
     _init_linear(head.linear, torch_gen)
     opt = torch.optim.AdamW(head.parameters(), lr=lr, betas=_BETAS, eps=_EPS, weight_decay=0.0)
-    # torch's step() runs a CUDA-graph-capture health check that initialises a CUDA context
-    # whenever a GPU is visible. A CPU probe must not create one (it would take VRAM from a
-    # concurrent run, and the CPU-only test phase forbids CUDA), and there is nothing to capture.
-    opt._accelerator_graph_capture_health_check = lambda: None
     total = total_steps(n, epochs, batch)
     head.train()
     k = 0
