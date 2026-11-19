@@ -324,13 +324,15 @@ def test_supersede_needs_a_higher_amendment_and_keeps_the_old_bytes(out):
     snap = _tree(out)
     assert _grid_put(out, new, supersede={ids[0]}, amendment=2) == []  # idempotent
     assert _tree(out) == snap
-    # A second supersede of the same config needs an amendment above 2. Amendment 3's record
-    # keeps the manifest as amendment 2 left it; amendment 2's record is untouched.
-    with pytest.raises(ValueError, match="amendment"):
-        again = {**new, **_grid_cfgs(2, ids[0], lr=0.0003)}
-        _grid_put(out, again, supersede={ids[0]}, amendment=2)
-    assert _tree(out) == snap
-    _grid_put(out, {**new, **_grid_cfgs(3, ids[0], lr=0.0003)}, supersede={ids[0]}, amendment=3)
+    # R-X12a: the same unfiled amendment 2 may change the config again (a second ladder item);
+    # its record keeps the bytes amendment 2 found, never the intermediate ones. A change under
+    # 3 then records the config and the manifest as amendment 2 left them; 2's record stays.
+    again = {**new, **_grid_cfgs(2, ids[0], lr=0.0003)}
+    assert _grid_put(out, again, supersede={ids[0]}, amendment=2) == [runs / f"{ids[0]}.yaml"]
+    assert (record / f"{ids[0]}.yaml").read_bytes() == old
+    assert (record / GRID_MANIFEST).read_bytes() == old_manifest
+    snap = _tree(out)
+    _grid_put(out, {**new, **_grid_cfgs(3, ids[0], lr=0.00003)}, supersede={ids[0]}, amendment=3)
     third = runs / "superseded" / "amendment-3"
     assert (third / GRID_MANIFEST).read_bytes() == snap[f"runs/{GRID_MANIFEST}"]
     assert (third / f"{ids[0]}.yaml").read_bytes() == snap[f"runs/{ids[0]}.yaml"]
@@ -348,22 +350,47 @@ def test_supersede_needs_a_higher_amendment_and_keeps_the_old_bytes(out):
 
 def test_supersede_numbers_only_grow(out):
     # Minor 6: amendment N must be above every amendment that superseded configs of the same
-    # manifest; the same N again may only finish what it recorded (a resume)
-    ids = ("p2-a-b1-jepa-s0", "p2-b-b1-jepa-s0")
+    # manifest. R-X12a: the newest N stays open to further changes (one ladder activation, many
+    # items) while it is unfiled: a config it has not changed joins its record, but only while
+    # its live bytes are what N's record of the manifest pins (N's starting point), and the
+    # manifest record is never rewritten. Filing is the executor's (runner.grid._check_unfiled).
+    ids = ("p2-a-b1-jepa-s0", "p2-b-b1-jepa-s0", "p2-c-b1-jepa-s0")
     _grid_put(out, _grid_cfgs(1, *ids))
+    runs, record = out / "runs", out / "runs" / "superseded" / "amendment-3"
+    frozen = {i: (runs / f"{i}.yaml").read_bytes() for i in ids}
+    frozen_manifest = (runs / GRID_MANIFEST).read_bytes()
     first = _grid_cfgs(3, ids[0], lr=0.003)
-    _grid_put(out, {**first, **_grid_cfgs(1, ids[1])}, supersede={ids[0]}, amendment=3)
+    _grid_put(out, {**first, **_grid_cfgs(1, *ids[1:])}, supersede={ids[0]}, amendment=3)
     snap = _tree(out)
     with pytest.raises(ValueError, match="below amendment 3"):  # ids[1] is at 1, but 3 acted
         _grid_put(
-            out, {**first, **_grid_cfgs(2, ids[1], lr=0.003)}, supersede={ids[1]}, amendment=2
-        )
-    with pytest.raises(ValueError, match="already superseded"):  # 3 is closed to new changes
-        _grid_put(
-            out, {**first, **_grid_cfgs(3, ids[1], lr=0.003)}, supersede={ids[1]}, amendment=3
+            out,
+            {**first, **_grid_cfgs(2, ids[1], lr=0.003), **_grid_cfgs(1, ids[2])},
+            supersede={ids[1]},
+            amendment=2,
         )
     assert _tree(out) == snap
-    _grid_put(out, {**first, **_grid_cfgs(4, ids[1], lr=0.003)}, supersede={ids[1]}, amendment=4)
+    second = {**first, **_grid_cfgs(3, ids[1], lr=0.003), **_grid_cfgs(1, ids[2])}
+    _grid_put(out, second, supersede={ids[1]}, amendment=3)  # a second item under 3
+    assert {p.name for p in record.iterdir()} == {GRID_MANIFEST, *(f"{i}.yaml" for i in ids[:2])}
+    assert all((record / f"{i}.yaml").read_bytes() == frozen[i] for i in ids[:2])
+    assert (record / GRID_MANIFEST).read_bytes() == frozen_manifest
+    assert genset.verify_record(out, 3, GRID_MANIFEST) == 3
+    # a config hand-edited since amendment 3 began (its pin updated, so the live set checks) is
+    # not what 3 found: refused, nothing written
+    cfg = runs / f"{ids[2]}.yaml"
+    cfg.write_bytes(cfg.read_bytes() + b"# edited\n")
+    pins = read_manifest(runs / GRID_MANIFEST)
+    pins[f"configs/runs/{ids[2]}.yaml"] = hashlib.sha256(cfg.read_bytes()).hexdigest()
+    lines = "".join(f"{digest}  {rel}\n" for rel, digest in sorted(pins.items()))
+    (runs / GRID_MANIFEST).write_text(lines, "utf-8")
+    snap = _tree(out)
+    with pytest.raises(ValueError, match="not as amendment 3's record"):
+        _grid_put(
+            out, {**second, **_grid_cfgs(3, ids[2], lr=0.003)}, supersede={ids[2]}, amendment=3
+        )
+    assert _tree(out) == snap
+    _grid_put(out, {**second, **_grid_cfgs(4, ids[2], lr=0.003)}, supersede={ids[2]}, amendment=4)
     assert genset.record_amendments(out, GRID_MANIFEST) == [3, 4]
 
 

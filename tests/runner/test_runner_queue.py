@@ -2022,6 +2022,23 @@ def test_runqueue_cuda_refuses_any_root(tmp_path, capsys):
 # ----------------------------------------------------------------- rows_state and reconcile
 
 
+def test_rows_state_reads_a_dropped_attentive_bit(tmp_path):
+    """Minor 1 (RD-C6): a P seed-0 final that ladder item 2 re-emitted expects no attentive rows,
+    so its 17 rows and the 6 empty hfix rows of a diverged continuation complete it. Read with
+    the bit the grid froze (true), the same rows leave its 12 attentive slots missing."""
+    root, runs = make_root(tmp_path / "root"), tmp_path / "runs"
+    p0 = "p2-forda-b1-jepa-s0"
+    grid_config(root, p0, amendment=2, attentive=False)
+    (runs / p0).mkdir(parents=True)
+    (runs / p0 / "train_summary.json").write_text(summary(hfix_path=None), encoding="utf-8")
+    rio.stage_rows(runs / p0, jepa_rows(p0) + _RIO.diverged_hfix_rows(p0))
+    rio.commit_staged(runs / p0, root / "results" / "results.csv")
+    row = _grid_row(0, p0)
+    assert q.rows_state(runs / p0, row, root=root) == "committed"
+    grid_config(root, p0)  # the run as the grid froze it
+    assert q.rows_state(runs / p0, row, root=root) == "missing"
+
+
 def test_rows_state_contract(tmp_path):
     """R9, I2: one case per kind and state, through make_rows_state (the reconcile seam)."""
     root, runs = make_root(tmp_path / "root"), tmp_path / "runs"

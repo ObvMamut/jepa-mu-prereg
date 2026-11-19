@@ -582,3 +582,61 @@ def test_rand_measured_is_whole_ledger_wall(tmp_path):
     _stage(runs, "p2-forda-b1-rand-s0", 0.1 * 3600.0)
     proj = budget.phase_projection(ledger, cells, [queue], runs, smoke_h=0.0)
     assert proj.ratios["eval"] == pytest.approx(0.3 / 0.1)
+
+
+def test_r_x12b_bases_count_only_what_an_executor_can_drop(tmp_path):
+    # R-X12b: a ladder basis counts only runs its executor can still change. A started P seed-0
+    # final keeps its attentive probe and its continuation (grid leaves a started run's config);
+    # once any b3-anchor run has started, ladder item 1 is refused (RD-C6, dropped whole or not at
+    # all), so it saves 0 and b3-s0's continuation is item 3's again. The gate block then never
+    # proposes item 1, though RD-D8's prefix still holds it.
+    from jepa_mu.analysis import gate_blocks
+
+    cells, queue = tmp_path / "cells.csv", tmp_path / QUEUE
+    runs, ledger = tmp_path / "runs", tmp_path / "budget.csv"
+    _cells(
+        cells,
+        [
+            ("adult__b1", 8.0, 6.0, 2.0, 1.5, 0.2, 0.2, True),
+            ("cifar100__b1", 3.0, 0.0, 0.0, 0.0, 0.15, 0.2, False),
+            ("cifar100__b3", 3.0, 0.0, 0.0, 0.0, 0.1, 0.2, False),
+            ("forda__b1", 5.0, 4.0, 1.0, 1.0, 0.1, 0.2, True),
+        ],
+    )
+    ids = [
+        "p2-forda-b1-jepa-s0",  # started (a run directory), not done
+        "p2-adult-b1-jepa-s0",
+        "p6-cifar100-b3-jepa-s0",
+        "p6-cifar100-b3-jepa-s1",
+        "p6-cifar100-b1-jepa-s0",
+    ]
+    _queue(queue, ids)
+    (runs / ids[0]).mkdir(parents=True)
+    _h(ledger, "p2-adult-b1-jepa-s0-lrZ", 216.5, "reserve/tuning")  # spent on no queued run
+
+    def project():
+        return budget.phase_projection(ledger, cells, [queue], runs, smoke_h=0.0)
+
+    p0 = project()
+    # item 1: b3 s0 + s1 (3 + 3 h, 2 + 1 probed checkpoints x 0.1 h); item 2: adult's 0.2 h only
+    # (forda's started run keeps its probe); item 3: adult 8 + b1 3, one ckpt each 0.2 + 0.15
+    assert p0.ladder_basis == pytest.approx({1: 6.0, 2: 0.2, 4: 0.0})
+    assert p0.ladder_eval_basis == pytest.approx({1: 0.3, 3: 0.35})
+    assert p0.remaining_s0_p == pytest.approx(11.0)
+    assert p0.total == pytest.approx(216.5 + 22.0 + 1.6)
+    assert budget.ladder_plan(p0.total, budget.ladder_savings(p0)).items == (1,)
+
+    (runs / f"{ids[3]}.failed.1").mkdir()  # b3-s1 has started (a retired attempt, A09)
+    p1 = project()
+    assert p1.ladder_basis == pytest.approx({1: 0.0, 2: 0.2, 4: 0.0})
+    assert p1.ladder_eval_basis == pytest.approx({1: 0.0, 3: 0.45})  # + b3-s0's hfix checkpoint
+    assert p1.remaining_s0_p == pytest.approx(14.0)  # + b3-s0's 3 h
+    assert p1.total == p0.total and p1.remaining == p0.remaining
+    savings = budget.ladder_savings(p1)
+    assert savings[0] == 0.0
+    plan = budget.ladder_plan(p1.total, savings)
+    assert plan.items == (1, 2) and plan.action == "propose"
+    block = gate_blocks.phase_block("p6", p1, plan, {"runs": {}, "flagged": {}, "seed_sd": {}}, "")
+    assert "propose ladder item(s) 2, projected" in block
+    assert "item(s) 1 of the prefix save 0 h" in block
+    assert "item(s) 1, 2" not in block

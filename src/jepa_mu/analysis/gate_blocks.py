@@ -460,12 +460,22 @@ def _ladder_line(proj: Projection, plan: LadderPlan) -> str:
     total = f"{proj.total:.3f} h"
     if plan.action == "none":
         return f"{total} <= {WORKING_CAP_H:g} h: no action"
-    items = ", ".join(map(str, plan.items))
     if plan.action == "propose":
-        return (
+        # R-X12b: RD-D8's prefix may hold an item that saves 0 h (already executed, or ladder
+        # item 1 once a b3 run has started, which its executor refuses); it is never proposed
+        savings = ladder_savings(proj)
+        idle = [k for k in plan.items if savings[k - 1] <= 0]
+        items = ", ".join(str(k) for k in plan.items if k not in idle)
+        line = (
             f"{total} > {WORKING_CAP_H:g} h: propose ladder item(s) {items}, projected "
             f"{plan.after:.3f} h after"
         )
+        if idle:
+            line += (
+                f" (item(s) {', '.join(map(str, idle))} of the prefix save 0 h: nothing left "
+                "that an executor can still drop)"
+            )
+        return line
     if plan.action == "finish_disclose":
         return (
             f"{total} > {WORKING_CAP_H:g} h even after the full ladder ({plan.after:.3f} h), "

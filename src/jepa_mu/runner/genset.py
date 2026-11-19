@@ -72,8 +72,15 @@ ladder item 3's dropped continuation (C G-15). Their bytes change, which the rul
   refuses every queue row, since the filed manifest's pin of the per-phase manifest no longer
   holds.
 * Numbers only grow. N must be above every amendment that already superseded configs of the
-  same manifest. The same N again is only the resume of an interrupted supersede, and may finish
-  only the changes it recorded.
+  same manifest, unless N is that amendment.
+* One unfiled N carries every change one gate makes (ruling R-X12a: 05 makes a ladder
+  activation one numbered amendment, and items 2 and 3 both re-emit a P seed-0 final). N
+  records each config and each per-phase manifest once, at its first change to it, and never
+  rewrites that record; a later change under N starts from the live bytes. So a config that N
+  already changed (:func:`recorded`: its record holds the bytes N's record of the manifest
+  pins) may change again under N, and keeps its record. A config N has not changed may join
+  under N only while its live bytes are still the ones N's record of the manifest pins. Once N
+  is filed, the next change needs N + 1 (``runner.grid._check_unfiled``).
 * A config that is already as given is left alone, so a repeated call is a no-op. A changed
   config not named in ``supersede`` is still refused.
 
@@ -90,6 +97,9 @@ manifest, and nothing else changes:
   to ``runs/superseded/amendment-{N}/{phase}.csv``, then the manifest's record as above, all
   before the first live write. The live queue is rewritten, then the configs are unlinked (each
   only once its record holds its bytes), then the manifest pins the rest.
+* A config N already changed (R-X12a; ladder item 3 then item 1 on P6) keeps the record of
+  its bytes before N, and its live bytes, which N wrote and nothing filed, are unlinked once
+  that record is in place.
 * The number rules are the supersede's, and the same call resumes an interrupted removal byte
   for byte: a removed config already gone must have its record, and so must the old queue.
 """
@@ -213,6 +223,19 @@ def record_amendments(out_root: Path, manifest: str) -> list[int]:
     return [n for n, d in record_dirs(out_root).items() if (d / manifest).is_file()]
 
 
+def recorded(out_root: Path, amendment: int, manifest: str, run_id: str) -> bool:
+    """Amendment ``amendment`` already changed ``run_id``'s config (R-X12a): its record
+    ``runs/superseded/amendment-{N}/{run_id}.yaml`` exists and holds the bytes that N's record of
+    ``manifest`` pins, the bytes before N's first change to it."""
+    out_root = repo_path(out_root)
+    record_dir = out_root / "runs" / SUPERSEDED / f"amendment-{amendment}"
+    record = record_dir / f"{run_id}.yaml"
+    if not record.is_file():
+        return False
+    rel = _rel(out_root / "runs" / f"{run_id}.yaml", out_root.parent)
+    return read_manifest(record_dir / manifest).get(rel) == sha256_file(record)
+
+
 def verify_record(out_root: Path, amendment: int, manifest: str) -> int:
     """Check ``manifest`` as it stood before amendment ``amendment`` (its record in
     ``runs/superseded/amendment-{N}/``); return the number of pins checked (R-T23d).
@@ -244,14 +267,16 @@ class SetPlan:
     """What :func:`apply_set` writes for one set, every byte computed by :func:`plan_set`.
 
     ``writes`` is in write order: superseded records first (the old bytes are kept before
-    anything replaces them), then configs, then the queue. ``removes`` are the removed configs
-    with their records, unlinked after the writes. ``manifest`` is written last, and is None when
-    its bytes do not change or the set pins nothing (P7, R-T23f)."""
+    anything replaces them), then configs, then the queue. ``removes`` are the removed configs,
+    each unlinked after the writes once its record holds the bytes it keeps: the live file's
+    (None), or for a config amendment N already changed, its bytes before N (R-X12a).
+    ``manifest`` is written last, and is None when its bytes do not change or the set pins
+    nothing (P7, R-T23f)."""
 
     phase: str
     writes: tuple[tuple[Path, bytes], ...]
     manifest: tuple[Path, bytes] | None
-    removes: tuple[tuple[Path, Path], ...] = ()  # (live config, its record)
+    removes: tuple[tuple[Path, Path, bytes | None], ...] = ()  # (live config, record, its bytes)
 
 
 def plan_set(
@@ -294,8 +319,8 @@ def plan_set(
             )
         if unknown := sorted(supersede - set(configs)):
             raise ValueError(f"{phase}: supersede names {unknown}, which are not in the set")
-        if kept := sorted(remove & (set(configs) | {r.get("run_id") for r in queue_rows})):
-            raise ValueError(f"{phase}: remove names {kept}, which the set keeps")
+        if retained := sorted(remove & (set(configs) | {r.get("run_id") for r in queue_rows})):
+            raise ValueError(f"{phase}: remove names {retained}, which the set keeps")
     out_root = repo_path(out_root)
     runs_dir, queues_dir, base = out_root / "runs", out_root / "queues", out_root.parent
     manifest_path, queue_path = runs_dir / manifest, queues_dir / f"{phase}.csv"
@@ -412,11 +437,12 @@ def plan_set(
     digests = {_rel(p, base): hashlib.sha256(t.encode()).hexdigest() for p, t in texts.items()}
     if append and (moved := sorted(r for r in mine_rel & set(pinned) if pinned[r] != digests[r])):
         raise ValueError(f"{manifest_path}: refusing to change the existing pin of {moved}")
-    removes: list[tuple[Path, Path]] = []
+    removes: list[tuple[Path, Path, bytes | None]] = []
     moved_configs: dict[Path, bytes] = {}
     for rid in sorted(remove):
         path = runs_dir / f"{rid}.yaml"
         rel, record = _rel(path, base), record_dir / path.name
+        changed_by_n = recorded(out_root, amendment, manifest, rid)  # R-X12a
         if path.exists():
             data = path.read_bytes()
             if pinned.get(rel) != hashlib.sha256(data).hexdigest():
@@ -424,6 +450,9 @@ def plan_set(
                     f"{path} is not pinned as it is in {manifest_path}: a removal moves the "
                     "committed bytes only"
                 )
+            if changed_by_n:  # its record keeps the bytes before N; N's own bytes go
+                removes.append((path, record, record.read_bytes()))
+                continue
             old_amendment = _amendment_of(path)
             if type(old_amendment) is not int or not old_amendment < amendment:
                 raise ValueError(
@@ -434,8 +463,10 @@ def plan_set(
             if record.exists() and record.read_bytes() != data:
                 raise FileExistsError(f"{record} exists with other bytes than {path}'s; refusing")
             moved_configs[record] = data
-            removes.append((path, record))
-        elif not record.is_file() or (rel in pinned and sha256_file(record) != pinned[rel]):
+            removes.append((path, record, None))
+        elif not changed_by_n and (
+            not record.is_file() or (rel in pinned and sha256_file(record) != pinned[rel])
+        ):
             raise ValueError(
                 f"{path} is gone, but {record_dir} holds no {path.name} as {manifest_path} "
                 "pinned it: nothing records the removal"
@@ -487,7 +518,8 @@ def _supersede_records(
     """``{record: the old bytes it keeps}`` for every config this call changes, refusing any
     change that is not an amendment-gated supersede (module docstring, "Superseding"), then
     ``moved``, the records of a removal ("Removing rows"). The manifest's own record comes
-    last, so its presence marks a supersede whose config records are all kept."""
+    last, so its presence marks a supersede whose config records are all kept. A config that
+    amendment N already changed keeps its record and gets none here (R-X12a)."""
     runs_dir = out_root / "runs"
     record_dir = runs_dir / SUPERSEDED / f"amendment-{amendment}"
     records: dict[Path, bytes] = {}
@@ -507,7 +539,8 @@ def _supersede_records(
                 f"{path} has no run.amendment ({old_amendment!r}): a config frozen outside an "
                 "amendment (every P1 config) is never superseded (X0.4)"
             )
-        if not old_amendment < amendment:
+        changed_by_n = recorded(out_root, amendment, manifest, path.stem)  # R-X12a
+        if not (old_amendment < amendment or changed_by_n):
             raise ValueError(
                 f"{path}: amendment {amendment} cannot supersede a config frozen under "
                 f"amendment {old_amendment}; it needs a higher number"
@@ -517,6 +550,8 @@ def _supersede_records(
                 f"{path.stem}: the new config says run.amendment {new_amendment!r}, not the "
                 f"amendment {amendment} that supersedes it"
             )
+        if changed_by_n:
+            continue  # its record keeps the bytes before N, never rewritten
         record, old = record_dir / path.name, path.read_bytes()
         if record.exists() and record.read_bytes() != old:
             raise FileExistsError(f"{record} exists with other bytes than {path}'s; refusing")
@@ -525,23 +560,29 @@ def _supersede_records(
     if not records:
         return records
     # Amendment numbers only grow per manifest (05 section 4.4; Minor 6). The same number again
-    # is only the resume of an interrupted supersede: the manifest's record is written after the
-    # configs', so every config it may still change already has its record.
+    # is either the resume of an interrupted change (its records exist) or a later change of the
+    # same unfiled amendment (R-X12a): each config it records for the first time must still hold
+    # the bytes N's record of the manifest pins, so that record and the new one agree.
     done = record_amendments(out_root, manifest)
     if done and amendment < done[-1]:
         raise ValueError(
             f"amendment {amendment} is below amendment {done[-1]}, which already superseded "
             f"configs of {manifest}: a new change needs a number above {done[-1]}"
         )
-    if (
-        done
-        and amendment == done[-1]
-        and (new := sorted(r.name for r in records if not r.exists()))
-    ):
-        raise ValueError(
-            f"amendment {amendment} already superseded configs of {manifest}: {new} need a "
-            f"number above {amendment}"
-        )
+    if done and amendment == done[-1]:
+        pins, base = read_manifest(record_dir / manifest), out_root.parent
+        if drift := sorted(
+            r.name
+            for r, data in records.items()
+            if r.suffix == ".yaml"
+            and not r.exists()
+            and pins.get(_rel(runs_dir / r.name, base)) != hashlib.sha256(data).hexdigest()
+        ):
+            raise ValueError(
+                f"amendment {amendment}: {drift} are not as amendment {amendment}'s record of "
+                f"{manifest} pins them; a later change under {amendment} starts from the bytes "
+                f"{amendment} found (R-X12a): restore them"
+            )
     manifest_path, manifest_record = runs_dir / manifest, record_dir / manifest
     if manifest_path.exists() and not manifest_record.exists():
         records[manifest_record] = manifest_path.read_bytes()  # before amendment N touched it
@@ -558,10 +599,12 @@ def apply_set(plan: SetPlan) -> list[Path]:
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_bytes(path, data)
             written.append(path)
-    for path, record in plan.removes:  # moved, never deleted: the record holds the bytes first
+    for path, record, kept in plan.removes:  # moved, never deleted: the record comes first
         if path.exists():
-            if not _holds(record, path.read_bytes()):
-                raise RuntimeError(f"{record} does not hold {path}'s bytes: not removing it")
+            if not _holds(record, path.read_bytes() if kept is None else kept):
+                raise RuntimeError(
+                    f"{record} does not hold the bytes it keeps: not removing {path}"
+                )
             path.unlink()
     if plan.manifest is not None and not _holds(*plan.manifest):
         path, data = plan.manifest

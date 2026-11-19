@@ -571,3 +571,9 @@ def test_phase_completeness(tmp_path, monkeypatch):
     proj = _proj()
     text = gate_blocks.phase_block("p4", proj, ladder_plan(proj.total, ladder_savings(proj)), c, "")
     assert "0 of 4 runs complete" in text
+    # Minor 1 (RD-C6): seed 0 as ladder item 2 re-emits it (its run's own config.yaml) expects
+    # its 44 slots less the 12 attentive ones
+    dropped = grid_config(root, ids[0], amendment=2, attentive=False)
+    (d / "config.yaml").write_bytes(dropped.read_bytes())
+    c = gate_blocks.phase_completeness(queue, runs, root=root)
+    assert c["runs"][ids[0]] == "missing 32 of 32 rows"

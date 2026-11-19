@@ -1060,6 +1060,26 @@ def test_reeval_marks_a_committed_run_without_arrays_gc(world, monkeypatch):
     assert read_status(run_dir)["state"] == "gc" and results_csv.read_bytes() == before
 
 
+def test_reeval_reads_a_dropped_attentive_bit(world, monkeypatch):
+    # Minor 1 (RD-C6): P7 reads each run's expected rows with its config's eval.attentive. A P
+    # seed-0 final re-emitted by ladder item 2 commits 44 - 12 rows; were the bit ignored, P7
+    # would count its 12 attentive slots missing and stage it again, forever.
+    run_dir, cfg = _dropped_p0(world)
+    _gpu(world, run_dir, cfg)
+    write_status(run_dir, state="done")
+    _queue(world, P0)
+    results_csv = world.root / "results" / "results.csv"
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0  # stages, commits, GCs
+    committed = rio.read_results(results_csv)
+    assert len(committed) == 44 - 12 and not any(r["endpoint"] == "attentive" for r in committed)
+    write_status(run_dir, state="done")  # as after a crash inside gc_run
+    before = results_csv.read_bytes()
+    monkeypatch.setattr(stage, "cpu_stage", _no_fit)  # complete: nothing to stage
+    monkeypatch.setattr(stage, "commit_staged", _no_fit)
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
+    assert read_status(run_dir)["state"] == "gc" and results_csv.read_bytes() == before
+
+
 def test_reeval_evaluates_a_run_id_once(world, monkeypatch):
     # Fix round 2 (Minor): a run id listed in two phase queues is evaluated and committed once.
     run_dir, _ = _ready_rand(world)

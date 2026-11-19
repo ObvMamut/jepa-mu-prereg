@@ -504,7 +504,11 @@ READINGS: Mapping[str, Reading] = _readings(
         "absent means true (R1), so no P1 or G3 byte changes. With the bit false the run expects "
         "no attentive rows (`results_io.expected_rows`), the GPU stage fits no attentive probe "
         "and its `eval/primary.json` has no attentive block. The budget projection reads the "
-        "activation from the configs and the queues, never a flag file, so a done item saves 0.",
+        "activation from the configs and the queues, never a flag file, so a done item saves 0. "
+        "One unfiled amendment N carries every ladder item one gate activates, in any order: N "
+        "records each config and each per-phase manifest once, at its first change to it, never "
+        "rewrites that record, and a later change under N starts from the live bytes; once N is "
+        "filed, the next change needs N + 1.",
         "bookkeeping",
     ),
     # ----- D: gates and queues (digest D) -----

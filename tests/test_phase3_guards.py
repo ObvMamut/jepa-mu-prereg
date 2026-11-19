@@ -366,3 +366,57 @@ def test_only_the_evaluation_stage_reads_the_test_split():
             offenders[p.relative_to(REPO).as_posix()] = hits
     assert not offenders, f"the test split is read outside the evaluation stage: {offenders}"
     assert readers == TEST_SPLIT_READERS, "an allowlisted reader no longer reads it: prune the list"
+
+
+# --------------------------------------------------------------------------- RD-C6's bit (X12)
+
+EXPECTED_ROWS_CALLERS = {  # every reader of a run's expected rows (Minor 1)
+    "analysis/gate_blocks.py",
+    "analysis/scorecard.py",
+    "eval/rows.py",
+    "eval/stage.py",
+    "runner/queue.py",
+}
+
+
+def _expected_rows_calls(source: str) -> list[tuple[int, bool]]:
+    """(line, passes ``attentive=``) of every call whose callee is named ``expected_rows``."""
+    calls = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        if name == "expected_rows":
+            calls.append((node.lineno, any(k.arg == "attentive" for k in node.keywords)))
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("expected_rows(r, kind=k, hfix=h, attentive=cfg.attentive)", [(1, True)]),
+        ("rio.expected_rows(r, kind=k, hfix=h)", [(1, False)]),
+        ("results_io.expected_rows(\n  r,\n  attentive=a,\n)", [(1, True)]),
+        ("def expected_rows(run_id, *, attentive=True):\n    pass", []),
+        ("f = expected_rows", []),
+    ],
+)
+def test_expected_rows_call_detector(source, expected):
+    assert _expected_rows_calls(source) == expected
+
+
+def test_every_expected_rows_call_passes_the_attentive_bit():
+    # RD-C6: ladder item 2's bit lives in the config, and every reader of a run's expected rows
+    # must pass it; a call that relied on the default would count a re-emitted P seed-0 final's
+    # 12 attentive slots missing (a queue that re-evaluates it forever, a gate that never passes)
+    offenders, callers = {}, set()
+    for p in sorted(PACKAGE_DIR.rglob("*.py")):
+        name = p.relative_to(PACKAGE_DIR).as_posix()
+        calls = _expected_rows_calls(p.read_text(encoding="utf-8"))
+        if calls:
+            callers.add(name)
+        if bad := [line for line, ok in calls if not ok]:
+            offenders[name] = bad
+    assert not offenders, f"expected_rows called without attentive=: {offenders}"
+    assert callers == EXPECTED_ROWS_CALLERS, "the callers changed: review them, then the list"

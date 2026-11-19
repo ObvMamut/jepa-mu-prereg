@@ -97,11 +97,11 @@ from jepa_mu.analysis.g3_cost import (
     test_ii,
 )
 from jepa_mu.analysis.p1 import GIB, MICRO_BATCHES, VRAM_LIMIT_GIB, SPilot, p1_complete
-from jepa_mu.runner.budget import ANCHOR_LADDER_CELL, TABULAR_CAP_FLOOR, spent_h
+from jepa_mu.runner.budget import TABULAR_CAP_FLOOR, anchor_dropped, spent_h
 from jepa_mu.runner.p1 import MB_VALUES, SMOKE_RUN_IDS
 from jepa_mu.runner.plan import BACKBONES, GRID_ANCHORS, SMOKE_CELL, RunId, parse_run_id
 from jepa_mu.runner.queue import DONE_STATES, read_queue
-from jepa_mu.runner.resolve import CONFIGS, REPO_ROOT, repo_path
+from jepa_mu.runner.resolve import ANCHOR_PHASE, CONFIGS, REPO_ROOT, repo_path
 from jepa_mu.runner.run import read_status
 from jepa_mu.runner.smoke import CATEGORY as PHASE_SMOKE_CATEGORY
 from jepa_mu.runner.smoke import DEVICES as SMOKE_DEVICES
@@ -442,15 +442,15 @@ def remaining_smoke_h(smoke_h: float, n_grid_cells: int, *, root: Path = REPO_RO
     the queues hold exactly the 2n + 2 shapes ``smoke_projection_h`` priced, so the fraction is of
     the same shapes; a missing queue file raises ``FileNotFoundError``.
 
-    Once ladder item 1 has run (RD-C6: ``runner.grid.drop_anchor_b3``), P6's queue has no b3
+    Once ladder item 1 has run (RD-C6: ``runner.grid.drop_anchor_b3``; read by
+    ``runner.budget.anchor_dropped``, the projection's own predicate), P6's queue has no b3
     shape: the queues then hold 2n + 1, and the b3 shape's share of ``smoke_h`` is no longer to
     run, so the fraction stays over the 2n + 2 priced."""
-    listed = {p: smoke_shapes(p, root=root) for p in GRID_SMOKE_PHASES}
-    shapes = {p: len(v) for p, v in listed.items()}
+    shapes = {p: len(smoke_shapes(p, root=root)) for p in GRID_SMOKE_PHASES}
     total = sum(shapes.values())
     priced = len(ARMS) * n_grid_cells + len(GRID_ANCHORS)
-    dataset, backbone = ANCHOR_LADDER_CELL.split("__")
-    dropped = int((dataset, backbone, "jepa") not in listed["p6"])  # ladder item 1 (RD-C6)
+    anchor_queue = Path(root) / CONFIGS / "queues" / f"{ANCHOR_PHASE}a.csv"
+    dropped = int(anchor_dropped(anchor_queue))  # ladder item 1 (RD-C6)
     if total + dropped != priced:
         raise ValueError(
             f"the P2-P6 queues under {root} hold {total} smoke shapes {shapes}, but G3's smoke_h "

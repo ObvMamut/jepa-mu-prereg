@@ -78,6 +78,12 @@ before filing (N2). Amendments are filed in order: N is refused while a lower am
 has records under ``superseded/`` is unfiled (N1). A supersede interrupted by a crash resumes
 when the same call runs again.
 
+One unfiled amendment N carries every ladder item one gate activates (ruling R-X12a; 05 makes
+a ladder activation one numbered amendment), in any order: items 2 and 3 on one phase, items
+1 and 3 on P6. N records each config and per-phase manifest once, at its first change to it
+(``genset.recorded``), and a later change under N starts from the live bytes. Once N is filed,
+the next change needs N + 1.
+
 * RD-C5 [frozen reading], :func:`micro_batch_override`: an OOM that recurs at the G3 micro-batch
   re-runs the *whole* (cell, arm) set, sweep included, at a lower micro-batch. It returns the
   set's runs that already have a run directory. Retiring them (A09: ``runs/{id}`` becomes
@@ -110,7 +116,7 @@ from __future__ import annotations
 import hashlib
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -125,6 +131,7 @@ from jepa_mu.runner.budget import (
     SWEEP_SUFFIXES,
     UNCHARGED,
     category_for,
+    started,
 )
 from jepa_mu.runner.p1 import MB_VALUES, UsageRefusal
 from jepa_mu.runner.plan import GRID_ANCHORS, GRID_CELLS_PRE_G3, parse_run_id
@@ -134,6 +141,7 @@ from jepa_mu.runner.resolve import (
     CONFIGS,
     REPO_ROOT,
     SWEEP_LRS,
+    RunConfig,
     from_dict,
     repo_path,
     resolve_dict,
@@ -759,8 +767,21 @@ def _plan_reemit(
     )
 
 
-def _check_amendment(amendment: int, configs: Mapping[str, dict], ids: Sequence[str]) -> None:
-    if low := [i for i in ids if not configs[i]["run"]["amendment"] < amendment]:
+def _check_amendment(
+    amendment: int, configs: Mapping[str, dict], ids: Sequence[str], *, out_root: Path, phase: str
+) -> None:
+    """Amendment N must be above the amendment each of ``ids`` was frozen under, or be the
+    unfiled amendment that already changed it (R-X12a: ``genset.recorded``; one amendment
+    carries every ladder item a gate activates)."""
+    manifest = _manifest_name(phase)
+
+    def ok(i: str) -> bool:
+        frozen = configs[i]["run"]["amendment"]
+        return frozen < amendment or (
+            frozen == amendment and genset.recorded(out_root, amendment, manifest, i)
+        )
+
+    if low := [i for i in ids if not ok(i)]:
         frozen = sorted({configs[i]["run"]["amendment"] for i in low})
         raise UsageRefusal(
             f"amendment {amendment} must be above the amendment(s) {frozen} that froze {low[:3]}"
@@ -820,38 +841,35 @@ def micro_batch_override(
     current = sorted({configs[i]["trainer"]["micro_batch"] for i in pending})
     if any(not n < mb for mb in current):
         raise UsageRefusal(f"{spec}: {n} is not lower than the set's micro-batch {current}")
-    _check_amendment(amendment, configs, pending)
+    _check_amendment(amendment, configs, pending, out_root=out_root, phase=phase)
     plan = _plan_reemit(
         phase, configs, rows, target, amendment=amendment, out_root=out_root, cells_csv=cells_csv
     )
     written = genset.apply_set(plan)
-    started = tuple(i for i in ids if (repo_path(runs_root) / i).exists())
+    with_dirs = tuple(i for i in ids if (repo_path(runs_root) / i).exists())
     draft = draft_manifest(
         amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
     )
-    return Reemit(amendment, tuple(written), started, draft)
+    return Reemit(amendment, tuple(written), with_dirs, draft)
 
 
-def _started(runs_root: Path, run_id: str) -> bool:
-    """A run has started once its directory exists, or a retired one (``.failed.{n}``)."""
-    return (runs_root / run_id).exists() or any(runs_root.glob(f"{run_id}.failed.*"))
-
-
-def drop_continuation(
+def _reemit_seed0(
     phases: Sequence[str],
+    pick: Callable[[RunConfig], bool],
+    edit: Callable[[dict], None],
     *,
     amendment: int,
     out_root: Path,
-    results_root: Path = REPO_ROOT / "results",
-    runs_root: Path = REPO_ROOT / "runs",
-    prereg_root: Path = PREREG,
+    results_root: Path,
+    runs_root: Path,
+    prereg_root: Path,
 ) -> Reemit:
-    """Ladder item 3 (C G-15; 05 section 5.6): in each of ``phases`` (p2-p6), every seed-0 P run
-    that still continues (a P final or an anchor with ``hfix: true``) is re-emitted with
-    ``hfix: false`` under amendment ``amendment``, so seed 0 stops at its plateau like seeds 1-2.
-    A run already started under ``runs_root`` keeps its config (nothing changes mid-run; they
-    are ``Reemit.started``), and so does every phase not named. Every phase is planned before
-    the first write."""
+    """Ladder items 2 and 3, one re-emit: in each of ``phases`` (p2-p6), every config ``pick``
+    selects (typed) that has not :func:`budget.started` under ``runs_root`` is re-emitted with
+    ``edit`` applied to its canonical dict and ``run.amendment: N``. A started run keeps its
+    config (nothing changes mid-run; they are ``Reemit.started``), and so does every other run.
+    A config the same unfiled amendment already changed may change again (R-X12a). Every phase
+    is planned before the first write."""
     if not phases or set(phases) - set(TRAIN_PHASES):
         raise UsageRefusal(f"phases {list(phases)}: want grid phases from {TRAIN_PHASES}")
     _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
@@ -860,14 +878,15 @@ def drop_continuation(
     plans, kept = [], []
     for phase in dict.fromkeys(phases):
         configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
-        continuing = [i for i, cfg in configs.items() if cfg["horizon"]["hfix"]]
-        kept += [i for i in continuing if _started(runs_root, i)]
-        ids = [i for i in continuing if not _started(runs_root, i)]
-        _check_amendment(amendment, configs, ids)
+        picked = [i for i, doc in configs.items() if pick(from_dict(doc, cells_csv=cells_csv))]
+        kept += [i for i in picked if started(runs_root, i)]
+        ids = [i for i in picked if not started(runs_root, i)]
+        _check_amendment(amendment, configs, ids, out_root=out_root, phase=phase)
         changed = {}
         for i in ids:
             cfg = to_dict(from_dict(configs[i], cells_csv=cells_csv))
-            cfg["horizon"]["hfix"], cfg["run"]["amendment"] = False, amendment
+            edit(cfg)
+            cfg["run"]["amendment"] = amendment
             changed[i] = cfg
         plans.append(
             _plan_reemit(
@@ -885,6 +904,49 @@ def drop_continuation(
         amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
     )
     return Reemit(amendment, tuple(written), tuple(kept), draft)
+
+
+def _continues(cfg: RunConfig) -> bool:
+    return cfg.horizon.hfix  # a P seed-0 final or an anchor seed 0
+
+
+def _no_continuation(cfg: dict) -> None:
+    cfg["horizon"]["hfix"] = False
+
+
+def drop_continuation(
+    phases: Sequence[str],
+    *,
+    amendment: int,
+    out_root: Path,
+    results_root: Path = REPO_ROOT / "results",
+    runs_root: Path = REPO_ROOT / "runs",
+    prereg_root: Path = PREREG,
+) -> Reemit:
+    """Ladder item 3 (C G-15; 05 section 5.6): in each of ``phases`` (p2-p6), every seed-0 P run
+    that still continues (a P final or an anchor with ``hfix: true``) is re-emitted with
+    ``hfix: false`` under amendment ``amendment``, so seed 0 stops at its plateau like seeds 1-2.
+    A run already started under ``runs_root`` keeps its config (nothing changes mid-run; they
+    are ``Reemit.started``), and so does every phase not named (:func:`_reemit_seed0`)."""
+    return _reemit_seed0(
+        phases,
+        _continues,
+        _no_continuation,
+        amendment=amendment,
+        out_root=out_root,
+        results_root=results_root,
+        runs_root=runs_root,
+        prereg_root=prereg_root,
+    )
+
+
+def _fits_attentive(cfg: RunConfig) -> bool:
+    r = cfg.run
+    return (r.kind, r.arm, r.seed) == ("final", "jepa", 0) and cfg.attentive
+
+
+def _no_attentive(cfg: dict) -> None:
+    cfg["eval"] = {"attentive": False}
 
 
 def drop_attentive(
@@ -902,46 +964,45 @@ def drop_attentive(
     it fits no attentive probe and expects no attentive rows. A started run keeps its config
     (nothing changes mid-run; they are ``Reemit.started``), and so does every other run. A phase
     with none left to re-emit (all re-emitted or started, or P6, which has no P final) re-emits
-    nothing: an empty ``Reemit``, as :func:`drop_continuation` gives. Every phase is planned
-    before the first write."""
-    if not phases or set(phases) - set(TRAIN_PHASES):
-        raise UsageRefusal(f"phases {list(phases)}: want grid phases from {TRAIN_PHASES}")
-    _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
-    out_root, results_root = repo_path(out_root), repo_path(results_root)
-    runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
-    plans, kept = [], []
-    for phase in dict.fromkeys(phases):
-        configs, rows = _phase_set(phase, out_root, cells_csv, amendment)
-        fitting = []
-        for i, doc in configs.items():
-            cfg = from_dict(doc, cells_csv=cells_csv)
-            r = cfg.run
-            if (r.kind, r.arm, r.seed) == ("final", "jepa", 0) and cfg.attentive:
-                fitting.append(i)
-        kept += [i for i in fitting if _started(runs_root, i)]
-        ids = [i for i in fitting if not _started(runs_root, i)]  # RD-C6: unstarted only
-        _check_amendment(amendment, configs, ids)
-        changed = {}
-        for i in ids:
-            cfg = to_dict(from_dict(configs[i], cells_csv=cells_csv))
-            cfg["eval"], cfg["run"]["amendment"] = {"attentive": False}, amendment
-            changed[i] = cfg
-        plans.append(
-            _plan_reemit(
-                phase,
-                configs,
-                rows,
-                changed,
-                amendment=amendment,
-                out_root=out_root,
-                cells_csv=cells_csv,
-            )
-        )
-    written = [path for plan in plans for path in genset.apply_set(plan)]
-    draft = draft_manifest(
-        amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
+    nothing: an empty ``Reemit``, as :func:`drop_continuation` gives (:func:`_reemit_seed0`)."""
+    return _reemit_seed0(
+        phases,
+        _fits_attentive,
+        _no_attentive,
+        amendment=amendment,
+        out_root=out_root,
+        results_root=results_root,
+        runs_root=runs_root,
+        prereg_root=prereg_root,
     )
-    return Reemit(amendment, tuple(written), tuple(kept), draft)
+
+
+def _check_filed(
+    paths: Sequence[Path], *, amendment: int, out_root: Path, prereg_root: Path
+) -> None:
+    """Each of ``paths`` (live files under ``out_root``) holds the bytes the newest filed prereg
+    manifest pins. Where amendment N's record already holds the file (the resume of an
+    interrupted call, or an earlier ladder item of the same amendment, R-X12a), the record is
+    what N found, and it is checked instead. Before amendment 1 (the grid freeze) is filed,
+    nothing pins the grid's files, so there is nothing to compare (a rehearsal on a copy).
+    Raises ``ValueError``."""
+    filed = _filed(prereg_root)
+    if not filed or not filed[-1][0] or filed[-1][0][0] < AMENDMENT:
+        return
+    newest = filed[-1][1]
+    pins, base = genset.read_manifest(newest), out_root.parent
+    record_dir = out_root / "runs" / genset.SUPERSEDED / f"amendment-{amendment}"
+    bad = []
+    for path in paths:
+        held = record_dir / path.name if (record_dir / path.name).is_file() else path
+        rel = path.relative_to(base).as_posix()
+        if pins.get(rel) != _sha(held):
+            bad.append(f"{rel} (read from {held.relative_to(base).as_posix()})")
+    if bad:
+        raise ValueError(
+            f"{bad} do not hold the bytes {newest.name} pins: amendment {amendment} rewrites them "
+            "from their filed bytes only; restore them"
+        )
 
 
 def drop_anchor_b3(
@@ -964,7 +1025,9 @@ def drop_anchor_b3(
     rows but missing slopes as not evaluable, so a partial drop would turn row 1's anchor check
     into "not evaluable". The b3 runs are those of the queue, the manifest and the live configs,
     so a call interrupted by a crash resumes byte for byte. A repeat under the same amendment is
-    a no-op; under another, the anchor is already dropped (refused)."""
+    a no-op; under another, the anchor is already dropped (refused). The live ``p6a.csv`` and
+    ``MANIFEST-p6`` must hold their filed bytes (:func:`_check_filed`), since the queue this
+    call writes keeps every other row as it finds it."""
     _check_unfiled(amendment, out_root=out_root, prereg_root=prereg_root)
     out_root, results_root = repo_path(out_root), repo_path(results_root)
     runs_root, cells_csv = repo_path(runs_root), results_root / "cells.csv"
@@ -998,13 +1061,21 @@ def drop_anchor_b3(
             amendment, out_root=out_root, results_root=results_root, prereg_root=prereg_root
         )
         return Reemit(amendment, (), (), draft)
-    if started := [i for i in ids if _started(runs_root, i)]:
+    if begun := [i for i in ids if started(runs_root, i)]:
         raise UsageRefusal(
-            f"ladder item 1 is refused: the {ANCHOR_LADDER_CELL} anchor has started ({started} "
+            f"ladder item 1 is refused: the {ANCHOR_LADDER_CELL} anchor has started ({begun} "
             f"under {runs_root}). RD-C6: RD-B10 reads a b3 anchor with no rows as dropped and "
             "one with rows but no slopes as not evaluable, so it is dropped whole or not at all"
         )
-    _check_amendment(amendment, configs, [i for i in ids if i in configs])
+    _check_filed(
+        (out_root / "queues" / f"{phase}a.csv", runs_dir / _manifest_name(phase)),
+        amendment=amendment,
+        out_root=out_root,
+        prereg_root=prereg_root,
+    )
+    _check_amendment(
+        amendment, configs, [i for i in ids if i in configs], out_root=out_root, phase=phase
+    )
     plan = genset.plan_set(
         f"{phase}a",
         {i: cfg for i, cfg in configs.items() if not b3(i)},
