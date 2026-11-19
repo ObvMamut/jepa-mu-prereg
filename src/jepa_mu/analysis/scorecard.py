@@ -1,0 +1,1199 @@
+"""The scorecard: where H1-H5, the global gate and the secondaries become the study's reported
+verdicts, and where the decision tree is resolved (plan Task 20).
+
+Spec: 05 §8.1 (the tree, 05:1166-1182, and ``--interim``, 05:1171-1173), 04 §7.6-§7.8 (the
+threshold table and the deliverables), prereg §5 and §10.6; digest B R3, R28, R29, C4, C9, G9,
+G14, G16; digest A G-A16; digest D G-20; the controller rulings §4 (the synthetic full grid) and
+the parked Task-20 rulings 1-5.
+
+Assembly only
+-------------
+Every statistic, CI and verdict here belongs to another module and is computed there exactly
+once (X0.2): the per-cell benefit, Δ_fix, the kNN and attentive context to ``benefit``; H1 and
+H2 to ``confirm``; H3, H4 and anchor OK to ``secondary``; H5, the global gate and
+``frac_unstable_eq`` to ``robustness``. This module reads the inputs, checks that they are what
+those functions assume, calls them, resolves the tree from their results and writes the report.
+The only comparisons it makes itself are the tree rows' conditions (RD-B7, below).
+
+What it reads, and the checks on the way in
+-------------------------------------------
+"Only ``results.csv``, ``cells.csv``, ``mediators.jsonl`` and the frozen thresholds" (05:1168,
+B R3), plus what those need to be read correctly: each run's ``config.yaml`` and
+``train_summary.json`` (which rows a run must have, and its steps per epoch) and the attentive
+probe's ``eval/primary.json`` (its parameter count, G-A15).
+
+* **μ comes from ``predictions-v1.csv``** (pr:1890), read through ``frozen.load_predictions``
+  (sha256-checked). ``cells.csv`` also carries copies of μ and the controls (05:152-155); the two
+  sources must not disagree silently, so every copied column must be **string-equal** to the
+  filed one (B C4), or the scorecard refuses. String, not numeric: "9216.0" for a filed "9216"
+  means the copy was re-serialized, and the file is then not the one G3 froze.
+* **Expected rows.** Every run with rows must have all of ``results_io.expected_rows`` for its
+  config (its kind, its ``horizon.hfix`` and whether seed 0's continuation diverged). The final
+  scorecard and the exports refuse a partial run (parked ruling 1): only then does a missing
+  Δ_fix mean what its status says, "diverged" or "no continuation" (ladder item 3), rather than
+  "not evaluated yet". The interim allows partial runs; their cells are simply not complete.
+* **Slopes.** H4's early-rank slope is not a ``results.csv`` column, so it is recomputed from
+  ``runs/{id}/mediators.jsonl`` with ``trajectory_summary`` (B R3), read the way
+  ``analysis.p1`` reads it. The same call gives the one-epoch slope, H5's C6, and that one *is*
+  a column (``rank_slope_e1``, G-A16): every Arm P row must carry exactly its ``format_cell``
+  spelling, or the scorecard refuses, because the slopes the verdicts use would then not be the
+  ones the rows were written from.
+
+The tree (RD-B7)
+----------------
+05:1175-1182's rows overlap, and RD-B7 reads them as "report every row whose condition holds":
+
+1. *L1 fails in >= 1 domain (anchor OK)*: H4's L1 fails in some domain AND anchor OK holds
+   (parked ruling 3, 05:1176). Without anchor OK a failing L1 could be the code's fault, which is
+   exactly what the anchor cells exist to rule out, so the row does not apply and a note says so.
+2. *L1 holds, L2 fails*: some domain's localizing outcome is the mechanism null.
+3. *H1+H2 pass, H5 passes*.
+4. *H1+H2 pass, H5 fails*: H5 is **falsified** (some control ties or beats μ). H5 "not supported"
+   (every bound above 0 but some Δρ̂ < 0.10) is neither row 3 nor row 4, and a note says so.
+5. *Mixed / tabular unresolvable*: H1 and H2 do not both pass. pr:1944: the abstract claims a
+   positive result only if both pass, and "everything else is reported as mixed".
+6. *H3 interaction-dominated*: σ²_BC > σ²_B + σ²_D on H3's zeroed components, the tie at equality
+   settled by RD-B9 (``stats.above``), the same comparison as H3's first falsification clause.
+   It is not "H3 falsified": H3 is also falsified by an ordering mismatch, which is not an
+   interaction-dominated grid.
+
+``--interim`` (B G14)
+---------------------
+The same code over the cells whose expected rows are complete: the per-cell benefit table (the
+cell streams are keyed by position, so these CIs are the final ones), the sign and resolvability
+table, and ρ_dom for every domain whose cells are all complete. It evaluates **no** H1-H5 verdict
+and no tree, writes no export, and writes only ``results/interim/{phase}-{utc}.md``, stamped at
+the top and the bottom "READ-ONLY INTERIM — thresholds frozen at prereg-v1" (05:1171-1173). An
+interim peek must stay powerless (05:897-899), so the CLI refuses ``--interim`` with an output
+named ``scorecard.md`` (exit 2).
+
+Exports (B C9)
+--------------
+``results/grid.csv``, ``benefit.csv`` and ``predictors.csv`` (04 §7.8) are derived: regenerated
+atomically on every final run and never read back as input (no input path names them).
+``benefit.csv`` is ``benefit.BENEFIT_COLUMNS`` (both bootstrap variances included, RD-B5) plus
+``delta_fix_status`` (why Δ_fix is missing) and ``arm_r_n`` (how many Arm R runs the floor
+averages, parked ruling 2). ``predictors.csv`` is per cell: μ, the pre-listed secondaries
+(``mu_max``, ``frac_unstable``, ``frac_unstable_eq``) and C1-C5 as filed, then C6 and H4's
+early-rank slope as the means over the Arm P seeds.
+
+The header pins what makes the numbers reproducible: the stream keys, B, RD-B2's draw order and
+the MC bands, and RD-B9's tie rule, the last two quoted from ``frozen.READINGS`` (never copied).
+
+Run it as ``python -I -m jepa_mu.analysis.scorecard [--interim PHASE] [--root DIR] [--out PATH]``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import sys
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from types import MappingProxyType
+from typing import NamedTuple
+
+from jepa_mu.analysis import benefit, confirm, frozen, robustness, secondary, stats
+from jepa_mu.analysis import results_io as rio
+from jepa_mu.analysis.benefit import AttentiveDelta, CellInput
+from jepa_mu.analysis.confirm import H1Result, H2Result
+from jepa_mu.analysis.frozen import DOMAIN_ORDER
+from jepa_mu.analysis.p1 import _read_snapshots
+from jepa_mu.analysis.robustness import CONTROL_COLUMNS, CONTROLS, FracEq, GlobalGate, H5Result
+from jepa_mu.analysis.secondary import COMPONENTS, AnchorResult, H3Result, H4Result
+from jepa_mu.eval.protocol import ANALYSIS_NS, KNN_KS
+from jepa_mu.mediators.snapshots import trajectory_summary
+from jepa_mu.runner.plan import GRID_ANCHORS, PHASES, REPO_ROOT, parse_run_id, read_cell_positions
+from jepa_mu.runner.resolve import CONFIGS, read_run_config
+from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.log import atomic_write_bytes, encode_csv_line, format_cell
+
+SCORECARD = "scorecard.md"
+EXPORTS = ("grid.csv", "benefit.csv", "predictors.csv")
+INTERIM_DIR = "interim"
+INTERIM_STAMP = "READ-ONLY INTERIM — thresholds frozen at prereg-v1"
+MU_COLUMN = "unstable_count"  # μ as filed (pr:1890); cells.csv must carry its copy
+CONFIG, SUMMARY, MEDIATORS = "config.yaml", "train_summary.json", "mediators.jsonl"
+SIDECAR = Path("eval") / "primary.json"  # G-A15: the attentive probe's n_params lives here
+_ARM_SEEDS = {"jepa": (0, 1, 2), "sup": (0, 1, 2, 3, 4), "rand": (0, 1, 2)}  # a cell's 11 runs
+_ARM_R_FULL = len(_ARM_SEEDS["rand"])
+
+# Why Δ_fix is or is not there (parked ruling 1): None alone cannot say which.
+DELTA_FIX_OK = "ok"
+DELTA_FIX_DIVERGED = "diverged: seed 0 left no hfix.pt (RD-C2)"
+DELTA_FIX_NO_CONTINUATION = "absent: no seed-0 continuation (ladder item 3)"
+DELTA_FIX_NO_SEED0 = "absent: no Arm P seed-0 run"
+DELTA_FIX_PARTIAL = "absent: Arm P seed 0's expected rows are incomplete"
+DELTA_FIX_NO_S = "absent: no Arm S run"
+
+BENEFIT_CSV_COLUMNS = (*benefit.BENEFIT_COLUMNS, "delta_fix_status", "arm_r_n")
+_FILED_PREDICTORS = (MU_COLUMN, "mu_max", "frac_unstable", "frac_unstable_eq")
+PREDICTOR_COLUMNS = (
+    "position",
+    "cell_id",
+    "domain",
+    "dataset",
+    "backbone",
+    "in_grid",
+    *_FILED_PREDICTORS,
+    *CONTROL_COLUMNS.values(),  # C1-C5 as filed (C3 by m, pr:1603)
+    "c6_one_epoch_slope",  # C6: the mean over the cell's Arm P seeds (mediators.jsonl)
+    "early_rank_slope",  # H4's mediator: the same mean, epochs 0-5
+)
+
+
+class TreeRow(NamedTuple):
+    outcome: str
+    framing: str
+    consequence: str
+
+
+# 05:1175-1182, in the table's order (the framing is bound by research-question §5).
+TREE_ROWS: tuple[TreeRow, ...] = (
+    TreeRow(
+        "L1 fails in ≥ 1 domain (anchor OK)",
+        "theory-scoping null",
+        "no new runs; optional reserve spend only on *verifying* the failure (re-run flagged "
+        "cells' probes), never on rescuing it",
+    ),
+    TreeRow(
+        "L1 holds, L2 fails",
+        "mechanism-level null",
+        # 05's cell reads "same": spelled out, since this row may be printed alone.
+        "same as the theory-scoping null: no new runs; optional reserve spend only on "
+        "*verifying* the failure, never on rescuing it",
+    ),
+    TreeRow(
+        "H1+H2 pass, H5 passes",
+        "full positive",
+        "*optional*: pre-registered 2-dataset held-out confirmation from the ≤ 10 h reserve (new "
+        "amendment: datasets named from the pre-listed alternates with filed predictions, before "
+        "their first GPU run)",
+    ),
+    TreeRow(
+        "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ)",
+        "honest demotion: mediator chain is the headline",
+        "no new runs",
+    ),
+    TreeRow("Mixed / tabular unresolvable", "scoped-validity map", "no new runs"),
+    TreeRow("H3 interaction-dominated", "theory-native structural negative", "no new runs"),
+)
+
+
+# --------------------------------------------------------------------------- types
+
+
+@dataclass(frozen=True)
+class RunState:
+    """One run with rows in ``results.csv``: what its config says it must have, and how much
+    of that is missing."""
+
+    run_id: str
+    cell_id: str
+    arm: str
+    seed: int
+    kind: str
+    hfix: bool  # the config's horizon.hfix (False at seed 0: ladder item 3)
+    hfix_diverged: bool  # RD-C2: hfix configured, but train_summary records no hfix.pt
+    missing: int  # expected rows (results_io.expected_rows) not in results.csv
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """Everything the verdicts and the report are computed from, read once."""
+
+    results: tuple[Mapping[str, str], ...]  # results_io.read_results, every status
+    cells_rows: tuple[Mapping[str, str], ...]  # results/cells.csv, all 26 rows
+    cells: tuple[CellInput, ...]  # the in-grid cells, benefit.cell_inputs, position order
+    runs: Mapping[str, RunState]
+    slopes: Mapping[str, tuple[float, ...]]  # early-rank slope per Arm P seed (H4, anchor OK)
+    c6: Mapping[str, tuple[float, ...]]  # one-epoch slope per Arm P seed (H5's C6)
+    sidecars: Mapping[str, Mapping]  # run_id -> eval/primary.json, the attentive runs
+    delta_fix_status: Mapping[str, str]  # in-grid cell -> one of the DELTA_FIX_* strings
+    arm_r_n: Mapping[str, int]  # in-grid cell -> Arm R runs with linear primary rows
+    complete: frozenset[str]  # in-grid cells whose 11 runs all have every expected row
+    digests: Mapping[str, str]  # file name -> sha256-12, for the header
+    sources: tuple[Path, ...]  # every file read (never an export, B C9)
+
+
+@dataclass(frozen=True)
+class Verdicts:
+    h1: H1Result
+    h1_leverage: Mapping[str, tuple[float, float]]
+    h2: H2Result
+    h3: H3Result
+    h4: H4Result
+    anchor: AnchorResult | None  # None when no anchor cell has its 3 Arm P slopes
+    h5: H5Result
+    global_gate: GlobalGate
+    frac_eq: FracEq
+
+
+# --------------------------------------------------------------------------- reading
+
+
+def _read_cells(cells_csv: Path, predictions: Sequence[Mapping[str, str]]) -> list[dict]:
+    """cells.csv's rows, positions checked (RD-D5), each copied μ/control column string-equal
+    to ``predictions-v1.csv`` (B C4)."""
+    read_cell_positions(cells_csv)  # 26 rows, byte order, position = row index
+    with Path(cells_csv).open(newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+        header = list(reader.fieldnames or ())
+    filed = {p["cell_id"]: p for p in predictions}
+    copied = [c for c in header if c in next(iter(filed.values()))]
+    if MU_COLUMN not in copied:
+        raise ValueError(f"{cells_csv}: no {MU_COLUMN} column, the copy of μ (05:152-155)")
+    for row in rows:
+        p = filed.get(row["cell_id"])
+        if p is None:
+            raise ValueError(f"{cells_csv}: {row['cell_id']} is not a predictions-v1.csv cell")
+        for col in copied:
+            if row[col] != p[col]:
+                raise ValueError(
+                    f"{cells_csv}: {row['cell_id']} {col} {row[col]!r} is not the filed "
+                    f"{p[col]!r} (B C4: μ and the controls are read from predictions-v1.csv, "
+                    "and cells.csv's copies must be string-equal)"
+                )
+    return rows
+
+
+def _run_state(
+    run_id: str,
+    rows: Sequence[Mapping[str, str]],
+    *,
+    runs_root: Path,
+    configs: Path,
+    cells_csv: Path,
+    sources: list[Path],
+) -> tuple[RunState, dict | None]:
+    """The run's expected-row state and, for an Arm P run, its trajectory summary, with
+    ``rank_slope_e1`` checked against it (G-A16)."""
+    run_dir = runs_root / run_id
+    cfg = read_run_config(run_dir / CONFIG, root=configs, cells_csv=cells_csv)
+    sources.append(run_dir / CONFIG)
+    if cfg.run.run_id != run_id:
+        raise ValueError(f"{run_dir}: config.yaml is run {cfg.run.run_id!r}, not {run_id!r}")
+    rid = parse_run_id(run_id)
+    summary = None
+    if rid.arm == "jepa":  # the Arm P runs: hfix state and steps per epoch
+        summary = json.loads((run_dir / SUMMARY).read_text(encoding="utf-8"))
+        sources.append(run_dir / SUMMARY)
+    diverged = rio.hfix_diverged(cfg, summary) if cfg.horizon.hfix else False
+    expected = rio.expected_rows(
+        run_id, kind=cfg.run.kind, hfix=cfg.horizon.hfix, hfix_diverged=diverged
+    )
+    state = RunState(
+        run_id=run_id,
+        cell_id=rid.cell_id,
+        arm=rid.arm,
+        seed=rid.seed,
+        kind=cfg.run.kind,
+        hfix=cfg.horizon.hfix,
+        hfix_diverged=diverged,
+        missing=len(rio.missing_rows(rows, expected)),
+    )
+    if summary is None:
+        return state, None
+    path = run_dir / MEDIATORS
+    traj = trajectory_summary(_read_snapshots(path), int(summary["spe"]))
+    sources.append(path)
+    want = format_cell(traj["one_epoch_slope"])
+    for r in rows:
+        # R15's empty hfix rows carry no mediators (RD-C2); every other Arm P row does.
+        if r["note"] != "hfix_diverged" and r["rank_slope_e1"] != want:
+            raise ValueError(
+                f"{run_id}: rank_slope_e1 {r['rank_slope_e1']!r} on its {r['checkpoint']} rows, "
+                f"but one_epoch_slope recomputed from {path} is {want!r} (B R3, A G-A16)"
+            )
+    return state, traj
+
+
+def _per_seed(by_seed: Mapping[int, float]) -> tuple[float, ...] | None:
+    seeds = _ARM_SEEDS["jepa"]
+    return tuple(by_seed[s] for s in seeds) if set(by_seed) == set(seeds) else None
+
+
+def _delta_fix_status(cell: CellInput, p0: RunState | None) -> str:
+    """Parked ruling 1: why Δ_fix is present or missing, from the seed-0 run's config."""
+    value = cell.benefit.delta_fix
+    if value is not None:
+        if p0 is None or not p0.hfix or p0.hfix_diverged:
+            raise ValueError(f"{cell.cell_id}: Δ_fix {value!r} without seed 0's hfix weights")
+        return DELTA_FIX_OK
+    if p0 is None:
+        return DELTA_FIX_NO_SEED0
+    if not p0.hfix:
+        return DELTA_FIX_NO_CONTINUATION
+    if p0.hfix_diverged:
+        return DELTA_FIX_DIVERGED
+    if p0.missing:
+        return DELTA_FIX_PARTIAL
+    return DELTA_FIX_NO_S
+
+
+def load_inputs(
+    *, results_csv: Path, cells_csv: Path, runs_root: Path, configs: Path = CONFIGS
+) -> Inputs:
+    """Read and check every input (module docstring); refuse anything inconsistent.
+
+    ``configs`` is the config-layer root the run configs are typed against (``--root``'s
+    ``configs/``). The cheap refusals (cells.csv, configs, slopes) come before the per-cell
+    bootstraps of ``benefit.cell_inputs``.
+    """
+    results_csv, cells_csv, runs_root = Path(results_csv), Path(cells_csv), Path(runs_root)
+    results = rio.read_results(results_csv)
+    predictions = frozen.load_predictions()
+    cells_rows = _read_cells(cells_csv, predictions)
+    sources = [results_csv, cells_csv, frozen.PREDICTIONS]
+
+    by_run: dict[str, list[Mapping[str, str]]] = defaultdict(list)
+    for r in results:
+        by_run[r["run_id"]].append(r)
+    runs: dict[str, RunState] = {}
+    slot: dict[tuple[str, str, int], RunState] = {}
+    early: dict[str, dict[int, float]] = defaultdict(dict)
+    one_epoch: dict[str, dict[int, float]] = defaultdict(dict)
+    for run_id in sorted(by_run):
+        state, traj = _run_state(
+            run_id,
+            by_run[run_id],
+            runs_root=runs_root,
+            configs=configs,
+            cells_csv=cells_csv,
+            sources=sources,
+        )
+        key = (state.cell_id, state.arm, state.seed)
+        if key in slot:
+            raise ValueError(f"{key}: rows under two run ids ({slot[key].run_id}, {run_id})")
+        runs[run_id] = slot[key] = state
+        if traj is not None:
+            early[state.cell_id][state.seed] = traj["early_rank_slope"]
+            one_epoch[state.cell_id][state.seed] = traj["one_epoch_slope"]
+
+    cells: list[CellInput] = []
+    for row in cells_rows:
+        try:
+            cells += benefit.cell_inputs(results, [row], predictions)
+        except ValueError as e:  # parked ruling 2: name the cell a bad row came from
+            where = f"cells.csv {row['cell_id']}: "
+            raise ValueError(str(e) if str(e).startswith(where) else where + str(e)) from e
+    complete = frozenset(
+        c.cell_id
+        for c in cells
+        if all(
+            (c.cell_id, arm, s) in slot and not slot[(c.cell_id, arm, s)].missing
+            for arm, seeds in _ARM_SEEDS.items()
+            for s in seeds
+        )
+    )
+    arm_r = defaultdict(set)
+    for r in results:
+        if (r["arm"], r["endpoint"], r["checkpoint"], r["metric"]) == (
+            "rand",
+            "linear",
+            "primary",
+            "top1_acc",
+        ):
+            arm_r[r["cell_id"]].add(r["run_id"])
+    attentive_runs = sorted(
+        {r["run_id"] for r in results if r["endpoint"] == "attentive" and r["metric"] == "top1_acc"}
+    )
+    sidecars = {}
+    for run_id in attentive_runs:
+        path = runs_root / run_id / SIDECAR
+        sidecars[run_id] = MappingProxyType(json.loads(path.read_text(encoding="utf-8")))
+        sources.append(path)
+    slopes = {c: s for c, by in early.items() if (s := _per_seed(by)) is not None}
+    c6 = {c: s for c, by in one_epoch.items() if (s := _per_seed(by)) is not None}
+    digests = {p.name: sha256_file(p)[:12] for p in (results_csv, cells_csv) if p.exists()}
+    return Inputs(
+        results=tuple(MappingProxyType(r) for r in results),
+        cells_rows=tuple(MappingProxyType(r) for r in cells_rows),
+        cells=tuple(cells),
+        runs=MappingProxyType(runs),
+        slopes=MappingProxyType(slopes),
+        c6=MappingProxyType(c6),
+        sidecars=MappingProxyType(sidecars),
+        delta_fix_status=MappingProxyType(
+            {c.cell_id: _delta_fix_status(c, slot.get((c.cell_id, "jepa", 0))) for c in cells}
+        ),
+        arm_r_n=MappingProxyType({c.cell_id: len(arm_r[c.cell_id]) for c in cells}),
+        complete=complete,
+        digests=MappingProxyType(digests),
+        sources=tuple(sources),
+    )
+
+
+def _require_complete_runs(inputs: Inputs) -> None:
+    """Parked ruling 1: every run with rows has all of its expected rows."""
+    partial = [r for r in inputs.runs.values() if r.missing]
+    if partial:
+        listed = ", ".join(f"{r.run_id} ({r.missing} missing)" for r in partial[:10])
+        more = f" and {len(partial) - 10} more" if len(partial) > 10 else ""
+        raise ValueError(
+            f"{len(partial)} run(s) lack expected rows (results_io.expected_rows): {listed}{more}. "
+            "The final scorecard and its exports need every run complete, or a missing Δ_fix "
+            "would not say why."
+        )
+
+
+# --------------------------------------------------------------------------- verdicts
+
+
+def evaluate(inputs: Inputs) -> Verdicts:
+    """H1-H5, the anchors, the global gate and ``frac_unstable_eq``, each by its own module."""
+    grid = list(inputs.cells)
+    h1 = confirm.h1(grid)
+    positions = {r["cell_id"]: int(r["position"]) for r in inputs.cells_rows}
+    anchors = {c: inputs.slopes[c] for c in GRID_ANCHORS if c in inputs.slopes}
+    return Verdicts(
+        h1=h1,
+        h1_leverage=confirm.h1_leverage(grid),
+        h2=confirm.h2(grid),
+        h3=secondary.h3(grid, h1_pass=h1.verdict == "pass"),
+        h4=secondary.h4(grid, inputs.slopes),
+        anchor=secondary.anchor_ok(anchors, positions) if anchors else None,
+        h5=robustness.h5(grid, robustness.filed_controls(grid), inputs.c6),
+        global_gate=robustness.global_gate(grid),
+        frac_eq=robustness.frac_eq(grid),
+    )
+
+
+def _interaction_dominated(h3: H3Result) -> bool:
+    """σ²_BC > σ²_B + σ²_D on the zeroed components, a tie settled by RD-B9."""
+    c = h3.components
+    return stats.above(c["sigma2_bc"], c["sigma2_b"] + c["sigma2_d"])
+
+
+def tree_paths(v: Verdicts) -> list[str]:
+    """RD-B7: every row of 05:1175-1182 whose condition holds, in the table's order."""
+    h12 = v.h1.verdict == "pass" and v.h2.verdict == "pass"
+    holds = (
+        # Parked ruling 3: the scoping null needs anchor OK (05:1176).
+        any(link == "fails" for link in v.h4.l1.values()) and v.anchor is not None and v.anchor.ok,
+        any(loc == "mechanism_null" for loc in v.h4.localizing.values()),
+        h12 and v.h5.verdict == "pass",
+        h12 and v.h5.verdict == "falsified",
+        not h12,  # pr:1944: "everything else is reported as mixed"
+        _interaction_dominated(v.h3),
+    )
+    return [row.outcome for row, ok in zip(TREE_ROWS, holds, strict=True) if ok]
+
+
+# --------------------------------------------------------------------------- formatting
+
+
+def fmt(x: object, nd: int = 4) -> str:
+    """A number for the report: "undefined" for NaN (never a blank or a number), "—" for None."""
+    if x is None:
+        return "—"
+    if isinstance(x, bool):
+        return "yes" if x else "no"
+    if isinstance(x, int):
+        return str(x)
+    x = float(x)  # type: ignore[arg-type]
+    if math.isnan(x):
+        return "undefined"
+    if math.isinf(x):
+        return "+inf" if x > 0 else "-inf"
+    return f"{x:.{nd}f}"
+
+
+def _ci(t: Sequence[float]) -> str:
+    return f"[{fmt(t[0])}, {fmt(t[1])}]"
+
+
+def _word(verdict: str) -> str:
+    return verdict.replace("_", " ")
+
+
+def _table(head: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
+    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out += ["| " + " | ".join(r) + " |" for r in rows]
+    return out
+
+
+def _ids(ids: Sequence[str]) -> str:
+    return ", ".join(ids) if ids else "none"
+
+
+def _header(inputs: Inputs) -> list[str]:
+    aid = frozen.AID
+    lo = stats.order_band(frozen.B_MAIN, 0.025)
+    h5 = stats.order_band(frozen.B_MAIN, 0.10)
+    files = ", ".join(f"`{name}` sha256 `{h}`" for name, h in inputs.digests.items())
+    return [
+        "## Frozen analysis keys",
+        "",
+        f"- **Streams** (prereg §10.6): `default_rng(SeedSequence([{stats.ANALYSIS_ROOT}, "
+        f"{ANALYSIS_NS}, analysis_id, *extra]))`, one per analysis id: "
+        + ", ".join(f"{k} {n}" for k, n in aid.items())
+        + ". Ids 1 and 9 add the cell's `cells.csv` position, so a cell's draws do not depend "
+        "on which other cells exist.",
+        (
+            f"- **Replicates**: B = {frozen.B_MAIN:,} for every bootstrap except H3's (id "
+            f"{aid['h3']}), which has B = {frozen.B_H3:,}."
+        ),
+        f"- **RD-B2, the draw order inside a replicate**: {frozen.READINGS['RD-B2'].reading}",
+        (
+            f"- **MC bands** (RD-B2, report only): `order_band({frozen.B_MAIN:,}, 0.025)` = "
+            f"[{lo[0]}, {lo[1]}] around every 2.5% bound and `order_band({frozen.B_MAIN:,}, 0.10)`"
+            f" = [{h5[0]}, {h5[1]}] around H5's 10% bounds. A bound whose decision differs at the "
+            "band's two ends is flagged MC-fragile; nothing is decided on the flag."
+        ),
+        f"- **RD-B9, ties at a threshold**: {frozen.READINGS['RD-B9'].reading}",
+        (
+            f"- **Inputs**: {files}; `prereg/predictions-v1.csv` (μ and C1-C5, sha256-checked "
+            "against the frozen manifest); `runs/*/mediators.jsonl` (the slopes and C6)."
+        ),
+        "",
+    ]
+
+
+def _verdict_table(v: Verdicts) -> list[str]:
+    h1, h2, h3, h4, h5 = v.h1, v.h2, v.h3, v.h4, v.h5
+    doms = DOMAIN_ORDER
+    worst = min(CONTROLS, key=lambda n: (math.isnan(h5.delta_rho[n]), h5.delta_rho[n]))
+    rows = [
+        [
+            "H1",
+            "confirmatory",
+            f"**{_word(h1.verdict)}**",
+            f"ρ_pooled {fmt(h1.rho_pooled)}, 95% CI {_ci(h1.ci)}; ρ_dom "
+            + ", ".join(f"{d} {fmt(h1.rho_dom[d])}" for d in doms),
+        ],
+        [
+            "H2",
+            "confirmatory",
+            f"**{_word(h2.verdict)}**",
+            f"{h2.n_resolvable} resolvable cells; scored {_ids(h2.scored)}; BA "
+            + ", ".join(f"{d} {fmt(h2.ba[d])} {_ci(h2.ci[d])}" for d in h2.scored),
+        ],
+        [
+            "H3",
+            "secondary",
+            f"**{_word(h3.verdict)}**",
+            f"main-effect share {fmt(h3.share)}, 95% CI {_ci(h3.share_ci)}; H3b match "
+            + ", ".join(f"{d} {fmt(h3.order_match[d])}" for d in doms),
+        ],
+        [
+            "H4",
+            "secondary",
+            f"**{_word(h4.verdict)}**",
+            "L1 "
+            + ", ".join(f"{d} {h4.l1[d]}" for d in doms)
+            + "; L2 "
+            + ", ".join(f"{d} {h4.l2[d]}" for d in doms),
+        ],
+        [
+            "H5",
+            "secondary",
+            f"**{_word(h5.verdict)}**",
+            (
+                f"closest control {worst}: Δρ̂ {fmt(h5.delta_rho[worst])}, one-sided 90% bound "
+                f"{fmt(h5.bound[worst])}"
+            ),
+        ],
+        [
+            "global gate",
+            "secondary (demoted)",
+            "≥ 0.7" if v.global_gate.passed else "below 0.7",
+            f"ρ_global {fmt(v.global_gate.rho_global)}; disattenuated {fmt(v.global_gate.rho_dis)}",
+        ],
+        [
+            "anchor OK",
+            "qualifier (05 §8.1)",
+            "not evaluable" if v.anchor is None else fmt(v.anchor.ok),
+            "—"
+            if v.anchor is None
+            else "; ".join(f"{c} {_ci(ci)}" for c, ci in v.anchor.ci.items()),
+        ],
+        [
+            "frac_unstable_eq",
+            "exploratory",
+            "no verdict",
+            f"pooled ρ {fmt(v.frac_eq.pooled)}, 95% CI {_ci(v.frac_eq.ci['pooled'])}",
+        ],
+    ]
+    return [
+        "## Verdicts",
+        "",
+        *_table(("Hypothesis", "Family", "Verdict", "On"), rows),
+        "",
+        (
+            "The confirmatory family is exactly {H1, H2}; the abstract claims a positive result only "
+            "if both pass, and everything else is reported as mixed (pr:1933-1944). H3-H5 are "
+            "secondary and cannot rescue a failed confirmatory family (04 §7.7)."
+        ),
+        "",
+    ]
+
+
+def _tree(v: Verdicts) -> list[str]:
+    paths = set(tree_paths(v))
+    rows = [[r.outcome, r.framing, r.consequence] for r in TREE_ROWS if r.outcome in paths]
+    out = ["## Tree path", "", "05 §8.1, evaluated once after P7; RD-B7: every row whose "]
+    out[-1] += "condition holds, in the table's order."
+    out += ["", *(_table(("Tree outcome", "Paper framing", "Execution consequence"), rows))]
+    if not rows:
+        out.append("| (no row holds) | | |")
+    notes = []
+    failing = [d for d in DOMAIN_ORDER if v.h4.l1[d] == "fails"]
+    if failing and not (v.anchor is not None and v.anchor.ok):
+        notes.append(
+            f"L1 fails in {', '.join(failing)}, but anchor OK does not hold, so the scoping-null "
+            "row does not apply: the anchors do not vouch for the code (05:1176)."
+        )
+    h12 = v.h1.verdict == "pass" and v.h2.verdict == "pass"
+    if h12 and v.h5.verdict == "not_supported":
+        notes.append(
+            "H1+H2 pass and H5 is not supported (every bound above 0, some Δρ̂ below 0.10): "
+            "neither the full-positive nor the demotion row holds."
+        )
+    if v.h3.verdict == "falsified" and not _interaction_dominated(v.h3):
+        notes.append(
+            "H3 is falsified by its ordering clause (H3b), not by an interaction-dominated grid."
+        )
+    if notes:
+        out += ["", *(f"- {n}" for n in notes)]
+    return [*out, ""]
+
+
+def _h_sections(v: Verdicts) -> list[str]:
+    doms = DOMAIN_ORDER
+    h1, h2, h3, h4, h5 = v.h1, v.h2, v.h3, v.h4, v.h5
+    out = [
+        "## H1 — within-domain rank transport (confirmatory)",
+        "",
+        (
+            f"Verdict: {_word(h1.verdict)}. ρ_pooled = {fmt(h1.rho_pooled)}, 95% CI {_ci(h1.ci)} "
+            f"(analysis id {frozen.AID['h1']}; {h1.dropped_replicates} replicates without a defined "
+            f"domain discarded). MC band on the lower bound {_ci(h1.band)}, MC-fragile "
+            f"{fmt(h1.mc_fragile)}."
+        ),
+        "",
+        *_table(
+            ("Domain", "ρ_dom (μ, d)", "Leave-one-dataset-out range (report only)"),
+            [[d, fmt(h1.rho_dom[d]), _ci(v.h1_leverage[d])] for d in doms],
+        ),
+        "",
+        (
+            f"Undefined domains: {_ids(h1.undefined)}. Incomplete cells (RD-B4, out of the ranks): "
+            f"{_ids(h1.incomplete)}."
+        ),
+        "",
+        "## H2 — balanced sign prediction (confirmatory)",
+        "",
+        (
+            f"Verdict: {_word(h2.verdict)}. {h2.n_resolvable} sign-resolvable cells (12 needed); "
+            f"scored domains: {_ids(h2.scored)} (2 needed)."
+        ),
+        "",
+    ]
+    rows = []
+    for d in doms:
+        if d in h2.excluded:
+            status = f"excluded ({h2.excluded[d]})"
+        elif d in h2.scored:
+            status = "scored"
+        elif d in h2.ba:
+            status = "not scored (< 6 resolvable)"
+        else:
+            status = "no cell"
+        rows.append(
+            [
+                d,
+                status,
+                fmt(h2.ba.get(d)),
+                _ci(h2.ci[d]) if d in h2.ci else "—",
+                _ci(h2.band[d]) if d in h2.band else "—",
+                fmt(h2.mc_fragile.get(d)),
+            ]
+        )
+    out += _table(("Domain", "Status", "BA", "95% CI", "MC band", "MC-fragile"), rows)
+    out += [
+        "",
+        "## H3 — variance decomposition (secondary)",
+        "",
+        (
+            f"Verdict: {_word(h3.verdict)}. Main-effect share {fmt(h3.share)}, 95% CI "
+            f"{_ci(h3.share_ci)} (analysis id {frozen.AID['h3']}, B = {frozen.B_H3:,}; "
+            f"{h3.discarded_replicates} replicates discarded for s* = 0, "
+            f"{h3.undefined_share_replicates} with every component 0). v̄ = {fmt(h3.v_bar)} (RD-B5); "
+            f"{h3.n_b} backbones x {h3.n_d} datasets, EMS coefficients k_B {fmt(h3.coef_b)}, k_D "
+            f"{fmt(h3.coef_d)}."
+        ),
+        "",
+        *_table(
+            ("Component", "Value (negatives zeroed)", "Raw", "Share", "Share 95% CI"),
+            [
+                [
+                    k,
+                    fmt(h3.components[k]),
+                    fmt(h3.raw[k]),
+                    fmt(h3.shares[k]),
+                    _ci(h3.shares_ci[k]),
+                ]
+                for k in COMPONENTS
+            ],
+        ),
+        "",
+        *_table(
+            ("Domain", "H3b order (T_b: b2 > b3 > b1)", "α̂_b1", "α̂_b2", "α̂_b3", "Match rate"),
+            [
+                [
+                    d,
+                    "undefined"
+                    if d in h3.order_undefined
+                    else "match"
+                    if h3.order_match[d]
+                    else "mismatch",
+                    *(fmt(h3.alpha[d].get(b)) for b in ("b1", "b2", "b3")),
+                    fmt(h3.order_match_rate[d]),
+                ]
+                for d in doms
+            ],
+        ),
+        "",
+        (
+            f"Zeroed components: {_ids(h3.zeroed)}. Incomplete cells: {_ids(h3.incomplete)}. "
+            f"Degenerate cells (s_pooled = 0): {_ids(h3.degenerate)}."
+        ),
+        "",
+        "## H4 — early-rank links (secondary, localizing)",
+        "",
+        (
+            f"Verdict: {_word(h4.verdict)}. μ consistently beats its trajectory (exploratory flag, B "
+            f"R22): {fmt(h4.mu_beats_trajectory)}. Incomplete cells: {_ids(h4.incomplete)}."
+        ),
+        "",
+        *_table(
+            (
+                "Domain",
+                "L1 ρ(μ, slope)",
+                "L1 95% CI",
+                "L1",
+                "L2 ρ(slope, d)",
+                "L2 95% CI",
+                "L2",
+                "ρ(μ, d)",
+                "Mediation",
+                "Gap",
+                "Gap 95% CI",
+                "Signs agree",
+                "Localizing",
+            ),
+            [
+                [
+                    d,
+                    fmt(h4.l1_rho[d]),
+                    _ci(h4.l1_ci[d]),
+                    h4.l1[d],
+                    fmt(h4.l2_rho[d]),
+                    _ci(h4.l2_ci[d]),
+                    h4.l2[d],
+                    fmt(h4.rho_mu_d[d]),
+                    h4.mediation[d],
+                    fmt(h4.mediation_gap[d]),
+                    _ci(h4.mediation_gap_ci[d]),
+                    fmt(h4.sign_agree[d]),
+                    _word(h4.localizing[d]) if h4.localizing[d] else "—",
+                ]
+                for d in doms
+            ],
+        ),
+        "",
+        "MC-fragile bounds: "
+        + "; ".join(
+            f"{s.upper()} {', '.join(d for d in doms if h4.mc_fragile[s][d]) or 'none'}"
+            for s in ("l1", "l2")
+        )
+        + ". Undefined replicates: "
+        + "; ".join(
+            f"{s} " + ", ".join(f"{d} {n}" for d, n in per.items())
+            for s, per in h4.undefined_replicates.items()
+        )
+        + ".",
+        "",
+        "### Anchor OK",
+        "",
+    ]
+    if v.anchor is None:
+        out.append("No anchor cell has its 3 Arm P slopes: anchor OK is not evaluable.")
+    else:
+        out += _table(
+            ("Anchor", "Early-rank slope 95% CI", "MC-fragile"),
+            [[c, _ci(ci), fmt(v.anchor.mc_fragile[c])] for c, ci in v.anchor.ci.items()],
+        )
+        out += ["", f"Anchor OK: {fmt(v.anchor.ok)} (every lower bound above 0)."]
+    out += [
+        "",
+        "## H5 — μ against the trivial controls (secondary)",
+        "",
+        (
+            f"Verdict: {_word(h5.verdict)}. Δρ = ρ_pooled(μ) − |ρ_pooled(control)|, paired "
+            f"bootstrap (analysis id {frozen.AID['h5']}); the bound is the 10th percentile. C6 is the "
+            "one-epoch RankMe slope from `mediators.jsonl`."
+        ),
+        "",
+        *_table(
+            ("Control", "Δρ̂", "90% bound", "MC band", "MC-fragile", "Dropped", "Discarded"),
+            [
+                [
+                    n,
+                    fmt(h5.delta_rho[n]),
+                    fmt(h5.bound[n]),
+                    _ci(h5.band[n]),
+                    fmt(h5.mc_fragile[n]),
+                    _ids(h5.dropped[n]),
+                    str(h5.discarded_replicates[n]),
+                ]
+                for n in CONTROLS
+            ],
+        ),
+        "",
+        "## Global gate (secondary, demoted) and frac_unstable_eq (exploratory)",
+        "",
+        (
+            f"ρ_global = {fmt(v.global_gate.rho_global)} (≥ 0.7: {fmt(v.global_gate.passed)}); "
+            f"R̂ = {fmt(v.global_gate.r_hat)}, ρ_dis = {fmt(v.global_gate.rho_dis)}, |ρ_dis| > 1 "
+            f"flagged: {fmt(v.global_gate.flagged)}; {v.global_gate.discarded_splits} of 30 splits "
+            "discarded. It never falsifies the headline on its own."
+        ),
+        "",
+        *_table(
+            ("frac_unstable_eq", "ρ with d", "95% CI", "Discarded replicates"),
+            [
+                [k, fmt(val), _ci(v.frac_eq.ci[k]), str(v.frac_eq.discarded[k])]
+                for k, val in (*v.frac_eq.rho.items(), ("pooled", v.frac_eq.pooled))
+            ],
+        ),
+        "",
+        "No threshold and no verdict: it enters no H1-H5 decision and is never promoted (RD-B8).",
+        "",
+    ]
+    return out
+
+
+def _sign_table(cells: Sequence[CellInput]) -> list[str]:
+    rows = []
+    for c in cells:
+        b = c.benefit
+        rows.append(
+            [
+                c.cell_id,
+                c.domain,
+                "+" if c.row["h2_predicted_positive"] == "true" else "−",
+                fmt(b.delta),
+                _ci(b.delta_hybrid),
+                fmt(b.resolvable),
+                ("+" if b.delta > 0 else "−") if b.resolvable else "unresolved",
+            ]
+        )
+    counts = [
+        f"{d} {sum(c.benefit.resolvable for c in cells if c.domain == d)} of "
+        f"{sum(c.domain == d for c in cells)}"
+        for d in DOMAIN_ORDER
+    ]
+    return [
+        "## Signs and resolvability",
+        "",
+        (
+            "The filed class (`h2_predicted_positive`, pr:965-967) next to the cell's Δ and its "
+            "hybrid interval; a cell is sign-resolvable iff that interval excludes 0 (pr:1793-1805)."
+        ),
+        "",
+        *_table(
+            ("Cell", "Domain", "Filed class", "Δ (pts)", "Hybrid 95%", "Resolvable", "Sign"),
+            rows,
+        ),
+        "",
+        f"Resolvable: {'; '.join(counts)}.",
+        "",
+    ]
+
+
+def _benefit_table(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
+    rows = []
+    for c in cells:
+        b = c.benefit
+        status = inputs.delta_fix_status[c.cell_id]
+        n_r = inputs.arm_r_n[c.cell_id]
+        floor = "—" if b.arm_r_floor is None else f"{fmt(b.arm_r_floor)} over {n_r} runs"
+        if b.arm_r_floor is not None and n_r < _ARM_R_FULL:
+            floor += f" (< {_ARM_R_FULL})"
+        rows.append(
+            [
+                str(c.position),
+                c.cell_id,
+                c.domain,
+                c.row[MU_COLUMN],
+                b.label,
+                fmt(b.delta),
+                fmt(b.d),
+                _ci(b.d_ci),
+                fmt(b.resolvable),
+                f"{b.flagged_k}/3",
+                fmt(b.delta_fix) + ("" if status == DELTA_FIX_OK else f" ({status})"),
+                floor,
+                *(fmt(b.knn_d[k]) for k in KNN_KS),
+            ]
+        )
+    return [
+        "## Per-cell benefit",
+        "",
+        (
+            "Δ and d in points and effect-size units (pr:1782-1789); the full columns, both "
+            "bootstrap variances included, are in `benefit.csv`. Flagged cells stay in every "
+            "statistic (04:842)."
+        ),
+        "",
+        *_table(
+            (
+                "Pos",
+                "Cell",
+                "Domain",
+                "μ",
+                "Label",
+                "Δ (pts)",
+                "d",
+                "d 95% CI",
+                "Resolvable",
+                "Flagged",
+                "Δ_fix (pts)",
+                "Arm R floor (pts)",
+                *(f"knn{k} d" for k in KNN_KS),
+            ),
+            rows,
+        ),
+        "",
+    ]
+
+
+def _context(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
+    """B G9: point estimates, no draws; context only, never an input to H1-H5."""
+    ids = {c.cell_id for c in cells}
+    results = [r for r in inputs.results if r["cell_id"] in ids]
+    att: Mapping[str, AttentiveDelta] = benefit.attentive_delta(results, inputs.sidecars)
+    knn = benefit.knn_rho(cells)
+    out = [
+        "## Context (never an input to H1–H5)",
+        "",
+        "### Attentive delta per domain",
+        "",
+        (
+            "The domain mean of (attentive − linear) test top-1 at Arm P seed 0's primary (04 §3.2), "
+            "with each probe's parameter count, since probe capacity is itself a confounder."
+        ),
+        "",
+    ]
+    if att:
+        out += _table(
+            ("Domain", "Δ_att (pts)", "Cells", "n_params"),
+            [
+                [
+                    a.domain,
+                    fmt(a.delta),
+                    str(a.n_cells),
+                    ", ".join(f"{c} {n}" for c, n in sorted(a.n_params.items())),
+                ]
+                for a in att.values()
+            ],
+        )
+    else:
+        out.append("No attentive rows (ladder item 2, or not evaluated yet).")
+    out += [
+        "",
+        "### kNN",
+        "",
+        (
+            "Ranks only (04 §3.1): the within-domain Spearman of each kNN d against the linear d, "
+            "over the complete cells; the per-cell kNN d are the `knn{k} d` columns above."
+        ),
+        "",
+        *_table(
+            ("Domain", *(f"knn{k} ρ" for k in KNN_KS)),
+            [[d, *(fmt(knn[(d, k)]) for k in KNN_KS)] for d in DOMAIN_ORDER],
+        ),
+        "",
+    ]
+    return out
+
+
+def _interim_rho(inputs: Inputs) -> list[str]:
+    rows = []
+    for d in DOMAIN_ORDER:
+        cells = [c for c in inputs.cells if c.domain == d]
+        done = [c for c in cells if c.cell_id in inputs.complete]
+        whole = len(done) == len(cells) >= 2
+        # confirm's own ρ_dom (Spearman of the filed μ with d), not a second implementation.
+        rows.append(
+            [d, f"{len(done)} of {len(cells)}", fmt(confirm._rho(done)) if whole else "pending"]
+        )
+    return [
+        "## Within-domain Spearman (interim, not a verdict)",
+        "",
+        "ρ_dom = Spearman(μ, d) for every domain whose cells are all complete (B G14).",
+        "",
+        *_table(("Domain", "Complete cells", "ρ_dom (μ, d)"), rows),
+        "",
+    ]
+
+
+def render(v: Verdicts | None, tables: Inputs, *, interim: str | None) -> str:
+    """The report: the final scorecard (``v`` given, ``interim`` None) or the interim peek
+    (``interim`` the phase; ``v`` must be None: an interim evaluates no verdict)."""
+    inputs = tables
+    if (v is None) == (interim is None):
+        raise ValueError("render: a final scorecard needs its verdicts; an interim has none")
+    if interim is None:
+        out = [
+            "# Scorecard",
+            "",
+            (
+                "Generated by `python -I -m jepa_mu.analysis.scorecard`; never edited by hand. "
+                "`grid.csv`, `benefit.csv` and `predictors.csv` are regenerated with it and never "
+                "read back (B C9)."
+            ),
+            "",
+            *_header(inputs),
+            *_verdict_table(v),
+            *_tree(v),
+            *_h_sections(v),
+            *_sign_table(inputs.cells),
+            *_benefit_table(inputs, inputs.cells),
+            *_context(inputs, inputs.cells),
+        ]
+        return "\n".join(out).rstrip("\n") + "\n"
+    done = [c for c in inputs.cells if c.cell_id in inputs.complete]
+    pending = [c.cell_id for c in inputs.cells if c.cell_id not in inputs.complete]
+    out = [
+        f"# {INTERIM_STAMP}",
+        "",
+        f"# Scorecard interim, phase {interim}",
+        "",
+        (
+            "An interim peek (05:1171-1173, B G14) over the cells whose expected rows are all in "
+            "`results.csv`: no hypothesis is evaluated, nothing here may change anything downstream "
+            "(05:897-899), and the cell CIs are already the final ones (each cell has its own "
+            "stream)."
+        ),
+        "",
+        *_header(inputs),
+        *_interim_rho(inputs),
+        *_sign_table(done),
+        *_benefit_table(inputs, done),
+        f"Cells not complete yet: {_ids(pending)}.",
+        "",
+        *_context(inputs, done),
+        f"# {INTERIM_STAMP}",
+    ]
+    return "\n".join(out) + "\n"
+
+
+# --------------------------------------------------------------------------- exports
+
+
+def _csv(columns: Sequence[str], rows: Sequence[Mapping[str, object]]) -> bytes:
+    return encode_csv_line(columns) + b"".join(
+        encode_csv_line([format_cell(r[c]) for c in columns]) for r in rows
+    )
+
+
+def _mean(values: Sequence[float] | None) -> float | None:
+    return None if values is None else math.fsum(values) / len(values)
+
+
+def exports(inputs: Inputs, out_dir: Path) -> list[Path]:
+    """Write ``grid.csv``, ``benefit.csv`` and ``predictors.csv`` into ``out_dir`` atomically and
+    return their paths (B C9: derived, regenerated every run, never read back)."""
+    _require_complete_runs(inputs)  # parked ruling 1, before Δ_fix is exported
+    out_dir = Path(out_dir)
+    ben = [
+        {
+            **row,
+            "delta_fix_status": inputs.delta_fix_status[row["cell_id"]],
+            "arm_r_n": inputs.arm_r_n[row["cell_id"]],
+        }
+        for row in benefit.benefit_table(inputs.cells)
+    ]
+    filed = {p["cell_id"]: p for p in frozen.load_predictions()}
+    pred = [
+        {
+            "position": int(r["position"]),
+            **{k: r[k] for k in ("cell_id", "domain", "dataset", "backbone", "in_grid")},
+            **{k: filed[r["cell_id"]][k] for k in (*_FILED_PREDICTORS, *CONTROL_COLUMNS.values())},
+            "c6_one_epoch_slope": _mean(inputs.c6.get(r["cell_id"])),
+            "early_rank_slope": _mean(inputs.slopes.get(r["cell_id"])),
+        }
+        for r in inputs.cells_rows
+    ]
+    data = {
+        "grid.csv": _csv(benefit.GRID_COLUMNS, benefit.grid_table(inputs.results)),
+        "benefit.csv": _csv(BENEFIT_CSV_COLUMNS, ben),
+        "predictors.csv": _csv(PREDICTOR_COLUMNS, pred),
+    }
+    paths = []
+    for name in EXPORTS:
+        atomic_write_bytes(out_dir / name, data[name])
+        paths.append(out_dir / name)
+    return paths
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -I -m jepa_mu.analysis.scorecard",
+        description="The final scorecard (results/scorecard.md and the derived exports) or, with "
+        "--interim, a read-only interim peek (results/interim/{phase}-{utc}.md).",
+    )
+    parser.add_argument("--interim", metavar="PHASE", choices=PHASES[2:], default=None)
+    parser.add_argument(
+        "--root", type=Path, default=REPO_ROOT, help="holds results/, runs/, configs/"
+    )
+    parser.add_argument("--out", type=Path, default=None, help="the report's path")
+    args = parser.parse_args(argv)
+    if args.interim is not None and args.out is not None and args.out.name == SCORECARD:
+        print(
+            f"scorecard: --interim never writes {SCORECARD} (B G14: an interim peek is powerless)",
+            file=sys.stderr,
+        )
+        return 2
+    root = args.root
+    results = root / "results"
+    inputs = load_inputs(
+        results_csv=results / "results.csv",
+        cells_csv=results / "cells.csv",
+        runs_root=root / "runs",
+        configs=root / "configs",
+    )
+    if args.interim is not None:
+        out = args.out
+        if out is None:
+            utc = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            (results / INTERIM_DIR).mkdir(exist_ok=True)
+            out = results / INTERIM_DIR / f"{args.interim}-{utc}.md"
+        atomic_write_bytes(out, render(None, inputs, interim=args.interim).encode("utf-8"))
+        print(out)
+        return 0
+    _require_complete_runs(inputs)
+    verdicts = evaluate(inputs)
+    report = render(verdicts, inputs, interim=None)
+    written = exports(inputs, results)
+    out = args.out if args.out is not None else results / SCORECARD
+    atomic_write_bytes(out, report.encode("utf-8"))
+    for p in (*written, out):
+        print(p)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
