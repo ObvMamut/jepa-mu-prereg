@@ -12,6 +12,7 @@ with synthetic runs; ``ordered_grid`` overrides μ to build verdicts known by co
 
 import dataclasses
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -79,18 +80,22 @@ def by_domain(cells):
     }
 
 
-def hand_replicate(rng, cells):
+def hand_replicate(rng, cells, *, empty_clusters=False):
     """One replicate consumed by hand in RD-B2's order (ids 6 and 7).
 
     Per domain (TS, audio, tab), ``pick = integers(0, n_ds, n_ds)`` over its datasets in byte
-    order, then each picked copy's cells in b1, b2, b3 order through ``resample_cell_draw``;
-    an incomplete cell draws nothing (RD-B4). Returns ``({dom: [(cell, d*, draw)]}, {dom: pick})``.
+    order, then each picked copy's cells in b1, b2, b3 order through ``resample_cell_draw``.
+    RD-B4, as H1: an incomplete cell draws nothing, and only datasets with a complete cell are
+    picked; a domain with none draws nothing. ``empty_clusters=True`` replays the rejected
+    reading (every dataset with a grid cell stays in the pick), for contrast only.
+    Returns ``({dom: [(cell, d*, draw)]}, {dom: pick})``.
     """
     copies, picks = {}, {}
     for dom, in_dom in by_domain(cells).items():
-        if not in_dom:
+        pool = in_dom if empty_clusters else [c for c in in_dom if c.benefit.complete]
+        if not pool:
             continue
-        datasets = sorted({c.dataset for c in in_dom})
+        datasets = sorted({c.dataset for c in pool})
         pick = rng.integers(0, len(datasets), len(datasets))
         picks[dom] = pick
         out = []
@@ -448,6 +453,127 @@ def test_rd_b2_h5_shared_ip(monkeypatch):
     d_full = [(c.cell_id, d) for xs in copies.values() for c, d, _ in xs if c.cell_id != victim]
     d_inc = [(c.cell_id, d) for xs in copies_inc.values() for c, d, _ in xs]
     assert d_full[:1] == d_inc[:1] and d_full[1] != d_inc[1]
+
+
+def test_rd_b4_wholly_incomplete_dataset_leaves_the_pick():
+    """RD-B4, exactly as H1 (``confirm._clusters``; Task 13's ``pendigits`` case): a dataset whose
+    cells are all incomplete is not a resampling unit. It leaves the pick, so TS draws
+    ``integers(0, 2, 2)`` instead of ``integers(0, 3, 3)``, and every result equals the one on
+    the grid without those cells. A domain with no complete cell does not draw at all."""
+    base = random_grid(91)
+
+    def incomplete(c):
+        return make_cell(c.cell_id, stats.CellRuns(c.runs.acc_p[:2], c.runs.acc_s))
+
+    cells = [incomplete(c) if c.dataset == "pendigits" else c for c in base]
+    absent = [c for c in base if c.dataset != "pendigits"]
+    controls, c6 = robustness.filed_controls(cells), random_c6(92)
+    res = robustness.h5(cells, controls, c6, b=1)
+
+    copies, picks = hand_replicate(stats.analysis_rng(frozen.AID["h5"]), cells)
+    assert picks["ts"].shape == (2,) and set(picks["ts"].tolist()) <= {0, 1}  # n_ds = 2
+    assert all(c.dataset != "pendigits" for c, _, _ in copies["ts"])
+    value = control_value(controls, c6)
+    for n in CONTROLS:
+        assert close(res.bound[n], hand_delta(copies, value(n))), n
+    assert same_result(res, robustness.h5(absent, robustness.filed_controls(absent), c6, b=1))
+    fe = robustness.frac_eq(cells, b=1)
+    assert same_result(fe, robustness.frac_eq(absent, b=1))
+    # Not vacuous: keeping pendigits as an empty cluster (n_ds = 3) consumes another stream.
+    old, old_picks = hand_replicate(
+        stats.analysis_rng(frozen.AID["h5"]), cells, empty_clusters=True
+    )
+    assert old_picks["ts"].shape == (3,)
+    assert not all(close(res.bound[n], hand_delta(old, value(n))) for n in CONTROLS)
+
+    # A wholly incomplete domain (audio) draws nothing and is in no statistic: no paired drop
+    # to report for C4, and the results equal the grid without audio.
+    no_audio = [incomplete(c) if c.domain == "audio" else c for c in base]
+    without = [c for c in base if c.domain != "audio"]
+    _, picks_na = hand_replicate(stats.analysis_rng(frozen.AID["h5"]), no_audio)
+    assert "audio" not in picks_na
+    got = robustness.h5(no_audio, robustness.filed_controls(no_audio), c6, b=1)
+    assert same_result(got, robustness.h5(without, robustness.filed_controls(without), c6, b=1))
+    assert got.dropped["C4"] == ()
+    assert set(robustness.frac_eq(no_audio, b=1).rho) == {"ts", "tab"}
+
+
+# --------------------------------------------------------------------------- float ties (X10a)
+
+# Permutations of range(n) with a given Σ(p_i - i)², so Spearman with d (rising in i) is exactly
+# 1 - 6S/(n(n² - 1)): n = 9 gives 1 - S/120, n = 6 gives 1 - S/35.
+PERM_S = {
+    (9, 0): tuple(range(9)),
+    (9, 12): (0, 1, 2, 3, 4, 6, 7, 8, 5),
+    (9, 44): (0, 1, 2, 4, 6, 8, 7, 5, 3),
+    (9, 48): (0, 1, 2, 4, 7, 8, 6, 5, 3),
+    (9, 64): (0, 1, 2, 6, 8, 7, 5, 4, 3),
+    (6, 2): (0, 1, 2, 3, 5, 4),
+    (6, 14): (0, 1, 3, 5, 4, 2),
+    (6, 16): (0, 1, 4, 5, 2, 3),
+}
+
+
+def exact_rho(n: int, s: int) -> Fraction:
+    assert sum((a - i) ** 2 for i, a in enumerate(PERM_S[(n, s)])) == s
+    return 1 - Fraction(6 * s, n * (n * n - 1))
+
+
+def tie_grid(monkeypatch, mu_s, c2_s):
+    """``ordered_grid`` (d rising in the index i) with μ and C2 set to the permutations of
+    ``PERM_S`` whose distances are ``mu_s`` and ``c2_s`` per domain, and a degenerate bootstrap
+    whose every replicate is the full data (each cell itself, ip = 0, 1, 2). Every Δρ* then
+    equals Δρ̂, so the bound is Δρ̂ and a tie built into the full data reaches the decision
+    exactly. The other controls are the orthogonal ones (Δρ̂ ≈ 0.59 or more)."""
+    cells, controls, c6, index = ordered_grid()
+
+    def perm(s_by_dom, cid):
+        i, n = index[cid]
+        return float(PERM_S[(n, s_by_dom[PRED[cid]["domain"]])][i])
+
+    cells = [dataclasses.replace(c, mu=perm(mu_s, c.cell_id)) for c in cells]
+    controls["C2"] = {cid: perm(c2_s, cid) for cid in index}
+
+    def same_data(rng, layout):
+        return {
+            dom.name: [robustness._Copy(c, c.benefit.d, np.arange(3)) for c in dom.cells]
+            for dom in layout
+        }
+
+    monkeypatch.setattr(robustness, "_replicate", same_data)
+    return cells, controls, c6
+
+
+def pooled_exact(s_by_dom) -> Fraction:
+    n = {"ts": 9, "audio": 6, "tab": 9}
+    return sum(n[k] * exact_rho(n[k], s) for k, s in s_by_dom.items()) / 24
+
+
+@pytest.mark.xfail(strict=True, reason="X10 pending: the RD-B9 tie helpers (stats.at_least)")
+def test_h5_exact_margin_tie_passes(monkeypatch):
+    """RD-B9 (X10a): Δρ̂ = ρ_pooled(μ) − |ρ_pooled(C2)| = 3/5 − 1/2 = 1/10 exactly, which floats
+    compute as 0.09999999999999998. The prereg's ">= 0.10" holds at a tie, so H5 passes."""
+    mu_s = {"ts": 48, "audio": 14, "tab": 48}
+    c2_s = {"ts": 64, "audio": 14, "tab": 64}
+    assert pooled_exact(mu_s) - pooled_exact(c2_s) == Fraction(1, 10)
+    cells, controls, c6 = tie_grid(monkeypatch, mu_s, c2_s)
+    res = robustness.h5(cells, controls, c6, b=20)
+    assert abs(res.delta_rho["C2"] - 0.1) < 1e-15 and res.bound["C2"] == res.delta_rho["C2"]
+    assert res.verdict == "pass"
+
+
+@pytest.mark.xfail(strict=True, reason="X10 pending: the RD-B9 tie helpers (stats.at_most)")
+def test_h5_exact_zero_bound_falsifies(monkeypatch):
+    """RD-B9 (X10a): μ and C2 differ per domain but pool to 95/112 both, so every Δρ* is exactly
+    0, which floats compute as about 1.1e-16. The prereg's "bound <= 0" holds at a tie, so H5 is
+    falsified, and the band (both ends the same value) is not fragile."""
+    mu_s = {"ts": 0, "audio": 16, "tab": 12}
+    c2_s = {"ts": 0, "audio": 2, "tab": 44}
+    assert pooled_exact(mu_s) == pooled_exact(c2_s) == Fraction(95, 112)
+    cells, controls, c6 = tie_grid(monkeypatch, mu_s, c2_s)
+    res = robustness.h5(cells, controls, c6, b=20)
+    assert abs(res.bound["C2"]) < 1e-15
+    assert res.verdict == "falsified" and res.mc_fragile["C2"] is False
 
 
 def test_dstar_inf_is_ranked_not_discarded():

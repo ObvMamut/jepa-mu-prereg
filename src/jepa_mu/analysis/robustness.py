@@ -64,9 +64,10 @@ The order-statistic band (RD-B2, report only)
 ----------------------------------------------
 A bound is the 10th percentile of B random replicates, so another stream could move it. With
 ``order_band(n, 0.10)`` (indices [941, 1059] at n = 10,000) the band is the pair of sorted kept
-Δρ* at those ranks. The decision is "bound <= 0", so the bound is **MC-fragile** iff the band
-straddles that boundary: its low end <= 0 < its high end. It is reported, never decided on, and
-draws nothing.
+Δρ* at those ranks (values, not ranks). The decision is "bound <= 0", so the bound is
+**MC-fragile** iff that decision differs at the band's two ends (as H1's, ``confirm``): for
+sorted values, its low end <= 0 < its high end. It is reported, never decided on, and draws
+nothing.
 
 The global gate (secondary, demoted)
 ------------------------------------
@@ -96,9 +97,13 @@ datasets in byte order; then for each copy in pick order, ``stats.resample_cell_
 cells in b1, b2, b3 order. A dataset drawn twice gets independent seed resamples (pr:1885).
 
 An incomplete cell (a run that could not be completed) has no d as defined, so it is dropped from
-every rank statistic here and **draws nothing**: its dataset stays in the pick, contributing its
-complete cells only, and the weights count the cells used (in a replicate, the resampled cells).
-So an incomplete cell leaves every other cell's draws exactly as if it were absent.
+every rank statistic here before any draw and **draws nothing**, exactly as in H1
+(``confirm._usable``/``_clusters``): the resampling units are the datasets with at least one
+complete cell, each holding its complete cells only. A dataset whose cells are all incomplete is
+not a cluster, so it leaves the pick and ``n_ds`` shrinks; a domain with no complete cell does not
+draw at all. The weights count the cells used (in a replicate, the resampled cells). So an
+incomplete cell, or a wholly incomplete dataset, leaves every other draw exactly as if it were
+absent from the grid.
 """
 
 from __future__ import annotations
@@ -147,7 +152,7 @@ class H5Result:
     dropped: Mapping[str, tuple[str, ...]]  # full-data paired drops, e.g. C4: ("audio",)
     discarded_replicates: Mapping[str, int]  # replicates with no defined domain, per control
     band: Mapping[str, tuple[float, float]]  # RD-B2: sorted kept Δρ* at order_band(n, 0.10)
-    mc_fragile: Mapping[str, bool]  # RD-B2, report only: band low <= 0 < band high
+    mc_fragile: Mapping[str, bool]  # RD-B2, report only: "bound <= 0" differs at the band ends
     verdict: Verdict
 
 
@@ -191,9 +196,9 @@ class _Copy(NamedTuple):
 
 
 def _layout(cells: Sequence[CellInput]) -> tuple[_Domain, ...]:
-    """The grid as the resampler walks it: domains in DOMAIN_ORDER (those with a cell), each with
-    its datasets in byte order, each dataset with its complete cells in backbone order (RD-B4:
-    an incomplete cell is left out; its dataset stays in the pick with its other cells)."""
+    """The grid as the resampler walks it, as H1 walks it (``confirm._clusters``): the domains in
+    DOMAIN_ORDER that have a complete cell, each with its datasets that have a complete cell in
+    byte order, each such dataset with its complete cells in backbone order (RD-B4)."""
     seen: set[str] = set()
     by_ds: dict[tuple[str, str], list[CellInput]] = {}
     for c in cells:
@@ -214,18 +219,21 @@ def _layout(cells: Sequence[CellInput]) -> tuple[_Domain, ...]:
         raise ValueError("a dataset appears in two domains")
     out = []
     for dom in DOMAIN_ORDER:
-        names = sorted(ds for d, ds in by_ds if d == dom)
-        if not names:
-            continue
-        # RD-B4: every dataset with a grid cell stays in the pick, holding its complete cells
-        # only; an incomplete cell is in no statistic and draws nothing.
-        datasets = tuple(
-            tuple(
-                c for c in sorted(by_ds[(dom, ds)], key=lambda c: c.backbone) if c.benefit.complete
+        # RD-B4 (as H1, confirm.py:_clusters): incomplete cells are dropped before any draw, so a
+        # dataset with no complete cell is not a resampling unit (it leaves the pick and n_ds
+        # shrinks), and a domain with none does not draw at all.
+        clusters = []
+        for ds in sorted((ds for d, ds in by_ds if d == dom), key=str.encode):
+            group = tuple(
+                sorted(
+                    (c for c in by_ds[(dom, ds)] if c.benefit.complete),
+                    key=lambda c: c.backbone.encode(),
+                )
             )
-            for ds in names
-        )
-        out.append(_Domain(dom, datasets, tuple(c for group in datasets for c in group)))
+            if group:
+                clusters.append(group)
+        if clusters:
+            out.append(_Domain(dom, tuple(clusters), tuple(c for g in clusters for c in g)))
     return tuple(out)
 
 
@@ -270,6 +278,20 @@ def _paired(
     mu = stats.pooled({k: rho_mu[k] for k in kept}, w)
     c = stats.pooled({k: rho_c[k] for k in kept}, w)
     return mu - abs(c), dropped
+
+
+# H5's two decisive comparisons (pr:1591-1592), one place each, shared by the verdict and the
+# MC-fragile flag. A NaN (an undefined comparison) makes both False.
+
+
+def _falsifies(bound: float) -> bool:
+    """A control falsifies H5 iff its lower bound is <= 0 (pr:1591)."""
+    return bound <= 0.0
+
+
+def _clears(delta: float, bound: float) -> bool:
+    """A control is beaten iff "Δρ̂_c >= 0.10 and a lower bound > 0" (pr:1591-1592)."""
+    return delta >= H5_MARGIN and bound > 0.0
 
 
 def _finite(x: object, what: str) -> float:
@@ -396,17 +418,17 @@ def h5(
             bound[n], band[n], fragile[n] = math.nan, (math.nan, math.nan), False
             continue
         bound[n] = stats.pctl(s, H5_BOUND_PCTL)
-        # RD-B2, report only: the order-statistic band around the 10% bound, and whether it
-        # straddles the decision "bound <= 0".
+        # RD-B2, report only: the replicate values at the order-statistic band's ranks around
+        # the 10% bound; fragile iff the bound's own decision differs at the two ends.
         lo, hi = stats.order_band(s.size, H5_BOUND_PCTL / 100.0)
         lo, hi = max(lo, 0), min(hi, s.size - 1)
         band[n] = (float(s[lo]), float(s[hi]))
-        fragile[n] = bool(s[lo] <= 0.0 < s[hi])
+        fragile[n] = _falsifies(band[n][0]) != _falsifies(band[n][1])
 
     # pr:1591-1592. A NaN bound or Δρ̂ (an undefined comparison) meets neither clause.
-    if any(bound[n] <= 0.0 for n in CONTROLS):
+    if any(_falsifies(bound[n]) for n in CONTROLS):
         verdict: Verdict = "falsified"
-    elif all(delta[n] >= H5_MARGIN and bound[n] > 0.0 for n in CONTROLS):
+    elif all(_clears(delta[n], bound[n]) for n in CONTROLS):
         verdict = "pass"
     else:
         verdict = "not_supported"
