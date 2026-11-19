@@ -16,8 +16,12 @@ distro, and the driver and kernel already changed once after the bench (2026-11-
 * GPU name and driver come from ``nvidia-smi`` (NVML), which never creates a CUDA context.
   ``nvidia-smi`` runs with ``TZ=UTC`` (its timestamps are local time otherwise) and never with
   ``-c``, which is ``--compute-mode``, a setter, not a sample count.
-* cuDNN is the runtime version torch actually loaded, read without CUDA (see
-  :func:`cudnn_version`).
+* cuDNN is the installed version of the locked cuDNN wheel (``nvidia-cudnn-cu13``, 9.26.0.51),
+  read from package metadata. ``torch.backends.cudnn.version()`` is avoided on purpose: on first
+  use its compatibility check reads the device capability, which runs torch.cuda's lazy init and
+  creates a CUDA context (measured 2026-11-19). In the queue process that context would hold
+  VRAM and make the process's own GPU-idle check (PF10) see a busy GPU. Private torch APIs are
+  out (controller ruling, Task 12 fix round 1).
 * ``cpu_probe_threads`` is fixed at G3 (04:131) and is ``None`` until then.
 * Kernel, hostname and boot id are context for ``meta.json``, deliberately **outside** the hash:
   they change without changing any number.
@@ -53,6 +57,7 @@ from jepa_mu.utils.hashing import canonical_json, sha256_file
 from jepa_mu.utils.log import atomic_write_json, utc_now
 
 LOCK_CHECKED = ("numpy", "scipy", "threadpoolctl", "pyyaml", "torch", "scikit-learn")
+CUDNN_DIST = "nvidia-cudnn-cu13"
 GPU_FIELDS = ("name", "driver_version")
 BASELINE_REL = Path("results/env_baseline.json")
 NVIDIA_SMI = "nvidia-smi"
@@ -109,7 +114,8 @@ def nvidia_env() -> dict[str, str]:
     return {"PATH": os.environ.get("PATH", os.defpath), "TZ": "UTC"}
 
 
-def _tail(text: str, n: int = 3) -> str:
+def tail_text(text: str | None, n: int = 3) -> str:
+    """The last ``n`` non-blank lines of a subprocess's output, joined with `` | `` (one line)."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     return " | ".join(lines[-n:])
 
@@ -130,7 +136,7 @@ def nvidia_query(
     except (OSError, subprocess.SubprocessError) as e:
         raise NvidiaSmiError(f"{NVIDIA_SMI} did not run: {e}") from e
     if r.returncode != 0:
-        raise NvidiaSmiError(f"{NVIDIA_SMI} rc={r.returncode}: {_tail(r.stderr or r.stdout)}")
+        raise NvidiaSmiError(f"{NVIDIA_SMI} rc={r.returncode}: {tail_text(r.stderr or r.stdout)}")
     rows = [ln for ln in r.stdout.splitlines() if ln.strip()]
     if len(rows) != 1:
         raise NvidiaSmiError(f"{NVIDIA_SMI}: expected one GPU row, got {len(rows)}")
@@ -141,22 +147,6 @@ def nvidia_query(
 
 
 # --------------------------------------------------------------------------- fingerprint
-
-
-def cudnn_version() -> int | None:
-    """The cuDNN runtime version torch loaded (``92600`` = 9.26.0), or ``None`` without cuDNN.
-
-    This is the value ``torch.backends.cudnn.version()`` caches, read directly from
-    ``torch._C._cudnn.getVersionInt()`` (``cudnnGetVersion``). The public call is avoided on
-    purpose: on its first use, its compatibility check reads the device capability, which runs
-    torch.cuda's lazy init (measured 2026-11-19: ``torch.cuda.is_initialized()`` turns True). The
-    preflight must not touch CUDA, and PF11 runs even when PF10 found the GPU busy.
-    """
-    import torch
-
-    if not torch.backends.cudnn.is_available():
-        return None
-    return int(torch._C._cudnn.getVersionInt())
 
 
 def fingerprint_fields(
@@ -170,7 +160,7 @@ def fingerprint_fields(
     return {
         "torch": str(torch.__version__),
         "cuda": torch.version.cuda,
-        "cudnn": cudnn_version(),
+        "cudnn": installed_version(CUDNN_DIST),
         "gpu_name": gpu["name"],
         "driver": gpu["driver_version"],
         "uv_lock_sha256": sha256_file(Path(repo_root) / "uv.lock"),

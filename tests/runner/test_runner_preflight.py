@@ -5,11 +5,11 @@ Spec: plan Task 12; digest 06 §1.2 (fingerprint), §1.5 (the PF table), D15 (GP
 verify argv; PF09 = a ``Mains`` supply with ``online == "1"``).
 
 Nothing here runs ``nvidia-smi`` or touches CUDA: every nvidia-smi call goes through an injected
-fake (:class:`FakeSmi`), and the one test that reads the real cuDNN version does it in a
-``python -I`` child and asserts CUDA stayed uninitialised. ``jepa_mu.mu.verify`` runs only as a
-subprocess, as everywhere in Phase 2.
+fake (:class:`FakeSmi`), and the suite hides the GPU (tests/conftest.py). ``jepa_mu.mu.verify``
+runs only as a subprocess, always with ``uv run --no-sync`` so a test can never sync the venv.
 """
 
+import ast
 import hashlib
 import importlib.util
 import json
@@ -33,7 +33,14 @@ from jepa_mu.runner.env import (
     nvidia_query,
     record_baseline,
 )
-from jepa_mu.runner.preflight import CHECKS, PreflightContext, newest_prereg_tag, verify_argv
+from jepa_mu.runner.preflight import (
+    CHECKS,
+    PreflightContext,
+    merged_prereg_tags,
+    newest_prereg_tag,
+    verify_argv,
+    verify_manifest_arg,
+)
 from jepa_mu.utils.hashing import canonical_json, sha256_file
 
 REPO = Path(__file__).resolve().parents[2]
@@ -213,6 +220,7 @@ def test_fingerprint_stable_and_sensitive():
     assert fields["uv_lock_sha256"] == sha256_file(REPO / "uv.lock")
     assert fields["packages"] == {n: lock_versions(REPO / "uv.lock")[n] for n in LOCK_CHECKED}
     assert fields["cpu_probe_threads"] is None  # fixed at G3
+    assert fields["cudnn"] == lock_versions(REPO / "uv.lock")[env.CUDNN_DIST] == "9.26.0.51"
 
     fp = env_fingerprint(fields)
     assert len(fp) == 12 and int(fp, 16) >= 0
@@ -224,28 +232,27 @@ def test_fingerprint_stable_and_sensitive():
     assert env.changed_fields(fields, bumped) == ["driver"]
 
 
-_NO_CUDA_INIT = """
-import json, sys
-from pathlib import Path
-from jepa_mu.runner.env import fingerprint_fields
-f = fingerprint_fields(Path(sys.argv[1]),
-                       nvidia=lambda q: {"name": "g", "driver_version": "d"})
-import torch
-print(json.dumps({"init": torch.cuda.is_initialized(), "cudnn": f["cudnn"]}))
-"""
+def _dotted(node: ast.AST) -> str:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else ""
 
 
-def test_fingerprint_never_initializes_cuda():
-    """``torch.backends.cudnn.version()`` runs torch.cuda's lazy init (its compatibility check
-    reads the device capability); the fingerprint must read cuDNN without it."""
-    r = subprocess.run(
-        [sys.executable, "-I", "-c", _NO_CUDA_INIT, str(REPO)],
-        capture_output=True, text=True, check=False, timeout=300,
-    )  # fmt: skip
-    assert r.returncode == 0, r.stderr
-    out = json.loads(r.stdout)
-    assert out["init"] is False
-    assert out["cudnn"] is None or isinstance(out["cudnn"], int)
+@pytest.mark.parametrize("module", ["env", "preflight"])
+def test_no_cuda_api_in_runner_env(module):
+    """The fingerprint and the preflight read versions from package metadata and NVML only.
+
+    ``torch.backends.cudnn.version()`` creates a CUDA context on first use (its compatibility
+    check reads the device capability): in the queue process that context would hold VRAM and
+    its own GPU-idle check would see it. Private ``torch._C`` APIs are out too (controller
+    ruling). The suite hides the GPU, so a runtime check could not catch this; the source can.
+    """
+    tree = ast.parse((REPO / "src" / "jepa_mu" / "runner" / f"{module}.py").read_text())
+    used = {_dotted(n) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    banned = ("torch.cuda", "torch.backends", "torch._C")
+    assert not sorted(u for u in used if u.startswith(banned)), "CUDA-touching torch API used"
 
 
 def test_record_baseline(tmp_path):
@@ -298,8 +305,8 @@ def test_verify_argv():
     assert verify_argv("/h", "/usr/bin") == [
         "env", "-i", "HOME=/h", "PATH=/usr/bin",
         "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "MKL_NUM_THREADS=1",
-        "uv", "run", "--frozen", "--offline", "python", "-I", "-m", "jepa_mu.mu.verify",
-        "--hash-only",
+        "uv", "run", "--frozen", "--offline", "--no-sync",
+        "python", "-I", "-m", "jepa_mu.mu.verify", "--hash-only",
     ]  # fmt: skip
     amended = verify_argv("/h", "/usr/bin", "prereg/MANIFEST-v1.1.sha256")
     assert amended[-3:] == ["--hash-only", "--manifest", "prereg/MANIFEST-v1.1.sha256"]
@@ -328,7 +335,9 @@ def test_pf05_forwarding():
 
 
 def test_pf05_real_verify():
-    """The real subprocess with the real argv (``uv run --frozen --offline``): rc 0 at HEAD."""
+    """The real subprocess with the real argv (``uv run --frozen --offline --no-sync``, so it
+    cannot sync this worktree's venv): rc 0 at HEAD."""
+    assert "--no-sync" in verify_argv("/h", "/p")
     assert CHECKS["PF05"](ctx_for(REPO, verify_runner=subprocess.run)) == []
 
 
@@ -394,6 +403,33 @@ def test_manifest_vs_tag_tmp_repo(tmp_path):
     assert newest_prereg_tag(repo) == "prereg-v1.0.2"  # merged now
 
 
+def test_version_order_is_numeric(tmp_path):
+    repo = init_repo(tmp_path / "r")
+    write(repo / "a.txt", "a\n")
+    commit_all(repo)
+    for t in ("prereg-v1", "prereg-v1.2", "prereg-v1.10", "prereg-v1.0.1", "prereg-v1.9"):
+        git(repo, "tag", t)
+    assert merged_prereg_tags(repo) == [
+        "prereg-v1.10", "prereg-v1.9", "prereg-v1.2", "prereg-v1.0.1", "prereg-v1",
+    ]  # fmt: skip
+    msg = "sha256(MANIFEST-v1.2)=" + "a" * 64 + "\nsha256(MANIFEST-v1.10)=" + "b" * 64
+    git(repo, "tag", "-a", "prereg-v1.11", "-m", msg)
+    assert verify_manifest_arg(repo) == "prereg/MANIFEST-v1.10.sha256"  # not v1.2
+
+
+def test_pf03_annotated_but_not_ancestor(tmp_path):
+    """The real annotated tag (so it peels to TAG_COMMIT), fetched into a repo whose HEAD does
+    not contain it: exactly the ancestry line."""
+    repo = init_repo(tmp_path / "r")
+    write(repo / "a.txt", "a\n")
+    commit_all(repo)
+    git(repo, "fetch", "-q", "--no-tags", str(REPO), "refs/tags/prereg-v1:refs/tags/prereg-v1")
+    assert CHECKS["PF03"](ctx_for(repo)) == ["tag prereg-v1 is not an ancestor of HEAD"]
+    assert merged_prereg_tags(repo) == []  # and PF04 then finds no tag merged into HEAD
+    (line,) = CHECKS["PF04"](ctx_for(repo))
+    assert "no prereg-v1 tag is merged into HEAD" in line
+
+
 def test_pf03_tmp_repo(tmp_path):
     repo = init_repo(tmp_path / "r")
     write(repo / "a.txt", "a\n")
@@ -431,6 +467,37 @@ def test_clean_scope(tmp_path):
     assert len(CHECKS["PF01"](ctx)) == 2
 
 
+def test_clean_scope_ignored_and_hidden(tmp_path):
+    """Files git status would not show: ignored inside the scope, or hidden by index flags."""
+    repo = init_repo(tmp_path / "r")
+    write(repo / ".gitignore", "runs/\n__pycache__/\n*.pt\n")  # the repo's own patterns
+    write(repo / "src" / "a.py", "a = 1\n")
+    write(repo / "src" / "b.py", "b = 1\n")
+    commit_all(repo)
+    ctx = ctx_for(repo)
+    write(repo / "src" / "x" / "__pycache__" / "a.cpython-312.pyc", "bytecode")
+    write(repo / "runs" / "p1-x" / "last.pt", "w")  # top-level runs/: outside the scope
+    assert CHECKS["PF01"](ctx) == []
+
+    write(repo / "src" / "x" / "runs" / "new.py", "evil = 1\n")  # unanchored `runs/` hides it
+    (line,) = CHECKS["PF01"](ctx)
+    assert "ignored" in line and "src/x/runs/" in line
+    (repo / "src" / "x" / "runs" / "new.py").unlink()
+    (repo / "src" / "x" / "runs").rmdir()
+    assert CHECKS["PF01"](ctx) == []
+
+    git(repo, "update-index", "--skip-worktree", "src/a.py")
+    write(repo / "src" / "a.py", "a = 2\n")  # git status no longer shows this edit
+    assert git(repo, "status", "--porcelain", "--", "src") == ""
+    (line,) = CHECKS["PF01"](ctx)
+    assert "skip-worktree" in line and "src/a.py" in line
+
+    git(repo, "update-index", "--assume-unchanged", "src/b.py")
+    write(repo / "src" / "b.py", "b = 2\n")
+    lines = CHECKS["PF01"](ctx)
+    assert len(lines) == 2 and any("assume-unchanged" in ln and "src/b.py" in ln for ln in lines)
+
+
 def test_pf02_expected_commit(tmp_path):
     repo = init_repo(tmp_path / "r")
     write(repo / "a.txt", "a\n")
@@ -459,6 +526,8 @@ def test_pf07_run_config_vs_manifest(tmp_path):
     (line,) = CHECKS["PF07"](ctx_for(repo, run_id="p1-forda-b2-jepa-s0"))
     assert "no entry" in line
     (line,) = CHECKS["PF07"](ctx_for(repo, run_id="../../etc/passwd"))
+    assert "grammar" in line
+    (line,) = CHECKS["PF07"](ctx_for(repo, run_id=RUN_ID + "\n"))  # `$` alone would accept it
     assert "grammar" in line
 
     # a manifest edited to match an edited config is refused: the manifest must be committed
@@ -600,6 +669,24 @@ def test_preflight_reports_every_failure(clone, tmp_path):
         ["PREFLIGHT-FAIL", "PF10"],
     ]
     assert lines[0] == "PREFLIGHT-FAIL PF05 MISMATCH uv.lock"
+
+
+def test_verify_runs_after_everything_it_could_touch(clone, tmp_path):
+    """PF05 launches `uv`; the fingerprint (PF11) and the package check (PF06) are read first."""
+    smi = FakeSmi()
+    seen_at_verify = []
+
+    class OrderedVerify(FakeVerify):
+        def __call__(self, argv, **kw):
+            seen_at_verify.extend(a[1] for a, _ in smi.calls)
+            return super().__call__(argv, **kw)
+
+    ctx = full_ctx(clone, tmp_path, nvidia_smi=smi, verify_runner=OrderedVerify(0))
+    assert pf.preflight(ctx) == []
+    assert "--query-gpu=name,driver_version" in seen_at_verify  # PF11's fields were read already
+    order = pf.EVAL_ORDER
+    assert order[-1] == "PF05" and set(order) == set(CHECKS)
+    assert order.index("PF06") < order.index("PF05") and order.index("PF10") < order.index("PF11")
 
 
 def test_check_ids_in_spec_order():

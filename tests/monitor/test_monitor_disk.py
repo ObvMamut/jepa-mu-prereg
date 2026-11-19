@@ -7,6 +7,7 @@ every level test injects ``free``/``usage`` instead of reading the real disk.
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,52 @@ def test_usage_bytes(tmp_path):
     assert usage_bytes(root) < _blocks(big)  # the 1 MiB symlink target is not counted
     assert usage_bytes(root, dirs=("src",)) == _blocks(root / "src", other)
     assert usage_bytes(root, dirs=("runs",)) == 0
+
+
+def test_usage_follows_a_top_level_symlink(tmp_path):
+    """``data`` moved to another disk and symlinked back still counts against the 60 GB cap."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    target = tmp_path / "elsewhere" / "data"
+    f = target / "raw" / "a.bin"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(os.urandom(300_000))
+    (root / "data").symlink_to(target, target_is_directory=True)
+    (root / "results").symlink_to(target, target_is_directory=True)  # same tree: counted once
+    assert usage_bytes(root) == _blocks(target, target / "raw", f) > 300_000
+
+
+def test_usage_skips_entries_that_vanish(tmp_path, monkeypatch):
+    """A file deleted between listing and stat, and a directory deleted before it is listed, are
+    skipped rather than crashing the watchdog (training rotates checkpoints while it runs)."""
+    root = tmp_path / "repo"
+    keep = root / "runs" / "r1" / "keep.bin"
+    keep.parent.mkdir(parents=True)
+    keep.write_bytes(os.urandom(50_000))
+    gone = root / "runs" / "r1" / "gone.tmp.pt"
+    gone.write_bytes(os.urandom(50_000))
+    vanish = root / "runs" / "r2"
+    (vanish / "sub").mkdir(parents=True)
+    (vanish / "sub" / "x.bin").write_bytes(b"x" * 4096)
+
+    real_scandir = os.scandir
+
+    def flaky(path):
+        if isinstance(path, int):  # shutil.rmtree's own fd-based walk
+            return real_scandir(path)
+        if Path(path) == vanish / "sub":
+            shutil.rmtree(vanish)  # gone before it is listed
+        with real_scandir(path) as it:
+            entries = list(it)
+        if Path(path) == keep.parent:
+            gone.unlink()  # listed, then gone before stat
+        return entries
+
+    monkeypatch.setattr(os, "scandir", flaky)
+    got = usage_bytes(root)
+    monkeypatch.undo()
+    assert not gone.exists() and not vanish.exists()
+    assert got >= _blocks(keep) > 0
 
 
 # --------------------------------------------------------------------------- GC

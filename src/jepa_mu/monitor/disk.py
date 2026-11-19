@@ -66,32 +66,48 @@ def free_bytes(path: Path) -> int:
 
 def usage_bytes(repo_root: Path, dirs: Sequence[str] = USAGE_DIRS) -> int:
     """Allocated bytes under ``repo_root/<dir>`` for each dir, like ``du -s``: ``st_blocks *
-    512`` of every entry (directories included), each inode once, symlinks counted as links and
-    never followed. A missing dir counts 0 (``runs/`` does not exist before the first run)."""
+    512`` of every entry (directories included), each inode once.
+
+    * A top-level dir that is itself a symlink (``data`` moved to another disk) is followed, and
+      its target tree is counted once: the 60 GB cap is the project's footprint, wherever it
+      lives. Symlinks *inside* the trees are counted as links and never followed.
+    * A missing top-level dir counts 0 (``runs/`` does not exist before the first run).
+    * An entry that vanishes mid-walk (a checkpoint rotated, a tmp file renamed) is skipped,
+      as ``du`` does: the watchdog runs while training writes.
+    """
     seen: set[tuple[int, int]] = set()
     total = 0
     stack: list[Path] = []
+
+    def count(st: os.stat_result) -> bool:
+        nonlocal total
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            return False
+        seen.add(key)
+        total += st.st_blocks * 512
+        return stat.S_ISDIR(st.st_mode)
+
     for d in dirs:
         top = Path(repo_root) / d
         try:
-            st = os.lstat(top)
+            st = os.stat(top)  # follows a top-level symlink
         except FileNotFoundError:
             continue
-        seen.add((st.st_dev, st.st_ino))
-        total += st.st_blocks * 512
-        if stat.S_ISDIR(st.st_mode):
+        if count(st):
             stack.append(top)
     while stack:
-        with os.scandir(stack.pop()) as it:
-            for entry in it:
+        try:
+            entries = list(os.scandir(stack.pop()))
+        except FileNotFoundError:
+            continue
+        for entry in entries:
+            try:
                 st = entry.stat(follow_symlinks=False)
-                key = (st.st_dev, st.st_ino)
-                if key in seen:
-                    continue
-                seen.add(key)
-                total += st.st_blocks * 512
-                if stat.S_ISDIR(st.st_mode):
-                    stack.append(Path(entry.path))
+            except FileNotFoundError:
+                continue
+            if count(st):
+                stack.append(Path(entry.path))
     return total
 
 

@@ -12,8 +12,10 @@ ruling R17) unless every check passes. Each failure is one line
 shows everything that is wrong, and the queue skips nothing silently (06:550-551).
 
 ======  =====================================================================================
-PF01    clean tree over :data:`CLEAN_SCOPE` (porcelain, untracked files included). ``results/``
-        and ``configs/{runs,derived}/`` are outside it: runs write results, so they are
+PF01    clean tree over :data:`CLEAN_SCOPE`: no modified, untracked or *ignored* path (only
+        ``__pycache__/`` and ``*.pyc`` are allowed to be ignored), and no index entry hidden
+        from ``git status`` by assume-unchanged or skip-worktree. ``results/`` and
+        ``configs/{runs,derived}/`` are outside the scope: runs write results, so those are
         hash-checked instead (D23).
 PF02    ``HEAD`` == the expected commit (the queue's start commit / the phase's smoke commit).
 PF03    ``prereg-v1`` is an annotated tag, an ancestor of ``HEAD``, and peels to
@@ -24,7 +26,9 @@ PF04b   ``prereg/preregistration.md`` hashes to the value in the tag message (it
         manifest, so nothing else checks it).
 PF05    the gate-1 hash check: ``jepa_mu.mu.verify --hash-only`` in a clean ``env -i``
         subprocess, exit 0 (prereg:280-290). Never imported in-process: verify imports
-        ``mu.predict`` on some paths, which pins BLAS threads process-wide (06:216).
+        ``mu.predict`` on some paths, which pins BLAS threads process-wide (06:216). Run with
+        ``uv run --frozen --offline --no-sync``: a plain ``uv run`` syncs the venv first, and
+        a preflight must never repair what it is checking.
 PF06    installed packages == ``uv.lock`` (check 1), and the interpreter is the repo's venv.
 PF07    the run's config bytes match its entry in the config manifest (P1:
         ``configs/runs/MANIFEST-p1.sha256``, ruling R19), and that manifest is committed.
@@ -34,6 +38,11 @@ PF10    the GPU is idle: ``nvidia-smi --query-compute-apps=pid`` prints nothing.
         ``nvidia-smi`` lists Xorg on this laptop, so it cannot be used (D15).
 PF11    the environment fingerprint equals ``results/env_baseline.json`` (D14, D16).
 ======  =====================================================================================
+
+Lines are reported in the table's order, but PF05 is *evaluated* last
+(:data:`EVAL_ORDER`). It is the only check that launches other code (``uv``), so everything
+that reads the venv and the environment (PF06, the PF11 fingerprint) is read before it runs.
+That is a second safeguard after ``--no-sync``.
 
 Every external effect is injectable through :class:`PreflightContext` (the sysfs root, the
 ``nvidia-smi`` runner, the verify runner, the disk check), so the unit tests run all eleven
@@ -64,6 +73,7 @@ from jepa_mu.runner.env import (
     fingerprint_fields,
     nvidia_env,
     nvidia_query,
+    tail_text,
 )
 from jepa_mu.runner.plan import RUN_ID_RE
 from jepa_mu.utils.hashing import sha256_file
@@ -78,10 +88,10 @@ DEFAULT_MANIFEST = "MANIFEST-v1"  # verify's default; a tag naming it needs no -
 
 # The amendment grammar (prereg:364-381): tags prereg-v1, prereg-v1.0.1, prereg-v1.1, ...;
 # manifests MANIFEST-v1, MANIFEST-v1.0.1, MANIFEST-v1.1, ... (file prereg/<name>.sha256).
-TAG_NAME_RE = re.compile(r"^prereg-v1(?:\.\d+)*$")
-MANIFEST_NAME_RE = re.compile(r"^MANIFEST-v1(?:\.\d+)*$")
+TAG_NAME_RE = re.compile(r"prereg-v1(?:\.\d+)*")
+MANIFEST_NAME_RE = re.compile(r"MANIFEST-v1(?:\.\d+)*")
 HASH_LINE_RE = re.compile(r"sha256\(([^()\s]+)\)=([0-9a-f]{64})")
-SHA256_LINE_RE = re.compile(r"^([0-9a-f]{64})  (\S.*)$")
+SHA256_LINE_RE = re.compile(r"([0-9a-f]{64})  (\S.*)")
 
 GIT_TIMEOUT_S = 60
 VERIFY_TIMEOUT_S = 600
@@ -103,11 +113,6 @@ class GitError(RuntimeError):
     pass
 
 
-def _tail(text: str, n: int = 3) -> str:
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
-    return " | ".join(lines[-n:])
-
-
 def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
@@ -121,7 +126,7 @@ def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess:
 def _git_out(repo_root: Path, *args: str) -> str:
     r = _git(repo_root, *args)
     if r.returncode != 0:
-        raise GitError(f"git {' '.join(args)} rc={r.returncode}: {_tail(r.stderr)}")
+        raise GitError(f"git {' '.join(args)} rc={r.returncode}: {tail_text(r.stderr)}")
     return r.stdout
 
 
@@ -141,7 +146,7 @@ def merged_prereg_tags(repo_root: Path) -> list[str]:
     1 at G3, so version order is also time order.
     """
     out = _git_out(repo_root, "tag", "--list", "--merged", "HEAD", TAG, f"{TAG}.*")
-    names = [t for t in out.split() if TAG_NAME_RE.match(t)]
+    names = [t for t in out.split() if TAG_NAME_RE.fullmatch(t)]
     return sorted(names, key=lambda t: _version_key(t, "prereg-v"), reverse=True)
 
 
@@ -170,7 +175,7 @@ def tag_hashes(repo_root: Path, tag: str) -> dict[str, str]:
 
 
 def _manifest_names(hashes: dict[str, str]) -> list[str]:
-    names = [n for n in hashes if MANIFEST_NAME_RE.match(n)]
+    names = [n for n in hashes if MANIFEST_NAME_RE.fullmatch(n)]
     return sorted(names, key=lambda n: _version_key(n, "MANIFEST-v"))
 
 
@@ -188,14 +193,17 @@ def verify_manifest_arg(repo_root: Path) -> str | None:
 
 
 def verify_argv(home: str, path: str, manifest: str | None = None) -> list[str]:
-    """The gate-1 hash check exactly as prereg:280-290 prints it, plus ``--offline`` (controller
-    ruling: no network inside a GPU queue's preflight). ``env -i`` empties the environment;
-    ``HOME`` and ``PATH`` let ``uv`` find its cache and the interpreter."""
+    """The gate-1 hash check exactly as prereg:280-290 prints it, plus two controller rulings:
+    ``--offline`` (no network inside a GPU queue's preflight) and ``--no-sync`` (``uv run``
+    otherwise syncs the venv, which would repair a drifted environment before PF06 and PF11 read
+    it). ``env -i`` empties the environment; ``HOME`` and ``PATH`` let ``uv`` find its cache and
+    the interpreter."""
     return [
         "env", "-i", f"HOME={home}", f"PATH={path}",
         "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "MKL_NUM_THREADS=1",
-        "uv", "run", "--frozen", "--offline", "python", "-I", "-m", "jepa_mu.mu.verify",
-        "--hash-only", *(["--manifest", manifest] if manifest else []),
+        "uv", "run", "--frozen", "--offline", "--no-sync",
+        "python", "-I", "-m", "jepa_mu.mu.verify", "--hash-only",
+        *(["--manifest", manifest] if manifest else []),
     ]  # fmt: skip
 
 
@@ -205,7 +213,7 @@ def read_sha256_manifest(path: Path) -> dict[str, str]:
     Phase-2 code never imports verify.)"""
     out: dict[str, str] = {}
     for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
-        m = SHA256_LINE_RE.match(line)
+        m = SHA256_LINE_RE.fullmatch(line)
         if m is None:
             raise ValueError(f"{path}:{i}: not a '<sha256>  <path>' line")
         digest, rel = m.groups()
@@ -218,14 +226,47 @@ def read_sha256_manifest(path: Path) -> dict[str, str]:
 # --------------------------------------------------------------------------- the checks
 
 
+def _ignorable(path: str) -> bool:
+    """Ignored paths PF01 tolerates under the scope: bytecode caches, which Python writes on
+    every import and which never change what runs."""
+    path = path.strip('"')
+    return "__pycache__" in path.rstrip("/").split("/") or path.endswith(".pyc")
+
+
 def _pf01_clean_tree(ctx: PreflightContext) -> list[str]:
+    """Three ways a changed file can hide from a plain ``git status --porcelain``, all closed:
+
+    * untracked files (``--untracked-files=all`` lists each one, not just its directory);
+    * ignored files: the repo's ``.gitignore`` has unanchored patterns (``runs/``, ``*.pt``)
+      that also match inside the scope, so a new ``src/x/runs/a.py`` would be invisible
+      (``--ignored=matching``; only ``__pycache__/`` and ``*.pyc`` are tolerated);
+    * index flags: ``git update-index --assume-unchanged`` / ``--skip-worktree`` make status
+      skip a tracked file's edits, so ``git ls-files -v`` must show no lowercase or ``S`` tag.
+    """
     try:
-        out = _git_out(
-            ctx.repo_root, "status", "--porcelain", "--untracked-files=all", "--", *CLEAN_SCOPE
-        )
+        status = _git_out(
+            ctx.repo_root, "status", "--porcelain=v1", "--untracked-files=all",
+            "--ignored=matching", "--", *CLEAN_SCOPE,
+        )  # fmt: skip
+        flags = _git_out(ctx.repo_root, "ls-files", "-v", "--", *CLEAN_SCOPE)
     except GitError as e:
         return [str(e)]
-    return [f"dirty: {ln}" for ln in out.splitlines() if ln.strip()]
+    lines = []
+    for ln in status.splitlines():
+        if not ln.strip():
+            continue
+        if ln.startswith("!! "):
+            if not _ignorable(ln[3:]):
+                lines.append(f"ignored file inside the clean scope: {ln[3:]}")
+        else:
+            lines.append(f"dirty: {ln}")
+    for ln in flags.splitlines():
+        tag, _, path = ln.partition(" ")
+        if tag == "S":
+            lines.append(f"skip-worktree flag hides {path} from git status")
+        elif tag.islower():
+            lines.append(f"assume-unchanged flag hides {path} from git status")
+    return lines
 
 
 def _pf02_commit(ctx: PreflightContext) -> list[str]:
@@ -258,7 +299,7 @@ def _pf03_tag(ctx: PreflightContext) -> list[str]:
     if anc.returncode == 1:
         lines.append(f"tag {TAG} is not an ancestor of HEAD")
     elif anc.returncode != 0:
-        lines.append(f"git merge-base rc={anc.returncode}: {_tail(anc.stderr)}")
+        lines.append(f"git merge-base rc={anc.returncode}: {tail_text(anc.stderr)}")
     return lines
 
 
@@ -321,7 +362,9 @@ def _pf05_verify(ctx: PreflightContext) -> list[str]:
         return []
     if r.returncode == 1 and (lines := [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]):
         return lines  # MISMATCH / MISSING / UNLISTED <path>, one per line
-    return [f"verify rc={r.returncode}: {_tail(r.stderr) or _tail(r.stdout) or '(no output)'}"]
+    return [
+        f"verify rc={r.returncode}: {tail_text(r.stderr) or tail_text(r.stdout) or '(no output)'}"
+    ]
 
 
 def _pf06_packages(ctx: PreflightContext) -> list[str]:
@@ -342,7 +385,7 @@ def _pf07_run_config(ctx: PreflightContext) -> list[str]:
     plus an edited manifest would pass."""
     if ctx.run_id is None:
         return []
-    if not RUN_ID_RE.match(ctx.run_id):
+    if not RUN_ID_RE.fullmatch(ctx.run_id):
         return [f"run id {ctx.run_id!r} does not match the run-id grammar (05:115)"]
     root = Path(ctx.repo_root)
     manifest = (
@@ -416,7 +459,7 @@ def _pf10_gpu_idle(ctx: PreflightContext) -> list[str]:
     except (OSError, subprocess.SubprocessError) as e:
         return [f"{NVIDIA_SMI} did not run: {e}"]
     if r.returncode != 0:
-        return [f"{NVIDIA_SMI} rc={r.returncode}: {_tail(r.stderr or r.stdout)}"]
+        return [f"{NVIDIA_SMI} rc={r.returncode}: {tail_text(r.stderr or r.stdout)}"]
     if pids := r.stdout.split():
         return [f"GPU busy: compute process pid(s) {' '.join(pids)}"]
     return []
@@ -465,16 +508,23 @@ CHECKS: dict[str, Callable[[PreflightContext], list[str]]] = {
 }
 
 
+# PF05 last: it is the only check that launches other code, so nothing it could touch is read
+# after it (PF06 and the PF11 fingerprint read the venv; PF10 still precedes PF11).
+EVAL_ORDER: tuple[str, ...] = (*(k for k in CHECKS if k != "PF05"), "PF05")
+
+
 def preflight(ctx: PreflightContext) -> list[str]:
-    """Run every check in :data:`CHECKS` order, none skipped because another failed; return one
+    """Run every check, none skipped because another failed; return one
     ``PREFLIGHT-FAIL <PFxx> <detail>`` line per failure (``[]`` = clear to launch).
 
-    A check reports the failures it anticipates (a missing file, a failed subprocess, a mismatch)
-    as lines. Anything else is a bug and propagates: the run then exits as a crash, not as a
-    clean refusal, so it cannot be mistaken for one.
+    Checks are evaluated in :data:`EVAL_ORDER` and reported in :data:`CHECKS` order. A check
+    reports the failures it anticipates (a missing file, a failed subprocess, a mismatch) as
+    lines. Anything else is a bug and propagates: the run then exits as a crash, not as a clean
+    refusal, so it cannot be mistaken for one.
     """
-    lines = []
-    for pf_id, check in CHECKS.items():
-        for detail in check(ctx):
-            lines.append(f"PREFLIGHT-FAIL {pf_id} {' | '.join(detail.splitlines())}")
-    return lines
+    found = {pf_id: CHECKS[pf_id](ctx) for pf_id in EVAL_ORDER}
+    return [
+        f"PREFLIGHT-FAIL {pf_id} {' | '.join(detail.splitlines())}"
+        for pf_id in CHECKS
+        for detail in found[pf_id]
+    ]
