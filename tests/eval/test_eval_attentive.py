@@ -62,7 +62,8 @@ def _random_probe(d: int, c: int) -> attentive.AttentiveProbe:
 
 
 def test_folded_matches_reference():
-    """A T10: float32 on the CPU, d=64, H=4, Q=4, T=31, B=5, random biases."""
+    """Float32 smoke test only (A T10 shape: d=64, H=4, Q=4, T=31, B=5, random biases); the proof
+    of equivalence is ``test_folded_matches_reference_f64``, where rounding cannot hide a bug."""
     d, c, t, b = 64, 7, 31, 5
     probe = _random_probe(d, c)
     ref = _Reference(probe)
@@ -71,8 +72,8 @@ def test_folded_matches_reference():
     out_f = probe(x)
     out_r = ref(x)
     assert out_f.shape == (b, c)
-    assert (out_f - out_r).abs().max() < 1e-5
-    w = 0.1 * torch.randn(b, c, generator=_gen(6))  # keeps gradients O(1): 1e-5 is then ~100 ulp
+    assert (out_f - out_r).abs().max() < 1e-4
+    w = 0.1 * torch.randn(b, c, generator=_gen(6))
     names = [n for n, _ in probe.named_parameters()]
     gf = torch.autograd.grad((out_f * w).sum(), list(probe.parameters()), allow_unused=True)
     gr = torch.autograd.grad((out_r * w).sum(), list(probe.parameters()), allow_unused=True)
@@ -83,7 +84,37 @@ def test_folded_matches_reference():
             # b_k is the middle third: constant over t, so it cancels in the softmax
             k = slice(d, 2 * d)
             assert a[k].abs().max() <= 1e-6 and r[k].abs().max() <= 1e-6
-        assert (a - r).abs().max() < 1e-5, n
+        assert (a - r).abs().max() < 1e-4, n
+
+
+def test_folded_matches_reference_f64():
+    """The proof (A T10, controller-approved float64 form): every parameter randomised (1-D at
+    N(0, 0.3^2), matrices and queries at N(0, 1/fan_in)), no cotangent scaling, forward and every
+    gradient within 1e-10 of ``nn.MultiheadAttention.forward``; the reference's b_k gradient is
+    zero (it cancels in the softmax) to 1e-12 and the folded form never uses it."""
+    d, c, t, b = 64, 7, 31, 5
+    probe = attentive.attentive_head(d, c, _gen(3)).double()
+    g = _gen(4)
+    with torch.no_grad():
+        for p in probe.parameters():
+            std = 0.3 if p.ndim == 1 else 1.0 / math.sqrt(p.shape[-1])
+            p.copy_(torch.randn(p.shape, generator=g, dtype=torch.float64) * std)
+    ref = _Reference(probe)
+    x = torch.randn(b, t, d, generator=_gen(5), dtype=torch.float64)
+    w = torch.randn(b, c, generator=_gen(6), dtype=torch.float64)
+    probe.train()
+    out_f, out_r = probe(x), ref(x)
+    assert out_f.dtype == torch.float64 and (out_f - out_r).abs().max() < 1e-10
+    params = dict(probe.named_parameters())
+    names = list(params)
+    gf = torch.autograd.grad((out_f * w).sum(), list(params.values()), allow_unused=True)
+    gr = torch.autograd.grad((out_r * w).sum(), list(params.values()), allow_unused=True)
+    for n, a, r in zip(names, gf, gr, strict=True):
+        assert r is not None, n
+        a = torch.zeros_like(r) if a is None else a
+        if n == "mha.in_proj_bias":
+            assert r[d : 2 * d].abs().max() <= 1e-12 and a[d : 2 * d].abs().max() <= 1e-12
+        assert (a - r).abs().max() < 1e-10, n
 
 
 def test_eval_mode_uses_running_stats_like_reference():
@@ -217,3 +248,28 @@ def test_attentive_refuses_unit_tail_batch():
             (1e-3,),
             lambda: lp.probe_rngs(*KEY, 0),
         )
+
+
+def test_attentive_fit_independent_of_global_seed():
+    """Head contract at fit level: the fitted weights do not depend on torch's global RNG."""
+    z, y, c = _token_splits()
+
+    def run(global_seed: int):
+        torch.manual_seed(global_seed)
+        heads = lp.fit_heads(
+            attentive.attentive_head,
+            z["train"],
+            y["train"],
+            c,
+            (1e-3, 1e-2),
+            lambda: lp.probe_rngs(*KEY, 0),
+            epochs=3,
+        )
+        return {lr: h.state_dict() for lr, h in heads.items()}
+
+    a, b = run(0), run(12345)
+    assert a.keys() == b.keys()
+    for lr in a:
+        assert a[lr].keys() == b[lr].keys()
+        for k in a[lr]:
+            assert torch.equal(a[lr][k], b[lr][k]), (lr, k)
