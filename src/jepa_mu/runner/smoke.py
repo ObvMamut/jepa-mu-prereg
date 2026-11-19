@@ -124,7 +124,8 @@ shared data load. ``run_smoke`` returns what it wrote, read back.
 The shape list (:func:`smoke_shapes`)
 -------------------------------------
 The unique ``(pool_slug, backbone, arm)`` of the train rows of ``configs/queues/{phase}a.csv``, in
-first-appearance order, plus, for P1, each slot's ``(slot, "b1", "sup")``, the shape of the p1b
+first-appearance order, without the Arm R rows (an eval-only child trains no model, so it has no
+shape to smoke: R-T24e), plus, for P1, each slot's ``(slot, "b1", "sup")``, the shape of the p1b
 Arm S plateau pilots (generated mid-P1, so absent from p1a), when the queue does not already
 have it. The base run of a shape is its ``-shape`` run when the queue has one, else its first
 train row (an added S-pilot shape: its p1b run id, whose config must exist by then).
@@ -249,7 +250,8 @@ def _targets_from_rows(
 ) -> list[SmokeTarget]:
     by_shape: dict[Shape, list[q.QueueRow]] = {}
     for row in rows:
-        if row.kind == "train":
+        # R-T24e (plan:1369): an Arm R row trains nothing, so it is no shape (told by its id)
+        if row.kind == "train" and parse_run_id(row.run_id).arm != "rand":
             by_shape.setdefault(_shape_of(row.run_id, root), []).append(row)
     targets = []
     for shape, members in by_shape.items():

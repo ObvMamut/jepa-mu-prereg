@@ -98,6 +98,14 @@ def _check_pins(r: g3.G3Result, pin: dict) -> None:
     level = r.choice.split("-")[0]
     assert r.sweep_points == (2 if level == "L2" else pin["points"])
     assert r.dropped == (None if level == "L0" else pin["dropped"])
+    # R-X11: the gate-3 SC record, against the oracle's cell-by-cell block (not a difference)
+    sc = pin["sc"]
+    assert r.sc.candidate == sc["candidate"] == g3.SC_SLUG[r.choice.split("-")[1]]
+    assert list(r.sc.s_per_epoch) == list(sc["s_per_epoch"])
+    for key, s in sc["s_per_epoch"].items():
+        assert r.sc.s_per_epoch[key] == pytest.approx(s, abs=TOL), key
+    assert r.sc.block_h == pytest.approx(sc["block_h"], abs=TOL)
+    assert r.sc.grid_total_h == pytest.approx(sc["grid_total_h"], abs=TOL)
 
 
 # --------------------------------------------------------------------------- the walk (D T-7)
@@ -128,6 +136,15 @@ def test_walk_scenario_h(tmp_path):
     assert [t.slot for t in r.tab] == list(g3.TAB_PRIMARIES)
     assert r.d_factor == 1.0
     assert dict(r.caps) == {"adult": 160, "helena": 160, "jannis": 160}
+    # R-X11, the gate-3 SC record (pr:2174-2177): SC-B; its s/epoch is RD-D2's (165/331 of sc35's
+    # steps plus the full validation: P 165 s x (165/331 + 0.21), S 28.8 s x (165/331 + 0.04));
+    # its block costs 36.762 h of L0-B's all-in 207.024 h, which is (ii) (no reserve spent).
+    assert r.sc.candidate == "sc35b"
+    assert {k: round(s, 3) for k, s in r.sc.s_per_epoch.items()} == {
+        f"{b}/{arm}": {"jepa": 116.901, "sup": 15.508}[arm] for b in H.BACKBONES for arm in g3.ARMS
+    }
+    assert r.sc.block_h == pytest.approx(36.762, abs=5e-4)
+    assert r.sc.grid_total_h == chosen.test_ii_h
 
 
 @pytest.mark.parametrize("name", ["T-8 high validation", "T-8 B2/B3 x1.25"])
@@ -554,6 +571,16 @@ def test_read_g3_round_trip(tmp_path):
             assert getattr(a, f).hex() == getattr(b, f).hex()
     for a, b in zip(back.rows, r.rows, strict=True):
         assert (a.test_i_h.hex(), a.test_ii_h.hex()) == (b.test_i_h.hex(), b.test_ii_h.hex())
+    # R-X11: the SC record round-trips, its floats bitwise, its s/epoch read-only
+    assert back.sc == r.sc and r.sc.candidate == "sc35c"  # T-21 takes L0-C
+    assert isinstance(back.sc.s_per_epoch, MappingProxyType)
+    assert [s.hex() for s in back.sc.s_per_epoch.values()] == [
+        s.hex() for s in r.sc.s_per_epoch.values()
+    ]
+    assert (back.sc.block_h.hex(), back.sc.grid_total_h.hex()) == (
+        r.sc.block_h.hex(),
+        r.sc.grid_total_h.hex(),
+    )
     lines = (out / "g3/inputs.sha256").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 and lines[0].endswith(f"  {inp}")
     assert (out / "throughput_ref.csv").read_text(encoding="utf-8").splitlines() == [
@@ -577,11 +604,28 @@ def test_read_g3_round_trip(tmp_path):
              ("swaps", {"sc35": 1}), ("swaps", ["sc35"]), ("caps", {"adult": "160"}),
              ("caps", {"adult": None}), ("h2_domains_max", 3.0), ("d_factor", "1.0"),
              ("slot_costs", {"adult": True}), ("one_class_domains", [1]),
-             ("sweep_3pt_h", "50")]  # fmt: skip
+             ("sweep_3pt_h", "50"), ("sc", []), ("sc", {**good["sc"], "candidate": 3}),
+             ("sc", {**good["sc"], "s_per_epoch": {**good["sc"]["s_per_epoch"], "b1/sup": "9"}}),
+             ("sc", {**good["sc"], "block_h": True}),
+             ("sc", {**good["sc"], "grid_total_h": None})]  # fmt: skip
     for name, value in wrong:
         (tmp_path / "bad.json").write_text(json.dumps({**good, name: value}), encoding="utf-8")
         with pytest.raises(TypeError, match=name):
             g3.read_g3(tmp_path / "bad.json")
+    # An SC record that is not the shape amendment 1 asks for: a field short, a candidate that
+    # is no SC slug, an s/epoch short of a (backbone, arm); and a pre-R-X11 record without it.
+    epochs = {k: v for k, v in good["sc"]["s_per_epoch"].items() if k != "b3/sup"}
+    bad_sc = [({k: v for k, v in good["sc"].items() if k != "block_h"}, r"sc: missing \['block_h'\]"),
+              ({**good["sc"], "candidate": "sc35d"}, "candidate 'sc35d'"),
+              ({**good["sc"], "s_per_epoch": epochs}, "b3/sup")]  # fmt: skip
+    for value, match in bad_sc:
+        (tmp_path / "bad.json").write_text(json.dumps({**good, "sc": value}), encoding="utf-8")
+        with pytest.raises(ValueError, match=match):
+            g3.read_g3(tmp_path / "bad.json")
+    old = {k: v for k, v in good.items() if k != "sc"}
+    (tmp_path / "bad.json").write_text(json.dumps(old), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"missing \['sc'\]"):
+        g3.read_g3(tmp_path / "bad.json")
 
 
 # --------------------------------------------------------------------------- P1 completeness

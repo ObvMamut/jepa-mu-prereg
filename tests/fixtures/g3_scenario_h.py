@@ -43,7 +43,8 @@ five things instead:
 
 5. **The walk, for Task 28** (``walk_oracle``, ``T28_PINS``): digest D T-7, T-8 and T-21 re-pinned
    from the oracle, never from ``analysis.g3_cost``: each combination's (i) and (ii), the sweep
-   grid, the L1 drop, the choice and its headroom, for scenario H and its three variants.
+   grid, the L1 drop, the choice and its headroom, and the choice's gate-3 SC record (R-X11), for
+   scenario H and its three variants.
 
 Every number in part 3 is planning arithmetic, D = 1 (the scenario's rates are already
 projected), micro-batch 256, no VRAM peak (one row per key, as on the CPU).
@@ -470,11 +471,54 @@ def slot_cost(slot: str, points: int, v: Variant = CENTRAL, sc: str = "A") -> fl
     return allin_oracle(sc, points, v) - allin_oracle(sc, points, v, slot)
 
 
+def _s_epoch_s(slot: str) -> float:
+    """One full-protocol Arm S epoch of the slot's source rows in scenario terms: the S row's
+    steps (x the spe ratio for SC-B/C, RD-D2) plus ``S_VAL`` of them in validation. Arm S's rows
+    are never scaled by mB, and the b1 pilot's epoch is the same (``_pilot``)."""
+    return _PER_RUN[group(slot)][1] * 3600 / PILOT_EPOCHS * (_spe_v(slot) + S_VAL)
+
+
+def sc_epoch_oracle(sc: str, v: Variant = CENTRAL) -> dict[str, float]:
+    """R-X11's measured s/epoch of SpeechCommands at ``sc``, per ``backbone/arm``: Arm P's
+    full-protocol epoch (``_p_epoch_s``) and Arm S's (``_s_epoch_s``)."""
+    slug = SC_SLUG[sc]
+    return {
+        f"{b}/{arm}": _p_epoch_s(slug, b, v) if arm == "jepa" else _s_epoch_s(slug)
+        for b in BACKBONES
+        for arm in ("jepa", "sup")
+    }
+
+
+def sc_block_oracle(sc: str, points: int, v: Variant = CENTRAL) -> float:
+    """R-X11's projected block cost: the SpeechCommands cells' share of the all-in, summed cell by
+    cell in the scenario's own terms (not as a difference of ``allin_oracle``, whose filed matrix
+    holds no per-cell SC term). Per SC cell: 3 P finals of cap epochs; 5 S finals at the pilot's
+    stop, or cap_S_proj_wall if lower (it is not, here); one launch per final and per Arm R child;
+    the 12 probed checkpoints' extraction of all three splits and loads; ``points`` sweep points
+    per arm (``_points_h``). Over the three: their 3/24 of the attentive midpoint and the 9/78 of
+    the audit their P runs carry. No term depends on an L1 drop."""
+    slug = SC_SLUG[sc]
+    n = len(BACKBONES)
+    total = ATTENTIVE_MID_H * n / N_GRID + AUDIT_TOTAL_H * 3 * n / 78
+    for b in BACKBONES:
+        spe = _spe_v(slug)
+        cap_wall = CAPS["sc"] * _p_train_s(slug, b, v) * (spe + S_VAL) / 3600  # cap x CUDA x w/c
+        p_final = CAPS["sc"] * _p_epoch_s(slug, b, v) / 3600
+        s_final = min(PILOT_EPOCHS * _s_epoch_s(slug) / 3600, cap_wall)
+        total += 3 * p_final + 5 * s_final + (3 + 5 + 3) * LAUNCH_H
+        extraction = _extraction_h(slug, sum(_splits(slug)), b, v) + LOAD_S / 3600
+        total += _n_probed(f"{slug}__{b}") * extraction
+        total += points * sum(_points_h(slug, b, v))
+    return total
+
+
 def walk_oracle(v: Variant = CENTRAL) -> dict:
     """Digest D section 1 items 9-10 on the oracle: the sweep grid from L0-A's 3-point estimate;
     L1 drops the tabular slot with the highest ``slot_cost`` (ties: byte order); L2 is L1 on the
     2-point grid; the first of L0-A ... L2-C with (i) <= 180 and (ii) <= 240 is the choice.
-    ``rows`` maps each combination to ``(test (i), test (ii), passes)``; no reserve is spent."""
+    ``rows`` maps each combination to ``(test (i), test (ii), passes)``; no reserve is spent.
+    ``sc`` is the choice's gate-3 SC record (R-X11; pr:2174-2177): the candidate, its s/epoch,
+    its block cost and the choice's all-in, which is its test (ii) here."""
     s3 = sweep_model("A", 3, v)
     points = 2 if s3 > SWEEP_CUT_H else 3
     costs = {slot: slot_cost(slot, points, v) for slot in TAB_SLOTS}
@@ -489,6 +533,15 @@ def walk_oracle(v: Variant = CENTRAL) -> dict:
             rows[f"{level}-{sc}"] = (i, ii, i <= TEST_I_H and ii <= TEST_II_H)
     choice = next((name for name, (_, _, ok) in rows.items() if ok), None)
     headroom = None if choice is None else (TEST_I_H - rows[choice][0], TEST_II_H - rows[choice][1])
+    sc_record = None
+    if choice is not None:  # R-X11: the gate-3 SC record of the choice (no reserve: (ii) = all-in)
+        level, sc = choice.split("-")
+        sc_record = {
+            "candidate": SC_SLUG[sc],
+            "s_per_epoch": sc_epoch_oracle(sc, v),
+            "block_h": sc_block_oracle(sc, 2 if level == "L2" else points, v),
+            "grid_total_h": rows[choice][1],
+        }
     return {
         "sweep_3pt_L0A_h": s3,
         "points": points,
@@ -497,6 +550,7 @@ def walk_oracle(v: Variant = CENTRAL) -> dict:
         "rows": rows,
         "choice": choice,
         "headroom": headroom,
+        "sc": sc_record,
     }
 
 

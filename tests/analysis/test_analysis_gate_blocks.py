@@ -19,7 +19,7 @@ from fixtures.grid_root import grid_config, make_root
 from fixtures.p1_runs import MUHI, MULO, set_state, smoke_dir, write_queue_file
 
 from jepa_mu.analysis import benefit, frozen, g3, gate_blocks, scoop, stats
-from jepa_mu.analysis.g3 import G3Cell, G3Result, G3Row, TabCheck
+from jepa_mu.analysis.g3 import G3Cell, G3Result, G3Row, ScRecord, TabCheck
 from jepa_mu.analysis.p1 import G2Verdict, g2_verdict
 from jepa_mu.monitor import weekly
 from jepa_mu.monitor.disk import DiskState
@@ -101,6 +101,19 @@ def _g3() -> G3Result:
         tab=(TabCheck("adult", True, "ok"), TabCheck("helena", False, "time_cap_lt_50")),
         longest_epoch_s=122.3,
         smoke_h=2.5,
+        sc=ScRecord(
+            candidate="sc35b",
+            s_per_epoch={
+                "b1/jepa": 116.9,
+                "b1/sup": 15.5,
+                "b2/jepa": 118.25,
+                "b2/sup": 15.75,
+                "b3/jepa": 121.5,
+                "b3/sup": 16.0,
+            },
+            block_h=36.762,
+            grid_total_h=201.792,
+        ),
         slot_costs={"adult": 20.0, "helena": 20.0, "jannis": 19.0},
         sweep_3pt_h=48.25,
     )
@@ -304,14 +317,26 @@ def test_g3_block_fields():
     three = gate_blocks.g3_block(dataclasses.replace(r, sweep_points=3))
     assert "the record's sweep grid: 3 points" in three and "3-point sweep;" in three
     assert "`sc35` -> `sc35b`" in text
-    # the SC record (D:420, pr:2175-2178): SC-B's filed μ, verbatim from predictions-v1.csv
+    # the gate-3 SC record (amendment 1, pr:2174-2177; R-X11): the candidate, its s/epoch, the
+    # block cost and the re-budgeted grid total from g3.sc, then SC-B's filed μ, verbatim from
+    # predictions-v1.csv
     pred = frozen.PREDICTIONS
-    assert (
-        "SC record (pr:2175-2178): SC-B, `sc35b`, chosen with the grid at L0-B (test (i) "
-        "175.125 GPU-h)" in text
-    )
-    assert f"sha256 `{hashlib.sha256(pred.read_bytes()).hexdigest()}`" in text
     lines = text.splitlines()
+    assert (
+        "  - SC record (pr:2174-2177): SC-B, `sc35b`, chosen with the grid at L0-B (test (i) "
+        "175.125 GPU-h); projected block cost 36.762 GPU-h (its 3 cells' marginal all-in, "
+        "R-T28c); re-budgeted grid total 201.792 GPU-h (L0-B's all-in); measured s/epoch, as "
+        "the walk priced it (`Rates.epoch_s`; RD-D2 for SC-B/C):" in lines
+    )
+    for row in (
+        "    | backbone | Arm P s/epoch | Arm S s/epoch |",
+        "    | b1 | 116.900 | 15.500 |",
+        "    | b2 | 118.250 | 15.750 |",
+        "    | b3 | 121.500 | 16.000 |",
+    ):
+        assert row in lines, row
+    assert f"sha256 `{hashlib.sha256(pred.read_bytes()).hexdigest()}`" in text
+    assert "its already-filed μ, verbatim from" in text and "are *the* audio predictions:" in text
     for row in (
         "    | `sc35b__b1` | alternate | 0.99994802475 | 98298.890625 | 61.4285395769 | true |",
         "    | `sc35b__b2` | alternate | 1 | 131072 | 416787.256606 | true |",
@@ -319,10 +344,14 @@ def test_g3_block_fields():
     ):
         assert row in lines, row
     assert "`sc35__b1`" not in text and "`sc35c__b1`" not in text  # the chosen candidate only
-    sc_a = dataclasses.replace(r, choice="L0-A", swaps={})
+    sc_a = dataclasses.replace(
+        r, choice="L0-A", swaps={}, sc=dataclasses.replace(r.sc, candidate="sc35")
+    )
     assert "SC-A, `sc35`," in gate_blocks.g3_block(sc_a)
     with pytest.raises(ValueError, match="SC-A"):  # choice and swaps must agree
-        gate_blocks.g3_block(dataclasses.replace(r, choice="L0-A"))
+        gate_blocks.g3_block(dataclasses.replace(r, choice="L0-A", sc=sc_a.sc))
+    with pytest.raises(ValueError, match="SC record's candidate is `sc35b`"):  # and the SC record
+        gate_blocks.g3_block(dataclasses.replace(r, choice="L0-A", swaps={}))
     assert "adult 20.000 h, helena 20.000 h, jannis 19.000 h" in text
     assert "dropped: none" in text
     assert "helena: infeasible (time_cap_lt_50)" in text

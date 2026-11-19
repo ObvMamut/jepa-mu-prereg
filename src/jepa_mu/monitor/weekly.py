@@ -30,8 +30,8 @@ The budget block is ``runner.budget.spent_h`` per ledger category, every ``CATEG
 row-13 line, ``runner.budget.gpu_stage_h`` (the finals' and anchors' GPU stages, charged to their
 own rows and reported under row 13); and the G-8 projection (``runner.budget.phase_projection``),
 which exists only after G3 wrote ``results/cells.csv``. Its unscaled smoke term is
-``analysis.g3.remaining_smoke_h`` (R-T24a): G3's ``smoke_h`` for the P2-P6 smokes not yet passed,
-never a hand-set number (X0.2). The disk block is ``monitor.disk.check``. ``thermal_missing``
+``analysis.g3.remaining_smoke_h`` (R-T24a, R-T24g): G3's ``smoke_h`` for the P2-P6 smokes not yet
+passed on CUDA, never a hand-set number (X0.2). The disk block is ``monitor.disk.check``. ``thermal_missing``
 counts the ``results.csv`` rows of CUDA-trained runs whose thermal cells are empty: such a run's
 summary had
 ``thermal`` None-valued (no busy sample to report, typically a sidecar that logged nothing), and
@@ -241,7 +241,7 @@ def grid_projection(root: Path, runs_root: Path) -> Projection | None:
     """``runner.budget.phase_projection`` over every grid queue under ``root/configs/queues``;
     None before G3 (no ``root/results/cells.csv``). The smoke term is
     ``analysis.g3.remaining_smoke_h`` of G3's record and the queues and smoke results under
-    ``root`` (R-T24a): the P2-P6 smokes not yet passed."""
+    ``root`` (R-T24a, R-T24g): the P2-P6 smokes not yet passed on CUDA."""
     root = Path(root)
     cells = root / CELLS_CSV
     if not cells.exists():

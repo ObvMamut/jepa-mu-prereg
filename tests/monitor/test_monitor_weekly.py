@@ -22,7 +22,7 @@ from jepa_mu.monitor import gpu_log, weekly
 from jepa_mu.monitor.disk import DiskState
 from jepa_mu.monitor.gpu_log import GPU_COLUMNS
 from jepa_mu.runner import budget as budget_mod
-from jepa_mu.runner import plan
+from jepa_mu.runner import plan, smoke
 from jepa_mu.runner.budget import CATEGORIES, Projection, charge
 from jepa_mu.utils.log import CsvLog, encode_csv_line
 
@@ -320,8 +320,9 @@ def test_report_at_takes_the_weeks_latest_sweep(tmp_path):
 
 # --------------------------------------------------------------------------- the grid projection
 
-# One in-grid cell (forda__b1, both arms) and the two P6 anchors: 2 x 1 + 2 = 4 smoke shapes.
-P2_IDS = ("p2-forda-b1-jepa-s0", "p2-forda-b1-sup-s0")
+# One in-grid cell (forda__b1, both arms) and the two P6 anchors: 2 x 1 + 2 = 4 smoke shapes. P2
+# also queues the cell's Arm R row, which trains nothing and so is no shape (R-T24e).
+P2_IDS = ("p2-forda-b1-jepa-s0", "p2-forda-b1-sup-s0", "p2-forda-b1-rand-s0")
 P6_IDS = ("p6-cifar100-b1-jepa-s0", "p6-cifar100-b3-jepa-s0")
 SMOKE_H = 4.0  # G3's projection of every P2-P6 smoke
 
@@ -345,7 +346,7 @@ def _queue(path: Path, run_ids: tuple[str, ...]) -> None:
     lines = ["order,run_id,kind,depends_on,max_resumes,budget_category"]
     for i, rid in enumerate(run_ids):
         r = plan.parse_run_id(rid)
-        kind = "anchor" if r.phase == "p6" else "final"
+        kind = "anchor" if r.phase == "p6" else "rand" if r.arm == "rand" else "final"
         cat = budget_mod.category_for(
             kind, r.arm, "anchor" if kind == "anchor" else "ts", r.dataset
         )
@@ -388,13 +389,16 @@ def _g3_record() -> g3.G3Result:
         tab=(),
         longest_epoch_s=100.0,
         smoke_h=SMOKE_H,
+        sc=g3.ScRecord(
+            "sc35", {f"{b}/{a}": 150.0 for b in plan.BACKBONES for a in g3.ARMS}, 40.0, 120.0
+        ),
     )
 
 
-def _smoke_result(root: Path, phase: str, passed) -> None:
+def _smoke_result(root: Path, phase: str, passed, device="cuda") -> None:
     d = root / "results" / "smoke"
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{phase}.json").write_text(json.dumps({"phase": phase, "pass": passed}))
+    (d / f"{phase}.json").write_text(json.dumps({"phase": phase, "device": device, "pass": passed}))
 
 
 def test_grid_projection_smoke_term_per_phase(tmp_path):
@@ -402,6 +406,8 @@ def test_grid_projection_smoke_term_per_phase(tmp_path):
     by shape count (P2 2 of 4, P6 2 of 4); a passed smoke is in ``spent`` and never added again."""
     root = _grid_root(tmp_path)
     runs = root / "runs"
+    # R-T24e: P2's Arm R row is no shape, so the queues still hold the 2n + 2 = 4 G3 priced.
+    assert smoke.smoke_shapes("p2", root=root) == [("forda", "b1", "jepa"), ("forda", "b1", "sup")]
     proj = weekly.grid_projection(root, runs)
     assert proj.remaining["smoke"] == SMOKE_H  # nothing smoked yet: all of it
     assert proj.spent == 0.0
@@ -434,3 +440,19 @@ def test_grid_projection_smoke_term_per_phase(tmp_path):
     (root / "configs" / "queues" / "p4a.csv").unlink()
     with pytest.raises(FileNotFoundError, match="p4a.csv"):
         weekly.grid_projection(root, runs)
+
+
+def test_only_a_cuda_smoke_counts_as_smoked(tmp_path):
+    """R-T24g: a CPU smoke charges nothing (the smoke ledgers only its CUDA attempts), so a
+    passed CPU smoke leaves the phase's share of smoke_h still to run; a device that is neither
+    is refused, as a non-boolean pass is."""
+    root = _grid_root(tmp_path)
+    _smoke_result(root, "p2", True, device="cpu")
+    assert not g3.phase_smoked("p2", root=root)
+    assert weekly.grid_projection(root, root / "runs").remaining["smoke"] == SMOKE_H
+    _smoke_result(root, "p2", True, device="cuda")
+    assert g3.phase_smoked("p2", root=root)
+    assert weekly.grid_projection(root, root / "runs").remaining["smoke"] == pytest.approx(2.0)
+    _smoke_result(root, "p2", True, device="gpu")
+    with pytest.raises(ValueError, match="'device' is 'gpu'"):
+        g3.phase_smoked("p2", root=root)

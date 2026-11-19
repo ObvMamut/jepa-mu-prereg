@@ -46,8 +46,10 @@ combination; this module makes the decisions on top of those prices, in the prer
    (05 G3 step 6), so H2 can score at most the others. The 26 cells after the swaps and before
    any drop (R19, X3), with the per-cell planned figures ``cells.csv`` publishes (G-20), copied
    from Task 18's ``CellPlan``. The longest measured epoch (05:618). The remaining phase smokes
-   (G-18). ``write_g3`` writes it once, with its inputs' hashes and the throughput reference
-   (R12, C G-13); ``read_g3`` is its exact inverse.
+   (G-18). The gate-3 SC record (amendment 1, pr:2174-2177; R-X11, ``ScRecord``): the chosen
+   candidate, its s/epoch as the walk priced it, its block cost (R-T28c's marginal all-in) and
+   the re-budgeted grid total. ``write_g3`` writes it once, with its inputs' hashes and the
+   throughput reference (R12, C G-13); ``read_g3`` is its exact inverse.
 
 P1 completeness (D G-10, controller ruling 2). G3 runs only once every P1 row is done
 (``p1_pending``). A base run superseded by a done ``-mbN`` retry counts as covered, and so does a
@@ -98,6 +100,7 @@ from jepa_mu.runner.queue import DONE_STATES, read_queue
 from jepa_mu.runner.resolve import CONFIGS, REPO_ROOT, repo_path
 from jepa_mu.runner.run import read_status
 from jepa_mu.runner.smoke import CATEGORY as PHASE_SMOKE_CATEGORY
+from jepa_mu.runner.smoke import DEVICES as SMOKE_DEVICES
 from jepa_mu.runner.smoke import RESULTS as SMOKE_RESULTS
 from jepa_mu.runner.smoke import smoke_shapes, smoke_targets
 from jepa_mu.utils.hashing import sha256_file
@@ -201,6 +204,44 @@ class TabCheck:
             raise ValueError(f"{self.slot}: feasible={self.feasible} with reason {self.reason!r}")
 
 
+SC_EPOCH_KEYS = tuple(f"{b}/{arm}" for b in BACKBONES for arm in ARMS)  # ScRecord.s_per_epoch
+
+
+@dataclass(frozen=True)
+class ScRecord:
+    """The gate-3 SC record (amendment 1, pr:2174-2177; R-X11), less the already-filed μ, which
+    the G3 block quotes verbatim from the predictions file next to it.
+
+    ``candidate``: the chosen SpeechCommands candidate, ``sc35``, ``sc35b`` or ``sc35c``.
+    ``s_per_epoch``: its measured s/epoch, per ``backbone/arm`` of the grid (``SC_EPOCH_KEYS``),
+    as the walk priced it: ``Rates.epoch_s``, P1's measured row at the thermal discount and, for
+    SC-B/C, RD-D2's ``g3_cost.sc_variant_epoch_s`` on sc35's decomposition. It is the value the
+    walk's ``Rates`` returns, never recomputed here. (b1's Arm S final is priced from the S pilot
+    instead, RD-D1, rescaled for SC-B/C by this ``b1/sup`` epoch over sc35's, RD-D2.)
+    ``block_h``: the projected block cost, the SC cells' share of the choice's all-in by R-T28c's
+    rule: ``allin_h`` of the choice minus ``allin_h`` of the choice without its three SC cells (so
+    their finals, launches, sweep points and row-13 share).
+    ``grid_total_h``: the re-budgeted grid total, the choice's ``allin_h`` (its test (ii) without
+    the reserve spent before G3)."""
+
+    candidate: str
+    s_per_epoch: Mapping[str, float]
+    block_h: float
+    grid_total_h: float
+
+    def __post_init__(self) -> None:
+        if self.candidate not in SC_SLUG.values():
+            raise ValueError(
+                f"SC record: candidate {self.candidate!r} not in {tuple(SC_SLUG.values())}"
+            )
+        if set(self.s_per_epoch) != set(SC_EPOCH_KEYS):
+            raise ValueError(
+                f"SC record: s/epoch for {sorted(self.s_per_epoch)}, not {list(SC_EPOCH_KEYS)}"
+            )
+        epochs = {k: self.s_per_epoch[k] for k in SC_EPOCH_KEYS}  # one order, however it was built
+        object.__setattr__(self, "s_per_epoch", MappingProxyType(epochs))
+
+
 @dataclass(frozen=True)
 class G3Result:
     """The G3 record (05 G3 step 6; pr:2338-2342).
@@ -214,7 +255,8 @@ class G3Result:
     class, so H2 scores at most ``h2_domains_max`` domains; ``d_factor``: the thermal discount D
     the projections used; ``tab``: TAB ID's verdicts, the primaries then each alternate it
     measured; ``longest_epoch_s``: the longest measured epoch a grid run trains (05:618); ``smoke_h``: the P2-P6
-    phase smokes projected at P1's rate (G-18); ``slot_costs``: the L1 slot costs (pr:2313,
+    phase smokes projected at P1's rate (G-18); ``sc``: the gate-3 SC record (amendment 1,
+    R-X11; ``ScRecord``); ``slot_costs``: the L1 slot costs (pr:2313,
     R-T28c: each slot's marginal all-in on L0-A);
     ``sweep_3pt_h``: L0-A's 3-point sweep estimate behind the cut (pr:2323)."""
 
@@ -231,6 +273,7 @@ class G3Result:
     tab: tuple[TabCheck, ...]
     longest_epoch_s: float
     smoke_h: float
+    sc: ScRecord
     slot_costs: Mapping[str, float] = MappingProxyType({})
     sweep_3pt_h: float | None = None
 
@@ -343,15 +386,20 @@ GRID_SMOKE_PHASES = ("p2", "p3", "p4", "p5", "p6")  # the phases smoke_projectio
 
 
 def phase_smoked(phase: str, *, root: Path = REPO_ROOT) -> bool:
-    """R-T24a: ``root/results/smoke/{phase}.json`` exists with ``pass`` true. A failed or aborted
-    smoke is still to run (its spent attempts stay in the ledger, so in RD-D8's ``spent``)."""
+    """R-T24a, R-T24g: ``root/results/smoke/{phase}.json`` exists with ``pass`` true and
+    ``device`` ``cuda``. A failed or aborted smoke is still to run (its spent attempts stay in the
+    ledger, so in RD-D8's ``spent``); so is a passed CPU smoke, which charges nothing (the smoke
+    ledgers only its CUDA children), so the phase's share of ``smoke_h`` is still to be paid."""
     path = Path(root) / SMOKE_RESULTS / f"{phase}.json"
     if not path.is_file():
         return False
-    passed = json.loads(path.read_text(encoding="utf-8")).get("pass")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    passed, device = doc.get("pass"), doc.get("device")
     if passed is not True and passed is not False:  # the JSON literal itself (1 is not true)
         raise ValueError(f"{path}: 'pass' is {passed!r}, not a boolean")
-    return passed
+    if device not in SMOKE_DEVICES:
+        raise ValueError(f"{path}: 'device' is {device!r}, not one of {SMOKE_DEVICES}")
+    return passed and device == "cuda"
 
 
 def remaining_smoke_h(smoke_h: float, n_grid_cells: int, *, root: Path = REPO_ROOT) -> float:
@@ -531,11 +579,14 @@ class _Pricer:
     def plans(self, cells: Sequence[Cell]) -> tuple[CellPlan, ...]:
         return cell_plans(self.rates, cells, self.pilots, eval_timing=self.eval_timing)
 
-    def allin(self, sc: str, tab_slots: Sequence[str], points: int) -> float:
-        combo = Combo(f"SC-{sc}", self.cells(sc, tab_slots), points)
+    def allin_of(self, name: str, cells: tuple[Cell, ...], points: int) -> float:
+        combo = Combo(name, cells, points)
         return allin_h(
             combo, self.rates, self.pilots, self.budget_csv, eval_timing=self.eval_timing
         )
+
+    def allin(self, sc: str, tab_slots: Sequence[str], points: int) -> float:
+        return self.allin_of(f"SC-{sc}", self.cells(sc, tab_slots), points)
 
     def row(self, name: str, cells: tuple[Cell, ...], points: int) -> G3Row:
         """RD-D3 / R-T28b: (i) ``test_i``, (ii) ``test_ii`` (the reserve spent, from the ledger)."""
@@ -552,6 +603,16 @@ class _Pricer:
         return {
             s: full - self.allin(sc, [t for t in tab_slots if t != s], points) for s in tab_slots
         }
+
+    def sc_record(self, sc: str, tab_slots: Sequence[str], points: int) -> ScRecord:
+        """R-X11: the gate-3 SC record of the chosen grid (SC-``sc``, ``tab_slots``, ``points``
+        sweep points): the s/epoch the same ``Rates`` priced the candidate at, the block cost by
+        R-T28c's rule (the all-in minus the all-in without the three SC cells) and the all-in."""
+        slug, cells = SC_SLUG[sc], self.cells(sc, tab_slots)
+        full = self.allin_of(f"SC-{sc}", cells, points)
+        rest = self.allin_of(f"SC-{sc}", tuple(c for c in cells if c.dataset != slug), points)
+        epochs = {f"{b}/{arm}": self.rates.epoch_s(slug, b, arm) for b in BACKBONES for arm in ARMS}
+        return ScRecord(candidate=slug, s_per_epoch=epochs, block_h=full - rest, grid_total_h=full)
 
     def l2c(self, slot: str, partner: str | None) -> bool:
         """L2-C with ``slot`` and ``partner`` (the cheapest other primary) passes both tests; with
@@ -783,6 +844,7 @@ def walk(
     plans = {p.cell_id: p for p in pricer.plans(plannable)}
     tab_caps = {s: c for s in tab_slots if (c := caps.get(s)) is not None}
     swaps = {**tab_swaps, **({SC_SOURCE: SC_SLUG[sc]} if SC_SLUG[sc] != SC_SOURCE else {})}
+    chosen_tab = tuple(s for s in tab_slots if s != dropped)  # the chosen row's tabular slots
     return G3Result(
         rows=tuple(rows),
         choice=chosen.combo,
@@ -797,6 +859,7 @@ def walk(
         tab=tab,
         longest_epoch_s=_longest_epoch_s(rates, cells, in_grid),
         smoke_h=smoke_projection_h(spent_h(budget_csv, PHASE_SMOKE_CATEGORY), len(in_grid)),
+        sc=pricer.sc_record(sc, chosen_tab, sweep_points),
         slot_costs=slot_costs,
         sweep_3pt_h=s3,
     )
@@ -986,8 +1049,8 @@ def g2_ledger_outcome(ledger_md: Path) -> str:
 
 
 def _plain(obj: Any) -> Any:
-    if isinstance(obj, (G3Row, G3Cell, TabCheck)):
-        return {f.name: getattr(obj, f.name) for f in fields(obj)}
+    if isinstance(obj, (G3Row, G3Cell, TabCheck, ScRecord)):
+        return {f.name: _plain(getattr(obj, f.name)) for f in fields(obj)}
     if isinstance(obj, Mapping):
         return dict(obj)
     if isinstance(obj, tuple):
@@ -1050,6 +1113,23 @@ def _list(obj: Any, where: str) -> list:
     return _typed(obj, (list,), where)
 
 
+def _sc_record(obj: Any, where: str) -> ScRecord:
+    """The SC record from its JSON object: every field present and typed (``ScRecord`` then
+    checks the candidate and the s/epoch keys)."""
+    _typed(obj, (dict,), where)
+    names = {f.name for f in fields(ScRecord)}
+    if set(obj) != names:
+        raise ValueError(
+            f"{where}: missing {sorted(names - set(obj))}, extra {sorted(set(obj) - names)}"
+        )
+    return ScRecord(
+        candidate=_typed(obj["candidate"], (str,), f"{where}.candidate"),
+        s_per_epoch=_items(obj["s_per_epoch"], (float,), f"{where}.s_per_epoch"),
+        block_h=_typed(obj["block_h"], (float,), f"{where}.block_h"),
+        grid_total_h=_typed(obj["grid_total_h"], (float,), f"{where}.grid_total_h"),
+    )
+
+
 def read_g3(path: Path) -> G3Result:
     """The exact inverse of ``write_g3``'s g3.json: the same types (tuples, read-only
     mappings) and the same floats, bit for bit. Every field is type-checked (minor 13), so a
@@ -1089,6 +1169,7 @@ def read_g3(path: Path) -> G3Result:
         ),
         longest_epoch_s=num("longest_epoch_s"),
         smoke_h=num("smoke_h"),
+        sc=_sc_record(obj["sc"], f"{where}:sc"),
         slot_costs=_items(obj["slot_costs"], (float,), f"{where}:slot_costs"),
         sweep_3pt_h=num("sweep_3pt_h", null=True),
     )

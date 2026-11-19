@@ -131,6 +131,19 @@ def test_smoke_shapes_adds_a_missing_s_pilot_shape():
     assert len(targets) == 50
 
 
+def test_arm_r_rows_are_no_smoke_shape():
+    """R-T24e (plan:1369): an Arm R row trains nothing, so it is no shape: it is skipped by its
+    run id, before its config is read (none exists for this one), and changes no other target."""
+    rows = q.read_queue(P1A)
+    rand = q.QueueRow(order=len(rows), run_id="p2-forda-b1-rand-s0", kind="train",
+                      depends_on=(), max_resumes=3, budget_category="row13/eval")  # fmt: skip
+    assert smoke._targets_from_rows("p2", [rand]) == []
+    with_r = smoke._targets_from_rows("p1", [*rows, rand])
+    assert [(t.shape, t.row) for t in with_r] == [
+        (t.shape, t.row) for t in smoke._targets_from_rows("p1", rows)
+    ]
+
+
 def test_smoke_shapes_unknown_phase():
     with pytest.raises(FileNotFoundError):
         smoke.smoke_shapes("p7")

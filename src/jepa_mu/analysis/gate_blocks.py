@@ -21,7 +21,8 @@ Who fills what (D's table): **T** is rendered here; **U** is the user's; **X** i
   an unedited block (G3 waits for the user).
 * **G3** (entry 8): T: (i) and (ii) per combination, the 25 h sweep test, slot costs, swaps, TAB
   ID, the choice and dropped slug, the sweep grid (the record's, never re-derived), the SC record
-  with the filed ``sc35x__b*`` μ (pr:2175-2178), micro-batch per (cell, arm), tabular caps,
+  (the record's ``sc``: candidate, s/epoch, block cost, re-budgeted grid total; R-X11) with the
+  filed ``sc35x__b*`` μ (pr:2174-2177), micro-batch per (cell, arm), tabular caps,
   one-class domains and "H2 scores at most N", D, the longest epoch, the input and output
   sha256s. X/U: the amendment-1 draft, the approval line.
 * **G4** (entry 9): T: the exact query strings, the date and windows, counts, XML sha256s,
@@ -74,7 +75,7 @@ from jepa_mu.runner.budget import (
     ladder_savings,
 )
 from jepa_mu.runner.p1 import SMOKE_RUN_IDS
-from jepa_mu.runner.plan import GRID_ANCHORS, REPO_ROOT, parse_run_id
+from jepa_mu.runner.plan import BACKBONES, GRID_ANCHORS, REPO_ROOT, parse_run_id
 
 TODO = "TODO(user)"
 G2_ROWS = ("row1/", "row2/", "row3/")  # the ED rows spent before G2 (D's table, entry 7)
@@ -250,15 +251,22 @@ def g2_block(verdict: G2Verdict, budget_csv: Path, rates_sha: str) -> str:
 
 
 def _sc_record(g3: G3Result, chosen_i_h: float, predictions_csv: Path) -> list[str]:
-    """pr:2175-2178's SC record: the chosen candidate and its cells' already-filed μ, verbatim
-    from ``predictions-v1.csv`` (read through ``frozen.load_predictions``, which checks the file
-    against the freeze manifest), marked as *the* audio predictions."""
+    """The gate-3 SC record (amendment 1, pr:2174-2177): the record's ``sc`` (R-X11: the chosen
+    candidate, its measured s/epoch, the projected block cost, the re-budgeted grid total), then
+    its cells' already-filed μ, verbatim from ``predictions-v1.csv`` (read through
+    ``frozen.load_predictions``, which checks the file against the freeze manifest), marked as
+    *the* audio predictions. The choice, the swaps and ``sc`` must name the same candidate."""
     letter = g3.choice.split("-")[1]
     slug = SC_SLUG[letter]
     if g3.swaps.get(SC_SOURCE, SC_SOURCE) != slug:
         raise ValueError(
             f"g3 record: choice {g3.choice} is SC-{letter} ({slug}), but swaps give "
             f"{SC_SOURCE} -> {g3.swaps.get(SC_SOURCE, SC_SOURCE)}"
+        )
+    if g3.sc.candidate != slug:
+        raise ValueError(
+            f"g3 record: choice {g3.choice} is SC-{letter} (`{slug}`), but the SC record's "
+            f"candidate is `{g3.sc.candidate}`"
         )
     rows = [r for r in load_predictions(predictions_csv) if r["dataset"] == slug]
     if not rows:
@@ -267,9 +275,27 @@ def _sc_record(g3: G3Result, chosen_i_h: float, predictions_csv: Path) -> list[s
     lines = _list(
         [
             (
-                f"SC record (pr:2175-2178): SC-{letter}, `{slug}`, chosen with the grid at "
-                f"{g3.choice} (test (i) {chosen_i_h:.3f} GPU-h); its already-filed μ, verbatim "
-                f"from `{_display(predictions_csv)}` (sha256 `{sha}`), are *the* audio predictions:"
+                f"SC record (pr:2174-2177): SC-{letter}, `{slug}`, chosen with the grid at "
+                f"{g3.choice} (test (i) {chosen_i_h:.3f} GPU-h); projected block cost "
+                f"{g3.sc.block_h:.3f} GPU-h (its 3 cells' marginal all-in, R-T28c); re-budgeted "
+                f"grid total {g3.sc.grid_total_h:.3f} GPU-h ({g3.choice}'s all-in); measured "
+                "s/epoch, as the walk priced it (`Rates.epoch_s`; RD-D2 for SC-B/C):"
+            )
+        ]
+    )
+    epoch = g3.sc.s_per_epoch
+    lines += [
+        "",
+        "    | backbone | Arm P s/epoch | Arm S s/epoch |",
+        "    |---|---|---|",
+        *(f"    | {b} | {epoch[f'{b}/jepa']:.3f} | {epoch[f'{b}/sup']:.3f} |" for b in BACKBONES),
+        "",
+    ]
+    lines += _list(
+        [
+            (
+                f"its already-filed μ, verbatim from `{_display(predictions_csv)}` (sha256 "
+                f"`{sha}`), are *the* audio predictions:"
             )
         ]
     )
