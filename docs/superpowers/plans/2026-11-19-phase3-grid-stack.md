@@ -1175,7 +1175,7 @@ def row13_h(rates, cells, eval_timing: Mapping) -> float
 @dataclass(frozen=True)
 class CellPlan:                         # the per-cell output Task 28 carries into G3Cell (05:1031–1033)
     cell_id: str; planned_gpu_h_P: float; planned_gpu_h_S: float    # per final run
-    planned_sweep_point_h_P: float      # 0.25 × one P run (05:961)
+    planned_sweep_point_h_P: float      # the sweep run's own cost: ceil(cap/4) epochs with no per-epoch val + one truncation train+val extraction (R-T18a; 02:512)
     planned_sweep_point_h_S: float      # 0.25 · cap_S_proj_wall (RD-D1; pr:2041)
     planned_eval_ckpt_h: float          # RD-D4 GPU-stage cost per probed checkpoint (extraction + audit views; X1: fits are uncharged CPU)
     cpu_fit_h: float                    # RD-D4 fits term for the cell, reported only (uncharged, X1); not in cells.csv
@@ -1243,7 +1243,7 @@ def tab_id(slot: str, *, rates, peaks_gib: Mapping[str, float], crashes: Mapping
 def tab_replacements(checks: Sequence[TabCheck], alternates: Mapping[str, TabCheck]) -> tuple[Mapping[str, str], str | None, bool]
     # (swaps, dropped, trigger): replacements higgs, then aloi, each with its own p1c treatment (RD-D7); none
     # feasible -> the primary is L1's drop; fewer than 2 tabular rows -> trigger fires
-def walk(rates, pilots, predictions, budget_csv, *, reserve_h: float, layers_root: Path = CONFIGS,
+def walk(rates, pilots, predictions, budget_csv, *, eval_timing, reserve_h: float, layers_root: Path = CONFIGS,
          manifests_dir: Path = REPO_ROOT / "data/manifests") -> G3Result
     # G3Cell.n_test = manifests_dir/{slug}.json split_counts["test"]; epoch_cap = layers_root/datasets/{slug}.yaml
     # dataset.epoch_cap, or caps[slug] for tabular (null in the layer); micro-batches from choose_micro_batch
@@ -1257,12 +1257,12 @@ def read_g3(path: Path) -> G3Result                  # the exact inverse of writ
 **`tools/g3.py`:** refuses unless `p1_complete(...) == []` and the ledger's G2 entry reads pass or "proceed, recorded as failed"; `micro_batch` None refuses with `M4 needed: gen_configs --phase p1mb --retry RUN_ID:128` (X6); D < 0.85 is printed for the user and not applied (X8).
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_walk_scenario_h` (D T-7): L0-A 201.3/233.5, L0-B 175.125/201.792, L0-C 162.05/185.9, L1-A 183.2/210.6, L1-B 157.0/178.9, L1-C 143.9/163.0, and L2-x = L1-x. The choice is **L0-B**, with headroom 4.875/38.21.
-  - `test_walk_sc_fix` (D T-8): high validation → L0-C 171.8/195.7; B2/B3 ×1.25 → L0-C 178.7/206.6.
+  - `test_walk_scenario_h` (D T-7, **re-pinned from Task 18's merged model**, R-T18a–d supersede the pre-reading digest figures; the controller fills the exact values at Task 28 dispatch): the choice is **L0-B** unless the re-derived (i) headroom says otherwise, and L2-x = L1-x.
+  - `test_walk_sc_fix` (D T-8, re-pinned from Task 18's merged model): high validation → L0-C; B2/B3 ×1.25 → L0-C (values filled at dispatch).
   - `test_l2_reachable` (D T-9): L1-A (ii) = 243 ✗ and L2-A (ii) = 235 ✓, so the walk picks L2-A.
   - `test_l1_drop_tie` (D T-11): {adult 20.0, helena 20.0, jannis 19.0} → adult; {19.0, 20.0, 20.0} → helena.
   - `test_one_class_domains` (D T-13): 0 under any L1 drop gives ≤ 3 scored domains; {adult, higgs} gives ≤ 2.
-  - `test_g2_debug_coupling` (D T-21): +5.0 h of `row2/g2-debug` → L0-B 180.125 ✗, L0-C 167.05 ✓.
+  - `test_g2_debug_coupling` (D T-21, re-pinned from Task 18's merged model): +5.0 h of `row2/g2-debug` → L0-B ✗, L0-C ✓ (values filled at dispatch).
   - `test_tab_id_clauses`: one synthetic slot per infeasibility reason (L2-C budget, a 49-epoch time cap, a 3.4 GiB peak, OOM at mb 64, a crash that recurs once) gives that `reason`; a feasible slot gives `ok`.
   - `test_tab_replacement_order`: with higgs and aloi both feasible, higgs is chosen; neither feasible → the primary becomes `dropped`; a second infeasible primary → `trigger` True.
   - `test_two_datasets_per_domain`: a swap set leaving a domain with 1 in-grid dataset raises `G3Refused`; `longest_epoch_s` is the maximum measured epoch.
