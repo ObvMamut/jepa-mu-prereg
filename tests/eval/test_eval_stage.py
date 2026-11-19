@@ -866,11 +866,11 @@ def test_reeval_runs_done_runs_with_missing_rows(world, monkeypatch):
     called, committed = [], []
     monkeypatch.setattr(stage, "cpu_stage", lambda rd, cfg, **kw: called.append(rd.name) or 0)
     monkeypatch.setattr(
-        stage, "_commit_and_gc", lambda rd, csv, where: committed.append(rd.name) or 0
+        stage, "_commit_and_gc", lambda rd, csv, where, *, commit: committed.append(commit) or 0
     )
 
     assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
-    assert called == [R0] == committed  # P1 is not done; a sweep has no rows
+    assert called == [R0] and committed == [True]  # P1 is not done; a sweep has no rows
     assert stage.reeval("p6", runs_root=world.runs, root=world.root) == 2
 
 
@@ -927,3 +927,48 @@ def test_reeval_conflict_halts_and_config_error_is_usage(world, monkeypatch):
     write_status(orphan, state="done")
     _queue(world, "p2-forda-b1-jepa-s2")
     assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 2
+
+
+def test_reeval_collects_a_committed_leftover(world, monkeypatch):
+    # Fix round 2 (Minor): a crash between commit_staged and the GC leaves a done run whose rows
+    # are all committed but whose arrays are still on disk. The next P7 collects it (GC only:
+    # no stage, nothing staged or committed again); a third P7 has nothing left to do.
+    run_dir, _ = _ready_rand(world)
+    write_status(run_dir, state="done")
+    _queue(world, R0)
+    results_csv = world.root / "results" / "results.csv"
+    real_gc = stage.gc_run
+    monkeypatch.setattr(stage, "gc_run", _no_fit)  # the "crash": committed, never collected
+    with pytest.raises(AssertionError):
+        stage.reeval("p7", runs_root=world.runs, root=world.root)
+    assert len(rio.read_results(results_csv)) == 15 and stage.cached_arrays(run_dir)
+    assert read_status(run_dir)["state"] == "done"
+    before = results_csv.read_bytes()
+
+    gcs = []
+    monkeypatch.setattr(stage, "gc_run", lambda rd, **kw: gcs.append(kw) or real_gc(rd, **kw))
+    monkeypatch.setattr(stage, "cpu_stage", _no_fit)  # GC only
+    monkeypatch.setattr(stage, "commit_staged", _no_fit)
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
+    assert gcs == [{"source": stage.SOURCE}]
+    assert not stage.cached_arrays(run_dir) and read_status(run_dir)["state"] == "gc"
+    assert results_csv.read_bytes() == before
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
+    assert len(gcs) == 1  # collected runs are left alone
+
+
+def test_reeval_evaluates_a_run_id_once(world, monkeypatch):
+    # Fix round 2 (Minor): a run id listed in two phase queues is evaluated and committed once.
+    run_dir, _ = _ready_rand(world)
+    write_status(run_dir, state="done")
+    _queue(world, R0)
+    queues = world.root / "configs" / "queues"
+    (queues / "p3-y.csv").write_text(QUEUE_HEADER + f"0,{R0},train,,3,row4/ts-p\n")
+    called = []
+    real_cpu = stage.cpu_stage
+    monkeypatch.setattr(
+        stage, "cpu_stage", lambda rd, cfg, **kw: called.append(rd.name) or real_cpu(rd, cfg, **kw)
+    )
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
+    assert called == [R0]
+    assert len(rio.read_results(world.root / "results" / "results.csv")) == 15

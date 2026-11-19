@@ -40,7 +40,10 @@ array byte, with ``StaleCache``; ``cache_complete`` answers the same question wi
 
 **GC.** ``gc_cache`` deletes ``features/*/*.npy`` once the rows are verified (queue ``GC``). It
 keeps ``meta.json``, ``audit.npz`` and ``audit.json`` (about 1 to 2 MB per run). A GC'd cache is
-not "complete" any more (its arrays are gone), so a later re-evaluation re-extracts.
+not "complete" any more (its arrays are gone), so a later re-evaluation re-extracts. ``gc_run``
+adds the ``gc`` event and state. Both live in the torch- and numpy-free ``eval.cache_gc`` (with
+the layout constants, the meta validation and the orphan recovery they need) so that the queue
+process can call them (R-T27f); they are re-exported here.
 
 ``audit.npz`` and ``audit.json`` are written by the audit stage, not here.
 
@@ -56,7 +59,6 @@ subset of ``SPLITS``, spelled in ``SPLITS`` order.
 
 import hashlib
 import io
-import json
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -65,25 +67,44 @@ from typing import Literal
 
 import numpy as np
 
+# The file-and-JSON half (layout, meta validation, crash recovery, GC) is torch- and numpy-free in
+# eval.cache_gc, so the queue can collect a run (R-T27f); these names are re-exported from here.
+from jepa_mu.eval.cache_gc import (
+    _CALLER_KEYS,
+    ARRAY_NAMES,
+    AUDIT_FILES,
+    CHECKPOINTS,
+    SPLITS,
+    _array_names,
+    _meta_at,
+    _nonempty_str,
+    _recover_orphan,
+    _stale_dirs,
+    cached_arrays,
+    gc_cache,
+    gc_run,
+)
 from jepa_mu.eval.protocol import EXTRACT_BATCH, LAYER
 from jepa_mu.utils.hashing import canonical_json
 from jepa_mu.utils.log import atomic_write_bytes, fsync_dir
 
-CHECKPOINTS = ("primary", "hfix")
-SPLITS = ("train", "val", "test")
-ARRAY_NAMES = (*SPLITS, *(f"{s}_y" for s in SPLITS))
-AUDIT_FILES = ("audit.npz", "audit.json")  # written by the audit stage, kept by gc
+__all__ = [
+    "ARRAY_NAMES",
+    "AUDIT_FILES",
+    "CHECKPOINTS",
+    "SPLITS",
+    "StaleCache",
+    "cache_complete",
+    "cache_dir",
+    "cached_arrays",
+    "gc_cache",
+    "gc_run",
+    "load_cache",
+    "nonfinite_counts",
+    "read_meta",
+    "write_cache",
+]
 
-# What the caller states about the extraction (``write_cache`` adds the rest).
-_CALLER_KEYS = (
-    "run_id",
-    "weights_file",
-    "weights_sha256",
-    "encoder_sha256",
-    "split_sha256",
-    "device",
-    "eval_commit",
-)
 # What ``write_cache`` computes; a caller may not set these.
 _WRITER_KEYS = (
     "checkpoint",
@@ -136,10 +157,6 @@ def _split_set(splits: Sequence[str]) -> tuple[str, ...]:
     return got
 
 
-def _array_names(splits: Sequence[str]) -> tuple[str, ...]:
-    return (*splits, *(f"{s}_y" for s in splits))
-
-
 def _meta_splits(meta: Mapping) -> tuple[str, ...]:
     """The split set a valid meta records: its ``split_sizes`` keys, in ``SPLITS`` order."""
     return tuple(s for s in SPLITS if s in meta["split_sizes"])
@@ -165,27 +182,6 @@ def _check_arrays(arrays: Mapping[str, np.ndarray], splits: tuple[str, ...]) -> 
             raise ValueError(f"{s}: {x.shape[0]} feature rows but {y.shape[0]} label rows")
         sizes[s] = int(x.shape[0])
     return sizes
-
-
-def _stale_dirs(features: Path, checkpoint: str = "*") -> list[Path]:
-    """Leftover ``.{checkpoint}.tmp-*`` / ``.{checkpoint}.old-*`` dirs of a crashed rewrite."""
-    return sorted(
-        p for kind in ("tmp", "old") for p in features.glob(f".{checkpoint}.{kind}-*") if p.is_dir()
-    )
-
-
-def _recover_orphan(features: Path, checkpoint: str) -> None:
-    """Undo a crash between ``write_cache``'s two renames: if ``features/{checkpoint}/`` is missing
-    and a ``.{checkpoint}.old-*`` dir holds a valid meta, rename that dir back into place (the
-    first by name if several). Then the caller's cleanup finds no orphan worth keeping."""
-    final = features / checkpoint
-    if final.exists():
-        return
-    for old in _stale_dirs(features, checkpoint):
-        if ".old-" in old.name and _meta_at(old, checkpoint) is not None:
-            os.replace(old, final)
-            fsync_dir(features)
-            return
 
 
 def write_cache(
@@ -267,46 +263,6 @@ def write_cache(
     return final
 
 
-def _nonempty_str(v: object) -> bool:
-    return isinstance(v, str) and v != ""
-
-
-def _is_int(v: object) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
-
-
-def _valid_meta(meta: object, checkpoint: str) -> bool:
-    """Shape and types of everything ``write_cache`` sets, so no reader can hit a KeyError. The
-    split set is ``split_sizes``' keys; ``array_sha256`` and ``nonfinite`` must name exactly it."""
-    if not isinstance(meta, dict) or meta.get("complete") is not True:
-        return False
-    sha, sizes, nonfinite = meta.get("array_sha256"), meta.get("split_sizes"), meta.get("nonfinite")
-    if not isinstance(sizes, dict) or not sizes or not set(sizes) <= set(SPLITS):
-        return False
-    splits = tuple(s for s in SPLITS if s in sizes)
-    return (
-        all(_nonempty_str(meta.get(k)) for k in _CALLER_KEYS)
-        and meta.get("checkpoint") == checkpoint
-        and _nonempty_str(meta.get("layer"))
-        and _is_int(meta.get("batch"))
-        and isinstance(sha, dict)
-        and set(sha) == set(_array_names(splits))
-        and all(_nonempty_str(v) for v in sha.values())
-        and all(_is_int(v) for v in sizes.values())
-        and isinstance(nonfinite, dict)
-        and set(nonfinite) == set(splits)
-        and all(_is_int(v) for v in nonfinite.values())
-    )
-
-
-def _meta_at(d: Path, checkpoint: str) -> dict | None:
-    try:
-        meta = json.loads((d / "meta.json").read_text("utf-8"))
-    except (OSError, ValueError):  # missing file or dir, or not JSON / not UTF-8
-        return None
-    return meta if _valid_meta(meta, checkpoint) else None
-
-
 def read_meta(run_dir: Path, checkpoint: Literal["primary", "hfix"]) -> dict | None:
     """The cache's ``meta.json`` as a dict, or None if it is missing, not JSON, not
     ``complete: true`` or malformed (a missing key or a wrong type). Does not look at the arrays.
@@ -374,20 +330,3 @@ def load_cache(
             raise StaleCache(f"{d}: {k}.npy does not match its sha256 in meta.json")
         out[k] = np.load(io.BytesIO(raw), allow_pickle=False)
     return out
-
-
-def gc_cache(run_dir: Path) -> list[Path]:
-    """Delete ``features/*/*.npy`` and return what was deleted (sorted). ``meta.json``,
-    ``audit.npz`` and ``audit.json`` stay; an absent ``features`` directory is not an error.
-    It also removes the stale ``.{checkpoint}.tmp-*`` and ``.old-*`` dirs of a crashed rewrite
-    (not in the returned list), after first restoring an orphaned valid
-    ``.old-*`` cache whose ``features/{checkpoint}/`` is missing."""
-    features = Path(run_dir) / "features"
-    for checkpoint in CHECKPOINTS:
-        _recover_orphan(features, checkpoint)
-    for stale in _stale_dirs(features):
-        shutil.rmtree(stale, ignore_errors=True)
-    gone = sorted(features.glob("*/*.npy"))
-    for p in gone:
-        p.unlink()
-    return gone

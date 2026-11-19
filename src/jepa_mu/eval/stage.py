@@ -101,12 +101,12 @@ from jepa_mu.eval.cache import (
     StaleCache,
     _npy_bytes,
     cache_dir,
-    gc_cache,
     load_cache,
     nonfinite_counts,
     write_cache,
 )
 from jepa_mu.eval.cache import read_meta as read_cache_meta
+from jepa_mu.eval.cache_gc import cached_arrays, gc_run  # torch-free (R-T27f)
 from jepa_mu.eval.features import encode_pooled, encode_tokens, encoder_sha256
 from jepa_mu.eval.knn import knn_correct
 from jepa_mu.eval.linear_probe import ProbeResult, _threads, run_protocol
@@ -130,7 +130,6 @@ from jepa_mu.runner.run import (
     RunLocked,
     acquire_run_lock,
     read_status,
-    write_status,
 )
 from jepa_mu.runner.run import read_meta as read_run_meta
 from jepa_mu.runner.sweep import (
@@ -1085,27 +1084,18 @@ def cpu_stage(
 # --------------------------------------------------------------------------- P7
 
 
-def gc_run(run_dir: Path) -> list[Path]:
-    """The queue's ``GC`` of one run whose rows are committed (Task 22: ``cache.gc_cache``, a
-    ``gc`` event, state ``gc``): the pooled arrays go, ``meta.json`` and the audit files stay.
-    Returns what ``gc_cache`` deleted. Idempotent: a crash before the state write repeats it."""
-    run_dir = Path(run_dir)
-    gone = gc_cache(run_dir)
-    event(run_dir, "gc", SOURCE, paths=[p.relative_to(run_dir).as_posix() for p in gone])
-    write_status(run_dir, state="gc")
-    return gone
-
-
-def _commit_and_gc(run_dir: Path, results_csv: Path, where: str) -> int:
-    """R-T27c: what the queue would do after a ``RE_EVAL``: ``commit_staged`` then :func:`gc_run`,
-    under the run lock. A conflict with committed rows (``DuplicateKeyError``) is refused (3)."""
+def _commit_and_gc(run_dir: Path, results_csv: Path, where: str, *, commit: bool) -> int:
+    """R-T27c: what the queue does after a ``RE_EVAL``, under the run lock: ``commit_staged``
+    (when ``commit``), then ``cache_gc.gc_run``. A conflict with committed rows
+    (``DuplicateKeyError``) is refused (3), and so is a lock someone else holds."""
     try:
         fd = acquire_run_lock(run_dir)
     except RunLocked as e:
         return _refuse(where, str(e))
     try:
-        commit_staged(run_dir, results_csv)
-        gc_run(run_dir)
+        if commit:
+            commit_staged(run_dir, results_csv)
+        gc_run(run_dir, source=SOURCE)
     except DuplicateKeyError as e:
         return _refuse(where, f"the staged rows conflict with {results_csv}: {e}")
     finally:
@@ -1123,16 +1113,22 @@ def reeval(
     """P7 (R4): :func:`cpu_stage` for every done run with missing rows, over the train rows of
     ``queues``; None means the committed phase queues ``root/configs/queues/p{2..6}*.csv``.
 
+    **Queue row only: never run ``eval.stage reeval`` by hand alongside a live queue.** It writes
+    ``results.csv`` and the status of runs the queue owns while they have no live child.
+
     "Missing" is ``results_io.missing_rows`` of the run's ``expected_rows`` against
-    ``root/results/results.csv``; a run with no rows (a sweep point) is never re-evaluated. After
-    each successful stage the staged rows are committed to that file and the run is collected
-    (``commit_staged`` then :func:`gc_run`, R-T27c): P7's queue is one bench row, and the queue
-    reconciles only its own rows, so nothing else would commit them. A second P7 finds those rows
-    present and does nothing.
+    ``root/results/results.csv``; a run with no rows (a sweep point) is never re-evaluated. A run
+    id listed in more than one queue file is taken once (the first listing). After each
+    successful stage the staged rows are committed to that file and the run is collected
+    (``commit_staged`` then ``cache_gc.gc_run``, R-T27c): P7's queue is one bench row, and the
+    queue reconciles only its own rows, so nothing else would commit them. A ``done`` run whose
+    rows are all committed but whose arrays are still on disk (a crash between the commit and the
+    GC) is collected only: no stage, nothing committed. So a second P7 does nothing.
 
     Exit: 2 for a usage error (the phase, or a config of ``root`` that does not read); 3 and an
-    immediate halt when staged rows conflict with committed ones (``DuplicateKeyError``);
-    otherwise every such run is tried and the result is 0, or the first non-zero stage exit.
+    immediate halt when a commit or GC is refused (staged rows that conflict with committed ones,
+    ``DuplicateKeyError``, or a held run lock); otherwise every such run is tried and the result
+    is 0, or the first non-zero stage exit.
     """
     if phase != P7:
         print(f"eval.stage reeval: usage: --phase {P7}, not {phase!r}", file=sys.stderr)
@@ -1144,19 +1140,22 @@ def reeval(
     paths = sorted(root.glob("configs/queues/p[2-6]*.csv")) if queues is None else list(queues)
     results_csv = root / "results" / "results.csv"
     results = read_results(results_csv)
+    seen: set[str] = set()
     worst = EXIT_OK
     for path in paths:
         for row in read_queue(path):
-            if row.kind != "train":
+            if row.kind != "train" or row.run_id in seen:
                 continue
+            seen.add(row.run_id)
             run_dir = runs / row.run_id
             status = read_status(run_dir) if run_dir.is_dir() else None
             if status is None or status["state"] not in DONE_STATES:
                 continue
+            where = f"eval.stage reeval {row.run_id}"
             try:
                 cfg = read_frozen_config(row.run_id, root=root)
             except (ConfigError, OSError) as e:
-                print(f"eval.stage reeval {row.run_id}: usage: config: {e}", file=sys.stderr)
+                print(f"{where}: usage: config: {e}", file=sys.stderr)
                 return EXIT_USAGE
             summary = _read_json(run_dir / SUMMARY_FILE)
             expected = expected_rows(
@@ -1165,13 +1164,19 @@ def reeval(
                 hfix=cfg.horizon.hfix,
                 hfix_diverged=hfix_diverged(cfg, summary),
             )
+            if not expected:
+                continue  # a sweep point: no rows, never collected
             if not missing_rows(results, expected):
+                if status["state"] == "done" and cached_arrays(run_dir):  # committed, not GC'd
+                    rc = _commit_and_gc(run_dir, results_csv, where, commit=False)
+                    if rc != EXIT_OK:
+                        return rc
                 continue
             rc = cpu_stage(run_dir, cfg, threads=CPU_PROBE_THREADS, root=root)
             if rc == EXIT_OK:
-                rc = _commit_and_gc(run_dir, results_csv, f"eval.stage reeval {row.run_id}")
+                rc = _commit_and_gc(run_dir, results_csv, where, commit=True)
                 if rc != EXIT_OK:
-                    return rc  # a conflict with committed rows halts P7
+                    return rc  # a refused commit or GC halts P7
             elif worst == EXIT_OK:
                 worst = rc
     return worst
@@ -1185,13 +1190,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="python -I -m jepa_mu.eval.stage",
         description="The uncharged CPU evaluation stage (X1, R6): cpu RUN_DIR evaluates one run "
         "(the queue's RE_EVAL); reeval --phase p7 evaluates every done run with missing rows, "
-        'then commits and collects it. Needs CUDA_VISIBLE_DEVICES="". Exit 0 done, 2 usage, '
+        "then commits and collects it (queue row only: never run `eval.stage reeval` by hand "
+        'alongside a live queue). Needs CUDA_VISIBLE_DEVICES="". Exit 0 done, 2 usage, '
         "3 refused.",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
     cpu = sub.add_parser("cpu", help="one run's CPU stage")
     cpu.add_argument("run_dir", metavar="RUN_DIR", type=Path)
-    re = sub.add_parser("reeval", help="P7: every done run with missing rows")
+    reeval_help = (
+        "P7: every done run with missing rows. Queue row only: never run `eval.stage reeval` "
+        "by hand alongside a live queue"
+    )
+    re = sub.add_parser("reeval", help=reeval_help, description=reeval_help)
     re.add_argument("--phase", required=True, help=P7)
     re.add_argument("--runs-root", type=Path, default=None, help="default: <repo>/runs")
     for p in (cpu, re):

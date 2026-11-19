@@ -7,6 +7,8 @@ written last and pins the weights' sha256.
 import hashlib
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -500,3 +502,54 @@ def test_splits_keyword_validated(run_dir):
         with pytest.raises(ValueError, match="splits"):
             load_cache(run_dir, "primary", weights_sha256=WSHA, splits=bad)
     assert not cache_dir(run_dir, "primary").exists()
+
+
+# --------------------------------------------------------------------------- R-T27f
+
+
+def test_cache_gc_imports_no_torch_or_numpy():
+    """The queue process (Task 22) collects runs through ``eval.cache_gc``, so importing it may
+    load neither torch nor numpy (R-T5a), and neither ``eval.stage`` nor ``runner.queue`` (no
+    import cycle)."""
+    code = (
+        "import sys\n"
+        "from jepa_mu.eval import cache_gc\n"
+        "bad = sorted(m for m in sys.modules if m.split('.')[0] in ('torch', 'numpy'))\n"
+        "bad += [m for m in ('jepa_mu.eval.stage', 'jepa_mu.runner.queue', 'jepa_mu.eval.cache')"
+        " if m in sys.modules]\n"
+        "print(bad)\n"
+        "sys.exit(1 if bad else 0)\n"
+    )
+    r = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60, check=False
+    )
+    assert r.returncode == 0, (r.stdout, r.stderr)
+
+
+def test_cache_reexports_the_one_gc():
+    from jepa_mu.eval import cache_gc
+
+    for name in ("gc_cache", "gc_run", "cached_arrays", "SPLITS", "CHECKPOINTS", "ARRAY_NAMES"):
+        assert getattr(cache, name) is getattr(cache_gc, name)
+    assert cache._CALLER_KEYS is cache_gc._CALLER_KEYS
+
+
+def test_gc_run_needs_a_source_and_records_it(run_dir):
+    from jepa_mu.eval.cache_gc import cached_arrays, gc_run
+    from jepa_mu.runner.run import read_status, write_status
+
+    d = write_cache(run_dir, "primary", _arrays(), _meta())
+    write_status(run_dir, state="done")
+    assert cached_arrays(run_dir) == sorted(d.glob("*.npy"))
+    with pytest.raises(TypeError, match="source"):
+        gc_run(run_dir)  # required keyword
+    with pytest.raises(ValueError, match="source"):
+        gc_run(run_dir, source="")
+    before = cached_arrays(run_dir)
+    assert len(before) == len(cache.ARRAY_NAMES)  # a refused call deleted nothing
+    assert gc_run(run_dir, source="queue") == before
+    assert not cached_arrays(run_dir) and (d / "meta.json").is_file()
+    [ev] = [json.loads(x) for x in (run_dir / "events.jsonl").read_text().splitlines()]
+    assert ev["kind"] == "gc" and ev["source"] == "queue"
+    assert ev["paths"] == [f"features/primary/{k}.npy" for k in sorted(cache.ARRAY_NAMES)]
+    assert read_status(run_dir)["state"] == "gc"
