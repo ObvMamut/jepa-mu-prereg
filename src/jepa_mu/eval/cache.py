@@ -6,10 +6,26 @@ test}.npy`` float32 ``(n, d)`` C-order, and the labels ``{train,val,test}_y.npy`
 and live in RAM for the attentive stage; after a crash they are re-extracted and must reproduce
 the recorded pooled bytes).
 
-**Completeness.** ``meta.json`` is written **last**, by ``canonical_json``; a directory without it
-is an interrupted write and counts as incomplete. ``write_cache`` removes any old ``meta.json``
-*before* it touches an array, so a crash while rewriting can never leave an old meta vouching for
-new, half-written arrays. Every file goes through ``atomic_write_bytes``.
+**Completeness.** ``meta.json`` is written **last**, by ``canonical_json``, and a directory
+without a valid one is incomplete. "Valid" is checked by ``read_meta``: ``complete: true`` and every
+key the writer sets, with the right types. A malformed meta (stripped keys, not JSON, wrong types)
+is incomplete too, never a ``KeyError``.
+
+**Atomic rewrite (directory swap).** ``write_cache`` never edits ``features/{checkpoint}/`` in
+place. It writes every file (``meta.json`` last, each ``atomic_write_bytes``, so fsynced) into
+``features/.{checkpoint}.tmp-<pid>/``, renames an existing cache to ``.{checkpoint}.old-<pid>``,
+renames the tmp dir into place, fsyncs ``features/`` and only then deletes the old dir. A crash
+at any point leaves either the old cache whole (its recorded ``array_sha256`` is what the G-A5
+determinism check compares a re-extraction against) or the new one whole; the one window where
+``features/{checkpoint}/`` is missing reads as "incomplete". ``write_cache`` and ``gc_cache``
+remove stale ``.{checkpoint}.tmp-*`` and ``.{checkpoint}.old-*`` dirs. Files in the old directory
+that are not cache files (``audit.npz``, ``audit.json``) are carried into the new one, so the audit
+stage must rewrite them after any ``write_cache``.
+
+**Contract for the evaluation stage (Task 27).** Treat both ``cache_complete(...) == False`` and a
+``StaleCache`` from ``load_cache`` as "re-extract", and call ``read_meta`` **before** re-extracting:
+the old meta's ``array_sha256`` is the reference the determinism comparison needs, and
+``write_cache`` replaces it.
 
 **Staleness.** ``meta.json`` pins the weights file's sha256 (G-A14: a silent science error is a
 cache built from other weights than the checkpoint now on disk) and each array file's sha256.
@@ -26,6 +42,8 @@ not "complete" any more (its arrays are gone), so a later re-evaluation re-extra
 import hashlib
 import io
 import json
+import os
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
@@ -34,7 +52,7 @@ import numpy as np
 
 from jepa_mu.eval.protocol import EXTRACT_BATCH, LAYER
 from jepa_mu.utils.hashing import canonical_json
-from jepa_mu.utils.log import atomic_write_bytes
+from jepa_mu.utils.log import atomic_write_bytes, fsync_dir
 
 CHECKPOINTS = ("primary", "hfix")
 SPLITS = ("train", "val", "test")
@@ -102,6 +120,8 @@ def _check_arrays(arrays: Mapping[str, np.ndarray]) -> dict[str, int]:
     sizes: dict[str, int] = {}
     for s in SPLITS:
         x, y = arrays[s], arrays[f"{s}_y"]
+        if x.shape[0] == 0:
+            raise ValueError(f"{s}: no rows (an empty split cannot be cached)")
         if x.dtype != np.float32 or x.ndim != 2 or not x.flags.c_contiguous:
             raise ValueError(f"{s}: want (n, d) C-order float32, got {x.dtype} {x.shape}")
         if y.dtype != np.int64 or y.ndim != 1:
@@ -112,30 +132,45 @@ def _check_arrays(arrays: Mapping[str, np.ndarray]) -> dict[str, int]:
     return sizes
 
 
+def _stale_dirs(features: Path, checkpoint: str = "*") -> list[Path]:
+    """Leftover ``.{checkpoint}.tmp-*`` / ``.{checkpoint}.old-*`` dirs of a crashed rewrite."""
+    return sorted(
+        p for kind in ("tmp", "old") for p in features.glob(f".{checkpoint}.{kind}-*") if p.is_dir()
+    )
+
+
 def write_cache(
     run_dir: Path,
     checkpoint: Literal["primary", "hfix"],
     arrays: Mapping[str, np.ndarray],
     meta: Mapping,
 ) -> Path:
-    """Write the six arrays, then ``meta.json`` last; return the cache directory.
+    """Write the six arrays, then ``meta.json`` last, as one directory swap (module docstring);
+    return the cache directory.
 
-    ``arrays`` has exactly ``train, val, test`` (float32 ``(n, d)`` C-order) and ``train_y, val_y,
-    test_y`` (int64). ``meta`` must carry ``run_id, weights_file, weights_sha256, encoder_sha256,
-    split_sha256, device, eval_commit`` (extra keys are kept); the writer adds ``checkpoint,
-    layer, split_sizes, array_sha256, batch, nonfinite`` and ``complete: true``.
+    ``arrays`` has exactly ``train, val, test`` (float32 ``(n, d)`` C-order, n >= 1) and
+    ``train_y, val_y, test_y`` (int64). ``meta`` must carry ``run_id, weights_file,
+    weights_sha256, encoder_sha256, split_sha256, device, eval_commit`` as non-empty strings (extra
+    keys are kept); the writer adds ``checkpoint, layer, split_sizes, array_sha256, batch,
+    nonfinite`` and ``complete: true``. If this raises, an existing cache is left as it was.
     """
-    d = cache_dir(run_dir, checkpoint)
+    final = cache_dir(run_dir, checkpoint)
     sizes = _check_arrays(arrays)
     absent = [k for k in _CALLER_KEYS if k not in meta]
     reserved = [k for k in _WRITER_KEYS if k in meta]
-    if absent or reserved:
-        raise ValueError(f"cache meta: missing {absent}, writer-owned keys given {reserved}")
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "meta.json").unlink(missing_ok=True)  # the old meta must not vouch for new arrays
+    bad = [k for k in _CALLER_KEYS if k in meta and not _nonempty_str(meta[k])]
+    if absent or reserved or bad:
+        raise ValueError(
+            f"cache meta: missing {absent}, writer-owned keys given {reserved}, "
+            f"not non-empty strings {bad}"
+        )
+    features = final.parent
+    features.mkdir(parents=True, exist_ok=True)
+    for stale in _stale_dirs(features, checkpoint):
+        shutil.rmtree(stale, ignore_errors=True)
+    tmp = features / f".{checkpoint}.tmp-{os.getpid()}"
+    old = features / f".{checkpoint}.old-{os.getpid()}"
     blobs = {k: _npy_bytes(arrays[k]) for k in ARRAY_NAMES}
-    for k in ARRAY_NAMES:
-        atomic_write_bytes(d / f"{k}.npy", blobs[k])
     full = {
         **meta,
         "checkpoint": checkpoint,
@@ -146,32 +181,88 @@ def write_cache(
         "nonfinite": nonfinite_counts({s: arrays[s] for s in SPLITS}),
         "complete": True,
     }
-    atomic_write_bytes(d / "meta.json", canonical_json(full).encode("utf-8"))
-    return d
-
-
-def _read_meta(d: Path) -> dict | None:
-    """The cache's ``meta.json`` if it exists, parses and says ``complete: true``; else None."""
+    moved = False
     try:
-        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        tmp.mkdir()
+        for k in ARRAY_NAMES:
+            atomic_write_bytes(tmp / f"{k}.npy", blobs[k])
+        if final.is_dir():  # keep the audit sidecars; they are not part of the swap
+            for p in sorted(final.iterdir()):
+                if p.is_file() and p.name != "meta.json" and p.suffix != ".npy":
+                    atomic_write_bytes(tmp / p.name, p.read_bytes())
+        atomic_write_bytes(tmp / "meta.json", canonical_json(full).encode("utf-8"))
+        if final.exists():
+            os.replace(final, old)
+            moved = True
+        os.replace(tmp, final)
+    except BaseException:
+        if moved and not final.exists():
+            os.replace(old, final)  # put the old cache back
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    fsync_dir(features)
+    shutil.rmtree(old, ignore_errors=True)
+    return final
+
+
+def _nonempty_str(v: object) -> bool:
+    return isinstance(v, str) and v != ""
+
+
+def _is_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _valid_meta(meta: object, checkpoint: str) -> bool:
+    """Shape and types of everything ``write_cache`` sets, so no reader can hit a KeyError."""
+    if not isinstance(meta, dict) or meta.get("complete") is not True:
+        return False
+    sha, sizes, nonfinite = meta.get("array_sha256"), meta.get("split_sizes"), meta.get("nonfinite")
+    return (
+        all(_nonempty_str(meta.get(k)) for k in _CALLER_KEYS)
+        and meta.get("checkpoint") == checkpoint
+        and _nonempty_str(meta.get("layer"))
+        and _is_int(meta.get("batch"))
+        and isinstance(sha, dict)
+        and set(sha) == set(ARRAY_NAMES)
+        and all(_nonempty_str(v) for v in sha.values())
+        and isinstance(sizes, dict)
+        and set(sizes) == set(SPLITS)
+        and all(_is_int(v) for v in sizes.values())
+        and isinstance(nonfinite, dict)
+        and set(nonfinite) == set(SPLITS)
+        and all(_is_int(v) for v in nonfinite.values())
+    )
+
+
+def read_meta(run_dir: Path, checkpoint: Literal["primary", "hfix"]) -> dict | None:
+    """The cache's ``meta.json`` as a dict, or None if it is missing, not JSON, not
+    ``complete: true`` or malformed (a missing key or a wrong type). Does not look at the arrays.
+
+    The evaluation stage calls this **before** re-extracting, to keep the old ``array_sha256`` for
+    the determinism comparison (G-A5).
+    """
+    try:
+        meta = json.loads((cache_dir(run_dir, checkpoint) / "meta.json").read_text("utf-8"))
+    except (OSError, ValueError):  # missing file or dir, or not JSON / not UTF-8
         return None
-    return meta if isinstance(meta, dict) and meta.get("complete") is True else None
+    return meta if _valid_meta(meta, checkpoint) else None
 
 
 def cache_complete(
     run_dir: Path, checkpoint: Literal["primary", "hfix"], *, weights_sha256: str
 ) -> bool:
-    """True iff ``meta.json`` is complete, pins ``weights_sha256``, and every array file exists.
+    """True iff ``read_meta`` accepts the meta, it pins ``weights_sha256``, and every array file
+    exists.
 
-    False for a missing, torn or foreign-weights cache and for one whose arrays were GC'd; all of
-    them mean "extract again". It does not hash the arrays (``load_cache`` does).
+    False for a missing, torn, malformed or foreign-weights cache and for one whose arrays were
+    GC'd; all of them mean "extract again". **It does not hash the arrays** (``load_cache`` does).
     """
     d = cache_dir(run_dir, checkpoint)
-    meta = _read_meta(d)
+    meta = read_meta(run_dir, checkpoint)
     return (
         meta is not None
-        and meta.get("weights_sha256") == weights_sha256
+        and meta["weights_sha256"] == weights_sha256
         and all((d / f"{k}.npy").is_file() for k in ARRAY_NAMES)
     )
 
@@ -183,15 +274,15 @@ def load_cache(
     weights_sha256: str,
     verify: bool = True,
 ) -> dict[str, np.ndarray]:
-    """The six arrays, or ``StaleCache`` if the cache is incomplete, pins other weights, lacks an
-    array, or (``verify``) an array file's sha256 differs from ``meta.json``'s."""
+    """The six arrays, or ``StaleCache`` if the cache is incomplete or malformed, pins other
+    weights, lacks an array, or (``verify``) an array file's sha256 differs from ``meta.json``'s."""
     d = cache_dir(run_dir, checkpoint)
-    meta = _read_meta(d)
+    meta = read_meta(run_dir, checkpoint)
     if meta is None:
-        raise StaleCache(f"{d}: incomplete (no complete meta.json)")
-    if meta.get("weights_sha256") != weights_sha256:
+        raise StaleCache(f"{d}: incomplete (no valid complete meta.json)")
+    if meta["weights_sha256"] != weights_sha256:
         raise StaleCache(
-            f"{d}: built from weights {meta.get('weights_sha256')}, wanted {weights_sha256}"
+            f"{d}: built from weights {meta['weights_sha256']}, wanted {weights_sha256}"
         )
     out: dict[str, np.ndarray] = {}
     for k in ARRAY_NAMES:
@@ -207,8 +298,13 @@ def load_cache(
 
 def gc_cache(run_dir: Path) -> list[Path]:
     """Delete ``features/*/*.npy`` and return what was deleted (sorted). ``meta.json``,
-    ``audit.npz`` and ``audit.json`` stay; an absent ``features`` directory is not an error."""
-    gone = sorted(Path(run_dir).glob("features/*/*.npy"))
+    ``audit.npz`` and ``audit.json`` stay; an absent ``features`` directory is not an error.
+    It also removes the stale ``.{checkpoint}.tmp-*`` and ``.old-*`` dirs of a crashed rewrite
+    (not in the returned list)."""
+    features = Path(run_dir) / "features"
+    for stale in _stale_dirs(features):
+        shutil.rmtree(stale, ignore_errors=True)
+    gone = sorted(features.glob("*/*.npy"))
     for p in gone:
         p.unlink()
     return gone

@@ -6,6 +6,7 @@ written last and pins the weights' sha256.
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,7 @@ from jepa_mu.eval.cache import (
     gc_cache,
     load_cache,
     nonfinite_counts,
+    read_meta,
     write_cache,
 )
 
@@ -106,6 +108,23 @@ def test_write_cache_validates(run_dir):
     with pytest.raises(ValueError, match="complete"):
         write_cache(run_dir, "primary", arrays, _meta(complete=False))
     assert not (run_dir / "features").exists() or not any((run_dir / "features").rglob("*.npy"))
+    empty = {**arrays, "val": arrays["val"][:0], "val_y": arrays["val_y"][:0]}
+    with pytest.raises(ValueError, match="val: no rows"):
+        write_cache(run_dir, "primary", empty, _meta())
+
+
+@pytest.mark.parametrize("key", cache._WRITER_KEYS)
+def test_write_cache_refuses_every_writer_owned_key(run_dir, key):
+    with pytest.raises(ValueError, match="writer-owned"):
+        write_cache(run_dir, "primary", _arrays(), _meta(**{key: "x"}))
+
+
+@pytest.mark.parametrize("key", cache._CALLER_KEYS)
+@pytest.mark.parametrize("value", ["", None, 5])
+def test_write_cache_refuses_empty_or_non_string_caller_keys(run_dir, key, value):
+    with pytest.raises(ValueError, match="non-empty strings"):
+        write_cache(run_dir, "primary", _arrays(), _meta(**{key: value}))
+    assert not (run_dir / "features" / "primary").exists()
 
 
 def test_cache_incomplete_without_meta(run_dir):
@@ -125,22 +144,147 @@ def test_cache_incomplete_without_meta(run_dir):
     assert not cache_complete(run_dir, "primary", weights_sha256=WSHA)
 
 
-def test_rewrite_removes_old_meta_first(run_dir, monkeypatch):
-    """A crash while rewriting arrays must not leave the old ``meta.json`` vouching for them."""
-    write_cache(run_dir, "primary", _arrays(), _meta())
+@pytest.mark.parametrize("fail_at", [1, 4, 7])  # a data file, a later one, meta.json itself
+def test_failed_rewrite_leaves_old_cache_complete(run_dir, monkeypatch, fail_at):
+    """Ruling: the rewrite is a directory swap, so a failure mid-write leaves the OLD cache whole
+    and readable (its ``array_sha256`` is what the G-A5 determinism check compares against)."""
+    old = _arrays()
+    write_cache(run_dir, "primary", old, _meta())
+    old_meta = read_meta(run_dir, "primary")
+    new = {k: (v + 1 if v.dtype == np.float32 else v) for k, v in _arrays().items()}
     real = cache.atomic_write_bytes
     calls: list[str] = []
 
     def boom(path, data):
         calls.append(Path(path).name)
-        if len(calls) == 2:
+        if len(calls) == fail_at:
             raise OSError("disk full")
         real(path, data)
 
     monkeypatch.setattr(cache, "atomic_write_bytes", boom)
     with pytest.raises(OSError):
-        write_cache(run_dir, "primary", _arrays(), _meta())
+        write_cache(run_dir, "primary", new, _meta(weights_sha256="e" * 64))
+    monkeypatch.undo()
+    assert len(calls) == fail_at
+    assert read_meta(run_dir, "primary") == old_meta
+    assert cache_complete(run_dir, "primary", weights_sha256=WSHA)
+    got = load_cache(run_dir, "primary", weights_sha256=WSHA)
+    assert all(got[k].tobytes() == old[k].tobytes() for k in old)
+    assert not [p for p in (run_dir / "features").iterdir() if p.name.startswith(".")]
+
+
+def test_failed_swap_restores_old_cache(run_dir, monkeypatch):
+    """The moment between "old renamed away" and "new renamed in" can fail too."""
+    old = _arrays()
+    write_cache(run_dir, "primary", old, _meta())
+    real_os = os
+
+    class FailingSwap:
+        def __getattr__(self, name):
+            return getattr(real_os, name)
+
+        def replace(self, src, dst):
+            if ".tmp-" in str(src):
+                raise OSError("swap failed")
+            return real_os.replace(src, dst)
+
+    monkeypatch.setattr(cache, "os", FailingSwap())
+    with pytest.raises(OSError, match="swap failed"):
+        write_cache(run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64))
+    monkeypatch.undo()
+    got = load_cache(run_dir, "primary", weights_sha256=WSHA)
+    assert all(got[k].tobytes() == old[k].tobytes() for k in old)
+    assert not [p for p in (run_dir / "features").iterdir() if p.name.startswith(".")]
+
+
+def test_rewrite_replaces_cache_and_removes_stale_dirs(run_dir):
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    features = run_dir / "features"
+    for name in (".primary.tmp-99", ".primary.old-99", ".hfix.tmp-5"):
+        (features / name).mkdir()
+        (features / name / "train.npy").write_bytes(b"x")
+    write_cache(run_dir, "primary", _arrays(), _meta(weights_sha256="e" * 64))
+    assert read_meta(run_dir, "primary")["weights_sha256"] == "e" * 64
     assert not cache_complete(run_dir, "primary", weights_sha256=WSHA)
+    # primary's leftovers are gone; another checkpoint's are not this write's business
+    assert sorted(p.name for p in features.iterdir()) == [".hfix.tmp-5", "primary"]
+
+
+def test_rewrite_keeps_audit_sidecars(run_dir):
+    d = write_cache(run_dir, "primary", _arrays(), _meta())
+    (d / "audit.npz").write_bytes(b"npz")
+    (d / "audit.json").write_text("{}")
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    assert (d / "audit.npz").read_bytes() == b"npz" and (d / "audit.json").read_text() == "{}"
+
+
+def test_missing_cache_dir_is_incomplete(run_dir):
+    assert read_meta(run_dir, "primary") is None
+    assert not cache_complete(run_dir, "primary", weights_sha256=WSHA)
+    with pytest.raises(StaleCache, match="incomplete"):
+        load_cache(run_dir, "primary", weights_sha256=WSHA)
+
+
+def test_read_meta_returns_the_validated_meta(run_dir):
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    meta = read_meta(run_dir, "primary")
+    assert meta["weights_sha256"] == WSHA and meta["complete"] is True
+    assert set(meta["array_sha256"]) == set(cache.ARRAY_NAMES)
+    assert read_meta(run_dir, "hfix") is None
+
+
+def _rewrite_meta(run_dir: Path, edit) -> None:
+    path = run_dir / "features" / "primary" / "meta.json"
+    meta = json.loads(path.read_text())
+    edit(meta)
+    path.write_text(json.dumps(meta))
+
+
+def _stripper(key):
+    return lambda m: m.pop(key)
+
+
+_MUTATIONS = {
+    **{f"strip_{k}": _stripper(k) for k in (*cache._WRITER_KEYS, *cache._CALLER_KEYS)},
+    "array_sha256_missing_name": lambda m: m["array_sha256"].pop("val_y"),
+    "array_sha256_extra_name": lambda m: m["array_sha256"].update(foo="a"),
+    "array_sha256_list": lambda m: m.update(array_sha256=["a"] * 6),
+    "array_sha256_value_int": lambda m: m["array_sha256"].update(train=7),
+    "weights_sha256_int": lambda m: m.update(weights_sha256=123),
+    "weights_sha256_empty": lambda m: m.update(weights_sha256=""),
+    "split_sizes_str": lambda m: m.update(split_sizes="30,8,6"),
+    "split_sizes_missing_split": lambda m: m["split_sizes"].pop("test"),
+    "split_sizes_float": lambda m: m["split_sizes"].update(train=30.5),
+    "nonfinite_list": lambda m: m.update(nonfinite=[0, 0, 0]),
+    "nonfinite_str_value": lambda m: m["nonfinite"].update(val="0"),
+    "batch_str": lambda m: m.update(batch="512"),
+    "batch_bool": lambda m: m.update(batch=True),
+    "complete_str": lambda m: m.update(complete="true"),
+    "complete_false": lambda m: m.update(complete=False),
+    "checkpoint_other": lambda m: m.update(checkpoint="hfix"),
+}
+
+
+@pytest.mark.parametrize("name", list(_MUTATIONS))
+def test_malformed_meta_is_incomplete_never_keyerror(run_dir, name):
+    """A stripped or mistyped ``meta.json`` reads as incomplete everywhere: ``read_meta`` None,
+    ``cache_complete`` False, ``load_cache`` raises ``StaleCache`` (never a KeyError)."""
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    _rewrite_meta(run_dir, _MUTATIONS[name])
+    assert read_meta(run_dir, "primary") is None
+    assert cache_complete(run_dir, "primary", weights_sha256=WSHA) is False
+    with pytest.raises(StaleCache):
+        load_cache(run_dir, "primary", weights_sha256=WSHA)
+
+
+@pytest.mark.parametrize("raw", [b"not json {", b"", b"[]", b"null", b"3", b'"s"', b"\xff\xfe"])
+def test_non_json_meta_is_incomplete(run_dir, raw):
+    d = write_cache(run_dir, "primary", _arrays(), _meta())
+    (d / "meta.json").write_bytes(raw)
+    assert read_meta(run_dir, "primary") is None
+    assert not cache_complete(run_dir, "primary", weights_sha256=WSHA)
+    with pytest.raises(StaleCache):
+        load_cache(run_dir, "primary", weights_sha256=WSHA)
 
 
 def test_cache_stale_weights_refused(run_dir):
@@ -210,3 +354,16 @@ def test_gc_keeps_meta_and_audit(run_dir):
     assert not cache_complete(run_dir, "primary", weights_sha256=WSHA)
     assert gc_cache(run_dir) == []  # idempotent
     assert gc_cache(run_dir / "nowhere") == []
+
+
+def test_gc_removes_stale_rewrite_dirs(run_dir):
+    write_cache(run_dir, "primary", _arrays(), _meta())
+    features = run_dir / "features"
+    for name in (".primary.tmp-9", ".hfix.old-9"):
+        (features / name).mkdir()
+        (features / name / "train.npy").write_bytes(b"x")
+    gone = gc_cache(run_dir)
+    assert [p.relative_to(features).as_posix() for p in gone] == sorted(
+        f"primary/{k}.npy" for k in cache.ARRAY_NAMES
+    )
+    assert sorted(p.name for p in features.iterdir()) == ["primary"]

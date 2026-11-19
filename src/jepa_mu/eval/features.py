@@ -126,21 +126,32 @@ def encode_tokens(
     un-pooled terminal feature map for the attentive probe; they live in RAM only and are never
     written to the cache. No ``visible_idx``: masked views belong to the audit, which pools.
     """
-    pairs = _forward_batches(
+    n = values.shape[0]
+    out: dict[str, torch.Tensor] = {}
+    pos = 0
+
+    def keep(tok: torch.Tensor) -> None:
+        # One (n, T, d) output filled chunk by chunk: no list of chunks plus a torch.cat copy,
+        # which would hold the largest cell's 6.94 GB twice. The copies are exact.
+        nonlocal pos
+        if not out:
+            out["tokens"] = torch.empty((n, *tok.shape[1:]), dtype=torch.float32)
+            out["pooled"] = torch.empty((n, tok.shape[2]), dtype=torch.float32)
+        b = tok.shape[0]
+        out["pooled"][pos : pos + b] = tok.mean(dim=1)
+        out["tokens"][pos : pos + b] = tok
+        pos += b
+
+    _forward_batches(
         "encode_tokens",
         encoder,
         values,
         device=device,
         batch_size=batch_size,
         visible_idx=None,
-        per_batch=lambda tok: (tok.mean(dim=1).cpu(), tok.cpu()),
+        per_batch=keep,
     )
-    pooled = torch.cat([p for p, _ in pairs]).numpy()
-    tokens = torch.cat([t for _, t in pairs]).numpy()
-    return (
-        np.ascontiguousarray(pooled, dtype=np.float32),
-        np.ascontiguousarray(tokens, dtype=np.float32),
-    )
+    return out["pooled"].numpy(), out["tokens"].numpy()
 
 
 def encoder_sha256(encoder: nn.Module) -> str:

@@ -188,3 +188,58 @@ def test_phase3_tools_never_import_predict():
         if hits:
             offenders[p.name] = hits
     assert not offenders, f"tools import mu.predict / mu.verify in-process: {offenders}"
+
+
+# --------------------------------------------------------------------------- R15 (test split)
+
+TEST_SPLIT_READER = "load_eval_split"
+# Training, the mediators, the μ pipeline and the run child's training path never read the test
+# split (R15: it is touched once, by the evaluation stage). ``train/data.py`` defines the loader;
+# a definition is not a reference.
+NO_TEST_SPLIT_GLOBS = ("train/**/*.py", "mediators/**/*.py", "mu/**/*.py", "runner/run.py")
+
+
+def _references(source: str, name: str) -> list[int]:
+    """Lines that import or reference ``name``: an import alias, a bare name, an attribute, or a
+    string equal to it (``getattr(m, "name")``). Function definitions and docstrings do not count."""
+    lines = set()
+    for node in ast.walk(ast.parse(source)):
+        names = ()
+        if isinstance(node, ast.alias):
+            names = (node.name.split(".")[-1], node.asname)
+        elif isinstance(node, ast.Name):
+            names = (node.id,)
+        elif isinstance(node, ast.Attribute):
+            names = (node.attr,)
+        elif isinstance(node, ast.Constant):
+            names = (node.value,)
+        if name in names:
+            lines.add(node.lineno)
+    return sorted(lines)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("from jepa_mu.train.data import load_eval_split", [1]),
+        ("from jepa_mu.train.data import load_eval_split as f", [1]),
+        ("from jepa_mu.train import data\ndata.load_eval_split(c, r)", [2]),
+        ("x = load_eval_split", [1]),
+        ("getattr(m, 'load_eval_split')", [1]),
+        ("def load_eval_split(cfg):\n    '''The load_eval_split doc.'''\n", []),
+        ("from jepa_mu.train.data import load_train_data", []),
+    ],
+)
+def test_test_split_reference_detector(source, expected):
+    assert _references(source, TEST_SPLIT_READER) == expected
+
+
+def test_only_the_evaluation_stage_reads_the_test_split():
+    files = sorted({p for g in NO_TEST_SPLIT_GLOBS for p in PACKAGE_DIR.glob(g)})
+    assert len(files) > 5, "the globs matched almost nothing"
+    offenders = {}
+    for p in files:
+        hits = _references(p.read_text(encoding="utf-8"), TEST_SPLIT_READER)
+        if hits:
+            offenders[p.relative_to(REPO).as_posix()] = hits
+    assert not offenders, f"the test split is read outside the evaluation stage: {offenders}"

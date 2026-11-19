@@ -141,8 +141,9 @@ def test_encode_pooled_requires_tf32_off(flag):
 
 @pytest.mark.parametrize("name", ["b1", "b2", "b3"])
 def test_encode_tokens_pooled_bitwise(name):
-    """A T15 / G-A5: one forward gives pooled and tokens, and the pooled half is exactly
-    ``encode_pooled``'s bytes (also across batch sizes, which only split rows)."""
+    """A T15 / G-A5: one forward gives pooled and tokens, and the pooled half is bitwise
+    ``encode_pooled``'s output at the same batch size (at 512 and at 5). Across batch sizes only
+    ``allclose`` is claimed: a different chunking may change the last bit."""
     enc = _encoder(name)
     values = _values(16)
     pooled, tokens = encode_tokens(enc, values, device=CPU)
