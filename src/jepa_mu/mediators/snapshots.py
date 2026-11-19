@@ -10,7 +10,7 @@ and both full vectors are kept so that any aggregate can be recomputed without r
 **Cadence** (prereg §10.5). Step 0 (after init and gain, before step 1), then every ¼ epoch for
 epochs 1-5: quarter k = 1..20 at ``round_half_up(k·spe/4)`` optimizer steps, then every 5 epochs
 (``5j·spe``, j >= 2), plus the primary (plateau) checkpoint and the final step, which the
-training loop adds. The quarter step is computed on a ``Fraction``: ``k·spe/4`` is exact, so
+training loop adds (and, for seed 0's continuation to the cap, the ``hfix`` step). The quarter step is computed on a ``Fraction``: ``k·spe/4`` is exact, so
 a tie such as 15.5 (spe 31, k 2) always rounds up to 16 and binary float error never moves a step.
 When spe < 4 (the 900-row splits, spe 3) several k share a step; the steps are a *set*, so the
 duplicates collapse to one snapshot (spe 3: 1, 2, 2, 3, ... -> 1, 2, 3, ...).
@@ -49,7 +49,9 @@ QUARTERS = 20  # quarter snapshots k = 1..20 cover epochs 0-5 (prereg §10.5)
 EVERY = 5  # after epoch 5: every 5 epochs, steps 5j·spe for j >= 2
 SLOPE_EPOCHS = 5  # early-rank slope window: epochs 0-5, 21 points nominal (H4's L1 quantity)
 ONE_EPOCH = 1  # one-epoch diagnostic (C6) window: epochs 0-1, 5 points nominal
-ROLES = ("init", "quarter", "every5", "primary", "final")
+# "hfix": seed 0's weights at the epoch cap after its continuation (digest C G-7); for seed 0
+# "final" then marks the primary's stop decision (e_p), as it does for every other P seed.
+ROLES = ("init", "quarter", "every5", "primary", "final", "hfix")
 
 
 def snapshot_steps(spe: int, last_step: int) -> list[int]:

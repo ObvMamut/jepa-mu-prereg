@@ -33,6 +33,8 @@ from test_train_data import _fake
 from test_train_jepa import (  # process_state: autouse, restores flags and global RNGs
     _Crash,
     _tiny_recipe,
+    by_epoch,
+    ckpt_weights,
     crash_after_step,
     events,
     one_thread,  # noqa: F401  (a fixture)
@@ -44,14 +46,14 @@ from test_train_resume import _assert_tree_equal, _checkpoint_seen, _weights
 from torch import nn
 
 from jepa_mu.models.encoders import build_encoder
-from jepa_mu.runner.resolve import DataCfg, dump_yaml, read_run_config, to_dict
+from jepa_mu.runner.resolve import ConfigError, DataCfg, dump_yaml, read_run_config, to_dict
 from jepa_mu.train import jepa as tj
 from jepa_mu.train import loop as tl
 from jepa_mu.train import supervised as ts
 from jepa_mu.train.checkpoint import Identity, load_checkpoint
 from jepa_mu.train.data import SplitTensors
 from jepa_mu.train.optim import param_groups
-from jepa_mu.train.stopping import hard_ceiling_epochs
+from jepa_mu.train.stopping import PlateauStopper, hard_ceiling_epochs
 from jepa_mu.utils.log import CsvLog, JsonlLog
 from jepa_mu.utils.seeding import ROOT, Arm, init_seed
 
@@ -93,6 +95,18 @@ class _TenSecondMeter:
 @pytest.fixture
 def ten_s_epochs(monkeypatch):
     monkeypatch.setattr(tl, "GpuSecondsMeter", _TenSecondMeter)
+
+
+class _ThirtySecondMeter(_TenSecondMeter):
+    """C §6 item 9's meter: exactly 30 GPU-seconds per epoch."""
+
+    def epoch_total(self):
+        return 30.0
+
+
+@pytest.fixture
+def thirty_s_epochs(monkeypatch):
+    monkeypatch.setattr(tl, "GpuSecondsMeter", _ThirtySecondMeter)
 
 
 @functools.cache
@@ -464,7 +478,9 @@ def test_sup_plateau_max(tiny, tmp_path):
     assert (out.stopped_by, out.epochs_trained, out.best_epoch) == ("plateau", 13, 5)
     rows = log_rows(tmp_path)
     assert [r["improved"] for r in rows] == ["True"] * 5 + ["False"] * 8
-    assert ts.sup_summary_fields(out, cfg) == {"plateau_epoch": 13, "share_of_ceiling": 13 / 20}
+    assert ts.sup_summary_fields(out, cfg) == {
+        "plateau_epoch": 13, "share_of_ceiling": 13 / 20, "cap_residual_s": None,
+    }  # fmt: skip
     best = torch.load(tmp_path / "ckpt" / "best.pt", weights_only=True)
     assert weights_equal(best, torch.load(tmp_path / "primary.pt", weights_only=True))
 
@@ -478,7 +494,9 @@ def test_sup_compute_cap(tiny, ten_s_epochs, tmp_path):
     assert [float(r["gpu_s_cum"]) for r in log_rows(tmp_path)] == [10.0 * e for e in range(1, 10)]
     (stop,) = events(tmp_path, "stop")
     assert (stop["stopped_by"], stop["epoch"], stop["gpu_s"]) == ("compute_cap", 9, 90.0)
-    assert ts.sup_summary_fields(out, cfg) == {"plateau_epoch": None, "share_of_ceiling": 0.75}
+    assert ts.sup_summary_fields(out, cfg) == {
+        "plateau_epoch": None, "share_of_ceiling": 0.75, "cap_residual_s": 90.0 - 95.0,
+    }  # fmt: skip
 
 
 def test_sup_compute_cap_survives_resume(tiny, ten_s_epochs, monkeypatch, tmp_path):
@@ -549,7 +567,9 @@ def test_sup_hard_ceiling(tiny, monkeypatch, tmp_path):
     assert len(lrs) == 12 * SPE
     assert all(lr > ETA_MIN for lr in lrs[: 4 * SPE])
     assert lrs[4 * SPE :] == [ETA_MIN] * (8 * SPE)
-    assert ts.sup_summary_fields(out, cfg) == {"plateau_epoch": None, "share_of_ceiling": 1.0}
+    assert ts.sup_summary_fields(out, cfg) == {
+        "plateau_epoch": None, "share_of_ceiling": 1.0, "cap_residual_s": out.gpu_s - 1e12,
+    }  # fmt: skip
 
 
 def test_sup_pilot_ceiling_is_the_p_cap(tiny, tmp_path):
@@ -557,13 +577,94 @@ def test_sup_pilot_ceiling_is_the_p_cap(tiny, tmp_path):
     cfg = sup_cfg(schedule_epochs=4, max_epochs=4, compute_cap_gpu_s=None)
     out, _ = train(cfg, tiny_data(), tmp_path, hook=scripted(RISING))
     assert (out.stopped_by, out.epochs_trained) == ("hard_ceiling", 4)
-    assert ts.sup_summary_fields(out, cfg) == {"plateau_epoch": None, "share_of_ceiling": 1.0}
+    assert ts.sup_summary_fields(out, cfg) == {
+        "plateau_epoch": None, "share_of_ceiling": 1.0, "cap_residual_s": None,
+    }  # fmt: skip
 
 
 def test_sup_summary_fields_refuses_arm_p():
     out = tl.RunOutcome("epoch_cap", 3, 12, 2, 1.0, None, None, False)
     with pytest.raises(ValueError, match="Arm S"):
         ts.sup_summary_fields(out, _base(JEPA_B1))
+
+
+# --------------------------------------------------------------------------- grid horizons
+
+
+def test_lr_none_refused(tiny):
+    """C G-11: an S final's frozen layer carries ``lr: null`` until the derived layer merges."""
+    cfg = dataclasses.replace(sup_cfg(), lr=None)
+    with pytest.raises(ConfigError, match="lr is null: the derived layer was not merged"):
+        ts.SupArm(cfg, tiny_data(), device=CPU, fresh=True)
+
+
+def test_s_stopper_strictness(tiny, tmp_path):
+    """C §6 item 6: the strict 0.1 % rule in max mode (p 8, W_ep 3). 0.5 at epoch 1 improves,
+    0.5005 does not (0.5 x 1.001 is not exceeded), 0.5006 does, so best_epoch is 3. The loop
+    builds that stopper for Arm S at schedule 2 (spe 4: W = 12 steps -> W_ep 3, patience 8) and
+    logs the same three decisions."""
+    s = PlateauStopper(mode="max", patience=8, warmup_epochs=3)
+    assert [s.update(e, v) for e, v in enumerate((0.5, 0.5005, 0.5006), 1)] == [True, False, True]
+    assert s.best_epoch == 3
+    cfg = sup_cfg(schedule_epochs=2, max_epochs=3)
+    out, _ = train(cfg, tiny_data(), tmp_path, hook=scripted([0.5, 0.5005, 0.5006]))
+    assert [(r["improved"], r["best_epoch"]) for r in log_rows(tmp_path)] == [
+        ("True", "1"), ("False", "1"), ("True", "3"),
+    ]  # fmt: skip
+    assert out.best_epoch == 3
+    stopper = torch.load(tmp_path / "ckpt" / "last.pt", weights_only=False)["stopper"]
+    assert (stopper["mode"], stopper["patience"], stopper["warmup_epochs"]) == ("max", 8, 3)
+
+
+def sweep_cfg(**kw):
+    """An Arm S sweep point (C G-8): plateau off, read at its truncation."""
+    cfg = sup_cfg(plateau_stop=False, **kw)
+    return dataclasses.replace(cfg, run=dataclasses.replace(cfg.run, kind="sweep"))
+
+
+def test_s_sweep_truncation(tiny, thirty_s_epochs, tmp_path):
+    """C §6 item 9 (G-8, plan R3) at 30.0 GPU-s per epoch. An S sweep point carries the finals'
+    cap_S and stops at the first boundary with cum >= cap_S / 4 (``s_sweep_truncated``), as
+    ``compute_cap``, validating only there: cap 1000 -> epoch 9 (270; 240 < 250), cap 960 ->
+    epoch 8 (240: the equality counts). The ceiling 3 x the P cap still binds. The final at cap
+    1000 stops at the boundary nearest the cap, epoch 33 (990), so cap_residual_s is -10.0."""
+    data = tiny_data()
+    for cap, epochs in ((1000.0, 9), (960.0, 8)):
+        cfg, run, calls = sweep_cfg(max_epochs=12, compute_cap_gpu_s=cap), tmp_path / f"{cap}", []
+        out, _ = train(cfg, data, run, hook=by_epoch(lambda e: 0.5, calls))
+        assert (out.stopped_by, out.epochs_trained) == ("compute_cap", epochs)
+        assert out.gpu_s == 30.0 * epochs and calls == [epochs] and out.best_epoch is None
+        assert [r["val_metric"] for r in log_rows(run)] == [""] * (epochs - 1) + [repr(0.5)]
+        primary = torch.load(run / "primary.pt", weights_only=True)
+        assert weights_equal(primary, ckpt_weights(run / "ckpt" / "last.pt"))  # the truncation's
+        assert ts.sup_summary_fields(out, cfg)["cap_residual_s"] == 30.0 * epochs - cap
+    calls = []  # a cap that never truncates: the hard ceiling, 3 x schedule 2
+    cfg = sweep_cfg(schedule_epochs=2, max_epochs=6, compute_cap_gpu_s=1e6)
+    out, _ = train(cfg, data, tmp_path / "ceiling", hook=by_epoch(lambda e: 0.5, calls))
+    assert (out.stopped_by, out.epochs_trained, calls) == ("hard_ceiling", 6, [6])
+    # The final keeps the nearest-boundary rule: 990 + 15 >= 1000 > 960 + 15.
+    cfg = sup_cfg(schedule_epochs=12, max_epochs=36, compute_cap_gpu_s=1000.0)
+    out, _ = train(cfg, data, tmp_path / "final", hook=scripted(RISING))
+    assert (out.stopped_by, out.epochs_trained, out.gpu_s) == ("compute_cap", 33, 990.0)
+    assert ts.sup_summary_fields(out, cfg)["cap_residual_s"] == -10.0
+
+
+def test_sup_plateau_epoch_matches_outcome(tiny, tmp_path):
+    """R8: one meaning of ``plateau_epoch``. ``sup_summary_fields`` (merged into
+    train_summary.json after the outcome) and ``RunOutcome.plateau_epoch`` agree: the epoch at
+    whose end the plateau rule fired, else None. Arm S has no continuation, so its primary is
+    its stop."""
+    data = tiny_data()
+    creep = [0.10, 0.20, 0.30, 0.40, 0.50] + [0.5004] * 20  # test_sup_plateau_max: fires at 13
+    cases = (
+        (sup_cfg(schedule_epochs=2, max_epochs=20), creep, "plateau", 13),
+        (sup_cfg(schedule_epochs=2, max_epochs=2), RISING, "hard_ceiling", None),
+    )
+    for i, (cfg, vals, stop, plateau) in enumerate(cases):
+        out, _ = train(cfg, data, tmp_path / str(i), hook=scripted(vals))
+        assert (out.stopped_by, out.plateau_epoch) == (stop, plateau)
+        assert ts.sup_summary_fields(out, cfg)["plateau_epoch"] == out.plateau_epoch
+        assert (out.primary_stopped_by, out.primary_gpu_s, out.hfix_path) == (stop, out.gpu_s, None)
 
 
 # --------------------------------------------------------------------------- run files

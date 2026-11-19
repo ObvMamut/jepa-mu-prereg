@@ -55,7 +55,7 @@ RUNS = REPO / "configs" / "runs"
 MULO, MUHI = "p1-cifar100-b1-jepa-s0-mulo", "p1-cifar100-b1-jepa-s0-muhi"
 TIMING = "p1-pendigits-b1-jepa-s0"  # the cheapest timing config (8 tokens) for the CPU run
 SUP_SHAPE = "p1-pendigits-b1-sup-s0-shape"  # the cheapest Arm S config: 1 epoch, <= 26 steps
-SUP_FIELDS = ("plateau_epoch", "share_of_ceiling")  # train.supervised.sup_summary_fields
+SUP_FIELDS = ("plateau_epoch", "share_of_ceiling", "cap_residual_s")  # sup_summary_fields
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 PF_BEFORE_POWER = ("PF01", "PF02", "PF03", "PF04", "PF04b", "PF05", "PF06", "PF07", "PF08")
 
@@ -644,7 +644,8 @@ def test_run_cpu_end_to_end(tmp_path):
     )
     assert (summary["spe"], summary["kind"], summary["resumed"]) == (1, "timing", False)
     assert summary["peak_vram_bytes"] is None and summary["primary_path"] == "primary.pt"
-    assert not set(SUP_FIELDS) & set(summary)  # Arm S's fields only on an Arm S run
+    # Arm S's fields only on an Arm S run; plateau_epoch is a RunOutcome field too (plan R8)
+    assert set(SUP_FIELDS) & set(summary) == {"plateau_epoch"} and summary["plateau_epoch"] is None
     with (run_dir / "train_log.csv").open(newline="", encoding="utf-8") as f:
         assert [row["epoch"] for row in csv.DictReader(f)] == ["1", "2"]
     meta = json.loads((run_dir / "meta.json").read_text())

@@ -15,6 +15,7 @@ import torch
 
 from jepa_mu.data.tokenizers import TOKENIZER_SPECS
 from jepa_mu.mediators.snapshots import (
+    ROLES,
     Snapshot,
     ols_slope,
     rankme,
@@ -300,3 +301,17 @@ def test_take_snapshot_rejects_bad_roles(tf32_off):
     for roles in ((), ("cadence",)):
         with pytest.raises(ValueError):
             _snapshot_at_0(enc, roles)
+
+
+def test_role_hfix_snapshot(tf32_off):
+    """C G-7: seed 0's continuation adds role ``hfix`` (the cap's weights; ``final`` then marks
+    the primary's stop decision). ``take_snapshot`` accepts it, and ``trajectory_summary`` takes
+    an hfix record like any stop record: on a cadence step it is the same point (first logged
+    wins), so it changes no summary."""
+    assert ROLES == ("init", "quarter", "every5", "primary", "final", "hfix")
+    snap = _snapshot_at_0(_forda_encoder("b1"), ("hfix",))
+    assert snap.roles == ("hfix",)
+    spe = 12
+    snaps = _synthetic_run(spe, 20 * spe)
+    hfix = _snap(20 * spe, spe, np.array([9.0, 9.0, 9.0]), ("hfix",), 99.0)
+    assert trajectory_summary(snaps + [hfix], spe) == trajectory_summary(snaps, spe)

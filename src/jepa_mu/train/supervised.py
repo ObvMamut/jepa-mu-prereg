@@ -33,7 +33,9 @@ The loop owns the stopping rules, so this module repeats none of them. At every 
 it asks, in this order (R11, G14): the plateau rule (when ``horizon.plateau_stop``), then the
 compute cap (when ``compute_cap_gpu_s`` is set: ``stopping.compute_cap_stop`` on the cumulative
 GPU-seconds, which stops at the boundary nearest the cap predicted from the running mean epoch
-time), then the ceiling ``horizon.max_epochs`` (``stopped_by "hard_ceiling"``). The LR schedule
+time; an S sweep point instead stops at the first boundary with ``cum >= cap / 4``,
+``stopping.s_sweep_truncated``, plan R3), then the ceiling ``horizon.max_epochs``
+(``stopped_by "hard_ceiling"``). The LR schedule
 has length ``horizon.schedule_epochs``, which the Arm S configs set to the slot's Arm P epoch
 cap; past it every step runs at eta_min (``optim.lr_at``).
 
@@ -74,7 +76,7 @@ from torch import Tensor, nn
 
 from jepa_mu.models.encoders import build_encoder
 from jepa_mu.models.recipes import load_recipe
-from jepa_mu.runner.resolve import CONFIGS, repo_path
+from jepa_mu.runner.resolve import CONFIGS, ConfigError, repo_path
 from jepa_mu.train.checkpoint import CheckpointCorrupt
 from jepa_mu.train.loop import Diverged, StepOut
 from jepa_mu.train.optim import build_adamw
@@ -179,6 +181,8 @@ def _check_config(cfg: RunConfig, data: TrainData) -> None:
     """Refuse a config Arm S cannot run as registered (see the module docstring)."""
     if cfg.arm.name != "sup":
         raise ValueError(f"SupArm needs an Arm S config, got arm {cfg.arm.name!r}")
+    if cfg.lr is None:  # an S final's frozen layer (C G-11): runner.run merges the derived one
+        raise ConfigError("lr is null: the derived layer was not merged")
     if cfg.arm.mediators:
         raise ValueError("Arm S takes no mediator snapshots: arm.mediators must be false "
                          "(configs/arms/sup.yaml; its mediator results are NaN, 05:1001-1004)")  # fmt: skip
@@ -305,18 +309,23 @@ class SupArm:
 def sup_summary_fields(outcome: RunOutcome, cfg: RunConfig) -> dict:
     """The Arm S fields of ``train_summary.json`` (05:437-444; ``runner.run`` merges them).
 
-    ``plateau_epoch``: the epoch at whose end the plateau rule fired, else None.
+    ``plateau_epoch``: the epoch at whose end the plateau rule fired, else None (the meaning of
+    ``RunOutcome.plateau_epoch``, plan R8; this key is merged after it).
     ``share_of_ceiling`` = stop epoch / ``horizon.max_epochs`` (the share of its ceiling the run
     used; gate 3 projects Arm S's cost from it). The stop epoch is ``outcome.epochs_trained``,
     the epoch boundaries reached. None when the config states no epoch ceiling (a
     ``max_steps``-only horizon), where the share is undefined.
+    ``cap_residual_s`` = ``gpu_s - compute_cap_gpu_s`` (99 §7 item 15: G_e - cap_S), how far the
+    stop boundary landed from cap_S (the nearest-boundary rule keeps it within half an epoch for
+    a final; a sweep point stops near cap_S / 4). None without a compute cap.
     """
     if cfg.arm.name != "sup":
         raise ValueError(f"sup_summary_fields reads an Arm S run, got arm {cfg.arm.name!r}")
-    ceiling = cfg.horizon.max_epochs
+    ceiling, cap = cfg.horizon.max_epochs, cfg.compute_cap_gpu_s
     return {
         "plateau_epoch": outcome.epochs_trained if outcome.stopped_by == "plateau" else None,
         "share_of_ceiling": None if ceiling is None else outcome.epochs_trained / ceiling,
+        "cap_residual_s": None if cap is None else outcome.gpu_s - cap,
     }
 
 

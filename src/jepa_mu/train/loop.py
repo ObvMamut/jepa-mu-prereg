@@ -36,7 +36,7 @@ ruling): a stop-time role whose step is already embedded (a cadence step; the pr
 epoch <= 5; a primary at the final step) is an appended *copy* of that step's first-logged
 record with ``roles`` replaced, so the probe set is never embedded twice and no record is ever
 rewritten. ``trajectory_summary`` keeps the first-logged record per step, so the copies change
-no summary. Each stop record carries exactly one role, ``final`` or ``primary``.
+no summary. Each stop record carries exactly one role, ``final``, ``primary`` or ``hfix``.
 
 Why the loader comes before the device move (controller ruling). Loader workers use the fork
 start method on purpose: they share the large token tensors copy-on-write. Forking a process
@@ -73,11 +73,34 @@ Crash safety (02 §8.4)
   which a divergence is not. Primary = the best finite-validation weights, else ``init.pt``. A
   crash during that stop replays from the last checkpoint and diverges again, identically.
 
+Grid horizons (Phase 3; digest C G-6 to G-8)
+--------------------------------------------
+* **A sweep** (``run.kind == "sweep"``) is read at its truncation (02:512). The stop is decided
+  *before* validating and only the stopping epoch validates; every other row logs an empty
+  ``val_metric``, which is never a divergence (a non-finite train loss still is, at every step).
+  ``stopper.update`` is never called, so there is no best and ``primary.pt`` holds the
+  truncation weights ("the value at truncation counts", pr:2039). Arm P stops as ``epoch_cap``
+  at ``max_epochs = ceil(cap / 4)`` of the full-cap schedule; Arm S as ``compute_cap`` at the
+  first boundary with ``cum >= cap_S / 4`` (plan R3), under the same ``3 x cap_P`` ceiling.
+* **Seed 0's continuation** (``horizon.hfix``: it continues past the plateau to H_fix = the
+  epoch cap). The plateau firing at e_p is not a stop. Role ``final`` marks the decision at
+  e_p·spe (the primary's stop decision, as for every other P seed), then row e_p, then a forced
+  ``["plateau"]`` checkpoint with ``plateau_fired`` set and ``stop_epoch`` None, which means
+  "continuing" on a resume. The stopper is frozen from then on, so ``best_epoch`` and the best
+  weights stay e*'s, and the run validates every epoch to the cap. There it writes ``hfix.pt``
+  (the cap's weights) with role ``hfix``, and ``primary.pt`` = e*. No checkpoint field is added
+  (C G-6: the ``_SUBKEYS`` sets are exact): e_p = ``plateau_decision_epoch(best_epoch, W_ep,
+  p)``, and its GPU-s is row e_p's ``gpu_s_cum``. A kill before the plateau checkpoint lands
+  replays from an earlier checkpoint, which drops the decision record with the rows, and decides
+  again at the same e_p; once it lands, the record is kept. A divergence, before or after e_p,
+  leaves no ``hfix.pt`` (RD-C2).
+
 Timing columns (P1 measures them; R13)
 --------------------------------------
 Each ``train_log.csv`` row covers the wall-clock window since the previous row was appended:
 ``epoch_wall_s = t_train_s + t_val_s + t_snap_s + t_ckpt_s + t_other_s``. ``t_train_s`` is the
-step loop including data waits, ``t_snap_s`` the cadence snapshots, ``t_val_s`` validation, and
+step loop including data waits, ``t_snap_s`` the cadence snapshots (and, at e_p, seed 0's
+decision record), ``t_val_s`` validation (0 on a sweep's non-stopping epochs), and
 ``t_ckpt_s`` the checkpoint I/O inside the window, which is the checkpoint written at the
 *previous* boundary (a row must be on disk before its own checkpoint, see above; controller
 ruling: B_e = the moment row e is appended, B_0 = the loop start after all fresh-start or resume
@@ -125,7 +148,14 @@ from jepa_mu.train.checkpoint import (
 )
 from jepa_mu.train.data import BATCH, EpochBatches, TrainData, make_loader
 from jepa_mu.train.optim import lr_at, set_lr, warmup_epochs
-from jepa_mu.train.stopping import PlateauStopper, StopReason, compute_cap_stop, patience_for
+from jepa_mu.train.stopping import (
+    PlateauStopper,
+    StopReason,
+    compute_cap_stop,
+    patience_for,
+    plateau_decision_epoch,
+    s_sweep_truncated,
+)
 from jepa_mu.utils.hashing import sha256_file
 from jepa_mu.utils.log import CsvLog, JsonlLog, event, fsync_dir, utc_now
 from jepa_mu.utils.seeding import (
@@ -145,7 +175,8 @@ if TYPE_CHECKING:
 SOURCE = "trainer"  # the ``source`` of every event this module writes
 TRAIN_LOG, EVENTS, MEDIATORS = "train_log.csv", "events.jsonl", "mediators.jsonl"
 INIT_PT, PRIMARY_PT, BEST_PT = "init.pt", "primary.pt", "best.pt"  # best.pt lives in ckpt/
-STOP_ROLES = frozenset({"primary", "final"})
+HFIX_FILE = "hfix.pt"  # seed 0's weights at the cap (C G-7); same format as primary.pt
+STOP_ROLES = frozenset({"primary", "final", "hfix"})
 BEAT_KEYS = frozenset(
     {"epoch", "step", "ckpt_step", "img_per_s", "cuda_gpu_s", "cooldown_requested"}
 )  # what the queue's beat writer accepts (controller ruling); "state" is the queue's own
@@ -248,6 +279,17 @@ class RunOutcome:
     largest ``torch.cuda.max_memory_allocated`` of any process of the run, carried across
     resumes in the checkpoint's ``counters`` (ruling, Task 14b review). A replayed stop thus
     reports the training peak, not the replay's own. None on the CPU.
+
+    The primary's own stop (digest C G-7; they reach ``train_summary.json`` through
+    ``asdict``). ``stopped_by`` is how the run *ended*; seed 0's continuation (``horizon.hfix``)
+    ends at the cap although its primary stopped at the plateau. So: ``primary_stopped_by`` is
+    ``plateau`` once the plateau fired, else ``stopped_by``; ``plateau_epoch`` is the epoch at
+    whose end the plateau rule fired (e_p), else None (plan R8: the meaning of
+    ``sup_summary_fields``' key); ``primary_gpu_s`` is the GPU-seconds at the primary's stop
+    decision (cap_S's input, RD-C3: ``gpu_s_cum`` of row e_p, else ``gpu_s``); ``hfix_path``
+    is ``hfix.pt``, written only when the continuation reached the cap (None after a
+    divergence, RD-C2, and for every other run). Defaulted, so an 8-field construction still
+    works.
     """
 
     stopped_by: StopReason
@@ -258,6 +300,10 @@ class RunOutcome:
     peak_vram_bytes: int | None
     primary_path: Path | None
     resumed: bool
+    plateau_epoch: int | None = None
+    primary_stopped_by: StopReason | None = None
+    primary_gpu_s: float | None = None
+    hfix_path: Path | None = None
 
 
 def has_checkpoint(run_dir: Path) -> bool:
@@ -394,8 +440,14 @@ class _Training:
         # lr_at and warmup_epochs implement W = max(3·spe, rhu(0.05·S)) with these two pins.
         if (cfg.trainer.warmup_min_epochs, cfg.trainer.warmup_frac) != (3, 0.05):
             raise ValueError("trainer warmup pins must be (3, 0.05); train.optim fixes them")
-        if h.hfix:
-            raise NotImplementedError("seed-0 fixed-horizon continuation is Phase 3 (R1)")
+        self.sweep = cfg.run.kind == "sweep"  # read at truncation (C G-8)
+        self.hfix = h.hfix  # seed 0 continues past its plateau to the cap (C G-6)
+        if self.sweep and (h.plateau_stop or h.hfix):
+            raise ValueError("a sweep is read at truncation: horizon.plateau_stop and "
+                             "horizon.hfix must be false (C G-8)")  # fmt: skip
+        if h.hfix and (arm.name != "jepa" or not h.plateau_stop or h.max_steps is not None):
+            raise ValueError("horizon.hfix continues an Arm P run past its plateau rule to the "
+                             "epoch cap: it needs Arm P, plateau_stop and no max_steps (C G-6)")  # fmt: skip
         if h.max_epochs is None and h.max_steps is None:
             raise ValueError("horizon needs max_epochs or max_steps")
         self.spe = spe = data.spe
@@ -429,7 +481,8 @@ class _Training:
         self.gpu_s = 0.0
         self.peak_vram0 = 0  # the run-wide peak of the earlier processes (from the checkpoint)
         self.best_weights: dict | None = None
-        self.cursor: int | None = None  # last durably appended cadence snapshot step
+        # last durably appended cadence snapshot step (or seed 0's decision record, C G-6)
+        self.cursor: int | None = None
         self.sv_c0: list[float] | None = None
         self.flags: dict | None = None
         self.stop_epoch: int | None = None
@@ -590,13 +643,18 @@ class _Training:
 
     def _rewind_mediators(self, cursor: int | None) -> list[int]:
         """Keep the cadence records with ``step <= cursor``; drop every later record and every
-        stop record (``final`` / ``primary`` only). Returns the dropped records' steps."""
+        stop record (``final`` / ``primary`` / ``hfix`` only). The one exception is seed 0's
+        decision record (role ``final`` at e_p, C G-6): once the checkpoint says the plateau
+        fired, it is kept like a cadence record; before that it is dropped, and the replayed
+        decision appends it again. Returns the dropped records' steps."""
         if self.med is None:
             return []
 
         def keep(row: dict) -> bool:
-            cadence = bool(set(row["roles"]) - STOP_ROLES)
-            return cursor is not None and row["step"] <= cursor and cadence
+            roles = set(row["roles"])
+            cadence = bool(roles - STOP_ROLES)
+            decision = self.hfix and self.plateau_fired and roles == {"final"}
+            return cursor is not None and row["step"] <= cursor and (cadence or decision)
 
         dropped = [r["step"] for r in self.med.rows() if not keep(r)]
         self.med.rewind(keep)
@@ -611,6 +669,15 @@ class _Training:
                 self.med.append({**row, "roles": [role]})
                 return True
         return False
+
+    def _stop_snapshot(self, role: str) -> float:
+        """Role ``role`` at the current step: a copy of the step's record if one exists, else a
+        new embedding. Returns the embedding's seconds (0.0 for a copy)."""
+        t0 = time.perf_counter()
+        if self._copy_record(self.step, role):
+            return 0.0
+        self._snapshot(self.step, (role,))
+        return time.perf_counter() - t0
 
     # ------------------------------------------------------------------ one epoch
 
@@ -649,15 +716,36 @@ class _Training:
         gpu_epoch = self.meter.epoch_total()
         self.gpu_s += gpu_epoch
         self._heartbeat(e)
+        # C G-8: a sweep decides its stop before validating and validates only when it stops
+        # (02:512); every other row logs an empty val_metric, which is never a divergence.
+        reason: StopReason | None = self._stop_reason(e) if self.sweep else None
+        value: float | None = None
         t0 = time.perf_counter()
-        value = float(arm.validate(lambda: self._heartbeat(e)))  # beat per val batch (K17)
+        if not self.sweep or reason is not None:
+            value = float(arm.validate(lambda: self._heartbeat(e)))  # beat per val batch (K17)
         t_val = time.perf_counter() - t0
         self.epoch = e
-        diverged = not math.isfinite(value)
-        improved = False if diverged else self.stopper.update(e, value)
+        diverged = value is not None and not math.isfinite(value)
+        # A sweep never updates the stopper (no best: primary.pt = the truncation weights), and
+        # the continuation freezes it at e_p, so best_epoch and best_weights stay e*'s (C G-6).
+        frozen = self.sweep or (self.hfix and self.plateau_fired)
+        improved = False if diverged or frozen else self.stopper.update(e, value)
         if improved:
             self.best_weights = _weights_of(arm)
-        reason: StopReason | None = "diverged" if diverged else self._stop_reason(e)
+        # C G-6: seed 0's plateau is the continuation decision, not a stop. Role final marks it
+        # (before the row, so its time is in t_snap_s), and a forced checkpoint makes it durable.
+        decided = (
+            self.hfix and not self.plateau_fired and not diverged and self.stopper.should_stop(e)
+        )
+        if decided:
+            self.plateau_fired = True
+            if self.med is not None:
+                t_snap += self._stop_snapshot("final")
+                self.cursor = self.step  # the decision record survives a resume from here on
+        if diverged:
+            reason = "diverged"
+        elif not self.sweep:
+            reason = self._stop_reason(e)
         self.img_per_s = n_img / t_train if t_train > 0 else math.nan
         wall = time.perf_counter() - self.window_start
         t_ckpt, self.t_ckpt_window = self.t_ckpt_window, 0.0
@@ -689,9 +777,12 @@ class _Training:
             reasons.append("force")
         if time.monotonic() - self.last_ckpt_mono >= cfg.checkpoint.min_interval_s:
             reasons.append("interval")
+        if decided:
+            reasons.append("plateau")
         if reason is not None:
             reasons.append("stop")
-            self.stop_epoch, self.plateau_fired = e, reason == "plateau"
+            self.stop_epoch = e
+            self.plateau_fired |= reason == "plateau"  # seed 0's was set at its decision
         if reasons:
             self._checkpoint(reasons)
         return reason
@@ -700,13 +791,22 @@ class _Training:
         """The stop decided at the end of epoch ``e``, or None. Priority: plateau, then (Arm S)
         compute cap, then max_steps, then the epoch horizon (P: ``epoch_cap``, S:
         ``hard_ceiling``) (R11). A pure function of the restored state, so a resume from a
-        stopping checkpoint recomputes the same reason."""
+        stopping checkpoint recomputes the same reason.
+
+        Grid horizons: seed 0's plateau is never a stop (``hfix``: the continuation ends at the
+        cap, C G-6), and an S sweep truncates at the first boundary with ``cum >= cap / 4``
+        (``s_sweep_truncated``, plan R3) instead of the finals' nearest boundary."""
         cfg = self.cfg
-        if cfg.horizon.plateau_stop and self.stopper.should_stop(e):
+        if cfg.horizon.plateau_stop and not self.hfix and self.stopper.should_stop(e):
             return "plateau"
         cap = cfg.compute_cap_gpu_s
-        if self.is_sup and cap is not None and compute_cap_stop(self.gpu_s, e, cap):
-            return "compute_cap"
+        if self.is_sup and cap is not None:
+            if self.sweep:
+                capped = s_sweep_truncated(self.gpu_s, cap)
+            else:
+                capped = compute_cap_stop(self.gpu_s, e, cap)
+            if capped:
+                return "compute_cap"
         if self.max_steps is not None and self.step >= self.max_steps:
             return "max_steps"
         if e >= self.last_epoch:
@@ -813,7 +913,13 @@ class _Training:
         ``primary_snapshot_s`` 0.0), not a second embedding.
 
         Primary weights (02 §1.4, R8): the best-validation weights; with no improvement ever
-        the final weights; after a divergence with no finite validation, ``init.pt``.
+        the final weights (a sweep's truncation weights, C G-8); after a divergence with no
+        finite validation, ``init.pt``.
+
+        Seed 0's continuation (C G-7): ``final`` marks the primary's stop decision, so once the
+        plateau fired it is already logged (at e_p). Reaching the cap, the run also writes
+        ``hfix.pt`` (the cap's weights, before ``primary.pt``) and role ``hfix`` at the cap's
+        step. A divergence leaves no ``hfix.pt`` (RD-C2); the primary is still e*'s.
         """
         arm, run_dir = self.arm, self.run_dir
         t0 = time.perf_counter()
@@ -827,12 +933,14 @@ class _Training:
         else:
             primary, source, p_step = _weights_of(arm), "final", self.step
         p_step = int(p_step)
+        decided = self.hfix and self.plateau_fired  # the primary stopped at e_p
+        hfix = self.hfix and reason == "epoch_cap"  # RD-C2: a divergence leaves no hfix.pt
         final_s = primary_s = 0.0
         if self.mediators:
-            t1 = time.perf_counter()
-            if not self._copy_record(self.step, "final"):
-                self._snapshot(self.step, ("final",))
-                final_s = time.perf_counter() - t1
+            if not decided:
+                final_s = self._stop_snapshot("final")
+            if hfix:
+                self._stop_snapshot("hfix")
             t1 = time.perf_counter()
             # Every record at a step holds the online encoder at that step, so a record at
             # p_step already embeds the primary weights.
@@ -842,9 +950,18 @@ class _Training:
                 enc.load_state_dict(primary[name])
                 self._snapshot(p_step, ("primary",), enc)
                 primary_s = time.perf_counter() - t1
+        if hfix:
+            write_weights(run_dir / HFIX_FILE, _weights_of(arm))
         write_weights(run_dir / PRIMARY_PT, primary)
         if reason == "diverged" and self.best_weights is not None:
             write_weights(self._ckpt_dir() / BEST_PT, self.best_weights)  # no stop checkpoint
+        if decided:  # RD-C3: cap_S reads the GPU-s at e_p, which the log row keeps exactly
+            st = self.stopper
+            plateau_epoch = plateau_decision_epoch(st.best_epoch, st.warmup_epochs, st.patience)
+            primary_by, primary_gpu_s = "plateau", self._logged_gpu_s(plateau_epoch)
+        else:
+            primary_by, primary_gpu_s = reason, self.gpu_s
+            plateau_epoch = self.epoch if reason == "plateau" else None
         peak = self._run_peak_vram()
         event(run_dir, "stop", SOURCE, stopped_by=reason, epoch=self.epoch, step=self.step,
               ckpt_s=self.stop_ckpt_s, final_snapshot_s=final_s,
@@ -861,4 +978,18 @@ class _Training:
             peak_vram_bytes=peak,
             primary_path=run_dir / PRIMARY_PT,
             resumed=self.resumed,
+            plateau_epoch=plateau_epoch,
+            primary_stopped_by=primary_by,
+            primary_gpu_s=primary_gpu_s,
+            hfix_path=run_dir / HFIX_FILE if hfix else None,
         )
+
+    def _logged_gpu_s(self, epoch: int) -> float:
+        """``gpu_s_cum`` of train_log row ``epoch``, exact (cells are written with ``repr``).
+        Row e_p is always there at the stop: a resume keeps every row up to its checkpoint, and
+        the forced ``["plateau"]`` one sits at e_p (C G-6)."""
+        rows = [r for r in self.log.rows() if int(r["epoch"]) == epoch]
+        if len(rows) != 1:
+            raise CheckpointCorrupt(f"train_log.csv has {len(rows)} rows for epoch {epoch}, "
+                                    f"want 1 (the plateau decision's GPU-s)")  # fmt: skip
+        return float(rows[0]["gpu_s_cum"])

@@ -24,8 +24,18 @@ the same code with ``--device cuda`` and the GPU left visible to the children. I
 ``JEPA_MU_ALLOW_CUDA_TESTS=1`` and CUDA is available. Only ``tools/smoke.py --device cuda`` runs
 it, as ``pytest -m gpu`` (``runner.smoke``), after the user's checkpoint. The availability check
 reads the environment first, so a default run never queries CUDA.
+
+The seed-0 continuation (plan Review Focus 2, digest C G-6) has its own two-process test on the
+tiny Arm P of ``test_train_jepa`` (spe 4, cap 50, the digest's scripted validation, a meter faked
+at 30 GPU-s per epoch so the summary is exact). One run is SIGKILLed as it writes the forced
+``["plateau"]`` checkpoint, after row 13 is on disk: the resume replays from epoch 10 and must
+re-decide at 13. Another is SIGKILLed during epoch 30, after the decision: the resume from epoch 25
+must keep it (stopper frozen, the ``final`` record kept). Both must end bitwise as an uninterrupted
+run, ``hfix.pt`` included.
 """
 
+import ast
+import dataclasses
 import json
 import os
 import signal
@@ -278,3 +288,170 @@ def test_resume_equivalence_two_processes(tmp_path, device):
         outcome = json.loads((tmp_path / f"{res.name}.log").read_text().strip().splitlines()[-1])
         assert outcome["resumed"] is True and outcome["stopped_by"] == "epoch_cap"
     print(f"\nresume test ({device}) wall time: {time.monotonic() - t0:.1f} s")
+
+
+# --------------------------------------------------------------------------- the continuation
+
+TESTS = Path(__file__).resolve().parent
+HFIX_FORCE = (10, 25)  # forced checkpoints: the resume points before and after e_p = 13
+HFIX_GPU_S = 30.0  # the faked meter's GPU-s per epoch (as C §6 item 9)
+_CHILD = (
+    "import sys; sys.path[:0] = [sys.argv[1]]; import test_train_resume as t; "
+    "t.hfix_child(*sys.argv[2:])"
+)
+
+
+class _FixedMeter:
+    """A ``GpuSecondsMeter`` stand-in: every epoch costs exactly ``HFIX_GPU_S``."""
+
+    def __init__(self, device):
+        pass
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def epoch_total(self):
+        return HFIX_GPU_S
+
+
+def _sigkill_self() -> None:
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def hfix_child(run_dir: str, kill: str) -> None:
+    """One ``python -I`` child of the continuation test: ``test_train_jepa``'s tiny Arm P on its
+    in-memory data, the digest's validation script (C §6 item 7) and ``_FixedMeter``. ``kill``:
+    ``plateau`` SIGKILLs the process as it saves the forced ``["plateau"]`` checkpoint (row 13 is
+    on disk, the checkpoint is not); ``30`` SIGKILLs it during epoch 30; ``none`` runs to the end
+    and prints the outcome's repr, paths as file names."""
+    import test_train_jepa as h
+
+    from jepa_mu.train import jepa as tj
+    from jepa_mu.train import loop as tl
+
+    tj.load_recipe = h._tiny_recipe
+    tl.GpuSecondsMeter = _FixedMeter
+    if kill == "plateau":
+        save = tl.save_checkpoint
+
+        def save_or_die(run_dir, payload):
+            if payload["primary"]["plateau_fired"] and payload["primary"]["stop_epoch"] is None:
+                _sigkill_self()
+            return save(run_dir, payload)
+
+        tl.save_checkpoint = save_or_die
+    cfg, data, run_dir = h.hfix_cfg(force_epochs=HFIX_FORCE), h.tiny_data(), Path(run_dir)
+    arm = tj.JepaArm(cfg, data, device=h.CPU, fresh=not tl.has_checkpoint(run_dir))
+    h.by_epoch(h.hfix_val)(arm)
+    if kill == "30":
+        step = arm.train_step
+
+        def step_or_die(values, y, k):
+            if k == 29 * h.SPE + 1:
+                _sigkill_self()
+            return step(values, y, k)
+
+        arm.train_step = step_or_die
+    out = tl.run_training(cfg, run_dir, arm, data, device=h.CPU, identity=h.ident(cfg, arm),
+                          beat=lambda fields: None)  # fmt: skip
+    d = {k: v.name if isinstance(v, Path) else v for k, v in dataclasses.asdict(out).items()}
+    print(repr(d), flush=True)
+
+
+def _hfix_launch(run_dir: Path, kill: str, log: Path) -> subprocess.Popen:
+    env = {
+        **os.environ,
+        "CUDA_VISIBLE_DEVICES": "",
+        "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
+        "OMP_NUM_THREADS": THREADS,
+        "MKL_NUM_THREADS": THREADS,
+    }
+    cmd = [sys.executable, "-I", "-c", _CHILD, str(TESTS), str(run_dir), kill]
+    return subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log.open("wb"), stderr=subprocess.STDOUT)
+
+
+@pytest.mark.slow
+def test_hfix_resume_equivalence_two_processes(tmp_path):
+    """Review Focus 2 (C G-6): the continuation decision survives a kill on either side of it.
+    A is SIGKILLed between row 13 and its forced ``["plateau"]`` checkpoint: it resumes from
+    epoch 10, drops rows 11-13 and the decision's ``final`` record, and decides again at 13. B
+    is SIGKILLed in epoch 30: it resumes from epoch 25 with the decision kept. Each ends
+    bitwise equal to an uninterrupted run: primary.pt (e*), hfix.pt (the cap), the checkpoints,
+    the train_log (GPU-s included: the meter is faked), the mediator numerics and the summary."""
+    t0 = time.monotonic()
+    ref, a, b = tmp_path / "ref", tmp_path / "a", tmp_path / "b"
+    first = {
+        "ref": _hfix_launch(ref, "none", tmp_path / "ref.log"),
+        "a": _hfix_launch(a, "plateau", tmp_path / "a.kill.log"),
+        "b": _hfix_launch(b, "30", tmp_path / "b.kill.log"),
+    }
+    resumed: dict[str, subprocess.Popen] = {}
+    try:
+        while True:
+            for name, run_dir in (("a", a), ("b", b)):
+                if name not in resumed and first[name].poll() is not None:
+                    resumed[name] = _hfix_launch(run_dir, "none", tmp_path / f"{name}.res.log")
+            procs = [*first.values(), *resumed.values()]
+            if len(resumed) == 2 and all(p.poll() is not None for p in procs):
+                break
+            assert time.monotonic() - t0 < TIMEOUT_S, "hfix resume test timed out"
+            time.sleep(0.05)
+    finally:
+        for p in (*first.values(), *resumed.values()):
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    logs = {p.name: p.read_text(errors="replace")[-3000:] for p in tmp_path.glob("*.log")}
+    assert first["ref"].returncode == 0, logs
+    assert first["a"].returncode == first["b"].returncode == -signal.SIGKILL, logs
+    assert resumed["a"].returncode == resumed["b"].returncode == 0, logs
+
+    def outcome(log: str) -> dict:
+        return ast.literal_eval((tmp_path / log).read_text().strip().splitlines()[-1])
+
+    want = outcome("ref.log")
+    assert want["resumed"] is False
+    assert (want["stopped_by"], want["primary_stopped_by"], want["plateau_epoch"]) == (
+        "epoch_cap", "plateau", 13,
+    )  # fmt: skip
+    assert (want["primary_gpu_s"], want["gpu_s"], want["hfix_path"]) == (390.0, 1500.0, "hfix.pt")
+    # Where each resume started, and what it dropped: A had row 13 and the decision's final
+    # record (step 52) on disk but not its checkpoint; B keeps the decision.
+    starts = {
+        "a": ("last", 10, 40, [11, 12, 13], [52]),
+        "b": ("last", 25, 100, [26, 27, 28, 29], []),
+    }
+    keep = [c for c in TRAIN_LOG_COLUMNS if c not in TIMING_COLUMNS or c.startswith("gpu_s_")]
+    fields = ("step", "roles", "sv", "sv_c", "rankme", "rankme_c")
+    for name, res in (("a", a), ("b", b)):
+        evs = JsonlLog(res / "events.jsonl").rows()
+        (resume,) = [e for e in evs if e["kind"] == "resume"]
+        start = (resume["loaded_from"], resume["epoch"], resume["step"],
+                 resume["dropped_train_log_epochs"], resume["dropped_mediator_steps"])  # fmt: skip
+        assert start == starts[name], name
+        cks = [(e["epoch"], e["reasons"]) for e in evs if e["kind"] == "checkpoint"]
+        assert cks == [(10, ["force"]), (13, ["plateau"]), (25, ["force"]), (50, ["stop"])]
+        for f in ("init.pt", "primary.pt", "hfix.pt", "ckpt/best.pt"):
+            _assert_tree_equal(_weights(ref / f), _weights(res / f), f"{name}:{f}")
+        for ckpt in ("last.pt", "prev.pt"):  # the stop (50) and the forced one at 25
+            x = torch.load(ref / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+            y = torch.load(res / "ckpt" / ckpt, map_location="cpu", weights_only=False)
+            for key in ("weights", "best_weights", "optimizer", "counters", "stopper", "flags",
+                        "rng"):  # fmt: skip
+                _assert_tree_equal(x[key], y[key], f"{name}:{ckpt}[{key}]")
+            assert (x["primary"], x["snapshot_cursor"], x["gpu_s"]) == (
+                y["primary"], y["snapshot_cursor"], y["gpu_s"],
+            )  # fmt: skip
+        rows_ref = CsvLog(ref / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
+        rows_res = CsvLog(res / "train_log.csv", TRAIN_LOG_COLUMNS).rows()
+        assert [[r[c] for c in keep] for r in rows_ref] == [[r[c] for c in keep] for r in rows_res]
+        med_ref = [[m[f] for f in fields] for m in JsonlLog(ref / "mediators.jsonl").rows()]
+        med_res = [[m[f] for f in fields] for m in JsonlLog(res / "mediators.jsonl").rows()]
+        assert med_ref == med_res, name
+        got = outcome(f"{name}.res.log")
+        assert got.pop("resumed") is True
+        assert repr(got) == repr({k: v for k, v in want.items() if k != "resumed"}), name
+    print(f"\nhfix resume test wall time: {time.monotonic() - t0:.1f} s")

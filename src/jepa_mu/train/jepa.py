@@ -79,7 +79,7 @@ from jepa_mu.models.predictors import apply_pred_init_gain, build_predictor, pre
 from jepa_mu.models.recipes import load_recipe
 from jepa_mu.mu.aggregate import unstable_count
 from jepa_mu.mu.predictor_side import pred_side_from_matrices
-from jepa_mu.runner.resolve import CONFIGS, repo_path
+from jepa_mu.runner.resolve import CONFIGS, ConfigError, repo_path
 from jepa_mu.train.checkpoint import CheckpointCorrupt, IdentityMismatch
 from jepa_mu.train.data import MaskIdx, TrainData, build_val_masks, mask_indices, val_masks_digest
 from jepa_mu.train.loop import Diverged, StepOut
@@ -190,6 +190,8 @@ class JepaArm:
         apply_process_flags()
         if cfg.arm.name != "jepa":
             raise ValueError(f"JepaArm needs an Arm P config, got arm {cfg.arm.name!r}")
+        if cfg.lr is None:  # a grid final's frozen layer (C G-11): runner.run merges the derived
+            raise ConfigError("lr is null: the derived layer was not merged")
         if data.pool_slug != cfg.run.pool_slug or data.data_slug != cfg.run.dataset:
             raise ValueError(f"data ({data.pool_slug}, {data.data_slug}) is not the config's "
                              f"({cfg.run.pool_slug}, {cfg.run.dataset})")  # fmt: skip
