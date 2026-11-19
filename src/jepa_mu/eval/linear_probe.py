@@ -33,6 +33,11 @@ thing that differs between them.
 touch. ``_init_linear`` repeats its rule (Kaiming-uniform with ``a = sqrt(5)`` for the weight,
 ``U(-1/sqrt(d), 1/sqrt(d))`` for the bias) but draws from the probe seed's generator.
 
+**Phase 3 generalization.** ``fit_heads`` fits one head per LR in lockstep on shared batches and
+takes any ``HeadFactory`` (``linear_head`` is today's), over ``(n, d)`` or ``(n, T, d)`` inputs and
+any device; ``fit`` is its one-LR, linear-head case and is bitwise what it always was.
+``run_protocol`` takes ``probe_seeds`` (the sweep passes ``(0,)``), ``make_head`` and ``device``.
+
 **One hazard, kept as a loud error.** BatchNorm in train mode cannot normalise a batch of one row.
 With ``drop_last=False`` that happens when ``n % batch == 1``. Dropping or padding that row would
 change the frozen protocol, so ``fit`` raises instead; the caller then decides (an amendment, not
@@ -40,9 +45,10 @@ a silent choice).
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 import torch
@@ -63,7 +69,11 @@ _BETAS = (0.9, 0.999)  # = 02's AdamW (prereg:1964), G11
 _EPS = 1e-8
 _EVAL_CHUNK = 8192  # rows per forward at val/test; BN is in eval mode, so chunking is value-exact
 
+CPU = torch.device("cpu")
 Rngs = tuple[torch.Generator, np.random.Generator]
+# (in_dim, n_classes, init generator) -> an untrained head on the CPU. The generator is the probe
+# seed's own; a factory must draw every init value from it and never from torch's global RNG.
+HeadFactory = Callable[[int, int, torch.Generator], nn.Module]
 
 
 class LinearProbe(nn.Module):
@@ -102,14 +112,92 @@ def _init_linear(lin: nn.Linear, gen: torch.Generator) -> None:
     nn.init.uniform_(lin.bias, -bound, bound, generator=gen)
 
 
+def linear_head(d: int, n_classes: int, gen: torch.Generator) -> LinearProbe:
+    """Today's head: ``LinearProbe(d, C)`` with ``_init_linear`` drawing from ``gen`` (G10)."""
+    head = LinearProbe(d, n_classes)
+    _init_linear(head.linear, gen)
+    return head
+
+
 def _as_tensors(z: np.ndarray, y: np.ndarray) -> tuple[torch.Tensor, torch.Tensor]:
+    """``z`` is pooled ``(n, d)`` or a token set ``(n, T, d)``; ``y`` is ``(n,)``."""
     if z.dtype != np.float32:
         raise TypeError(f"probe features must be float32 (prereg §10.2), got {z.dtype}")
-    if z.ndim != 2 or y.shape != (z.shape[0],):
-        raise ValueError(f"expected z (n, d) and y (n,), got {z.shape} and {y.shape}")
+    if z.ndim not in (2, 3) or y.shape != (z.shape[0],):
+        raise ValueError(f"expected z (n, d) or (n, T, d) and y (n,), got {z.shape} and {y.shape}")
     return torch.from_numpy(np.ascontiguousarray(z)), torch.from_numpy(
         np.ascontiguousarray(y, dtype=np.int64)
     )
+
+
+def _same_rngs(a: Rngs, b: Rngs) -> bool:
+    return bool(torch.equal(a[0].get_state(), b[0].get_state())) and (
+        a[1].bit_generator.state == b[1].bit_generator.state
+    )
+
+
+def fit_heads(
+    make_head: HeadFactory,
+    x: np.ndarray,
+    y: np.ndarray,
+    n_classes: int,
+    lrs: Sequence[float],
+    rngs: Callable[[], Rngs],
+    *,
+    device: torch.device = CPU,
+    epochs: int = PROBE_EPOCHS,
+    batch: int = PROBE_BATCH,
+) -> dict[float, nn.Module]:
+    """One head per LR, stepped in lockstep on shared batches; returns them in ``lrs`` order.
+
+    ``rngs()`` is called once per LR and must return *fresh, identical* streams (G10): the heads
+    then start from the same weights and see the same epoch orders, and the LR is the only thing
+    that differs. That is checked here and refused loudly. Because the orders are identical, one
+    permutation per epoch is drawn (from the first stream) and every head consumes it, so the
+    result equals the same fits run one after another, bit for bit (``fit`` is this function with
+    one LR). The draw order per stream is the protocol's: head init first, then one permutation
+    per epoch.
+
+    ``x`` is ``(n, d)`` or ``(n, T, d)`` float32 and stays on the host; each batch is moved to
+    ``device`` (a no-op on the CPU), and so is each head after its init. Heads are returned in
+    train mode, as ``fit`` always did (``correct`` evals them).
+    """
+    xt, yt = _as_tensors(x, y)
+    n, d = xt.shape[0], xt.shape[-1]
+    if n % batch == 1:
+        raise ValueError(
+            f"n={n} leaves a last batch of one row, which BatchNorm in train mode cannot "
+            f"normalise; the frozen protocol keeps drop_last=False, so this needs a ruling"
+        )
+    if not lrs:
+        raise ValueError("no learning rates to fit")
+    streams = [rngs() for _ in lrs]
+    if not all(_same_rngs(streams[0], s) for s in streams[1:]):
+        raise ValueError("rngs() must return identical fresh streams for every LR (G10)")
+    heads = [make_head(d, n_classes, gen).to(device) for gen, _ in streams]
+    opts = [
+        torch.optim.AdamW(h.parameters(), lr=lr, betas=_BETAS, eps=_EPS, weight_decay=0.0)
+        for h, lr in zip(heads, lrs, strict=True)
+    ]
+    total = total_steps(n, epochs, batch)
+    for h in heads:
+        h.train()
+    np_rng = streams[0][1]
+    k = 0
+    for _ in range(epochs):
+        perm = torch.from_numpy(np_rng.permutation(n))
+        for start in range(0, n, batch):
+            idx = perm[start : start + batch]
+            xb, yb = xt[idx].to(device), yt[idx].to(device)
+            for head, opt, lr in zip(heads, opts, lrs, strict=True):
+                for group in opt.param_groups:
+                    group["lr"] = lr_at(lr, k, total)
+                loss = F.cross_entropy(head(xb), yb)
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                opt.step()
+            k += 1
+    return dict(zip(lrs, heads, strict=True))
 
 
 def fit(
@@ -122,56 +210,38 @@ def fit(
     epochs: int = PROBE_EPOCHS,
     batch: int = PROBE_BATCH,
 ) -> LinearProbe:
-    """Fit one head on the train features; returns it (still in train mode; ``correct`` evals it)."""
-    x, y = _as_tensors(z_tr, y_tr)
-    n, d = x.shape
-    if n % batch == 1:
-        raise ValueError(
-            f"n={n} leaves a last batch of one row, which BatchNorm in train mode cannot "
-            f"normalise; the frozen protocol keeps drop_last=False, so this needs a ruling"
-        )
-    torch_gen, np_rng = rngs
-    head = LinearProbe(d, n_classes)
-    _init_linear(head.linear, torch_gen)
-    opt = torch.optim.AdamW(head.parameters(), lr=lr, betas=_BETAS, eps=_EPS, weight_decay=0.0)
-    total = total_steps(n, epochs, batch)
-    head.train()
-    k = 0
-    for _ in range(epochs):
-        perm = torch.from_numpy(np_rng.permutation(n))
-        for start in range(0, n, batch):
-            idx = perm[start : start + batch]
-            for group in opt.param_groups:
-                group["lr"] = lr_at(lr, k, total)
-            loss = F.cross_entropy(head(x[idx]), y[idx])
-            opt.zero_grad(set_to_none=True)
-            loss.backward()
-            opt.step()
-            k += 1
-    return head
+    """Fit one linear head on the train features; returns it (still in train mode).
+
+    Bitwise what it was before ``fit_heads`` existed: ``test_fit_golden_bitwise`` pins it.
+    """
+    heads = fit_heads(
+        linear_head, z_tr, y_tr, n_classes, (lr,), lambda: rngs, epochs=epochs, batch=batch
+    )
+    return cast(LinearProbe, heads[lr])
 
 
 @torch.no_grad()
-def correct(head: LinearProbe, z: np.ndarray, y: np.ndarray) -> int:
-    """Top-1 correct count with BN in eval mode (running stats)."""
+def correct(head: nn.Module, z: np.ndarray, y: np.ndarray) -> int:
+    """Top-1 correct count with the head in eval mode (BN running stats), on the head's device."""
     x, t = _as_tensors(z, y)
+    device = next(head.parameters()).device
     head.eval()
     hits = 0
     for start in range(0, x.shape[0], _EVAL_CHUNK):
-        pred = head(x[start : start + _EVAL_CHUNK]).argmax(dim=1)
-        hits += int((pred == t[start : start + _EVAL_CHUNK]).sum())
+        pred = head(x[start : start + _EVAL_CHUNK].to(device)).argmax(dim=1)
+        hits += int((pred == t[start : start + _EVAL_CHUNK].to(device)).sum())
     return hits
 
 
 @dataclass(frozen=True)
 class ProbeResult:
-    """``val_correct[lr]`` = correct counts per probe seed; ``test_correct`` = per probe seed at
-    ``chosen_lr`` (None when the test split was not read)."""
+    """``val_correct[lr]`` = correct counts per probe seed (in ``probe_seeds`` order);
+    ``test_correct`` = per probe seed at ``chosen_lr`` (None when the test split was not read)."""
 
     chosen_lr: float
-    val_correct: Mapping[float, tuple[int, int, int]]
+    val_correct: Mapping[float, tuple[int, ...]]
     n_val: int
-    test_correct: tuple[int, int, int] | None
+    test_correct: tuple[int, ...] | None
     n_test: int | None
 
 
@@ -209,30 +279,51 @@ def run_protocol(
     key: tuple[int, Arm, int],
     *,
     use_test: bool,
+    probe_seeds: Sequence[int] = PROBE_SEEDS,
+    make_head: HeadFactory = linear_head,
+    device: torch.device = CPU,
     threads: int | None = None,
 ) -> ProbeResult:
-    """9 fits (3 probe seeds x 3 LRs) on ``train``, LR picked on ``val``, optional test read.
+    """3 LRs x ``probe_seeds`` fits on ``train``, LR picked on ``val``, optional test read.
 
-    ``key`` = (cell, arm, seed). All 9 heads are kept until the LR is chosen (they are tiny), so
-    the test split is touched only for the 3 heads at the chosen LR, and only if ``use_test``.
+    ``key`` = (cell, arm, seed). All heads are kept until the LR is chosen (they are tiny), so
+    the test split is touched only for the heads at the chosen LR, and only if ``use_test``;
+    ``z["test"]`` is read nowhere else, so ``z`` may lack the key when ``use_test`` is False.
+    The default (3 probe seeds, linear head, CPU) is the frozen 9-fit protocol, unchanged; the
+    sweep passes ``probe_seeds=(0,)``, which reuses probe seed 0's streams exactly (prereg:2069).
     """
+    if not probe_seeds:
+        raise ValueError("no probe seeds")
     cell, arm, seed = key
     with _threads(threads):
-        heads: dict[tuple[float, int], LinearProbe] = {}
+        heads: dict[tuple[float, int], nn.Module] = {}
         val: dict[float, list[int]] = {lr: [] for lr in PROBE_LRS}
-        for probe_seed in PROBE_SEEDS:
-            for lr in PROBE_LRS:
-                head = fit(
-                    z["train"], y["train"], n_classes, lr, probe_rngs(cell, arm, seed, probe_seed)
+        for probe_seed in probe_seeds:
+
+            def rngs(probe_seed: int = probe_seed) -> Rngs:
+                return probe_rngs(cell, arm, seed, probe_seed)
+
+            if make_head is linear_head and device == CPU:
+                # The frozen protocol's own path: one fit per LR. Bitwise equal to the lockstep
+                # path below (test_lockstep_equals_sequential), kept so the 9-fit protocol is
+                # literally what it always was.
+                fitted: Mapping[float, nn.Module] = {
+                    lr: fit(z["train"], y["train"], n_classes, lr, rngs()) for lr in PROBE_LRS
+                }
+            else:
+                fitted = fit_heads(
+                    make_head, z["train"], y["train"], n_classes, PROBE_LRS, rngs, device=device
                 )
-                heads[(lr, probe_seed)] = head
-                val[lr].append(correct(head, z["val"], y["val"]))
-        val_correct = {lr: (v[0], v[1], v[2]) for lr, v in val.items()}
+            for lr in PROBE_LRS:
+                heads[(lr, probe_seed)] = fitted[lr]
+                val[lr].append(correct(fitted[lr], z["val"], y["val"]))
+        val_correct = {lr: tuple(v) for lr, v in val.items()}
         chosen = select_lr(val_correct)
         test_correct = None
         n_test = None
         if use_test:
-            counts = [correct(heads[(chosen, s)], z["test"], y["test"]) for s in PROBE_SEEDS]
-            test_correct = (counts[0], counts[1], counts[2])
+            test_correct = tuple(
+                correct(heads[(chosen, s)], z["test"], y["test"]) for s in probe_seeds
+            )
             n_test = int(y["test"].shape[0])
     return ProbeResult(chosen, val_correct, int(y["val"].shape[0]), test_correct, n_test)

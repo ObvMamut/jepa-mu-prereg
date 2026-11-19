@@ -1,5 +1,6 @@
 """Task 11: the +BN linear probe protocol (prereg §10.2; digest 04 §1.2, G10-G12). CPU only."""
 
+import hashlib
 import itertools
 import math
 
@@ -245,3 +246,211 @@ def test_rejects_wrong_dtype_and_unit_tail_batch():
     z, y = _random_task(1025, 4, 3, seed=7)  # last batch has 1 row: BN train cannot take it
     with pytest.raises(ValueError, match="one row"):
         lp.fit(z, y, 3, 1e-3, lp.probe_rngs(0, Arm.JEPA, 0, 0), epochs=1)
+
+
+# ---------------------------------------------------------------------------------------------
+# Phase 3, Task 3: head-generic lockstep fits, probe_seeds and device. The two goldens below were
+# computed on the PRE-refactor module (before `fit_heads` existed), so they pin that the refactor
+# changed no bit of `fit` or of the default `run_protocol`.
+# ---------------------------------------------------------------------------------------------
+
+LRS = protocol.PROBE_LRS
+
+
+def _state_sha(module: nn.Module) -> str:
+    """sha256 over the raw bytes of every state_dict tensor, in sorted-key (canonical) order."""
+    sd = module.state_dict()
+    h = hashlib.sha256()
+    for name in sorted(sd):
+        h.update(sd[name].detach().cpu().contiguous().numpy().tobytes())
+    return h.hexdigest()
+
+
+def _golden_task():
+    """n=3241 (4 batches/epoch, a 169-row tail), d=192, C=2; ``default_rng(0)`` float32."""
+    rng = np.random.default_rng(0)
+    z = rng.normal(size=(3241, 192)).astype(np.float32)
+    y = rng.integers(0, 2, size=3241).astype(np.int64)
+    return z, y
+
+
+def _protocol_fixture():
+    """A small 3-class task hard enough that the three LRs and three probe seeds disagree."""
+    rng = np.random.default_rng(11)
+    d, c = 12, 3
+    centers = rng.normal(0.0, 0.5, size=(c, d))
+    z, y = {}, {}
+    for name, n in (("train", 400), ("val", 300), ("test", 250)):
+        lab = rng.integers(0, c, size=n)
+        z[name] = (centers[lab] + rng.normal(size=(n, d))).astype(np.float32)
+        y[name] = lab.astype(np.int64)
+    return z, y, c
+
+
+GOLDEN_FIT_SHA = {  # by thread count: the CPU matmul reduction order depends on it (not on the fit)
+    1: "bf186faadaf5850a1d623fbb024bc31c2fd78b168a56c52cf5210ed5db60bec0",
+    4: "383d6c907a953dd2da2936b211434120af60632ae3911b43b68631b3961fe5bc",
+}  # fmt: skip
+GOLDEN_PROTOCOL = {  # run_protocol(_protocol_fixture(), KEY, use_test=True, threads=1), pre-refactor
+    "chosen_lr": 0.003,
+    "val": {"0.0003": [133, 98, 89], "0.001": [157, 131, 105], "0.003": [201, 187, 170]},
+    "n_val": 300,
+    "test": [167, 164, 132],
+    "n_test": 250,
+}
+
+
+def test_fit_golden_bitwise():
+    """``fit`` on fixed synthetic data is byte-identical to the pre-refactor code (A T13).
+
+    GOLDEN_FIT_SHA was produced on the code before ``fit_heads`` existed by::
+
+        CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=3 MKL_NUM_THREADS=3 uv run --frozen --offline \\
+          --no-sync python -I <scratch script: z, y = _golden_task();
+          head = lp.fit(z, y, 2, 1e-3, lp.probe_rngs(0, Arm.JEPA, 0, 0)); print(_state_sha(head))>
+
+    (state_dict = bn.running_mean, bn.running_var, bn.num_batches_tracked, linear.weight,
+    linear.bias; sorted keys; raw tensor bytes).
+    """
+    z, y = _golden_task()
+    for threads, sha in GOLDEN_FIT_SHA.items():  # 4 = CPU_PROBE_THREADS, the grid's pin
+        with lp._threads(threads):
+            head = lp.fit(z, y, 2, 1e-3, lp.probe_rngs(0, Arm.JEPA, 0, 0))
+        assert _state_sha(head) == sha
+
+
+def test_total_steps():
+    for n, expect in ((3241, 400), (84843, 8300), (900, 100), (1075, 200), (45000, 4400)):
+        assert lp.total_steps(n, 100, 1024) == expect
+
+
+def _protocol_summary(res: lp.ProbeResult) -> dict:
+    return {
+        "chosen_lr": res.chosen_lr,
+        "val": {repr(k): list(v) for k, v in res.val_correct.items()},
+        "n_val": res.n_val,
+        "test": list(res.test_correct) if res.test_correct is not None else None,
+        "n_test": res.n_test,
+    }
+
+
+def test_run_protocol_default_unchanged():
+    """The default 9-fit ``run_protocol`` equals the pre-refactor result (pinned like the golden)."""
+    z, y, c = _protocol_fixture()
+    res = lp.run_protocol(z, y, c, KEY, use_test=True, threads=1)
+    assert _protocol_summary(res) == GOLDEN_PROTOCOL
+    assert lp.run_protocol(z, y, c, KEY, use_test=False, threads=1).val_correct == res.val_correct
+
+
+def test_lockstep_equals_sequential():
+    """``fit_heads`` over the 3 LRs equals 3 separate ``fit`` calls, bitwise (G10, A G-A6)."""
+    z, y = _golden_task()
+    z, y = z[:1500, :16], y[:1500]
+
+    def mk():
+        return lp.probe_rngs(5, Arm.SUP, 1, 2)
+
+    heads = lp.fit_heads(lp.linear_head, z, y, 2, LRS, mk, epochs=7)
+    assert list(heads) == list(LRS)
+    for lr in LRS:
+        ref = lp.fit(z, y, 2, lr, mk(), epochs=7)
+        assert _state_sha(heads[lr]) == _state_sha(ref)
+        assert heads[lr].training  # still in train mode, like fit
+    assert len({_state_sha(h) for h in heads.values()}) == 3  # the LR is the only difference
+
+
+def test_fit_heads_rejects_unequal_rngs():
+    z, y = _random_task(200, 4, 3, seed=8)
+    seeds = iter(range(2))
+    with pytest.raises(ValueError, match="identical"):
+        lp.fit_heads(
+            lp.linear_head,
+            z,
+            y,
+            3,
+            LRS[:2],
+            lambda: lp.probe_rngs(0, Arm.JEPA, 0, next(seeds)),
+            epochs=1,
+        )
+
+
+def test_fit_heads_token_input_and_device():
+    """(n, T, d) inputs reach the head as (b, T, d); batches move to ``device`` (CPU here)."""
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(150, 5, 6)).astype(np.float32)
+    y = rng.integers(0, 3, size=150).astype(np.int64)
+    shapes = []
+
+    class MeanPool(nn.Module):
+        def __init__(self, d, c):
+            super().__init__()
+            self.fc = nn.Linear(d, c)
+
+        def forward(self, t):
+            shapes.append(tuple(t.shape))
+            return self.fc(t.mean(dim=1))
+
+    def make(d, c, gen):
+        head = MeanPool(d, c)
+        nn.init.normal_(head.fc.weight, generator=gen)
+        return head
+
+    heads = lp.fit_heads(
+        make, x, y, 3, (1e-3,), lambda: lp.probe_rngs(0, Arm.JEPA, 0, 0),
+        device=torch.device("cpu"), epochs=2, batch=64,
+    )  # fmt: skip
+    assert set(shapes) == {(64, 5, 6), (22, 5, 6)}
+    assert 0 <= lp.correct(heads[1e-3], x, y) <= 150  # `correct` takes 3-d arrays too
+
+
+def test_as_tensors_ndim():
+    z, y = _random_task(10, 4, 3, seed=9)
+    lp._as_tensors(z, y)
+    lp._as_tensors(z.reshape(10, 2, 2), y)
+    with pytest.raises(ValueError):
+        lp._as_tensors(z.reshape(10, 2, 1, 2), y)
+    with pytest.raises(ValueError):
+        lp._as_tensors(z[0], y)
+
+
+def test_sweep_probe_seeds(monkeypatch):
+    """``probe_seeds=(0,)``: 1-tuples, 3 fits, no test read, and ``z`` needs no "test" key (A T14)."""
+    z, y, c = _protocol_fixture()
+    full = lp.run_protocol(z, y, c, KEY, use_test=False, threads=1)
+    zs = {k: v for k, v in z.items() if k != "test"}
+    ys = {k: v for k, v in y.items() if k != "test"}
+    fits = []
+    orig = lp.fit
+
+    def spy(*a, **k):
+        fits.append(1)
+        return orig(*a, **k)
+
+    monkeypatch.setattr(lp, "fit", spy)
+    res = lp.run_protocol(zs, ys, c, KEY, use_test=False, probe_seeds=(0,), threads=1)
+    assert len(fits) == 3
+    assert res.test_correct is None and res.n_test is None
+    assert all(len(v) == 1 for v in res.val_correct.values())
+    # probe seed 0 of the sweep is exactly probe seed 0 of the full protocol (shared streams)
+    assert {lr: v[0] for lr, v in res.val_correct.items()} == {
+        lr: v[0] for lr, v in full.val_correct.items()
+    }
+    assert res.chosen_lr == lp.select_lr(res.val_correct)
+    with pytest.raises(KeyError):
+        lp.run_protocol(zs, ys, c, KEY, use_test=True, threads=1)
+
+
+def test_run_protocol_generic_head_matches_linear_default():
+    """A non-default factory goes through the lockstep path; for the linear head that is bitwise
+    the default path, and ``test_correct`` follows ``probe_seeds``."""
+    z, y, c = _protocol_fixture()
+    ref = lp.run_protocol(z, y, c, KEY, use_test=True, threads=1)
+
+    def same_as_linear(d, n_classes, gen):
+        return lp.linear_head(d, n_classes, gen)
+
+    got = lp.run_protocol(z, y, c, KEY, use_test=True, make_head=same_as_linear, threads=1)
+    assert got == ref
+    two = lp.run_protocol(z, y, c, KEY, use_test=True, probe_seeds=(1, 2), threads=1)
+    assert two.test_correct is not None and len(two.test_correct) == 2
+    assert two.val_correct == {lr: v[1:] for lr, v in ref.val_correct.items()}
