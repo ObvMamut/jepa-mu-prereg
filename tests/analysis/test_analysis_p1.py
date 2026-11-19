@@ -26,7 +26,7 @@ from jepa_mu.models.recipes import load_recipe
 from jepa_mu.runner.budget import tabular_time_cap
 from jepa_mu.train.checkpoint import write_weights
 from jepa_mu.train.data import SplitTensors, TrainData
-from jepa_mu.utils.log import CsvLog, JsonlLog, atomic_write_json
+from jepa_mu.utils.log import CsvLog, JsonlLog, atomic_write_json, event
 
 REPO = Path(__file__).resolve().parents[2]
 RUN_CONFIGS = REPO / "configs" / "runs"
@@ -86,12 +86,20 @@ def _write_summary(run_dir: Path, *, stopped_by: str, epochs: int, steps: int, s
     )
 
 
-def _snap(step: int, spe: int, sv_c, rankme_c: float) -> Snapshot:
+def _write_stop(run_dir: Path, *, stopped_by: str, epoch: int, step: int, ckpt_s: float,
+                final_snapshot_s: float) -> None:  # fmt: skip
+    """The loop's stop order (Task 9 ruling): row, stop-time checkpoint, final snapshot, stop."""
+    event(run_dir, "checkpoint", "trainer", epoch=epoch, step=step, duration_s=ckpt_s)
+    event(run_dir, "stop", "trainer", stopped_by=stopped_by, epoch=epoch, step=step,
+          ckpt_s=ckpt_s, final_snapshot_s=final_snapshot_s)  # fmt: skip
+
+
+def _snap(step: int, spe: int, sv_c, rankme_c: float, roles: tuple[str, ...] = ()) -> Snapshot:
     sv_c = tuple(float(v) for v in sv_c)
     return Snapshot(
         step=step,
         epoch_frac=step / spe,
-        roles=("init",) if step == 0 else ("quarter",),
+        roles=roles or (("init",) if step == 0 else ("quarter",)),
         sv=sv_c,
         sv_c=sv_c,
         rankme=rankme_c,
@@ -191,7 +199,7 @@ def test_g2_verdict_pass(tmp_path):
     lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
     hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
     v = p1.g2_verdict(lo, hi)
-    assert v.passed and v.reasons == ()
+    assert v.passed and v.reasons == () and v.notes == ()
     assert v.finished == {"mulo": True, "muhi": True}
     assert v.slopes["mulo"] == pytest.approx(0.1) and v.slopes["muhi"] == pytest.approx(0.5)
     assert v.counts == {"mulo": 3, "muhi": 12}
@@ -254,16 +262,36 @@ def test_g2_verdict_refuses_swapped_dirs(tmp_path):
         p1.g2_verdict(hi, lo)
 
 
+def _drop_snapshot(run_dir: Path, step: int) -> None:
+    path = run_dir / "mediators.jsonl"
+    lines = path.read_text().splitlines(keepends=True)
+    kept = [ln for ln in lines if f'"step":{step},' not in ln]
+    assert len(kept) == len(lines) - 1
+    path.write_text("".join(kept))
+
+
 def test_g2_verdict_missing_epoch5_snapshot_is_undefined(tmp_path):
-    """A count with no epoch-5 snapshot is undefined (None), never 0, and fails the gate."""
+    """A count with no epoch-5 snapshot is undefined (None), never 0, and fails the gate; the
+    short slope is only a note."""
     lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
     hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
-    path = hi / "mediators.jsonl"
-    lines = path.read_text().splitlines(keepends=True)
-    path.write_text("".join(ln for ln in lines if f'"step":{5 * SMOKE_SPE},' not in ln))
+    _drop_snapshot(hi, 5 * SMOKE_SPE)
     v = p1.g2_verdict(lo, hi)
     assert not v.passed and v.counts["muhi"] is None
-    assert set(v.reasons) == {"count_undefined_muhi", "slope_points_muhi"}
+    assert v.reasons == ("count_undefined_muhi",)
+    assert "slope_points_muhi" in v.notes
+
+
+def test_g2_verdict_short_slope_is_a_note_not_a_reason(tmp_path):
+    """Frozen §6.2 gates on finished, slope and count only: a 20-point slope that is still
+    greater, with valid counts that are greater, passes and is noted for the ledger."""
+    lo = _smoke_dir(tmp_path, MULO, slope=0.1, count=3)
+    hi = _smoke_dir(tmp_path, MUHI, slope=0.5, count=12)
+    _drop_snapshot(hi, snapshot_steps(SMOKE_SPE, 5 * SMOKE_SPE)[7])  # a quarter step, not 0 or 5
+    v = p1.g2_verdict(lo, hi)
+    assert v.passed and v.reasons == ()
+    assert v.notes == ("slope_points_muhi",)
+    assert v.slopes["muhi"] == pytest.approx(0.5) and v.counts == {"mulo": 3, "muhi": 12}
 
 
 # --------------------------------------------------------------------------- shape pass
@@ -272,24 +300,50 @@ def test_g2_verdict_missing_epoch5_snapshot_is_undefined(tmp_path):
 def test_shape_rate_scales_steps_to_the_epoch(tmp_path):
     d = _run_dir(tmp_path, "p1-sc35-b2-jepa-s0-shape")  # spe 331 > 200: steps are scaled
     _write_summary(d, stopped_by="max_steps", epochs=0, steps=200, spe=331, peak=int(1.5 * GIB))
-    _write_log(d, [_log_row(1, 200, 31.0, t_train_s=20.0, t_val_s=5.0, t_snap_s=3.0,
-                            t_ckpt_s=1.0, t_other_s=2.0)])  # fmt: skip
-    # step 0 (before epoch 1, outside its row), quarters 83 and 166, and the stop snapshot at 200
-    _write_mediators(d, [_snap(s, 331, S0, 10.0) for s in (0, 83, 166, 200)])
+    # Row 1 holds no checkpoint (there is no epoch 0) and times the 2 cadence snapshots only.
+    _write_log(d, [_log_row(1, 200, 29.0, t_train_s=20.0, t_val_s=5.0, t_snap_s=2.0,
+                            t_ckpt_s=0.0, t_other_s=2.0)])  # fmt: skip
+    # step 0 (outside every row), quarters 83 and 166, then the final snapshot at the stop
+    _write_mediators(d, [_snap(0, 331, S0, 10.0), _snap(83, 331, S0, 10.0),
+                         _snap(166, 331, S0, 10.0), _snap(200, 331, S0, 10.0, ("final",))])  # fmt: skip
+    _write_stop(d, stopped_by="max_steps", epoch=1, step=200, ckpt_s=1.5, final_snapshot_s=0.9)
     r = p1.shape_rate(d)
-    assert r["n_steps"] == 200 and r["n_snapshots"] == 3 and r["spe"] == 331
+    assert r["n_steps"] == 200 and r["n_snapshots"] == 2 and r["spe"] == 331
     assert r["per_step_s"] == pytest.approx(22.0 / 200)
-    assert r["snap_s"] == pytest.approx(1.0)
-    assert r["val_s"] == 5.0 and r["ckpt_s"] == 1.0
-    assert r["epoch_s"] == pytest.approx(22.0 / 200 * 331 + 5.0 + 1.0 + 1.0)
+    assert r["snap_s"] == pytest.approx(1.0)  # 2.0 s over the 2 cadence snapshots
+    assert r["val_s"] == 5.0 and r["ckpt_s"] == 1.5  # the stop-time checkpoint
+    assert r["epoch_s"] == pytest.approx(22.0 / 200 * 331 + 5.0 + 1.0 + 1.5)
     assert r["peak_vram_bytes"] == int(1.5 * GIB) and r["micro_batch"] == 256
+
+
+def test_shape_rate_counts_merged_cadence_records_and_falls_back_to_the_final(tmp_path):
+    # spe 12: quarters 3, 6, 9, 12; the final snapshot merges into the step-12 record.
+    d = _run_dir(tmp_path, "p1-forda-b2-jepa-s0-shape")
+    _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
+    _write_log(d, [_log_row(1, 12, 4.0, t_train_s=1.2, t_val_s=0.4, t_snap_s=2.0)])
+    roles = {0: ("init",), 12: ("quarter", "final")}
+    _write_mediators(d, [_snap(s, 12, S0, 10.0, roles.get(s, ())) for s in (0, 3, 6, 9, 12)])
+    _write_stop(d, stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.3, final_snapshot_s=0.0)
+    r = p1.shape_rate(d)
+    assert r["n_snapshots"] == 4 and r["snap_s"] == pytest.approx(0.5)
+    assert r["epoch_s"] == pytest.approx(1.2 + 0.4 + 0.5 + 0.3)
+    # An epoch with no cadence snapshot is charged the stop event's final snapshot instead.
+    e = _run_dir(tmp_path / "b", "p1-sc35-b2-jepa-s0-shape")
+    _write_summary(e, stopped_by="max_steps", epochs=0, steps=200, spe=331)
+    _write_log(e, [_log_row(1, 200, 20.0, t_train_s=20.0)])
+    _write_mediators(e, [_snap(0, 331, S0, 10.0), _snap(200, 331, S0, 10.0, ("final",))])
+    _write_stop(e, stopped_by="max_steps", epoch=1, step=200, ckpt_s=1.0, final_snapshot_s=0.7)
+    r = p1.shape_rate(e)
+    assert r["n_snapshots"] == 0 and r["snap_s"] == pytest.approx(0.7)
 
 
 def test_shape_rate_sup_has_no_snapshot_and_refuses_partial_runs(tmp_path):
     d = _run_dir(tmp_path, "p1-forda-b2-sup-s0-shape")  # spe 12 <= 200: one whole epoch
     _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=12, spe=12)
-    _write_log(d, [_log_row(1, 12, 3.0, t_train_s=1.2, t_val_s=0.5, t_ckpt_s=0.25,
-                            t_other_s=0.0)])  # fmt: skip
+    _write_log(d, [_log_row(1, 12, 1.7, t_train_s=1.2, t_val_s=0.5)])
+    with pytest.raises(ValueError, match="stop event"):
+        p1.shape_rate(d)  # the stop-time checkpoint is only in the stop event: fail loudly
+    _write_stop(d, stopped_by="epoch_cap", epoch=1, step=12, ckpt_s=0.25, final_snapshot_s=0.0)
     r = p1.shape_rate(d)
     assert r["snap_s"] == 0.0 and r["n_snapshots"] == 0 and r["peak_vram_bytes"] is None
     assert r["epoch_s"] == pytest.approx(1.2 + 0.5 + 0.25)
@@ -312,6 +366,7 @@ def _shape_dir(root: Path, run_id: str, spe: int, t_train: float) -> Path:
     d = _run_dir(root, run_id)
     _write_summary(d, stopped_by="epoch_cap", epochs=1, steps=spe, spe=spe)
     _write_log(d, [_log_row(1, spe, t_train + 1.0, t_train_s=t_train, t_val_s=1.0)])
+    _write_stop(d, stopped_by="epoch_cap", epoch=1, step=spe, ckpt_s=0.5, final_snapshot_s=0.0)
     return d
 
 
@@ -348,7 +403,9 @@ def test_p1_rates_keying_and_idempotent_rewrite(tmp_path):
     assert (timing["kind"], timing["domain"], float(timing["epoch_s"])) == ("timing", "ts", 10.0)
     assert float(timing["epoch_s_mean_1_5"]) == 12.0
     shape = by[("forda", "b2", "sup", "256")]
-    assert shape["kind"] == "shape" and float(shape["epoch_s"]) == pytest.approx(5.0)
+    # 4 s train + 1 s val + 0.5 s stop-time checkpoint (no snapshot: Arm S)
+    assert shape["kind"] == "shape" and float(shape["epoch_s"]) == pytest.approx(5.5)
+    assert float(shape["ckpt_s"]) == 0.5
     # The smoke pair is one key (same data, model and micro-batch): its epochs are pooled.
     smoke = by[("cifar100", "b1", "jepa", "256")]
     assert smoke["run_ids"] == f"{MUHI};{MULO}"
@@ -424,7 +481,17 @@ def test_tabular_caps_needs_all_families_and_uses_the_chosen_micro_batch(tmp_pat
 # --------------------------------------------------------------------------- eval timing (R16)
 
 
-@pytest.mark.usefixtures("tf32_off")
+@pytest.fixture
+def two_threads():
+    """Tiny tensors: a full intra-op pool only oversubscribes a loaded machine (measured 3 s idle,
+    32 s at load 15 on 20 cores). Restored afterwards."""
+    old = torch.get_num_threads()
+    torch.set_num_threads(2)
+    yield
+    torch.set_num_threads(old)
+
+
+@pytest.mark.usefixtures("tf32_off", "two_threads")
 def test_eval_timing_seconds_only(tmp_path, monkeypatch):
     d = _run_dir(tmp_path, MULO)
     spec = TOKENIZER_SPECS["cifar100"]
