@@ -1898,9 +1898,10 @@ How to read this section:
 32. *04 Flag 17 — the evaluation stack as merged:* **ACCEPT.** The flag covers the two stages,
     the pinned numerics, Arm R as an eval-only child, and the flags and notes on rows (new 04
     §3.5–§3.6). Two digest texts are corrected there: the raw "V1 = V2 = X" views and the
-    anchor's 6–8 widths. *Corrected:* X1's "the GPU idles < 1% of grid wall time" is ≈ 1–3.5%,
-    taken from the CPU stage's ≈ 2 h central and ≈ 7 h upper totals against ≈ 191 GPU-h of P2–P6.
-    That is wall-clock time only, never budget, so the ruling stands.
+    anchor's 6–8 widths. *Corrected:* X1's "the GPU idles < 1% of grid wall time" is ≈ 1–3.5%.
+    That is the CPU stage's ≈ 2 h central and ≈ 7 h upper totals over the grid's wall time, idle
+    included: 2 / 193.4 to 7 / 198.4, with ≈ 191.4 GPU-h of P2–P6. It is wall-clock time only,
+    never budget, so the ruling stands.
 33. *05 Flag 23 — the results table, `cells.csv`, the queues:* **ACCEPT.** The flag covers:
     - the 33-column schema and the 7-field key (4,884 rows);
     - the 26-row `cells.csv` (RD-D5, R19);
@@ -1920,15 +1921,24 @@ How to read this section:
 
 ### 10.3 Residual risks Phase 3 carries knowingly
 
-- **The G3 headroom on test (i) is 1.393 h at scenario H.** Either of two causes moves the walk
-  from L0-B to L0-C, which subsamples SC to 25% instead of 50%:
-  - about 1.4 h of G2 debugging. At 5 h, L0-B is 183.607 ✗.
-  - a measured launch overhead above ≈ 56 s per child. The scenario assumes 37.5 s, digest A's
-    Arm R midpoint, which P1 measures.
+- **The G3 headroom on test (i) is 1.393 h at scenario H.** G2 debugging and launch overhead
+  share that one margin. The debugging L0-B can absorb is 1.393 − 0.075 × (launch_s − 37.5) GPU-h,
+  because (i) counts 270 children's launches. So L0-B moves to L0-C, which subsamples SC to 25%
+  instead of 50%:
+  - with no debugging, at a measured launch overhead above 56.08 s per child. The scenario
+    assumes 37.5 s, the midpoint of digest A's 15–60 s; P1 measures it.
+  - at the assumed 37.5 s, with about 1.4 h of debugging. At 5 h, L0-B is 183.607 ✗.
 
-  P1 decides it. The walk handles either case, and neither breaks the study (user page §1).
-- **The all-censored S-pilot case is not re-pinned.** Its walk raises `AlternateNeeded`, so the
-  only figures are digest D's pre-reading ones.
+  Three readings or choices each hold more than this margin: RD-D4's row 14 (3.0 h), RD-D3's
+  alternative (the 0.5–2 h phase smoke in (i)), and the attentive price (≈ 2.15 h, user page
+  §9.1). Even L0-C keeps only 1.127 h under B2/B3 at 1.25× on Arm P. P1 decides it. The walk
+  handles every case, and none breaks the study. The figures are pinned in
+  `test_user_page_budget_figures` (ruling R-T25b) and laid out on the user page, §1.
+- **The all-censored S-pilot case is not re-pinned.** The walk stops before any grid. The TAB ID
+  rule's budget clause finds L2-C over budget with each tabular primary, so it asks for an
+  alternate's P1 treatment (`AlternateNeeded`), ≈ 1.5 GPU-h each, before the pilot-budget
+  trigger can fire. The only grid figures are digest D's pre-reading ones. The user page flags
+  that spend for a ruling.
 - **The stage timeouts are bounds, not measurements.** `STAGE_TIMEOUT_S` is re-pinned from P2's
   measured `re_eval` wall before P3 (06 Flag 24).
 - **A queue restart overrides any post-run halt, the throughput verdict included.** The human

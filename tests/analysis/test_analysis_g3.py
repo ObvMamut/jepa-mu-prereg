@@ -32,9 +32,9 @@ from fixtures.p1_runs import (
     write_queue_file,
 )
 
-from jepa_mu.analysis import g3
+from jepa_mu.analysis import g3, g3_cost
 from jepa_mu.analysis.frozen import load_predictions
-from jepa_mu.analysis.g3_cost import Cell, Combo, Rates, allin_h, cell_plans, sweep_h
+from jepa_mu.analysis.g3_cost import Cell, Combo, Rates, allin_h, cell_plans, n_probed, sweep_h
 from jepa_mu.analysis.p1 import GIB, p1_rates
 from jepa_mu.runner.budget import charge
 from jepa_mu.runner.p1 import P1_SLOTS, SHAPE_COMBOS, steps_per_epoch
@@ -176,6 +176,126 @@ def test_g2_debug_coupling(tmp_path):
     assert not rows["L0-B"].passed
     assert rows["L0-C"].test_i_h == pytest.approx(172.271, abs=5e-4)
     assert r.choice == "L0-C"
+
+
+# ------------------------------------------------- the user page's derived figures (R-T25b)
+
+SUP_TIME_FIELDS = ("epoch_s", "proj_epoch_s", "cuda_epoch_s", "per_step_s", "val_s", "snap_s",
+                   "ckpt_s")  # fmt: skip
+
+
+def _launch(rates: Rates, launch_s: float) -> Rates:
+    return Rates(d=rates.d, rows=rates.rows, launch_s=launch_s)
+
+
+def _b23_sup_scaled(rates: Rates, f: float) -> Rates:
+    """Every time of the b2 and b3 Arm S rows times ``f``. ``Variant.m_b`` scales Arm P only, so
+    this is the register's mB applied to both arms (ledger, Task 18 review)."""
+    rows = dict(rates.rows)
+    for key, row in rates.rows.items():
+        if key[2] == "sup" and key[1] in ("b2", "b3"):
+            rows[key] = dataclasses.replace(
+                row, **{n: getattr(row, n) * f for n in SUP_TIME_FIELDS}
+            )
+    return Rates(d=rates.d, rows=rows, launch_s=rates.launch_s)
+
+
+def test_user_page_budget_figures(tmp_path):
+    """R-T25b: the figures that ``docs/superpowers/phase3-user-review.md`` §1 derives from
+    scenario H beyond the D T-7/T-8/T-21 pins, so a change to the cost model breaks this test
+    rather than silently staling the page.
+
+    * The launch tipping point: L0-B passes test (i) iff the mean launch overhead is <= 56.08 s
+      per child (bisection on L0-B's (i), 0.01 s). (i) moves 0.075 h per second of launch, 270
+      children (198 finals and anchor runs, 72 Arm R runs), so debugging and launch share the one
+      1.393 h margin. At 15 s, the low end of digest A's 15-60 s range, the headroom is 3.08 h;
+      at 60 s L0-B fails (180.294) and the walk takes L0-C (168.959 / 195.206).
+    * B2/B3 1.25x on both arms: L0-C fails (i) at 182.915 and the walk takes L1-B, 176.578 /
+      202.209, dropping jannis.
+    * P2 (the 9 time-series cells) at L0-B: finals 16.925 + sweep points 3.611 + row 13's GPU
+      stage 1.322 = 21.858 GPU-h. The five phases' splits rebuild the walk's matrix and sweeps,
+      so with P1's 15.6 h they give L0-B's (ii), 207.024.
+    * The Arm S sweep points' over-projection: priced at 0.25 x cap_S_proj_wall, whose wall/cuda
+      ratio includes per-epoch validation that a sweep point does not run (the fixture's pilot
+      wall is exactly gpu x (1 + S_VAL), so the validation-free ratio is 1). 0.643 h at L0-B:
+      0.423 h on the non-SC cells, 0.220 h on SC-B's, where R-T18b's variant ratio makes the
+      full-split validation a larger share."""
+    rates, combo, pilots, et = H.model_inputs("B")
+    ledger = H.write_ledger(tmp_path / "budget.csv")
+
+    def l0b_i(launch_s: float) -> float:
+        matrix = g3_cost.matrix_h(combo, _launch(rates, launch_s), pilots, eval_timing=et)
+        return g3_cost.test_i(ledger, matrix)
+
+    assert l0b_i(H.LAUNCH_S) == pytest.approx(178.607, abs=5e-4)
+    slope = (l0b_i(60.0) - l0b_i(H.LAUNCH_S)) / (60.0 - H.LAUNCH_S)
+    assert slope == pytest.approx(270 / 3600, abs=1e-9)  # 0.075 h of (i) per second of launch
+    assert g3.TEST_I_H - l0b_i(15.0) == pytest.approx(3.08, abs=5e-3)  # digest A's range: 15 s
+    lo, hi = H.LAUNCH_S, 60.0
+    assert l0b_i(lo) <= g3.TEST_I_H < l0b_i(hi)
+    for _ in range(20):
+        if hi - lo <= 0.005:
+            break
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if l0b_i(mid) <= g3.TEST_I_H else (lo, mid)
+    assert hi - lo <= 0.005
+    assert (lo + hi) / 2 == pytest.approx(56.08, abs=0.01)
+    at60 = _walk(tmp_path / "w60", rates=_launch(_inputs()[0], 60.0))
+    rows = {row.combo: row for row in at60.rows}
+    assert rows["L0-B"].test_i_h == pytest.approx(180.294, abs=5e-4) and not rows["L0-B"].passed
+    assert (rows["L0-C"].test_i_h, rows["L0-C"].test_ii_h) == pytest.approx(
+        (168.959, 195.206), abs=5e-4
+    )
+    assert at60.choice == "L0-C"
+
+    scaled = _b23_sup_scaled(_inputs(H.B23_125)[0], 1.25)
+    both = _walk(tmp_path / "both", H.B23_125, rates=scaled)
+    rows = {row.combo: row for row in both.rows}
+    assert rows["L0-C"].test_i_h == pytest.approx(182.915, abs=5e-4) and not rows["L0-C"].passed
+    assert both.choice == "L1-B" and both.dropped == "jannis"
+    assert (rows["L1-B"].test_i_h, rows["L1-B"].test_ii_h) == pytest.approx(
+        (176.578, 202.209), abs=5e-4
+    )
+
+    plans = cell_plans(rates, combo.cells, pilots, eval_timing=et)
+    phases = {"p2": H.TS_SLOTS, "p3": ("audiomnist",), "p4": ("sc35b",), "p5": H.TAB_SLOTS,
+              "p6": ("cifar100",)}  # fmt: skip
+    split = {}
+    for phase, slots in phases.items():
+        pairs = [(c, p) for c, p in zip(combo.cells, plans, strict=True) if c.dataset in slots]
+        finals = sum(3 * p.planned_gpu_h_P + 5 * p.planned_gpu_h_S for _, p in pairs)
+        points = sweep_h([p for _, p in pairs], combo.points)
+        row13 = sum(n_probed(c) * p.planned_eval_ckpt_h + p.planned_att_h for c, p in pairs)
+        split[phase] = (finals, points, row13)
+    assert sum(len([c for c in combo.cells if c.dataset in s]) for s in phases.values()) == 26
+    assert split["p2"] == pytest.approx((16.925, 3.611, 1.322), abs=5e-4)
+    assert sum(split["p2"]) == pytest.approx(21.858, abs=5e-4)
+    matrix = g3_cost.matrix_h(combo, rates, pilots, eval_timing=et)
+    assert sum(f + r for f, _, r in split.values()) + g3_cost.row14_h()[0] == pytest.approx(
+        matrix, abs=1e-9
+    )
+    assert sum(s for _, s, _ in split.values()) == pytest.approx(sweep_h(plans, 2), abs=1e-9)
+    p1_h = sum(h for _, h in H.LEDGER_H)
+    assert p1_h == pytest.approx(15.6, abs=1e-9)
+    assert sum(map(sum, split.values())) + p1_h == pytest.approx(207.024, abs=5e-4)
+
+    over = {"sc35b": 0.0, "other": 0.0}
+    for c, p in zip(combo.cells, plans, strict=True):
+        if c.is_anchor:
+            continue
+        cap = g3_cost.p_epochs(rates, c)
+        pilot = g3_cost.pilot_for(pilots, c)
+        ratio = (
+            g3_cost.cap_s_proj_wall_h(rates, c, pilot, cap)
+            * 3600
+            / g3_cost.cap_s_proj_gpu_s(rates, c, cap)
+        )
+        point_h = p.planned_sweep_point_h_S - rates.launch_s / 3600
+        over["sc35b" if c.dataset == "sc35b" else "other"] += (
+            combo.points * point_h * (1 - 1 / ratio)
+        )
+    assert (over["other"], over["sc35b"]) == pytest.approx((0.423, 0.220), abs=5e-4)
+    assert sum(over.values()) == pytest.approx(0.643, abs=5e-4)
 
 
 def test_walk_reserve_enters_ii_only(tmp_path):

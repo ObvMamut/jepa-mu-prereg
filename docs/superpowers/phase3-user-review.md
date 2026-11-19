@@ -31,7 +31,7 @@ number on this page names its source. All budget figures are **projections at pl
 
 | When | Items | Your time (a guess) | What it unblocks |
 |---|---|---|---|
-| **Now, before G2** | §1: the budget headroom, and how far G2 debugging can go before it changes the grid | ≈ 15 min | an informed G2 escalation call |
+| **Now, before G2** | §1: the budget headroom, which G2 debugging and P1's launch overhead share; how far debugging can go before it changes the grid; whether G3 should measure alternates when every tabular primary fails only on budget (§1.3) | ≈ 20 min | an informed G2 escalation call |
 | **Before G3** | §2 (RD-B1, RD-B2, RD-B3, RD-B4, RD-B9): readings that can flip H1 or H2 | ≈ 25 min | amendment 1 |
 | **Before G3** | §3 (RD-C1, RD-D5): seed positions after a swap; the 26-row `cells.csv` | ≈ 5 min | the grid configs (free before P2, impossible after) |
 | **Before G3** | §4 (RD-D1, RD-D2, RD-D3, RD-D4, RD-D6, RD-D7, RD-D8) and §4.9: how G3 prices the grid | ≈ 20 min | G3 itself |
@@ -136,6 +136,10 @@ every level and L2 equals L1 (05 G3 step 3).
 **The headroom on (i) is 180 − 178.607 = 1.393 h.** On (ii) it is 32.976 h. Test (i) is the
 binding one. The digests said 4.9 h (digest D §0 item 2), and that figure is now stale.
 
+**That 1.393 h is one margin, and two unknowns share it:** the G2 debugging you spend, and the
+launch overhead P1 measures. Every second of mean launch overhead per child above the assumed
+37.5 s costs 0.075 h of (i), so each one leaves less room for the other (§1.3 has the line).
+
 ### 1.2 Why the headroom shrank from 4.9 h to 1.39 h
 
 Scenario H as filed gave L0-B 175.125 / 201.792. The merged model gives 178.607 / 207.024. The
@@ -167,11 +171,39 @@ that was real all along and simply not counted.
 | Change | Result | Source |
 |---|---|---|
 | **G2 debugging**, charged to `row2/g2-debug`, which test (i) counts (RD-D3) | (i) rises hour for hour: 5.0 h gives L0-B 183.607 ✗, and the walk picks L0-C at 172.271 ✓. **≈ 1.39 h of debugging tips L0-B over** | `test_g2_debug_coupling` (D T-21, re-pinned) |
-| **Launch overhead.** L0-B passes (i) only if P1's measured mean launch overhead is **≤ 56.1 s per child**. At 60 s, L0-B gives 180.294 ✗ and the walk picks L0-C (168.959 / 195.206) | the scenario's 37.5 s is digest A's Arm R midpoint, **not a measurement**; P1 measures it (the mean of fresh done attempts' `wall_s` minus their epochs, R-T18e) | controller ledger (T18 re-review); recomputed for this page by bisecting the fixture's `LAUNCH_S` through the real walk: 56.077 s. Not a pinned test |
+| **Launch overhead.** L0-B passes (i) only if P1's measured mean launch overhead is **≤ 56.08 s per child** (with no debugging). At 60 s, L0-B gives 180.294 ✗ and the walk picks L0-C (168.959 / 195.206) | the scenario's 37.5 s is the midpoint of digest A §5's range, 0.3–1.2 h for 72 Arm R launches, i.e. 15–60 s per launch. It is **not a measurement**; P1 measures it (the mean of fresh done attempts' `wall_s` minus their epochs, R-T18e) | `tests/analysis/test_analysis_g3.py::test_user_page_budget_figures` (bisection on L0-B's (i), to 0.01 s; the ledger's T18 re-review had 56.1 s) |
 | **High validation cost** (the closure register's variant) | L0-C, 171.843 / 197.492 | `test_walk_sc_fix` (D T-8) |
-| **B2/B3 epochs 1.25× slower on Arm P only** | L0-C, 178.873 / 206.334 | `test_walk_sc_fix` (D T-8) |
-| **B2/B3 epochs 1.25× slower on both arms** | L0-C fails (i) at 182.915; the walk picks **L1-B, 176.578 / 202.209**, which drops a tabular slot (jannis, the highest marginal slot cost, §4.9) | controller ledger (T18); reproduced for this page by scaling the scenario's b2/b3 Arm S rates by 1.25 through the real walk. Not a pinned test |
-| **Every S pilot censored** (projected at 100% of cap_S) | digest D: nothing passes (L2-C 223.3 / 242.4), so the pilot-budget trigger fires and the fallback becomes your ruling | digest D §0 item 4, **before the readings**. Not re-pinned on the merged model: the fixture's walk with censored pilots stops earlier, asking for an alternate's P1 treatment (RD-D7). The direction is certain; the exact figures are not |
+| **B2/B3 epochs 1.25× slower on Arm P only** | L0-C, 178.873 / 206.334, so even L0-C keeps only **1.127 h** of headroom on (i) | `test_walk_sc_fix` (D T-8) |
+| **B2/B3 epochs 1.25× slower on both arms** | L0-C fails (i) at 182.915; the walk picks **L1-B, 176.578 / 202.209**, which drops a tabular slot (jannis, the highest marginal slot cost, §4.9) | `tests/analysis/test_analysis_g3.py::test_user_page_budget_figures` (every b2/b3 Arm S time × 1.25 on top of T-8's Arm P scaling; the ledger's T18 review had the figure first) |
+| **Every S pilot censored** (projected at 100% of cap_S) | digest D: nothing passes (L2-C 223.3 / 242.4), so the pilot-budget trigger fires and the fallback becomes your ruling. **On the merged model G3 stops one step earlier, and that step costs GPU-h:** see the note under this table | digest D §0 item 4, **before the readings**. Not re-pinned on the merged model (a scratch run, below). The direction is certain; the exact figures are not |
+
+**The sensitivity line.** Test (i) counts one launch for each of 270 children (198 finals and
+anchor runs, 72 Arm R runs), so it moves 270 / 3600 = 0.075 h per second of mean launch overhead.
+G2 debugging is also paid out of (i), hour for hour. L0-B therefore survives iff the debugging
+spent is at most **1.393 − 0.075 × (launch_s − 37.5) GPU-h**:
+
+- at 15 s, the low end of digest A's range, ≈ 3.08 h of debugging fits;
+- at the assumed 37.5 s, 1.39 h fits;
+- at 56.08 s, none fits;
+- at 60 s, L0-B fails with **zero** debugging.
+
+*Source:* `tests/analysis/test_analysis_g3.py::test_user_page_budget_figures`, which pins the slope at 270/3600 and the headroom at 15 s.
+
+**The censored case, step by step.** This is a scratch run on the fixture, with every non-tabular
+S pilot censored and the tabular pilots as planned. It is not a pinned test.
+
+- The grid is now so far over budget that the TAB ID rule's budget clause finds even L2-C failing
+  with each tabular primary. It judges all three (adult, helena, jannis) infeasible, reason
+  `budget_l2c`, and not because a measurement failed.
+- G3 then refuses with `AlternateNeeded` and asks for higgs's P1 treatment (RD-D7).
+- Each alternate's treatment costs ≈ 1.5 GPU-h (`row1/alt-timing`). The rule asks for higgs, then
+  aloi, before it can reach a grid or the pilot-budget trigger. That is up to ≈ 3 GPU-h of
+  measurement on a grid that may stay infeasible whatever those measurements show.
+- The scratch run stops at the first refusal, so whether an alternate would pass is not known.
+
+**Flag for you.** You may want to rule now that when every tabular primary fails only the budget
+clause, G3 fires the pilot-budget trigger without measuring alternates. As built, it measures them
+first (RD-D7, TAB ID, `analysis/g3.py`).
 
 What L0-C costs scientifically: SpeechCommands trains on 25% of its clips (SC-C). Every cell stays
 in the grid, but the three SC cells' runs are noisier, so they carry less power (digest D G-2). L1
@@ -195,6 +227,11 @@ L0-C headroom is 180 − 167.271 = 12.729 h). The prereg rule stays as it is. Wh
 whether you accept SC at 25% as the price of up to ≈ 12.7 h of debugging, or whether you would
 rule earlier.
 
+How much debugging L0-B itself can absorb depends on P1's launch measurement, which P1 delivers
+before any G2 debugging would start: **1.393 − 0.075 × (launch_s − 37.5) GPU-h** (§1.3's
+sensitivity line). If P1 measures 56 s or more, L0-B is gone with no debugging at all. The question
+is then only how far into L0-C's 12.7 h you would go.
+
 **Why.** The tools never stop debugging for you, and they never choose a fallback (digest D §0
 item 7). If the decision is made mid-debugging, the sunk hours bias it. Made now, it is blind.
 
@@ -213,9 +250,9 @@ item 7). If the decision is made mid-debugging, the sunk hours bias it. Made now
   - 1.322 h for row 13's GPU stage (extraction, `load_s`, the audit views, the attentive fits and
     the Arm R children).
 
-  *Source:* a scratch split of the pinned walk by phase, using `analysis.g3_cost.cell_plans` on
-  `g3_scenario_h.model_inputs("B")`. The five phases' splits sum to 191.424 h, and adding P1's
-  15.6 h gives exactly the pinned 207.024 h, which checks the split. *Not itself a pinned test.*
+  *Source:* `tests/analysis/test_analysis_g3.py::test_user_page_budget_figures`. It splits the walk's own cell plans (`analysis.g3_cost.cell_plans` on
+  `g3_scenario_h.model_inputs("B")`) by phase. The five phases' splits rebuild the walk's matrix
+  and sweeps exactly and sum to 191.424 h. With P1's 15.6 h they give the pinned 207.024 h.
   The brief and the plan's Global Constraints table quote **16.2 h**. That is digest D §7's figure
   for P2's training finals alone, before the readings and launch overhead. It leaves out the sweeps
   and row 13, so it understates what the P2 queue charges by ≈ 5.7 h.
@@ -582,8 +619,10 @@ epoch scaled by 0.5 or 0.25, or only part of it?
 snapshot and checkpoint time stay as measured.
 
 **Why.** Every variant validates on the full 9,981-clip val split (pr:2279) and shares sc35's
-tokenization. The literal ×0.5 under-projects SC-B by ≈ 3.5 h. It would make (i) pass at
-175.1 against an honest 178.6, and P4 would then eat the reserve (digest D G-2). On the merged model
+tokenization. The literal ×0.5 under-projects SC-B by ≈ 3.5 h. In digest D's figures (G-2,
+computed before the other readings and the launch terms), it would make (i) pass at 175.1 against
+an honest 178.6, and P4 would then eat the reserve. Digest D's 178.6 is close to the merged
+model's 178.607 only by coincidence: the two are built from different sets of terms. On the merged model
 the honest scaling costs +3.415 h (P) and +0.222 h (S) (§1.2).
 
 **Cost if wrong.** Under the literal reading, a grid that does not fit is chosen. Under this
@@ -618,8 +657,10 @@ G2 debugging, the phase smoke, re-executions)?
 pilot measurement, and the all-in test sees everything. It is also why G2 debugging tips L0-B
 (§1.3).
 
-**Cost if wrong.** 0.5–2 h moves between the tests. It matters only if you want the phase smoke
-inside (i).
+**Cost if wrong.** The alternative counts the reserve spent before G3 in test (i) too. The P1
+phase smoke alone is 0.5–2 GPU-h (unmeasured), so it could exceed the 1.393 h headroom by itself
+and flip L0-B to L0-C before any debugging. Under this reading that spend shows only in (ii),
+which has 32.976 h of room.
 
 **Cost to change.** As RD-D1.
 
@@ -654,7 +695,9 @@ for those rows, while every shape-projected epoch carries a checkpoint and a val
 not always pay, which is pessimistic. The ledger judged the net effect conservative. This page
 cannot pin the size of either side.
 
-**Cost if wrong.** ±3 h on (i), roughly the whole headroom at the digest's figures (digest D G-4).
+**Cost if wrong.** Under the alternative (row 14 at its filed 3.0 h), test (i) is 178.607 + 3.0 =
+**181.607 ✗**. L0-B fails and the walk takes L0-C (167.271 + 3.0 = 170.271). The 3.0 h is more
+than twice the 1.393 h headroom, so this reading alone decides L0-B against L0-C.
 
 **Cost to change.** As RD-D1.
 
@@ -725,7 +768,9 @@ That makes the alternate the costliest slot, so L1 would drop the very row the s
 
 **Cost if wrong.** ≈ 0.5 GPU-h of measurement saved, against a walk biased against alternates.
 
-**Cost to change.** Before G3: one task's rework (Task 16).
+**Cost to change.** Before G3: one task's rework (Task 16) plus an amendment-1 entry. After G3:
+impossible, because the alternate's measurements have already priced the grid. After P2's first run,
+the grid they priced is running.
 
 <details><summary>Filed text of RD-D7 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -794,8 +839,15 @@ though none is a reading of frozen text.
     median under-projects a right-skewed overhead.
   - *R-T18d:* `load_s` is in every probed checkpoint.
 
-  One known over-projection: Arm S sweep points are priced with RD-D1's per-epoch validation, which
-  a sweep point does not run, so they are over-projected by ≈ 0.53 h. That is conservative.
+  One known over-projection: Arm S sweep points are priced with RD-D1's per-epoch validation,
+  which a sweep point does not run. On the merged model this is **≈ 0.64 h at L0-B**:
+
+  - 0.423 h on the non-SC cells;
+  - 0.220 h on SC-B's three cells, where R-T18b's variant ratio gives the full-split validation a
+    larger share.
+
+  *Source:* `tests/analysis/test_analysis_g3.py::test_user_page_budget_figures`. The ledger's ≈ 0.53 h (Task 18 review) predates R-T18b. Sweeps are in test (ii)
+  only, so this never touches the 1.393 h margin, and it is conservative.
   `extract_s` and `probe_fits_s` are R16 medians.
 - **The slot cost (R-T28c).** L1 drops the tabular slot with the highest *marginal all-in* cost.
   That is the all-in total with the slot minus the total without it: every run it would add,
@@ -864,7 +916,8 @@ without inventing data.
 
 **Cost if wrong.** The label on a secondary hypothesis.
 
-**Cost to change.** Before P2: one task's rework (Task 14).
+**Cost to change.** Before P2's first run: one task's rework (Task 14) plus an amendment-1 entry.
+After the data exist: a post-data deviation on a secondary hypothesis, disclosed as one.
 
 <details><summary>Filed text of RD-B6 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -899,7 +952,8 @@ read as evidence.
 
 **Cost if wrong.** The label on a secondary hypothesis.
 
-**Cost to change.** Before P2: one task's rework (Tasks 14, 20).
+**Cost to change.** Before P2's first run: one task's rework (Tasks 14, 20) plus an amendment-1
+entry. After the data exist: a post-data deviation on a secondary hypothesis, disclosed as one.
 
 <details><summary>Filed text of RD-B7 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -933,7 +987,8 @@ never registered.
 
 **Cost if wrong.** Nil.
 
-**Cost to change.** Before P2: one task's rework (Task 29).
+**Cost to change.** Before P2's first run: one task's rework (Task 29) plus an amendment-1 entry.
+After the data exist: a post-data deviation on a reported, untested quantity, disclosed as one.
 
 <details><summary>Filed text of RD-B8 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1070,7 +1125,9 @@ mid-grid". A value known at G3 is stronger evidence inside the G3 manifest than 
 
 **Cost if wrong.** About 78 more derived files. No numeric effect.
 
-**Cost to change.** Before P2: regenerate the configs (Tasks 15, 23).
+**Cost to change.** Before P2's first run: regenerate the configs (Tasks 15, 23) plus an amendment-1
+entry. After it: the runs already made keep their layer, so a change is an amendment for the
+remaining phases, or one that re-runs the runs already made.
 
 <details><summary>Filed text of RD-C4 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1102,7 +1159,9 @@ exact but not bitwise.
 projected peaks are ≤ 1.82 GiB against 3.3 GiB. **See also §9.4:** an override blocks every GPU run
 until its amendment is tagged.
 
-**Cost to change.** Before P2: one task's rework (Task 23).
+**Cost to change.** Before P2's first run: one task's rework (Task 23) plus an amendment-1 entry.
+After it: an amendment for later overrides. A run already re-emitted and trained at a lower
+micro-batch cannot be changed without re-running it.
 
 <details><summary>Filed text of RD-C5 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1141,7 +1200,10 @@ multiset give the same double.
 
 **Cost if wrong.** None for any verdict. The flag is interpretation-only.
 
-**Cost to change.** Before P2: one task's rework (Task 8).
+**Cost to change.** Before P2's first run: one task's rework (Task 8) plus an amendment-1 entry.
+After it: rows are immutable and the feature caches are garbage-collected once they commit, so a
+change is an amendment that re-evaluates every affected checkpoint (re-extraction on the GPU), or
+impossible for a checkpoint no longer on disk.
 
 <details><summary>Filed text of RD-A2 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1170,7 +1232,10 @@ is the conservative reading of an interpretation-only flag.
 
 **Cost if wrong.** The interpretation tables only.
 
-**Cost to change.** Before P2: one task's rework (Task 17).
+**Cost to change.** Before P2's first run: one task's rework (Task 17) plus an amendment-1 entry.
+After it: the per-run flag is in immutable rows, so changing it is an amendment that re-evaluates
+the affected checkpoints; the cell flag is derived from those rows at analysis time, so changing its
+rule is a post-data deviation on an interpretation-only flag, disclosed as one.
 
 <details><summary>Filed text of RD-A3 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1200,7 +1265,10 @@ of those alternates.
 
 **Cost if wrong.** None for the 24 frozen cells.
 
-**Cost to change.** Before P2: one task's rework (Task 8).
+**Cost to change.** Before P2's first run: one task's rework (Task 8) plus an amendment-1 entry.
+After it: rows are immutable and the feature caches are garbage-collected once they commit, so a
+change is an amendment that re-evaluates every affected checkpoint (re-extraction on the GPU), or
+impossible for a checkpoint no longer on disk.
 
 <details><summary>Filed text of RD-A4 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1230,7 +1298,9 @@ the attentive cost small (§9.1).
 **Cost if wrong.** A disclosed difference in the parameter count. The attentive delta is context
 only.
 
-**Cost to change.** Before P2: one task's rework (Task 10).
+**Cost to change.** Before P2's first run: one task's rework (Task 10) plus an amendment-1 entry.
+After it: an amendment that re-runs the attentive fits on the GPU for every affected seed-0
+checkpoint, re-extraction included, or impossible for a checkpoint no longer on disk.
 
 <details><summary>Filed text of RD-A7 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1263,7 +1333,10 @@ noise, which makes flags more likely, and that is the conservative direction.
 
 **Cost if wrong.** The B2/B3 MRR scale and the flag only.
 
-**Cost to change.** Before P2: one task's rework (Task 8).
+**Cost to change.** Before P2's first run: one task's rework (Task 8) plus an amendment-1 entry.
+After it: rows are immutable and the feature caches are garbage-collected once they commit, so a
+change is an amendment that re-evaluates every affected checkpoint (re-extraction on the GPU), or
+impossible for a checkpoint no longer on disk.
 
 <details><summary>Filed text of RD-A9 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1299,7 +1372,8 @@ broken run.
 
 **Cost if wrong.** The wording of the interpretation. No hypothesis moves.
 
-**Cost to change.** Before P2: one task's rework (Task 20).
+**Cost to change.** Before P2's first run: one task's rework (Task 20) plus an amendment-1 entry.
+After the data exist: a post-data deviation on the interpretation, disclosed as one.
 
 <details><summary>Filed text of RD-B10 (amendment 1 files it verbatim from analysis/frozen.py)</summary>
 
@@ -1330,14 +1404,23 @@ without b1 rows is refused.
 **Question.** G3 prices the attentive probe at A44's midpoint, 2.5 GPU-h for the 24 grid cells.
 Digest A projects the folded implementation (RD-A7) at 0.2–0.5 h. Which should G3 use?
 
-**Recommendation.** Keep A44's filed midpoint. It is ≈ 2 h conservative against digest A's
-estimate (ledger, T18), and no P1 run measures the attentive probe on the grid's shapes.
+**Recommendation.** Keep A44's filed midpoint. It is ≈ 2.15 h conservative against digest A's
+estimate (2.5 h against the 0.35 h midpoint of 0.2–0.5 h; ledger, T18). No P1 run measures the
+attentive probe on the grid's shapes.
 
 **Why.** Digest A's figure is a FLOP-count projection, not a measurement. With 1.39 h of headroom,
 using it would turn an unmeasured saving into budget room.
 
-**Cost if wrong.** If the folded estimate is right, ≈ 2 h of (i) is held back that L0-B did not
-need. In scenario H it changes no choice.
+**Cost if wrong.** If the folded estimate is right, ≈ 2.15 h of (i) is held back. That is more
+than the whole 1.393 h headroom, so this choice is not neutral:
+
+- at scenario H as pinned (no debugging, 37.5 s launches), it changes no choice;
+- it decides L0-B against L0-C whenever G2 debugging is between 1.39 and 3.54 h;
+- equally, whenever the measured launch overhead is between 56 and 85 s.
+
+The ranges come from §1.3's sensitivity line with 2.15 h added to the margin. If the folded figure
+is right and G3 uses it, L0-B survives in those ranges. If it is wrong and G3 uses it, L0-B is
+chosen and then runs over (i).
 
 **Cost to change.** Before G3: one constant (`g3_cost.ATTENTIVE_H`) plus its re-pinned tests.
 
@@ -1465,8 +1548,9 @@ real `results/`. Nothing to decide.
   while the CPU stage runs.
   - The stage runs synchronously, before the next launch. Its grid total is ≈ 2 h central, with
     an upper estimate of ≈ 7 h (R-T22b).
-  - Against ≈ 191 GPU-h of P2–P6, that is ≈ 1% to ≈ 3.5%, so up to about 7 hours of calendar
-    time.
+  - P2–P6 are ≈ 191.4 GPU-h, and the idle time adds to the wall clock. So the share is
+    2 / 193.4 ≈ 1% to 7 / 198.4 ≈ 3.5% of grid wall time, idle included: up to about 7 hours of
+    calendar time.
   - It is never budget, so nothing changes (04 Flag 17).
 - **The scoop windows** (`analysis/scoop.py`, `tools/scoop_sweep.py`; R-T24c).
   - q8, the freshness query, starts 7 days before the previous sweep's date. This departs from

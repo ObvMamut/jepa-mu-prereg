@@ -1654,7 +1654,8 @@ and put to the user on `docs/superpowers/phase3-user-review.md`.
       the next launch. Its grid total is ≈ 2 h at the central estimate (the RD-D4 ruling's
       linear and kNN fits), with an upper estimate of ≈ 7 h, the figure behind
       `P7_REEVAL_TIMEOUT_S` (R-T22b).
-      P2–P6 are ≈ 191.4 GPU-h at scenario H, so the idle share is ≈ 1% to ≈ 3.5%, not
+      P2–P6 are ≈ 191.4 GPU-h at scenario H, and the idle time adds to the wall clock. So the
+      idle share is 2 / 193.4 ≈ 1% to 7 / 198.4 ≈ 3.5% of grid wall time, idle included, not
       "< 1%". It is wall-clock time only, never budget.
     - *Numerics pinned:* the kNN steps (float32, chunked SGEMM, lexsort ties, first maximum);
       the attentive internals and folded forward (RD-A7); the audit's `fsum` MRR and

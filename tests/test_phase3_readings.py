@@ -15,12 +15,16 @@ exist. Two things can silently drift away from that registry, and each test belo
    cost to change) and the filed text verbatim. The page is what the user confirms, and amendment
    1 files ``READINGS`` verbatim (X0.3), so a reading added to the registry, or a reading text
    amended in a fix round, without the page following would have the user confirm a different
-   text from the one filed. Both tests iterate over ``READINGS`` itself: no count is hard-coded.
+   text from the one filed. Each section must also sit under the ``## … (stakes: X)`` heading of
+   its own stakes class, so a reading cannot be filed under a lighter class than its own. Both
+   tests iterate over ``READINGS`` itself: no count is hard-coded.
 
 Page conventions the second test reads: a reading section is a ``### `` heading whose title
 starts with ``RD-``; the reading IDs it covers are the ``RD-`` tokens of that heading, in order
 (R17: RD-C1 and RD-D5 share one section); the section runs to the next heading of level 1 to 3.
-The verbatim text is compared after collapsing whitespace, so the page may wrap it.
+Its stakes class is the ``(stakes: X)`` tag of the nearest ``## `` heading above it (none if that
+heading has no tag). The verbatim text is compared after collapsing whitespace, so the page may
+wrap it.
 """
 
 import re
@@ -36,6 +40,7 @@ PAGE = REPO / "docs/superpowers/phase3-user-review.md"
 # An ID token that is not the prefix of a longer one ("RD-B1" must not match inside "RD-B10").
 _ID = re.compile(r"RD-[A-Z]\d+(?!\d)")
 _HEADING = re.compile(r"^(#{1,6}) (.*)$")
+_STAKES_TAG = re.compile(r"\(stakes: ([a-z0-9]+)\)")
 LABELS = (
     "**Question.**",
     "**Recommendation.**",
@@ -49,20 +54,24 @@ def _squash(text: str) -> str:
     return " ".join(text.split())
 
 
-def _reading_sections(page: str) -> list[tuple[list[str], str]]:
-    """``[(ids, body)]`` for every ``### RD-…`` section of ``page``, in page order."""
+def _reading_sections(page: str) -> list[tuple[list[str], str, str | None]]:
+    """``[(ids, body, stakes)]`` for every ``### RD-…`` section of ``page``, in page order;
+    ``stakes`` is the tag of the nearest ``## `` heading above the section."""
     lines = page.splitlines()
     starts = []  # (line index, level, title)
     for k, line in enumerate(lines):
         m = _HEADING.match(line)
         if m:
             starts.append((k, len(m.group(1)), m.group(2)))
-    sections = []
+    sections, stakes = [], None
     for n, (k, level, title) in enumerate(starts):
+        if level == 2:
+            tag = _STAKES_TAG.search(title)
+            stakes = tag.group(1) if tag else None
         if level != 3 or not title.startswith("RD-"):
             continue
         end = next((j for j, lv, _ in starts[n + 1 :] if lv <= 3), len(lines))
-        sections.append((_ID.findall(title), "\n".join(lines[k + 1 : end])))
+        sections.append((_ID.findall(title), "\n".join(lines[k + 1 : end]), stakes))
     return sections
 
 
@@ -84,21 +93,25 @@ def test_every_reading_id_in_owner_source():
 
 def test_user_page_lists_every_reading_in_stakes_order():
     """The page has one section per reading (RD-C1 with RD-D5), ordered by the ``Stakes``
-    literal's order and, within one stakes class, as ``READINGS`` orders them; each section holds
-    the five decision labels and the filed question and reading verbatim."""
+    literal's order and, within one stakes class, as ``READINGS`` orders them; each section sits
+    under its own class's ``(stakes: X)`` heading and holds the five decision labels and the filed
+    question and reading verbatim."""
     page = PAGE.read_text(encoding="utf-8")
     order = get_args(Stakes)
     assert order[:2] == ("verdict", "seed")  # the verdict-flipping readings lead
     expected = sorted(READINGS, key=lambda rid: order.index(READINGS[rid].stakes))
     sections = _reading_sections(page)
-    listed = [rid for ids, _ in sections for rid in ids]
+    listed = [rid for ids, _, _ in sections for rid in ids]
     assert listed == expected
     assert expected[:4] == ["RD-B1", "RD-B2", "RD-B3", "RD-B4"]
-    for ids, body in sections:
+    for ids, body, stakes in sections:
         for label in LABELS:
             assert label in body, (ids, label)
         for rid in ids:
             r = READINGS[rid]
+            assert stakes == r.stakes, (
+                f"{rid} ({r.stakes}) sits under the (stakes: {stakes}) heading"
+            )
             assert _squash(r.question) in _squash(body), f"{rid}: filed question not verbatim"
             assert _squash(r.reading) in _squash(body), f"{rid}: filed reading not verbatim"
     # Every ID also appears somewhere on the page outside its own heading (the short version).

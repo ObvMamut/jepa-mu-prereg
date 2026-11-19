@@ -911,12 +911,24 @@ The phase-gate checklist is §5.5.
       L0-C. The table above is kept as the pre-reading record. The current figures, their
       term-by-term derivation and their sensitivities are in
       `docs/superpowers/phase3-user-review.md` §1.
-    - *What P1 can change.* If B2 and B3 cost ≈ 1.25× B1, the choice moves to SC-C
-      (L0-C, ≈ 172.7 / 200.6 h). If they cost ≈ 1.5× B1, or Arm S uses about half its
-      cap_S, it moves to L1-C (drop `jannis`, SC-C; ≈ 165.2 / 190.7 h and
-      ≈ 173.5 / 192.7 h). If Arm S trains to its full cap_S, no combination passes
-      (the closest, L2-C, is ≈ 223.3 / 242.4 h) and the pilot-budget trigger fires.
-      That is the reason for P1's full-protocol pass.
+    - *What P1 can change (pre-reading figures; the re-pinned ones follow).* If B2 and B3
+      cost ≈ 1.25× B1, the choice moves to SC-C (L0-C, ≈ 172.7 / 200.6 h). If they cost
+      ≈ 1.5× B1, or Arm S uses about half its cap_S, it moves to L1-C (drop `jannis`,
+      SC-C; ≈ 165.2 / 190.7 h and ≈ 173.5 / 192.7 h). If Arm S trains to its full cap_S,
+      no combination passes (the closest, L2-C, is ≈ 223.3 / 242.4 h) and the
+      pilot-budget trigger fires. That is the reason for P1's full-protocol pass.
+    - ***Re-pinned on the merged model (Phase 3, Flag 23).***
+      - B2/B3 at 1.25× on Arm P only gives L0-C at **178.873 / 206.334**, so even L0-C keeps
+        only 1.127 h of headroom on (i) (`test_walk_sc_fix`).
+      - On both arms it gives L0-C 182.915 ✗, and the walk takes L1-B (drop `jannis`) at
+        176.578 / 202.209 (`test_user_page_budget_figures`).
+      - The 1.5× and half-cap_S cases are not re-pinned.
+      - The full-cap_S case now stops earlier. G3 finds every tabular primary over budget
+        even at L2-C and asks for an alternate's P1 treatment first, ≈ 1.5 GPU-h each
+        (RD-D7; user review page §1.3).
+      - With no debugging, L0-B survives iff the measured mean launch overhead is ≤ 56.08 s
+        per child. Debugging and launch share the one margin: the debugging L0-B can absorb is
+        1.393 − 0.075 × (launch_s − 37.5) GPU-h.
     - Without the time-cap pin, cases (b) and (c) would have no passing combination at
       central estimates.
 - **Gate G4 (scoop re-sweep):** re-run review 1's q1–q8 against the arXiv API; check
