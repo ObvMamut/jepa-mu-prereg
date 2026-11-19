@@ -118,6 +118,8 @@ def test_folded_matches_reference_f64():
 
 
 def test_eval_mode_uses_running_stats_like_reference():
+    # The only test that pins the value bias b_v: train-mode BN cancels its constant shift, so
+    # both train-mode equivalence tests pass with b_v zeroed. Do not delete as redundant.
     d, c = 16, 3
     probe = _random_probe(d, c)
     x = torch.randn(9, 5, d, generator=_gen(7))
