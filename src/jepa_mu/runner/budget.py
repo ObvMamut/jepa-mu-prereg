@@ -135,6 +135,13 @@ def g2_escalation_due(path: Path) -> bool:
     return spent_h(path, "row2/g2-debug") >= G2_ESCALATION_GPU_H
 
 
+def next_attempt(path: Path, run_id: str) -> int:
+    """Attempt number for the next charge of ``run_id``: 1 + the largest already ledgered
+    (the first attempt is 1). Retrying a failed run must be a new row, never a conflict."""
+    done = [int(r["attempt"]) for r in _ledger(path).read() if r["run_id"] == run_id]
+    return 1 + max(done, default=0)
+
+
 def window_median(t_s: Sequence[float], img_s: Sequence[float], lo: float, hi: float) -> float:
     """Median of ``img_s`` over the samples with ``lo <= t < hi``."""
     if len(t_s) != len(img_s):
@@ -145,11 +152,17 @@ def window_median(t_s: Sequence[float], img_s: Sequence[float], lo: float, hi: f
     return statistics.median(vals)
 
 
-def thermal_discount(t_s: Sequence[float], img_s: Sequence[float]) -> float:
+def thermal_discount(
+    t_s: Sequence[float],
+    img_s: Sequence[float],
+    early_window_s: tuple[float, float] = COLD_WINDOW_S,
+    late_window_s: tuple[float, float] = LATE_WINDOW_S,
+) -> float:
     """D = min(1, median img/s over minutes 40-60 / median over minutes 0-5) of the 1 h re-bench.
-    Projected time = measured time / D; a GPU that gets faster late is not credited (cap at 1)."""
-    cold = window_median(t_s, img_s, *COLD_WINDOW_S)
-    late = window_median(t_s, img_s, *LATE_WINDOW_S)
+    Projected time = measured time / D; a GPU that gets faster late is not credited (cap at 1).
+    The windows default to the frozen ones; only tests of a short run pass others."""
+    cold = window_median(t_s, img_s, *early_window_s)
+    late = window_median(t_s, img_s, *late_window_s)
     if cold <= 0:
         raise ValueError(f"cold-window median throughput must be positive, got {cold}")
     return min(1.0, late / cold)

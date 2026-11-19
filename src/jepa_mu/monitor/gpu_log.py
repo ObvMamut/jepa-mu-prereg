@@ -58,6 +58,7 @@ GPU_COLUMNS = (
 )
 SOURCE = "gpu_log"
 BUSY_UTIL_PCT = 50  # throttle_pct / median clock only look at samples under real load (K16)
+MAX_SAMPLE_GAP_S = 30  # 3x the 10 s cadence; a longer gap ends a throttle stretch
 COOLDOWN_SPAN_S = 600  # hw thermal slowdown for this long asks the queue for a 15 min idle gap
 POWER_SUPPLY_DIR = Path("/sys/class/power_supply")
 
@@ -141,14 +142,20 @@ def _ts(cell: str) -> datetime:
     return datetime.fromisoformat(cell)
 
 
+def _is_busy(row: Mapping[str, str]) -> bool:
+    return row["utilization_gpu"] != "" and float(row["utilization_gpu"]) >= BUSY_UTIL_PCT
+
+
 def summarize(rows: Sequence[Mapping[str, str]]) -> dict[str, Any]:
     """Run-level thermal summary of ``gpu_log.csv`` rows (the ``GPU_COLUMNS`` strings).
 
     ``throttle_pct`` and ``median_sm_clock_mhz`` use only samples with ``utilization_gpu >= 50``:
     an idle GPU sits at 210 MHz and would say nothing about throttling. ``hw_thermal_max_span_s``
-    is the longest stretch of consecutive samples with hardware thermal slowdown active (first to
-    last sample of the stretch, over all samples), and ``cooldown_requested`` is that span
-    reaching 600 s; it is the queue that acts on it, between runs and never mid-run.
+    is the longest stretch of consecutive *busy* samples with hardware thermal slowdown active
+    (first to last sample of the stretch). A stretch ends at any sample that is idle or not
+    hw-throttled, and at a gap of more than 30 s between samples (three sampling intervals: a
+    suspend or a sidecar restart). ``cooldown_requested`` is that span reaching 600 s; it is the
+    queue that acts on it, between runs and never mid-run.
     """
     if not rows:
         return {
@@ -159,15 +166,17 @@ def summarize(rows: Sequence[Mapping[str, str]]) -> dict[str, Any]:
             "hw_thermal_max_span_s": None,
             "cooldown_requested": False,
         }
-    busy = [r for r in rows if r["utilization_gpu"] != "" and float(r["utilization_gpu"]) >= 50]
+    busy = [r for r in rows if _is_busy(r)]
     throttled = sum(
         1 for r in busy if r["sw_thermal_slowdown"] == "1" or r["hw_thermal_slowdown"] == "1"
     )
     clocks = [float(r["clocks_sm_mhz"]) for r in busy if r["clocks_sm_mhz"] != ""]
     max_span, start, last = 0.0, None, None
     for r in rows:
-        if r["hw_thermal_slowdown"] == "1":
+        if _is_busy(r) and r["hw_thermal_slowdown"] == "1":
             now = _ts(r["timestamp_utc"])
+            if last is not None and (now - last).total_seconds() > MAX_SAMPLE_GAP_S:
+                start = None  # a suspend or a sidecar restart: the stretch is not continuous
             start = now if start is None else start
             last = now
             max_span = max(max_span, (last - start).total_seconds())

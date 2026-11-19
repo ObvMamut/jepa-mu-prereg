@@ -22,17 +22,27 @@ from __future__ import annotations
 
 import csv
 import json
+import signal
 import statistics
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import torch
 from torch import nn
 
-from jepa_mu.runner.budget import COLD_WINDOW_S, LATE_WINDOW_S, thermal_discount, window_median
+from jepa_mu.runner.budget import (
+    COLD_WINDOW_S,
+    LATE_WINDOW_S,
+    charge,
+    next_attempt,
+    thermal_discount,
+    window_median,
+)
 from jepa_mu.utils.log import CsvLog, atomic_write_json, utc_now
 
 CSV_NAME = "thermal_rebench.csv"
@@ -68,17 +78,19 @@ def tiny_vit(dim: int = 192, depth: int = 12, heads: int = 3, n_cls: int = 10) -
     return TinyViT(dim, depth, heads, n_cls)
 
 
-def cold_sm_clock_mhz(gpu_log: Path, start_utc: str, minutes: float = 5.0) -> int | None:
-    """Median SM clock of the sidecar rows in the first ``minutes`` after ``start_utc``;
+def cold_sm_clock_mhz(
+    gpu_log: Path, start_utc: str, window_s: tuple[float, float] = COLD_WINDOW_S
+) -> int | None:
+    """Median SM clock of the sidecar rows in ``start_utc + window_s`` (default minutes 0-5);
     ``None`` when there is no sidecar log or no row in the window."""
     if not Path(gpu_log).exists():
         return None
     t0 = _parse(start_utc)
-    t1 = t0 + timedelta(minutes=minutes)
+    t_lo, t_hi = t0 + timedelta(seconds=window_s[0]), t0 + timedelta(seconds=window_s[1])
     clocks = []
     with Path(gpu_log).open(newline="") as fh:
         for row in csv.DictReader(fh):
-            if row["clocks_sm_mhz"] != "" and t0 <= _parse(row["timestamp_utc"]) < t1:
+            if row["clocks_sm_mhz"] != "" and t_lo <= _parse(row["timestamp_utc"]) < t_hi:
                 clocks.append(float(row["clocks_sm_mhz"]))
     if not clocks:
         return None
@@ -110,6 +122,8 @@ def rebench(
     warmup_steps: int = 5,
     model_fn: Callable[[], nn.Module] = tiny_vit,
     driver: str | None = None,
+    early_window_s: tuple[float, float] = COLD_WINDOW_S,
+    late_window_s: tuple[float, float] = LATE_WINDOW_S,
 ) -> dict:
     """Loop the training step for ``duration_s``; write ``thermal_rebench.csv`` (``t_s``,
     ``img_s`` per window; appended window by window so a crash keeps what was measured) and
@@ -119,9 +133,13 @@ def rebench(
     AdamW lr 1e-3, cross-entropy, ``zero_grad(set_to_none=True)``. ``cold_sm_clock_mhz`` comes
     from ``out_dir/gpu_log.csv`` (the sidecar run with ``run_dir=out_dir``) over minutes 0-5.
 
-    D uses the 0-5 / 40-60 minute windows of a 3600 s run. A shorter ``duration_s`` (the CPU
-    test) is stretched onto that timeline, so the same code path produces D; the real run is
-    exactly 3600 s and is not rescaled. Existing outputs are never overwritten.
+    D compares the median img/s in ``late_window_s`` with that in ``early_window_s`` (frozen
+    defaults: minutes 40-60 over minutes 0-5 of a 3600 s run). Only the CPU test passes other
+    windows, explicitly, to fit a sub-second run. If a window holds no sample, D cannot be
+    computed: the baseline file is still written, with ``"D": null`` and an ``"error"`` string,
+    so the hour that was measured is not lost, and the caller must treat that as a failure.
+    ``timed_loop_s`` (the summed window durations) is recorded for the budget ledger.
+    Existing outputs are never overwritten.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -159,6 +177,7 @@ def rebench(
     log = CsvLog(csv_path, ("t_s", "img_s"))
     t_s: list[float] = []
     img_s: list[float] = []
+    timed_loop_s = 0.0
     start_utc = utc_now()
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < duration_s:
@@ -170,27 +189,131 @@ def rebench(
             if time.perf_counter() - w0 >= window_s:
                 break
         sync()
-        rate = steps * batch / (time.perf_counter() - w0)
+        w_dt = time.perf_counter() - w0
+        timed_loop_s += w_dt
+        rate = steps * batch / w_dt
         t_s.append(round(w0 - t0, 3))
         img_s.append(rate)
         log.append({"t_s": t_s[-1], "img_s": rate})
     end_utc = utc_now()
 
-    stretch = FULL_DURATION_S / duration_s
-    t_scaled = [t * stretch for t in t_s]
+    try:
+        cold = window_median(t_s, img_s, *early_window_s)
+        late = window_median(t_s, img_s, *late_window_s)
+        d = thermal_discount(t_s, img_s, early_window_s, late_window_s)
+        error = None
+    except ValueError as exc:
+        cold = late = d = None
+        error = str(exc)
     result = {
-        "cold_img_s": window_median(t_scaled, img_s, *COLD_WINDOW_S),
-        "late_img_s": window_median(t_scaled, img_s, *LATE_WINDOW_S),
-        "D": thermal_discount(t_scaled, img_s),
-        "cold_sm_clock_mhz": cold_sm_clock_mhz(out_dir / "gpu_log.csv", start_utc),
+        "cold_img_s": cold,
+        "late_img_s": late,
+        "D": d,
+        "error": error,
+        "cold_sm_clock_mhz": cold_sm_clock_mhz(out_dir / "gpu_log.csv", start_utc, early_window_s),
         "driver": driver,
         "start_utc": start_utc,
         "end_utc": end_utc,
         "duration_s": duration_s,
         "window_s": window_s,
+        "early_window_s": list(early_window_s),
+        "late_window_s": list(late_window_s),
         "batch": batch,
         "n_windows": len(t_s),
+        "timed_loop_s": timed_loop_s,
         "device": device.type,
     }
     atomic_write_json(json_path, result)
     return json.loads(json_path.read_text())  # the file's view (floats are rounded on write)
+
+
+REBENCH_RUN_ID = "p1-rebench"
+LEDGER_NOTE = "rebench: cuda_gpu_s = timed-loop seconds, no CUDA-event meter"
+
+
+def charged_rebench(
+    out_dir: Path,
+    ledger: Path,
+    *,
+    device: torch.device,
+    code_commit: str,
+    driver_fn: Callable[[], str | None] = query_driver,
+    device_check: Callable[[], None] = lambda: None,
+    start_sidecar: Callable[[], Any] | None = None,
+    rebench_fn: Callable[..., dict] = rebench,
+    **rebench_kwargs: Any,
+) -> dict:
+    """Run :func:`rebench` and charge it to the budget ledger as ``row3/rebench``.
+
+    * Setup is validated first, before the clock starts: outputs must not exist, the device
+      check and the driver query must work. A setup failure charges nothing (no GPU was used).
+    * The attempt number is 1 + the largest already ledgered for ``p1-rebench``, so a rerun
+      after a failed attempt is a new row, never a ``DuplicateKeyError``.
+    * SIGTERM (a queue kill) is turned into ``SystemExit`` so the charge below still runs.
+    * ``cuda_gpu_s`` is the summed timed-loop seconds (there is no CUDA-event meter here); when
+      the run died before returning, it falls back to the wall time. Both are said in ``note``.
+    * A charge failure never masks the exception that ended the run: it is printed to stderr and
+      re-raised only when the run itself succeeded.
+    """
+    out_dir = Path(out_dir)
+    for name in (CSV_NAME, BASELINE_NAME):
+        if (out_dir / name).exists():
+            raise FileExistsError(
+                f"{out_dir / name} exists; a measurement is never overwritten (move it aside)"
+            )
+    device_check()
+    driver = driver_fn()
+    attempt = next_attempt(ledger, REBENCH_RUN_ID)
+
+    def _term(signum: int, frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    try:
+        previous = signal.signal(signal.SIGTERM, _term)
+    except ValueError:  # not the main thread: the caller owns signal handling
+        previous = None
+    sidecar = start_sidecar() if start_sidecar is not None else None
+    start_utc, t0 = utc_now(), time.monotonic()
+    outcome, result, primary = "failed", None, None
+    try:
+        result = rebench_fn(out_dir, device=device, driver=driver, **rebench_kwargs)
+        outcome = "done" if result["D"] is not None else "failed"
+        return result
+    except BaseException as exc:
+        primary = exc
+        outcome = "interrupted" if isinstance(exc, KeyboardInterrupt | SystemExit) else "failed"
+        raise
+    finally:
+        if sidecar is not None:
+            sidecar.terminate()
+            sidecar.wait()
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        wall_s = time.monotonic() - t0
+        timed = result["timed_loop_s"] if result is not None else wall_s
+        note = LEDGER_NOTE
+        if result is not None and result["D"] is None:
+            note += f"; D not computed: {result['error']}"
+        if result is None:
+            note += "; run ended before a result, cuda_gpu_s = wall_s"
+        try:
+            charge(
+                ledger,
+                run_id=REBENCH_RUN_ID,
+                attempt=attempt,
+                category="row3/rebench",
+                wall_s=wall_s,
+                cuda_gpu_s=timed,
+                start_utc=start_utc,
+                end_utc=utc_now(),
+                outcome=outcome,
+                code_commit=code_commit,
+                note=note,
+            )
+        except Exception as charge_exc:
+            print(
+                f"BUDGET CHARGE FAILED for {REBENCH_RUN_ID} attempt {attempt}: {charge_exc!r}",
+                file=sys.stderr,
+            )
+            if primary is None:
+                raise

@@ -94,3 +94,11 @@ def test_tabular_time_cap():
         budget.tabular_time_cap({"a": 60.0}, 0.0)
     with pytest.raises(ValueError):
         budget.tabular_time_cap({}, 1.0)
+
+
+def test_thermal_discount_explicit_windows():
+    t = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    img = [100.0, 100.0, 50.0, 50.0, 80.0, 80.0]
+    assert budget.thermal_discount(t, img, (0.0, 2.0), (4.0, 6.0)) == pytest.approx(0.8)
+    with pytest.raises(ValueError, match="window"):
+        budget.thermal_discount(t, img)  # the frozen 3600 s windows hold no such samples

@@ -5,6 +5,8 @@ import json
 import signal
 from pathlib import Path
 
+import pytest
+
 from jepa_mu.monitor import gpu_log
 from jepa_mu.monitor.gpu_log import GPU_COLUMNS, parse_sample, sidecar_cmd, summarize
 
@@ -27,6 +29,23 @@ def test_parse_sample_active_and_na():
     row = parse_sample(line, ac_online=None)
     assert row["sw_thermal_slowdown"] == 1 and row["hw_thermal_slowdown"] == 1
     assert row["power_draw_w"] == "" and row["ac_online"] == ""
+
+
+def test_parse_sample_not_supported_cells():
+    line = (
+        "2026/11/18 22:45:52.325, 49, 0, [Not Supported], 210, 0x0, Not Active, [Not Supported], 14"
+    )
+    row = parse_sample(line, ac_online=1)
+    assert row["power_draw_w"] == "" and row["hw_thermal_slowdown"] == ""
+
+
+def test_parse_sample_rejects_bad_lines():
+    with pytest.raises(ValueError, match="Active"):
+        parse_sample(LINE.replace("Not Active, Not Active", "Maybe, Not Active"), ac_online=1)
+    with pytest.raises(ValueError, match="fields"):
+        parse_sample(LINE + ", 7", ac_online=1)
+    with pytest.raises(ValueError, match="fields"):
+        parse_sample("2026/11/18 22:45:52.325, 49", ac_online=1)
 
 
 def test_sidecar_cmd_no_c():
@@ -79,6 +98,37 @@ def test_summarize_cooldown_threshold():
     short, long_ = run(590), run(600)
     assert short["hw_thermal_max_span_s"] == 590 and short["cooldown_requested"] is False
     assert long_["hw_thermal_max_span_s"] == 600 and long_["cooldown_requested"] is True
+
+
+def test_summarize_two_short_hw_stretches_are_not_one_long_one():
+    hw = [(t, 99, True, True) for t in range(0, 301, 10)]
+    between = [(t, 99, False, False) for t in range(310, 910, 10)]  # 10 min busy, not hw
+    hw2 = [(t, 99, True, True) for t in range(910, 1211, 10)]
+    s = summarize(_rows(hw + between + hw2))
+    assert s["hw_thermal_max_span_s"] == 300 and s["cooldown_requested"] is False
+
+
+def test_summarize_gap_splits_a_hw_stretch():
+    first = [(t, 99, True, True) for t in range(0, 400, 10)]
+    second = [(t + 7200 + 400, 99, True, True) for t in range(0, 400, 10)]  # 2 h later
+    s = summarize(_rows(first + second))
+    assert s["hw_thermal_max_span_s"] == 390 and s["cooldown_requested"] is False
+    # a gap of exactly 30 s (3 sampling intervals) does not split; 40 s does
+    assert (
+        summarize(_rows([(0, 99, True, True), (30, 99, True, True)]))["hw_thermal_max_span_s"] == 30
+    )
+    assert (
+        summarize(_rows([(0, 99, True, True), (40, 99, True, True)]))["hw_thermal_max_span_s"] == 0
+    )
+
+
+def test_summarize_idle_hw_samples_do_not_extend_a_run():
+    busy = [(t, 99, True, True) for t in range(0, 300, 10)]
+    idle = [(t, 0, True, True) for t in range(300, 900, 10)]  # hw flag but util < 50
+    s = summarize(_rows(busy + idle))
+    assert s["hw_thermal_max_span_s"] == 290 and s["cooldown_requested"] is False
+    only_idle = summarize(_rows([(t, 0, True, True) for t in range(0, 1000, 10)]))
+    assert only_idle["hw_thermal_max_span_s"] == 0 and only_idle["cooldown_requested"] is False
 
 
 class FakeProc:
