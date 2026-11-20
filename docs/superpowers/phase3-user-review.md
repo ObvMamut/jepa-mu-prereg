@@ -27,6 +27,61 @@ and filed before P2. With one code path, the choice is visibly made blind to the
 number on this page names its source. All budget figures are **projections at planning rates
 (scenario H)**; G3 recomputes all of them from P1's measurements.
 
+## Measured after P1 (2026-11-20): read this first
+
+P1 is finished. Several projections on this page now have measured answers. The sections below
+still give the pre-P1 projections, because they explain how each figure is computed. Where they
+disagree, this section wins. Details are in the gate ledger, Entry 8 (`results/gate-ledger.md` in
+the main checkout, uncommitted until you approve it).
+
+- **G2 passed.** `-muhi`'s early-rank slope is 0.902 against `-mulo`'s 0.466, and its unstable
+  count at epoch 5 is 70 against 20. Both runs finished 75 epochs with finite losses. No G2
+  debugging was spent, so the §1 question of how much debugging the headroom allows is moot.
+- **P1 cost 7.968 GPU-h** (2.7 % of 300). The roadmap planned ≈ 10.4. Every run fitted at
+  micro-batch 256, with a peak of 1.83 GiB. D = 0.906, so X8's D < 0.85 rule (§9.2) does not fire.
+  The tabular time caps are adult 399, helena 206 and jannis 91 epochs.
+- **The budget is no longer thin.** A G3 dry run of the real `tools/g3.py` on P1's measured files
+  picks **L0-A**: the full grid, a 2-point sweep, no swaps, all three tabular IDs ok. Its
+  headroom is **(i) 48.6 h** (matrix 131.4 h ≤ 180) and **(ii) 86.1 h** (all-in 153.9 h ≤ 240).
+  §1's 1.393 h at L0-B was the pre-P1 projection at planning rates, and it is superseded. This was
+  a dry run only: it used this branch's unmerged code and copies of the inputs in a scratch
+  root, and it wrote nothing into the repository. The real G3 runs after the merge and after you
+  rule on the readings below.
+- **The bad news is now disk, not GPU time.** On the L0-A grid, the phase-gate disk projection is
+  **97.5 GB against the 60 GB cap** in `research/constraints.md`: 46.7 GB in use now plus 50.8 GB
+  for the 366 remaining runs. The per-run sizes are scaled from T26's rehearsal. The one measured
+  P1 b1 run agrees, at ≈ 278 MB once its `prev.pt` is pruned. What frees space:
+
+  | Lever | Frees | Whose call |
+  |---|---|---|
+  | Delete the `.pt` files of the two phase-smoke directories `runs/smoke/*` (446 files); their verdicts stay in `results/smoke/*.json` | 22.2 GB | yours |
+  | Prune `ckpt/prev.pt` of finished runs: the existing rule, 02:616-617, `tools/gc.py --apply` | 1.66 GB | spec'd, but irreversible, so yours to start |
+  | Prune P1's pilot `ckpt/last.pt` after G3 (06 §8.3, this branch's `tools/gc.py`) | ≈ 5.7 GB | spec'd, after G3 |
+  | §9.6: delete grid runs' `ckpt/last.pt` and `best.pt` at `gc` | ≈ 24.6 GB of the 50.8 | yours (it replaces 06 §8.3's keep rule) |
+  | Raise the 60 GB cap (the drive has ≈ 150 GB free) | none | yours (`constraints.md` is binding) |
+
+  §9.6 frees ≈ 24.6 GB, not the ≈ 30 GB §9.6 itself quotes. That figure counted the sweep points'
+  checkpoints, and sweep points never reach `gc` (M4, Flag 26), so §9.6 never touches them. The
+  projected usage at the grid's end:
+
+  | Deleted | Projected |
+  |---|---|
+  | nothing | 97.5 GB |
+  | the spec'd prunes only (`prev.pt`, then P1's `last.pt` after G3) | 90.1 GB |
+  | the smoke `.pt` files and the spec'd prunes | 67.9 GB, over the cap |
+  | the smoke `.pt` files and §9.6 | 50.6 GB, just over the warn |
+  | **the smoke `.pt` files, §9.6 and the spec'd prunes** | **43.2 GB, under the 50 GB warn** |
+
+  **Recommendation: approve all three before P2.** Delete the smoke `.pt` files, approve §9.6,
+  and let the spec'd prunes run (`prev.pt` now, P1's `last.pt` after G3). If you would rather
+  keep checkpoints, raising the cap is the alternative. §9.6 could also be extended to the sweep
+  points' `ckpt/last.pt` once their point record exists, which frees ≈ 6.8 GB more (that would be
+  a new rule, not built).
+- **An incident to disclose.** A CPU test campaign run beside the `p1b` pilots exhausted RAM, and
+  the OOM killer killed the SpeechCommands pilot once. It resumed from its checkpoint and
+  finished at its plateau. About one epoch was lost (Entry 8). The cause was a bad call by the
+  controller (Claude), now guarded against.
+
 ## The short version
 
 | When | Items | Your time (a guess) | What it unblocks |
