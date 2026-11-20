@@ -1082,4 +1082,36 @@ gate that covers its week.
     - 2610.02344's arXiv comment reads "Accepted at NeurIPS 2026 (Main Track)". There is no new version and no follow-up.
   - The weekly scoop watch continues (05:1160-1161).
 
-<!-- Next: Entry 12 — amendment 1 approved and filed (prereg-v1.1), 05:414-419. -->
+## Entry 12 — Amendment 1 (the gate-3 grid freeze) approved by the user and filed (2026-11-20)
+
+- **Event:** amendment 1 (05:405-419; G3's grid freeze, D G-14).
+- **Date (UTC):** 2026-11-20. The user's approval was received between 13:02:48Z and 15:55Z local, with the G4 ruling (Entry 11). It was filed at about 16:00Z local, which is ≈ 324 s behind GitHub.
+- **Decided by:** the user.
+  - **Approval line (A07; 05:414-415): 2026-11-20 · approver: the user (the repository owner) · amendment 1.**
+  - The user answered a multiple-choice prompt that described the draft: L0-A, a 2-point sweep, no drops or swaps, 26 cells, micro-batch 256 everywhere, the 30 readings filed verbatim, and `g3.json`, `cells.csv`, the 6 queues and the 5 config manifests pinned by sha256. It said "It takes effect only with your approval line in the ledger; I then file it under prereg/ byte for byte and tag prereg-v1.1".
+  - The user picked **"Approve (Recommended)"**: "Ledger the approval line (date, approver, amendment 1), file the two files under prereg/, tag prereg-v1.1 locally."
+  - The 30 readings it files were confirmed under the user's delegation (Entry 9). The paper discloses this.
+- **Evidence:** the draft `results/g3/amendment-1-draft/`, committed in c88f9a7 (Entry 10).
+- **Outcome:** approved and filed.
+  - **The amendment.** `prereg/amendment-1-g3-grid-freeze.md` is a byte copy of the draft, sha256 `cc41fc1933623f60c0839671c43fe37e33e4236812440b93d118fd2ab5d6bff5`.
+  - **The manifest.** `prereg/MANIFEST-v1.1.sha256` is a byte copy of `MANIFEST-v1.1.sha256.draft`, sha256 `cec9087ced7fba5f0de92c8063dc9389938ee3104719f8e73c1178c32b81e396`.
+    - For amendment 1 the draft already pins the amendment's own `.md`, so the N2 step adds nothing here; the generator writes that pin for G3's amendment.
+    - It holds 138 lines, all OK under `sha256sum -c`.
+    - It contains every one of `MANIFEST-v1`'s 124 lines unchanged, so the manifests stay append-only.
+  - **What the amendment changes.** It changes no Stage A file. Every gate-1 pin stays as `prereg-v1` froze it; `MANIFEST-v1` is `dcbe8ea4…` and `prereg/preregistration.md` is `b946e3a8…`.
+  - **What was already observed when it was drafted:** P1's measurements only. No grid run has started, so no benefit data exists.
+- **Records:** `prereg/amendment-1-g3-grid-freeze.md` and `prereg/MANIFEST-v1.1.sha256`.
+- **Commit / tag:** "prereg: amendment 1 — the gate-3 grid freeze at L0-A, approved by the user". The annotated tag **`prereg-v1.1`** goes on this commit.
+  - The tag message carries `sha256(MANIFEST-v1.1)=cec9087c…` and repeats `sha256(MANIFEST-v1)` and `sha256(prereg/preregistration.md)`. PF04 checks every manifest the newest tag names.
+  - It relies on cad5437 (Entry 11), c88f9a7 (the grid) and the tag `prereg-v1`.
+- **Open items carried forward:**
+  1. **The external timestamp.** The user approved merging and pushing once the pre-P2 work is done: `main` is fast-forwarded to `phase3-grid`, then `main`, `phase3-grid` and `prereg-v1.1` are pushed to the private remote. GitHub's receipt time is recorded in a later entry.
+  2. **Before P2:**
+     - review and merge §9.6 (Task X96);
+     - fix the six runner tests that assumed no committed P1, p1b or G3 state (Task X98; the two preflight tests also fail on `main` since 43edef9);
+     - the forced-plateau mini-rehearsal (Task X97);
+     - re-record the environment baseline (§9.3);
+     - the P2 smoke;
+     - start P2. The user approved this start on a passing smoke and a cool GPU.
+
+<!-- Next: Entry 13 — pre-P2: merge, push receipt, baseline, P2 smoke, P2 go-live. -->
