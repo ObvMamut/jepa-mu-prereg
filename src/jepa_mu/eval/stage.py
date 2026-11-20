@@ -121,6 +121,7 @@ from jepa_mu.eval.rows import _endpoints as checkpoint_endpoints
 from jepa_mu.mediators.snapshots import trajectory_summary
 from jepa_mu.models.encoders import build_encoder
 from jepa_mu.models.recipes import load_recipe
+from jepa_mu.monitor.disk import GcRefused
 from jepa_mu.runner.plan import parse_run_id
 from jepa_mu.runner.queue import DONE_STATES, git_head, read_queue
 from jepa_mu.runner.resolve import CONFIGS, GRID_KINDS, REPO_ROOT, ConfigError, RunConfig, repo_path
@@ -1100,8 +1101,10 @@ def cpu_stage(
 
 def _commit_and_gc(run_dir: Path, results_csv: Path, where: str, *, commit: bool) -> int:
     """R-T27c: what the queue does after a ``RE_EVAL``, under the run lock: ``commit_staged``
-    (when ``commit``), then ``cache_gc.gc_run``. A conflict with committed rows
-    (``DuplicateKeyError``) is refused (3), and so is a lock someone else holds."""
+    (when ``commit``), then ``cache_gc.gc_run``. Three things are refused (3): a conflict with
+    committed rows (``DuplicateKeyError``), a lock someone else holds, and a checkpoint the
+    collection rule refuses (``GcRefused``, user decision §9.6; nothing is deleted). The queue's
+    own ``GC`` blocks its row on that last one as well (X96 review I1)."""
     try:
         fd = acquire_run_lock(run_dir)
     except RunLocked as e:
@@ -1112,6 +1115,8 @@ def _commit_and_gc(run_dir: Path, results_csv: Path, where: str, *, commit: bool
         gc_run(run_dir, source=SOURCE)
     except DuplicateKeyError as e:
         return _refuse(where, f"the staged rows conflict with {results_csv}: {e}")
+    except GcRefused as e:  # refused before anything was deleted; the run stays done
+        return _refuse(where, f"gc refused: {e}")
     finally:
         os.close(fd)
     return EXIT_OK
@@ -1139,10 +1144,12 @@ def reeval(
     rows are all committed but whose arrays are still on disk (a crash between the commit and the
     GC) is collected only: no stage, nothing committed. So a second P7 does nothing.
 
-    Exit: 2 for a usage error (the phase, or a config of ``root`` that does not read); 3 and an
-    immediate halt when a commit or GC is refused (staged rows that conflict with committed ones,
-    ``DuplicateKeyError``, or a held run lock); otherwise every such run is tried and the result
-    is 0, or the first non-zero stage exit.
+    Exit: 2 for a usage error (the phase, or a config of ``root`` that does not read). 3 and an
+    immediate halt when a commit or GC is refused: staged rows that conflict with committed ones
+    (``DuplicateKeyError``), a held run lock, or a checkpoint the collection rule refuses
+    (``monitor.disk.GcRefused``, a symlink say, with nothing deleted). The queue then blocks the
+    bench row and halts, as its own ``GC`` does on a refusal. Otherwise every such run is tried,
+    and the result is 0 or the first non-zero stage exit.
     """
     if phase != P7:
         print(f"eval.stage reeval: usage: --phase {P7}, not {phase!r}", file=sys.stderr)

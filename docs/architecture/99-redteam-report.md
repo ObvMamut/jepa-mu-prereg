@@ -2088,11 +2088,21 @@ its review item.
     - *Why it is safe.* Nothing reads `ckpt/` after `gc`. `last.pt` and `prev.pt` are resume
       state, and a collected run never resumes. `best.pt` duplicates `primary.pt`.
     - *The price.* A collected run's training cannot be continued past its stop.
-    - *How it is guarded.* All the rules delete through one validated deleter
-      (`monitor.disk.delete_plan`), which checks the whole plan first. `ckpt/best.pt` is
-      deletable only under the collection rule. The other rules, and `tools/gc.py`, refuse every
-      weights file as before. A refused checkpoint, such as a symlink out of the run, deletes
-      nothing and blocks the row with cause `gc`.
+    - *How it is guarded.* Every checkpoint rule in `monitor.disk` deletes through one
+      validated deleter (`monitor.disk.delete_plan`), which checks the whole plan first.
+      - The feature arrays are not among them: they go through `eval.cache_gc.gc_cache`, as
+        before X96.
+      - `ckpt/best.pt` is deletable only under the collection rule. The other rules, and
+        `tools/gc.py`, refuse every weights file as before.
+      - A refused checkpoint deletes nothing. Examples are a symlink, or a symlinked `ckpt/`
+        directory whose resolved path leaves the run. The queue's `GC` then blocks the row
+        with cause `gc` and halts, and P7 exits 3 (a refusal), so the queue blocks its bench
+        row.
+    - *Fix round 1* (X96 review). P7's `_commit_and_gc` now catches the refusal (I1). Before,
+      it exited 1, which the queue would have retried as a crash. The new test
+      `test_gc_run_refuses_a_symlinked_ckpt_directory` was shown to fail with the resolve
+      dropped (I2). The `.failed.` check also reads the run directory's own name (M2).
+      `tools/gc.py`'s docstring says not to run `--apply` beside a live queue (M3).
     - *Not covered.* Sweep points keep `ckpt/last.pt`, and P1's `ckpt/best.pt` stays.
     - *The projection.* The gate's disk projection now prices what a collected run keeps. On the
       committed L0-A queues, from an empty `runs/`, the grid's 366 runs come to 26.1 GB instead

@@ -1147,7 +1147,8 @@ synchronously, before the next launch, as `rows_state` reports. `rows_state` ret
   anchor, rand). It deletes the pooled feature arrays and the training checkpoints
   `ckpt/last.pt`, `best.pt` and `prev.pt` (§8.3's checkpoint rule, user decision 2026-11-20),
   then writes one `gc` event and the `gc` state. A checkpoint the rule refuses, such as a
-  symlink, deletes nothing and blocks the row with cause `gc`.
+  symlink, deletes nothing and blocks the row with cause `gc`. Under P7 it is a refusal
+  instead (exit 3), and the queue blocks the bench row.
 - Each action runs at most once per pass.
 - A grid run relaunched with uncommitted rows first has its `rows.csv` set aside (renamed,
   never committed), because those rows came from an attempt that never reached `done`.
@@ -1381,14 +1382,17 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
     needs that. Its weights, rows, logs and records stay.
   - *How it is built.* There is one place: `eval.cache_gc.gc_run`, which serves both the
     queue's `GC` and P7. The rule is `monitor.disk.collected_plan`, next to the other plans.
-    Every rule deletes through one validated deleter (`monitor.disk.delete_plan`). It checks
-    the whole plan before deleting anything. Each path must be a regular file, never a symlink,
-    inside the run, outside any `.failed.` directory, and never `init.pt`, `primary.pt` or
-    `hfix.pt`. `ckpt/best.pt` can be deleted only by this rule: the other rules still refuse
-    every weights file. The order is arrays, checkpoints, one `gc` event (every deleted path,
-    and the checkpoints' bytes), then state `gc`. A crash before the state write repeats the
-    collection harmlessly. A refused checkpoint deletes nothing and blocks the row with cause
-    `gc`.
+    Every checkpoint rule in `monitor.disk` deletes through one validated deleter
+    (`monitor.disk.delete_plan`). The feature arrays are not among them: they go through
+    `eval.cache_gc.gc_cache`. The deleter checks the whole plan before deleting anything. Each
+    path must be a regular file, never a symlink. It must resolve to a path inside the run, so a
+    symlinked `ckpt/` directory is caught, and it must be outside any `.failed.` directory. It
+    is never `init.pt`, `primary.pt` or `hfix.pt`. `ckpt/best.pt` can be deleted only by this
+    rule: the other rules still refuse every weights file. The order is arrays, checkpoints,
+    one `gc` event (every deleted path, and the checkpoints' bytes), then state `gc`. A crash
+    before the state write repeats the collection harmlessly. A refused checkpoint deletes
+    nothing. The queue then blocks the row with cause `gc` and halts. P7 exits 3 (a refusal),
+    so the queue blocks its bench row and halts.
   - *Not covered:* sweep points (never collected; they keep `ckpt/last.pt`), P1's
     `ckpt/best.pt`, and bench and smoke runs. The user did not approve extending the rule to
     them.
@@ -1414,9 +1418,9 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
     (`analysis.gate_blocks.disk_projection`). It prices what a run keeps **after collection**.
     A final or anchor keeps `init.pt` and `primary.pt`, plus `hfix.pt` while it continues. A
     sweep point keeps `ckpt/last.pt`, `init.pt` and `primary.pt`. Arm R keeps `primary.pt`. A
-    class is measured only on runs in their kept state: collected finals, and done sweep
-    points. A done final not yet collected is never measured, so its checkpoints never enter a
-    median.
+    class is measured only on runs in their kept state: collected finals, anchors and rand
+    runs, and done sweep points. A done final not yet collected is never measured, so its
+    checkpoints never enter a median.
   - *The checkpoint rule's effect* (above). On the committed L0-A queues, from an empty
     `runs/`, the estimator prices the grid's 366 runs at 50.8 GB before the rule and 26.1 GB
     after it (50,762,838,637 B → 26,123,989,202 B; Task X96). These figures leave out `data/`,
@@ -1799,11 +1803,23 @@ Nothing has run on the GPU.
       needs that.
     - *Who decided.* The user, on 2026-11-20 (gate ledger Entry 9). It is not a delegated
       reading. The approval covers collected grid runs only. Sweep points keep `ckpt/last.pt`,
-      and P1's `ckpt/best.pt` stays. `tools/gc.py` is unchanged.
+      and P1's `ckpt/best.pt` stays. `tools/gc.py`'s behaviour is unchanged. Its docstring now
+      says never to run `--apply` beside a live queue: the tool takes no run lock, and both now
+      prune a done final's `prev.pt`.
     - *Effect.* On the committed L0-A queues, the gate's estimator prices the grid's finished
       runs at 26.1 GB instead of 50.8 GB (§8.3).
-    - *Red-team:* the deletion is irreversible, so the validation comes first. One deleter
-      checks the whole plan before deleting anything (`monitor.disk.delete_plan`). A symlink, a
-      path outside the run, a `.failed.` directory or a kept weights file is refused, and the
-      row is blocked with cause `gc` (`test_gc_run_refuses_a_symlinked_checkpoint`,
-      `test_gc_refusal_blocks_and_halts`, `test_collected_plan_and_its_rule`).
+    - *Red-team:* the deletion is irreversible, so the validation comes first.
+      - One deleter checks the whole plan before deleting anything (`monitor.disk.delete_plan`).
+      - A symlink is refused, and so is a path whose resolved form is outside the run. The
+        dangerous case is a symlinked `ckpt/` directory, where unlinking `ckpt/last.pt` would
+        delete the link target's file (`test_gc_run_refuses_a_symlinked_ckpt_directory`, shown
+        to fail with the resolve dropped).
+      - A `.failed.` directory, by its own name or its resolved one, is refused, and so is a
+        kept weights file.
+      - The queue then blocks the row with cause `gc` and halts
+        (`test_gc_run_refuses_a_symlinked_checkpoint`, `test_gc_refusal_blocks_and_halts`,
+        `test_collected_plan_and_its_rule`).
+      - P7 exits 3, a refusal, so the queue blocks its bench row instead of retrying a crash
+        (`test_reeval_gc_refusal_is_a_refusal`; X96 review I1).
+      - The feature arrays are deleted by `gc_cache`, not through this deleter. That predates
+        X96.

@@ -12,6 +12,10 @@ Two rules (``jepa_mu.monitor.disk``), each listed with its files and bytes:
 Weights files and ``runs/*.failed.{n}`` directories are never touched. ``--root`` (default: the
 repository) is where ``results/g3/g3.json`` is looked for; ``--runs-root`` defaults to
 ``ROOT/runs``.
+
+**Never run ``--apply`` beside a live queue.** The tool takes no run lock, and the queue's ``GC``
+now also deletes a done final's ``ckpt/prev.pt`` (user decision §9.6). A file one of them
+removes under the other makes the queue halt on a ``gc`` refusal, or the tool crash.
 """
 
 import argparse

@@ -7,6 +7,7 @@ written last and pins the weights' sha256.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -629,3 +630,31 @@ def test_gc_run_refuses_a_symlinked_checkpoint(run_dir, tmp_path):
     assert cached_arrays(run_dir) == before and len(before) == len(cache.ARRAY_NAMES)
     assert not (run_dir / "events.jsonl").exists()
     assert read_status(run_dir)["state"] == "done"
+
+
+def test_gc_run_refuses_a_symlinked_ckpt_directory(run_dir, tmp_path):
+    """X96 review I2, the dangerous case: ``ckpt/`` itself is a symlink. ``unlink`` of
+    ``run/ckpt/last.pt`` would then delete the file in the link's target. Only the resolved
+    path check stops it. Pointing out of the run is refused as "not inside". Pointing at another
+    directory of the run is refused as "not one of" the three paths. Either way nothing is
+    deleted: the target's files, the arrays, no event, still ``done``."""
+    from jepa_mu.eval.cache_gc import cached_arrays, gc_run
+    from jepa_mu.monitor.disk import GcRefused
+    from jepa_mu.runner.run import read_status
+
+    _trained_run(run_dir)
+    before = cached_arrays(run_dir)
+    outside = tmp_path / "elsewhere-ckpt"
+    inside = run_dir / "keep"
+    shutil.move(run_dir / "ckpt", outside)
+    shutil.copytree(outside, inside)
+    for target, why in ((outside, "not inside"), (inside, "not one of")):
+        (run_dir / "ckpt").symlink_to(target, target_is_directory=True)
+        with pytest.raises(GcRefused, match=why):
+            gc_run(run_dir, source="queue")
+        for rel, n in DROPPED.items():
+            assert (target / Path(rel).name).read_bytes() == b"x" * n, (target, rel)
+        assert cached_arrays(run_dir) == before
+        assert not (run_dir / "events.jsonl").exists()
+        assert read_status(run_dir)["state"] == "done"
+        (run_dir / "ckpt").unlink()

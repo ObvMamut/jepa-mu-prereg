@@ -993,6 +993,33 @@ def test_reeval_commits_collects_and_is_idempotent(world, monkeypatch):
     assert results_csv.read_bytes() == before
 
 
+def test_reeval_gc_refusal_is_a_refusal(world, monkeypatch, tmp_path, capsys):
+    # X96 review I1: a checkpoint the collection rule refuses (a symlinked ckpt/last.pt) makes P7
+    # exit 3, as a conflict does, so the queue blocks its bench row and halts. It is not a crash
+    # (exit 1) that the queue would retry. Nothing is deleted, and the run stays done. A second
+    # P7 (rows committed by the first) refuses again, through the GC-only path.
+    run_dir, _ = _ready_rand(world)
+    write_status(run_dir, state="done")
+    _queue(world, R0)
+    target = tmp_path / "elsewhere.pt"
+    target.write_bytes(b"precious")
+    (run_dir / "ckpt").mkdir()
+    (run_dir / "ckpt" / "best.pt").write_bytes(b"best")
+    (run_dir / "ckpt" / "last.pt").symlink_to(target)
+    arrays = cached_arrays(run_dir)
+    assert arrays
+
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 3
+    assert "refused: gc refused: " in capsys.readouterr().err
+    assert len(rio.read_results(world.root / "results" / "results.csv")) == 15  # committed
+    assert cached_arrays(run_dir) == arrays and (run_dir / "ckpt" / "best.pt").is_file()
+    assert target.read_bytes() == b"precious" and (run_dir / "ckpt" / "last.pt").is_symlink()
+    assert read_status(run_dir)["state"] == "done"
+    monkeypatch.setattr(stage, "cpu_stage", _no_fit)
+    assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 3
+    assert cached_arrays(run_dir) == arrays and read_status(run_dir)["state"] == "done"
+
+
 def test_reeval_conflict_halts_and_config_error_is_usage(world, monkeypatch):
     # R-T27c: a conflict with committed rows (DuplicateKeyError) exits 3 and halts P7 before the
     # next run; the run stays done (no GC). Minor 9: a config that does not read exits 2.

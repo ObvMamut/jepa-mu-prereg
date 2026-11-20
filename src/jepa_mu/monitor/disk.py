@@ -43,8 +43,10 @@ only (``eval.stage``, G-A14). *The price:* a collected run's training cannot be 
 its stop. It keeps ``init.pt``, ``primary.pt`` and ``hfix.pt``. The decision does not reach
 P1's ``ckpt/best.pt``, which no rule deletes, or a sweep point's ``ckpt/last.pt``.
 
-**One validated deleter.** Every rule deletes through :func:`delete_plan`, which validates the
-whole plan before it deletes anything (:func:`check_plan`). Each path must be a regular file
+**One validated deleter.** Every rule in this module, each a checkpoint rule, deletes through
+:func:`delete_plan`, which validates the whole plan before it deletes anything
+(:func:`check_plan`). The feature arrays are not one of these rules: ``eval.cache_gc.gc_cache``
+deletes them. Each path must be a regular file
 (never a symlink) inside the run directory, outside any ``.failed.`` directory, and never a
 weights file. The one exception is ``collected=True``: there, ``ckpt/best.pt`` is allowed, and
 the plan may hold nothing but the three files above. So ``best.pt`` can be deleted only by
@@ -225,8 +227,9 @@ def collected_plan(run_dir: Path) -> list[Path]:
     exist, in that order. Delete them with :func:`delete_plan` and ``collected=True``.
 
     It reads no status: its one caller, ``eval.cache_gc.gc_run``, collects only a run whose rows
-    are committed (the queue's ``GC``, P7). ``is_file`` follows a symlink, so a link is listed,
-    and the deleter then refuses it. Pure: deletes nothing."""
+    are committed (the queue's ``GC``, P7). ``is_file`` follows a symlink. So a link to a regular
+    file is listed, and the deleter then refuses it. A dangling link, or a link to a directory, is
+    not listed and stays, untouched. Pure: deletes nothing."""
     run_dir = Path(run_dir)
     return [run_dir / rel for rel in COLLECTED_CKPTS if (run_dir / rel).is_file()]
 
@@ -235,8 +238,10 @@ def check_plan(plan: Sequence[Path], run_dir: Path, *, collected: bool = False) 
     """Validate a whole deletion plan, and return its paths relative to ``run_dir`` (posix), or
     raise :class:`GcRefused` (a ``ValueError``) at the first path refused. Each path must be:
 
-    * inside ``run_dir``;
-    * outside any ``.failed.`` directory (evidence, 05:134-136);
+    * inside ``run_dir`` once resolved, so a symlinked parent (``ckpt/`` linked elsewhere) is
+      caught;
+    * outside any ``.failed.`` directory (evidence, 05:134-136), whether the name is
+      ``run_dir``'s own or its resolved one;
     * not a weights file;
     * a regular file, not a symlink.
 
@@ -252,7 +257,9 @@ def check_plan(plan: Sequence[Path], run_dir: Path, *, collected: bool = False) 
         if not rp.is_relative_to(root):
             raise GcRefused(f"gc: {p} is not inside {run_dir}")
         rel = rp.relative_to(root)
-        if rp.name in refused or any(FAILED_MARK in s for s in (root.name, *rel.parts)):
+        # the run dir's own name too: a link named "….failed.n" may resolve to a plain name
+        names = (run_dir.name, root.name, *rel.parts)
+        if rp.name in refused or any(FAILED_MARK in s for s in names):
             raise GcRefused(f"gc: refusing to delete {p} (weights or failed-attempt evidence)")
         if collected and rel.as_posix() not in COLLECTED_CKPTS:
             raise GcRefused(f"gc: {p} is not one of {', '.join(COLLECTED_CKPTS)}")

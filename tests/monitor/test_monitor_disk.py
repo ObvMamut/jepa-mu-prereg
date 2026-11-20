@@ -19,6 +19,7 @@ from jepa_mu.monitor.disk import (
     USAGE_HALT_B,
     USAGE_WARN_B,
     DiskState,
+    GcRefused,
     check,
     check_plan,
     collected_plan,
@@ -230,6 +231,11 @@ def test_collected_plan_and_its_rule(tmp_path):
     failed = _run(tmp_path, "p2-forda-b1-jepa-s1.failed.1", "done")
     with pytest.raises(ValueError, match="failed"):
         delete_plan(collected_plan(failed), failed, collected=True)
+    alias = tmp_path / "p2-forda-b1-jepa-s3.failed.2"  # X96 review M2: a failed-named link
+    alias.symlink_to(_run(tmp_path, "plainly-named", "done"), target_is_directory=True)
+    for rule in (True, False):
+        with pytest.raises(GcRefused, match="failed"):
+            check_plan([alias / "ckpt" / "prev.pt"], alias, collected=rule)
     with pytest.raises(ValueError, match="weights"):
         check_plan(plan, run)  # the other rules refuse ckpt/best.pt
     assert all(p.is_file() for p in (*plan, *kept, link / "ckpt" / "best.pt"))
