@@ -29,6 +29,18 @@ number on this page names its source. All budget figures are **projections at pl
 
 ## Measured after P1 (2026-11-20): read this first
 
+**Decided the same day.**
+- **The user's decisions:**
+  - the user delegated every reading on this page to Claude, and each was taken as recommended (gate ledger Entry 9);
+  - approved the disk plan (below);
+  - ruled G4 clean (Entry 11);
+  - approved amendment 1 (Entry 12).
+- **What followed:**
+  - the real G3 ran and matched the dry run byte for byte (Entry 10);
+  - amendment 1 was filed as `prereg-v1.1`.
+
+What this section said before those decisions follows.
+
 P1 is finished. Several projections on this page now have measured answers. The sections below
 still give the pre-P1 projections, because they explain how each figure is computed. Where they
 disagree, this section wins. Details are in the gate ledger, Entry 8 (`results/gate-ledger.md` in
@@ -45,8 +57,8 @@ the main checkout, uncommitted until you approve it).
   headroom is **(i) 48.6 h** (matrix 131.4 h ≤ 180) and **(ii) 86.1 h** (all-in 153.9 h ≤ 240).
   §1's 1.393 h at L0-B was the pre-P1 projection at planning rates, and it is superseded. This was
   a dry run only: it used this branch's unmerged code and copies of the inputs in a scratch
-  root, and it wrote nothing into the repository. The real G3 runs after the merge and after you
-  rule on the readings below.
+  root, and it wrote nothing into the repository. *Since then:* the real G3 ran on `phase3-grid`
+  and gave the same record, byte for byte (Entry 10).
 - **The bad news is now disk, not GPU time.** On the L0-A grid, the phase-gate disk projection is
   **97.5 GB against the 60 GB cap** in `research/constraints.md`: 46.7 GB in use now plus 50.8 GB
   for the 366 remaining runs. The per-run sizes are scaled from T26's rehearsal. The one measured
@@ -72,7 +84,9 @@ the main checkout, uncommitted until you approve it).
   | the smoke `.pt` files and §9.6 | 50.6 GB, just over the warn |
   | **the smoke `.pt` files, §9.6 and the spec'd prunes** | **43.2 GB, under the 50 GB warn** |
 
-  **Recommendation: approve all three before P2.** Delete the smoke `.pt` files, approve §9.6,
+  **Recommendation: approve all three before P2.** *Since then:* all three were approved.
+  - The smoke `.pt` files, `prev.pt` and P1's `last.pt` are deleted, 29.6 GB in all, and usage is 16.9 GB.
+  - §9.6 is implemented as Task X96, which merges onto `phase3-grid` after its review. Delete the smoke `.pt` files, approve §9.6,
   and let the spec'd prunes run (`prev.pt` now, P1's `last.pt` after G3). If you would rather
   keep checkpoints, raising the cap is the alternative. §9.6 could also be extended to the sweep
   points' `ckpt/last.pt` once their point record exists, which frees ≈ 6.8 GB more (that would be
