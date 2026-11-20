@@ -741,4 +741,57 @@ gate that covers its week.
   4. **G3:** run `tools/g3.py` on the merged code. It reads exactly the files above.
   5. The rare CPU last-bit divergence (06 §7.1; a second event on 2026-11-20). P1 ran on the GPU, whose resume test is bitwise, so P1 is unaffected.
 
-<!-- Next: Entry 9 — G3 (grid freeze, amendment 1), 05 G3. -->
+## Entry 9 — Pre-G3: the user delegates the Phase-3 readings; the disk decisions (2026-11-20)
+
+- **Event:** pre-G3 checkpoint. This is step 1, "Your answers", of `docs/superpowers/phase3-user-review.md`.
+- **Date (UTC):** 2026-11-20, about 12:40Z by the local clock.
+  - The offset was measured at 12:45:17Z local against GitHub's `Date: Fri, 20 Nov 2026 12:50:41 GMT`: **local ≈ 324 s behind**.
+  - Entry 7 measured ≈ 329 s.
+- **Decided by:** two parties.
+  - **The user**, for the merges, the push and the disk. The user answered a multiple-choice prompt.
+  - **Claude (the controller)**, for the readings, under the user's explicit delegation. **The user did not review the Phase-3 readings (page §2–§8) or §9.1–§9.8 item by item.**
+  - The prompt asked how to handle the readings. The user picked the option "Delegate to Claude", which read: "I take each review-page recommendation unchanged, record the delegation in the gate ledger as for Phase 2, then run the real G3 and draft amendment 1. Fastest, but the paper must disclose it."
+  - The paper must disclose that these confirmations were delegated, not reviewed.
+- **Evidence:**
+  - the page, and `src/jepa_mu/analysis/frozen.py` `READINGS` (30 entries), both at `phase3-grid` 994d794;
+  - the page's section "Measured after P1 (2026-11-20)".
+- **Outcome:** ruled.
+  - **Readings, all 30** (RD-A2–A4, A7–A9; RD-B1–B10; RD-C1–C6; RD-D1–D8): **confirmed as filed**, each the page's recommendation unchanged.
+    - No reading is rejected. So there is no rework task, and amendment 1 files the registry verbatim.
+    - RD-C1 stands as superseded by RD-D5, as filed.
+  - **§1.3** (G3 measures alternates when every tabular primary fails only on budget): confirmed as built. It is moot here: the G3 dry run (below) gives TAB ID ok for adult, helena and jannis.
+  - **§1.4** (how much G2 debugging): moot. G2 passed with 0.000 GPU-h of debugging (Entry 8).
+  - **§4.9** (the G3 rulings next to RD-D1–D8): confirmed as built.
+  - **§9.1:** A44's filed attentive-cost midpoint is kept.
+  - **§9.2:** as ruled (X8), D < 0.85 is printed and never applied. D = 0.906 (Entry 8), so it does not fire.
+  - **§9.3:** the environment baseline is re-recorded with `--replace` once Phase 3 is on `main`, before the P2 smoke.
+  - **§9.4:** the X12 design is accepted.
+  - **§9.5:** a halt's cause is read before any restart. `STAGE_TIMEOUT_S` is re-pinned from P2's measured `re_eval` wall time before P3.
+  - **§9.7:** R-T21c is accepted.
+  - **§10, the forced-plateau CPU mini-rehearsal of one P seed-0 final:** taken. It runs before P2 and is recorded in a later entry.
+  - **§9.6: approved by the user.** The user picked "Disk plan": "Delete the 446 smoke-test .pt files (22.2 GB; verdicts kept in results/smoke/*.json), approve §9.6 (delete ckpt/last.pt + best.pt of grid runs at gc), and run the spec'd prunes. Projected end-of-grid use: 43.2 GB instead of 97.5 GB."
+    - This replaces 06 §8.3's rule that finished runs keep `last.pt` and `best.pt`.
+    - Kept: `init.pt`, `primary.pt` and `hfix.pt`.
+    - P1's `ckpt/best.pt` is not covered by the approval and stays.
+    - The implementation lands before P2 and is recorded in a later entry.
+  - **Disk actions done (approved by the user):**
+    - **The smoke checkpoints.** All 446 `.pt` files under `runs/smoke/p1-79adaa881d46/` and `runs/smoke/p1-b3429ec3e026/` were deleted: 22.229 GB, 10^9 B. 112 MB of logs and records remain there. The smoke verdicts stay in `results/smoke/p1.json` and `results/smoke/p1-79adaa881d46-FAILED.json`, committed in 43edef9.
+    - **The Phase-2 rule.** `tools/gc.py --apply` (02:844, `ckpt/prev.pt` of done runs) deleted 13 `prev.pt` files, 1,662,550,060 B, with one `gc` event per run. The dry run listed exactly those 13 files, and only `prev.pt`.
+    - **The pilot `last.pt` prune** (06 §8.3, after gate 3) waits for G3's record.
+  - **The user approved committing Entries 7 and 8 and fast-forwarding `main`.** Both are done: `main` is at 2d24a5d, and the `p1-run` worktree and branch are removed.
+  - **The user did not approve merging Phase 3 into `main`, or the push.** Neither is done.
+    - `main` was merged into `phase3-grid` instead, as 320a081. Its only conflict, `tests/train/test_train_resume.py`, resolved to the branch's own version: b3429ec's fix was already on the branch.
+    - So G3 runs on `phase3-grid`: the code and the committed P1 inputs that a later fast-forward of `main` would carry, with `runs/` read from the main checkout.
+- **What the controller saw before this entry:**
+  - a G3 dry run of `tools/g3.py` in a scratch root, read-only on `runs/`: L0-A, headroom (i) 48.559 h and (ii) 86.089 h;
+  - the phase-gate disk projection: 97.5 GB.
+
+  The readings were filed during Phase 3, before any P1 measurement existed, and are confirmed unchanged. So the dry run could not have moved them.
+- **Records:** this entry, the page, and `.superpowers/sdd/2026-11-19-phase3-grid-stack/progress.md` (git-ignored scratch).
+- **Commit / tag:** "ledger: entry 9 — pre-G3 delegation and disk decisions", on `phase3-grid`. It relies on 320a081 (`main` 2d24a5d merged), 994d794 and the tag `prereg-v1`.
+- **Open items carried forward:**
+  1. **The user:** merge `phase3-grid` into `main`, then push. The environment baseline is then re-recorded (§9.3).
+  2. **The user, root only:** Entry 7's items 5 (driver and kernel hold), 6 (chrony) and 9 (`dmesg`).
+  3. **Claude:** implement §9.6 and run the forced-plateau mini-rehearsal before P2.
+
+<!-- Next: Entry 10 — G3 (grid freeze, amendment 1), 05 G3. -->
