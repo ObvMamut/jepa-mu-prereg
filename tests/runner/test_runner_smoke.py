@@ -592,13 +592,16 @@ def test_preflight_timeout_is_a_crash(tmp_path, monkeypatch, capsys):
     assert "hung" in capsys.readouterr().out
 
 
-def _trained_dir(tmp_path: Path, *, peak, device: str, loss="0.5", stopped_by="max_steps"):
-    """A finished-looking smoke child's run directory (what child 2 leaves behind)."""
+def _trained_dir(tmp_path: Path, *, peak, device: str, loss="0.5", stopped_by="max_steps",
+                 rows=None):  # fmt: skip
+    """A finished-looking smoke child's run directory (what child 2 leaves behind). ``rows``:
+    ``(train_loss, val_metric)`` per epoch, in place of the one row ``(loss, "0.25")``."""
     d = tmp_path / TIMING
     d.mkdir(parents=True)
     run.write_status(d, run_id=TIMING, state="done", exit_code=0)
     log = CsvLog(d / "train_log.csv", ("epoch", "step", "train_loss", "val_metric"))
-    log.append({"epoch": 1, "step": 4, "train_loss": loss, "val_metric": "0.25"})
+    for e, (tl, vm) in enumerate(rows or [(loss, "0.25")], start=1):
+        log.append({"epoch": e, "step": 4 * e, "train_loss": tl, "val_metric": vm})
     event(d, "resume", "trainer", loaded_from="last", epoch=1, step=1, gpu_s=0.5)
     summary = {"stopped_by": stopped_by, "peak_vram_bytes": peak, "device": device}
     (d / "train_summary.json").write_text(json.dumps(summary), encoding="utf-8")
@@ -629,6 +632,39 @@ def test_trained_checks(tmp_path):
     (d / "events.jsonl").unlink()  # child 2 started fresh: no resume
     fields, errors = smoke.trained_checks(d, "cpu")
     assert fields["resumed"] is False and any("resume" in e for e in errors)
+
+
+def test_trained_checks_sweep_validates_only_at_its_stop(tmp_path):
+    """C G-8 (02:557): a sweep decides its stop before validating and validates only at the
+    stopping epoch, so every earlier row logs an empty ``val_metric`` by design, never a
+    divergence. The 2026-11-20 P2 smoke failed all 18 shapes on exactly those blanks. A sweep
+    passes with blanks before a finite last row; anything else about its log still fails."""
+    swept = [("0.9", ""), ("0.8", ""), ("0.7", "0.6")]
+
+    def check(name, rows, *, sweep):
+        return smoke.trained_checks(_trained_dir(tmp_path / name, peak=None, device="cpu",
+                                                 rows=rows), "cpu", sweep=sweep)  # fmt: skip
+
+    fields, errors = check("ok", swept, sweep=True)
+    assert errors == [] and fields["finite"] is True
+    for name, rows, sweep in (
+        ("not-a-sweep", swept, False),  # every other run validates every epoch
+        ("stop-blank", [("0.9", ""), ("0.8", "")], True),  # the stop must validate
+        ("stop-nan", [("0.9", ""), ("0.8", "nan")], True),
+        ("mid-validated", [("0.9", "0.7"), ("0.8", "0.6")], True),  # off-design: fails loudly
+        ("loss-blank", [("", ""), ("0.8", "0.6")], True),  # train_loss: every row, every kind
+    ):
+        fields, errors = check(name, rows, sweep=sweep)
+        assert fields["finite"] is False and any("train_log.csv" in e for e in errors), name
+
+
+def test_targets_know_their_sweep_base_runs():
+    """The flag comes from the base run's frozen config: every P2 base run is a sweep point (no
+    shape row in the grid), and no P1 base run is a sweep."""
+    p2 = smoke.smoke_targets("p2")
+    assert len(p2) == 18 and all(t.sweep for t in p2)
+    assert all(parse_run_id(t.row.run_id).suffix == "lrA" for t in p2)
+    assert not any(t.sweep for t in smoke.smoke_targets("p1"))
 
 
 def test_shape_determinism_counts_the_events_of_both_children(tmp_path):

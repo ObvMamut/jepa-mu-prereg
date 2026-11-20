@@ -38,7 +38,9 @@ What one shape goes through
    reached its stopping checkpoint (a restart from it replays only the stop). So every shape
    exercises a kill and a resume, deterministically: the kill is keyed on a file, not a timer.
 3. **Checks**: child 2 exits 0 with status ``done``, it resumed, every ``train_loss`` and
-   ``val_metric`` in ``train_log.csv`` is finite and the run stopped at its horizon; on CUDA the
+   ``val_metric`` in ``train_log.csv`` is finite (a sweep base run, every P2-P5 shape's,
+   validates only at its stop: its earlier ``val_metric`` are empty, C G-8) and the run stopped
+   at its horizon; on CUDA the
    run-wide ``train_summary.peak_vram_bytes`` is within the envelope (below).
 4. **Feature cache + 1 probe fit** (06:737; A §1 item 19), in the probe child (below), from the
    run's ``primary.pt``, on the evaluation code the grid runs for the shape's arm, on
@@ -260,10 +262,12 @@ class SmokePreflightCrashed(RuntimeError):
 
 @dataclass(frozen=True)
 class SmokeTarget:
-    """One shape and its base run's queue row."""
+    """One shape and its base run's queue row. ``sweep``: the base run is a sweep point (its
+    frozen config's ``run.kind``), which validates only at its stop (C G-8; :func:`trained_checks`)."""
 
     shape: Shape
     row: q.QueueRow
+    sweep: bool = False
 
 
 # --------------------------------------------------------------------------- the shape list
@@ -304,7 +308,7 @@ def _targets_from_rows(
                 "a smoke reads the frozen layer only, so its base rows need at most "
                 "compute_cap_gpu_s (R-T21b)"
             )
-        targets.append(SmokeTarget(shape, base))
+        targets.append(SmokeTarget(shape, base, configs[base.run_id].run.kind == "sweep"))
     if phase == "p1":
         for slot in P1_SLOTS:  # the p1b S-pilot shape (pool_slug = dataset for a slot's runs)
             shape = (slot, "b1", "sup")
@@ -607,10 +611,17 @@ def _read_events(path: Path) -> list[dict]:
     return [json.loads(ln) for ln in complete_lines(path.read_bytes())] if path.is_file() else []
 
 
-def trained_checks(run_dir: Path, device_type: str) -> tuple[dict, list[str]]:
+def trained_checks(
+    run_dir: Path, device_type: str, *, sweep: bool = False
+) -> tuple[dict, list[str]]:
     """``({finite, resumed, peak_vram_bytes}, errors)`` for a shape's run directory after child
     2 (module docstring, step 3). ``finite`` covers the logged losses and the stop reason; the
-    probe step adds the features' finiteness."""
+    probe step adds the features' finiteness.
+
+    Every row's ``train_loss`` must be finite. Every row's ``val_metric`` must be too, except for
+    a ``sweep`` run: a sweep validates only at its stopping epoch (C G-8, 02:557), so its last
+    row's ``val_metric`` must be finite and every earlier row's must be empty, as the trainer
+    logs it. A sweep that validated mid-run is off-design and fails like a non-finite value."""
     run_dir, errors = Path(run_dir), []
     state = (run.read_status(run_dir) or {}).get(run.F_STATE)
     if state != "done":
@@ -623,11 +634,17 @@ def trained_checks(run_dir: Path, device_type: str) -> tuple[dict, list[str]]:
     if not resumes:
         errors.append("no resume event with loaded_from: child 2 did not resume")
     rows = _read_rows(run_dir / "train_log.csv")
-    finite = bool(rows) and all(
-        _finite_cell(r["train_loss"]) and _finite_cell(r["val_metric"]) for r in rows
-    )
+    if sweep:  # blanks before the stop, by design; the stop itself must validate
+        vals_ok = bool(rows) and all(r["val_metric"] == "" for r in rows[:-1])
+        vals_ok = vals_ok and _finite_cell(rows[-1]["val_metric"])
+    else:
+        vals_ok = all(_finite_cell(r["val_metric"]) for r in rows)
+    finite = bool(rows) and vals_ok and all(_finite_cell(r["train_loss"]) for r in rows)
     if not finite:
-        errors.append(f"train_log.csv: {len(rows)} rows, a train_loss or val_metric not finite")
+        rule = " (a sweep: val_metric empty before its stop, finite at it)" if sweep else ""
+        errors.append(
+            f"train_log.csv: {len(rows)} rows, a train_loss or val_metric not finite{rule}"
+        )
     summary_path = run_dir / run.SUMMARY_FILE
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
     stopped_by = summary.get("stopped_by")
@@ -1007,7 +1024,7 @@ class _Smoke:
             if child == 2 and a.rc != 0:
                 res.errors.append(f"child 2 exit {a.rc}: {a.status.get(run.F_EXIT_CAUSE)}")
         res.train_wall_s = sum(walls)
-        fields, errors = trained_checks(res.run_dir, self.device)
+        fields, errors = trained_checks(res.run_dir, self.device, sweep=res.target.sweep)
         res.finite, res.resumed = fields["finite"], fields["resumed"]
         res.peak_vram_bytes = fields["peak_vram_bytes"]
         res.errors += errors
