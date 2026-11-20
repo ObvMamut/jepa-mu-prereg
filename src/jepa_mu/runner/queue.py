@@ -909,8 +909,9 @@ def stage_command(run_dir: Path, *, results_root: Path | None = None) -> list[st
     """``RE_EVAL``'s argv: ``nice -n 10`` + ``sys.executable -I -m jepa_mu.eval.stage cpu RUN_DIR``,
     plus ``--root ROOT`` when a root is given (R6, R21).
 
-    The queue's own interpreter, not ``uv run`` (review M8): the queue already runs in the repo
-    venv (PF06 checks its prefix), and ``uv run --frozen --no-sync`` would only pass through to
+    The queue's own interpreter, not ``uv run`` (review M8): ``tools/runqueue.py`` refuses to
+    start outside the repo venv (final re-review N1; PF06 checks only the preflight's and the
+    train child's interpreters), and ``uv run --frozen --no-sync`` would only pass through to
     that same python. Without uv in between, ``nice`` execs the interpreter, so the stage's pid
     is Python's own and :meth:`_Queue.stop_stage`'s SIGTERM reaches it whatever uv version is
     installed (uv is not pinned by ``uv.lock``)."""

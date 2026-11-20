@@ -649,6 +649,7 @@ def test_disk_projection_measured_median_and_t26_estimate(tmp_path):
     assert "`b1` P final: 1 remaining" in text and "measured: median of 3 finished runs" in text
     assert "`b2` P final continuing: 1 remaining" in text
     assert "estimated: T26's forda b1 bytes x each cell's parameter count" in text
+    assert "estimated classes leave out logs, eval records and sweep-point feature caches" in text
 
 
 def test_disk_projection_not_available_without_runs_or_recipe(tmp_path):

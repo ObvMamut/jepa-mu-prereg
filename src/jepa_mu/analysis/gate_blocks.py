@@ -945,6 +945,11 @@ def disk_lines(d: DiskProjection) -> list[str]:
             for c in d.classes
         ),
     ]
+    if d.estimated:
+        lines.append(
+            "estimated classes leave out logs, eval records and sweep-point feature caches "
+            "(≤ 1.56 GB over the grid, 06 Flag 26)"
+        )
     if p > USAGE_HALT_B:
         lines.append(
             f"{TODO}: free disk before the halt stops the grid (user page §9.6's checkpoint "

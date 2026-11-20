@@ -2058,6 +2058,27 @@ def test_runqueue_cuda_refuses_any_root(tmp_path, capsys):
         assert "refusing --root with --device cuda" in capsys.readouterr().err
 
 
+def test_runqueue_refuses_a_foreign_interpreter(capsys):
+    """Final re-review N1: since M8 the CPU stage runs the queue's own interpreter, and PF06
+    checks only the preflight's and the train child's, so a queue started outside the repo
+    venv would evaluate with other packages. The tool refuses it before anything runs; the
+    repo venv itself (this test's interpreter) is not refused."""
+    tool = _load_tool("runqueue")
+
+    def no_exec(*a):
+        raise AssertionError("must not re-exec a refused queue")
+
+    def no_run(*a, **kw):
+        raise AssertionError("must not run a refused queue")
+
+    cuda = ["--queue", str(P1A), "--lid", "allow", "--device", "cuda"]
+    rc = tool.main(cuda, environ={}, which=lambda n: "/x", execvpe=no_exec, run=no_run,
+                   prefix="/usr")  # fmt: skip
+    assert rc == 2
+    assert "refusing to run the queue under /usr" in capsys.readouterr().err
+    assert Path(sys.prefix).resolve() == (REPO / ".venv").resolve()  # the default passes
+
+
 # ----------------------------------------------------------------- rows_state and reconcile
 
 

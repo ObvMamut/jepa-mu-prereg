@@ -1670,8 +1670,9 @@ to `results.csv` and its pooled feature arrays are deleted.
 
 - It never resumes: `gc` is a done state, and the queue looks at `ckpt/` only for a dead
   running or evaluating run.
-- Re-evaluation (the CPU stage and P7) reads the feature cache, or re-extracts from
-  `primary.pt` / `hfix.pt`, never from `ckpt/last.pt` (`eval.stage`, G-A14).
+- Re-evaluation never reads `ckpt/`. The CPU stage and P7 read the feature cache; only the
+  GPU stage extracts features, and it reads `primary.pt` / `hfix.pt`, never `ckpt/last.pt`
+  (`eval.stage`, G-A14).
 - No code reads `ckpt/best.pt`. It is written for readers, and `primary.pt` holds the same
   best weights.
 - The scorecard reads the summaries and `mediators.jsonl`; `lrsel` and `cap` read the point

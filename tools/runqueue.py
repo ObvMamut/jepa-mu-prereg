@@ -100,9 +100,23 @@ def main(
     which: Callable[[str], str | None] = shutil.which,
     execvpe: Callable[[str, list[str], dict[str, str]], object] = os.execvpe,
     run: Callable[..., int] | None = None,
+    prefix: str | None = None,
 ) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parse_args(argv)  # a missing --lid is an argparse error: exit 2
+    venv = REPO_ROOT / ".venv"
+    prefix = sys.prefix if prefix is None else prefix
+    if Path(prefix).resolve() != venv.resolve():
+        # The CPU stage runs this interpreter (queue.stage_command, review M8), so a queue
+        # started outside the repo venv would evaluate with other packages; PF06 only checks
+        # the preflight's and the train child's interpreters (final re-review N1).
+        print(
+            f"refusing to run the queue under {prefix}: start it in the repo venv {venv} "
+            "(uv run --frozen --offline --no-sync python tools/runqueue.py ...), which the CPU "
+            "stage inherits.",
+            file=sys.stderr,
+        )
+        return 2
     if args.device == "cpu" and _same_file(REPO_ROOT / args.budget, REPO_ROOT / REAL_LEDGER):
         print(
             "refusing --device cpu with the real ledger results/budget.csv: a CPU run's meter "
