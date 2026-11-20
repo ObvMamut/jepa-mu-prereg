@@ -627,4 +627,118 @@ gate that covers its week.
      - 07 Flags 19a/19b, now the A57/A58 glosses (prereg §16.4 items 1–2).
   5. **Phase 2 planning** (the GPU training stack) starts with the user.
 
-<!-- Next: Entry 7 — G2 (pilot P1 + smoke pair + thermal re-bench), 05 §5.1–§5.2. -->
+## Entry 7 — Pre-G2: the user delegates the Phase-2 review; P1 go-live decisions (2026-11-19)
+
+- **Event:** pre-G2 checkpoint (go-live of the first GPU run).
+- **Date (UTC):** 2026-11-19, about 19:55Z by the local clock (local ≈ 329 s behind GitHub, measured below).
+- **Decided by:** Claude (the controller), under the user's explicit delegation. **The user did not review prereg §16.4 items 1–18 or `docs/superpowers/phase2-user-review.md` items 1–12 item by item.**
+  - Claude first explained why the GPU stop existed.
+  - The user then wrote, verbatim: "bro change the rule, u can use what ever u want gpu and  pu".
+  - Each decision below is the page's own recommendation, taken unchanged.
+  - The paper must disclose that these confirmations were delegated, not reviewed.
+- **Evidence:**
+  - `docs/superpowers/phase2-user-review.md` at `main` 79adaa8;
+  - `prereg/preregistration.md` §16.4;
+  - the checks recorded under Outcome.
+- **Outcome:** ruled. P1 goes live on `main` at 79adaa8 (Phase 2 as merged and pushed).
+  - **Items 1–3** (G1 confirmations §16.4 1–18; readings R5, R6, R9; P1 additions R16): **confirmed**, the page's default. No amendment-0 is needed.
+  - **Item 4 (lid):** `--lid inhibit`. That the inhibitor was granted is checked with `elogind-inhibit --list` once the queue is up, and recorded in a later entry.
+  - **Item 5 (driver and kernel hold): not applied.** `sudo` needs a password and none is available to Claude. PF11 still fails closed: a driver or kernel change blocks the queue until a new baseline and a ledger entry. Driver at go-live: 595.112.07; kernel 6.18.63_1.
+  - **Item 6 (clock): chrony not installed.** It needs root, and it is a system service that only the user starts. The alternative was taken instead: measure the offset at each gate.
+    - 2026-11-19: local `19:56:24Z`–`19:56:25Z` against GitHub's `Date: Thu, 19 Nov 2026 20:01:53 GMT`, so **local ≈ 329 s behind**.
+    - Entry 6 measured ≈ 328 s, so the drift is about 1 s/day.
+  - **Item 7 (queue start):** by hand, which here means a detached process started by Claude. It is not a runit service.
+  - **Item 8 (TensorBoard):** the drop is confirmed.
+  - **Item 9 (kernel log for the 2026-11-19 CPU divergence): not read.** `dmesg` needs root (`kernel.dmesg_restrict = 1`). The page's fallback applies: proceed, with the bitwise resume test kept, and the P1 smoke's GPU determinism test as the guard. **Open for the user**, together with the reboot caveat.
+  - **Items 10–12:** item 10 is before P2, not P1. Items 11 and 12 are optional and left as ruled. An out-of-memory P1 row stops for the manual micro-batch retry.
+  - **Order of operations:**
+    1. `env_baseline --record`.
+    2. The P1 smoke on CUDA.
+    3. The queue, started only once the machine is quiet and the GPU reads within 2 °C of a quiet-machine idle.
+       - Why: at go-live the GPU read 66 °C "idle" with the CPU at load ≈ 6 from Phase-3 agent jobs. The first row is the thermal re-bench, whose cold window sizes the tabular caps (page step 5).
+       - While P1 runs, Claude keeps heavy CPU work off the machine, because P1's timing rows price the G3 grid.
+- **What happened at go-live (UTC):**
+  - **Baseline.** `env_baseline --record` ran at 19:56:59Z: fingerprint `8d6376bccf12`, driver 595.112.07, CUDA 13.2, cuDNN 9.26.0.51.
+  - **Smoke #1** on `main` 79adaa8, 19:57Z, **FAIL**.
+    - All 50 shapes were ok: finite, resumed, 0 determinism warnings, peak 1.83 GiB.
+    - The GPU resume test failed on `ckpt/last.pt` `counters.peak_vram_bytes`: 495681024 vs 496598528 B (forda b2). Every weight, optimizer state, RNG state, stopper, log column and mediator was bitwise equal.
+    - Ruled a test defect, not a study finding. A resumed process has its own allocator history, so the run-wide peak is a machine measurement, like `TIMING_COLUMNS`. On the CPU it is 0, which is why the CPU suite never saw it.
+    - The fix is the test-only commit b3429ec "fix(test): resume equivalence excludes the machine counter peak_vram_bytes", on branch `p1-run` (= `main` + 1). `main` itself was left untouched; merging is the user's call.
+    - The failed record is kept as `results/smoke/p1-79adaa881d46-FAILED.json`.
+  - **Smoke #2** on b3429ec, 20:30Z, **PASS**: 50/50 shapes, 0 determinism warnings, GPU resume determinism ok, max peak VRAM 1.832 GiB.
+  - **Cool-down.** GPU plateau 48–49 °C at load 0.3–0.5 (`runs/cooldown-p1.log`).
+  - **P1 queue.** Started 21:02:27Z at 49 °C, commit b3429ec, 53 rows, `--lid inhibit`. `elogind-inhibit --list` shows `jepa-mu … sleep:idle:handle-lid-switch … block`, so item 4's inhibitor was granted.
+- **Records:** this entry; `results/env_baseline.json`, `results/smoke/p1.json` and `results/budget.csv` as they are written.
+- **Commit / tag:** "ledger: entry 7 — pre-G2 delegation and P1 go-live", on `p1-run`, then fast-forwarded into `main`. The user approved this on 2026-11-20.
+  - It stayed uncommitted in `results/`, outside PF01's scope, while P1 ran, because the queue stops on any `HEAD` change.
+  - It relies on `main` 79adaa8, `p1-run` b3429ec and tag `prereg-v1` (21ffbdc6…).
+- **Open items carried forward:**
+  1. **The user:** re-read the delegated confirmations, items 1–3 and §16.4 1–18. Rejecting one now costs an amendment that names the P1 runs already made.
+  2. **The user:** the kernel-log check (item 9), the driver hold (item 5) and chrony (item 6), all of which need root.
+  3. **G2:** the P1 outcome, Entry 8.
+
+<!-- Next: Entry 8 — G2 (pilot P1 + smoke pair + thermal re-bench), 05 §5.1–§5.2. -->
+<!-- (superseded) Next: Entry 7 — G2 (pilot P1 + smoke pair + thermal re-bench), 05 §5.1–§5.2. -->
+
+## Entry 8 — G2: pilot P1, smoke pair and thermal re-bench (2026-11-20)
+
+- **Event:** G2 (go/no-go after the pilot, 05 G2).
+- **Date (UTC):** 2026-11-20, P1 ran 2026-11-19 21:02:27Z to 2026-11-20 04:24:10Z. The local clock was ≈ 327 s behind GitHub (02:31:59Z local against `Date: Fri, 20 Nov 2026 02:37:26 GMT`), against 329 s in Entry 7.
+- **Decided by:** mechanical rule. The pass statistic is the user's decision of 2026-11-18 (closure Q8), as built in `analysis.p1.g2_verdict`. The controller (Claude) ran it, and the user has not yet reviewed this entry.
+- **Evidence:**
+  - the run directories `runs/p1-*`;
+  - `results/p1/p1_rates.csv` (50 rows, sha256 `505342f6d467e396ccdc38f8e755830c6519c563c881a93808964545c91bc76c`), `results/p1/thermal_baseline.json`, `results/p1/thermal_rebench.csv`, `results/p1/eval_timing.json`, `results/p1/tab_caps.json` and `results/p1/gpu_log.csv`;
+  - `results/budget.csv`, `results/gpu_log_all.csv` and the queue consoles `runs/p1a-console.log` and `runs/p1b-console.log`.
+- **Outcome:** pass. All three conditions hold, with no non-gating note.
+  - **Smoke pair** (`p1-cifar100-b1-jepa-s0-mulo` / `-muhi`, Case 1 under 07 D13):
+
+    | | `-mulo` | `-muhi` |
+    |---|---|---|
+    | 75 epochs, `stopped_by = epoch_cap`, finite losses | yes | yes |
+    | early-rank slope, epochs 0–5 | 0.46642935554415266 | **0.902481861894439** |
+    | realized unstable count at epoch 5 | 20 | **70** |
+    | `class_agrees` (step-0 draw; recorded, never gates) | true | true |
+
+    Both comparisons are strict, and both hold with wide margins. The smoke pair reproduces the home-regime direction, so G2 finds no sign that our μ code is wrong.
+  - **G2 debugging** (`row2/g2-debug`): 0.000 h of the 10 GPU-h escalation limit, so no escalation is due. G2 passed without debugging, so 05's "which reading the debugging supports" (our code is wrong, or the theory's own scope on images, K.2) is none.
+  - The mechanical fields above were cross-checked against `tools/gate_block.py g2` (Phase 3 code, run read-only on these files), which renders the same values.
+  - **All 8 slots measured.** The 8 timing runs (b1, Arm P, 30 epochs, `epoch_cap`) all finished. No slot failed to download or parse, so no alternate is substituted. Median full-protocol epoch time over epochs 6–30: forda 2.38 s, elecdev 3.67, pendigits 4.53, adult 13.82, audiomnist 25.13, helena 26.66, jannis 57.47, sc35 95.85; the smoke pair (cifar100) 45.02 s.
+  - **Memory.** Every one of the 50 rate rows ran at micro-batch 256. The maximum peak was 1.832 GiB, so the micro-batch ladder was never needed and M4 is not required.
+  - **Thermal re-bench** (row 0, cold start at 49 °C):
+    - D = late/cold = 0.90592040268: cold 1355.43 img/s at 1222 MHz, late 1227.91 img/s, 349 windows of 10 s. D ≥ 0.85, so the X8 rule does not fire.
+    - Under sustained load the GPU sat in software thermal slowdown (NVML reason `0x20`) in 1821 of 2177 samples over the whole of P1. There was no hardware slowdown, the maximum was 82 °C, and AC was online throughout. Every P1 rate was measured in this same regime.
+  - **Tabular time caps** (`analysis.p1.tabular_caps` at that D): adult 399, helena 206, jannis 91 epochs. All are ≥ 50, so all three are feasible.
+  - **Arm S plateau pilots (`p1b`, 8 rows).** Every pilot stopped at a plateau, below its ceiling: forda 119, elecdev 109, pendigits 102, sc35 48, audiomnist 27, adult 60, helena 39, jannis 22 epochs.
+- **Interruption (controller-caused, disclosed).**
+  - At 03:03:11Z the kernel OOM killer SIGKILLed `p1-sc35-b1-sup-s0` (exit 137, attempt 1). The cause was a CPU test campaign Claude ran beside the queue: 4 parallel loops of two-process CPU training tests took available memory from ≈ 17 GB to 5.8 GB on a machine with no swap.
+  - The queue counted the crash, backed off 30 s and relaunched. The run resumed from `ckpt/last.pt` at epoch 17, dropping the partial epoch-18 log row, and finished at its plateau (epoch 48) on attempt 2.
+  - About one epoch (≈ 1 min of GPU) was lost, and 1 of 3 resumes was used.
+  - The resume is the path the P1 smoke's GPU bitwise resume test certifies, so the recorded plateau epoch is expected to equal an uninterrupted run's. It was not re-run to check.
+- **Budget** (`results/budget.csv`, wall hours charged):
+
+  | Category | Hours |
+  |---|---|
+  | `row3/rebench` | 1.002 |
+  | `row2/smoke-pair` | 1.923 |
+  | `row1/timing` | 2.000 |
+  | `row1/shape` | 0.271 |
+  | `row1/eval` | 0.036 |
+  | `row1/s-pilot` | 1.887 (9 rows, the counted crash included) |
+  | `reserve/phase-smoke` | 0.848 (both phase smokes) |
+  | **Total** | **7.968 GPU-h of 300 (2.7 %)** |
+
+  The roadmap's M3 line planned ≈ 10.4.
+- **Commits:**
+  - P1a ran on `p1-run` b3429ec (= `main` 79adaa8 plus the test-only fix of Entry 7).
+  - `p1b` ran on 8dc10f3, "p1b: the 8 Arm S plateau pilots …", which adds only the 8 configs, `configs/queues/p1b.csv` and the manifest's 8 new lines. The 51 p1a lines are unchanged.
+  - The controller ruled that 8dc10f3 needs no new phase smoke: it has no code diff from the smoke-tested b3429ec, the smoke covered every `(slot, b1, sup)` shape, and 05 §1.5 generates `p1b` mid-P1 by design.
+- **Records:** this entry and the files under Evidence; the SDD ledger `.superpowers/sdd/2026-11-19-phase3-grid-stack/progress.md` (git-ignored).
+- **Commit / tag:** "ledger: entry 8 — G2 passed (pilot P1)", on `p1-run` right after Entry 7's commit, then fast-forwarded into `main`. The user approved this on 2026-11-20. It relies on `p1-run` b3429ec and 8dc10f3, `main` 79adaa8 and the tag `prereg-v1`.
+- **Open items carried forward:**
+  1. **The user:** Entry 7's open items (the delegated confirmations; the kernel log, driver hold and chrony, which need root).
+  2. **The user:** merge `p1-run` into `main`, then `phase3-grid`. The Phase 3 merge means re-recording the environment baseline (`env_baseline --record --replace`) before P2 (R13).
+  3. **The user:** confirm or reject the Phase-3 readings (`docs/superpowers/phase3-user-review.md`) before G3 and amendment 1.
+  4. **G3:** run `tools/g3.py` on the merged code. It reads exactly the files above.
+  5. The rare CPU last-bit divergence (06 §7.1; a second event on 2026-11-20). P1 ran on the GPU, whose resume test is bitwise, so P1 is unaffected.
+
+<!-- Next: Entry 9 — G3 (grid freeze, amendment 1), 05 G3. -->

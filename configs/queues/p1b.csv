@@ -1,0 +1,9 @@
+order,run_id,kind,depends_on,max_resumes,budget_category
+0,p1-forda-b1-sup-s0,train,,3,row1/s-pilot
+1,p1-elecdev-b1-sup-s0,train,,3,row1/s-pilot
+2,p1-pendigits-b1-sup-s0,train,,3,row1/s-pilot
+3,p1-sc35-b1-sup-s0,train,,3,row1/s-pilot
+4,p1-audiomnist-b1-sup-s0,train,,3,row1/s-pilot
+5,p1-adult-b1-sup-s0,train,,3,row1/s-pilot
+6,p1-helena-b1-sup-s0,train,,3,row1/s-pilot
+7,p1-jannis-b1-sup-s0,train,,3,row1/s-pilot
