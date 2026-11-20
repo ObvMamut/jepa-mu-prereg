@@ -1114,4 +1114,36 @@ gate that covers its week.
      - the P2 smoke;
      - start P2. The user approved this start on a passing smoke and a cool GPU.
 
-<!-- Next: Entry 13 — pre-P2: merge, push receipt, baseline, P2 smoke, P2 go-live. -->
+## Entry 13 — Cohort boundary: the environment baseline is re-recorded for the Phase-3 code (2026-11-20)
+
+- **Event:** a cohort boundary (06 D14; Phase-3 review page §9.3, ruling R13). This entry comes first, as `tools/env_baseline.py` requires; the replacement's reason cites it.
+- **Date (UTC):** 2026-11-20, before the replacement and before any P2 run.
+- **Decided by:** the user.
+  - **The authorization.** The user answered **"Yes, start P2 (Recommended)"**: "Start P2 automatically after a passing smoke, with --lid inhibit, and monitor it like P1. Any failure stops it and I report." Claude put that question as covering three steps: re-record the baseline (§9.3), run the P2 smoke, and start P2.
+  - **Who runs `--record`.** Page §9.3 says "Claude never runs `--record`". The user lifted that restriction on 2026-11-19 (Entry 7), and Claude recorded the first baseline under that lift.
+- **Why the fingerprint changed.**
+  - Phase 3 pins the CPU stage's probe threads, `eval.protocol.CPU_PROBE_THREADS` = 4 (digest A G-A17), because the probe fits' result bits depend on the thread count. That value is a field of `env_fingerprint`.
+  - The P1 baseline was recorded on the Phase-2 code (fingerprint `8d6376bccf12`, 2026-11-19T19:56:59Z; Entry 7), where the field was `None`.
+  - A read-only `tools/env_baseline.py` on `0917565` gives fingerprint `b53193c155ca`, and **the only changed field is `cpu_probe_threads`**. Everything else is unchanged: Python 3.12.12, torch 2.15.0+cu132, driver 595.112.07, CUDA 13.2, cuDNN 9.26.0.51, the GPU, the pinned package versions, and `uv.lock` `34a206935d75…`.
+- **The two cohorts.**
+  - **Cohort 1** is P1 and its smoke (including `p1b`), under `8d6376bccf12`.
+  - **Cohort 2** is every later run, P2 onward, under the new baseline.
+  - P1's runs are pilots and none is grid data, so no grid result spans the boundary. The GPU training environment itself is the same in both cohorts.
+- **What came before it (pre-P2 work on `phase3-grid`, now on `main`).**
+  - **§9.6** was reviewed and merged (Task X96: `06831e6`, `e31c1be`).
+  - **The forced-plateau CPU rehearsal** passed (Task X97, run 3, cap 60).
+    - The plateau fired at epoch 27, and the continuation ran to H_fix = 60.
+    - The H_fix rows were written; the kill came during the continuation, and the run resumed from `ckpt/last.pt`.
+    - Killed and reference runs were bitwise identical, and §9.6's GC deleted a real `prev.pt`.
+  - **Test fixes, test files only.** Twelve stale tests read live study state (Task X98 `263b94d`; Task X99 `e21716d`, `0917565`). No code defect was found.
+  - **The smoke tool.** `tools/smoke.py` took only `--phase p1`; it now takes every phase that trains, P1–P6 (`77b1084`).
+  - **`make check` on `0917565`:** ruff check clean, 254 files formatted, 2431 passed, 3 deselected (the network tests), rc 0.
+  - **`main` fast-forwarded** from `2d24a5d` to `0917565`, local. Every line of `MANIFEST-v1.1` verifies in the main checkout.
+- **Outcome:** the replacement runs next, with reason "Phase-3 code pins cpu_probe_threads = 4 (G-A17); cohort boundary, gate ledger Entry 13". Its new fingerprint, `recorded_utc` and commit are filled in below once written.
+- **Records:** this entry; `results/env_baseline.json` once replaced. The P1 baseline stays in git history (`43edef9`).
+- **Open items carried forward:**
+  1. The P2 smoke (18 shapes, charged to `reserve/phase-smoke`).
+  2. The push to the private remote (`main`, `phase3-grid`, `prereg-v1.1`), with GitHub's receipt time as amendment 1's external timestamp.
+  3. The P2 go-live. These are recorded in Entry 14.
+
+<!-- Next: Entry 14 — P2 smoke, push receipt, P2 go-live. -->
