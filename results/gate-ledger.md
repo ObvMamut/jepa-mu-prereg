@@ -794,4 +794,124 @@ gate that covers its week.
   2. **The user, root only:** Entry 7's items 5 (driver and kernel hold), 6 (chrony) and 9 (`dmesg`).
   3. **Claude:** implement §9.6 and run the forced-plateau mini-rehearsal before P2.
 
-<!-- Next: Entry 10 — G3 (grid freeze, amendment 1), 05 G3. -->
+## Entry 10 — G3: grid freeze at L0-A (2026-11-20)
+
+
+- **Event:** G3
+- **Date (UTC):** 2026-11-20. `tools/g3.py` ran at 12:45:52–12:45:55Z local, which is ≈ 324 s behind GitHub (Entry 9). The grid was generated right after.
+- **Decided by:** mechanical rule (`analysis.g3.walk`: TAB ID, the sweep cut, the L1 drop, the walk; pr:2300-2342); the user approves amendment 1
+- **Evidence:** the eight run paths under `runs/` are absolute below. G3 ran from the `phase3-grid` worktree, and `inputs.sha256` lists a path relative to the code's repository only when the path lies inside it. Each path is the main checkout's `runs/`, and `sha256sum -c results/g3/inputs.sha256` checks them on this machine.
+  - `results/g3/g3.json` sha256 `f5747be350a21671eb226826f15dd70306b1cdae29027fddebf477bfe3a32668`
+  - `results/g3/inputs.sha256`: `739dc759febde470092781e2d48f138d7fe2068f5c70cf2977bddec44ca67e3b  results/p1/thermal_baseline.json`
+  - `results/g3/inputs.sha256`: `505342f6d467e396ccdc38f8e755830c6519c563c881a93808964545c91bc76c  results/p1/p1_rates.csv`
+  - `results/g3/inputs.sha256`: `8d6b1e83209da39178fad2d662456be468d5df64197d70cf69245af8e7d99c60  results/budget.csv`
+  - `results/g3/inputs.sha256`: `062d9d527a01bb2a9afda1eb1473d332bd99b098e008f4c39a52a817ab7d1526  results/p1/eval_timing.json`
+  - `results/g3/inputs.sha256`: `2d118c314bf7f807bfceb96ef172b8d6e5b8cd72169c16b59facb280b812f1af  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-forda-b1-sup-s0/train_summary.json`
+  - `results/g3/inputs.sha256`: `245a991b5b0a10876f3445c13a64f7e62337bd2b42349c5fa36136de78c56125  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-elecdev-b1-sup-s0/train_summary.json`
+  - `results/g3/inputs.sha256`: `8205595fc0ef7814997f05dc503f911101a415ca4d63c7234b25e07ed12720af  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-pendigits-b1-sup-s0/train_summary.json`
+  - `results/g3/inputs.sha256`: `1faa7be89b15e80b13653676a73d083af898444f57cdba323b230f3ddaefb5af  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-sc35-b1-sup-s0/train_summary.json`
+  - `results/g3/inputs.sha256`: `538c9ae150affdea280af93b04d15207babd16a18282456a82299eb35fe08caa  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-audiomnist-b1-sup-s0/train_summary.json`
+  - `results/g3/inputs.sha256`: `24dace90e7030195bdb6aaf6d35ca65ed24879eb505f21219864953f4c4c8ecf  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-adult-b1-sup-s0/train_summary.json`
+  - `results/g3/inputs.sha256`: `e83d831d03d8827e8696f4d1d49c95791f06cd92822501daca23ace675bbba25  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-helena-b1-sup-s0/train_summary.json`
+  - `results/g3/inputs.sha256`: `840a8fc6e64eac498b5efbf44bef2aba83ad2a8451465bb902fa3f3bd7de270b  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-jannis-b1-sup-s0/train_summary.json`
+- **Outcome:** pass: L0-A (2-point sweep; dropped none)
+  - the two tests per combination tried, in walk order (pr:2303-2342):
+
+    | combination | (i) matrix GPU-h | (ii) all-in GPU-h | both pass |
+    |---|---|---|---|
+    | L0-A | 131.441 | 153.911 | pass |
+    | L0-B | 118.556 | 138.459 | pass |
+    | L0-C | 112.154 | 130.777 | pass |
+    | L1-A | 113.049 | 131.499 | pass |
+    | L1-B | 100.164 | 116.046 | pass |
+    | L1-C | 93.762 | 108.364 | pass |
+    | L2-A | 113.049 | 131.499 | pass |
+    | L2-B | 100.164 | 116.046 | pass |
+    | L2-C | 93.762 | 108.364 | pass |
+
+  - L0-A headroom (i) 48.559 h, (ii) 86.089 h
+  - the 25 h test (pr:2323-2328): L0-A's 3-point sweep estimate 32.433 h against the 25 h cut; the record's sweep grid: 2 points
+  - slot costs (pr:2313-2318): adult 20.887 h, helena 21.476 h, jannis 22.413 h; dropped: none
+  - swaps: none (SC-A)
+  - TAB ID: adult: feasible; helena: feasible; jannis: feasible
+  - tabular time-caps (epochs): adult 399, helena 206, jannis 91
+  - one-class domains: none; H2 scores at most 3 domains
+  - thermal discount D = 0.90592040268; longest measured epoch 100.0 s (05:659); P2-P6 phase smokes projected 0.848 GPU-h (G-18)
+  - SC record (pr:2174-2177): SC-A, `sc35`, chosen with the grid at L0-A.
+  - re-budgeted whole-grid total, the two-threshold test as judged (pr:2157-2161): (i) 131.441 GPU-h, (ii) 153.911 GPU-h.
+  - projected block cost: 36.083 GPU-h (its 3 cells' marginal all-in, R-T28c).
+  - measured s/epoch, as the walk priced it (Arm P `Rates.epoch_s`; Arm S priced by `epoch`: min(stop epoch × s/epoch, cap_S_proj_wall) (RD-D1), its s/epoch `g3_cost.s_epoch_wall_s`: b1 the S pilot's median epoch / D, b2/b3 the S shape rows; RD-D2 for SC-B/C):
+
+    | backbone | Arm P s/epoch | Arm S s/epoch |
+    |---|---|---|
+    | b1 | 95.551 | 76.306 |
+    | b2 | 80.350 | 34.760 |
+    | b3 | 110.339 | 48.272 |
+
+  - its already-filed μ, verbatim from `prereg/predictions-v1.csv` (sha256 `527a2e591cc18810545402918b1e2ab100c9f171f8bbe967c28bbce1b0d99337`), are *the* audio predictions:
+
+    | cell | role | frac_unstable | unstable_count | mu_max | H2 predicted positive |
+    |---|---|---|---|---|---|
+    | `sc35__b1` | primary | 0.99994913737 | 98299 | 61.4114198804 | true |
+    | `sc35__b2` | primary | 1 | 131072 | 416671.100966 | true |
+    | `sc35__b3` | primary | 0.998679757118 | 261797.90625 | 1792580.01377 | false |
+
+  - micro-batch per (cell, arm), fixed at G3 (A21):
+
+    | cell | in grid | micro-batch P | micro-batch S | epoch cap |
+    |---|---|---|---|---|
+    | `adult__b1` | yes | 256 | 256 | 399 |
+    | `adult__b2` | yes | 256 | 256 | 399 |
+    | `adult__b3` | yes | 256 | 256 | 399 |
+    | `audiomnist__b1` | yes | 256 | 256 | 100 |
+    | `audiomnist__b2` | yes | 256 | 256 | 100 |
+    | `audiomnist__b3` | yes | 256 | 256 | 100 |
+    | `cifar100__b1` | no (anchor) | 256 | - | 200 |
+    | `cifar100__b3` | no (anchor) | 256 | - | 200 |
+    | `elecdev__b1` | yes | 256 | 256 | 300 |
+    | `elecdev__b2` | yes | 256 | 256 | 300 |
+    | `elecdev__b3` | yes | 256 | 256 | 300 |
+    | `forda__b1` | yes | 256 | 256 | 300 |
+    | `forda__b2` | yes | 256 | 256 | 300 |
+    | `forda__b3` | yes | 256 | 256 | 300 |
+    | `helena__b1` | yes | 256 | 256 | 206 |
+    | `helena__b2` | yes | 256 | 256 | 206 |
+    | `helena__b3` | yes | 256 | 256 | 206 |
+    | `jannis__b1` | yes | 256 | 256 | 91 |
+    | `jannis__b2` | yes | 256 | 256 | 91 |
+    | `jannis__b3` | yes | 256 | 256 | 91 |
+    | `pendigits__b1` | yes | 256 | 256 | 300 |
+    | `pendigits__b2` | yes | 256 | 256 | 300 |
+    | `pendigits__b3` | yes | 256 | 256 | 300 |
+    | `sc35__b1` | yes | 256 | 256 | 80 |
+    | `sc35__b2` | yes | 256 | 256 | 80 |
+    | `sc35__b3` | yes | 256 | 256 | 80 |
+
+- **How it ran:**
+  - `uv run --frozen --offline --no-sync python -I tools/g3.py --runs-root <main checkout>/runs` ran on `phase3-grid` at 11d513a, with exit 0. That commit is `main` 2d24a5d plus Phase 3, and it holds Entry 9.
+  - Then `tools/gen_configs.py --phase grid --g3 results/g3/g3.json` ran, with exit 0. It wrote 373 files: p2a 162 rows, p3a 54, p4a 54, p5a 162, p6a 6, p7a 1.
+  - Both are CPU only and cost 0 GPU-h.
+  - **Cross-checks:**
+    - `g3.json` is byte-identical to the dry run's (Entry 9), and so are the hashes of all 12 inputs.
+    - All 378 generated paths, the amendment-1 draft included, are byte-identical to the dry run's grid.
+- **Records:**
+  - `results/g3/g3.json`, `results/g3/inputs.sha256`, `results/throughput_ref.csv` and `results/cells.csv`
+  - `configs/queues/p{2..7}a.csv`, `configs/runs/p{2..6}-*.yaml` and `configs/runs/MANIFEST-p{2..6}.sha256`
+  - `results/g3/amendment-1-draft/`: `amendment-1-g3-grid-freeze.md` (sha256 `cc41fc1933623f60c0839671c43fe37e33e4236812440b93d118fd2ab5d6bff5`) and `MANIFEST-v1.1.sha256.draft` (sha256 `cec9087ced7fba5f0de92c8063dc9389938ee3104719f8e73c1178c32b81e396`)
+  - 05 G3, prereg pr:2300-2342
+- **Commit / tag:** "ledger: entry 10 — G3 passed (L0-A)", on `phase3-grid`. It relies on c88f9a7 (the G3 record and the grid), 11d513a (Entry 9), 320a081 (`main` 2d24a5d merged) and the tag `prereg-v1`. There is no tag yet: `prereg-v1.1` follows the approval.
+- **Open items carried forward:**
+  1. **The user: approve amendment 1** (05:414-419; A07). The approval is its own dated ledger line: date, approver, amendment number. The draft and its hashes are under Records. Once approved, the controller does three things:
+     - files `prereg/amendment-1-g3-grid-freeze.md` and `prereg/MANIFEST-v1.1.sha256` from the draft, byte for byte;
+     - tags `prereg-v1.1`;
+     - records the tag in a ledger entry.
+
+     PF05 refuses every grid row until then.
+  2. **The user:** merge `phase3-grid` into `main` (a fast-forward) and push. The push timestamps amendment 1 before any grid data exists.
+  3. **Claude, before P2:**
+     - prune P1's pilot `ckpt/last.pt` (06 §8.3, now that `g3.json` exists);
+     - implement §9.6 (Entry 9);
+     - run the forced-plateau mini-rehearsal;
+     - re-record the environment baseline (§9.3) once `main` carries Phase 3.
+
+<!-- Next: Entry 11 — amendment 1 approved and filed (prereg-v1.1), 05:414-419. -->
