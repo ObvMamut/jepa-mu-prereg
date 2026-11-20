@@ -1,0 +1,1 @@
+{"D":0.90592040268,"batch":256,"cold_img_s":1355.42757829,"cold_sm_clock_mhz":1222,"device":"cuda","driver":"595.112.07","duration_s":3600,"early_window_s":[0,300],"end_utc":"2026-11-19T22:02:38.384Z","error":null,"late_img_s":1227.90949753,"late_window_s":[2400,3600],"n_windows":349,"start_utc":"2026-11-19T21:02:34.760Z","timed_loop_s":3600.40707059,"window_s":10}
