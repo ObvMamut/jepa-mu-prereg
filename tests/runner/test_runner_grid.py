@@ -16,6 +16,7 @@ import csv
 import functools
 import hashlib
 import importlib.util
+import inspect
 import io
 import shutil
 import subprocess
@@ -707,6 +708,42 @@ def _draft_pins(results: Path, n: int) -> dict[str, str]:
     return {k: v for k, v in draft.items() if k not in v1}
 
 
+def _prereg_v1(root: Path) -> Path:
+    """``root/prereg`` holding MANIFEST-v1 only: no amendment filed, the state the RD-C5 and
+    ladder tests start from. Never the repository's ``prereg/`` (the re-emits' default
+    ``prereg_root``), which moves on as the study files amendments (MANIFEST-v1.1 at G3, then
+    v1.2, ...): a draft would build on its newest manifest and carry the pins of the study's
+    grid files, which a scratch tree does not hold, and a filed amendment N would refuse N.
+    MANIFEST-v1 itself never changes (prereg-v1 pins it, PF04)."""
+    prereg = root / "prereg"
+    prereg.mkdir(exist_ok=True)
+    shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg)
+    return prereg
+
+
+@pytest.fixture
+def tool_prereg(tmp_path, monkeypatch) -> Path:
+    """``tmp_path/prereg`` (:func:`_prereg_v1`), as the prereg directory of the tool run in this
+    process (:func:`_main`). The amendment modes call the re-emits without a ``prereg_root``, so
+    they read its default, the repository's ``prereg/`` (``grid.PREREG``), and the tool has no
+    flag for another: for this test, that default names the scratch one."""
+    prereg = _prereg_v1(tmp_path)
+    defaults = {
+        name: fn.__kwdefaults__
+        for name, fn in vars(grid).items()
+        if inspect.isfunction(fn)
+        and fn.__module__ == grid.__name__
+        and "prereg_root" in (fn.__kwdefaults__ or {})
+    }
+    modes = {"micro_batch_override", "drop_continuation", "drop_attentive", "drop_anchor_b3"}
+    assert modes | {"draft_manifest"} <= set(defaults)
+    for kwdefaults in defaults.values():
+        assert kwdefaults["prereg_root"] == grid.PREREG
+        monkeypatch.setitem(kwdefaults, "prereg_root", prereg)
+    return prereg
+
+
+@pytest.mark.usefixtures("tool_prereg")
 def test_rd_c5_override_needs_amendment(tmp_path):
     # RD-C5 [frozen reading]: an OOM that recurs at the G3 micro-batch re-runs the WHOLE
     # (cell, arm) set at a lower one, under a new amendment number; never without one
@@ -789,13 +826,19 @@ def _file(prereg: Path, results: Path, n: int, md: str) -> None:
     (prereg / f"MANIFEST-v1.{n}.sha256").write_text(text, "utf-8")
 
 
-def test_amendments_are_filed_in_order(tmp_path):
+def test_amendments_are_filed_in_order(tmp_path, tool_prereg):
     # N1: amendment N waits while a lower amendment that has records under runs/superseded/ is
     # unfiled (no prereg MANIFEST-v1.M.sha256): N's draft builds on the newest filed manifest,
-    # so it would leave M's pins out, and M's own draft would go stale under N's writes
+    # so it would leave M's pins out, and M's own draft would go stale under N's writes.
+    # One scratch prereg/ throughout, MANIFEST-v1 only at first, for the tool too (tool_prereg).
     out, results = _p6_on_disk(tmp_path)
-    runs_root = tmp_path / "runs"
-    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    runs_root, prereg = tmp_path / "runs", tool_prereg
+    common = {
+        "out_root": out,
+        "results_root": results,
+        "runs_root": runs_root,
+        "prereg_root": prereg,
+    }
     micro_batch_override("cifar100__b1:jepa:128", amendment=2, **common)
     snap = _tree(tmp_path)
     for refused in (
@@ -806,7 +849,7 @@ def test_amendments_are_filed_in_order(tmp_path):
             refused(**common)
         assert _tree(tmp_path) == snap
     with pytest.raises(UsageRefusal, match="MANIFEST-v1.2.sha256"):
-        grid.draft_manifest(3, out_root=out, results_root=results)
+        grid.draft_manifest(3, out_root=out, results_root=results, prereg_root=prereg)
     argv = ("p6", "--amendment", "3", "--out", out, "--results-root", results)
     r = _main("--ladder-drop-hfix", *argv, "--runs-root", runs_root)
     assert r.returncode == 2 and "MANIFEST-v1.2.sha256" in r.stderr, r.stderr
@@ -814,11 +857,8 @@ def test_amendments_are_filed_in_order(tmp_path):
     # amendment 2 itself is unfiled but not lower: it may still run (here a no-op repeat)
     assert micro_batch_override("cifar100__b1:jepa:128", amendment=2, **common).written == ()
 
-    prereg = tmp_path / "prereg"  # amendment 2 filed: MANIFEST-v1 and MANIFEST-v1.2
-    prereg.mkdir()
-    shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg)
-    _file(prereg, results, 2, "amendment-2-oom.md")
-    b3 = micro_batch_override("cifar100__b3:jepa:64", amendment=3, prereg_root=prereg, **common)
+    _file(prereg, results, 2, "amendment-2-oom.md")  # amendment 2 filed: MANIFEST-v1 and v1.2
+    b3 = micro_batch_override("cifar100__b3:jepa:64", amendment=3, **common)
     assert (b3.amendment, b3.started) == (3, ())
     assert sorted(p.name for p in b3.written if p.parent == out / "runs") == [
         f"p6-cifar100-b3-jepa-s{k}.yaml" for k in (0, 1, 2)
@@ -842,7 +882,7 @@ def test_amendments_are_filed_in_order(tmp_path):
     # and amendment 4 waits for 3
     snap = _tree(tmp_path)
     with pytest.raises(UsageRefusal, match=r"amendment\(s\) \[3\]"):
-        drop_continuation(["p6"], amendment=4, prereg_root=prereg, **common)
+        drop_continuation(["p6"], amendment=4, **common)
     assert _tree(tmp_path) == snap
 
 
@@ -982,22 +1022,11 @@ def _p_s0_finals(runs: dict[str, dict]) -> set[str]:
     }
 
 
-def _file_copy(tmp_path: Path, results: Path, n: int) -> Path:
-    """A prereg directory with MANIFEST-v1 and amendment n filed (``_file``)."""
-    prereg = tmp_path / "prereg"
-    prereg.mkdir(exist_ok=True)
-    shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg)
-    _file(prereg, results, n, f"amendment-{n}-ladder.md")
-    return prereg
-
-
 def _file_grid(root: Path, out: Path) -> Path:
     """``root/prereg`` with MANIFEST-v1 and amendment 1 filed as the grid freeze files it:
     MANIFEST-v1.1 pins, besides v1's lines, every queue and per-phase manifest under ``out``
     (``draft_amendment``'s grid files; this copy writes no g3.json or cells.csv pin)."""
-    prereg = root / "prereg"
-    prereg.mkdir(exist_ok=True)
-    shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg)
+    prereg = _prereg_v1(root)
     entries = genset.read_manifest(prereg / "MANIFEST-v1.sha256")
     grid_files = [*(out / "queues").glob("*.csv"), *(out / "runs").glob("MANIFEST-p*.sha256")]
     for path in grid_files:
@@ -1017,7 +1046,12 @@ def test_ladder_drop_attentive_reemits_unstarted_s0_finals(tmp_path):
     runs_root, started = tmp_path / "runs", "p2-forda-b1-jepa-s0"
     (runs_root / started).mkdir(parents=True)
     before = _tree(out)
-    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    common = {
+        "out_root": out,
+        "results_root": results,
+        "runs_root": runs_root,
+        "prereg_root": _prereg_v1(tmp_path),
+    }
     for phases, n, why in (
         (["p2"], 1, "amendment"),
         (["p1"], 2, "p1"),
@@ -1074,8 +1108,13 @@ def test_ladder_drop_anchor_b3_removes_rows_and_refuses_once_started(tmp_path):
     # and one with rows but no slopes as not evaluable, so a partial drop is never made.
     g3 = synthetic_g3(swaps=SC_B)
     out, results = _p6_on_disk(tmp_path, g3)
-    runs_root = tmp_path / "runs"
-    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    runs_root, prereg = tmp_path / "runs", _prereg_v1(tmp_path)
+    common = {
+        "out_root": out,
+        "results_root": results,
+        "runs_root": runs_root,
+        "prereg_root": prereg,
+    }
     before, everything = _tree(out), _tree(tmp_path)
     with pytest.raises(UsageRefusal, match="amendment"):
         drop_anchor_b3(amendment=1, **common)
@@ -1119,10 +1158,10 @@ def test_ladder_drop_anchor_b3_removes_rows_and_refuses_once_started(tmp_path):
     # a repeat is a no-op; a later amendment is refused: b3 is already dropped
     again = drop_anchor_b3(amendment=2, **common)
     assert (again.written, again.started) == ((), ()) and _tree(out) == after
-    prereg = _file_copy(tmp_path, results, 2)
+    _file(prereg, results, 2, "amendment-2-ladder.md")  # amendment 2 filed: MANIFEST-v1 and v1.2
     snap = _tree(out)
     with pytest.raises(UsageRefusal, match="already dropped under amendment 2"):
-        drop_anchor_b3(amendment=3, prereg_root=prereg, **common)
+        drop_anchor_b3(amendment=3, **common)
     assert _tree(out) == snap
 
 
@@ -1587,6 +1626,7 @@ def test_item_1_is_read_by_one_predicate(tmp_path):
     assert both().remaining["smoke"] == pytest.approx(4.0 * (2 * n + 1) / (2 * n + 2))
 
 
+@pytest.mark.usefixtures("tool_prereg")
 def test_gen_configs_ladder_items(tmp_path):
     # RD-C6's CLI: --ladder-drop-attentive PHASE [...] and --ladder-drop-anchor-b3, each with
     # --amendment N, argued, refused and reported as --ladder-drop-hfix is. One amendment can

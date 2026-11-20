@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -317,12 +318,46 @@ def test_verify_argv():
     assert amended[-3:] == ["--hash-only", "--manifest", "prereg/MANIFEST-v1.1.sha256"]
 
 
-def test_pf05_forwarding():
+def _version(name: str, prefix: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in name.removeprefix(prefix).split("."))
+
+
+def _newest_tag_manifests(repo: Path) -> tuple[str, dict[str, str]]:
+    """Read from git, not through preflight's helpers: the highest-version ``prereg-v1[.n]`` tag
+    merged into HEAD, and ``{name: hex}`` of the manifests its message names
+    (``sha256(MANIFEST-v1[.n])=``), lowest version first."""
+    listed = git(repo, "tag", "--list", "--merged", "HEAD", "prereg-v1", "prereg-v1.*").split()
+    tag = max(
+        (t for t in listed if re.fullmatch(r"prereg-v1(\.\d+)*", t)),
+        key=lambda t: _version(t, "prereg-v"),
+    )
+    message = git(repo, "cat-file", "tag", tag)
+    named = re.findall(r"sha256\((MANIFEST-v1(?:\.\d+)*)\)=([0-9a-f]{64})", message)
+    return tag, dict(sorted(named, key=lambda kv: _version(kv[0], "MANIFEST-v")))
+
+
+def test_pf05_forwarding(tmp_path):
     ctx = ctx_for(REPO, verify_runner=FakeVerify(1, "MISMATCH uv.lock\n"))
     assert CHECKS["PF05"](ctx) == ["MISMATCH uv.lock"]
     argv, kw = ctx.verify_runner.calls[0]
     home, path = os.environ.get("HOME", str(Path.home())), os.environ.get("PATH", os.defpath)
-    assert argv == verify_argv(home, path) and kw["cwd"] == REPO
+    # verify checks the highest manifest the newest merged tag names (prereg:364-381); MANIFEST-v1
+    # is its default, so a tag naming no later one adds no --manifest. Read from git, so this
+    # holds at every amendment the study tags (prereg-v1.1 at G3, then v1.2, ...).
+    tag, named = _newest_tag_manifests(REPO)
+    highest = list(named)[-1]
+    want = None if highest == "MANIFEST-v1" else f"prereg/{highest}.sha256"
+    assert argv == verify_argv(home, path, want) and kw["cwd"] == REPO, tag
+    # and at prereg-v1's own commit, whose tag names MANIFEST-v1 only: no --manifest at all
+    frozen = init_repo(tmp_path / "frozen")
+    git(frozen, "fetch", "-q", "--no-tags", str(REPO), "refs/tags/prereg-v1:refs/tags/prereg-v1")
+    git(frozen, "update-ref", "refs/heads/main", "refs/tags/prereg-v1^{commit}")
+    frozen_tag, frozen_named = _newest_tag_manifests(frozen)
+    assert (frozen_tag, list(frozen_named)) == ("prereg-v1", ["MANIFEST-v1"])
+    at_v1 = ctx_for(frozen, verify_runner=FakeVerify(0))
+    assert CHECKS["PF05"](at_v1) == []
+    argv, kw = at_v1.verify_runner.calls[0]
+    assert argv == verify_argv(home, path) and kw["cwd"] == frozen
 
     many = FakeVerify(1, "MISMATCH uv.lock\nMISSING prereg/x\n\nUNLISTED prereg/mu-v1/y\n")
     assert CHECKS["PF05"](ctx_for(REPO, verify_runner=many)) == [
@@ -351,7 +386,13 @@ def test_pf05_real_verify():
 
 def test_manifest_vs_tag_real():
     ctx = ctx_for(REPO)
-    assert newest_prereg_tag(REPO) == "prereg-v1"
+    # The newest tag is whichever amendment the study tagged last (read from git), not a name
+    # fixed here; it names at least one manifest, and each one checks against it (so PF04 below
+    # verifies something).
+    tag, named = _newest_tag_manifests(REPO)
+    assert newest_prereg_tag(REPO) == tag and named
+    for name, digest in named.items():
+        assert sha256_file(REPO / "prereg" / f"{name}.sha256") == digest, (tag, name)
     assert CHECKS["PF03"](ctx) == []
     assert CHECKS["PF04"](ctx) == []
     assert CHECKS["PF04b"](ctx) == []
