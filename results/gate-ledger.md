@@ -1139,7 +1139,11 @@ gate that covers its week.
   - **The smoke tool.** `tools/smoke.py` took only `--phase p1`; it now takes every phase that trains, P1–P6 (`77b1084`).
   - **`make check` on `0917565`:** ruff check clean, 254 files formatted, 2431 passed, 3 deselected (the network tests), rc 0.
   - **`main` fast-forwarded** from `2d24a5d` to `0917565`, local. Every line of `MANIFEST-v1.1` verifies in the main checkout.
-- **Outcome:** the replacement runs next, with reason "Phase-3 code pins cpu_probe_threads = 4 (G-A17); cohort boundary, gate ledger Entry 13". Its new fingerprint, `recorded_utc` and commit are filled in below once written.
+- **Outcome:** replaced. `tools/env_baseline.py --record --replace "Phase-3 code pins cpu_probe_threads = 4 (G-A17); cohort boundary, gate ledger Entry 13"` ran on `abc546b`, rc 0.
+  - **New baseline:** fingerprint **`b53193c155ca`**, `recorded_utc` 2026-11-20T19:26:25.312Z, `cpu_probe_threads` 4.
+  - **Its `replaces` record:** fingerprint `8d6376bccf12`, recorded 2026-11-19T19:56:59.427Z, with the reason above.
+  - **Check:** a read-only run afterwards reports "matches the baseline recorded 2026-11-20T19:26:25.312Z".
+  - The GPU was idle at the time: 52 °C, 0 %, 14 MiB.
 - **Records:** this entry; `results/env_baseline.json` once replaced. The P1 baseline stays in git history (`43edef9`).
 - **Open items carried forward:**
   1. The P2 smoke (18 shapes, charged to `reserve/phase-smoke`).
