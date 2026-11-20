@@ -1150,4 +1150,28 @@ gate that covers its week.
   2. The push to the private remote (`main`, `phase3-grid`, `prereg-v1.1`), with GitHub's receipt time as amendment 1's external timestamp.
   3. The P2 go-live. These are recorded in Entry 14.
 
-<!-- Next: Entry 14 — P2 smoke, push receipt, P2 go-live. -->
+## Entry 14 — The P2 smoke: attempt 1 fails on a smoke-check defect; fixed; attempt 2 (2026-11-20)
+
+- **Event:** the P2 phase smoke (06:734-740). A phase may not start until its smoke has passed on the exact commit that will run it.
+- **Attempt 1:** `tools/smoke.py --phase p2 --device cuda --i-confirm-gpu` on `5fd93b2`, 19:26:47Z–19:32:38Z. **FAIL (rc 1). P2 did not start.**
+  - **What failed.** All 18 shapes (forda, elecdev and pendigits × b1/b2/b3 × jepa/sup) failed with one error: "train_log.csv: N rows, a train_loss or val_metric not finite". The GPU resume-determinism test passed: 55.7 s, 0 determinism warnings.
+  - **Root cause: a defect in the smoke's check, not in training.**
+    - Every P2 shape's base run is a sweep point (`-lrA`). By design (C G-8, 02:557; `train/loop.py`), a sweep decides its stop before validating and validates only at its stopping epoch, so every earlier row of `train_log.csv` logs an empty `val_metric`.
+    - `runner.smoke.trained_checks` was written for P1, where every epoch validates, and it read those blanks as non-finite.
+    - The grid-smoke unit tests replace training with a stub, so no test reached a real sweep log.
+    - Evidence: in `runs/smoke/p2-5fd93b2ae37f/p2-forda-b1-jepa-s0-lrA/train_log.csv`, epochs 1–4 have `val_metric` empty and `t_val_s` ≈ 0, and epoch 5, the stop, has 0.7209777644318012. Every `train_loss` is finite.
+  - **The fix:** `30085f8`, test first.
+    - A smoke target now knows from its frozen config whether its base run is a sweep.
+    - For a sweep, `trained_checks` requires every `train_loss` finite, the stopping row's `val_metric` finite, and every earlier `val_metric` empty. A sweep that validates mid-run still fails, as does every non-sweep blank.
+    - RED: the two new tests failed for the expected reasons (no `sweep` keyword; no `SmokeTarget.sweep`). GREEN: `tests/runner/test_runner_smoke.py` 45 passed; `ruff check .` and `ruff format --check .` clean.
+    - On attempt 1's real run directories, the new check finds 0 errors in 18 shapes; the old check found exactly this one error in each. So status, the resume, peak VRAM (0.17–1.01 GiB) and the stop reason were already clean.
+  - **What attempt 1 never reached:** the probe step (feature cache plus one probe fit). The smoke skips it after a failed training check, so attempt 2 is needed for that step too.
+  - **Charged:** 37 rows of `results/budget.csv` under `reserve/phase-smoke`: 345.4 s of wall time and 43.6 CUDA GPU-seconds.
+  - **Record:** a copy of its `results/smoke/p2.json` kept as `results/smoke/attempts/p2-1-5fd93b2ae37f-fail.json`, since attempt 2 overwrites the original.
+- **Decided by:** Claude, under the user's approval to "start P2 automatically after a passing smoke … Any failure stops it and I report".
+  - Attempt 1's failure stopped P2 before it started, and the user was told.
+  - The fix is a correction of the smoke's own check, proven by a test and by attempt 1's own artifacts.
+  - Attempt 2 runs on the commit that carries this entry. P2 starts only if attempt 2 passes and the GPU is cool.
+- **Attempt 2:** recorded below once it has run.
+
+<!-- Next: Entry 14 continued — attempt 2, push receipt, P2 go-live. -->
