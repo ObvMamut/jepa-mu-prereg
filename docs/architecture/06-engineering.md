@@ -1144,7 +1144,10 @@ synchronously, before the next launch, as `rows_state` reports. `rows_state` ret
 - `COMMIT_STAGED` is `results_io.commit_staged`, run under the run lock as one all-or-nothing
   batch.
 - `GC` is `eval.cache_gc.gc_run` (torch-free), only for runs that have expected rows (final,
-  anchor, rand). It writes the `gc` state.
+  anchor, rand). It deletes the pooled feature arrays and the training checkpoints
+  `ckpt/last.pt`, `best.pt` and `prev.pt` (§8.3's checkpoint rule, user decision 2026-11-20),
+  then writes one `gc` event and the `gc` state. A checkpoint the rule refuses, such as a
+  symlink, deletes nothing and blocks the row with cause `gc`.
 - Each action runs at most once per pass.
 - A grid run relaunched with uncommitted rows first has its `rows.csv` set aside (renamed,
   never committed), because those rows came from an attempt that never reached `done`.
@@ -1157,7 +1160,7 @@ synchronously, before the next launch, as `rows_state` reports. `rows_state` ret
 | `evaluating` | dead, staged `rows.csv` | `RE_EVAL`: re-made, never committed, since it may have staged before its GPU work or sidecars finished |
 | `done` | staged rows not all committed | `COMMIT_STAGED` |
 | `done` | expected rows missing | `RE_EVAL` |
-| `done` | rows committed, or none expected | `GC` (eligible): a final, anchor or rand run only; a sweep point keeps its feature cache (Flag 26) |
+| `done` | rows committed, or none expected | `GC` (eligible): a final, anchor or rand run only. Its arrays and `ckpt/last.pt`, `best.pt`, `prev.pt` go; `init.pt`, `primary.pt`, `hfix.pt` stay (§8.3's checkpoint rule, Flag 27). A sweep point keeps its feature cache and `ckpt/last.pt` (Flag 26) |
 
 **Uncharged CPU rows** (X1, R10). Three bench patterns (`BENCH_PATTERNS`) run on the CPU,
 `charged=False`, with the GPU hidden whatever the queue's `--device`:
@@ -1347,15 +1350,48 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
 
 - `monitor/disk.py` checks free space every 10 min: **< 20 GB → warn** (event + ledger);
   **< 10 GB → stop launching new runs** (current run finishes; checkpoints are small).
-- GC rules (`tools/gc.py`, also run by the watchdog in warn state): `features/` caches
-  deleted only after their probe rows are verified present in `results.csv` (the state
-  machine's `gc` transition); finished runs keep `last.pt` + `best.pt` only (`prev.pt`
-  pruned); pilot checkpoints pruned after gate 3. Expected steady-state, as measured: `data/`
-  ≈ 11.4 GB, and **0.11–0.32 GB per finished b1 training run, not O(100 MB)**. Over the grid
-  that is **≈ 62 GB, above the 58 GB halt, not "comfortably inside budget"** (Flag 25; the
-  figures are below). The watchdog exists because "comfortably inside budget" is what everyone
-  says before the disk fills at 3 a.m. on day 16, and here the measured sizes say it would.
-  *(Phase 2: the clause on TensorBoard event files is removed, since there are none, §4.)*
+- GC rules (`tools/gc.py`, also run by the watchdog in warn state):
+  - `features/` caches are deleted only after their probe rows are verified present in
+    `results.csv` (the state machine's `gc` transition).
+  - **A collected grid run keeps no training checkpoints.** When it reaches `gc`, its
+    `ckpt/last.pt`, `ckpt/best.pt` and `ckpt/prev.pt` are deleted with its arrays. It keeps
+    `init.pt`, `primary.pt` and `hfix.pt`. This is the user's decision of 2026-11-20 (gate
+    ledger Entry 9; the checkpoint rule below, Flag 27). It replaces the original rule,
+    "finished runs keep `last.pt` + `best.pt` only (`prev.pt` pruned)".
+  - A finished run that is never collected (a sweep point, a P1 run) has its `prev.pt` pruned.
+  - Pilot checkpoints are pruned after gate 3.
+
+  Expected steady-state, as measured: `data/` ≈ 11.4 GB, and **0.11–0.32 GB per finished b1
+  training run, not O(100 MB)**, before the checkpoint rule. Over the grid that was **≈ 62 GB,
+  above the 58 GB halt, not "comfortably inside budget"** (Flag 25; the figures are below). The
+  checkpoint rule is what brings the estimate back under the halt. The watchdog exists because
+  "comfortably inside budget" is what everyone says before the disk fills at 3 a.m. on day 16,
+  and here the measured sizes said it would. *(Phase 2: the clause on TensorBoard event files is
+  removed, since there are none, §4.)*
+- *The checkpoint rule (user decision 2026-11-20, gate ledger Entry 9; user page §9.6;
+  Flag 27).* A grid run that reaches `gc` (a final, anchor or rand run whose rows are
+  committed) loses `ckpt/last.pt`, `ckpt/best.pt` and `ckpt/prev.pt`, each one that exists.
+  - *Why it is safe: nothing reads `ckpt/` after `gc`.* `last.pt` and `prev.pt` are resume
+    state, and a collected run never resumes: `gc` is a done state, and the queue looks at
+    `ckpt/` only for a dead running or evaluating run. `best.pt` duplicates `primary.pt`, which
+    holds the same best weights, and no code reads it. Re-evaluation (the CPU stage, P7) reads
+    the feature cache. Only the GPU stage extracts features, and it reads `primary.pt` /
+    `hfix.pt`, never `ckpt/` (G-A14).
+  - *The price:* a collected run's training cannot be continued past its stop. No planned step
+    needs that. Its weights, rows, logs and records stay.
+  - *How it is built.* There is one place: `eval.cache_gc.gc_run`, which serves both the
+    queue's `GC` and P7. The rule is `monitor.disk.collected_plan`, next to the other plans.
+    Every rule deletes through one validated deleter (`monitor.disk.delete_plan`). It checks
+    the whole plan before deleting anything. Each path must be a regular file, never a symlink,
+    inside the run, outside any `.failed.` directory, and never `init.pt`, `primary.pt` or
+    `hfix.pt`. `ckpt/best.pt` can be deleted only by this rule: the other rules still refuse
+    every weights file. The order is arrays, checkpoints, one `gc` event (every deleted path,
+    and the checkpoints' bytes), then state `gc`. A crash before the state write repeats the
+    collection harmlessly. A refused checkpoint deletes nothing and blocks the row with cause
+    `gc`.
+  - *Not covered:* sweep points (never collected; they keep `ckpt/last.pt`), P1's
+    `ckpt/best.pt`, and bench and smoke runs. The user did not approve extending the rule to
+    them.
 - *The measured sizes (Phase 3's final fix round; Flag 25).* Task 26's CPU rehearsal ran forda
   b1 to the end and listed its finished runs' checkpoint files:
   - a P final keeps `ckpt/last.pt` 140.2 MB and `ckpt/best.pt` 45.7 MB; an S final 85.8 MB and
@@ -1370,12 +1406,21 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
   anchors that is ≈ 31 GB of `ckpt/` and ≈ 20 GB of weights files (final whole-branch review,
   I2; the gate's estimator gives 31.5 + 19.3 GB on the pre-G3 cell list with 2 sweep points):
   with `data/`, ≈ 62 GB. These are estimates; the direction is robust, the exact figure is not.
+  All of this is before the checkpoint rule. Under it, a collected b1 P final keeps ≈ 0.09 GB
+  (≈ 0.14 GB with `hfix.pt`), and an S final ≈ 0.04 GB.
   - *What follows.* Every phase gate prints a disk projection: the usage now plus each run still
     to finish at the median size of its class's finished runs, or at T26's sizes scaled by
     parameter count, labelled "estimated", while its class has none
-    (`analysis.gate_blocks.disk_projection`). Deleting a finished grid run's `ckpt/last.pt` and
-    `best.pt` once it reaches `gc` would free ≈ 30 GB, but it contradicts "finished runs keep
-    `last.pt` + `best.pt`" above, so it is the user's decision (user page §9.6), not a rule.
+    (`analysis.gate_blocks.disk_projection`). It prices what a run keeps **after collection**.
+    A final or anchor keeps `init.pt` and `primary.pt`, plus `hfix.pt` while it continues. A
+    sweep point keeps `ckpt/last.pt`, `init.pt` and `primary.pt`. Arm R keeps `primary.pt`. A
+    class is measured only on runs in their kept state: collected finals, and done sweep
+    points. A done final not yet collected is never measured, so its checkpoints never enter a
+    median.
+  - *The checkpoint rule's effect* (above). On the committed L0-A queues, from an empty
+    `runs/`, the estimator prices the grid's 366 runs at 50.8 GB before the rule and 26.1 GB
+    after it (50,762,838,637 B → 26,123,989,202 B; Task X96). These figures leave out `data/`,
+    logs, eval records and the sweep caches.
 - *As built in Phase 2 (`monitor/disk.py`, `tools/gc.py`; digest 06 D12; Flag 21).* Two
   limits, because the "95 GB free" above is stale. About 450 GB are free on this disk (digest
   06 §0, measured 2026-11-18), so the free-space rule cannot fire before the project's own
@@ -1388,12 +1433,17 @@ Budget (constraints.md): datasets ≤ 30 GB, everything ≤ 60 GB, 95 GB free no
   directory, which is kept as evidence. `tools/gc.py` is a dry run unless given `--apply`.
   The `features/` and pilot-checkpoint rules wait for Phase 3, because they depend on verified
   `results.csv` rows.
-- *As built in Phase 3 (the queue's `GC`; `tools/gc.py`; Flag 25).* The queue collects a grid
-  run's pooled feature arrays once its rows are committed (`eval.cache_gc.gc_run`, state `gc`).
-  `tools/gc.py` prunes the pilot checkpoints after gate 3: once `results/g3/g3.json` exists,
-  `ckpt/last.pt` of every done P1 run goes. That is resume state, and a done run never
-  resumes. The weights files stay, `ckpt/best.pt` included, as every GC rule keeps them. The
-  tool lists every file and its bytes, and deletes only with `--apply`.
+- *As built in Phase 3 (the queue's `GC`; `tools/gc.py`; Flags 25, 27).* The queue collects a
+  grid run once its rows are committed (`eval.cache_gc.gc_run`, state `gc`). It deletes the
+  run's pooled feature arrays and, under the checkpoint rule above, its `ckpt/last.pt`,
+  `best.pt` and `prev.pt`.
+  - `tools/gc.py` prunes the pilot checkpoints after gate 3. Once `results/g3/g3.json` exists,
+    `ckpt/last.pt` of every done P1 run goes. That is resume state, and a done run never
+    resumes.
+  - The tool's rules keep every weights file, `ckpt/best.pt` included. Only collection deletes
+    a `best.pt`, and P1 runs are never collected.
+  - The tool lists every file and its bytes, and deletes only with `--apply`. Its behaviour is
+    unchanged by the checkpoint rule.
 
 ### 8.4 Run prioritization when behind schedule
 
@@ -1705,6 +1755,7 @@ Nothing has run on the GPU.
     - *Red-team:* deleting a finished grid run's `ckpt/last.pt` and `best.pt` at `gc` would free
       ≈ 30 GB. Nothing downstream reads `ckpt/` after `gc`, but it contradicts §8.3's "keep
       `last.pt` + `best.pt`", so it is put to the user (user page §9.6) and not implemented.
+      *Since decided:* approved by the user on 2026-11-20, and implemented (Flag 27).
 26. **The CPU stage's launch, and what the queue's `GC` leaves (§8.1; review M1, M4, M8).**
     - *The stage runs the queue's own interpreter.* `RE_EVAL` was
       `nice -n 10 uv run --frozen --offline --no-sync python -I -m jepa_mu.eval.stage …`. It is
@@ -1728,3 +1779,31 @@ Nothing has run on the GPU.
       point's cache is what a re-run of its record would need. Flag 25's disk projection
       counts it once a class of sweep points has finished, and leaves it out of the T26
       estimate before that.
+
+**Added 2026-11-20 (after G3, before P2; Task X96; adjudication in `99-redteam-report.md`
+§10.5).** Nothing has run on the GPU for the grid.
+
+27. **§8.3's keep rule is replaced by the user's decision (§8.1, §8.3; user page §9.6, gate
+    ledger Entry 9).** The rule "finished runs keep `last.pt` + `best.pt`" is gone. A collected
+    grid run (a final, anchor or rand run in state `gc`) now loses `ckpt/last.pt`,
+    `ckpt/best.pt` and `ckpt/prev.pt`, and keeps `init.pt`, `primary.pt` and `hfix.pt`.
+    - *Why the old rule went.* It was written when a finished run was thought to keep
+      O(100 MB). Flag 25 measured 0.11–0.32 GB per b1 run, and ≈ 62 GB over the grid with
+      `data/`, above the 58 GB halt. Without a change, the queue would likely have stopped on
+      PF08 around P5–P6.
+    - *Why the new rule is safe.* Nothing reads `ckpt/` after `gc`. `last.pt` and `prev.pt` are
+      resume state, and a collected run never resumes. `best.pt` duplicates `primary.pt`, and
+      no code reads it. Re-evaluation reads the feature cache, or extracts from `primary.pt` /
+      `hfix.pt` (G-A14).
+    - *The price.* A collected run's training cannot be continued past its stop. No planned step
+      needs that.
+    - *Who decided.* The user, on 2026-11-20 (gate ledger Entry 9). It is not a delegated
+      reading. The approval covers collected grid runs only. Sweep points keep `ckpt/last.pt`,
+      and P1's `ckpt/best.pt` stays. `tools/gc.py` is unchanged.
+    - *Effect.* On the committed L0-A queues, the gate's estimator prices the grid's finished
+      runs at 26.1 GB instead of 50.8 GB (§8.3).
+    - *Red-team:* the deletion is irreversible, so the validation comes first. One deleter
+      checks the whole plan before deleting anything (`monitor.disk.delete_plan`). A symlink, a
+      path outside the run, a `.failed.` directory or a kept weights file is refused, and the
+      row is blocked with cause `gc` (`test_gc_run_refuses_a_symlinked_checkpoint`,
+      `test_gc_refusal_blocks_and_halts`, `test_collected_plan_and_its_rule`).

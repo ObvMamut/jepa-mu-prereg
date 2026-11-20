@@ -2252,13 +2252,17 @@ def test_stale_rows_set_aside_on_every_relaunch(h):
 def test_reeval_commit_gc_order_and_restart(h):
     """RE_EVAL -> COMMIT_STAGED -> GC. A queue SIGKILLed after its stage staged the rows commits
     them and then collects the run on restart, without a second stage; a sweep point gets its
-    record and is never collected."""
+    record and is never collected. Collecting the final also drops its training checkpoints
+    (user decision §9.6); the sweep point keeps its ``ckpt/last.pt``."""
     grid_config(h.grid_root(), SW)
     grid_config(h.root, T)
     cache = {"features/primary/train.npy": "x", "features/primary/meta.json": "{}"}
+    weights = {"init.pt": "i", "primary.pt": "p", "ckpt/last.pt": "last", "ckpt/prev.pt": "prev"}
     qf = h.queue_file([_grid_row(0, SW, category="reserve/tuning"), _grid_row(1, T)])
-    h.plans[SW] = [{"files": {"train_summary.json": summary(), **cache}}]
-    h.plans[T] = [{"files": {"train_summary.json": summary(), **cache}}]
+    h.plans[SW] = [{"files": {"train_summary.json": summary(), **cache, **weights}}]
+    h.plans[T] = [
+        {"files": {"train_summary.json": summary(), **cache, **weights, "ckpt/best.pt": "best"}}
+    ]
     h.stage_plans[SW] = [{"point": True}]
     h.stage_plans[T] = [{"rows": h.rows_file(T, jepa_rows(T)), "wait_for": str(h.tmp / NEVER)}]
     queue = h.driver(qf)
@@ -2279,10 +2283,41 @@ def test_reeval_commit_gc_order_and_restart(h):
     assert h.status(T)["state"] == "gc" and len(h.results()) == 17
     assert not (h.runs / T / "features/primary/train.npy").exists()
     assert (h.runs / T / "features/primary/meta.json").exists()  # gc keeps the meta
+    assert sorted(p.name for p in (h.runs / T / "ckpt").iterdir()) == []  # §9.6
+    assert (h.runs / T / "init.pt").exists() and (h.runs / T / "primary.pt").exists()
+    (gc,) = [e for e in h.events(T) if e["kind"] == "gc"]
+    assert gc["paths"][-3:] == ["ckpt/last.pt", "ckpt/best.pt", "ckpt/prev.pt"]
+    assert gc["bytes"] == len("last") + len("best") + len("prev")
     assert h.status(SW)["state"] == "done"  # a sweep is never collected
     assert (h.runs / SW / "eval" / "sweep_point.json").exists()
     assert (h.runs / SW / "features/primary/train.npy").exists()
+    assert (h.runs / SW / "ckpt" / "last.pt").exists()  # §9.6 does not reach sweep points
     assert "gc" not in [e["kind"] for e in h.events(SW)]
+
+
+def test_gc_refusal_blocks_and_halts(h):
+    """A checkpoint the collection rule refuses (here ``ckpt/last.pt``, a symlink out of the run)
+    blocks the row with cause ``gc`` and halts, as a failed ``GC`` does. Nothing is deleted: the
+    link's target, the arrays and the other checkpoints survive, and the row stays uncollected."""
+    grid_config(h.grid_root(), T)
+    run_dir = h.done_run(T)
+    rio.stage_rows(run_dir, jepa_rows(T))
+    rio.commit_staged(run_dir, h.root / "results" / "results.csv")
+    (run_dir / "features" / "primary").mkdir(parents=True)
+    (run_dir / "features" / "primary" / "train.npy").write_text("x")
+    (run_dir / "ckpt").mkdir()
+    (run_dir / "ckpt" / "best.pt").write_text("best")
+    target = h.tmp / "elsewhere.pt"
+    target.write_text("precious")
+    (run_dir / "ckpt" / "last.pt").symlink_to(target)
+    assert h.run(h.queue_file([_grid_row(0, T), _row(1, B)])) == q.QUEUE_HALT
+    st = h.status(T)
+    assert (st["state"], st["cause"]) == ("blocked", "gc")
+    assert st["blocked_reason"].startswith("gc refused: ") and "last.pt" in st["blocked_reason"]
+    assert h.launched == []
+    assert target.read_text() == "precious" and (run_dir / "ckpt" / "best.pt").exists()
+    assert (run_dir / "features" / "primary" / "train.npy").exists()
+    assert "gc" not in [e["kind"] for e in h.events(T)]
 
 
 def test_reeval_failure_blocks_and_halts(h):

@@ -742,14 +742,15 @@ def phase_completeness(queue_csv: Path, runs_root: Path, *, root: Path = REPO_RO
 # Review I2 (F2a): the watchdog (``monitor.disk``) sees only today's usage, and on T26's measured
 # checkpoint sizes the grid's finished runs likely cross the 58 GB halt before P6. So each phase
 # gate projects the usage at the grid's end: the usage now, plus every run not yet finished times
-# the bytes a finished run of its class keeps.
+# the bytes a finished run of its class keeps. Since the user's decision §9.6 (2026-11-20), that
+# is what a collected run keeps: no ckpt/last.pt, best.pt or prev.pt.
 
 RECIPES_CSV = REPO_ROOT / "prereg/recipes-v1.csv"  # the param report (``models.param_report``)
 # T26's measured b1 sizes. Task 26's CPU rehearsal ran forda b1 to the end and listed its finished
 # runs' checkpoint files before pruning them (``ckpt-sizes-pruned.txt``, its report's item 6;
 # quoted on the user page §9.6 and in 06 §8.3). Bytes, the median over the runs it listed.
 T26_CELL = "forda__b1"
-T26_LAST_B = {  # ckpt/last.pt
+T26_LAST_B = {  # ckpt/last.pt; a collected final drops it (§9.6), so only the sweeps' are priced
     ("jepa", "final"): 140_167_923,
     ("sup", "final"): 85_801_047,
     ("jepa", "sweep"): 94_421_805,
@@ -812,17 +813,25 @@ def _t26_kept_b(arm: str, kind: str, hfix: bool) -> int:
     T26 listed ``ckpt/last.pt`` and ``ckpt/best.pt``. The other weights files, ``init.pt``,
     ``primary.pt`` and ``hfix.pt``, have one writer with ``best.pt`` (``train.checkpoint.
     write_weights``, of the same ``arm.modules()``), so each is priced at ``best.pt``'s size.
-    A final or anchor keeps ``ckpt/last.pt`` and ``best.pt``, ``init.pt``, ``primary.pt`` and,
-    while it continues, ``hfix.pt``. A sweep point keeps ``ckpt/last.pt``, ``init.pt`` and
-    ``primary.pt``: it never writes ``best.pt`` (``train.loop``). Arm R keeps ``primary.pt``, the
-    encoder alone (``eval.stage.build_rand_primary``), priced at Arm S's weights (the encoder
-    plus a head), an upper bound. Logs, eval records and a sweep point's feature cache (kept,
-    ≤ 1.56 GB over the grid, 06 §8.3) are left out."""
+
+    * **A final or anchor** is collected (``runner.queue`` ``GC``). Collection deletes its
+      ``ckpt/last.pt``, ``best.pt`` and ``prev.pt`` (user decision §9.6,
+      ``monitor.disk.collected_plan``). So it keeps ``init.pt``, ``primary.pt`` and, while it
+      continues, ``hfix.pt``. T26's final ``last.pt`` sizes stay in :data:`T26_LAST_B` as its
+      record only.
+    * **A sweep point** is never collected. It keeps ``ckpt/last.pt``, ``init.pt`` and
+      ``primary.pt``: it never writes ``best.pt`` (``train.loop``).
+    * **Arm R** keeps ``primary.pt``, the encoder alone (``eval.stage.build_rand_primary``). It
+      is priced at Arm S's weights (the encoder plus a head), an upper bound. Its collection
+      deletes nothing more, since it writes no ``ckpt/``.
+
+    Logs, eval records and a sweep point's feature cache (kept, ≤ 1.56 GB over the grid,
+    06 §8.3) are left out."""
     if arm == "rand":
         return T26_WEIGHTS_B["sup"]
     if kind == "sweep":
         return T26_LAST_B[(arm, "sweep")] + 2 * T26_WEIGHTS_B[arm]
-    return T26_LAST_B[(arm, "final")] + (4 if hfix else 3) * T26_WEIGHTS_B[arm]
+    return (3 if hfix else 2) * T26_WEIGHTS_B[arm]
 
 
 def _recipe_params(recipes_csv: Path) -> dict[str, int]:
@@ -841,11 +850,15 @@ def disk_projection(
 
     * **Finished, and measured:** a final, anchor or rand run in state ``gc`` (collected), or a
       sweep point in state ``done`` (never collected, M4). Its bytes are the allocated bytes of
-      its run directory (``monitor.disk.usage_bytes``), the watchdog's own count.
+      its run directory (``monitor.disk.usage_bytes``), the watchdog's own count. A collected
+      run has lost its arrays and its ``ckpt/last.pt``, ``best.pt`` and ``prev.pt`` (user
+      decision §9.6), so the median is over the files a collected run keeps.
     * **Remaining:** every run whose state is not ``done`` or ``gc``: not started, running,
       interrupted, failed. A run with files on disk already is projected in full, so it is
       counted twice, the conservative side. A final in state ``done`` and not yet collected is
-      neither: its files are in ``usage_b``, and collection only frees its features.
+      neither. It is never measured, because its checkpoints and arrays are still on disk, and
+      a median over them would price files that collection deletes. Its files are in
+      ``usage_b``, so its checkpoints are counted until it is collected, the conservative side.
     * **A class's size per run** is the median over its finished runs. With none, it is T26's
       measured b1 forda bytes for the files that class keeps (``_t26_kept_b``), scaled by each
       remaining cell's ``total_params`` over ``forda__b1``'s, from the param report
@@ -952,8 +965,8 @@ def disk_lines(d: DiskProjection) -> list[str]:
         )
     if p > USAGE_HALT_B:
         lines.append(
-            f"{TODO}: free disk before the halt stops the grid (user page §9.6's checkpoint "
-            "decision; `tools/gc.py`)"
+            f"{TODO}: free disk before the halt stops the grid (`tools/gc.py`; collection "
+            "already drops the checkpoints, user page §9.6)"
         )
     return ["", head, *_list(lines)]
 

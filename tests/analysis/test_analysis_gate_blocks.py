@@ -588,7 +588,9 @@ def _rows(ids) -> list[tuple[str, str]]:
 
 def _disk_world(tmp_path: Path) -> tuple[Path, Path, dict[str, int]]:
     """A phase queue whose runs cover each way a run enters the disk projection; returns the
-    queue, the runs root and the measured sizes of the collected finals (``du``'s bytes)."""
+    queue, the runs root and the measured sizes of the collected finals (``du``'s bytes). A
+    collected final's bytes are in ``primary.pt``: collection dropped its ``ckpt/`` files (user
+    decision §9.6). Every other run with files has them in ``ckpt/last.pt``."""
     root = make_root(tmp_path / "root")
     runs = tmp_path / "runs"
     (root / "configs" / "queues").mkdir()
@@ -597,8 +599,10 @@ def _disk_world(tmp_path: Path) -> tuple[Path, Path, dict[str, int]]:
         _COLLECTED[1]: ("gc", 4),  # collected: measured
         _COLLECTED[2]: ("gc", 9),  # collected: measured (the class spans datasets)
         "p2-adult-b1-jepa-s1": (None, 0),  # not started: remaining, at the class median
+        "p2-elecdev-b1-jepa-s2": ("done", 50),  # done, not collected: its checkpoints unpriced
         "p2-forda-b1-jepa-s0": ("done", 1),  # done, not collected: in the usage, neither side
         "p2-forda-b2-jepa-s0": (None, 0),  # remaining, no finished run of its class: estimated
+        "p2-forda-b2-sup-s1": (None, 0),  # a remaining S final, estimated
         "p2-forda-b2-sup-s0-lrA": (None, 0),  # a remaining sweep point, estimated
         "p2-forda-b1-sup-s0-lrA": ("done", 3),  # a finished sweep point (never collected)
         "p2-forda-b1-rand-s0": ("running", 1),  # remaining: a running run is projected in full
@@ -613,7 +617,8 @@ def _disk_world(tmp_path: Path) -> tuple[Path, Path, dict[str, int]]:
             continue
         d = set_state(runs, rid, state)
         (d / "ckpt").mkdir()
-        (d / "ckpt" / "last.pt").write_bytes(b"\0" * (mib * 2**20))
+        kept = d / "primary.pt" if state == "gc" else d / "ckpt" / "last.pt"
+        kept.write_bytes(b"\0" * (mib * 2**20))
     return queue, runs, {rid: usage_bytes(runs, (rid,)) for rid in _COLLECTED}
 
 
@@ -622,30 +627,35 @@ def test_disk_projection_measured_median_and_t26_estimate(tmp_path):
     A class with finished runs is priced at the median ``du`` of its finished runs (a final once
     collected, a sweep point once done); a class with none at T26's measured b1 forda bytes for
     the files its runs keep, scaled by the cell's parameter count (the param report), and the
-    line says "estimated". A done final not yet collected is in the usage, not remaining."""
+    line says "estimated". A done final not yet collected is in the usage, not remaining, and
+    its checkpoints, which its collection drops (user decision §9.6), never enter a median."""
     queue, runs, measured = _disk_world(tmp_path)
     d = gate_blocks.disk_projection([queue], runs, usage_b=10**10)
     assert d.unavailable is None and d.estimated
     by = {(c.backbone, c.arm, c.kind, c.hfix): c for c in d.classes}
     p_b1 = by[("b1", "jepa", "final", False)]
-    assert (p_b1.remaining, p_b1.measured_n) == (1, 3)
+    assert (p_b1.remaining, p_b1.measured_n) == (1, 3)  # not the done elecdev s2's 50 MiB
     assert p_b1.remaining_b == round(statistics.median(measured.values()))
     ratio = PARAMS["forda__b2"] / PARAMS["forda__b1"]
-    # a continuing P final keeps ckpt/last.pt + best.pt, init.pt, primary.pt and hfix.pt
+    # a collected final keeps its weights files but ckpt/best.pt (§9.6): a continuing P final
+    # init.pt, primary.pt and hfix.pt; an S final init.pt and primary.pt. No ckpt/last.pt.
     p_b2 = by[("b2", "jepa", "final", True)]
     assert (p_b2.remaining, p_b2.measured_n) == (1, 0)
-    assert p_b2.remaining_b == round((T26["P last"] + 4 * T26["P best"]) * ratio)
+    assert p_b2.remaining_b == round(3 * T26["P best"] * ratio)
+    s_final = by[("b2", "sup", "final", False)]
+    assert (s_final.remaining, s_final.measured_n) == (1, 0)
+    assert s_final.remaining_b == round(2 * T26["S best"] * ratio)
     # a sweep point keeps ckpt/last.pt, init.pt and primary.pt (it never writes best.pt)
     s_b2 = by[("b2", "sup", "sweep", False)]
     assert s_b2.remaining_b == round((T26["S sweep last"] + 2 * T26["S best"]) * ratio)
     # Arm R keeps primary.pt, the encoder alone, priced at Arm S's weights (encoder + head)
     assert by[("b1", "rand", "rand", False)].remaining_b == T26["S best"]
     assert ("b1", "sup", "sweep", False) not in by  # finished; nothing of it remains
-    assert sum(c.remaining for c in d.classes) == 4
+    assert sum(c.remaining for c in d.classes) == 5
     assert d.projected_b == 10**10 + sum(c.remaining_b for c in d.classes)
     text = "\n".join(gate_blocks.disk_lines(d))
     assert "disk projection (estimated): usage 10.000 GB now" in text
-    assert "for 4 remaining runs" in text
+    assert "for 5 remaining runs" in text
     assert "`b1` P final: 1 remaining" in text and "measured: median of 3 finished runs" in text
     assert "`b2` P final continuing: 1 remaining" in text
     assert "estimated: T26's forda b1 bytes x each cell's parameter count" in text

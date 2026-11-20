@@ -963,19 +963,28 @@ def test_reeval_runs_done_runs_with_missing_rows(world, monkeypatch):
 def test_reeval_commits_collects_and_is_idempotent(world, monkeypatch):
     # R-T27c: P7 commits what it stages (its queue is one bench row, so nothing else would) and
     # then collects the run as the queue's GC does; a second P7 is a no-op on committed rows.
+    # The collection drops the training checkpoints too (user decision §9.6): an Arm R run has
+    # none, so this one is given a trained final's three.
     run_dir, _ = _ready_rand(world)
     write_status(run_dir, state="done")
     _queue(world, R0)
     results_csv = world.root / "results" / "results.csv"
+    ckpts = ["ckpt/last.pt", "ckpt/best.pt", "ckpt/prev.pt"]
+    (run_dir / "ckpt").mkdir()
+    for rel in ckpts:
+        (run_dir / rel).write_bytes(b"x" * 8)
 
     assert stage.reeval("p7", runs_root=world.runs, root=world.root) == 0
     committed = rio.read_results(results_csv)
     assert len(committed) == 15 and {r["run_id"] for r in committed} == {R0}
     assert not list((run_dir / "features").glob("*/*.npy"))  # gc_cache: the arrays went
     assert (cache_dir(run_dir, "primary") / "meta.json").is_file()  # meta stays
+    assert not any((run_dir / rel).exists() for rel in ckpts)
+    assert (run_dir / "primary.pt").is_file()  # Arm R's weights stay
     events = [json.loads(x) for x in (run_dir / "events.jsonl").read_text().splitlines()]
     [gc] = [e for e in events if e["kind"] == "gc"]
     assert gc["source"] == stage.SOURCE and "features/primary/train.npy" in gc["paths"]
+    assert gc["paths"][-3:] == ckpts and gc["bytes"] == 3 * 8
     assert read_status(run_dir)["state"] == "gc"
 
     before = results_csv.read_bytes()

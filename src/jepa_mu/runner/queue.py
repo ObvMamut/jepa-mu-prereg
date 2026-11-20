@@ -79,7 +79,11 @@ Phase 3 (plan Task 22)
   orphan. That is safe: the orphan holds the run lock, so a restarted queue defers the row until
   the stage ends, then commits its staged rows (R-T22a). ``COMMIT_STAGED``
   is ``results_io.commit_staged``. ``GC`` is ``cache_gc.gc_run``, done only on runs that have
-  expected rows (final, anchor, rand). Each action runs at most once per pass. A failure blocks the
+  expected rows (final, anchor, rand). It deletes the pooled feature arrays and the training
+  checkpoints ``ckpt/last.pt``, ``best.pt`` and ``prev.pt``, since nothing reads ``ckpt/`` after
+  ``gc`` (user decision 2026-11-20, user page §9.6). ``init.pt``, ``primary.pt`` and ``hfix.pt``
+  stay. A sweep point is never collected and keeps its ``ckpt/last.pt`` and feature cache. Each
+  action runs at most once per pass. A failure (a ``GC`` refusal included) blocks the
   row (cause ``re_eval``, ``commit_staged`` or ``gc``) and halts the queue. A stage still running
   after :data:`STAGE_TIMEOUT_S` gets ``SIGTERM``, then ``SIGKILL``, and is such a failure. A run
   lock still held (an orphan stage of a queue whose pid alone died) defers the row: it is not
@@ -652,7 +656,10 @@ def reconcile(
     GPU work or sidecars finished, so those rows are re-made, never committed. A row blocked
     after its attempt ended done (:func:`post_run_blocked`) reads as ``done``: its training
     is over, and only its post-run actions remain. A P1 row expects no rows (``none``), so it
-    reconciles exactly as in Phase 2, and ``GC`` does nothing to it.
+    reconciles exactly as in Phase 2, and ``GC`` does nothing to it. ``GC`` on a final, anchor or
+    rand run deletes its pooled arrays and its ``ckpt/last.pt``, ``best.pt`` and ``prev.pt`` (user
+    decision §9.6). That is safe because the ``RESUME`` row reads ``ckpt/`` only for a dead
+    running or evaluating run, and a ``gc`` run is :data:`SKIP`.
     A ``StatusError`` (an unreadable ``status.json``) propagates: a human must look.
     """
     run_dir = Path(run_dir)
@@ -1790,7 +1797,8 @@ class _Queue:
         point is never collected."""
         # Review M4 (ruling: document, no behaviour change): a sweep point keeps its feature cache
         # (P points only cache features/primary/{train,val}: 1.9-97.9 MB a point, <= 1.56 GB over
-        # the grid at 2 points a cell). 06's reconcile table names it (06 §8.1, §8.3).
+        # the grid at 2 points a cell). 06's reconcile table names it (06 §8.1, §8.3). It also
+        # keeps its ckpt/last.pt: the user approved §9.6's deletion for collected runs only.
         try:
             cfg = grid_config(row, root=self.root)
         except (ValueError, OSError) as e:  # ConfigError is a ValueError
@@ -1877,14 +1885,20 @@ class _Queue:
         return None
 
     def collect(self, row: QueueRow, run_dir: Path) -> int | None:
-        """``GC``: ``cache_gc.gc_run`` (arrays gone, ``meta.json`` kept, a ``gc`` event, state
-        ``gc``) under the run lock."""
+        """``GC``: ``cache_gc.gc_run`` under the run lock. The pooled arrays and the training
+        checkpoints ``ckpt/{last,best,prev}.pt`` go (user decision §9.6); ``meta.json``, the audit
+        files, ``init.pt``, ``primary.pt`` and ``hfix.pt`` stay; then a ``gc`` event and state
+        ``gc``. A failed deletion (``OSError``) or a checkpoint the rule refuses
+        (``disk.GcRefused``: a symlink, say, refused before anything is deleted) blocks the row
+        with cause ``gc`` and halts."""
         with self.run_lock(run_dir):
             try:
                 gone = cache_gc.gc_run(run_dir, source="queue")
             except OSError as e:
                 return self.block_after_run(row, run_dir, GC, f"gc failed: {e}")
-        self.say(row.run_id, f"{GC}: {len(gone)} cached arrays removed; state gc")
+            except disk.GcRefused as e:
+                return self.block_after_run(row, run_dir, GC, f"gc refused: {e}")
+        self.say(row.run_id, f"{GC}: {len(gone)} files removed (cached arrays, ckpt/); state gc")
         return None
 
     def retry_deferred(self) -> int | None:

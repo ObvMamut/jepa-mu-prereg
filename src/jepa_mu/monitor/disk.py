@@ -26,12 +26,29 @@ caches and pilot checkpoints are Phase 3 (they depend on verified ``results.csv`
 
 GC in Phase 3
 -------------
-The queue's ``GC`` action collects a grid run's pooled feature arrays once its rows are committed
-(``eval.cache_gc.gc_run``); a sweep point keeps its cache (06 §8.3). Here, :func:`pilot_plan`
-prunes the pilot checkpoints after gate 3 (06 §8.3): ``ckpt/last.pt`` of a done P1 run, once
-``results/g3/g3.json`` exists. ``tools/gc.py`` applies both of this module's rules, as a dry run
-unless given ``--apply``. Deleting a finished grid run's ``ckpt/last.pt`` and ``best.pt`` is the
-user's decision (user page §9.6), not a rule here.
+The queue's ``GC`` action collects a grid run once its rows are committed
+(``eval.cache_gc.gc_run``; P7 does the same): its pooled feature arrays go, and so do its
+training checkpoints, :func:`collected_plan`. A sweep point is never collected and keeps both
+(06 §8.3). :func:`pilot_plan` prunes the pilot checkpoints after gate 3 (06 §8.3):
+``ckpt/last.pt`` of a done P1 run, once ``results/g3/g3.json`` exists. ``tools/gc.py`` applies
+:func:`gc_plan` and :func:`pilot_plan`, as a dry run unless given ``--apply``.
+
+**A collected run drops its checkpoints** (user decision 2026-11-20, user page §9.6, gate
+ledger Entry 9; it replaces 06 §8.3's "finished runs keep ``last.pt`` + ``best.pt``"). The
+files are ``ckpt/last.pt``, ``ckpt/best.pt`` and ``ckpt/prev.pt``. *Why it is safe:* nothing
+reads ``ckpt/`` after ``gc``. ``last.pt`` and ``prev.pt`` are resume state, and a collected run
+never resumes, since ``gc`` is a done state. ``best.pt`` holds the same best weights as
+``primary.pt``, and no code reads it. Re-evaluation extracts from ``primary.pt`` / ``hfix.pt``
+only (``eval.stage``, G-A14). *The price:* a collected run's training cannot be continued past
+its stop. It keeps ``init.pt``, ``primary.pt`` and ``hfix.pt``. The decision does not reach
+P1's ``ckpt/best.pt``, which no rule deletes, or a sweep point's ``ckpt/last.pt``.
+
+**One validated deleter.** Every rule deletes through :func:`delete_plan`, which validates the
+whole plan before it deletes anything (:func:`check_plan`). Each path must be a regular file
+(never a symlink) inside the run directory, outside any ``.failed.`` directory, and never a
+weights file. The one exception is ``collected=True``: there, ``ckpt/best.pt`` is allowed, and
+the plan may hold nothing but the three files above. So ``best.pt`` can be deleted only by
+collection, and :func:`gc_apply` (the other rules) refuses it as before.
 
 Stdlib only (plus ``utils.log`` for the ``gc`` event), so the queue can import it cheaply.
 """
@@ -56,9 +73,16 @@ USAGE_CAP_B = 60 * 10**9  # "everything ≤ 60 GB" (constraints.md:16); the gate
 USAGE_DIRS = ("data", "runs", "results")
 
 WEIGHTS_FILES = frozenset({"best.pt", "primary.pt", "hfix.pt", "init.pt"})
+# User decision §9.6 (gate ledger Entry 9): what a collected grid run drops, and what it keeps.
+COLLECTED_CKPTS = ("ckpt/last.pt", "ckpt/best.pt", "ckpt/prev.pt")
+COLLECTED_KEEPS = WEIGHTS_FILES - {"best.pt"}  # init.pt, primary.pt, hfix.pt
 FAILED_MARK = ".failed."
 PILOT_PREFIX = "p1-"  # P1's pilot runs: phase p1 of the run-id grammar (05 §2.3)
 G3_RECORD = Path("results/g3/g3.json")  # ``analysis.g3.write_g3``'s record: gate 3 has run
+
+
+class GcRefused(ValueError):
+    """:func:`check_plan` refused a path of a deletion plan, so nothing was deleted."""
 
 
 @dataclass(frozen=True)
@@ -185,8 +209,9 @@ def pilot_plan(run_dir: Path) -> list[Path]:
     The caller applies it only once gate 3 has run (``G3_RECORD`` exists under the root). A done
     run never resumes, and ``last.pt`` is resume state only: nothing reads it after the run
     (the queue looks at ``ckpt/`` only for a dead running or evaluating run). The weights files
-    stay, ``ckpt/best.pt`` included, as every GC rule here keeps them (``gc_apply`` refuses
-    them); a ``.failed.{n}`` directory is evidence. Pure: deletes nothing."""
+    stay, ``ckpt/best.pt`` included (``gc_apply`` refuses them). Only collection
+    (:func:`collected_plan`) deletes a ``best.pt``, and a P1 run is never collected. A
+    ``.failed.{n}`` directory is evidence. Pure: deletes nothing."""
     run_dir = Path(run_dir)
     last = run_dir / "ckpt" / "last.pt"
     if not run_dir.name.startswith(PILOT_PREFIX) or not _done(run_dir):
@@ -194,27 +219,68 @@ def pilot_plan(run_dir: Path) -> list[Path]:
     return [last] if last.is_file() else []
 
 
-def gc_apply(plan: Sequence[Path], run_dir: Path) -> None:
-    """Delete ``plan`` (from :func:`gc_plan`) and record one ``gc`` event in the run's
-    ``events.jsonl``. Every path is validated before anything is deleted: it must be a regular
-    file inside ``run_dir``, not a weights file, not inside a ``.failed.`` directory."""
+def collected_plan(run_dir: Path) -> list[Path]:
+    """User decision §9.6 (module docstring): the checkpoints a grid run drops when it is
+    collected. These are ``ckpt/last.pt``, ``ckpt/best.pt`` and ``ckpt/prev.pt``, those that
+    exist, in that order. Delete them with :func:`delete_plan` and ``collected=True``.
+
+    It reads no status: its one caller, ``eval.cache_gc.gc_run``, collects only a run whose rows
+    are committed (the queue's ``GC``, P7). ``is_file`` follows a symlink, so a link is listed,
+    and the deleter then refuses it. Pure: deletes nothing."""
+    run_dir = Path(run_dir)
+    return [run_dir / rel for rel in COLLECTED_CKPTS if (run_dir / rel).is_file()]
+
+
+def check_plan(plan: Sequence[Path], run_dir: Path, *, collected: bool = False) -> list[str]:
+    """Validate a whole deletion plan, and return its paths relative to ``run_dir`` (posix), or
+    raise :class:`GcRefused` (a ``ValueError``) at the first path refused. Each path must be:
+
+    * inside ``run_dir``;
+    * outside any ``.failed.`` directory (evidence, 05:134-136);
+    * not a weights file;
+    * a regular file, not a symlink.
+
+    ``collected`` selects the §9.6 rule (:func:`collected_plan`). Its weights exception is
+    ``ckpt/best.pt``, and its plan may name nothing but :data:`COLLECTED_CKPTS`, so
+    ``init.pt``, ``primary.pt`` and ``hfix.pt`` stay refused. Pure: deletes nothing."""
     run_dir = Path(run_dir)
     root = run_dir.resolve()
+    refused = COLLECTED_KEEPS if collected else WEIGHTS_FILES
     rels: list[str] = []
     for p in plan:
         rp = Path(p).resolve()
         if not rp.is_relative_to(root):
-            raise ValueError(f"gc: {p} is not inside {run_dir}")
+            raise GcRefused(f"gc: {p} is not inside {run_dir}")
         rel = rp.relative_to(root)
-        if rp.name in WEIGHTS_FILES or any(FAILED_MARK in s for s in (root.name, *rel.parts)):
-            raise ValueError(f"gc: refusing to delete {p} (weights or failed-attempt evidence)")
+        if rp.name in refused or any(FAILED_MARK in s for s in (root.name, *rel.parts)):
+            raise GcRefused(f"gc: refusing to delete {p} (weights or failed-attempt evidence)")
+        if collected and rel.as_posix() not in COLLECTED_CKPTS:
+            raise GcRefused(f"gc: {p} is not one of {', '.join(COLLECTED_CKPTS)}")
         if Path(p).is_symlink() or not rp.is_file():
-            raise ValueError(f"gc: {p} is not a regular file")
+            raise GcRefused(f"gc: {p} is not a regular file")
         rels.append(rel.as_posix())
-    if not rels:
-        return
+    return rels
+
+
+def delete_plan(
+    plan: Sequence[Path], run_dir: Path, *, collected: bool = False
+) -> tuple[list[str], int]:
+    """The one deleter. It runs :func:`check_plan` on the whole plan first, so a refused path
+    deletes nothing, then deletes the files. It returns their relative paths and the bytes
+    freed (``st_size``). It writes no event: :func:`gc_apply` and ``eval.cache_gc.gc_run`` write
+    their own, one per run."""
+    rels = check_plan(plan, run_dir, collected=collected)
     freed = 0
     for p in plan:
         freed += Path(p).stat().st_size
         Path(p).unlink()
-    event(run_dir, "gc", "gc", paths=rels, bytes=freed)
+    return rels, freed
+
+
+def gc_apply(plan: Sequence[Path], run_dir: Path) -> None:
+    """Delete ``plan`` (from :func:`gc_plan` / :func:`pilot_plan`) through :func:`delete_plan`,
+    which refuses every weights file, ``ckpt/best.pt`` included, and record one ``gc`` event in
+    the run's ``events.jsonl``. An empty plan writes no event."""
+    rels, freed = delete_plan(plan, run_dir)
+    if rels:
+        event(run_dir, "gc", "gc", paths=rels, bytes=freed)

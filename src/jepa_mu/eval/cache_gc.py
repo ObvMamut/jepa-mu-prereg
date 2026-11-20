@@ -10,6 +10,14 @@ restored only if its meta is valid), the crash recovery, :func:`gc_cache` and :f
 ``eval.lr_select`` is the LR rule's). Nothing here imports ``eval.stage`` or ``runner.queue``, so
 the queue importing this module makes no import cycle.
 
+**What collection deletes.** It deletes the pooled arrays (:func:`gc_cache`). Since the user's
+decision of 2026-11-20 (user page §9.6, gate ledger Entry 9) it also deletes the training
+checkpoints ``ckpt/last.pt``, ``ckpt/best.pt`` and ``ckpt/prev.pt``. The rule and its one
+validated deleter live in ``monitor.disk`` (stdlib only, so this module stays torch- and
+numpy-free), and the reasons are in that module's docstring. In short, nothing reads ``ckpt/``
+after ``gc``. It keeps ``init.pt``, ``primary.pt``, ``hfix.pt``, every ``meta.json``, the audit
+files, the logs and the records.
+
 The cache's contract itself (what is cached, the directory swap, staleness) is documented in
 ``eval.cache``.
 """
@@ -20,6 +28,7 @@ import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
+from jepa_mu.monitor.disk import check_plan, collected_plan, delete_plan
 from jepa_mu.runner.run import write_status
 from jepa_mu.utils.log import event, fsync_dir
 
@@ -128,16 +137,30 @@ def gc_cache(run_dir: Path) -> list[Path]:
 
 
 def gc_run(run_dir: Path, *, source: str) -> list[Path]:
-    """The queue's ``GC`` of one run whose rows are committed (Task 22: :func:`gc_cache`, a ``gc``
-    event, state ``gc``): the pooled arrays go, ``meta.json`` and the audit files stay. ``source``
-    is the event's writer (``"eval.stage"`` for P7; the queue's own name for Task 22). Returns what
-    ``gc_cache`` deleted. Idempotent: a crash before the state write repeats it harmlessly.
+    """The queue's ``GC`` of one run whose rows are committed (Task 22). The pooled arrays go
+    (:func:`gc_cache`), and so do the training checkpoints (``monitor.disk.collected_plan``,
+    user decision §9.6). ``meta.json``, the audit files and the weights files stay. Then one
+    ``gc`` event, and state ``gc``. ``source`` is the event's writer (``"eval.stage"`` for P7;
+    the queue's own name for Task 22).
+
+    * **The event** lists every deleted path, the arrays then the checkpoints. Its ``bytes`` are
+      the checkpoints' ``st_size``, as in ``monitor.disk.gc_apply``'s event.
+    * **Returns** the same paths, in the same order.
+    * **The order** is a refusal check, then the arrays, the checkpoints, the event, the state.
+      The checkpoints are validated first (``monitor.disk.check_plan``), so a refused one (a
+      symlink, say) raises ``monitor.disk.GcRefused`` with nothing deleted.
+    * **Idempotent.** A crash before the state write repeats the collection harmlessly. A second
+      call deletes nothing more and writes an event with no paths.
 
     The caller holds the run lock, as for any write to a run directory with no live child."""
     if not _nonempty_str(source):
         raise ValueError(f"source must be a non-empty string, got {source!r}")
     run_dir = Path(run_dir)
+    ckpts = collected_plan(run_dir)
+    check_plan(ckpts, run_dir, collected=True)  # refuse before the arrays go
     gone = gc_cache(run_dir)
-    event(run_dir, "gc", source, paths=[p.relative_to(run_dir).as_posix() for p in gone])
+    rels, freed = delete_plan(ckpts, run_dir, collected=True)
+    paths = [*(p.relative_to(run_dir).as_posix() for p in gone), *rels]
+    event(run_dir, "gc", source, paths=paths, bytes=freed)
     write_status(run_dir, state="gc")
-    return gone
+    return [*gone, *ckpts]

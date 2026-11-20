@@ -1710,6 +1710,8 @@ short a bound halts healthy stages, and too long a bound wastes days.
 
 ### 9.6 Disk: delete finished grid runs' checkpoints at `gc` (your call, before P2)
 
+**Decided 2026-11-20: approved by the user** (gate ledger Entry 9); implemented on `phase3-grid` (Task X96).
+
 **Question.** Should a grid run's `ckpt/last.pt` and `ckpt/best.pt` be deleted once it reaches
 the `gc` state, keeping `init.pt`, `primary.pt` and `hfix.pt`?
 

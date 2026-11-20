@@ -2074,3 +2074,26 @@ its review item.
     A mutant that reversed the cell order moved all 8. The RD-B2 tests pass unchanged, except
     that H1's spy now watches `resample_cell_draw`, the call H1 now makes: its assertions are
     the same.
+
+### 10.5 After G3: the user's disk decision
+
+44. *A collected grid run drops its training checkpoints* (Task X96; user page §9.6; gate
+    ledger Entry 9; 06 Flag 27). **ACCEPT; decided by the user, not delegated.** Item 36 left
+    this to the user, and the user approved it on 2026-11-20.
+    - *What it does.* The queue's `GC` and P7 share one function, `eval.cache_gc.gc_run`. It
+      now also deletes `ckpt/last.pt`, `ckpt/best.pt` and `ckpt/prev.pt`. `init.pt`,
+      `primary.pt`, `hfix.pt`, every `meta.json`, the audit files, the logs and the records
+      stay. One `gc` event lists every deleted path and the checkpoints' bytes. This replaces
+      06 §8.3's "finished runs keep `last.pt` + `best.pt`".
+    - *Why it is safe.* Nothing reads `ckpt/` after `gc`. `last.pt` and `prev.pt` are resume
+      state, and a collected run never resumes. `best.pt` duplicates `primary.pt`.
+    - *The price.* A collected run's training cannot be continued past its stop.
+    - *How it is guarded.* All the rules delete through one validated deleter
+      (`monitor.disk.delete_plan`), which checks the whole plan first. `ckpt/best.pt` is
+      deletable only under the collection rule. The other rules, and `tools/gc.py`, refuse every
+      weights file as before. A refused checkpoint, such as a symlink out of the run, deletes
+      nothing and blocks the row with cause `gc`.
+    - *Not covered.* Sweep points keep `ckpt/last.pt`, and P1's `ckpt/best.pt` stays.
+    - *The projection.* The gate's disk projection now prices what a collected run keeps. On the
+      committed L0-A queues, from an empty `runs/`, the grid's 366 runs come to 26.1 GB instead
+      of 50.8 GB, a saving of 24.6 GB.

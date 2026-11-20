@@ -553,3 +553,79 @@ def test_gc_run_needs_a_source_and_records_it(run_dir):
     assert ev["kind"] == "gc" and ev["source"] == "queue"
     assert ev["paths"] == [f"features/primary/{k}.npy" for k in sorted(cache.ARRAY_NAMES)]
     assert read_status(run_dir)["state"] == "gc"
+
+
+# --------------------------------------------------------------------------- user decision §9.6
+
+DROPPED = {"ckpt/last.pt": 300, "ckpt/best.pt": 100, "ckpt/prev.pt": 200}  # bytes, all different
+KEPT = ("init.pt", "primary.pt", "hfix.pt", "ckpt/.tmp.pt", "train_log.csv", "train_summary.json")
+
+
+def _trained_run(run_dir: Path) -> Path:
+    """A finished final's directory as the queue's ``GC`` meets it: the training checkpoints, the
+    weights files, a stale ``.tmp.pt`` (no reader loads it), the feature cache with its audit
+    files, logs and records; state ``done``. Returns the cache directory."""
+    from jepa_mu.runner.run import write_status
+
+    d = write_cache(run_dir, "primary", _arrays(), _meta())
+    (d / "audit.npz").write_bytes(b"npz")
+    (d / "audit.json").write_text("{}")
+    (run_dir / "ckpt").mkdir()
+    for rel, n in DROPPED.items():
+        (run_dir / rel).write_bytes(b"x" * n)
+    for rel in KEPT:
+        (run_dir / rel).write_bytes(b"w")
+    write_status(run_dir, state="done")
+    return d
+
+
+def test_gc_run_drops_the_training_checkpoints(run_dir):
+    """User decision §9.6 (2026-11-20, gate ledger Entry 9): collection also deletes
+    ``ckpt/last.pt``, ``ckpt/best.pt`` and ``ckpt/prev.pt``, after the arrays, in the one ``gc``
+    event (its ``bytes`` are the checkpoints'). The weights files, a stale ``.tmp.pt``, the meta,
+    the audit files, logs and records stay. A second collection deletes nothing and raises
+    nothing."""
+    from jepa_mu.eval.cache_gc import gc_run
+    from jepa_mu.runner.run import read_status
+
+    d = _trained_run(run_dir)
+    arrays = [f"features/primary/{k}.npy" for k in sorted(cache.ARRAY_NAMES)]
+    gone = gc_run(run_dir, source="queue")
+    assert [p.relative_to(run_dir).as_posix() for p in gone] == arrays + list(DROPPED)
+    assert not any((run_dir / rel).exists() for rel in DROPPED)
+    for rel in KEPT:
+        assert (run_dir / rel).is_file(), rel
+    assert (d / "meta.json").is_file() and (d / "audit.npz").is_file()
+    assert (d / "audit.json").is_file() and (run_dir / "status.json").is_file()
+    [ev] = [json.loads(x) for x in (run_dir / "events.jsonl").read_text().splitlines()]
+    assert (ev["kind"], ev["source"]) == ("gc", "queue")
+    assert ev["paths"] == arrays + list(DROPPED) and ev["bytes"] == sum(DROPPED.values())
+    assert read_status(run_dir)["state"] == "gc"
+
+    assert gc_run(run_dir, source="queue") == []  # as after a crash before the state write
+    second = json.loads((run_dir / "events.jsonl").read_text().splitlines()[-1])
+    assert (second["paths"], second["bytes"]) == ([], 0)
+    for rel in KEPT:
+        assert (run_dir / rel).is_file(), rel
+
+
+def test_gc_run_refuses_a_symlinked_checkpoint(run_dir, tmp_path):
+    """A ``ckpt/last.pt`` that is a symlink out of the run is refused before anything is deleted:
+    the target, the other checkpoints and the arrays survive; no ``gc`` event; still ``done``."""
+    from jepa_mu.eval.cache_gc import cached_arrays, gc_run
+    from jepa_mu.monitor.disk import GcRefused
+    from jepa_mu.runner.run import read_status
+
+    _trained_run(run_dir)
+    target = tmp_path / "elsewhere.pt"
+    target.write_bytes(b"precious")
+    (run_dir / "ckpt" / "last.pt").unlink()
+    (run_dir / "ckpt" / "last.pt").symlink_to(target)
+    before = cached_arrays(run_dir)
+    with pytest.raises(GcRefused, match="last.pt"):
+        gc_run(run_dir, source="queue")
+    assert target.read_bytes() == b"precious" and (run_dir / "ckpt" / "last.pt").is_symlink()
+    assert (run_dir / "ckpt" / "best.pt").is_file() and (run_dir / "ckpt" / "prev.pt").is_file()
+    assert cached_arrays(run_dir) == before and len(before) == len(cache.ARRAY_NAMES)
+    assert not (run_dir / "events.jsonl").exists()
+    assert read_status(run_dir)["state"] == "done"

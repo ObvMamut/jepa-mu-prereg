@@ -41,6 +41,7 @@ array byte, with ``StaleCache``; ``cache_complete`` answers the same question wi
 **GC.** ``gc_cache`` deletes ``features/*/*.npy`` once the rows are verified (queue ``GC``). It
 keeps ``meta.json``, ``audit.npz`` and ``audit.json`` (about 1 to 2 MB per run). A GC'd cache is
 not "complete" any more (its arrays are gone), so a later re-evaluation re-extracts. ``gc_run``
+also deletes the run's ``ckpt/last.pt``, ``best.pt`` and ``prev.pt`` (user decision §9.6), and
 adds the ``gc`` event and state. Both live in the torch- and numpy-free ``eval.cache_gc`` (with
 the layout constants, the meta validation and the orphan recovery they need) so that the queue
 process can call them (R-T27f); they are re-exported here.

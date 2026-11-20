@@ -20,6 +20,9 @@ from jepa_mu.monitor.disk import (
     USAGE_WARN_B,
     DiskState,
     check,
+    check_plan,
+    collected_plan,
+    delete_plan,
     free_bytes,
     gc_apply,
     gc_plan,
@@ -186,7 +189,9 @@ def test_gc_apply(tmp_path):
         gc_apply([run / "ckpt" / "best.pt"], run)  # weights files are never deleted
     with pytest.raises(ValueError):
         gc_apply([tmp_path / "elsewhere.pt"], run)  # outside the run
-    assert (run / "ckpt" / "best.pt").exists()
+    with pytest.raises(ValueError):
+        gc_apply(collected_plan(run), run)  # §9.6's ckpt/best.pt is the collection rule's only
+    assert (run / "ckpt" / "best.pt").exists() and (run / "ckpt" / "last.pt").exists()
 
     gc_apply(gc_plan(run), run)
     assert sorted(p.name for p in (run / "ckpt").iterdir()) == ["best.pt", "last.pt"]
@@ -195,6 +200,47 @@ def test_gc_apply(tmp_path):
     assert gc_plan(run) == []
     gc_apply([], run)  # nothing to do: no event
     assert len((run / "events.jsonl").read_text().splitlines()) == 1
+
+
+def test_collected_plan_and_its_rule(tmp_path):
+    """User decision §9.6 (gate ledger Entry 9): a collected grid run drops ``ckpt/last.pt``,
+    ``ckpt/best.pt`` and ``ckpt/prev.pt``. ``collected_plan`` lists those that exist; it reads no
+    status, since its one caller (``eval.cache_gc.gc_run``) collects only a run whose rows are
+    committed. Only its rule (``collected=True``) admits ``ckpt/best.pt``, and it still refuses
+    ``init.pt``, ``primary.pt``, ``hfix.pt``, any other file, a symlink and a failed attempt's
+    directory, before deleting anything. The deleter writes no event: its caller does."""
+    run = _run(tmp_path, "p2-forda-b1-jepa-s1", "done")
+    for name in ("init.pt", "primary.pt", "hfix.pt"):
+        (run / name).write_bytes(b"w")
+    (run / "ckpt" / ".tmp.pt").write_bytes(b"t")
+    plan = collected_plan(run)
+    assert plan == [run / "ckpt" / n for n in ("last.pt", "best.pt", "prev.pt")]
+    one = _run(tmp_path, "p2-forda-b1-jepa-s2", None, files=("last.pt",))
+    assert collected_plan(one) == [one / "ckpt" / "last.pt"]
+    assert collected_plan(tmp_path / "absent") == []
+
+    kept = [run / "init.pt", run / "primary.pt", run / "hfix.pt", run / "ckpt" / ".tmp.pt"]
+    for bad in (*kept, run / "train_log.csv", tmp_path / "elsewhere.pt"):
+        with pytest.raises(ValueError):
+            check_plan([*plan, bad], run, collected=True)
+    link = _run(tmp_path, "p2-forda-b1-jepa-s3", "done", files=("best.pt",))
+    (link / "ckpt" / "last.pt").symlink_to(link / "ckpt" / "best.pt")  # inside, but a link
+    with pytest.raises(ValueError, match="regular file"):
+        delete_plan(collected_plan(link), link, collected=True)
+    failed = _run(tmp_path, "p2-forda-b1-jepa-s1.failed.1", "done")
+    with pytest.raises(ValueError, match="failed"):
+        delete_plan(collected_plan(failed), failed, collected=True)
+    with pytest.raises(ValueError, match="weights"):
+        check_plan(plan, run)  # the other rules refuse ckpt/best.pt
+    assert all(p.is_file() for p in (*plan, *kept, link / "ckpt" / "best.pt"))
+    assert all(p.is_file() for p in collected_plan(failed))
+
+    rels = ["ckpt/last.pt", "ckpt/best.pt", "ckpt/prev.pt"]
+    assert check_plan(plan, run, collected=True) == rels
+    assert delete_plan(plan, run, collected=True) == (rels, 3 * 64)
+    assert sorted(p.name for p in (run / "ckpt").iterdir()) == [".tmp.pt"]
+    assert all(p.is_file() for p in kept) and not (run / "events.jsonl").exists()
+    assert collected_plan(run) == [] and delete_plan([], run, collected=True) == ([], 0)
 
 
 def _load_gc_tool():
