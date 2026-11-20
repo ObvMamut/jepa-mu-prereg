@@ -1,0 +1,6 @@
+c9f20418f7cd628a27e4182ac44e3a131ba4f2668dd70c1feea6177ef01288c4  configs/runs/p6-cifar100-b1-jepa-s0.yaml
+4df1ad728acf647749f6fc60a0fca2e7bba6b8a21026b5651f0ef8487cf92bc8  configs/runs/p6-cifar100-b1-jepa-s1.yaml
+2c4ca6fb7fdb19840e7dd8ec6c9c6896ab4822d536c58c35d476ddd1567e65f2  configs/runs/p6-cifar100-b1-jepa-s2.yaml
+59d59245c04977ef4ba1d006f0a900b10587354b60ee92cf9871f85bde72c476  configs/runs/p6-cifar100-b3-jepa-s0.yaml
+6f30fa4fc4cde29a5ed4d42a1df36d3b7b651a8adb3f13c91d9f7c54182b9afb  configs/runs/p6-cifar100-b3-jepa-s1.yaml
+31551ea6b1d5eab4c3ea2baf145c3191ccb2f18efd9e64df8c82a20531ef5e72  configs/runs/p6-cifar100-b3-jepa-s2.yaml

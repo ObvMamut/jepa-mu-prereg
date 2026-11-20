@@ -1,0 +1,12 @@
+739dc759febde470092781e2d48f138d7fe2068f5c70cf2977bddec44ca67e3b  results/p1/thermal_baseline.json
+505342f6d467e396ccdc38f8e755830c6519c563c881a93808964545c91bc76c  results/p1/p1_rates.csv
+8d6b1e83209da39178fad2d662456be468d5df64197d70cf69245af8e7d99c60  results/budget.csv
+062d9d527a01bb2a9afda1eb1473d332bd99b098e008f4c39a52a817ab7d1526  results/p1/eval_timing.json
+2d118c314bf7f807bfceb96ef172b8d6e5b8cd72169c16b59facb280b812f1af  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-forda-b1-sup-s0/train_summary.json
+245a991b5b0a10876f3445c13a64f7e62337bd2b42349c5fa36136de78c56125  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-elecdev-b1-sup-s0/train_summary.json
+8205595fc0ef7814997f05dc503f911101a415ca4d63c7234b25e07ed12720af  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-pendigits-b1-sup-s0/train_summary.json
+1faa7be89b15e80b13653676a73d083af898444f57cdba323b230f3ddaefb5af  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-sc35-b1-sup-s0/train_summary.json
+538c9ae150affdea280af93b04d15207babd16a18282456a82299eb35fe08caa  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-audiomnist-b1-sup-s0/train_summary.json
+24dace90e7030195bdb6aaf6d35ca65ed24879eb505f21219864953f4c4c8ecf  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-adult-b1-sup-s0/train_summary.json
+e83d831d03d8827e8696f4d1d49c95791f06cd92822501daca23ace675bbba25  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-helena-b1-sup-s0/train_summary.json
+840a8fc6e64eac498b5efbf44bef2aba83ad2a8451465bb902fa3f3bd7de270b  /home/mamut/all/programming/JEPA-RESEARCH/runs/p1-jannis-b1-sup-s0/train_summary.json

@@ -1,0 +1,85 @@
+arm:
+  mediators: true
+  name: jepa
+backbone:
+  d_fam: 192
+  ema:
+    m0: 0.996
+    m_end: 1.0
+    schedule: linear
+    steps: epoch_cap
+  init:
+    modules: torch_default
+    pred_proj:
+      a: -2.0
+      b: 2.0
+      bias: 0.0
+      std: 0.02
+    tables:
+      a: -2.0
+      b: 2.0
+      std: 0.02
+  mlp_ratio: 4
+  name: b1
+  pred_depth: 6
+  pred_dim: 96
+  pred_heads: 3
+  trunk:
+    depth: 12
+    heads: 3
+    kind: vit
+    mlp_ratio: 4
+checkpoint:
+  force_epochs: []
+  min_interval_s: 600.0
+compute_cap_gpu_s: null
+data:
+  num_workers: 4
+  persistent_workers: true
+  pin_memory: true
+dataset:
+  domain: anchor
+  epoch_cap: 200
+  n_classes: 100
+  slug: cifar100
+heartbeat_s: 60.0
+horizon:
+  hfix: false
+  max_epochs: 200
+  max_steps: null
+  plateau_stop: true
+  schedule_epochs: 200
+lr: 0.001
+precision:
+  autocast_dtype: bfloat16
+  tf32: false
+run:
+  amendment: 1
+  arm: jepa
+  backbone: b1
+  cell_int: 6
+  dataset: cifar100
+  kind: anchor
+  mu_cell: cifar100__b1
+  phase: p6
+  pool_slug: cifar100
+  pred_init_gain: 1.0
+  run_id: p6-cifar100-b1-jepa-s2
+  seed: 2
+  suffix: null
+trainer:
+  batch: 256
+  betas:
+  - 0.9
+  - 0.999
+  eps: 1.0e-08
+  eta_min_ratio: 0.01
+  grad_clip: 1.0
+  micro_batch: 256
+  warmup_frac: 0.05
+  warmup_min_epochs: 3
+  weight_decay: 0.05
+validation:
+  batch: 256
+  n_draws: 8
+  seed_base: 2000

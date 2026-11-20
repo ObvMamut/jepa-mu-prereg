@@ -1,0 +1,85 @@
+arm:
+  mediators: true
+  name: jepa
+backbone:
+  d_fam: 256
+  ema:
+    m0: 0.996
+    m_end: 1.0
+    schedule: linear
+    steps: epoch_cap
+  init:
+    modules: torch_default
+    pred_proj:
+      a: -2.0
+      b: 2.0
+      bias: 0.0
+      std: 0.02
+    tables:
+      a: -2.0
+      b: 2.0
+      std: 0.02
+  mlp_ratio: 4
+  name: b3
+  pred_depth: 2
+  pred_dim: 256
+  pred_heads: 8
+  trunk:
+    channel_hidden: 1024
+    depth: 8
+    kind: mixer
+    token_hidden: 128
+checkpoint:
+  force_epochs: []
+  min_interval_s: 600.0
+compute_cap_gpu_s: null
+data:
+  num_workers: 4
+  persistent_workers: true
+  pin_memory: true
+dataset:
+  domain: audio
+  epoch_cap: 80
+  n_classes: 35
+  slug: sc35
+heartbeat_s: 60.0
+horizon:
+  hfix: true
+  max_epochs: 80
+  max_steps: null
+  plateau_stop: true
+  schedule_epochs: 80
+lr: null
+precision:
+  autocast_dtype: bfloat16
+  tf32: false
+run:
+  amendment: 1
+  arm: jepa
+  backbone: b3
+  cell_int: 25
+  dataset: sc35
+  kind: final
+  mu_cell: sc35__b3
+  phase: p4
+  pool_slug: sc35
+  pred_init_gain: 1.0
+  run_id: p4-sc35-b3-jepa-s0
+  seed: 0
+  suffix: null
+trainer:
+  batch: 256
+  betas:
+  - 0.9
+  - 0.999
+  eps: 1.0e-08
+  eta_min_ratio: 0.01
+  grad_clip: 1.0
+  micro_batch: 256
+  warmup_frac: 0.05
+  warmup_min_epochs: 3
+  weight_decay: 0.05
+validation:
+  batch: 256
+  n_draws: 8
+  seed_base: 2000

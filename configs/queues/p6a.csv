@@ -1,0 +1,7 @@
+order,run_id,kind,depends_on,max_resumes,budget_category
+0,p6-cifar100-b1-jepa-s0,train,,3,row12/anchor
+1,p6-cifar100-b1-jepa-s1,train,,3,row12/anchor
+2,p6-cifar100-b1-jepa-s2,train,,3,row12/anchor
+3,p6-cifar100-b3-jepa-s0,train,,3,row12/anchor
+4,p6-cifar100-b3-jepa-s1,train,,3,row12/anchor
+5,p6-cifar100-b3-jepa-s2,train,,3,row12/anchor
