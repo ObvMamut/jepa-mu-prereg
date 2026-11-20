@@ -84,13 +84,16 @@ the main checkout, uncommitted until you approve it).
   | the smoke `.pt` files and §9.6 | 50.6 GB, just over the warn |
   | **the smoke `.pt` files, §9.6 and the spec'd prunes** | **43.2 GB, under the 50 GB warn** |
 
-  **Recommendation: approve all three before P2.** *Since then:* all three were approved.
-  - The smoke `.pt` files, `prev.pt` and P1's `last.pt` are deleted, 29.6 GB in all, and usage is 16.9 GB.
-  - §9.6 is implemented as Task X96, which merges onto `phase3-grid` after its review. Delete the smoke `.pt` files, approve §9.6,
+  **Recommendation: approve all three before P2.** Delete the smoke `.pt` files, approve §9.6,
   and let the spec'd prunes run (`prev.pt` now, P1's `last.pt` after G3). If you would rather
   keep checkpoints, raising the cap is the alternative. §9.6 could also be extended to the sweep
   points' `ckpt/last.pt` once their point record exists, which frees ≈ 6.8 GB more (that would be
   a new rule, not built).
+
+  *Since then:* all three were approved.
+  - The smoke `.pt` files, `prev.pt` and P1's `last.pt` are deleted, 29.6 GB in all, and usage is 16.9 GB.
+  - §9.6 is implemented and reviewed: Task X96, commits `06831e6` and `e31c1be`.
+  - On the frozen L0-A queues, the remaining runs' projection falls from 50.763 GB to 26.124 GB.
 - **An incident to disclose.** A CPU test campaign run beside the `p1b` pilots exhausted RAM, and
   the OOM killer killed the SpeechCommands pilot once. It resumed from its checkpoint and
   finished at its plateau. About one epoch was lost (Entry 8). The cause was a bad call by the
@@ -1710,7 +1713,7 @@ short a bound halts healthy stages, and too long a bound wastes days.
 
 ### 9.6 Disk: delete finished grid runs' checkpoints at `gc` (your call, before P2)
 
-**Decided 2026-11-20: approved by the user** (gate ledger Entry 9); implemented on `phase3-grid` (Task X96).
+**Decided 2026-11-20: approved by the user** (gate ledger Entry 9); implemented on `phase3-grid` (Task X96, commits `06831e6` and `e31c1be`).
 
 **Question.** Should a grid run's `ckpt/last.pt` and `ckpt/best.pt` be deleted once it reaches
 the `gc` state, keeping `init.pt`, `primary.pt` and `hfix.pt`?
