@@ -36,7 +36,7 @@ from jepa_mu.data import registry
 from jepa_mu.runner import budget, run, smoke
 from jepa_mu.runner import queue as q
 from jepa_mu.runner.p1 import P1_SLOTS
-from jepa_mu.runner.plan import parse_run_id
+from jepa_mu.runner.plan import PHASES, parse_run_id
 from jepa_mu.runner.resolve import read_run_config, to_dict
 from jepa_mu.runner.run import (
     EXIT_PREFLIGHT,
@@ -145,9 +145,15 @@ def test_arm_r_rows_are_no_smoke_shape():
     ]
 
 
-def test_smoke_shapes_unknown_phase():
-    with pytest.raises(FileNotFoundError):
-        smoke.smoke_shapes("p7")
+def test_smoke_shapes_unknown_phase(tmp_path):
+    """A phase without a queue file raises; it never yields an empty shape list. The phase must
+    be one no generator can have written a queue for since (G3 wrote p2a-p7a): in the
+    repository, one outside the run-id grammar; under a scratch root with no queues, p7."""
+    assert "p8" not in PHASES
+    with pytest.raises(FileNotFoundError, match="no queue file for phase 'p8'"):
+        smoke.smoke_shapes("p8")
+    with pytest.raises(FileNotFoundError, match="no queue file for phase 'p7'"):
+        smoke.smoke_shapes("p7", root=tmp_path)
 
 
 def test_smoke_grid_targets_18(tmp_path):

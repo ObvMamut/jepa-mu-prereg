@@ -555,19 +555,51 @@ def _queue(out: Path, phase: str) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
+def _train_ids(phase: str) -> list[str]:
+    """The train rows' run ids of the committed ``configs/queues/{phase}.csv``, in queue order."""
+    return [r["run_id"] for r in _queue(CONFIGS, phase) if r["kind"] == "train"]
+
+
+def _pins(manifest: bytes, run_ids: list[str]) -> bytes:
+    """The lines of ``manifest`` that pin ``configs/runs/{id}.yaml`` for ``run_ids``, in order."""
+    want = {f"configs/runs/{i}.yaml".encode() for i in run_ids}
+    lines = manifest.splitlines(keepends=True)
+    return b"".join(ln for ln in lines if ln.rstrip(b"\n").split(b"  ", 1)[1] in want)
+
+
+def _committed(run_ids: list[str]) -> dict[str, bytes]:
+    return {f"{i}.yaml": (RUNS / f"{i}.yaml").read_bytes() for i in run_ids}
+
+
 def test_write_p1a_byte_identical_after_genset(tmp_path):
     """Review Focus 4 / D T-22: the genset refactor changes no P1 byte.
 
-    p1a regenerates every committed config, the queue and the manifest. p1b, from the committed
-    tab-caps file, equals the golden recorded from the pre-refactor generator (no p1b is
-    committed, I9), alone and after p1a.
+    p1a regenerates its 51 committed configs (the committed p1a queue's train rows), the queue
+    and their lines of the manifest. p1b, from the fixture tab-caps file, equals the golden
+    recorded from the pre-refactor generator, alone and after p1a. The committed p1b (8dc10f3,
+    from P1's ``results/p1/tab_caps.json``) is regenerated too: its 8 configs, its queue, and the
+    manifest's p1a and p1b lines. MANIFEST-p1 holds both sets (and any P1 set appended later),
+    so each comparison takes that set's lines, not the whole file or a glob of every ``p1-*``.
     """
+    manifest = (RUNS / "MANIFEST-p1.sha256").read_bytes()
+    p1a_ids, p1b_ids = _train_ids("p1a"), _train_ids("p1b")
+    assert len(set(p1a_ids)) == len(p1a_ids) == 51
     a = tmp_path / "a" / "configs"
     write_p1a(a)
-    committed = {p.name: p.read_bytes() for p in RUNS.glob("p1-*.yaml")}
-    assert {p.name: p.read_bytes() for p in (a / "runs").glob("p1-*.yaml")} == committed
+    assert {p.name: p.read_bytes() for p in (a / "runs").glob("p1-*.yaml")} == _committed(p1a_ids)
     assert (a / "queues" / "p1a.csv").read_bytes() == (CONFIGS / "queues" / "p1a.csv").read_bytes()
-    assert _manifest(a) == (RUNS / "MANIFEST-p1.sha256").read_bytes()
+    assert _manifest(a) == _pins(manifest, p1a_ids)
+
+    assert p1b_ids == [f"p1-{s}-b1-sup-s0" for s in P1_SLOTS]  # the 8 S pilots, p1b's own rows
+    real = tmp_path / "real" / "configs"
+    write_p1a(real)
+    write_p1b(p1.read_tab_caps(REPO / "results" / "p1" / "tab_caps.json"), real)
+    regenerated = {p.name: p.read_bytes() for p in (real / "runs").glob("p1-*.yaml")}
+    assert regenerated == _committed(p1a_ids) | _committed(p1b_ids)
+    assert (real / "queues" / "p1b.csv").read_bytes() == (
+        CONFIGS / "queues" / "p1b.csv"
+    ).read_bytes()
+    assert _manifest(real) == _pins(manifest, p1a_ids + p1b_ids)
 
     caps = p1.read_tab_caps(TAB_CAPS_FILE)
     alone = tmp_path / "b" / "configs"

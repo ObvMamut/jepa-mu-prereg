@@ -693,23 +693,33 @@ def test_pf11_fingerprint(tmp_path):
 
 @pytest.fixture
 def clone(tmp_path):
-    """A clean clone of this checkout's HEAD: the real tag, manifest, prereg and uv.lock, with
-    ``.venv`` linked to the running interpreter's prefix (PF06), the committed P1 run config and
-    a test manifest of it (PF07; PF07b types the config, so it is the real one), and a baseline
-    recorded with the fake GPU (PF11)."""
+    """A clean clone of this checkout's HEAD less its ``results/``: the real tag, manifest,
+    prereg and uv.lock, with ``.venv`` linked to the running interpreter's prefix (PF06), the
+    committed P1 run config and a test manifest of it (PF07; PF07b types the config, so it is the
+    real one), and a baseline recorded with the fake GPU (PF11).
+
+    ``results/`` is the study's per-run state (P1's baseline, the smoke records, G3's
+    ``cells.csv``), so it is never checked out: ``record_baseline`` refuses to replace a
+    baseline, and the real one fingerprints the laptop, not the fake GPU. A P1 run's preflight
+    reads nothing else there (PF07b is vacuous for P1). The fixture's commit drops it from the
+    tree, so the clone is clean."""
     dst = tmp_path / "repo"
     head = git(REPO, "rev-parse", "HEAD").strip()
     subprocess.run(
         ["git", "clone", "-q", "--shared", "--no-checkout", str(REPO), str(dst)],
         env=GIT_ENV, check=True, capture_output=True,
     )  # fmt: skip
-    git(dst, "checkout", "-q", "--detach", head)
+    git(dst, "update-ref", "--no-deref", "HEAD", head)  # detached at HEAD, nothing checked out
+    git(dst, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".", ":(exclude)results")
     (dst / ".venv").symlink_to(Path(sys.prefix).resolve(), target_is_directory=True)
     cfg = dst / "configs" / "runs" / f"{RUN_ID}.yaml"  # committed (MANIFEST-p1)
     write(dst / TEST_MANIFEST, f"{sha256_file(cfg)}  configs/runs/{RUN_ID}.yaml\n")
     # -f: the repo's unanchored `runs/` ignore rule also matches configs/runs/ (see report)
     git(dst, "add", "-f", str(cfg), str(dst / TEST_MANIFEST))
-    git(dst, "commit", "-q", "-m", "test run config")
+    git(dst, "commit", "-q", "-m", "test run config, without the study's results/")
+    # nothing left staged or modified (the `.venv` symlink is untracked: `.venv/` is dirs only)
+    assert not (dst / "results").exists()
+    assert git(dst, "status", "--porcelain", "--untracked-files=no") == ""
     fields = fingerprint_fields(dst, nvidia=lambda f: nvidia_query(f, runner=FakeSmi()))
     record_baseline(dst / env.BASELINE_REL, fields)
     return dst

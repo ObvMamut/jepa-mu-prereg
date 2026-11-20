@@ -654,16 +654,29 @@ def test_write_grid_writes_every_phase_once(tmp_path):
     assert _tree(tmp_path) == snap
 
 
+def _is_p1(rel: str) -> bool:
+    """``rel`` (under ``configs/``) is P1's: a P1 config, a P1 queue, or P1's manifest."""
+    return rel.startswith(("runs/p1-", "queues/p1")) or rel == "runs/MANIFEST-p1.sha256"
+
+
+def _configs_less_the_grid(src: str, names: list[str]) -> set[str]:
+    """``shutil.copytree`` ignore: in ``configs/runs`` and ``configs/queues``, what P1 does not
+    own (the grid G3 committed: p2-p7 queues, configs and manifests). The layers stay."""
+    where = Path(src).relative_to(REPO / "configs").as_posix()
+    if where not in ("runs", "queues"):
+        return set()
+    return {name for name in names if not _is_p1(f"{where}/{name}")}
+
+
 def test_grid_generation_leaves_p1_bytes(tmp_path):
-    # Review Focus 4 (X0.4): the generator and the widened schema leave every P1 byte as it is
+    # Review Focus 4 (X0.4): the generator and the widened schema leave every P1 byte as it is.
+    # The scratch repo holds the real configs/ as G3 found it: the layers and all of P1's
+    # committed state (p1a, p1b). The grid G3 committed is left out, and so is results/ (its
+    # cells.csv): the grid is generated once, so a second, synthetic grid would be refused.
+    # write_grid writes results/ (cells.csv), it reads nothing there.
     root = tmp_path / "repo"
-    shutil.copytree(REPO / "configs", root / "configs")
-    shutil.copytree(REPO / "results", root / "results")
-    p1_before = {
-        rel: data
-        for rel, data in _tree(root / "configs").items()
-        if rel.startswith(("runs/p1-", "queues/p1")) or rel == "runs/MANIFEST-p1.sha256"
-    }
+    shutil.copytree(REPO / "configs", root / "configs", ignore=_configs_less_the_grid)
+    p1_before = {rel: data for rel, data in _tree(root / "configs").items() if _is_p1(rel)}
     write_grid(
         synthetic_g3(swaps=SC_B),
         out_root=root / "configs",

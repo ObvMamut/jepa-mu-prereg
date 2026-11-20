@@ -249,18 +249,19 @@ def test_run_id_mb_group(rows):
         assert seed_cell_int(parse_run_id(mb_id), rows) == seed_cell_int(base, rows)
 
 
-def _committed_p1_ids() -> list[str]:
-    ids = {p.stem for p in (REPO / "configs" / "runs").glob("p1-*.yaml")}
-    for q in sorted((REPO / "configs" / "queues").glob("p1*.csv")):
-        with q.open(newline="", encoding="utf-8") as f:
-            ids |= {row["run_id"] for row in csv.DictReader(f) if row["kind"] == "train"}
-    return sorted(ids)
+def _train_ids(queue: str) -> list[str]:
+    """The train rows' run ids of the committed ``configs/queues/{queue}.csv``."""
+    with (REPO / "configs" / "queues" / f"{queue}.csv").open(newline="", encoding="utf-8") as f:
+        return [row["run_id"] for row in csv.DictReader(f) if row["kind"] == "train"]
 
 
 def test_p1_ids_unchanged(rows):
-    ids = _committed_p1_ids()
-    assert len(ids) == 51
-    for s in ids:
+    # The ids the pre-Phase-3 grammar parsed, by queue (a glob of configs/runs/p1-* grows with
+    # every P1 set committed later): the 51 p1a runs, and the 8 p1b S pilots committed after P1.
+    p1a, p1b = _train_ids("p1a"), _train_ids("p1b")
+    assert len(set(p1a)) == len(p1a) == 51
+    assert len(set(p1b)) == len(p1b) == 8 and not set(p1a) & set(p1b)
+    for s in p1a + p1b:
         r = parse_run_id(s)
         assert r.micro_batch is None and str(r) == s
         old = RUN_ID_RE_P1.fullmatch(s).groups()  # what the pre-Phase-3 grammar parsed
