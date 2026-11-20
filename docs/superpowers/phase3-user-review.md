@@ -1840,6 +1840,32 @@ real `results/`. Nothing to decide.
     (patience 1 on a rehearsal layer, scratch `--root`), so that the plateau, the forced
     checkpoint, `hfix.pt` and the H_fix rows go through the queue once. Not run yet: P1 holds
     the GPU, and this needs the machine quiet.
+  - *Since then (2026-11-20, Task X97): run, all clean, but "patience 1" was wrong.*
+    - **Why it was wrong.** Patience is not a layer value: it is the pre-registered rule in code,
+      `max(8, ceil(cap/10))` (prereg §10.7), so it can never be below 8, and nothing was changed to
+      get round it.
+    - **Why the plateau never fired.** The learning rate follows a cosine schedule annealed over
+      the cap, so improvement stalls only in the schedule's tail. At Task 26's cap of 16 a run
+      cannot collect 8 non-improving epochs before it ends.
+    - **What ran instead.** A synthetic G3 record with forda's cap at 60, in two scratch roots
+      (one killed once, one uninterrupted), on `phase3-grid` 5010b21.
+    - **What it showed, through the real queue:**
+      - the plateau fired at epoch 27 (last improvement at 19);
+      - the seed-0 continuation trained to H_fix = 60, so `primary.pt` ≠ `hfix.pt`;
+      - s0 wrote 44 result rows (29 `primary`, 15 `hfix`), none missing;
+      - the run killed 3 epochs into the continuation resumed from `ckpt/last.pt`;
+      - the weights, `train_log.csv` and the rows were bitwise identical to the uninterrupted run;
+      - §9.6's GC deleted `last.pt`, `best.pt` and a real `prev.pt` and kept `init.pt`,
+        `primary.pt` and `hfix.pt`, while the sweep points kept `last.pt`.
+    - **Two notes.**
+      - The killed run's final `ckpt/last.pt` was 64 bytes larger than the reference's. A
+        load-and-save round trip of a checkpoint is byte-stable, so the difference comes from the
+        resumed process's in-memory state. The file is resume-only and GC deletes it; nothing
+        else differed. Parked.
+      - A killed attempt is charged GPU-seconds up to its last 60 s heartbeat, so a kill can
+        leave up to a minute of compute out of `budget.csv`. That is the documented rule, but it
+        matters when reading P2's budget after a crash.
+    - **Report:** the SDD workspace's `task-X97-report.md`.
 - **A second CPU last-bit divergence (2026-11-19, Task 25).** `test_sup_resume_equivalence`
   failed once during a niced 17-minute suite while P1 trained on the GPU, and passed when rerun
   alone. Epoch 3's loss moved by one float32 ulp of one step (2^-26 in the epoch mean), the same
