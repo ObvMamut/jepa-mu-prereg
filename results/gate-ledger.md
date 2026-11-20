@@ -914,4 +914,172 @@ gate that covers its week.
      - run the forced-plateau mini-rehearsal;
      - re-record the environment baseline (§9.3) once `main` carries Phase 3.
 
-<!-- Next: Entry 11 — amendment 1 approved and filed (prereg-v1.1), 05:414-419. -->
+## Entry 11 — G4: scoop sweep, ruled clean by the user (2026-11-20)
+
+
+- **Event:** G4
+- **Date (UTC):** 2026-11-20.
+  - The sweep ran 12:53:21–12:53:49Z local. The user ruled between 13:02:48Z (the commit of the sweep record, after which the question was put) and 15:55Z local (when the answer was recorded); the prompt carries no timestamp of its own.
+  - Local is ≈ 324 s behind GitHub (Entry 9).
+- **Decided by:** the user (scoop or clean, 05:934-938), on the executor's relevance paragraphs.
+  - The user answered a multiple-choice prompt that summarized the four candidates below and linked the full triage. The user picked **"Clean (Recommended)"**: "No scoop. Recorded in the gate ledger with the triage; grid training may start. 2609.35473 is noted for a full-text read before the paper's related work is written."
+  - The relevance paragraphs were drafted by an analyst subagent working only from the fetched abstracts, then read by the controller.
+- **Evidence:**
+  - `results/scoop/2026-11-20/`: the raw XML of q1-q8 and the id_list check, and `sweep.json`
+- **Outcome:** **clean** (the user's ruling, 05:934-938). Grid training may start.
+  - the sweep of 2026-11-20 (UTC), q1-q8 sorted by submission date, newest first; the exact strings sent:
+
+    | id | search_query (exact) | max_results | totalResults | returned | XML sha256 |
+    |---|---|---|---|---|---|
+    | q1 | `all:"stability ratio" AND all:"JEPA"` | 200 | 1 | 1 | `eafb874efc6c07c93381af11bbc4e7ecf5c223c23713a126ff279184987b8584` |
+    | q2 | `abs:"stability ratio" AND cat:cs.LG AND submittedDate:[202601010000 TO 202611201253]` | 200 | 3 | 3 | `fac3f0cec3c54d5e1d49b2ea7f038d0827399cf5c3895162f2d6985ba58d806b` |
+    | q3 | `abs:"JEPA" AND abs:"transferability"` | 20 | 105 | 20 | `4fcf8ae0753c183c2f8cbde044b63b47dd4fed7d7bae496c1d9903fd0b62b0f1` |
+    | q4 | `abs:"joint-embedding" AND abs:"when pretraining helps"` | 200 | 0 | 0 | `0e6164416f6e66dd5470db9a3b489b820c1345d3adb892a992b74570908780e2` |
+    | q5 | `abs:"JEPA" AND abs:"before training" AND submittedDate:[202601010000 TO 202611201253]` | 200 | 1 | 1 | `e2d542ae3b5d8b5e200548e22ca698f9e9605c130503e2ea89465f363807ef40` |
+    | q6 | `abs:"JEPA" AND (abs:"time series" OR abs:"tabular") AND submittedDate:[202609010000 TO 202611302359]` | 200 | 13 | 13 | `df41c91fb9ec6aa543d31260b82479fb75e72a73b08c535bc60b67e9d6012357` |
+    | q7 | `abs:"JEPA" AND abs:"predict" AND abs:"benefit"` | 30 | 33 | 30 | `9578b56d899347877d66da31de7fe229829047f2caf65e3818e2e8eb21ff9a8d` |
+    | q8 | `all:"JEPA" AND submittedDate:[202611020000 TO 202611201253]` | 200 | 63 | 63 | `d7ec2a3728be772e38f6fd6577fc5e7b650a96d60c6e3162e8f981bb66e41afc` |
+
+  - `id_list=2610.02344` sha256 `58cf2809b13d9618838da77a28a6eb0566d665dd363cd851d8f6aaf942e88095`; 2610.02344: v1 (review 1, 2026-11-09: v1)
+  - 109 new hits (arXiv ids no earlier sweep returned):
+    - arXiv:2610.02344v1 — Drive vs. Decay: On the Training Dynamics of Joint-Embedding Predictive Architectures (submitted 2026-10-01; q1, q2, q6)
+    - arXiv:2608.01997v1 — AOS: Adaptive Optimizer Switching via Training-State Signals for Faster Convergence and Better Generalization (submitted 2026-08-03; q2)
+    - arXiv:2604.21094v1 — Spectral Embeddings Leak Graph Topology: Theory, Benchmark, and Adaptive Reconstruction (submitted 2026-04-22; q2)
+    - arXiv:2611.23608v1 — JEPA as a Transferable Optimizer: Learning and Understanding Black-Box Optimization from Reward-Agnostic Pretraining (submitted 2026-11-17; q3, q8)
+    - arXiv:2611.23578v1 — DOCK: Dual-Stream-Inspired Self-Supervised Object-Centric Representations Grounded in Robot Kinematics (submitted 2026-11-17; q3, q8)
+    - arXiv:2611.22470v1 — Escaping Latent Traps by Remembering: Training-Free Episodic Kernel Repulsion for World-Model Planning (submitted 2026-11-17; q3, q8)
+    - arXiv:2611.22077v1 — ReLAP: Latent Action Pretraining through Recurrent Video Prediction in JEPA Space (submitted 2026-11-17; q3, q8)
+    - arXiv:2611.21846v1 — Can a World Model Predict a Deepfake Video? A Consistency Margin Prior for Deepfake Detection (submitted 2026-11-16; q3, q8)
+    - arXiv:2611.17031v1 — Your Vision Foundation Model Is Secretly an EEG Foundation Model (submitted 2026-11-12; q3, q8)
+    - arXiv:2611.16534v1 — Context-Predictive Low-Rank Adaptation for Face Presentation Attack Detection (submitted 2026-11-12; q3, q8)
+    - arXiv:2611.14961v2 — CommJEPA: When Predictive Representation Learning Meets Wireless Intelligence (submitted 2026-11-11; q3, q8)
+    - arXiv:2611.14420v1 — OnlyAct: Extracting Action Representations from Foundation Models for World Models (submitted 2026-11-10; q3, q8)
+    - arXiv:2611.08989v1 — LEF-JEPA: Denoising-Trained Latent Energy Fields for Spatial Representation Learning (submitted 2026-11-06; q3, q8)
+    - arXiv:2611.18668v1 — UMM-JEPA: Generative Pretraining via Masked Next-Scale Representation Prediction for Unified Multimodal Models (submitted 2026-10-26; q3, q7)
+    - arXiv:2610.29246v2 — DepState-JEPA: Learning Depth-Grounded State Representation for Visual Perception and Manipulation (submitted 2026-10-21; q3)
+    - arXiv:2610.28519v1 — Touch-JEPA: Tactile Representation Learning from Hand-Object Video with Limited Tactile Supervision (submitted 2026-10-20; q3)
+    - arXiv:2610.28074v1 — Slot-JEPA: Object-Structured Prediction Interfaces for Latent World Models (submitted 2026-10-20; q3)
+    - arXiv:2610.27890v1 — EndoWorld-JEPA: Motion-Guided Global-Local Latent World Modeling for Endoscopic Video Representation Learning (submitted 2026-10-20; q3)
+    - arXiv:2610.25163v1 — M-JEPA: Predictive Self-Supervised Learning for Molecular Graphs with Scaffold-Shift Evaluation on Tox21 (submitted 2026-10-18; q3)
+    - arXiv:2610.20904v1 — EgoJEPA: Beyond Retargeting for Dexterous Manipulation from Egocentric Videos (submitted 2026-10-14; q3)
+    - arXiv:2610.19411v1 — W-JEPA: Wavelet Joint-Embedding Predictive Architecture for Wearable Activity Recognition (submitted 2026-10-14; q3)
+    - arXiv:2610.15891v1 — Learning Multimodal Sensor Fusion with JEPA Representations for Breathing Activity and Pose Recognition (submitted 2026-10-11; q3, q6, q7)
+    - arXiv:2611.00044v1 — SparseWAM: Driving World-Action Models are Worth 16 Register Tokens (submitted 2026-10-08; q3)
+    - arXiv:2609.32481v1 — JEPA Learns What the Mask Leaves Unrecoverable (submitted 2026-09-26; q5)
+    - arXiv:2611.18868v2 — SLICES: A Benchmark and Evaluation Framework for Self-Supervised Learning on Sparse ICU Time Series (submitted 2026-11-13; q6, q8)
+    - arXiv:2611.13572v1 — Market-Conditioned JEPA: Learning from Unpredictable Market Shocks (submitted 2026-11-10; q6, q8)
+    - arXiv:2611.02489v1 — Cross-Domain Joint-Embedding Pretraining For Heterogeneous Industrial Time Series (submitted 2026-11-02; q6, q8)
+    - arXiv:2610.37963v1 — Self-Supervised Latent Action-Conditioned World Modeling for Time Series (submitted 2026-10-27; q6)
+    - arXiv:2610.23982v1 — Time-JEPA: Grounding Video World Models with Physical Time Series (submitted 2026-10-14; q6)
+    - arXiv:2610.19557v1 — TEX-MEX: Similarity-Guided Temporal Contrastive Learning for Time Series (submitted 2026-10-14; q6)
+    - arXiv:2610.05409v1 — BeliefGraph-JEPA: Structured Latent World Models for Action-Conditioned Time Series (submitted 2026-10-04; q6)
+    - arXiv:2609.25541v1 — A JEPA Recipe for Tabular Foundation Models (submitted 2026-09-22; q6)
+    - arXiv:2609.22674v2 — Mask-Aware Execution for Efficient JEPA Training (submitted 2026-09-19; q6)
+    - arXiv:2609.31680v1 — Does Joint-Embedding Predictive Architecture Pretraining Help Time Series Forecasting? (submitted 2026-09-16; q6, q7)
+    - arXiv:2609.17029v1 — Distributed JEPA: A Self-Supervised Framework for Energy Forecasting (submitted 2026-09-15; q6)
+    - arXiv:2611.24781v1 — Reconstruction vs. Prediction Pre-Training of Discrete Video Representations for Continuous Control (submitted 2026-11-18; q7, q8)
+    - arXiv:2611.12137v1 — Good Views Are Not Enough: Global Counterexamples for Gaussian-Regularized JEPAs (submitted 2026-11-09; q7, q8)
+    - arXiv:2611.08156v1 — La-JEPA: Compact Robot Policies with Latent World Modeling (submitted 2026-11-05; q7, q8)
+    - arXiv:2610.35636v1 — Adapt for Planning, Not just Prediction: Optimistic Test-Time World Model Adaptation (submitted 2026-10-26; q7)
+    - arXiv:2610.26780v1 — V-JEPA Hand: Simple, Accurate and Fast 3D Hand and Camera Trajectory Recovery from Egocentric Videos (submitted 2026-10-19; q7)
+    - arXiv:2610.26179v4 — Learning Goal-Conditioned Subgoals through Frozen Hierarchical World Models (submitted 2026-10-19; q7)
+    - arXiv:2610.12407v2 — Diffusion-Steering-Based MPC with a JEPA World Action Model (submitted 2026-10-08; q7)
+    - arXiv:2610.09194v1 — Patient, Place, Prior (P$^3$): What Counts as Personalization in Medical World Models? (submitted 2026-10-06; q7)
+    - arXiv:2610.07540v1 — Preserving Unstable Modes Through Inverse Dynamics in JEPA World Models (submitted 2026-10-06; q7)
+    - arXiv:2609.35473v2 — Handwritten Text Recognition Lives in the High-Pixel Variance Subspace (submitted 2026-09-28; q7)
+    - arXiv:2609.32928v1 — Phenomenon-Graph JEPA: Label-Efficient Representation Learning for Contactless Cardiorespiratory Sensing (submitted 2026-09-26; q7)
+    - arXiv:2609.24385v1 — Tactile-JEPA: Topology-Aware Self-Supervised Representation Learning for Distributed Tactile Sensors (submitted 2026-09-21; q7)
+    - arXiv:2608.24044v3 — JEPA-x: Cross-Predictive Physics Grounding for Forecastable Latent Dynamics (submitted 2026-08-25; q7)
+    - arXiv:2608.09381v1 — JEPA-WAM: Learning Vision-Language-Action Policies with Joint-Embedding World Modeling (submitted 2026-08-10; q7)
+    - arXiv:2607.21644v2 — Toward Goal-Agnostic Joint-Embedding Predictive Control of Partial Differential Equations (submitted 2026-07-21; q7)
+    - arXiv:2607.16274v3 — The JEPA Predictor: A Transferable Operator for Occluded Feature Completion (submitted 2026-07-08; q7)
+    - arXiv:2606.25225v1 — MJEPA: A Simple and Scalable Joint-Embedding Predictive Architecture for Audio-Visual Learning (submitted 2026-06-23; q7)
+    - arXiv:2606.13315v2 — Masked and Predictive Self-Supervised Pretraining for Brain MRI: Effects of Objective Design on Disease Detection (submitted 2026-06-11; q7)
+    - arXiv:2606.07687v2 — What Makes Video World Model Latents Action-Relevant: Prediction over Reconstruction (submitted 2026-06-05; q7)
+    - arXiv:2606.06631v1 — From Pixels to Newtons: Predicting In Vivo Joint Contact Forces from Monocular Video (submitted 2026-06-04; q7)
+    - arXiv:2605.31068v1 — HQ-JEPA: Hybrid Quantum Joint-Embedding Predictive Architecture for Cross-Modal Remote Sensing Representation Learning (submitted 2026-05-29; q7)
+    - arXiv:2605.27734v2 — Learn from your own latents and not from tokens: A sample-complexity theory (submitted 2026-05-26; q7)
+    - arXiv:2605.20904v1 — JFAA: Technical Report for the EPIC-KITCHENS-100 Action Anticipation Challenge at EgoVis 2026 (submitted 2026-05-20; q7)
+    - arXiv:2603.14482v3 — V-JEPA 2.1: Unlocking Dense Features in Video Self-Supervised Learning (submitted 2026-03-15; q7)
+    - arXiv:2511.16567v3 — POMA-3D: The Point Map Way to 3D Scene Understanding (submitted 2025-11-20; q7)
+    - arXiv:2511.08544v3 — LeJEPA: Provable and Scalable Self-Supervised Learning Without the Heuristics (submitted 2025-11-11; q7)
+    - arXiv:2509.06831v1 — Leveraging Generic Foundation Models for Multimodal Surgical Data Analysis (submitted 2025-09-08; q7)
+    - arXiv:2611.25927v1 — Fast-JEPA: Advancing the Success-Latency Frontier for Latent World Models (submitted 2026-11-19; q8)
+    - arXiv:2611.25679v1 — LeCompass: Task-Level Execution through State-Indexed Interfaces (submitted 2026-11-19; q8)
+    - arXiv:2611.25671v1 — LATER: Learning Action-Conditioned Temporal Evidence Retrieval for Predictive World Models (submitted 2026-11-19; q8)
+    - arXiv:2611.25415v1 — Stuck in Place: Stall Diagnosis and Remedies for JEPA Planners (submitted 2026-11-19; q8)
+    - arXiv:2611.25347v1 — Search or Scoring? Diagnosing Why Visual World-Model Planners Fail (submitted 2026-11-19; q8)
+    - arXiv:2611.25194v1 — MADJEPA: Enhanced Multi-Stage Joint-Embedding Predictive Architecture for Medical Anomaly Detection (submitted 2026-11-18; q8)
+    - arXiv:2611.25172v1 — MV-JEPA: Post-Training Video Encoders for Cross-View Understanding (submitted 2026-11-18; q8)
+    - arXiv:2611.24778v1 — Counterfactual World Models: JEPAs That Reason About "What If" (submitted 2026-11-18; q8)
+    - arXiv:2611.24409v1 — Risk-Triggered Search: Behavior-Preserving Safe Control (submitted 2026-11-18; q8)
+    - arXiv:2611.24062v1 — JEPA Dots: Dual-Latent World Model for Language-Guided Robot Control (submitted 2026-11-18; q8)
+    - arXiv:2611.23492v1 — JEPA for astronomy: multi-survey spectral alignment puts stellar parameters on the leading principal axes (submitted 2026-11-17; q8)
+    - arXiv:2611.22981v1 — SpikWM: Efficient End-to-End Spiking World Modeling for Visual Planning (submitted 2026-11-17; q8)
+    - arXiv:2611.22686v1 — CascadeJEPA: Enhancing 3D Geometric Representations via Spatially Coupled Cascaded Prediction (submitted 2026-11-17; q8)
+    - arXiv:2611.22537v1 — Testing World Models on Actions They Have Never Seen: Held-Out Plans, Forecast Accuracy and Price Rules in Retail (submitted 2026-11-17; q8)
+    - arXiv:2611.22483v1 — Manufacturing Differential Sparsity: Planner-Hardware Co-Design for Efficient World Model Planning (submitted 2026-11-17; q8)
+    - arXiv:2611.21882v1 — WM-Quant: Rollout-Aware Post-Training Quantization for JEPA-Style World Models (submitted 2026-11-16; q8)
+    - arXiv:2611.21596v1 — SADL: On the Demand-Supply Geometry of Representation Collapse (submitted 2026-11-16; q8)
+    - arXiv:2611.20916v1 — EviBridge: Encoding Predictive Visual Evidence for Proactive Interaction (submitted 2026-11-16; q8)
+    - arXiv:2611.20593v1 — JEPTERA: A Platform Agnostic JEPA-Assisted Model Predictive Planner for Urban UAV Navigation (submitted 2026-11-16; q8)
+    - arXiv:2611.20510v1 — WTR-Drive: World-Task Decomposition with Structured Risk Supervision for End-to-End Driving (submitted 2026-11-16; q8)
+    - arXiv:2611.20458v1 — VISTA: A Framework for Vision-Informed Semantic Traffic Awareness (submitted 2026-11-16; q8)
+    - arXiv:2611.19771v1 — JEPA4R: Embodied JEPA World Models with 4D Point Planning (submitted 2026-11-15; q8)
+    - arXiv:2611.19542v1 — Func-JEPA: Learning a Sobolev Space of Functions as Latent Vectors (submitted 2026-11-14; q8)
+    - arXiv:2611.19183v1 — WA-JEPA: Goal-Aware Predictive Feedback Action Refinement for a World-Action Model (submitted 2026-11-14; q8)
+    - arXiv:2611.18979v1 — Probing Where Surprise Happens: Localized Violation-of-Expectation Evaluation of Video World Models (submitted 2026-11-13; q8)
+    - arXiv:2611.18097v1 — AG-JEPA: Anatomically Guided Joint Embedding Predictive Architecture for Neurodegenerative Representation Learning (submitted 2026-11-13; q8)
+    - arXiv:2611.17905v1 — Cracks in Embeddings: Robustness and Stability of JEPA-Based Chest X-Ray Representations (submitted 2026-11-13; q8)
+    - arXiv:2611.17831v1 — V-JEPA-LM: Video-Language Models That Read Dynamics Beyond Static, Text-Aligned Representations (submitted 2026-11-13; q8)
+    - arXiv:2611.17586v1 — Where to Predict in Retinal OCT? Anatomy-Guided Target Selection for I-JEPA (submitted 2026-11-12; q8)
+    - arXiv:2611.17529v1 — Learning Latent Goal Costs for Visual World-Model Planning with an Expanding Curriculum (submitted 2026-11-12; q8)
+    - arXiv:2611.17146v1 — HiVE-VQA: Hierarchical Interaction via Volumetric Embedding for Video Quality Assessment (submitted 2026-11-12; q8)
+    - arXiv:2611.16639v1 — Asymmetric Multimodal Learning with Decomposed JEPAs (submitted 2026-11-12; q8)
+    - arXiv:2611.16579v1 — ActWorld-JEPA: Action-Conditioned JEPA World Models Meet Latent Planning for End-to-End Autonomous Driving (submitted 2026-11-12; q8)
+    - arXiv:2611.16182v1 — Same-State Pairs Make One JEPA Proof of the Platonic Representation Hypothesis Vacuous (submitted 2026-11-12; q8)
+    - arXiv:2611.15143v1 — Multi-View 3D Reconstruction Using V-JEPA Features (submitted 2026-11-11; q8)
+    - arXiv:2611.15082v1 — Prediction or Persistence? What Future-Prediction Scores Miss About World Models (submitted 2026-11-11; q8)
+    - arXiv:2611.14496v1 — RS-JEPA: Remote Sensing Joint-Embedding Predictive Architecture with Scan-Path Views for Cross-Sensor Image Retrieval (submitted 2026-11-10; q8)
+    - arXiv:2611.10806v1 — WARP-JEPA: World-Model-in-the-Loop Amortized Rollout Planning for Frozen Hierarchical Joint-Embedding Predictive Architectures (submitted 2026-11-07; q8)
+    - arXiv:2611.09302v1 — A Stochastic Latent Variable Generalization of Joint-Embedding Predictive Architectures (submitted 2026-11-06; q8)
+    - arXiv:2611.09058v1 — ProtoCouncil: Multi-Encoder Anatomical Prototypes for Prostate Cancer Detection in Micro-Ultrasound (submitted 2026-11-06; q8)
+    - arXiv:2611.06901v1 — Motion-guided Contrastive Regularization For Latent World Models (submitted 2026-11-04; q8)
+    - arXiv:2611.06247v1 — CAPE-JEPA - Cross-modal Adversarial Probabilistic Embedding JEPA (submitted 2026-11-04; q8)
+    - arXiv:2611.06093v1 — Drift-adaptive Representation Preservation for Domain-Incremental Learning (submitted 2026-11-04; q8)
+    - arXiv:2611.05847v1 — Time-to-Goal: Learned Temporal Metrics for Long-Horizon Planning with JEPA World Models (submitted 2026-11-04; q8)
+    - arXiv:2611.05577v1 — Readable Is Not Steerable: Pre-Registered Tests of Physical Structure in Learned Fluid Representations (submitted 2026-11-03; q8)
+    - arXiv:2611.04571v2 — Ground-Wing: A Parametric 3D Wing-in-Ground-Effect Dataset for Benchmarking Neural Surrogate Models (submitted 2026-11-03; q8)
+    - arXiv:2611.04392v1 — Aero-VPA: Few-Step Flow-Matching Control over Non-Reconstructive JEPA Latents for Agile Flight on Edge Hardware (submitted 2026-11-03; q8)
+- **Records:**
+  - `analysis.scoop` (the transcription, D G-17)
+  - 05 G4 (05:934-938)
+  - the triage of all 109 hits: `docs/audits/g4/2026-11-20-triage.md`. It found 4 candidates, 12 adjacent and 93 irrelevant, and every hit is classed exactly once.
+- **Commit / tag:** "ledger: entry 11 — G4 clean (the user's ruling)", on `phase3-grid`. It relies on ea5b3fa (the sweep record and the triage), de9e67d (Entry 10) and the tag `prereg-v1`.
+- **Open items carried forward:**
+  - **Relevance paragraphs (the executor's), one per candidate.** Each is from the abstract only. Full text: `docs/audits/g4/2026-11-20-triage.md` §2.
+    - **arXiv:2609.32481v1**, *JEPA Learns What the Mask Leaves Unrecoverable*.
+      - What it does: a score of what a mask leaves unrecoverable, computed before training, predicts JEPA's downstream linear accuracy across mask geometries (ImageNet-100, UCF101).
+      - Overlap: the "computed before training" class, and the mask input of our μ.
+      - It predicts which mask works best *within* JEPA on images. It has no JEPA-vs-scratch benefit, no other domain, no μ and no pre-registration.
+      - Already cited as precedent (RQ §2.2). **Not a scoop.**
+    - **arXiv:2609.35473v2**, *Handwritten Text Recognition Lives in the High-Pixel Variance Subspace*.
+      - What it does: where the discriminative signal lies in pixel space explains which SSL family helps handwriting recognition. Encoder alignment with the high-variance subspace predicts CER.
+      - Overlap: a data-spectrum account of domain fit (RQ §2.1 says none exists), H5's spectral-slope control, and H2's benefit sign.
+      - It covers one domain, its statistic is apparently measured on trained encoders, and it has no μ. **Not a scoop on the abstract.**
+      - **Open:** a full-text read before the related work and RQ §2.1's "no predictive theory of domain fit" line are finalized.
+    - **arXiv:2610.07540v1**, *Preserving Unstable Modes Through Inverse Dynamics in JEPA World Models*.
+      - Its "unstable modes" are modes of the controlled physical system, not DvD's per-mode drive/decay ratio. The shared vocabulary is all it has in common with us.
+      - It has no stability ratio, no quantity computed at initialization and no benefit prediction. **Not a scoop.**
+    - **arXiv:2611.21596v1**, *SADL: On the Demand-Supply Geometry of Representation Collapse*.
+      - What it does: a component shared across inputs dominates the representation from initialization. It is fixed by a loss applied during training.
+      - Overlap: collapse from init (DvD's home question, our H4 L1).
+      - It has no μ, no benefit-vs-scratch and no cross-domain prediction. **Not a scoop.**
+  - **Adjacent, for related work** (triage §3): among others 2609.31680, whose JEPA time-series forecasting benefit varies across backbones, and 2611.05577 (pre-registered JEPA tests on fluids).
+  - **Limits, stated plainly:**
+    - Every judgement rests on abstracts.
+    - By the pinned query spec (`analysis.scoop` `CAPPED`, from review 1), q3 returns only the 20 newest of its 105 matches and q7 the 30 newest of 33. The 85 older q3 matches (submitted on or before 2026-10-08) and the 3 older q7 matches were not returned, so they are not triaged here.
+    - 2610.02344's arXiv comment reads "Accepted at NeurIPS 2026 (Main Track)". There is no new version and no follow-up.
+  - The weekly scoop watch continues (05:1160-1161).
+
+<!-- Next: Entry 12 — amendment 1 approved and filed (prereg-v1.1), 05:414-419. -->
