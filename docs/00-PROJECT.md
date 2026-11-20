@@ -2,12 +2,7 @@
 
 **Single entry point for every future session.** If you are a Claude session (or a human)
 resuming this project, read this file first, then follow §7 ("How to resume work").
-**Status (2026-11-19):** research phase complete · documentation pass complete (red-teamed,
-all 326 citations verified) · gate 1 frozen (`prereg-v1`) · **Phase 2 (training and evaluation
-stack, queue, run entry point, phase smoke) built and CPU-verified, merged into `main` at `79adaa8`; P1
-configs and queue generated; docs re-read against the merged code; nothing has run on the GPU**
-· next: the user's Phase-2 review (`docs/superpowers/phase2-user-review.md`), then the P1 smoke
-and P1 · zero GPU-hours spent.
+**Status (2026-11-20):** research phase complete · documentation pass complete · gate 1 frozen (`prereg-v1`) · Phase 2 merged into `main` · **P1 done on the GPU, 7.968 GPU-h; G2 passed** · Phase 3 built and verified on CPU · **G3 picks L0-A, the full grid, with 48.6 h of headroom; G4 is clean (the user's ruling); amendment 1 is approved and filed as `prereg-v1.1`**, all on `phase3-grid` and not yet on `main` or pushed · next: the pre-P2 checks, then the merge and push the user approved, the environment baseline, the P2 smoke, and P2 itself.
 
 ---
 
@@ -86,79 +81,38 @@ section; review 1 §4.4 called the un-frozen alternative "a garden of forking pa
 | Question selection (binding decision) | ✅ done | `research/question/decision-memo.md` |
 | Hypotheses + experiment design (~208 runs, ≈177 GPU-h) | ✅ done | `research/question/research-question.md`, `experiment-design.md` |
 | Documentation pass (this file, architecture specs, paper outline, red-team audit) | ✅ done | `docs/` (audit log: `docs/architecture/99-redteam-report.md`) |
-| Implementation (code) | Phase 1 CPU slice ✅ done (branch `phase1-p0`: data, tokenizers, masks, μ pipeline, H5 controls, recipes; 744 tests). Phase 2 (training and evaluation stack) 🔄 built and **CPU-verified only** (branch `phase2-train`, merged into `main` at `79adaa8`; plan `docs/superpowers/plans/2026-11-19-phase2-train-stack.md`): optimizer and schedules, data path, stopping rules, atomic checkpoints, the epoch loop, Arm P (`JepaArm`) and Arm S (`SupArm`), frozen evaluation protocol, run identity and preflight, environment fingerprint, budget ledger, GPU sidecar, disk watchdog, the run entry point (`runner.run`) and queue supervision (`tools/runqueue.py`), thermal re-bench, the R16 eval-timing pass, the phase smoke (`tools/smoke.py`), P1 analysis and G2 verdict. The test suite hides the GPU, so no test touched it; `make check` on the final head (`79adaa8`, which includes the final whole-branch review's fixes) was 1450 passed, 2 deselected (a network test and the `[cuda]` resume case; the controller's run, ledger `docs/superpowers/ledgers/2026-11-19-phase2-train-stack.md`). A CPU rehearsal drove 4 real P1 rows through the real queue (review page). The 51 `p1a` configs and the 53-row `p1a.csv` queue are generated, the configs pinned by `configs/runs/MANIFEST-p1.sha256`. 0 GPU-h. **One open risk:** a single unreproduced bitwise divergence of two CPU training processes under load (06 §7.1; review page item 9). What it decided: `docs/architecture/99-redteam-report.md` §7. Phase 3 (the grid stack) 🔄 built and **CPU-verified only** (branch `phase3-grid`, **not yet merged into `main`**; plan `docs/superpowers/plans/2026-11-19-phase3-grid-stack.md`): the GPU and CPU evaluation stages, the feature cache, kNN, the retrieval audit and the attentive probe, Arm R, `results.csv` (33 columns, staged rows), sweep mode and the seed-0 continuation, LR selection and cap_S through a derived config layer, the G3 cost model, walk and tool, the grid generator and `cells.csv`, the queue's evaluation actions and uncharged CPU rows, the throughput halt, budget categories, the phase-gate ladder and its executors, benefit, H1–H5 and the scorecard, the gate-block renderers, the weekly report and the scoop sweep. 0 GPU-h. Every ambiguity in the frozen text is implemented as one reading, filed in `analysis.frozen.READINGS` (30 at this writing, a count the code owns) and put to the user on `docs/superpowers/phase3-user-review.md`. **The bad news there:** re-pinned with the merged cost model, G3's central estimate still picks L0-B, but with **1.393 h** of headroom on test (i), not ≈ 4.9 h, so about 1.4 h of G2 debugging or a launch overhead above ≈ 56 s per child moves it to L0-C, which subsamples SC to 25% instead of 50% (05 Flag 23). Cross-task X12 (the executors of ladder items 1 and 2, with reading RD-C6) and Task 26 (the CPU rehearsal: forda b1, 18 of 18 rows) are done. The final whole-branch review (verdict: with fixes, no Critical) and its one fix round have landed: the measured P ratios are bucketed by continuation (R-X12g), and every phase gate projects the grid's disk use. **Second piece of bad news:** on T26's measured checkpoint sizes the grid reaches ≈ 62 GB against the 58 GB halt, so the review page §9.6 asks the user to approve deleting `ckpt/last.pt` and `ckpt/best.pt` once a run is garbage-collected (≈ 30 GB freed; it replaces 06 §8.3's keep rule). A second one-off CPU last-bit divergence (one float32 ulp, in a resume test run during P1) is on the page and in 99 §10.3. The re-review approved; the cheap final checks passed on the final head (frozen set unchanged since `prereg-v1`, `verify --hash-only` rc 0, `MANIFEST-p1` 51 OK). `make check` on the final head (`162ffa4`, run once P1a's timing rows had ended): ruff clean, 2424 passed, 3 deselected. What it decided: `docs/architecture/99-redteam-report.md` §10 | `src/`, `configs/`, `tests/`, `tools/` |
+| Implementation (code) | Phase 1 CPU slice ✅ done (branch `phase1-p0`: data, tokenizers, masks, μ pipeline, H5 controls, recipes; 744 tests). Phase 2 (training and evaluation stack) 🔄 built and **CPU-verified only** (branch `phase2-train`, merged into `main` at `79adaa8`; plan `docs/superpowers/plans/2026-11-19-phase2-train-stack.md`): optimizer and schedules, data path, stopping rules, atomic checkpoints, the epoch loop, Arm P (`JepaArm`) and Arm S (`SupArm`), frozen evaluation protocol, run identity and preflight, environment fingerprint, budget ledger, GPU sidecar, disk watchdog, the run entry point (`runner.run`) and queue supervision (`tools/runqueue.py`), thermal re-bench, the R16 eval-timing pass, the phase smoke (`tools/smoke.py`), P1 analysis and G2 verdict. The test suite hides the GPU, so no test touched it; `make check` on the final head (`79adaa8`, which includes the final whole-branch review's fixes) was 1450 passed, 2 deselected (a network test and the `[cuda]` resume case; the controller's run, ledger `docs/superpowers/ledgers/2026-11-19-phase2-train-stack.md`). A CPU rehearsal drove 4 real P1 rows through the real queue (review page). The 51 `p1a` configs and the 53-row `p1a.csv` queue are generated, the configs pinned by `configs/runs/MANIFEST-p1.sha256`. 0 GPU-h. **One open risk:** a single unreproduced bitwise divergence of two CPU training processes under load (06 §7.1; review page item 9). What it decided: `docs/architecture/99-redteam-report.md` §7. Phase 3 (the grid stack) 🔄 built and **CPU-verified only** (branch `phase3-grid`, **not yet merged into `main`**; plan `docs/superpowers/plans/2026-11-19-phase3-grid-stack.md`): the GPU and CPU evaluation stages, the feature cache, kNN, the retrieval audit and the attentive probe, Arm R, `results.csv` (33 columns, staged rows), sweep mode and the seed-0 continuation, LR selection and cap_S through a derived config layer, the G3 cost model, walk and tool, the grid generator and `cells.csv`, the queue's evaluation actions and uncharged CPU rows, the throughput halt, budget categories, the phase-gate ladder and its executors, benefit, H1–H5 and the scorecard, the gate-block renderers, the weekly report and the scoop sweep. 0 GPU-h. Every ambiguity in the frozen text is implemented as one reading, filed in `analysis.frozen.READINGS` (30 at this writing, a count the code owns) and put to the user on `docs/superpowers/phase3-user-review.md`. **The bad news there (a pre-P1 projection, superseded on 2026-11-20 by G3's measured L0-A, two rows down):** re-pinned with the merged cost model, G3's central estimate still picks L0-B, but with **1.393 h** of headroom on test (i), not ≈ 4.9 h, so about 1.4 h of G2 debugging or a launch overhead above ≈ 56 s per child moves it to L0-C, which subsamples SC to 25% instead of 50% (05 Flag 23). Cross-task X12 (the executors of ladder items 1 and 2, with reading RD-C6) and Task 26 (the CPU rehearsal: forda b1, 18 of 18 rows) are done. The final whole-branch review (verdict: with fixes, no Critical) and its one fix round have landed: the measured P ratios are bucketed by continuation (R-X12g), and every phase gate projects the grid's disk use. **Second piece of bad news:** on T26's measured checkpoint sizes the grid reaches ≈ 62 GB against the 58 GB halt, so the review page §9.6 asked the user to approve (approved 2026-11-20) deleting `ckpt/last.pt` and `ckpt/best.pt` once a run is garbage-collected (≈ 30 GB freed; it replaces 06 §8.3's keep rule). A second one-off CPU last-bit divergence (one float32 ulp, in a resume test run during P1) is on the page and in 99 §10.3. The re-review approved; the cheap final checks passed on the final head (frozen set unchanged since `prereg-v1`, `verify --hash-only` rc 0, `MANIFEST-p1` 51 OK). `make check` on the final head (`162ffa4`, run once P1a's timing rows had ended): ruff clean, 2424 passed, 3 deselected. What it decided: `docs/architecture/99-redteam-report.md` §10 | `src/`, `configs/`, `tests/`, `tools/` |
 | μ-pipeline freeze (gate 1) | ✅ done 2026-11-18. P0 ran μ on all 37 pool rows (77 cells) on CPU, 0 GPU-h; not degenerate (10/24 grid cells saturated, 0 zero). Frozen as commit `8051120`, tag `prereg-v1`, pushed to the private remote `ObvMamut/jepa-mu-prereg` (GitHub receipt in ledger entry 6). **Pending:** the user reviews prereg §16.4's G1 confirmations before any GPU run; a rejection is an amendment-0 entry | `prereg/preregistration.md`, `prereg/MANIFEST-v1.sha256`, `prereg/predictions-v1.csv`; `results/gate-ledger.md` entries 1–6; `docs/audits/p0/`, `docs/audits/g1/` |
-| Pilot (gate 2) + grid freeze (gates 3–4) | ⬜ not started. P1 is ready to queue but waits for the user's review; estimated ≈ 15.6 GPU-h (the ~10.4 GPU-h of timing runs, smoke pair and re-bench plus the ≈ 5.2 GPU-h timing pass, 05 P1; 5.2% of 300; peak VRAM projected ≤ 1.82 GiB of 3.3 GiB). Before it, the phase smoke ≈ 0.5–2 GPU-h (estimate, unmeasured), charged to `reserve/phase-smoke`; P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of 300. §4's "~10.4" counts the first part only | `configs/queues/p1a.csv`, `configs/runs/p1/`; `docs/architecture/05-experiments.md` P1 |
-| Grid phases P2–P7 | ⬜ not started. The code is built (Phase 3, CPU only). P2 is ≈ 21.9 GPU-h projected at scenario H, L0-B (finals 16.925 + sweep points 3.611 + row 13's GPU stage 1.322), plus its smoke ≈ 0.2–0.7 GPU-h (Phase-3 review page §1.5; projections, not measurements) | `runs/` (does not exist yet) |
+| Pilot (gate 2) + grid freeze (gates 3–4) | ✅ done 2026-11-20, on `phase3-grid`. **P1:** 53 + 8 runs, 7.968 GPU-h of 300; D = 0.906; tabular caps adult 399, helena 206 and jannis 91 epochs. **G2 passed** (gate ledger Entry 8). **G3:** L0-A, a 2-point sweep, no drop, no swap; (i) 131.441 ≤ 180 h, (ii) 153.911 ≤ 240 h (Entry 10). **G4 clean** on 109 hits, the user's ruling (Entry 11; triage `docs/audits/g4/2026-11-20-triage.md`). **Amendment 1 is approved by the user and filed**, tag `prereg-v1.1` (Entry 12; local until the push). The Phase-3 readings were delegated by the user (Entry 9); the paper discloses this | `results/p1/`, `results/g3/`, `results/cells.csv`, `results/scoop/2026-11-20/`, `prereg/amendment-1-g3-grid-freeze.md`, `prereg/MANIFEST-v1.1.sha256`; `results/gate-ledger.md` Entries 7–12 |
+| Grid phases P2–P7 | ⬜ not started. The configs are generated at L0-A and pinned by `MANIFEST-v1.1`: p2a 162 rows, p3a 54, p4a 54, p5a 162, p6a 6 and p7a 1. **Disk:** usage is 16.9 GB after the approved prunes. With §9.6 (delete a collected run's `ckpt/last.pt`, `best.pt` and `prev.pt`, approved by the user on 2026-11-20), the end-of-grid projection is ≈ 43 GB against the 60 GB cap | `configs/queues/p{2..7}a.csv`, `configs/runs/`; `runs/` |
 | Analysis, paper, arXiv submission | ⬜ not started | `docs/paper/` |
 
-**GPU-hours spent so far: 0** (only `tools/bench_gpu.py` micro-benchmarks, 2026-11-08;
-Phase 2 and Phase 3 ran on CPU only). Nothing in the experiment matrix has run. The raw trees and
+**GPU-hours spent so far: 7.968 of 300**: P1 and its smoke (gate ledger Entry 8). Phase 2 and Phase 3 were
+built on the CPU only. Nothing in the experiment matrix has run yet. The raw trees and
 processed builds of all 20 dataset slugs are on disk (`docs/architecture/03-data.md` §2;
 manifests in `data/manifests/`).
-**Next:** the user's Phase-2 review, `docs/superpowers/phase2-user-review.md`, which also
-carries the still-pending prereg §16.4 confirmations; then the P1 smoke and P1, the pilot (G2;
-M3 below). The Phase-3 review, `docs/superpowers/phase3-user-review.md`, comes next: its §1
-(the budget headroom and how much G2 debugging it allows) should be read before G2, and its
-readings must be confirmed or rejected before G3 and amendment 1, so before P2's first run.
-*Merging Phase 3 (plan ruling R13):* merge `phase3-grid` into `main` only while no P1 run is in
-flight. Phase 3 adds the CPU stage's thread pin to the environment fingerprint, so a baseline recorded
-on the Phase-2 code makes PF11 refuse every launch on the merged code until the user re-records it
-(`tools/env_baseline.py --record --replace "<reason>"`, after a ledger line marking the cohort
-boundary; Phase-3 review page §9.3). Loud, never silent.
+**Next: what must happen before P2, in order (2026-11-20).** The user's Phase-2 and Phase-3 reviews, P1, G2, G3, G4 and amendment 1 are done (gate ledger Entries 7–12). The steps that remain:
 
-**Before G2: what must happen, in order (pre-G2 note, 2026-11-19; the review page's "After this
-page" list).** This is not a gate event, so it has no gate-ledger entry; the ledger records each
-step below when it happens. Every command runs from the repository root with the queue's own
-prefix, `uv run --frozen --offline --no-sync python -I`, which never changes the venv.
+1. **The pre-P2 checks on `phase3-grid`.**
+   - Merge §9.6 after its review (Task X96).
+   - Fix six runner tests (Task X98). They assumed the study would never commit P1, p1b or G3 state. The two preflight ones also fail on `main` since `43edef9`.
+   - Run a forced-plateau CPU mini-rehearsal of one P seed-0 final (Task X97), which also exercises §9.6.
+   - Run `make check` on the final head.
+2. **Merge and push** (approved by the user).
+   - Fast-forward `main` to `phase3-grid`.
+   - Push `main`, `phase3-grid` and the tag `prereg-v1.1` to the private remote.
+   - GitHub's receipt time timestamps amendment 1 before any grid data exists.
+3. **The environment baseline** (Phase-3 review page §9.3).
+   - Phase 3 changes the environment fingerprint, so PF11 refuses every launch until the baseline is re-recorded on the merged code.
+   - Mark the cohort boundary with a ledger line, then run `uv run --frozen --offline --no-sync python -I tools/env_baseline.py --record --replace "<reason>"`.
+4. **The P2 smoke:** `uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p2 --device cuda --i-confirm-gpu`. It covers 18 shapes, charged to `reserve/phase-smoke`.
+5. **P2**, once the smoke passes and the GPU is cool (approved by the user):
+   - start it with `uv run --frozen --offline --no-sync python -I tools/runqueue.py --queue configs/queues/p2a.csv --lid inhibit`;
+   - watch it with `tools/status.py --queue configs/queues/p2a.csv`.
 
-1. **The user's review** (`docs/superpowers/phase2-user-review.md`): prereg §16.4 items 1–18,
-   the Phase-2 readings R5, R6 and R9, the R16 additions, the machine policies (lid,
-   package holds, NTP, how the queue starts), and one root command that reads the kernel log
-   for the one CPU divergence (item 9; stop and investigate if it shows hardware errors).
-   About an hour, most of it reading.
-2. **Any amendment-0 entry.** A rejected reading becomes an entry in
-   `prereg/amendment-0-g1-confirmations.md` with tag `prereg-v1.0.1`, before any GPU run.
-3. **The package hold (and chronyd), if the user chooses them:**
-   `sudo xbps-pkgdb -m hold nvidia linux6.18 linux` (06 §8.2).
-4. **The environment baseline:**
-   `uv run --frozen --offline --no-sync python -I tools/env_baseline.py --record`, after
-   step 3, so that the baseline is the environment P1 actually runs on (06 §1.3). Until it
-   exists, PF11 refuses every launch. If Phase 3 is merged after this step, the user re-records it
-   with `--replace` before P2 (R13, above).
-5. **The P1 smoke test**, the code's first GPU contact, on the exact commit that will run P1.
-   First note the idle GPU temperature (`nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader`),
-   then run
-   `uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device cuda --i-confirm-gpu`.
-   Prerequisites, checked by the real preflight: AC power (PF09), nothing else on the GPU
-   (PF10), no modified, untracked or ignored files in `src/`, `tools/`, `tests/`, `prereg/`,
-   `configs/` (`configs/runs/` is hash-checked by PF07 instead), `pyproject.toml`, `uv.lock`,
-   `.python-version` or `Makefile` (PF01); a refusal prints the failing check and creates
-   nothing. Exit status: 0 passed, 1 ran and failed, 2 usage or refused before launch, 3
-   preflight refused, 4 preflight crashed or timed out (06 §7.2). For each of the 50 P1 shapes, about 50 steps through the real entry point and
-   preflight, a kill on the first checkpoint and a checked resume; then one probe per shape
-   and the GPU bitwise resume test. **≈ 0.5–2 GPU-h** (estimate, unmeasured: 50 shapes × ~50
-   steps + a resume replay + per-child start-up, then the probes and the GPU determinism
-   test), charged to `reserve/phase-smoke`; P1 + smoke ≈ 16–18 GPU-h ≈ 5.4–5.9% of the 300
-   GPU-h budget. A CUDA determinism warning on any shape, or a failed GPU determinism test,
-   fails the smoke; that is a finding for the user (accept the residue with a ledger entry,
-   or replace the op), not a smoke bug. To re-run a failed smoke on the same commit, first
-   `mv runs/smoke/p1-<commit12> runs/smoke/p1-<commit12>.failed-1` (it refuses an existing
-   run directory); the re-run overwrites `results/smoke/p1.json`, so copy that first to keep
-   it. Write the smoke's commit into the gate ledger, but commit that entry, and anything
-   else, only after the P1 queue ends: the queue stops when `HEAD` moves, and `results/` is
-   outside the preflight's clean-tree check (06 §7.2).
-6. **Let the GPU cool.** Start the queue only once the same `nvidia-smi` reading is within
-   2 °C of the idle value from step 5 (≈ 15–30 min is a guess, not a measurement). The
-   queue's first row is the thermal re-bench, which must start cold: a warm start makes its
-   "cold" window warm, biasing D = late/cold toward "no throttling", and D sizes the tabular
-   epoch caps. No code enforces this.
-7. **The P1 queues**, started by hand (06 §8.1; review page item 7):
-   `uv run --frozen --offline --no-sync python -I tools/runqueue.py --queue configs/queues/p1a.csv --lid inhibit`
-   (or `--lid allow`, item 4; while the first row runs, in a second terminal:
-   `elogind-inhibit --list`). P1 is ≈ 15.6 GPU-h estimated (5.2 % of 300); `p1b`, the plateau
-   pilots, follows once the tabular time-caps are measured. An out-of-memory run has no
-   scripted micro-batch fallback; it is a manual step of about 1 h (review page item 12).
+*Why the order:* the push must come before the first grid run, so that amendment 1's external timestamp precedes every grid result. That is the same device that `prereg-v1` used for the μ predictions. The baseline must be recorded on the exact code the grid runs.
+
+The pre-G2 steps that this list replaces are done. Each is recorded in gate-ledger Entries 7 and 8, including what was not done: the package hold, chrony and the kernel-log read all need root and remain open for the user.
 
 ## 4. Roadmap: from here to arXiv
 
