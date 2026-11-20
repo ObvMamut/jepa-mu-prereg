@@ -889,14 +889,25 @@ def test_amendments_are_filed_in_order(tmp_path, tool_prereg):
 def test_rd_c5_override_resumes_after_a_crash(tmp_path, monkeypatch):
     # Minor 1: a crash between the config writes and the manifest rewrite leaves live configs
     # their pins do not match; the same call again finishes the supersede, byte for byte
+    # Each tree has its own prereg/ (MANIFEST-v1 only), so both drafts build on the same base.
     spec, n = "cifar100__b1:jepa:128", 2
     runs_root = tmp_path / "runs"
     clean_out, clean_results = _p6_on_disk(tmp_path / "clean")
     micro_batch_override(
-        spec, amendment=n, out_root=clean_out, results_root=clean_results, runs_root=runs_root
+        spec,
+        amendment=n,
+        out_root=clean_out,
+        results_root=clean_results,
+        runs_root=runs_root,
+        prereg_root=_prereg_v1(tmp_path / "clean"),
     )
     out, results = _p6_on_disk(tmp_path / "crash")
-    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    common = {
+        "out_root": out,
+        "results_root": results,
+        "runs_root": runs_root,
+        "prereg_root": _prereg_v1(tmp_path / "crash"),
+    }
     real = genset.atomic_write_bytes
 
     def crash(path, data):
@@ -917,12 +928,13 @@ def test_rd_c5_override_resumes_after_a_crash(tmp_path, monkeypatch):
     for name in ("MANIFEST-v1.sha256", "MANIFEST-v1.2.sha256"):
         shutil.copy(REPO / "prereg" / "MANIFEST-v1.sha256", prereg / name)
     with pytest.raises(ValueError, match="edit under amendment 3 does not give its pinned"):
-        micro_batch_override(spec, amendment=3, prereg_root=prereg, **common)
+        micro_batch_override(spec, amendment=3, **{**common, "prereg_root": prereg})
     assert _tree(tmp_path / "crash") == snap
     micro_batch_override(spec, amendment=n, **common)
     assert _tree(tmp_path / "crash") == _tree(tmp_path / "clean")
 
 
+@pytest.mark.usefixtures("tool_prereg")
 def test_rd_c5_override_reemits_the_sweep_too(tmp_path):
     g3 = synthetic_g3(swaps=SC_B)
     out, results = tmp_path / "configs", tmp_path / "results"
@@ -944,14 +956,19 @@ def test_rd_c5_override_reemits_the_sweep_too(tmp_path):
     assert genset.verify_record(out, 2, "MANIFEST-p2.sha256") == len(grid_runs(g3)["p2"])
 
 
-def test_ladder_drop_hfix(tmp_path):
+def test_ladder_drop_hfix(tmp_path, tool_prereg):
     # C G-15 (ladder item 3): the seed-0 P configs of the named phases lose the continuation
     # under the amendment; a run already started keeps its config (nothing changes mid-run)
     out, results = _p6_on_disk(tmp_path)
     runs_root = tmp_path / "runs"
     (runs_root / "p6-cifar100-b1-jepa-s0").mkdir(parents=True)  # started: it keeps its hfix
     before = _tree(out)
-    common = {"out_root": out, "results_root": results, "runs_root": runs_root}
+    common = {
+        "out_root": out,
+        "results_root": results,
+        "runs_root": runs_root,
+        "prereg_root": tool_prereg,
+    }
     with pytest.raises(ValueError, match="amendment"):
         drop_continuation(["p6"], amendment=1, **common)
     with pytest.raises(ValueError, match="p1"):
@@ -995,6 +1012,7 @@ def test_ladder_drop_hfix_leaves_earlier_phases(tmp_path):
         out_root=out,
         results_root=results,
         runs_root=tmp_path / "runs",
+        prereg_root=_prereg_v1(tmp_path),
     )
     after = _tree(out)
     changed = {k for k in before if after[k] != before[k]}
@@ -1520,7 +1538,7 @@ def test_projection_after_ladder_activation(tmp_path):
     # effect, b3's smoke share that ladder_savings leaves out (conservative), is pinned too.
     g3 = synthetic_g3(swaps=SC_B)
     root = make_root(tmp_path / "root")  # the layers too: remaining_smoke_h reads the configs
-    out, results = root / "configs", root / "results"
+    out, results, prereg = root / "configs", root / "results", _prereg_v1(root)
     write_grid(g3, out_root=out, results_root=results)
     runs_root, ledger = tmp_path / "runs", results / "budget.csv"
     for rid, hours, category, stage_h in (
@@ -1549,7 +1567,13 @@ def test_projection_after_ladder_activation(tmp_path):
     assert p0.ratios["P_s0"] > p0.ratios["P_s12"] and 0 < p0.anchor_s0_p < p0.ladder_basis[1]
     assert p0.remaining["smoke"] == smoke_h  # no phase smoked yet: all of it
 
-    drop_anchor_b3(amendment=2, out_root=out, results_root=results, runs_root=runs_root)
+    amending = {
+        "out_root": out,
+        "results_root": results,
+        "runs_root": runs_root,
+        "prereg_root": prereg,
+    }
+    drop_anchor_b3(amendment=2, **amending)
     p1 = project()
     s1 = budget.ladder_savings(p1)
     # G-18's smoke term: b3's shape left P6's queue, so its share of smoke_h is no longer to run
@@ -1559,13 +1583,8 @@ def test_projection_after_ladder_activation(tmp_path):
     assert s1[0] == 0.0 and s1[1:] == pytest.approx(s0[1:], rel=0, abs=1e-12)
     assert p1.ratios == p0.ratios
 
-    drop_attentive(  # items 1-2 under one amendment, as a ladder plan proposes them
-        ["p2", "p3", "p4", "p5"],
-        amendment=2,
-        out_root=out,
-        results_root=results,
-        runs_root=runs_root,
-    )
+    # items 1-2 under one amendment, as a ladder plan proposes them
+    drop_attentive(["p2", "p3", "p4", "p5"], amendment=2, **amending)
     p2 = project()
     s2 = budget.ladder_savings(p2)
     assert p2.remaining["smoke"] == p1.remaining["smoke"]  # item 2 leaves every smoke shape
@@ -1580,7 +1599,7 @@ def test_projection_after_ladder_activation(tmp_path):
     # move from P_s0 to P_s12) and the eval part (one hfix checkpoint per re-emitted run).
     train_part = p2.remaining_s0_p * (p2.ratios["P_s0"] - p2.ratios["P_s12"])
     assert s2[2] > 0 and train_part > 0 and p2.ladder_eval_basis[3] > 0
-    drop_continuation(TRAIN, amendment=2, out_root=out, results_root=results, runs_root=runs_root)
+    drop_continuation(TRAIN, amendment=2, **amending)
     p3 = project()
     s3 = budget.ladder_savings(p3)
     assert p3.total == pytest.approx(p2.total - s2[2], rel=0, abs=1e-9)
