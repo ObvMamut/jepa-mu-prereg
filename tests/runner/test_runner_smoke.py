@@ -1341,6 +1341,29 @@ def test_tool_refuses_cuda_without_confirm(monkeypatch, capsys):
     assert not torch.cuda.is_initialized()
 
 
+def test_tool_phases_are_every_phase_that_trains(monkeypatch):
+    """The tool takes every phase whose committed queue has train rows (P1 and the grid's P2-P6,
+    each needing its smoke before it starts, 06:739-740), and refuses P7: it trains nothing (one
+    bench row, the re-evaluation), so it has no shape to smoke."""
+    tool = _load("tool_smoke", REPO / "tools" / "smoke.py")
+    seen = []
+    monkeypatch.setattr(smoke, "run_smoke", lambda phase, **kw: seen.append(phase) or {
+        "shapes": [], "determinism_gpu": None, "commit": "0" * 40, "pass": True})  # fmt: skip
+    trains = [
+        p for p in ("p1", "p2", "p3", "p4", "p5", "p6", "p7")
+        if any(r.kind == "train" for r in q.read_queue(REPO / "configs" / "queues" / f"{p}a.csv"))
+    ]  # fmt: skip
+    assert trains == ["p1", "p2", "p3", "p4", "p5", "p6"]
+    for phase in trains:
+        assert tool.main(["--phase", phase, "--device", "cpu"]) == 0
+    assert seen == trains
+    for phase in ("p7", "p8"):
+        with pytest.raises(SystemExit) as e:
+            tool.main(["--phase", phase, "--device", "cpu"])
+        assert e.value.code == 2
+    assert seen == trains
+
+
 # --------------------------------------------------------------------------- end to end
 
 

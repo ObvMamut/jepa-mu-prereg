@@ -36,7 +36,9 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PHASES = ("p1",)
+PHASES = ("p1", "p2", "p3", "p4", "p5", "p6")
+"""Every phase that trains: P1 and the grid's P2-P6, each smoked before it starts (06:739-740).
+P7 trains nothing (one bench row, the re-evaluation), so it has no shape to smoke."""
 EXIT_PREFLIGHT_REFUSED = 3
 EXIT_PREFLIGHT_CRASHED = 4
 
