@@ -1216,4 +1216,267 @@ gate that covers its week.
   - **Cost:** about 9 minutes of that run's training, plus the downtime. No finished row was touched: the 38 rows before it, with 157 result rows, are as they were.
   - **The budget:** under the documented rule, attempt 1 is charged up to its last heartbeat.
 
-<!-- Next: Entry 15 — P2 complete (or its first failure). -->
+## Entry 15 — Phase gate P2: 162 of 162 rows done; the `pendigits__b1` variance review records the fact (2026-11-21)
+
+- **Event:** phase gate (P2)
+- **Date (UTC):** 2026-11-21 (the ruling at about 16:31Z, laptop clock)
+- **Decided by:** the 05 §5.5 checklist, mechanical; the user for the ladder amendments and the variance and throughput reviews
+- **Evidence:**
+  - `configs/queues/p2a.csv`, `runs/*/status.json`, `results/results.csv`
+  - `results/budget.csv`, `results/cells.csv`, every grid queue (`runner.budget.phase_projection`)
+- **Outcome:** **pass: proceed to P3.**
+  - **The ruling.** The user chose "Pass, then start P3 (Recommended)" at about 16:31Z on 2026-11-21. It means:
+    - record the variance fact and the clean scoop;
+    - commit this entry;
+    - launch P3 automatically if its smoke passes, with `--lid inhibit`, monitored like P2;
+    - any failure stops P3 and is reported.
+  - **The checklist:**
+    - item 1: 135 of 135 runs complete;
+    - item 2: no flagged cell;
+    - item 3: one review trigger, reviewed and recorded as a fact (no bug);
+    - item 4: projected 59.912 h ≤ 240 h, no action;
+    - item 5: no throughput stop;
+    - item 6: clean;
+    - item 7: the read-only interim below, which changes nothing downstream.
+  - **The P3 smoke passed** (`results/smoke/p3.json`, committed with this entry).
+    - It ran `tools/smoke.py --phase p3 --device cuda --i-confirm-gpu` at `193490a`, from 2026-11-21 14:51:09Z to 14:54:55.708Z.
+    - All 6 shapes trained 50 steps through a kill/resume cycle (0 determinism warnings) and probed finite. VRAM ranged from 0.55 to 1.64 GiB.
+    - The GPU resume-determinism test passed (54.5 s, 0 warnings).
+  - **P3 launches at this entry's commit.** The smoke ran at `193490a`. This commit changes only files under `results/`: the ledger, `results/smoke/p3.json`, and the smoke's rows in `budget.csv` and `gpu_log_all.csv`. All of them are outside PF01's clean scope, so P3 runs the code the smoke tested.
+- **Records:**
+  - 05 §5.5, §5.6
+  - the checklist below
+- **Commit / tag:** this entry's commit, `ledger: entry 15 — phase gate P2`. It relies on these earlier commits and tags:
+  - `193490a`: the P2 records, the derived layer, the interim
+    `results/interim/p2-20261121T144609Z.md` (sha256 `415920dc968e…`) and the sweep
+    `results/scoop/2026-11-21/`;
+  - `8578bfd`: the P2 start commit, the code every P2 row ran;
+  - tag `prereg-v1.1` (object `ed2b2572…`, on `245cfd7`).
+- **Open items carried forward:**
+  - **Disk** (the user rules on any pruning, since a delete is irreversible): the user chose "Prune .pt after each pass (Recommended)" on 2026-11-21. A smoke directory loses only its `.pt` files, and only after the smoke has passed and its record is committed. This holds now and for every later phase smoke; logs, configs and records stay.
+    - **Done for both P2 smoke directories:**
+      - `runs/smoke/p2-5fd93b2ae37f`, attempt 1, record `results/smoke/attempts/p2-1-5fd93b2ae37f-fail.json`;
+      - `runs/smoke/p2-8578bfd0b13d`, attempt 2, record `results/smoke/p2.json`.
+    - **The result:** 184 `.pt` files deleted, 9.73 GB freed. Each directory keeps its 3.6 MB of logs, configs and results, and `runs/` went from 25 GB to 16 GB.
+    - **Still to prune:** the P3 smoke's 38 `.pt` files (2.16 GB, `runs/smoke/p3-193490a6e867`), after this entry's commit commits its record.
+    - **The projection after both:** the gate's 52.050 GB falls to about 42.3 GB, below the 50 GB warn line. The P4–P6 smokes are pruned as they pass.
+  - **`pendigits__b2` Arm P seed 0 never plateaued.**
+    - It stopped at its 300-epoch cap (`primary_stopped_by` epoch_cap, best epoch 295).
+    - The frozen rules allow this. It is noted for the analysis as a cell that may not have
+      converged at the cap.
+  - **The 2026-11-20 power-off (Entry 14).**
+    - `last -x` records an orderly shutdown at 21:29:34Z, and the X server log ends
+      "Server terminated successfully (0)". So this was a requested power-off, not a crash or
+      a power cut.
+    - Candidates: the power key or a desktop Shut Down (the queue's inhibitor covers only
+      sleep, idle and lid), or a critical-temperature trip.
+    - Under load on 2026-11-21 the margins to the critical trips were 26 °C for the CPU
+      package (74 of 100 °C) and 27–40 °C for the board and skin sensors.
+    - **The cause:** the user confirmed on 2026-11-21 that it was them ("Yes, it was us": the power key or a Shut Down). Nothing to fix. The queue's reconciliation (Entry 14) handled the interruption as designed.
+
+### 05 §5.5 checklist (P2)
+
+1. **Completeness** (item 1): 135 of 135 runs complete (status done and every expected row in `results.csv`).
+2. **Audit flags** (item 2, RD-A3; flagged cells stay in, flagged, never deleted): no flagged cell.
+3. **Variance sanity** (item 3: a seed SD above 4 pts is a review trigger, not a threshold change): above: `pendigits__b1` jepa 6.86 pts.
+   - all, in pts: `elecdev__b1` jepa 0.68, sup 1.17; `elecdev__b2` jepa 1.34, sup 0.81; `elecdev__b3` jepa 1.14, sup 0.81; `forda__b1` jepa 1.55, sup 0.23; `forda__b2` jepa 3.00, sup 0.45; `forda__b3` jepa 0.77, sup 0.36; `pendigits__b1` jepa 6.86, sup 0.44; `pendigits__b2` jepa 0.12, sup 0.35; `pendigits__b3` jepa 0.36, sup 0.33
+   - **The variance review** (by the executor, 2026-11-21; the user ruled on it, see Outcome).
+     - **The one cell above 4 pts** is `pendigits__b1` Arm P: SD 6.86 pts over seeds 0–2.
+       The values are linear test top-1 at the primary checkpoint, each the mean of 3 probe
+       seeds: 0.8424, 0.7120 and 0.8145.
+     - **The review looked for a bug (05 §4.4) and found none:**
+       - The three resolved configs differ only in `run_id`, `seed` and seed 0's `hfix: true`,
+         as designed.
+       - Each run is one attempt with no resume and no throughput alert, and every train loss
+         is finite.
+       - The probe is not the source. Seed 1's 3 probe seeds agree within 0.54 pts
+         (0.7090–0.7144), and kNN-20 drops with them (0.579, against 0.848 and 0.807).
+       - The representation is the source. Seed 1's primary checkpoint has RankMe 3.05,
+         against 12.62 for s0 and 10.12 for s2.
+     - **Why:** the frozen stopping rule places the primary checkpoint on a steep part of the
+       rank curve.
+       - The validation JEPA loss is lowest early: e\* = 17, 12 and 16 for s0, s1 and s2.
+       - Rank is still climbing fast then, on nearly identical curves in all three seeds:
+         RankMe ≈ 1.2 at step 117 and ≈ 30 at step 650.
+       - Seed 1's e\* came 4–5 epochs earlier than the others (step 312), so its checkpoint
+         sits lower on that curve.
+     - **The rule ran exactly as written** (02 A15, prereg §10.7):
+       - Seed 1's epoch-17 val loss, 0.09277342, is not below
+         0.09285089 × (1 − 1e-3) = 0.09275804, so epoch 12 stays e\*.
+       - The stops at epochs 47, 45 and 46 each equal e\* + 30 and satisfy
+         e ≥ W_ep + patience = 45.
+     - **Recorded as a fact.** Nothing changes: not the thresholds, seeds, arms or stopping
+       rule. The pre-registered fixed-horizon read (seed 0's `hfix`) is the protocol's own
+       sensitivity analysis for this.
+4. **Budget** (item 4, RD-D8): spent 13.903 h; remaining planned P sweeps 9.660 h, P_s0 continuing finals 29.113 h, P_s12 other finals 58.226 h, S 29.263 h, eval 3.521 h, smoke 0.543 h; ratios P all finals (prices the P sweeps) 0.343, S 0.394, P_s0 continuing finals 0.632, P_s12 other finals 0.199, eval 0.176; projected total 59.912 h.
+   - ladder savings (05 §5.6): item 1 3.699 h, item 2 0.275 h, item 3 11.093 h, item 4 0.000 h
+   - 59.912 h <= 240 h: no action
+5. **Thermal/throughput** (item 5): the weekly blocks covering this phase (`tools/gate_block.py weekly`), appended under this entry; a run whose mean throughput is below 75% of its pilot rate stops the queue at the next run boundary (its `throughput_alert` and `stop` events).
+   - **No run stopped the queue, so there is no review.**
+     - All 108 throughput checks in `runs/p2a-console.log` passed: ratios 0.979–1.810
+       against the pilot rate (median 1.231), none below 0.75, no halt.
+     - No P2 run logged a `throughput_alert` event.
+6. **Scoop watch** (item 6): this gate's sweep, `tools/scoop_sweep.py` then `tools/gate_block.py g4`.
+   - **Clean** (the user, with the gate ruling).
+     - The 2026-11-21 sweep (`results/scoop/2026-11-21/`, rendered below) has 0 new hits
+       against every earlier sweep, so there is no relevance paragraph to write.
+     - 2610.02344 is still v1.
+     - q8's count fell from 63 to 35 only because its submission window rolls (the last
+       8 days).
+7. **Read-only interim** (item 7): the stamped interim below.
+
+**Disk** (06 §8.3, review I2; not one of 05 §5.5's items):
+  - disk projection: usage 36.046 GB now + 16.004 GB for 231 remaining runs = 52.050 GB projected; above the 50 GB warn (warn > 50 GB, halt > 58 GB, cap 60 GB of `data/` + `runs/` + `results/`)
+  - `b1` P final: 12 remaining, 1.138 GB (measured: median of 6 finished runs)
+  - `b1` P final continuing: 6 remaining, 0.846 GB (measured: median of 3 finished runs)
+  - `b1` P sweep: 10 remaining, 1.919 GB (measured: median of 6 finished runs)
+  - `b1` R eval-only: 15 remaining, 0.322 GB (measured: median of 9 finished runs)
+  - `b1` S final: 25 remaining, 1.074 GB (measured: median of 15 finished runs)
+  - `b1` S sweep: 10 remaining, 1.072 GB (measured: median of 6 finished runs)
+  - `b2` P final: 10 remaining, 0.645 GB (measured: median of 6 finished runs)
+  - `b2` P final continuing: 5 remaining, 0.478 GB (measured: median of 3 finished runs)
+  - `b2` P sweep: 10 remaining, 1.308 GB (measured: median of 6 finished runs)
+  - `b2` R eval-only: 15 remaining, 0.215 GB (measured: median of 9 finished runs)
+  - `b2` S final: 25 remaining, 0.715 GB (measured: median of 15 finished runs)
+  - `b2` S sweep: 10 remaining, 0.713 GB (measured: median of 6 finished runs)
+  - `b3` P final: 12 remaining, 1.038 GB (measured: median of 6 finished runs)
+  - `b3` P final continuing: 6 remaining, 0.767 GB (measured: median of 3 finished runs)
+  - `b3` P sweep: 10 remaining, 1.789 GB (measured: median of 6 finished runs)
+  - `b3` R eval-only: 15 remaining, 0.257 GB (measured: median of 9 finished runs)
+  - `b3` S final: 25 remaining, 0.855 GB (measured: median of 15 finished runs)
+  - `b3` S sweep: 10 remaining, 0.854 GB (measured: median of 6 finished runs)
+
+#### Read-only interim (P2)
+
+# READ-ONLY INTERIM — thresholds frozen at prereg-v1
+
+# Scorecard interim, phase p2
+
+An interim peek (05:1316-1318, B G14) over the cells whose expected rows are all in `results.csv`: no hypothesis is evaluated, nothing here may change anything downstream (05:999-1001), and the cell CIs are already the final ones (each cell has its own stream).
+
+## Frozen analysis keys
+
+- **Streams** (prereg §10.6): `default_rng(SeedSequence([20261118, 900, analysis_id, *extra]))`, one per analysis id: cell 1, h1 2, h2 3, h3 4, h4 5, h5 6, frac_eq 7, audit 8, anchor 9. Ids 1 and 9 add the cell's `cells.csv` position, so a cell's draws do not depend on which other cells exist.
+- **Replicates**: B = 10,000 for every bootstrap except H3's (id 4), which has B = 2,000.
+- **RD-B2, the draw order inside a replicate**: One `resample_cell(rng, cell)` for every cell, drawing in this order: `ip = integers(0,3,3)` (P runs), `jp = integers(0,3,(3,3))` (P probes), `iS = integers(0,5,5)` (S runs), `jS = integers(0,3,(5,3))` (S probes). Ids 2, 5, 6 and 7: in each replicate and each domain, draw `pick = integers(0,n_ds,n_ds)` over the datasets in byte order, then for each copy in pick order call `resample_cell` on its cells in b1, b2, b3 order. Id 4 (H3) draws no datasets and calls `resample_cell` on every grid cell, in domain order, then `cell_id` order. Id 3 (H2): in each replicate, every domain whose BA is defined (not excluded, both strata non-empty) draws, scored or not: the positives with `integers(0,n,n)`, then the negatives, each in `cell_id` order. Id 9 (anchor OK) draws `integers(0,3,3)`. H4 and H5: the slope, C6 and d reuse the same `ip`. Also report, with no extra randomness, the order-statistic band around each decisive bound (`order_band`): sorted indices [219, 281] at 2.5% and [941, 1059] at 10% (H5), for B = 10,000; flag "MC-fragile" (report only) when the threshold falls inside the band.
+- **MC bands** (RD-B2, report only): `order_band(10,000, 0.025)` = [219, 281] around every 2.5% bound and `order_band(10,000, 0.10)` = [941, 1059] around H5's 10% bounds. A bound whose decision differs at the band's two ends is flagged MC-fragile; nothing is decided on the flag.
+- **RD-B9, ties at a threshold**: Every decisive comparison of a real-valued statistic with a frozen threshold (H1–H5, the global gate, a cell's sign call) treats |x − θ| ≤ 1e-9 as x = θ, and the prereg's own inequality settles the tie (≥ and ≤ include it; > and < exclude it). The tolerance moves no threshold: it makes the computed verdict equal the exact-arithmetic one when a statistic ties a threshold exactly, which float rounding can otherwise break by one ulp. Integer counts compare exactly. Engineering pin; disclosed in the scorecard header.
+- **Inputs**: `results.csv` sha256 `c83f2022be06`, `cells.csv` sha256 `b7e6e0027102`; `prereg/predictions-v1.csv` (μ and C1-C5, sha256-checked against the frozen manifest); `runs/*/mediators.jsonl` (the slopes and C6).
+
+## Within-domain Spearman (interim, not a verdict)
+
+ρ_dom = Spearman(μ, d) for every domain whose cells are all complete (B G14).
+
+| Domain | Complete cells | ρ_dom (μ, d) |
+|---|---|---|
+| ts | 9 of 9 | 0.4667 |
+| audio | 0 of 6 | pending |
+| tab | 0 of 9 | pending |
+
+## Signs and resolvability
+
+The filed class (`h2_predicted_positive`, pr:965-967) next to the cell's Δ and its hybrid interval; a cell is sign-resolvable iff that interval excludes 0 (pr:1793-1805).
+
+| Cell | Domain | Filed class | Δ (pts) | Hybrid 95% | Resolvable | Sign |
+|---|---|---|---|---|---|---|
+| elecdev__b1 | ts | + | -13.6789 | [-15.2757, -12.0820] | yes | − |
+| elecdev__b2 | ts | + | -2.4554 | [-5.2480, 0.3373] | no | unresolved |
+| elecdev__b3 | ts | + | -1.1303 | [-3.4311, 1.1706] | no | unresolved |
+| forda__b1 | ts | − | -13.5758 | [-17.3735, -9.7780] | yes | − |
+| forda__b2 | ts | + | -4.1801 | [-11.5375, 3.1772] | no | unresolved |
+| forda__b3 | ts | − | 1.4411 | [-0.2364, 3.1185] | no | unresolved |
+| pendigits__b1 | ts | − | -18.0319 | [-34.9364, -1.1274] | yes | − |
+| pendigits__b2 | ts | + | -2.1879 | [-2.6337, -1.7422] | yes | − |
+| pendigits__b3 | ts | − | -1.6619 | [-2.3777, -0.9461] | yes | − |
+
+Resolvable: ts 5 of 9; audio 0 of 0; tab 0 of 0.
+
+## Per-cell benefit
+
+Δ and d in points and effect-size units (pr:1782-1789); the full columns, both bootstrap variances included, are in `benefit.csv`. Flagged cells stay in every statistic (04:972).
+
+| Pos | Cell | Domain | μ | Label | Δ (pts) | d | d 95% CI | Resolvable | Flagged | Δ_fix (pts) | Arm R floor (pts) | knn10 d | knn20 d | knn200 d |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 8 | elecdev__b1 | ts | 9216 | ok | -13.6789 | -13.2290 | [-59.8923, -10.0527] | yes | 0/3 | 0.4928 | 52.6002 over 3 runs | -15.5543 | -12.3074 | -8.7718 |
+| 9 | elecdev__b2 | ts | 12288 | ok | -2.4554 | -2.4058 | [-9.6794, -1.3570] | no | 0/3 | -2.0101 | 52.3480 over 3 runs | 0.1772 | 2.1116 | 5.6630 |
+| 10 | elecdev__b3 | ts | 24576 | ok | -1.1303 | -1.2113 | [-4.5007, 0.2225] | no | 0/3 | 1.6997 | 58.7055 over 3 runs | 0.4379 | 0.8901 | -0.5142 |
+| 11 | forda__b1 | ts | 46714.0625 | ok | -13.5758 | -14.8428 | [-96.4007, -12.3481] | yes | 0/3 | -0.7727 | 82.1296 over 3 runs | -16.7725 | -12.1689 | -11.7549 |
+| 12 | forda__b2 | ts | 63029 | ok | -4.1801 | -2.3634 | [-21.1449, -1.9695] | no | 0/3 | -0.7626 | 84.9916 over 3 runs | -1.8563 | -1.8097 | -2.0693 |
+| 13 | forda__b3 | ts | 122650.625 | ok | 1.4411 | 2.7053 | [1.6332, 9.1505] | no | 0/3 | 3.1667 | 78.5354 over 3 runs | -0.9841 | -1.1812 | -2.5937 |
+| 20 | pendigits__b1 | ts | 1470.1875 | ok | -18.0319 | -4.5314 | [-74.3882, -3.8869] | yes | 0/3 | -0.2249 | 83.2380 over 3 runs | -2.4272 | -2.6890 | -3.2308 |
+| 21 | pendigits__b2 | ts | 2016.5625 | ok | -2.1879 | -7.4471 | [-25.3718, -6.1117] | yes | 0/3 | -2.2927 | 96.9284 over 3 runs | -11.1579 | -11.1626 | -15.3130 |
+| 22 | pendigits__b3 | ts | 3734.078125 | ok | -1.6619 | -4.8572 | [-13.1605, -3.7948] | yes | 0/3 | -0.8996 | 94.7176 over 3 runs | -3.6406 | -6.3795 | -25.7736 |
+
+Cells not complete yet: adult__b1, adult__b2, adult__b3, audiomnist__b1, audiomnist__b2, audiomnist__b3, helena__b1, helena__b2, helena__b3, jannis__b1, jannis__b2, jannis__b3, sc35__b1, sc35__b2, sc35__b3.
+
+## Context (never an input to H1–H5)
+
+### Attentive delta per domain
+
+The domain mean of (attentive − linear) test top-1 at Arm P seed 0's primary (04 §3.2), with each probe's parameter count, since probe capacity is itself a confounder.
+
+| Domain | Δ_att (pts) | Cells | n_params |
+|---|---|---|---|
+| ts | 4.1683 | 9 | elecdev__b1 154759, elecdev__b2 70407, elecdev__b3 271879, forda__b1 150914, forda__b2 67842, forda__b3 266754, pendigits__b1 157066, pendigits__b2 71946, pendigits__b3 274954 |
+
+### kNN
+
+Ranks only (04 §3.1): the within-domain Spearman of each kNN d against the linear d, over the complete cells; the per-cell kNN d are the `knn{k} d` columns above.
+
+| Domain | knn10 ρ | knn20 ρ | knn200 ρ |
+|---|---|---|---|
+| ts | 0.9167 | 0.8667 | 0.7000 |
+| audio | undefined | undefined | undefined |
+| tab | undefined | undefined | undefined |
+
+# READ-ONLY INTERIM — thresholds frozen at prereg-v1
+
+#### Weekly summary — week ending 2026-11-21 (UTC)
+
+
+- **Window (UTC):** 2026-11-14T14:51Z to 2026-11-21T14:51Z
+- **Thermal** (06 §5.3; busy samples of `results/gpu_log_all.csv`): median 75.00 C, p95 75.00 C, throttled 692.6667 min, derate 0.9574 (median busy SM clock / the re-bench's cold clock), over 4445 busy samples (12.35 h)
+  - CUDA-trained runs with empty thermal cells in `results.csv`: 0 run(s), 0 row(s)
+  - This is the first weekly summary in the ledger, so there is no trend yet. Its derate,
+    0.9574, is the baseline for the next summaries.
+- **Budget** (`runner.budget.spent_h` per category): 13.911 GPU-h spent in all
+  - `reserve/phase-smoke`: 1.052 h
+  - `reserve/tuning`: 1.126 h
+  - `row1/eval`: 0.036 h
+  - `row1/s-pilot`: 1.887 h
+  - `row1/shape`: 0.271 h
+  - `row1/timing`: 2.000 h
+  - `row13/eval`: 0.050 h
+  - `row2/smoke-pair`: 1.923 h
+  - `row3/rebench`: 1.002 h
+  - `row4/ts-p`: 3.485 h
+  - `row5/ts-s`: 1.078 h
+  - every other category (11): 0.000 h
+  - of which GPU eval stages: 0.152 h (R5: reported under row 13; charged to each final's and anchor's own row, `runner.budget.gpu_stage_h`)
+  - projection (G-8, RD-D8): 59.920 h <= 240 h: no action
+- **Disk** (`monitor.disk.check`): ok: free 454.0 GB, usage 36.3 GB of data+runs+results
+- **Scoop** (the sweep of 2026-11-21, `results/scoop/2026-11-21/`): totalResults q1 1, q2 3, q3 105, q4 0, q5 1, q6 13, q7 33, q8 35; 2610.02344 v1; 0 new
+  - Clean: 0 new hits, so there is no relevance paragraph to write (checklist item 6).
+
+#### Scoop sweep of 2026-11-21 (checklist item 6; rendered by `tools/gate_block.py g4 --date 2026-11-21`)
+
+- the sweep of 2026-11-21 (UTC), q1-q8 sorted by submission date, newest first; the exact strings sent:
+
+  | id | search_query (exact) | max_results | totalResults | returned | XML sha256 |
+  |---|---|---|---|---|---|
+  | q1 | `all:"stability ratio" AND all:"JEPA"` | 200 | 1 | 1 | `78c47252b0f98e0de271a9ab610293f3b88ffd624d78f808b5f10685bdcffa5d` |
+  | q2 | `abs:"stability ratio" AND cat:cs.LG AND submittedDate:[202601010000 TO 202611211448]` | 200 | 3 | 3 | `c864ebc408f38605b5f6da16c97e91d349f7d4c34ec2604c9cb96d6cb836860d` |
+  | q3 | `abs:"JEPA" AND abs:"transferability"` | 20 | 105 | 20 | `c38c61470b4ad82a3454956317cc69728a55290ce40291f5709fee9ad847bb40` |
+  | q4 | `abs:"joint-embedding" AND abs:"when pretraining helps"` | 200 | 0 | 0 | `eacbba2bf0170896affcdbe5c1cfc8ed5f0307a6346270418f810217b2424e83` |
+  | q5 | `abs:"JEPA" AND abs:"before training" AND submittedDate:[202601010000 TO 202611211448]` | 200 | 1 | 1 | `d0003c4979e360a8a71628cc7c3b9cbceedb038154bb8a17700806d8b220d93d` |
+  | q6 | `abs:"JEPA" AND (abs:"time series" OR abs:"tabular") AND submittedDate:[202609010000 TO 202611302359]` | 200 | 13 | 13 | `d8463d4621d571750be03c52293735f69f02cbdcc3d14fc43a40cee6e859c117` |
+  | q7 | `abs:"JEPA" AND abs:"predict" AND abs:"benefit"` | 30 | 33 | 30 | `8048840bc8021a94933e8925e6ce702f0230111fa3cc0b973ea116563c86d402` |
+  | q8 | `all:"JEPA" AND submittedDate:[202611130000 TO 202611211448]` | 200 | 35 | 35 | `46279919a3e503776ca9756d8c5a2cca552d6ac6da2e310f9adad88e7bd5f696` |
+
+- `id_list=2610.02344` sha256 `ce6c498401bde6990e8f5d96c53c88f6ed10e9b1bfa95142e0e91731898aa992`; 2610.02344: v1 (review 1, 2026-11-09: v1)
+- 0 new hits (arXiv ids no earlier sweep returned):
+- **Records:**
+- `analysis.scoop` (the transcription, D G-17)
+- 05 G4 (05:934-938)
+
+<!-- Next: Entry 16 — P3 complete (or its first failure). -->
