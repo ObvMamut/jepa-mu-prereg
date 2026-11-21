@@ -1,0 +1,4569 @@
+{
+  "script": "/tmp/claude-1000/-home-mamut-all-programming-JEPA-RESEARCH/f2209685-d374-4316-a08a-0b70341d1b3f/scratchpad/sdpa/sdpa_bitwise.py",
+  "argv": [
+    "--device",
+    "cuda",
+    "--repeats",
+    "10",
+    "--out",
+    "/tmp/claude-1000/-home-mamut-all-programming-JEPA-RESEARCH/f2209685-d374-4316-a08a-0b70341d1b3f/scratchpad/sdpa/cuda_result.json"
+  ],
+  "started_utc": "2026-11-21T21:52:55+00:00",
+  "device": "cuda",
+  "repeats": 10,
+  "batch_override": null,
+  "notes": [
+    "bitwise_ok compares the --repeats hashed passes (loss, teacher targets, every parameter gradient); the probe pass is extra and only reported as probe_pass_matches.",
+    "warnings: C++ TORCH_WARN_ONCE fires once per process, so later shapes can show none for the same kernel; run with --only <shape> for a per-shape warning set."
+  ],
+  "environment": {
+    "python": "3.12.12",
+    "torch": "2.15.0+cu132",
+    "torch_cuda": "13.2",
+    "cudnn": 92600,
+    "jepa_mu_file": "/home/mamut/all/programming/JEPA-RESEARCH/src/jepa_mu/__init__.py",
+    "repo_root": "/home/mamut/all/programming/JEPA-RESEARCH",
+    "git_head": "d7b0f04fe03f070be27c07ef1dcc62d0e317248b",
+    "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_num_threads": 14,
+    "deterministic_algorithms": true,
+    "deterministic_warn_only": true,
+    "cudnn_benchmark": false,
+    "cudnn_deterministic_flag": false,
+    "matmul_allow_tf32": false,
+    "cudnn_allow_tf32": false,
+    "sdp_enabled": {
+      "flash": true,
+      "mem_efficient": true,
+      "math": true,
+      "cudnn": true,
+      "fp16_bf16_reduction_math": false
+    },
+    "flash_attention_built": true,
+    "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "gpu_capability": [
+      8,
+      6
+    ]
+  },
+  "enumeration": {
+    "source": {
+      "configs": "configs/runs/{p2,p3,p4,p5,p6}-*.yaml",
+      "kinds_selected": [
+        "anchor",
+        "final",
+        "sweep"
+      ],
+      "arms": [
+        "jepa",
+        "sup"
+      ],
+      "n_configs_read": 366,
+      "n_configs_selected": 294,
+      "resolver": "jepa_mu.runner.resolve.read_run_config"
+    },
+    "n_shapes": 50,
+    "cells_csv_notes": []
+  },
+  "shapes": [
+    {
+      "id": "adult__b1__jepa",
+      "dataset": "adult",
+      "pool_slug": "adult",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-adult-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "adult__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 7,
+        "n_tgt_blocks": [
+          7
+        ]
+      },
+      "n_tokens": 14,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            7,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            14,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            14,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "97e0044aa71cc6de40b20e1b1f782b9393035b86dbe193ab1fc093bf168b04e0",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            7,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            14,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 322.1,
+      "seconds": 2.158,
+      "warnings": [
+        {
+          "category": "UserWarning",
+          "message": "Flash Attention defaults to a non-deterministic algorithm. To explicitly enable determinism call torch.use_deterministic_algorithms(True, warn_only=False). (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/cuda/attention_backward.cu:157.)",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "adult__b1__sup",
+      "dataset": "adult",
+      "pool_slug": "adult",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-adult-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "adult__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 14,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            14,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "9b62081ad4fb0fb63f76164a5c21762818c33a986075eab287693d170cc73fe1",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 152,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            14,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 361.7,
+      "seconds": 1.642,
+      "warnings": []
+    },
+    {
+      "id": "adult__b2__jepa",
+      "dataset": "adult",
+      "pool_slug": "adult",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-adult-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "adult__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 7,
+        "n_tgt_blocks": [
+          7
+        ]
+      },
+      "n_tokens": 14,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            14,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "0d41e002d988e4af6b58f65cdeb8f09c3c9bc890fec69c7255871c964504e4ba",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 146,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            14,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 240.2,
+      "seconds": 1.746,
+      "warnings": []
+    },
+    {
+      "id": "adult__b2__sup",
+      "dataset": "adult",
+      "pool_slug": "adult",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-adult-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "adult__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 14,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.019,
+      "warnings": []
+    },
+    {
+      "id": "adult__b3__jepa",
+      "dataset": "adult",
+      "pool_slug": "adult",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-adult-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "adult__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 7,
+        "n_tgt_blocks": [
+          7
+        ]
+      },
+      "n_tokens": 14,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            14,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "f4eab5501040006fc591fc06487b0bc03a65d5044abeb1fb729bf637928a0072",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            14,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 638.4,
+      "seconds": 1.506,
+      "warnings": []
+    },
+    {
+      "id": "adult__b3__sup",
+      "dataset": "adult",
+      "pool_slug": "adult",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-adult-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "adult__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 14,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.015,
+      "warnings": []
+    },
+    {
+      "id": "audiomnist__b1__jepa",
+      "dataset": "audiomnist",
+      "pool_slug": "audiomnist",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "audio",
+      "config": "configs/runs/p3-audiomnist-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p3"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "audiomnist__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "spec_block",
+        "n_ctx": 32,
+        "n_tgt_blocks": [
+          32
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            32,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            64,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "53aff34bf0595f0e46b86e0740b60f18043b3c07bddae0eef6be574426a3f2fd",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            32,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1144.2,
+      "seconds": 3.133,
+      "warnings": []
+    },
+    {
+      "id": "audiomnist__b1__sup",
+      "dataset": "audiomnist",
+      "pool_slug": "audiomnist",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "audio",
+      "config": "configs/runs/p3-audiomnist-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p3"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "audiomnist__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            64,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "91ae4e472c7bb9a94ab4db8dac236a19e6956ac7282104a0562e59e66fbc9010",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 152,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            64,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1407.6,
+      "seconds": 2.518,
+      "warnings": []
+    },
+    {
+      "id": "audiomnist__b2__jepa",
+      "dataset": "audiomnist",
+      "pool_slug": "audiomnist",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "audio",
+      "config": "configs/runs/p3-audiomnist-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p3"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "audiomnist__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "spec_block",
+        "n_ctx": 32,
+        "n_tgt_blocks": [
+          32
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "c133e9356d108acf6b9343b8c8cbca38d501c0b3347bac408c9a7e55c41f3a4b",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 146,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 831.2,
+      "seconds": 2.554,
+      "warnings": []
+    },
+    {
+      "id": "audiomnist__b2__sup",
+      "dataset": "audiomnist",
+      "pool_slug": "audiomnist",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "audio",
+      "config": "configs/runs/p3-audiomnist-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p3"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "audiomnist__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.025,
+      "warnings": []
+    },
+    {
+      "id": "audiomnist__b3__jepa",
+      "dataset": "audiomnist",
+      "pool_slug": "audiomnist",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "audio",
+      "config": "configs/runs/p3-audiomnist-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p3"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "audiomnist__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "spec_block",
+        "n_ctx": 32,
+        "n_tgt_blocks": [
+          32
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "145e3e0e738c30d7d5b3cd76a8d57713779df12477d5b19f38d1e44da15034fb",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1669.3,
+      "seconds": 3.716,
+      "warnings": []
+    },
+    {
+      "id": "audiomnist__b3__sup",
+      "dataset": "audiomnist",
+      "pool_slug": "audiomnist",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "audio",
+      "config": "configs/runs/p3-audiomnist-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p3"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "audiomnist__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.016,
+      "warnings": []
+    },
+    {
+      "id": "cifar100__b1__jepa",
+      "dataset": "cifar100",
+      "pool_slug": "cifar100",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "anchor",
+      "config": "configs/runs/p6-cifar100-b1-jepa-s0.yaml",
+      "n_configs": 3,
+      "phases": [
+        "p6"
+      ],
+      "kinds": [
+        "anchor"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "cifar100__b1",
+      "in_grid": false,
+      "role": "anchor",
+      "mask": {
+        "kind": "multiblock",
+        "n_ctx": 9,
+        "n_tgt_blocks": [
+          12,
+          12,
+          12,
+          12
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 48,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            9,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            21,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 24
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            64,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 36,
+        "_flash_attention_backward": 36,
+        "_flash_attention_forward": 48,
+        "_scaled_dot_product_flash_attention": 48,
+        "_scaled_dot_product_flash_attention_backward": 36,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 36,
+        "scaled_dot_product_attention": 48
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "77cc8dff66305896bf1c3bb7e7980afdc717bf5bc21e2c5c9fd2fdbedf85e1b2",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            9,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            21,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 785.8,
+      "seconds": 2.919,
+      "warnings": []
+    },
+    {
+      "id": "cifar100__b3__jepa",
+      "dataset": "cifar100",
+      "pool_slug": "cifar100",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "anchor",
+      "config": "configs/runs/p6-cifar100-b3-jepa-s0.yaml",
+      "n_configs": 3,
+      "phases": [
+        "p6"
+      ],
+      "kinds": [
+        "anchor"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "cifar100__b3",
+      "in_grid": false,
+      "role": "anchor",
+      "mask": {
+        "kind": "multiblock",
+        "n_ctx": 13,
+        "n_tgt_blocks": [
+          9,
+          9,
+          9,
+          9
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 48,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            22,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 8
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 8,
+        "_flash_attention_backward": 8,
+        "_flash_attention_forward": 8,
+        "_scaled_dot_product_flash_attention": 8,
+        "_scaled_dot_product_flash_attention_backward": 8,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 8,
+        "scaled_dot_product_attention": 8
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "c05ccb35a300adefddf6b43013498c21c4a4a0569c4ec12f0b1e4e17c865d3c5",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            22,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1777.8,
+      "seconds": 3.468,
+      "warnings": []
+    },
+    {
+      "id": "elecdev__b1__jepa",
+      "dataset": "elecdev",
+      "pool_slug": "elecdev",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-elecdev-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "elecdev__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 6,
+        "n_tgt_blocks": [
+          6
+        ]
+      },
+      "n_tokens": 12,
+      "d_max": 8,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            6,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            12,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            12,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "9f02266e197ff06af88b9c0c2d3f70f8c66ff8a3520c50f4de7f4544d8183bd6",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            6,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            12,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 290.5,
+      "seconds": 1.409,
+      "warnings": []
+    },
+    {
+      "id": "elecdev__b1__sup",
+      "dataset": "elecdev",
+      "pool_slug": "elecdev",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-elecdev-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "elecdev__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 12,
+      "d_max": 8,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            12,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "22a5f2a82c645447a879f78d461a8d8cf784b045120d99bb7e3e63e1a93388e3",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 152,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            12,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 325.3,
+      "seconds": 0.987,
+      "warnings": []
+    },
+    {
+      "id": "elecdev__b2__jepa",
+      "dataset": "elecdev",
+      "pool_slug": "elecdev",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-elecdev-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "elecdev__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 6,
+        "n_tgt_blocks": [
+          6
+        ]
+      },
+      "n_tokens": 12,
+      "d_max": 8,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            12,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "4e7c3e8e9c7f2c78d06f2e44d1cab9446e905fc64e5882f9f99b15f22aef70f7",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 146,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            12,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 215.0,
+      "seconds": 1.013,
+      "warnings": []
+    },
+    {
+      "id": "elecdev__b2__sup",
+      "dataset": "elecdev",
+      "pool_slug": "elecdev",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-elecdev-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "elecdev__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 12,
+      "d_max": 8,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.014,
+      "warnings": []
+    },
+    {
+      "id": "elecdev__b3__jepa",
+      "dataset": "elecdev",
+      "pool_slug": "elecdev",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-elecdev-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "elecdev__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 6,
+        "n_tgt_blocks": [
+          6
+        ]
+      },
+      "n_tokens": 12,
+      "d_max": 8,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            12,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "fd6af2127c2f2a3904d605c675eb6d1fd0300fc850efd1f8d3208adfaca9b2da",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            12,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 602.5,
+      "seconds": 1.266,
+      "warnings": []
+    },
+    {
+      "id": "elecdev__b3__sup",
+      "dataset": "elecdev",
+      "pool_slug": "elecdev",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-elecdev-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "elecdev__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 12,
+      "d_max": 8,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.015,
+      "warnings": []
+    },
+    {
+      "id": "forda__b1__jepa",
+      "dataset": "forda",
+      "pool_slug": "forda",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-forda-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "forda__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 15,
+        "n_tgt_blocks": [
+          16
+        ]
+      },
+      "n_tokens": 31,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            15,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            31,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            31,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "65d16e6ee24117632e162a6a2f4e86a5a6dedf023dc7c2e3e66c6715ea66eda8",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            15,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            31,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 594.6,
+      "seconds": 2.052,
+      "warnings": []
+    },
+    {
+      "id": "forda__b1__sup",
+      "dataset": "forda",
+      "pool_slug": "forda",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-forda-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "forda__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 31,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            31,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "3497fe9165744031c722ac3c0cc11999976507d8140144315eb2ffe9dc305c78",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 152,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            31,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 721.3,
+      "seconds": 1.496,
+      "warnings": []
+    },
+    {
+      "id": "forda__b2__jepa",
+      "dataset": "forda",
+      "pool_slug": "forda",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-forda-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "forda__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 15,
+        "n_tgt_blocks": [
+          16
+        ]
+      },
+      "n_tokens": 31,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            31,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "cfb322285df7bd0c82ab51ed8ca6764de5a8bde28b321ed7f907acd225995a5a",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 146,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            31,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 449.9,
+      "seconds": 1.557,
+      "warnings": []
+    },
+    {
+      "id": "forda__b2__sup",
+      "dataset": "forda",
+      "pool_slug": "forda",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-forda-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "forda__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 31,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.015,
+      "warnings": []
+    },
+    {
+      "id": "forda__b3__jepa",
+      "dataset": "forda",
+      "pool_slug": "forda",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-forda-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "forda__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 15,
+        "n_tgt_blocks": [
+          16
+        ]
+      },
+      "n_tokens": 31,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            31,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "44270a33dff47f81d0bbe62012c29a3033213d8d3ffc1b17c11e2f192f35931f",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            31,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1001.1,
+      "seconds": 2.028,
+      "warnings": []
+    },
+    {
+      "id": "forda__b3__sup",
+      "dataset": "forda",
+      "pool_slug": "forda",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-forda-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "forda__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 31,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.017,
+      "warnings": []
+    },
+    {
+      "id": "helena__b1__jepa",
+      "dataset": "helena",
+      "pool_slug": "helena",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-helena-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "helena__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 13,
+        "n_tgt_blocks": [
+          14
+        ]
+      },
+      "n_tokens": 27,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            13,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            27,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            27,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "85e6996aef8298690146a615429a045edd3e0a872b0421b6717ac15d224eb5d4",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            13,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            27,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 529.3,
+      "seconds": 1.93,
+      "warnings": []
+    },
+    {
+      "id": "helena__b1__sup",
+      "dataset": "helena",
+      "pool_slug": "helena",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-helena-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "helena__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 27,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            27,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "24e72a5f5478e0cc21e7d6bfc86a087cae6dff6baf2427fee42691a328525031",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 152,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            27,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 629.8,
+      "seconds": 1.388,
+      "warnings": []
+    },
+    {
+      "id": "helena__b2__jepa",
+      "dataset": "helena",
+      "pool_slug": "helena",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-helena-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "helena__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 13,
+        "n_tgt_blocks": [
+          14
+        ]
+      },
+      "n_tokens": 27,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            27,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "f999453a4b47d716c093ed0652cc7590a86b148e5f836edd8f1f46e15d5635a9",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 146,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            27,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 390.5,
+      "seconds": 1.441,
+      "warnings": []
+    },
+    {
+      "id": "helena__b2__sup",
+      "dataset": "helena",
+      "pool_slug": "helena",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-helena-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "helena__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 27,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.015,
+      "warnings": []
+    },
+    {
+      "id": "helena__b3__jepa",
+      "dataset": "helena",
+      "pool_slug": "helena",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-helena-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "helena__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 13,
+        "n_tgt_blocks": [
+          14
+        ]
+      },
+      "n_tokens": 27,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            27,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "3325618835e128d4f7b62836575a13254d7eae9691dbd9a81cf1261c732298a3",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            27,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 911.3,
+      "seconds": 1.909,
+      "warnings": []
+    },
+    {
+      "id": "helena__b3__sup",
+      "dataset": "helena",
+      "pool_slug": "helena",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-helena-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "helena__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 27,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.017,
+      "warnings": []
+    },
+    {
+      "id": "jannis__b1__jepa",
+      "dataset": "jannis",
+      "pool_slug": "jannis",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-jannis-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "jannis__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 27,
+        "n_tgt_blocks": [
+          27
+        ]
+      },
+      "n_tokens": 54,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            27,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            54,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            54,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "091bdbc7a0eec6f588921960b10317404419f3bf7c8270f46800676a5b9675d2",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            27,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            54,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 978.7,
+      "seconds": 3.005,
+      "warnings": []
+    },
+    {
+      "id": "jannis__b1__sup",
+      "dataset": "jannis",
+      "pool_slug": "jannis",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-jannis-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "jannis__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 54,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            54,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "e4547623cfde0b6e94224ed65f86c22d108b251bd8b4a8212cc8e93d0fa394c3",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 152,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            54,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1206.1,
+      "seconds": 2.311,
+      "warnings": []
+    },
+    {
+      "id": "jannis__b2__jepa",
+      "dataset": "jannis",
+      "pool_slug": "jannis",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-jannis-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "jannis__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 27,
+        "n_tgt_blocks": [
+          27
+        ]
+      },
+      "n_tokens": 54,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            54,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "d32c72f47d7a1f7646ef696669193fcec863dd619ba2c7e9d800207437d603d4",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 146,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            54,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 714.2,
+      "seconds": 2.424,
+      "warnings": []
+    },
+    {
+      "id": "jannis__b2__sup",
+      "dataset": "jannis",
+      "pool_slug": "jannis",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-jannis-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "jannis__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 54,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.023,
+      "warnings": []
+    },
+    {
+      "id": "jannis__b3__jepa",
+      "dataset": "jannis",
+      "pool_slug": "jannis",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "tab",
+      "config": "configs/runs/p5-jannis-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "jannis__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "tab_subset",
+        "n_ctx": 27,
+        "n_tgt_blocks": [
+          27
+        ]
+      },
+      "n_tokens": 54,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            54,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "da8a4c7e4c05d4a4e96dae147f0f40c505bcec11626349734e42b418f23c14a7",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            54,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1488.5,
+      "seconds": 3.214,
+      "warnings": []
+    },
+    {
+      "id": "jannis__b3__sup",
+      "dataset": "jannis",
+      "pool_slug": "jannis",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "tab",
+      "config": "configs/runs/p5-jannis-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p5"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "jannis__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 54,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.025,
+      "warnings": []
+    },
+    {
+      "id": "pendigits__b1__jepa",
+      "dataset": "pendigits",
+      "pool_slug": "pendigits",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-pendigits-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "pendigits__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 8,
+        "n_tgt_blocks": [
+          8
+        ]
+      },
+      "n_tokens": 16,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            8,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            16,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            16,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "c35d9a323fb232feb7f21cdb45abf600e29963146c46d5fe38b54a288f11fcd7",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 232,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            8,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            16,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 355.7,
+      "seconds": 1.591,
+      "warnings": []
+    },
+    {
+      "id": "pendigits__b1__sup",
+      "dataset": "pendigits",
+      "pool_slug": "pendigits",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-pendigits-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "pendigits__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 16,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            16,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "914f5cc2e886e9d006ea5dc043c1356c3e3c285325586875079aab73103ce08f",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 153,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            16,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 406.7,
+      "seconds": 1.234,
+      "warnings": []
+    },
+    {
+      "id": "pendigits__b2__jepa",
+      "dataset": "pendigits",
+      "pool_slug": "pendigits",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-pendigits-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "pendigits__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 8,
+        "n_tgt_blocks": [
+          8
+        ]
+      },
+      "n_tokens": 16,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            16,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "a2731e433a21a028210720ab14afd1e1b4d9919403dac2063552a113fbf9ec1e",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 147,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            16,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 259.9,
+      "seconds": 1.197,
+      "warnings": []
+    },
+    {
+      "id": "pendigits__b2__sup",
+      "dataset": "pendigits",
+      "pool_slug": "pendigits",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-pendigits-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "pendigits__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 16,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.015,
+      "warnings": []
+    },
+    {
+      "id": "pendigits__b3__jepa",
+      "dataset": "pendigits",
+      "pool_slug": "pendigits",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "ts",
+      "config": "configs/runs/p2-pendigits-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "pendigits__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "ts_span",
+        "n_ctx": 8,
+        "n_tgt_blocks": [
+          8
+        ]
+      },
+      "n_tokens": 16,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            16,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "03a1dc8c4abc55a443550191f26c495bebc2d36f75e809c4213213c8e69e9b9e",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 137,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            16,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 670.9,
+      "seconds": 1.54,
+      "warnings": []
+    },
+    {
+      "id": "pendigits__b3__sup",
+      "dataset": "pendigits",
+      "pool_slug": "pendigits",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "ts",
+      "config": "configs/runs/p2-pendigits-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p2"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "pendigits__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 16,
+      "d_max": 1,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.019,
+      "warnings": []
+    },
+    {
+      "id": "sc35__b1__jepa",
+      "dataset": "sc35",
+      "pool_slug": "sc35",
+      "backbone": "b1",
+      "arm": "jepa",
+      "domain": "audio",
+      "config": "configs/runs/p4-sc35-b1-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p4"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "sc35__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "spec_block",
+        "n_ctx": 32,
+        "n_tgt_blocks": [
+          32
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "predictor": 6,
+        "teacher": 12
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            32,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 6
+        },
+        {
+          "group": "teacher",
+          "q_shape": [
+            256,
+            3,
+            64,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": false,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 18,
+        "_flash_attention_backward": 18,
+        "_flash_attention_forward": 30,
+        "_scaled_dot_product_flash_attention": 30,
+        "_scaled_dot_product_flash_attention_backward": 18,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 18,
+        "scaled_dot_product_attention": 30
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "f064bd1272f42af767d0543a539a986b7fa74c20d047586f834e81c688d13993",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 231,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            32,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        },
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            3,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1144.2,
+      "seconds": 3.707,
+      "warnings": []
+    },
+    {
+      "id": "sc35__b1__sup",
+      "dataset": "sc35",
+      "pool_slug": "sc35",
+      "backbone": "b1",
+      "arm": "sup",
+      "domain": "audio",
+      "config": "configs/runs/p4-sc35-b1-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p4"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "sc35__b1",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 12,
+        "head": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            64,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 12
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 12,
+        "_flash_attention_backward": 12,
+        "_flash_attention_forward": 12,
+        "_scaled_dot_product_flash_attention": 12,
+        "_scaled_dot_product_flash_attention_backward": 12,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 12,
+        "scaled_dot_product_attention": 12
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "91938da4a05df3e587483061a886869831099f0b562aa3087232ef2d26de8e5a",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 152,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "encoder",
+          "q_shape": [
+            256,
+            3,
+            64,
+            64
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1407.7,
+      "seconds": 3.028,
+      "warnings": []
+    },
+    {
+      "id": "sc35__b2__jepa",
+      "dataset": "sc35",
+      "pool_slug": "sc35",
+      "backbone": "b2",
+      "arm": "jepa",
+      "domain": "audio",
+      "config": "configs/runs/p4-sc35-b2-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p4"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "sc35__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "spec_block",
+        "n_ctx": 32,
+        "n_tgt_blocks": [
+          32
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 3,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 3
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 3,
+        "_flash_attention_backward": 3,
+        "_flash_attention_forward": 3,
+        "_scaled_dot_product_flash_attention": 3,
+        "_scaled_dot_product_flash_attention_backward": 3,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 3,
+        "scaled_dot_product_attention": 3
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "96f3e06cd5e29ea4f441e0dc1b4529fcf7752a9071564e90473dcd79929baa42",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 146,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            4,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 831.2,
+      "seconds": 2.942,
+      "warnings": []
+    },
+    {
+      "id": "sc35__b2__sup",
+      "dataset": "sc35",
+      "pool_slug": "sc35",
+      "backbone": "b2",
+      "arm": "sup",
+      "domain": "audio",
+      "config": "configs/runs/p4-sc35-b2-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p4"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "sc35__b2",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.037,
+      "warnings": []
+    },
+    {
+      "id": "sc35__b3__jepa",
+      "dataset": "sc35",
+      "pool_slug": "sc35",
+      "backbone": "b3",
+      "arm": "jepa",
+      "domain": "audio",
+      "config": "configs/runs/p4-sc35-b3-jepa-s0.yaml",
+      "n_configs": 5,
+      "phases": [
+        "p4"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "sc35__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": {
+        "kind": "spec_block",
+        "n_ctx": 32,
+        "n_tgt_blocks": [
+          32
+        ]
+      },
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "predictor": 2,
+        "teacher": 0
+      },
+      "repeats": 10,
+      "sdpa_calls": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "requires_grad": true,
+          "backend_choice": "FLASH_ATTENTION",
+          "calls": 2
+        }
+      ],
+      "sdpa_ops_profiled": {
+        "ScaledDotProductFlashAttentionBackward0": 2,
+        "_flash_attention_backward": 2,
+        "_flash_attention_forward": 2,
+        "_scaled_dot_product_flash_attention": 2,
+        "_scaled_dot_product_flash_attention_backward": 2,
+        "autograd::engine::evaluate_function: ScaledDotProductFlashAttentionBackward0": 2,
+        "scaled_dot_product_attention": 2
+      },
+      "profiler_error": null,
+      "status": "ran",
+      "bitwise_ok": true,
+      "distinct_hashes": 1,
+      "digest_repeat0": "79b22597aa69d3309e3cfc13b48f8fd85b06f0d20f71f61f721987430bbe47fd",
+      "probe_pass_matches": true,
+      "n_tensors_hashed": 136,
+      "differences": [],
+      "isolated_sdpa": [
+        {
+          "group": "predictor",
+          "q_shape": [
+            256,
+            8,
+            64,
+            32
+          ],
+          "dtype": "torch.bfloat16",
+          "backend_choice": "FLASH_ATTENTION",
+          "repeats": 10,
+          "distinct_hashes": 1,
+          "bitwise_ok": true
+        }
+      ],
+      "isolated_sdpa_ok": true,
+      "weights_unchanged": true,
+      "peak_vram_mib": 1669.3,
+      "seconds": 3.846,
+      "warnings": []
+    },
+    {
+      "id": "sc35__b3__sup",
+      "dataset": "sc35",
+      "pool_slug": "sc35",
+      "backbone": "b3",
+      "arm": "sup",
+      "domain": "audio",
+      "config": "configs/runs/p4-sc35-b3-sup-s0.yaml",
+      "n_configs": 7,
+      "phases": [
+        "p4"
+      ],
+      "kinds": [
+        "final",
+        "sweep"
+      ],
+      "config_batch": 256,
+      "config_micro_batch": 256,
+      "autocast_dtype_cfg": "bfloat16",
+      "tf32_cfg": false,
+      "pred_init_gain": 1.0,
+      "cell_id": "sc35__b3",
+      "in_grid": true,
+      "role": "primary",
+      "mask": null,
+      "n_tokens": 64,
+      "d_max": 16,
+      "batch": 256,
+      "micro_batch": 256,
+      "batch_is_real": true,
+      "dtype": {
+        "params": "float32",
+        "autocast": "bfloat16",
+        "tf32": false
+      },
+      "attention_modules": {
+        "encoder": 0,
+        "head": 0
+      },
+      "repeats": 10,
+      "status": "skipped",
+      "reason": "the network has no SDPA call (no Attention module)",
+      "seconds": 0.024,
+      "warnings": []
+    }
+  ],
+  "summary": {
+    "shapes_run": 34,
+    "bitwise_ok": 34,
+    "not_ok": [],
+    "isolated_sdpa_not_ok": [],
+    "errors": [],
+    "skipped_no_attention": [
+      "adult__b2__sup",
+      "adult__b3__sup",
+      "audiomnist__b2__sup",
+      "audiomnist__b3__sup",
+      "elecdev__b2__sup",
+      "elecdev__b3__sup",
+      "forda__b2__sup",
+      "forda__b3__sup",
+      "helena__b2__sup",
+      "helena__b3__sup",
+      "jannis__b2__sup",
+      "jannis__b3__sup",
+      "pendigits__b2__sup",
+      "pendigits__b3__sup",
+      "sc35__b2__sup",
+      "sc35__b3__sup"
+    ],
+    "distinct_warnings": {
+      "Flash Attention defaults to a non-deterministic algorithm. To explicitly enable determinism call torch.use_deterministic_algorithms(True, warn_only=False). (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/cuda/attention_backward.cu:157.)": 1
+    }
+  },
+  "finished_utc": "2026-11-21T21:54:20+00:00",
+  "exit_code": 0
+}

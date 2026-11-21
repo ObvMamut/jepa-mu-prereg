@@ -1479,4 +1479,229 @@ Ranks only (04 §3.1): the within-domain Spearman of each kNN d against the line
 - `analysis.scoop` (the transcription, D G-17)
 - 05 G4 (05:934-938)
 
-<!-- Next: Entry 16 — P3 complete (or its first failure). -->
+## Entry 16 — Phase gate P3: 54 of 54 rows done; checklist clean; the determinism-capture defect (2026-11-21)
+
+
+- **Event:** phase gate (P3)
+- **Date (UTC):** 2026-11-21 (the ruling at about 23:40Z, laptop clock)
+- **Decided by:** the 05 §5.5 checklist, mechanical; the user for the ladder amendments and the variance and throughput reviews
+- **Evidence:**
+  - `configs/queues/p3a.csv`, `runs/*/status.json`, `results/results.csv`
+  - `results/budget.csv`, `results/cells.csv`, every grid queue (`runner.budget.phase_projection`)
+- **Outcome:** **pass: proceed to P4.**
+  - **The ruling.** The user chose "Pass, then start P4 (Recommended)" at about 23:40Z on 2026-11-21. It means:
+    - commit this entry;
+    - run the P4 smoke, and launch P4 automatically if it passes, with `--lid inhibit`, monitored like P2 and P3;
+    - any failure stops P4 and is reported;
+    - the smoke's `.pt` checkpoints are pruned after the pass (the standing rule, Entry 15).
+  - **The checklist:**
+    - item 1: 45 of 45 runs complete;
+    - item 2: no flagged cell;
+    - item 3: every seed SD ≤ 2.91 pts, so no review trigger;
+    - item 4: projected 67.140 h ≤ 240 h, no action;
+    - item 5: no throughput stop;
+    - item 6: clean;
+    - item 7: the read-only two-domain interim below, which changes nothing downstream.
+  - **The two-domain interim.** TS ρ_dom = 0.4667 (9 of 9 cells), as at P2.
+    - Audio ρ is pending: only 3 of 6 audio cells exist until P4 adds `sc35`, and the scorecard computes a domain's ρ only when the domain is complete (B G14).
+    - All 3 AudioMNIST cells are sign-resolvable.
+  - **Every JEPA final plateaued.**
+    - Plateau epochs 15–19, best epochs 3–9.
+    - The three seed-0 runs continued to H_fix = 100.
+- **Records:**
+  - 05 §5.5, §5.6
+  - the checklist below
+- **Commit / tag:** this entry's commit, `ledger: entry 16 — phase gate P3`. It relies on these earlier commits and tags:
+  - `d7b0f04`: the P3 records, the derived layer, and the interim
+    `results/interim/p3-20261121T215229Z.md` (sha256 `70c5c7c6b28f…`);
+  - `75e3b2e`: the P3 start commit, the code every P3 row ran (Entry 15);
+  - tag `prereg-v1.1` (object `ed2b2572…`, on `245cfd7`).
+- **Open items carried forward:**
+  - **The determinism-capture defect (found 2026-11-21 16:40Z, during P3).**
+    - **What is wrong.**
+      - `train/loop.py:209` routes a warn-only determinism warning to a `determinism_warning` event only if it matches `does not have a deterministic implementation`. That is PyTorch's generic alert wording.
+      - SDPA's fused attention backward warns differently: "Flash Attention defaults to a non-deterministic algorithm…" (`attention_backward.cu:157`). This build also has Memory Efficient and cuDNN Attention variants of that message.
+      - So the message was never recorded. There are 0 such events in every run, yet the message is in the `child.log` of 43 of 61 P1 runs and 66 of 162 P2 runs, and in every P3 run with attention.
+      - The P2 and P3 smokes' "0 determinism warnings" (06 §7.2: "Any nonzero count is a shape error, so it fails the smoke") were therefore blind for every attention shape.
+    - **What was measured.** `results/determinism/2026-11-21-sdpa-cuda/` holds the script, its CPU validation, its negative control, and the CUDA result and log, all committed with this entry.
+      - The CUDA run used 10 repeats on 2026-11-21 from 21:52:55Z to 21:54:20Z: 85 s of GPU time, about 0.024 h. It is not charged in `budget.csv`; this note discloses it.
+      - **Coverage:** all 34 attention shapes of the grid (every domain and backbone, both arms where the network has attention), built with the training's own builders, flags, bf16 autocast and micro-batch 256.
+      - **Result:** all 34 are bitwise identical over 10 repeats: loss, teacher targets and every gradient.
+      - **The kernel:** the profiler shows the flash forward and the `flash_attn_backward` kernel in every shape.
+      - **Isolated:** each distinct attention call shape is also bitwise identical when tested on its own.
+      - **Not vacuous:** the negative control (injected noise) is detected.
+      - **Why it holds:** the longest sequence anywhere in the grid is 64 tokens, which fits one key block, so the backward has no atomic-add reduction to reorder.
+      - **Together with the smoke's cross-process GPU resume test** (`p1-forda-b1-jepa-s0`, attention, bitwise in both the P2 and P3 smokes), the warning has caused no non-reproducibility at any shape the study uses.
+    - **The ruling** (the user chose "Fix during P4, no amendment (Recommended)"):
+      - P4 runs the current code, the same kernels as P1–P3.
+      - The fix is built in a separate worktree during P4:
+        - the capture recognises all three attention-kernel messages;
+        - the smoke runs the bitwise test above for the phase's shapes and fails only if a shape is not reproducible;
+        - any other determinism message still fails it.
+      - It is reviewed, then merged after P4 and before the P5 smoke.
+      - It is ledgered as an evidence fix, not a §4.4 amendment: no run's computation changes, and a CPU before/after bitwise check is part of the fix.
+      - It is disclosed in the paper.
+  - **Disk.** The projection is 42.461 GB, within the 50 GB warn line. The P4 smoke's `.pt` are pruned after its pass.
+
+### 05 §5.5 checklist (P3)
+
+1. **Completeness** (item 1): 45 of 45 runs complete (status done and every expected row in `results.csv`).
+2. **Audit flags** (item 2, RD-A3; flagged cells stay in, flagged, never deleted): no flagged cell.
+3. **Variance sanity** (item 3: a seed SD above 4 pts is a review trigger, not a threshold change): none above 4 pts.
+   - all, in pts: `audiomnist__b1` jepa 2.91, sup 0.82; `audiomnist__b2` jepa 2.67, sup 0.26; `audiomnist__b3` jepa 0.48, sup 0.20
+4. **Budget** (item 4, RD-D8): spent 19.140 h; remaining planned P sweeps 8.787 h, P_s0 continuing finals 26.823 h, P_s12 other finals 53.645 h, S 26.952 h, eval 2.950 h, smoke 0.441 h; ratios P all finals (prices the P sweeps) 0.364, S 0.520, P_s0 continuing finals 0.737, P_s12 other finals 0.178, eval 0.353; projected total 67.140 h.
+   - ladder savings (05 §5.6): item 1 3.933 h, item 2 0.441 h, item 3 13.054 h, item 4 0.000 h
+   - 67.140 h <= 240 h: no action
+5. **Thermal/throughput** (item 5): the weekly blocks covering this phase (`tools/gate_block.py weekly`), appended under this entry; a run whose mean throughput is below 75% of its pilot rate stops the queue at the next run boundary (its `throughput_alert` and `stop` events).
+   - **No run stopped the queue, so there is no review.**
+     - All 36 throughput checks in `runs/p3a-console.log` passed: ratios 0.903–1.040 (median 0.996), none below 0.75.
+     - No `throughput_alert` event was logged.
+6. **Scoop watch** (item 6): this gate's sweep, `tools/scoop_sweep.py` then `tools/gate_block.py g4`.
+   - **Clean** (the user, with the gate ruling).
+     - This gate's sweep is the 2026-11-21 sweep (`results/scoop/2026-11-21/`, 14:48Z, Entry 15): 0 new hits, 2610.02344 still v1.
+     - The tool writes one sweep per UTC date, and the gate fell on the same UTC date, so a second sweep was refused.
+     - The next weekly sweep is due by 2026-11-28.
+7. **Read-only interim** (item 7): the stamped interim below.
+
+**Disk** (06 §8.3, review I2; not one of 05 §5.5's items):
+  - disk projection: usage 29.505 GB now + 12.956 GB for 186 remaining runs = 42.461 GB projected; within the 50 GB warn (warn > 50 GB, halt > 58 GB, cap 60 GB of `data/` + `runs/` + `results/`)
+  - `b1` P final: 10 remaining, 0.949 GB (measured: median of 8 finished runs)
+  - `b1` P final continuing: 5 remaining, 0.705 GB (measured: median of 4 finished runs)
+  - `b1` P sweep: 8 remaining, 1.539 GB (measured: median of 8 finished runs)
+  - `b1` R eval-only: 12 remaining, 0.258 GB (measured: median of 12 finished runs)
+  - `b1` S final: 20 remaining, 0.859 GB (measured: median of 20 finished runs)
+  - `b1` S sweep: 8 remaining, 0.858 GB (measured: median of 8 finished runs)
+  - `b2` P final: 8 remaining, 0.516 GB (measured: median of 8 finished runs)
+  - `b2` P final continuing: 4 remaining, 0.383 GB (measured: median of 4 finished runs)
+  - `b2` P sweep: 8 remaining, 1.049 GB (measured: median of 8 finished runs)
+  - `b2` R eval-only: 12 remaining, 0.172 GB (measured: median of 12 finished runs)
+  - `b2` S final: 20 remaining, 0.572 GB (measured: median of 20 finished runs)
+  - `b2` S sweep: 8 remaining, 0.571 GB (measured: median of 8 finished runs)
+  - `b3` P final: 10 remaining, 0.868 GB (measured: median of 8 finished runs)
+  - `b3` P final continuing: 5 remaining, 0.642 GB (measured: median of 4 finished runs)
+  - `b3` P sweep: 8 remaining, 1.436 GB (measured: median of 8 finished runs)
+  - `b3` R eval-only: 12 remaining, 0.206 GB (measured: median of 12 finished runs)
+  - `b3` S final: 20 remaining, 0.687 GB (measured: median of 20 finished runs)
+  - `b3` S sweep: 8 remaining, 0.686 GB (measured: median of 8 finished runs)
+
+#### Read-only interim (P3)
+
+# READ-ONLY INTERIM — thresholds frozen at prereg-v1
+
+# Scorecard interim, phase p3
+
+An interim peek (05:1316-1318, B G14) over the cells whose expected rows are all in `results.csv`: no hypothesis is evaluated, nothing here may change anything downstream (05:999-1001), and the cell CIs are already the final ones (each cell has its own stream).
+
+## Frozen analysis keys
+
+- **Streams** (prereg §10.6): `default_rng(SeedSequence([20261118, 900, analysis_id, *extra]))`, one per analysis id: cell 1, h1 2, h2 3, h3 4, h4 5, h5 6, frac_eq 7, audit 8, anchor 9. Ids 1 and 9 add the cell's `cells.csv` position, so a cell's draws do not depend on which other cells exist.
+- **Replicates**: B = 10,000 for every bootstrap except H3's (id 4), which has B = 2,000.
+- **RD-B2, the draw order inside a replicate**: One `resample_cell(rng, cell)` for every cell, drawing in this order: `ip = integers(0,3,3)` (P runs), `jp = integers(0,3,(3,3))` (P probes), `iS = integers(0,5,5)` (S runs), `jS = integers(0,3,(5,3))` (S probes). Ids 2, 5, 6 and 7: in each replicate and each domain, draw `pick = integers(0,n_ds,n_ds)` over the datasets in byte order, then for each copy in pick order call `resample_cell` on its cells in b1, b2, b3 order. Id 4 (H3) draws no datasets and calls `resample_cell` on every grid cell, in domain order, then `cell_id` order. Id 3 (H2): in each replicate, every domain whose BA is defined (not excluded, both strata non-empty) draws, scored or not: the positives with `integers(0,n,n)`, then the negatives, each in `cell_id` order. Id 9 (anchor OK) draws `integers(0,3,3)`. H4 and H5: the slope, C6 and d reuse the same `ip`. Also report, with no extra randomness, the order-statistic band around each decisive bound (`order_band`): sorted indices [219, 281] at 2.5% and [941, 1059] at 10% (H5), for B = 10,000; flag "MC-fragile" (report only) when the threshold falls inside the band.
+- **MC bands** (RD-B2, report only): `order_band(10,000, 0.025)` = [219, 281] around every 2.5% bound and `order_band(10,000, 0.10)` = [941, 1059] around H5's 10% bounds. A bound whose decision differs at the band's two ends is flagged MC-fragile; nothing is decided on the flag.
+- **RD-B9, ties at a threshold**: Every decisive comparison of a real-valued statistic with a frozen threshold (H1–H5, the global gate, a cell's sign call) treats |x − θ| ≤ 1e-9 as x = θ, and the prereg's own inequality settles the tie (≥ and ≤ include it; > and < exclude it). The tolerance moves no threshold: it makes the computed verdict equal the exact-arithmetic one when a statistic ties a threshold exactly, which float rounding can otherwise break by one ulp. Integer counts compare exactly. Engineering pin; disclosed in the scorecard header.
+- **Inputs**: `results.csv` sha256 `54eff6c56a9b`, `cells.csv` sha256 `b7e6e0027102`; `prereg/predictions-v1.csv` (μ and C1-C5, sha256-checked against the frozen manifest); `runs/*/mediators.jsonl` (the slopes and C6).
+
+## Within-domain Spearman (interim, not a verdict)
+
+ρ_dom = Spearman(μ, d) for every domain whose cells are all complete (B G14).
+
+| Domain | Complete cells | ρ_dom (μ, d) |
+|---|---|---|
+| ts | 9 of 9 | 0.4667 |
+| audio | 3 of 6 | pending |
+| tab | 0 of 9 | pending |
+
+## Signs and resolvability
+
+The filed class (`h2_predicted_positive`, pr:965-967) next to the cell's Δ and its hybrid interval; a cell is sign-resolvable iff that interval excludes 0 (pr:1793-1805).
+
+| Cell | Domain | Filed class | Δ (pts) | Hybrid 95% | Resolvable | Sign |
+|---|---|---|---|---|---|---|
+| audiomnist__b1 | audio | − | -41.2422 | [-48.1140, -34.3704] | yes | − |
+| audiomnist__b2 | audio | + | -8.1781 | [-14.7126, -1.6437] | yes | − |
+| audiomnist__b3 | audio | − | -8.1793 | [-9.2574, -7.1011] | yes | − |
+| elecdev__b1 | ts | + | -13.6789 | [-15.2757, -12.0820] | yes | − |
+| elecdev__b2 | ts | + | -2.4554 | [-5.2480, 0.3373] | no | unresolved |
+| elecdev__b3 | ts | + | -1.1303 | [-3.4311, 1.1706] | no | unresolved |
+| forda__b1 | ts | − | -13.5758 | [-17.3735, -9.7780] | yes | − |
+| forda__b2 | ts | + | -4.1801 | [-11.5375, 3.1772] | no | unresolved |
+| forda__b3 | ts | − | 1.4411 | [-0.2364, 3.1185] | no | unresolved |
+| pendigits__b1 | ts | − | -18.0319 | [-34.9364, -1.1274] | yes | − |
+| pendigits__b2 | ts | + | -2.1879 | [-2.6337, -1.7422] | yes | − |
+| pendigits__b3 | ts | − | -1.6619 | [-2.3777, -0.9461] | yes | − |
+
+Resolvable: ts 5 of 9; audio 3 of 3; tab 0 of 0.
+
+## Per-cell benefit
+
+Δ and d in points and effect-size units (pr:1782-1789); the full columns, both bootstrap variances included, are in `benefit.csv`. Flagged cells stay in every statistic (04:972).
+
+| Pos | Cell | Domain | μ | Label | Δ (pts) | d | d 95% CI | Resolvable | Flagged | Δ_fix (pts) | Arm R floor (pts) | knn10 d | knn20 d | knn200 d |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 3 | audiomnist__b1 | audio | 98201.921875 | ok | -41.2422 | -22.7951 | [-102.7469, -20.7049] | yes | 0/3 | -0.4033 | 61.9130 over 3 runs | -62.2782 | -58.1099 | -61.9936 |
+| 4 | audiomnist__b2 | audio | 131005.40625 | ok | -8.1781 | -5.2565 | [-56.9713, -4.5797] | yes | 0/3 | -1.0133 | 93.2889 over 3 runs | -5.4913 | -5.5660 | -4.6866 |
+| 5 | audiomnist__b3 | audio | 261599.96875 | ok | -8.1793 | -25.4484 | [-83.7978, -21.6554] | yes | 0/3 | -4.1589 | 87.4630 over 3 runs | -5.8661 | -5.9738 | -8.1462 |
+| 8 | elecdev__b1 | ts | 9216 | ok | -13.6789 | -13.2290 | [-59.8923, -10.0527] | yes | 0/3 | 0.4928 | 52.6002 over 3 runs | -15.5543 | -12.3074 | -8.7718 |
+| 9 | elecdev__b2 | ts | 12288 | ok | -2.4554 | -2.4058 | [-9.6794, -1.3570] | no | 0/3 | -2.0101 | 52.3480 over 3 runs | 0.1772 | 2.1116 | 5.6630 |
+| 10 | elecdev__b3 | ts | 24576 | ok | -1.1303 | -1.2113 | [-4.5007, 0.2225] | no | 0/3 | 1.6997 | 58.7055 over 3 runs | 0.4379 | 0.8901 | -0.5142 |
+| 11 | forda__b1 | ts | 46714.0625 | ok | -13.5758 | -14.8428 | [-96.4007, -12.3481] | yes | 0/3 | -0.7727 | 82.1296 over 3 runs | -16.7725 | -12.1689 | -11.7549 |
+| 12 | forda__b2 | ts | 63029 | ok | -4.1801 | -2.3634 | [-21.1449, -1.9695] | no | 0/3 | -0.7626 | 84.9916 over 3 runs | -1.8563 | -1.8097 | -2.0693 |
+| 13 | forda__b3 | ts | 122650.625 | ok | 1.4411 | 2.7053 | [1.6332, 9.1505] | no | 0/3 | 3.1667 | 78.5354 over 3 runs | -0.9841 | -1.1812 | -2.5937 |
+| 20 | pendigits__b1 | ts | 1470.1875 | ok | -18.0319 | -4.5314 | [-74.3882, -3.8869] | yes | 0/3 | -0.2249 | 83.2380 over 3 runs | -2.4272 | -2.6890 | -3.2308 |
+| 21 | pendigits__b2 | ts | 2016.5625 | ok | -2.1879 | -7.4471 | [-25.3718, -6.1117] | yes | 0/3 | -2.2927 | 96.9284 over 3 runs | -11.1579 | -11.1626 | -15.3130 |
+| 22 | pendigits__b3 | ts | 3734.078125 | ok | -1.6619 | -4.8572 | [-13.1605, -3.7948] | yes | 0/3 | -0.8996 | 94.7176 over 3 runs | -3.6406 | -6.3795 | -25.7736 |
+
+Cells not complete yet: adult__b1, adult__b2, adult__b3, helena__b1, helena__b2, helena__b3, jannis__b1, jannis__b2, jannis__b3, sc35__b1, sc35__b2, sc35__b3.
+
+## Context (never an input to H1–H5)
+
+### Attentive delta per domain
+
+The domain mean of (attentive − linear) test top-1 at Arm P seed 0's primary (04 §3.2), with each probe's parameter count, since probe capacity is itself a confounder.
+
+| Domain | Δ_att (pts) | Cells | n_params |
+|---|---|---|---|
+| ts | 4.1683 | 9 | elecdev__b1 154759, elecdev__b2 70407, elecdev__b3 271879, forda__b1 150914, forda__b2 67842, forda__b3 266754, pendigits__b1 157066, pendigits__b2 71946, pendigits__b3 274954 |
+| audio | 15.9630 | 3 | audiomnist__b1 157066, audiomnist__b2 71946, audiomnist__b3 274954 |
+
+### kNN
+
+Ranks only (04 §3.1): the within-domain Spearman of each kNN d against the linear d, over the complete cells; the per-cell kNN d are the `knn{k} d` columns above.
+
+| Domain | knn10 ρ | knn20 ρ | knn200 ρ |
+|---|---|---|---|
+| ts | 0.9167 | 0.8667 | 0.7000 |
+| audio | 0.5000 | 0.5000 | 0.5000 |
+| tab | undefined | undefined | undefined |
+
+# READ-ONLY INTERIM — thresholds frozen at prereg-v1
+
+#### Weekly summary — week ending 2026-11-21 (UTC)
+
+
+- **Window (UTC):** 2026-11-14T21:54Z to 2026-11-21T21:54Z
+- **Thermal** (06 §5.3; busy samples of `results/gpu_log_all.csv`): median 75.00 C, p95 75.00 C, throttled 946.5000 min, derate 0.9697 (median busy SM clock / the re-bench's cold clock), over 6249 busy samples (17.36 h)
+  - CUDA-trained runs with empty thermal cells in `results.csv`: 0 run(s), 0 row(s)
+  - Derate 0.9697, against 0.9574 in Entry 15's summary, so it is not worsening: slowdown is not eating the reserve.
+- **Budget** (`runner.budget.spent_h` per category): 19.140 GPU-h spent in all
+  - `reserve/phase-smoke`: 1.106 h
+  - `reserve/tuning`: 2.083 h
+  - `row1/eval`: 0.036 h
+  - `row1/s-pilot`: 1.887 h
+  - `row1/shape`: 0.271 h
+  - `row1/timing`: 2.000 h
+  - `row13/eval`: 0.093 h
+  - `row2/smoke-pair`: 1.923 h
+  - `row3/rebench`: 1.002 h
+  - `row4/ts-p`: 3.485 h
+  - `row5/ts-s`: 1.078 h
+  - `row6/au-p`: 3.016 h
+  - `row7/au-s`: 1.159 h
+  - every other category (9): 0.000 h
+  - of which GPU eval stages: 0.513 h (R5: reported under row 13; charged to each final's and anchor's own row, `runner.budget.gpu_stage_h`)
+  - projection (G-8, RD-D8): 67.140 h <= 240 h: no action
+- **Disk** (`monitor.disk.check`): ok: free 460.7 GB, usage 29.5 GB of data+runs+results
+- **Scoop** (the sweep of 2026-11-21, `results/scoop/2026-11-21/`): totalResults q1 1, q2 3, q3 105, q4 0, q5 1, q6 13, q7 33, q8 35; 2610.02344 v1; 0 new
+  - Clean: 0 new hits, so there is no relevance paragraph to write (checklist item 6).
+
+<!-- Next: Entry 17 — P4 complete (or its first failure). -->

@@ -1,0 +1,54 @@
+device=cuda torch=2.15.0+cu132 repeats=10 batch_override=None shapes=50 (from 366 grid configs)
+adult__b1__jepa              tab    T=14  B=256/256  ctx+tgt=7+7          bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=1 2.2s
+adult__b1__sup               tab    T=14  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.6s
+adult__b2__jepa              tab    T=14  B=256/256  ctx+tgt=7+7          bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.7s
+adult__b2__sup               tab    T=14  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+adult__b3__jepa              tab    T=14  B=256/256  ctx+tgt=7+7          bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.5s
+adult__b3__sup               tab    T=14  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+audiomnist__b1__jepa         audio  T=64  B=256/256  ctx+tgt=32+32        bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.1s
+audiomnist__b1__sup          audio  T=64  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.5s
+audiomnist__b2__jepa         audio  T=64  B=256/256  ctx+tgt=32+32        bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.6s
+audiomnist__b2__sup          audio  T=64  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+audiomnist__b3__jepa         audio  T=64  B=256/256  ctx+tgt=32+32        bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.7s
+audiomnist__b3__sup          audio  T=64  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+cifar100__b1__jepa           anchor T=64  B=256/256  ctx+tgt=9+12/12/12/12 bflo  sdpa=FLASH_ATTENTIONx48           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.9s
+cifar100__b3__jepa           anchor T=64  B=256/256  ctx+tgt=13+9/9/9/9   bflo  sdpa=FLASH_ATTENTIONx8            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.5s
+elecdev__b1__jepa            ts     T=12  B=256/256  ctx+tgt=6+6          bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.4s
+elecdev__b1__sup             ts     T=12  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.0s
+elecdev__b2__jepa            ts     T=12  B=256/256  ctx+tgt=6+6          bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.0s
+elecdev__b2__sup             ts     T=12  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+elecdev__b3__jepa            ts     T=12  B=256/256  ctx+tgt=6+6          bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.3s
+elecdev__b3__sup             ts     T=12  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+forda__b1__jepa              ts     T=31  B=256/256  ctx+tgt=15+16        bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.1s
+forda__b1__sup               ts     T=31  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.5s
+forda__b2__jepa              ts     T=31  B=256/256  ctx+tgt=15+16        bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.6s
+forda__b2__sup               ts     T=31  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+forda__b3__jepa              ts     T=31  B=256/256  ctx+tgt=15+16        bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.0s
+forda__b3__sup               ts     T=31  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+helena__b1__jepa             tab    T=27  B=256/256  ctx+tgt=13+14        bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.9s
+helena__b1__sup              tab    T=27  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.4s
+helena__b2__jepa             tab    T=27  B=256/256  ctx+tgt=13+14        bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.4s
+helena__b2__sup              tab    T=27  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+helena__b3__jepa             tab    T=27  B=256/256  ctx+tgt=13+14        bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.9s
+helena__b3__sup              tab    T=27  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+jannis__b1__jepa             tab    T=54  B=256/256  ctx+tgt=27+27        bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.0s
+jannis__b1__sup              tab    T=54  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.3s
+jannis__b2__jepa             tab    T=54  B=256/256  ctx+tgt=27+27        bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.4s
+jannis__b2__sup              tab    T=54  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+jannis__b3__jepa             tab    T=54  B=256/256  ctx+tgt=27+27        bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.2s
+jannis__b3__sup              tab    T=54  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+pendigits__b1__jepa          ts     T=16  B=256/256  ctx+tgt=8+8          bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.6s
+pendigits__b1__sup           ts     T=16  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.2s
+pendigits__b2__jepa          ts     T=16  B=256/256  ctx+tgt=8+8          bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.2s
+pendigits__b2__sup           ts     T=16  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+pendigits__b3__jepa          ts     T=16  B=256/256  ctx+tgt=8+8          bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 1.5s
+pendigits__b3__sup           ts     T=16  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+sc35__b1__jepa               audio  T=64  B=256/256  ctx+tgt=32+32        bflo  sdpa=FLASH_ATTENTIONx30           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.7s
+sc35__b1__sup                audio  T=64  B=256/256  ctx+tgt=-            bflo  sdpa=FLASH_ATTENTIONx12           bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.0s
+sc35__b2__jepa               audio  T=64  B=256/256  ctx+tgt=32+32        bflo  sdpa=FLASH_ATTENTIONx3            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 2.9s
+sc35__b2__sup                audio  T=64  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+sc35__b3__jepa               audio  T=64  B=256/256  ctx+tgt=32+32        bflo  sdpa=FLASH_ATTENTIONx2            bwd=_flash_attn_backward,flash_attn_backward model=OK (1/10) iso=OK warn=0 3.8s
+sc35__b3__sup                audio  T=64  B=256/256  SKIPPED (the network has no SDPA call (no Attention module))
+SUMMARY: 34 shapes run, 34 bitwise_ok, not ok: none; isolated SDPA not ok: none; errors: none; skipped (no attention): 16
+  warning x1: Flash Attention defaults to a non-deterministic algorithm. To explicitly enable determinism call torch.use_deterministic_algorithms(True, warn_only=False). (Triggered internally at /__w/pytorch/pytorc
+wrote /tmp/claude-1000/-home-mamut-all-programming-JEPA-RESEARCH/f2209685-d374-4316-a08a-0b70341d1b3f/scratchpad/sdpa/cuda_result.json (exit 0)
