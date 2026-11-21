@@ -1,0 +1,68 @@
+{
+  "arm": "jepa",
+  "cell_id": "audiomnist__b3",
+  "derived": [
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p3-audiomnist-b3-jepa-s0",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    },
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p3-audiomnist-b3-jepa-s1",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    },
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p3-audiomnist-b3-jepa-s2",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "1645e6796f402be04f9bc01c6c1640e84cbf7f43e28732bd8aae01e3295991f0",
+  "phase": "p3",
+  "points": [
+    {
+      "count": 3813,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 4000,
+      "run_id": "p3-audiomnist-b3-jepa-s0-lrA",
+      "sha256": "e3ac2380564eba9fac55dc6de754bdceb74bc538c5b42eb07fcdd37131dae4e3",
+      "stopped_by": "epoch_cap",
+      "val_correct": {
+        "0.0003": 3748,
+        "0.001": 3800,
+        "0.003": 3813
+      }
+    },
+    {
+      "count": 3861,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 4000,
+      "run_id": "p3-audiomnist-b3-jepa-s0-lrB",
+      "sha256": "bccb9ad1e4c40debd21935e57e65d0b9a9371504cea2c316f6911c0fce036d4e",
+      "stopped_by": "epoch_cap",
+      "val_correct": {
+        "0.0003": 3815,
+        "0.001": 3859,
+        "0.003": 3861
+      }
+    }
+  ],
+  "row_id": "p3-lrsel-audiomnist-b3-jepa",
+  "rule": "max_count",
+  "winner": 0.001
+}

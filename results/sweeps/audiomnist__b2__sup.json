@@ -1,0 +1,80 @@
+{
+  "arm": "sup",
+  "cell_id": "audiomnist__b2",
+  "compute_cap_gpu_s": 228.354535446,
+  "derived": [
+    {
+      "fields": {
+        "compute_cap_gpu_s": 228.354535446,
+        "lr": 0.0003
+      },
+      "run_id": "p3-audiomnist-b2-sup-s0",
+      "sha256": "d676982820ce27ed3b4b977a7738c3f1f08582289e13ba9ed989b1b3dbf9ada8"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 228.354535446,
+        "lr": 0.0003
+      },
+      "run_id": "p3-audiomnist-b2-sup-s1",
+      "sha256": "d676982820ce27ed3b4b977a7738c3f1f08582289e13ba9ed989b1b3dbf9ada8"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 228.354535446,
+        "lr": 0.0003
+      },
+      "run_id": "p3-audiomnist-b2-sup-s2",
+      "sha256": "d676982820ce27ed3b4b977a7738c3f1f08582289e13ba9ed989b1b3dbf9ada8"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 228.354535446,
+        "lr": 0.0003
+      },
+      "run_id": "p3-audiomnist-b2-sup-s3",
+      "sha256": "d676982820ce27ed3b4b977a7738c3f1f08582289e13ba9ed989b1b3dbf9ada8"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 228.354535446,
+        "lr": 0.0003
+      },
+      "run_id": "p3-audiomnist-b2-sup-s4",
+      "sha256": "d676982820ce27ed3b4b977a7738c3f1f08582289e13ba9ed989b1b3dbf9ada8"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "e198c723209772efc4ca6a9c67fd2bcfc939299108f1681dcd5f3fa2c41b31f0",
+  "phase": "p3",
+  "points": [
+    {
+      "count": 3991,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 4000,
+      "run_id": "p3-audiomnist-b2-sup-s0-lrA",
+      "sha256": "d173867f5a4122e36545dde6883f28b8aa8d75f1738a61ba287a0a5592823a4b",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    },
+    {
+      "count": 3972,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 4000,
+      "run_id": "p3-audiomnist-b2-sup-s0-lrB",
+      "sha256": "2ffc99df95a7bbec7816111a5ca629f30063b5c427dd86b62da17098933dcceb",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    }
+  ],
+  "row_id": "p3-lrsel-audiomnist-b2-sup",
+  "rule": "max_count",
+  "winner": 0.0003
+}
