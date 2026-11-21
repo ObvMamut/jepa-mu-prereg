@@ -1172,6 +1172,48 @@ gate that covers its week.
   - Attempt 1's failure stopped P2 before it started, and the user was told.
   - The fix is a correction of the smoke's own check, proven by a test and by attempt 1's own artifacts.
   - Attempt 2 runs on the commit that carries this entry. P2 starts only if attempt 2 passes and the GPU is cool.
-- **Attempt 2:** recorded below once it has run.
+- **Attempt 2:** the same command on **`8578bfd`** (this entry's first commit), 19:38:17Z–19:44:24Z (laptop clock). **PASS (rc 0).**
+  - **All 18 shapes ok**, the probe step included: probe 0.1–1.1 s per shape.
+  - **Peak VRAM** 0.17–1.01 GiB per shape (forda b3 jepa is the largest), against the 4 GB card.
+  - **Training wall time:** 11.5–19.7 s per shape, including the one kill and resume each.
+  - **The GPU resume-determinism test** passed: 59.2 s, 0 determinism warnings.
+  - **Records:** `results/smoke/p2.json` (`pass` true, commit `8578bfd0b13d…`), with the charges in `results/budget.csv` under `reserve/phase-smoke`.
+- **The push** (the user's approval in Entry 12; the remote is private, `ObvMamut/jepa-mu-prereg`).
+  - `phase3-grid` was fast-forwarded to `main` (`8578bfd`).
+  - Then `git push origin main phase3-grid refs/tags/prereg-v1.1`, at 19:44:57Z–19:45:00Z on the laptop clock:
+    - `main` moved `79adaa8..8578bfd`, a fast-forward with no force;
+    - `phase3-grid` is a new branch;
+    - `prereg-v1.1` is a new tag (tag object `ed2b2572…`, which peels to `245cfd7`).
+  - **GitHub's receipt time is 2026-11-20T19:50:30Z**, from the repository activity API (`push` to `refs/heads/main` and `branch_creation` of `refs/heads/phase3-grid`, both `8578bfd`). The laptop clock read about 320 s behind GitHub's `Date` header at the time, consistent with Entry 12's 324 s.
+  - This is amendment 1's external timestamp. It comes before every grid run.
+- **P2 go-live:** `tools/runqueue.py --queue configs/queues/p2a.csv --lid inhibit`, launched detached from the main checkout at 19:45:24Z (laptop clock).
+  - The queue's start line reads "start: 162 rows from configs/queues/p2a.csv, commit 8578bfd0b13d537b660d23c355aaeabecc520e05". The lid, sleep and idle inhibitor is held (`elogind-inhibit … --mode=block`).
+  - **At launch:** the GPU was at 53 °C and 0 % (idle ≈ 52 °C), MemAvailable 21.1 GB, and no other job was running.
+  - **Disk:** data 12 GB plus runs 14 GB, against the 60 GB cap. The two P2 smoke directories hold 4.87 GB of checkpoints each.
+  - The first row, `p2-elecdev-b1-jepa-s0-lrA`, reached epoch 22 in its first minute at about 3,700 img/s.
+  - The console is `runs/p2a-console.log` and the exit marker is `runs/p2a.exit`. Monitoring follows P1's: a watch on every failure, block or halt and on the queue's exit.
+  - Per the user's instruction, any failure stops the queue and is reported.
+- **Commits during P2:** none in the main checkout, because the queue halts if HEAD moves (PF02). The rest of this entry and P2's records are committed after P2 ends.
+- **Open items carried forward:**
+  1. **Disk:** pruning the P2 smoke checkpoints (attempt 1's 4.87 GB is superseded) is irreversible, so it is the user's decision.
+  2. **For the user (root):** Entry 7's driver/kernel package hold, chrony, and the kernel-log read.
+  3. **Before related work is written:** a full-text read of arXiv:2609.35473.
 
-<!-- Next: Entry 14 continued — attempt 2, push receipt, P2 go-live. -->
+- **Incident: a power-off during P2 (2026-11-20, about 21:29:35Z).**
+  - **What stopped.** The laptop went off 39 rows into P2, during row 39 `p2-elecdev-b3-jepa-s0` (launched 21:17:40Z, at epoch 216 of 300).
+  - **The last GPU samples** (`runs/p2-elecdev-b3-jepa-s0/gpu_log.csv`, every 10 s) were normal up to 21:29:33Z: 74 °C, 95–99 % load, `hw_thermal_slowdown` 0, `ac_online` 1. So it was neither the battery nor a GPU thermal trip. The cause is unknown and the user has been asked.
+  - **The machine was back at 2026-11-21 10:25:34Z.** About 13 h of queue time was lost.
+  - **Checks before the relaunch:**
+    - the environment fingerprint still matches `b53193c155ca` (kernel 6.18.63_1, driver 595.112.07);
+    - every record file ends on a complete line;
+    - `ckpt/last.pt` and `best.pt` pass `zipfile.testzip`;
+    - the queue's `flock` was released, and its old pid 26289 no longer exists.
+  - **The relaunch:** the same command on the same commit `8578bfd`, at 10:27:24Z. The console appends to `runs/p2a-console.log`; the first session's log is copied to `runs/p2a-console-session1.log`.
+  - **The queue reconciled it as designed.**
+    - It logged "attempt 1 ended exit None: reboot counted=True -> interrupted", waited its 30 s backoff, and launched attempt 2.
+    - The trainer resumed from `ckpt/last.pt` (`loaded_from` last, epoch 60, step 1860). That was the run's only checkpoint, because the 600 s cadence had not produced a second.
+    - It dropped the log rows for epochs 61–216 and the 31 mediator snapshots after step 1860, then retrained them.
+  - **Cost:** about 9 minutes of that run's training, plus the downtime. No finished row was touched: the 38 rows before it, with 157 result rows, are as they were.
+  - **The budget:** under the documented rule, attempt 1 is charged up to its last heartbeat.
+
+<!-- Next: Entry 15 — P2 complete (or its first failure). -->

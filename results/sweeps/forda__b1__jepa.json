@@ -1,0 +1,68 @@
+{
+  "arm": "jepa",
+  "cell_id": "forda__b1",
+  "derived": [
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p2-forda-b1-jepa-s0",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    },
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p2-forda-b1-jepa-s1",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    },
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p2-forda-b1-jepa-s2",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "4ace6ac3d564ef9d14442f426395875fd7b506e23ab7bdc9996e9c2f105d32a6",
+  "phase": "p2",
+  "points": [
+    {
+      "count": 313,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 360,
+      "run_id": "p2-forda-b1-jepa-s0-lrA",
+      "sha256": "c8a420f2115e97c57f2fb9c9f3b954aead7c0e91639d8a0b481b19410f3800a8",
+      "stopped_by": "epoch_cap",
+      "val_correct": {
+        "0.0003": 300,
+        "0.001": 308,
+        "0.003": 313
+      }
+    },
+    {
+      "count": 322,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 360,
+      "run_id": "p2-forda-b1-jepa-s0-lrB",
+      "sha256": "6b644c473f7385e6737f1cd745b0220754ced1def39988f8e91a7e11f34c2fe6",
+      "stopped_by": "epoch_cap",
+      "val_correct": {
+        "0.0003": 304,
+        "0.001": 307,
+        "0.003": 322
+      }
+    }
+  ],
+  "row_id": "p2-lrsel-forda-b1-jepa",
+  "rule": "max_count",
+  "winner": 0.001
+}

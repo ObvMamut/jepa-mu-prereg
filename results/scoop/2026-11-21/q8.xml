@@ -1,0 +1,1025 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/IjkT7tVK/vQYBB7LjDxcn9mEqoA</id>
+  <title>arXiv Query: search_query=all:"JEPA" AND submittedDate:"202611130000 TO 202611211448"&amp;id_list=&amp;start=0&amp;max_results=200</title>
+  <updated>2026-11-21T14:54:46Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22JEPA%22+AND+submittedDate:%22202611130000+TO+202611211448%22&amp;start=0&amp;max_results=200&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>200</opensearch:itemsPerPage>
+  <opensearch:totalResults>35</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2611.25927v1</id>
+    <title>Fast-JEPA: Advancing the Success-Latency Frontier for Latent World Models</title>
+    <updated>2026-11-19T11:09:58Z</updated>
+    <link href="https://arxiv.org/abs/2611.25927v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.25927v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Latent world models predict the outcomes of action sequences, but comparing candidate plans through recursive rollout remains expensive at test time. We introduce Fast-JEPA, a latent world model planning framework that advances the success-latency Pareto frontier of predictive search. Fast-JEPA reorganizes predictive computation to support effective action-sequence search at low planning cost. It constructs a goal-directed plan to guide search and directly predicts the outcomes of complete candidates for efficient comparison, avoiding recursive state rollout during refinement. Across PushT, Reacher, Cube, and TwoRoom, Fast-JEPA achieves 96.50% average success rate with 2.41x faster planning than INTACT. Search-budget sweeps show that its competitive success and low latency extend across candidate counts and refinement depths. We further introduce DynaGoal, a benchmark for evaluating world-model planning under dynamic out-of-distribution conditions, execution deadlines, and controlled response delays. Fast-JEPA achieves average success rates of 73.83% on DynaGoal-Shift and 87.67% on DynaGoal-Deadline, demonstrating the practical value of low-latency predictive planning under changing control conditions and execution-time constraints. Our code is available at https://github.com/Sofilyzia/Fast-JEPA.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-19T11:09:58Z</published>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Yao Zhang</name>
+    </author>
+    <author>
+      <name>Bin Yu</name>
+    </author>
+    <author>
+      <name>Shijie Lian</name>
+    </author>
+    <author>
+      <name>Haishan Liu</name>
+    </author>
+    <author>
+      <name>Changti Wu</name>
+    </author>
+    <author>
+      <name>Yu Wu</name>
+    </author>
+    <author>
+      <name>Kai Chen</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.25679v1</id>
+    <title>LeCompass: Task-Level Execution through State-Indexed Interfaces</title>
+    <updated>2026-11-19T07:57:21Z</updated>
+    <link href="https://arxiv.org/abs/2611.25679v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.25679v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Action-conditioned joint-embedding predictive architectures (JEPAs) offer a foundation for predictive decision-making by modeling the consequences of actions in representation space. Yet evaluating local reachability in latent space does not by itself provide a task-level execution interface: intermediate targets must be generated, local inference has finite budgets, and execution requires spatial feedback and persistent interaction state. We introduce LeCompass, a state-indexed execution framework built around a frozen LeWorldModel (LeWM). A proposer supplies intermediate latent targets, while CompassFlow searches the source space of a learned trajectory prior to obtain effective action candidates under limited predictive-evaluation budgets. Patch-token readouts provide spatial feedback, while observation-based memory supports phase transitions and bounded recovery. State-indexed targets support cross-episode context-goal composition. On 1,000 official TEST full-episode Cube trials, the complete LeCompass execution system achieves 86.9% native 4-cm reach. Separate matched analyses show that predictive ranking raises success from 4.7% to 44.9% on TEST PushT and from 33.8% to 77.7% on TEST TwoRoom. These results demonstrate task-level execution with task-dependent roles for latent target proposal, predictive search, and observation-grounded control.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-19T07:57:21Z</published>
+    <arxiv:comment>33 pages, 8 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Kai Shi</name>
+    </author>
+    <author>
+      <name>Shiqi Zhao</name>
+    </author>
+    <author>
+      <name>Zimo Li</name>
+    </author>
+    <author>
+      <name>Hairong Qu</name>
+    </author>
+    <author>
+      <name>Hongyu Ma</name>
+    </author>
+    <author>
+      <name>Yongsong Yang</name>
+    </author>
+    <author>
+      <name>Jiahao Ai</name>
+    </author>
+    <author>
+      <name>Ziran Yin</name>
+    </author>
+    <author>
+      <name>Peng Yin</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.25671v1</id>
+    <title>LATER: Learning Action-Conditioned Temporal Evidence Retrieval for Predictive World Models</title>
+    <updated>2026-11-19T07:48:42Z</updated>
+    <link href="https://arxiv.org/abs/2611.25671v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.25671v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Early interactions can reveal physical properties that later observations no longer show. These properties can still gov- ern the effects of future actions. Inspired by the distinction between retention and selective readout in working mem- ory and cognitive science, we introduce LATER, an action- conditioned world model built on CF-JEPA. LATER stores completed real transitions in partitioned memories that remain fixed during candidate rollouts. A response bridge queries these memories using the current state and candidate action, while multi-cut auxiliary supervision trains the memory writ- ers. On distracted Two-Stage PushT, LATER raises terminal success from 15.5% to 25.0% over reconstructed CF-JEPA. In a separate comparison across six models and two scratch- training seeds, LATER achieves the lowest mean physical readout error in both clean and distracted views, reducing along-push mean absolute error (MAE) under distractors by 20.2% relative to CF-JEPA. Controlled history interventions show that later predictions depend on earlier physical evi- dence even when query observations and actions are fixed, with larger effects during pushing than waiting.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-19T07:48:42Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Zihan Zhou</name>
+    </author>
+    <author>
+      <name>Wenxi Xu</name>
+    </author>
+    <author>
+      <name>Qilin Wang</name>
+    </author>
+    <author>
+      <name>Hao Tang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.25415v1</id>
+    <title>Stuck in Place: Stall Diagnosis and Remedies for JEPA Planners</title>
+    <updated>2026-11-19T02:57:08Z</updated>
+    <link href="https://arxiv.org/abs/2611.25415v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.25415v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Joint-embedding predictive architecture (JEPA) world models plan from pixels with model predictive control, yet often fail on tasks their model should handle. Test-time adaptation attributes such failures to model error under distribution shift and updates the weights on the current episode, without checking this attribution against the planning loop itself. We follow the executed planning loop on pushing tasks. In most settings, with and without distribution shift, nearly all failures (at least 96%) are stalls, where the object stays in place while the model predicts progress. The warm-started gradient-descent (GD) planner then returns nearly the same plan, a fixed point where the agent mostly idles. We propose Unstick, which pairs on-policy fine-tuning before deployment with a fixed-weight loop breaker: a residual memory of the episode's prediction errors or random re-initialization at every replan. With GD, Unstick recovers most of the adaptation gain on pushing tasks with the memory, and with re-initialization most of it on shape shifts but much less on visual shifts. A large part of what limits these planners under GD is thus a fixed point of the planning loop, present with and without distribution shift, which a planner with fixed weights can break. Code is available at https://github.com/jhlee0619/unstick.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-19T02:57:08Z</published>
+    <arxiv:comment>10 pages, 4 figures, 5 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Junhyeok Lee</name>
+    </author>
+    <author>
+      <name>Dongheon Lee</name>
+    </author>
+    <author>
+      <name>Kyu Sung Choi</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.25347v1</id>
+    <title>Search or Scoring? Diagnosing Why Visual World-Model Planners Fail</title>
+    <updated>2026-11-19T01:38:58Z</updated>
+    <link href="https://arxiv.org/abs/2611.25347v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.25347v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Visual world models such as DINO-WM and JEPA-WM plan with an optimizer that searches for actions whose predicted outcome has the lowest cost, its distance to a goal image. A plan can thus fail in two ways: the optimizer never tries a good action that the cost would prefer (a search failure), or the cost, computed on predictions, ranks a bad action first (a scoring failure). The two need different remedies, more search or a better model, but a planner does not record which one occurred. We tell them apart by executing the optimizer's candidates, scoring a known solution with the planner's own cost, and comparing costs on predicted and real outcomes. An error model explains when each arises and so how to use retrieved demonstration windows (DemoProp): start the search from them (a warm start) when prediction errors are small, and average them without the model when large errors make the optimizer pick overrated actions. Across four simulated environments and three world models, on short tasks whose goals the planner can represent, PushT and Wall fail mostly by search, while Metaworld and RoboCasa fail by scoring because the cost, sound on real outcomes (AUROC 0.94 on Metaworld), is at chance on predictions (0.54). The diagnosis tells which remedy pays off: a four times larger search lowers the real-outcome cost only where failures come from search (clearly for DINO-WM), and where they come from scoring, averaging the windows without the model solves 127 of 168 new Metaworld tasks, against at most 87 when the model chooses among them. Within PushT, degrading only the model flips which use is better, and our rule, frozen in advance, follows the flip and solves 678 of 960 new episodes, against 530 for the best fixed use.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-19T01:38:58Z</published>
+    <arxiv:comment>43 pages, 10 figures, 30 tables; supplementary material included</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Haoxuan Jia</name>
+    </author>
+    <author>
+      <name>Yang Liu</name>
+    </author>
+    <author>
+      <name>Shang Luo</name>
+    </author>
+    <author>
+      <name>Chenhao Wu</name>
+    </author>
+    <author>
+      <name>Zixiang Ni</name>
+    </author>
+    <author>
+      <name>Yingguang Yang</name>
+    </author>
+    <author>
+      <name>Feng Zhang</name>
+    </author>
+    <author>
+      <name>Chongyang Zhang</name>
+    </author>
+    <author>
+      <name>Hao Zheng</name>
+    </author>
+    <author>
+      <name>Kefu Xu</name>
+    </author>
+    <author>
+      <name>Congjing Ran</name>
+    </author>
+    <author>
+      <name>Jifeng Zhu</name>
+    </author>
+    <author>
+      <name>Bin Chong</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.25194v1</id>
+    <title>MADJEPA: Enhanced Multi-Stage Joint-Embedding Predictive Architecture for Medical Anomaly Detection</title>
+    <updated>2026-11-18T21:15:01Z</updated>
+    <link href="https://arxiv.org/abs/2611.25194v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.25194v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Anomaly detection in medical images is a complex task, requiring the development of a robust model using only healthy patient data. Without access to labeled data, modern approaches typically employ self-supervised learning to obtain a model of normality. Since world models promise to build strong internal representations of their environment, we consider them as suitable candidates for the medical anomaly detection environment, namely medical investigations of healthy patients. To this end, we propose MADJEPA, a medical anomaly detector based on an enhanced multi-stage joint-embedding predictive architecture (JEPA). We design a multi-stage training pipeline to produce a robust detector: (1) image-based JEPA (I-JEPA) training aims to learn a strong representation of normal training data; (2) target encoder distillation aims to modulate over-generalization of I-JEPA representations to abnormal data; (3) pseudo-anomaly classification aims to calibrate anomaly predictions by learning a tight boundary around the normal data manifold. To demonstrate our design, we carry out comprehensive experiments on six datasets covering various medical image domains (e.g.~MRI, OCT, X-ray, histopathology), comparing our MADJEPA with numerous state-of-the-art methods. The results show that our carefully designed world model, MADJEPA, attains competitive results, ranking first on three datasets. Our ablation studies further confirm the utility of each training stage, indicating that I-JEPA alone is not sufficient to obtain competitive results in medical anomaly detection. We publicly release our code at https://github.com/Sabina085/madjepa.</summary>
+    <category term="eess.IV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-18T21:15:01Z</published>
+    <arxiv:comment>Accepted at WACV 2027</arxiv:comment>
+    <arxiv:primary_category term="eess.IV"/>
+    <author>
+      <name>Ioana-Sabina Stoian</name>
+    </author>
+    <author>
+      <name>Florinel-Alin Croitoru</name>
+    </author>
+    <author>
+      <name>Vlad Hondru</name>
+    </author>
+    <author>
+      <name>Andreea Iuliana Ionescu</name>
+    </author>
+    <author>
+      <name>Andrei Paun</name>
+    </author>
+    <author>
+      <name>Radu Tudor Ionescu</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.25172v1</id>
+    <title>MV-JEPA: Post-Training Video Encoders for Cross-View Understanding</title>
+    <updated>2026-11-18T20:58:38Z</updated>
+    <link href="https://arxiv.org/abs/2611.25172v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.25172v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>JEPA-based video encoders learn strong representations for video and image understanding through prediction in latent space. However, their standard pretraining predicts features within individual images or video clips, without explicitly exploiting paired camera views of the same object or moment. Consequently, the learned representations may not reliably support matching across different camera viewpoints. To solve this problem, we introduce multi-view predictive post-training to strengthen cross-view instance and temporal correspondence while retaining independent single-view inference. A shared encoder processes masked context views independently, and a training-time predictor jointly predicts latent tokens for masked context regions and a fully held-out view. We alternate cross-view prediction with single-view masked prediction on general image and video data to help retain the encoder's pretrained capabilities. After only 9,000 post-training updates on a single GPU, MV-JEPA improves cross-view instance retrieval and coarse cross-camera moment retrieval on various datasets, with further gains in zero-shot action-phase retrieval and frozen-feature classification on AE2. Frozen-probe evaluations further indicate that post-training largely preserves motion recognition, image recognition, and dense semantic segmentation performance on the evaluated benchmarks. Together, these results demonstrate that multi-view predictive post-training can strengthen instance and coarse temporal correspondence in JEPA video encoders without modifying the encoder architecture or single-view inference interface.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-18T20:58:38Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Yangchen Zhao</name>
+    </author>
+    <author>
+      <name>Ali Payani</name>
+    </author>
+    <author>
+      <name>Caiwen Ding</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.24781v1</id>
+    <title>Reconstruction vs. Prediction Pre-Training of Discrete Video Representations for Continuous Control</title>
+    <updated>2026-11-18T17:25:58Z</updated>
+    <link href="https://arxiv.org/abs/2611.24781v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.24781v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised video encoders are commonly trained to either reconstruct pixels or predict latent features, yet it remains unclear how these objectives shape representations for downstream dynamics. We present a capacity-matched study isolating this choice: two identical video encoders with a shared FSQ bottleneck are trained under autoencoding and V-JEPA objectives on a continuous control environment. We introduce a simple asymmetric discretization scheme to apply the same bottleneck to the predictive model. The resulting representations exhibit a clear trade-off: the autoencoder preserves substantially more physical state information and achieves slightly better one-step latent prediction, while the predictive encoder accumulates less error under autoregressive rollout. Structural probes suggest that this advantage is associated with greater robustness to low-level visual perturbations and stronger dependence on temporal context. These results indicate that predictive and reconstructive objectives induce distinct representations of dynamics, trading state fidelity for properties that may benefit long-horizon prediction.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-18T17:25:58Z</published>
+    <arxiv:comment>9 pages, 6 figures. Accepted to the PTA Workshop at NeurIPS 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Ron Kosova</name>
+    </author>
+    <author>
+      <name>Francesco Croce</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.24778v1</id>
+    <title>Counterfactual World Models: JEPAs That Reason About "What If"</title>
+    <updated>2026-11-18T17:24:00Z</updated>
+    <link href="https://arxiv.org/abs/2611.24778v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.24778v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>World models operate in a world they cannot fully observe. When a hidden disturbance, such as a current pushing a boat, changes the outcome of an action, a counterfactual question follows: what would have happened under a different action, subject to the same disturbance? Its answer separates bad decisions from bad luck. We prove that world models trained on factual transitions cannot answer it on their own, whatever their data or capacity. For many physical systems, the observed outcome and a simple property of the dynamics suffice: natura non facit saltus, nature makes no leaps. When actions and disturbances act as separate forces, their interaction is second-order in time, so the counterfactual outcome is, to first order, the observed outcome plus the difference between the world model's predictions under the alternative and factual actions. This yields a counterfactual world model with no counterfactual data, extra parameters, or retraining. For transitions of duration $h$, we prove an $O(h^2)$ bound on the counterfactual error relative to the disturbance variance, establish a matching minimax lower bound from unpaired factual data, and characterize failures at discontinuities, coordinate folds, and disturbances that scale the command. We validate these predictions from pixels with JEPA world models on frozen DINOv2 and masked autoencoder (MAE) encoders. On four rendered simulators, our approach improves counterfactual $R^2$ from $38$--$46\%$ to $86$--$96\%$ with the same world models; on a fifth, an underwater vehicle, it reaches $90$--$94\%$ with sixteen times more factual data. Four further frozen encoders, DINOv3, SigLIP~2, CLIP and EVA-02, give $81$--$95\%$ on the same simulators. In hindsight planning, it finds the action that would have reached the goal in $35$--$69\%$ of events, against $14$--$23\%$ for an oracle planner that knows the simulator but not the outcome.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-18T17:24:00Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Randall Balestriero</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+    <author>
+      <name>Kerda Varaku</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.24409v1</id>
+    <title>Risk-Triggered Search: Behavior-Preserving Safe Control</title>
+    <updated>2026-11-18T13:37:59Z</updated>
+    <link href="https://arxiv.org/abs/2611.24409v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.24409v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Pre-trained visual world models generate multi-step action plans from current and goal observations, yet terminal-proximity objectives fail to prevent forbidden-zone traversal or rigid-body collision sliding. Purely visual interfaces may lack analytical dynamics, structured states, or explicit collision geometry, requiring internal prediction of action-conditioned process risk. We propose Risk-Triggered Search (RTS) for frozen Joint-Embedding Predictive Architecture (JEPA) world models. Rather than relying on static state features that cannot distinguish candidate plans sharing an observation, RTS unrolls action-conditioned future latent prefixes in the frozen world model and trains a lightweight risk head with process-violation supervision. To intervene selectively while preserving safe nominal behavior, RTS uses the same predicted prefix-risk criterion as both the search trigger gate and hard feasibility gate: safe nominal plans execute directly, whereas alarms trigger local Cross-Entropy Method (CEM) search to minimize nominal deviation within the feasible set. To prevent isotropic Euclidean minimal modification from shrinking obstacle-directed actions into zero-amplitude stalling, we introduce an amplitude-preserving metric $d_{\mathrm{AP}}$ that retains tangential progression while maintaining a unique zero at the nominal plan. Under unified gating and this unique-zero condition, bypassing safe-state search yields closed-loop trajectories strictly identical to every-step same-kernel search. Evaluated under a process-safety benchmark and Safe Arrival Rate (SAR) metric across five tasks, RTS improves SAR over Direct by 12.67--41.67 percentage points on navigation and articulated control and +2.08/+4.17 pp on Cube/PushT boundary cohorts, maintaining 100% action identity with every-step search while cutting controller time by 17.71%--70.41% across 1,968 paired trajectories.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-18T13:37:59Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Xinyu Deng</name>
+    </author>
+    <author>
+      <name>Bohao Lan</name>
+    </author>
+    <author>
+      <name>Kunpeng Li</name>
+    </author>
+    <author>
+      <name>Mingkai Yuan</name>
+    </author>
+    <author>
+      <name>Weihang Pan</name>
+    </author>
+    <author>
+      <name>Binbin Lin</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.24062v1</id>
+    <title>JEPA Dots: Dual-Latent World Model for Language-Guided Robot Control</title>
+    <updated>2026-11-18T08:55:54Z</updated>
+    <link href="https://arxiv.org/abs/2611.24062v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.24062v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Predictive world models for language-guided robot control face a fundamental conditioning challenge: instructions should influence action selection without altering the predicted consequences of fixed actions under identical observations. To address this challenge, we introduce JEPA Dots (Dynamics-Oriented Task Separation), a compact dual-latent framework that jointly learns visual dynamics and language-guided control through separate dynamics and task representations. Language-conditioned task features guide a flow-matching policy, while masked attention restricts world prediction to instruction-independent dynamics history and supplied actions. In closed-loop evaluation on 40 trained LIBERO tasks, JEPA Dots achieves 84.9% overall success with approximately 39.1M parameters, compared with the published 78.7% of NanoVLA-S with 161.0M parameters under a different evaluation protocol. In the reference experiment, JEPA Dots also improves overall success from 76.0% for our task-ID-conditioned adaptation baseline to 84.9%, with LIBERO-Goal success increasing from 67.1% to 88.5%. Instruction-switching experiments further confirm that task representations and policy outputs respond to language changes, while dynamics representations and world predictions remain invariant under fixed observations and supplied actions.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-18T08:55:54Z</published>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Xianhao Pan</name>
+    </author>
+    <author>
+      <name>Chi Li</name>
+    </author>
+    <author>
+      <name>Hanchao Li</name>
+    </author>
+    <author>
+      <name>Yunxin Liu</name>
+    </author>
+    <author>
+      <name>Jiankai Sun</name>
+    </author>
+    <author>
+      <name>Luhui Hu</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.23608v1</id>
+    <title>JEPA as a Transferable Optimizer: Learning and Understanding Black-Box Optimization from Reward-Agnostic Pretraining</title>
+    <updated>2026-11-17T23:01:25Z</updated>
+    <link href="https://arxiv.org/abs/2611.23608v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.23608v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Black-box optimization evaluates candidates through simulations, rollouts, or experiments, often without gradients. Learned optimizers are usually judged by whether they outperform existing methods. We ask a complementary question: what information does a learned optimizer use from its search history? We introduce JEPA-PS (JEPA Policy Search), based on a Joint-Embedding Predictive Architecture. It is pretrained on random rollouts using parameter vectors and scalar returns. Its latent-prediction objective predicts the next point in an optimization trajectory rather than its reward or gradient, allowing us to examine what was tried and how well it performed. At test time, JEPA-PS reads a short evaluation history and proposes a candidate in one forward pass, without task descriptions, reward shaping, or test-time gradients. We evaluate it on 15 control environments against 12 optimizers, including evolutionary methods, Bayesian optimization, CMA-ES, and an LLM optimizer. JEPA-PS is competitive with tuned classical baselines and outperforms the LLM optimizer by more than 2x on Swimmer at 71x lower per-step cost. It also transfers zero-shot to environments excluded from pretraining. Null-model comparisons and decoder-training ablations indicate that its latent representation carries information beyond simple history statistics; every trained decoder variant performs worse than the default frozen representation. Our main finding is that the history JEPA-PS uses depends on the task. On smooth landscapes it uses the full trajectory, whereas on rugged landscapes the best-seen point carries nearly all the signal. This memory requirement has a weak positive correlation with fitness-distance correlation (FDC; r=0.112, n=7), while an independent reward-ordering sensitivity probe does not corroborate the relationship (r=-0.024, n=7). Code: https://github.com/mdebnath22/jepa-props.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T23:01:25Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Mayukh Debnath</name>
+    </author>
+    <author>
+      <name>Manan Roy Choudhury</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.23578v1</id>
+    <title>DOCK: Dual-Stream-Inspired Self-Supervised Object-Centric Representations Grounded in Robot Kinematics</title>
+    <updated>2026-11-17T22:27:05Z</updated>
+    <link href="https://arxiv.org/abs/2611.23578v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.23578v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Latent-space planners select actions by comparing the embedding of a predicted future image with that of a goal image. This assumes that distance in the embedding reflects how far the scene is from the goal. We profile this assumption with simulator-executed futures, which removes prediction error. For six frozen DINO and V-JEPA encoders, feature distance barely tracks the object's distance to its goal: the rank correlation is at most 0.11, against 0.87 for object-mask centroids. It is dominated by background and robot patches, and frozen-feature readouts capture the arm far better than the object. Inspired by the ventral (what) and dorsal (where/how) visual streams, we propose DOCK, which learns an object representation whose changes agree with measured physical motion. A grasped object moves with the gripper, so forward kinematics on the joint angles gives a proxy for the object's displacement without annotation. From 9,951 held-object transport trajectories in 21 simulated kitchen scenes, we mine 404K displacement pairs and train three components: an object token pooled from patch features (what), a spatial ruler that makes differences of readout coordinates equal to measured displacements (where), and a dynamics predictor over object tokens (how). Used as a planning cost, the learned representation places the object in 15 of 21 tasks, as many as an oracle that reads the true object position, while mask geometry reaches 10 and frozen feature distance 9. It still solves the most tasks when the unseen robot arm is visible, and its ranking transfers to held-out layouts with unseen object instances and categories without any adaptation.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T22:27:05Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Pengju Liu</name>
+    </author>
+    <author>
+      <name>Caiwen Ding</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.23492v1</id>
+    <title>JEPA for astronomy: multi-survey spectral alignment puts stellar parameters on the leading principal axes</title>
+    <updated>2026-11-17T20:44:12Z</updated>
+    <link href="https://arxiv.org/abs/2611.23492v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.23492v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Spectra from different surveys carry different systematics and are not calibrated against one another. Multi-survey foundation models for stellar spectra are then built by aligning embeddings of the same star observed across surveys. Most in astronomy follow the recipes established for language and vision, aligning with a contrastive loss that separates every star from the others. However, this does not ensure that the stellar physics is encoded in a form that a simple read-out can recover. Holding the cross-survey architecture fixed and varying only the alignment loss, we measure what an objective encodes from the principal-component geometry of the Gaia BP/RP (XP) spectra and from a linear probe of the stellar parameters. In a properly aligned embedding, the leading two principal components form a plane that recovers an analog of the Kiel diagram, the third component tracks [Fe/H], and [alpha/Fe] varies coherently across the plane, such that the chemically defined Galactic disks and accreted populations occupy distinct loci. We show that legibility, the ease of reading the information out, is highest for a training objective that never pushes stars apart, and instead constrains only the overall distribution of each survey's embeddings (JEPA). JEPA also exceeds the contrastive alternative at the same architecture, and the performance improves further as more surveys (Gaia XP+LAMOST LRS+DESI+APOGEE) are included. Predicted abundances for 8.0 million XP giants reproduce the main [alpha/Fe]-[Fe/H] structure of the Milky Way. These results indicate that the choice of alignment objective, not alignment alone, determines whether stellar labels are linearly recoverable.</summary>
+    <category term="astro-ph.GA" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="astro-ph.IM" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="astro-ph.SR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T20:44:12Z</published>
+    <arxiv:comment>15 pages, 5 figures, 2 tables. Submitted to AAS journals. Comments welcome</arxiv:comment>
+    <arxiv:primary_category term="astro-ph.GA"/>
+    <author>
+      <name>Xiaosheng Zhao</name>
+    </author>
+    <author>
+      <name>Rosemary F. G. Wyse</name>
+    </author>
+    <author>
+      <name>Yuan-Sen Ting</name>
+    </author>
+    <author>
+      <name>Alexander S. Szalay</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.22981v1</id>
+    <title>SpikWM: Efficient End-to-End Spiking World Modeling for Visual Planning</title>
+    <updated>2026-11-17T16:00:02Z</updated>
+    <link href="https://arxiv.org/abs/2611.22981v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.22981v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Goal-conditioned planning with image observations and goals requires predictions that distinguish visual states and action consequences. Spiking neural networks offer sparse computation, but single-step spikes can obscure motion cues and merge actions with different physical outcomes. We propose the Spiking Latent World Model (SpikWM), an end-to-end joint-embedding predictive architecture (JEPA) with one simulation step per image and one neural update per latent position. Spiking Regional Encoding retains spatial cues through regional pooling. Bi-Spike Action Encoding combines positive and negative binary responses, while Causal Membrane Prediction carries subthreshold evidence across the latent history with learned group-wise time constants. The encoder and predictor are trained jointly on reward-free image--action trajectories using next-embedding prediction and SIGReg. With a common planner, SpikWM achieves mean success rates of $88.67\%$, $97.33\%$, $99.33\%$, and $86.67\%$ on Push-T, Two-Room, Reacher, and OGBench-Cube, respectively, outperforming two spiking baselines. Push-T ablations support each module, and controlled replays examine responses to appearance and physical state changes. Under a matched planning budget, SpikWM reduces estimated arithmetic energy by $75.6\%$ relative to LeWM. Code will be released at https://github.com/ShawnYE618/SpikWM.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T16:00:02Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Shuhan Ye</name>
+    </author>
+    <author>
+      <name>Hongbin Yu</name>
+    </author>
+    <author>
+      <name>Chong Wang</name>
+    </author>
+    <author>
+      <name>Hui Lu</name>
+    </author>
+    <author>
+      <name>Jiaming He</name>
+    </author>
+    <author>
+      <name>Yi Yu</name>
+    </author>
+    <author>
+      <name>Jiangbo Qian</name>
+    </author>
+    <author>
+      <name>Xudong Jiang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.22686v1</id>
+    <title>CascadeJEPA: Enhancing 3D Geometric Representations via Spatially Coupled Cascaded Prediction</title>
+    <updated>2026-11-17T12:36:05Z</updated>
+    <link href="https://arxiv.org/abs/2611.22686v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.22686v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Joint-Embedding Predictive Architectures (JEPAs) have emerged as a promising paradigm for predictive visual representation learning. However, our analysis of I-JEPA reveals a growing discrepancy between semantic and geometric learning: improved semantic recognition during pretraining is accompanied by degraded 3D geometric representations. We hypothesize that this partly stems from predicting highly abstract latent representations with incomplete spatial context, favoring semantic regularities over fine-grained geometric information. To address this issue, we introduce CascadeJEPA, a spatially coupled cascaded prediction framework that promotes richer patch-level interactions through full-grid context encoding and cross-attention between prediction stages, while largely preserving the original I-JEPA architecture. Extensive experiments demonstrate substantial improvements over I-JEPA across multiple 3D geometric tasks while maintaining strong semantic recognition performance. Furthermore, its advantages extend to future feature forecasting and world model planning, highlighting the potential of enhanced geometric representations to support predictive world modeling.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T12:36:05Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Kailai Zhou</name>
+    </author>
+    <author>
+      <name>Ziqi Chen</name>
+    </author>
+    <author>
+      <name>Xiaoning Xu</name>
+    </author>
+    <author>
+      <name>Yuefeng Wu</name>
+    </author>
+    <author>
+      <name>Zixuan Fu</name>
+    </author>
+    <author>
+      <name>Zijun Lin</name>
+    </author>
+    <author>
+      <name>Zhihao Li</name>
+    </author>
+    <author>
+      <name>Youwei Pang</name>
+    </author>
+    <author>
+      <name>Xiaoqi Zhao</name>
+    </author>
+    <author>
+      <name>Xun Cao</name>
+    </author>
+    <author>
+      <name>Bihan Wen</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.22537v1</id>
+    <title>Testing World Models on Actions They Have Never Seen: Held-Out Plans, Forecast Accuracy and Price Rules in Retail</title>
+    <updated>2026-11-17T10:29:02Z</updated>
+    <link href="https://arxiv.org/abs/2611.22537v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.22537v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>A world model is trusted to answer "what if": how its world responds to an action it has never seen. We give a test of that trust for any action-conditioned world model: actions held out of training by design and scored against a known answer; whether forecast accuracy predicts accuracy on those actions; and the same structure given to simpler models. We run it in retail, where the action is a price and promotion plan, across 2,853 fitted models. First, forecast accuracy is a fair guide between kinds of model (rank correlation with error on new plans 0.32 to 0.66) and a poor guide between versions of one world model: where merchants plan into high-demand weeks the link reverses, down to -0.69. Second, training the world model to learn the effect of actions (JEPA pretraining, a latent consistency check, adaptation at the plan date) leaves its error on new plans unchanged. Third, in generated worlds the recorded regular price and three price rules improve it. Given the same rules, a log-linear model is best when its curve can match the truth; in a world whose curve lies outside the rules, the world model with the rules is ahead of the log-linear model with the rules in 36 of 40 worlds, and does as well without its recurrent cell. On real data (Breakfast at the Frat, The Complete Journey and M5) the rules lower the world model's error on pure price cuts deeper than any it saw (0.63 to 0.56 on the Frat; 0.45 to 0.44, within chance, on The Complete Journey), but not on lasting price moves. Fourth, a small share of random test plans helps every model a little. In a generated dosing world, a stress test in a second domain, the first finding repeats, and the built-up drug level lowers the world model's error (2.86 to 1.91) though it still predicts only 0.12 to 0.32 of the true gain. The test carries to any domain where a world model is asked about actions outside its history.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T10:29:02Z</published>
+    <arxiv:comment>12 pages, 3 figures, 5 tables. Companion to arXiv:2611.20811</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Karthik Iyer</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.22483v1</id>
+    <title>Manufacturing Differential Sparsity: Planner-Hardware Co-Design for Efficient World Model Planning</title>
+    <updated>2026-11-17T09:40:21Z</updated>
+    <link href="https://arxiv.org/abs/2611.22483v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.22483v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>JEPA-style latent world models let embodied agents plan toward new goals with model predictive control, but they are still too slow for real-life embodied control: sampling-based MPC repeats predictor inference tens of thousands of times per plan, and even on high-end GPUs one planning step can take tens of seconds. We observe substantial latent locality in this repeated-inference workload: the predictor maps close actions to close latents, and inside a quantized predictor this closeness takes a form that hardware can exploit, differential bit-level sparsity. Unlike an input stream, whose temporal similarity is given, a planner itself decides which candidates it evaluates together, so the planner can choose its own references and, with reference forest sampling, manufacture more sparsity: it couples the sampled action sequences of each group to a shared root, with competitive planning quality. We build the accelerator on the insights of the rich line of bit-level sparsity accelerators and design it and the planner tightly coupled as a single co-design: the planner increases sparsity and exposes structure for hardware scheduling, and the bit-exact hardware effectively uses the sparsity that the planner creates. On three JEPA world models, our co-design is 1.28-1.80x faster than a dense accelerator and uses 38-52% less energy, and it is 1.22-1.58x faster than prior bit-sparse design and uses 16-36% less energy, with the same area. To our knowledge, our planner is the first planner that manufactures differential bit-level sparsity across its candidates and exposes its structure for hardware scheduling, and our co-design is the first algorithm-hardware co-design for JEPA-style world-model planning.</summary>
+    <category term="cs.AR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.SY" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T09:40:21Z</published>
+    <arxiv:comment>14 pages, 11 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.AR"/>
+    <author>
+      <name>Wenbo Zhu</name>
+    </author>
+    <author>
+      <name>Paul Yi-Chia Chen</name>
+    </author>
+    <author>
+      <name>Yuanhan Li</name>
+    </author>
+    <author>
+      <name>Zishen Wan</name>
+    </author>
+    <author>
+      <name>Christopher Torng</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.22470v1</id>
+    <title>Escaping Latent Traps by Remembering: Training-Free Episodic Kernel Repulsion for World-Model Planning</title>
+    <updated>2026-11-17T09:30:07Z</updated>
+    <link href="https://arxiv.org/abs/2611.22470v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.22470v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Latent world models plan towards a goal image by minimising the distance between predicted and goal latents. This distance is not geodesic: it has local minima, latent traps, behind walls, at corners and in dead ends, and memoryless receding-horizon replanning keeps the agent in them, revisiting states far from the goal. We propose Episodic Kernel Repulsion (EKR), a training-free cost term that penalises candidate plans by a top-$k$ Gaussian kernel to a novelty-gated memory of the latents the agent has actually visited, rescaled by the current base cost so that its strength is comparable across models. Across two JEPA world models and four benchmarks, EKR raises average success from 31.8% to 46.7% (LeWM) and from 54.7% to 64.0% (H-JEPA) with the same model, planner and budget. Same-memory counterfactuals show that, in most settings, EKR pushes plans away from visited states, in navigation, often at a higher base cost; stuck episodes and revisits drop accordingly. In seven of eight settings it matches or exceeds $4\times$ samples at $0.8$--$1.5\times$ compute. Without tuning, it transfers to DINO-WM with CEM: $+6.7$ and $+19.3$ points on official and longer-goal Wall tasks, and from 44.7% to 100.0% and from 21.0% to 32.0% on long-horizon PointMaze and Push-T.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T09:30:07Z</published>
+    <arxiv:comment>17 pages, including references and appendix</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yican Zhao</name>
+    </author>
+    <author>
+      <name>Bolin Yang</name>
+    </author>
+    <author>
+      <name>Ruizhe Wang</name>
+    </author>
+    <author>
+      <name>Haiyang Guo</name>
+    </author>
+    <author>
+      <name>Fuji Yang</name>
+    </author>
+    <author>
+      <name>Bingo Wing-Kuen Ling</name>
+    </author>
+    <author>
+      <name>Zelin Zang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.22077v1</id>
+    <title>ReLAP: Latent Action Pretraining through Recurrent Video Prediction in JEPA Space</title>
+    <updated>2026-11-17T01:56:39Z</updated>
+    <link href="https://arxiv.org/abs/2611.22077v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.22077v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Videos provide a rich source of physical interaction for learning robot behavior without action annotations, yet effective latent actions must capture not only local transitions but also how those transitions evolve over time. We introduce ReLAP, a latent-action pretraining framework that couples local transition learning with recurrent multi-step prediction in a frozen JEPA representation space. A shared inverse dynamics model infers compact continuous latent actions from adjacent observations, while a latent world model recurrently predicts the future JEPA features. Because each predicted feature becomes the context for the next transition, errors at later steps backpropagate through the rollout to earlier latent actions, encouraging temporally coherent dynamics beyond pairwise reconstruction. We transfer this representation to a vision-language model using two complementary objectives: latent distillation from the frozen inverse teacher and recurrent future-feature prediction through the frozen latent world model. The resulting policy is then adapted to robot demonstrations with action flow matching. At deployment, the explicit latent-action and world-model branches are removed, and the fine-tuned VLM predicts physical actions directly, reducing inference complexity. With only 11M pretraining samples and 1.06B trainable parameters, ReLAP achieves 97.9% on standard LIBERO and 70.0% over zero-shot LIBERO-Plus perturbations. On the LARY latent-action benchmark, ReLAP ranks second in both mean regression error and mean classification accuracy among the compared methods. These results demonstrate that recurrent action-free latent action pretraining can learn compact, temporally structured, and transferable representations for downstream robot control.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T01:56:39Z</published>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>R. Gnana Praveen</name>
+    </author>
+    <author>
+      <name>Ali Rouzbayani</name>
+    </author>
+    <author>
+      <name>Zhiying Jiang</name>
+    </author>
+    <author>
+      <name>Bidhan Roy</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.21882v1</id>
+    <title>WM-Quant: Rollout-Aware Post-Training Quantization for JEPA-Style World Models</title>
+    <updated>2026-11-16T20:51:59Z</updated>
+    <link href="https://arxiv.org/abs/2611.21882v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.21882v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We present WM-Quant, to our knowledge, the first post-training quantization (PTQ) framework designed specifically for JEPA-style world models. Although world models typically feature relatively few parameters, action planning algorithms often require thousands of inferences, which can quickly become computationally expensive. PTQ is a natural way to reduce this cost. However, we show that in world models using autoregressive model predictive control (MPC) rollouts, quantization error can compound with each predictor step, resulting in action rankings from the quantized model becoming near-random. WM-Quant addresses this with three components that build on existing PTQ methods: early-encoder precision, control-path preservation, and rollout-aware scaling. Early-encoder precision protects accurate latent state and goal information to mitigate long-term error propagation. Control-path preservation allows the world model predictor to distinguish between fine-grained actions, significantly improving action rankings and execution. Rollout-aware scaling jointly calibrates encoder and per-step predictor activation ranges with respect to an entire rollout rather than a single prediction, reducing the cumulative rollout error. Across multiple world models, environments, and PTQ methods, WM-Quant substantially improves planning success at low bit-widths, approaching full-precision performance at W4A4.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-16T20:51:59Z</published>
+    <arxiv:comment>11 pages, 5 figures, and 7 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>William Hammer</name>
+    </author>
+    <author>
+      <name>Andrew Heuer</name>
+    </author>
+    <author>
+      <name>Nikhil Krishna</name>
+    </author>
+    <author>
+      <name>Matthew Grenier</name>
+    </author>
+    <author>
+      <name>Ramtin Zand</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.21846v1</id>
+    <title>Can a World Model Predict a Deepfake Video? A Consistency Margin Prior for Deepfake Detection</title>
+    <updated>2026-11-16T20:04:17Z</updated>
+    <link href="https://arxiv.org/abs/2611.21846v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.21846v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Deepfake detectors often perform well on the dataset they are trained on, but their performance drops when tested on videos from different datasets. In this paper, we study whether a predictive video model can provide a signal that generalizes better across datasets. Instead of relying only on generator-specific artifacts, as many existing detectors do, we use a model trained to predict natural video and measure the difference between what it predicts and what it observes in a video. Using V-JEPA 2.1, we keep the encoder frozen and adapt the predictor using rank-16 LoRA. We define the difference between the predictor output and the frozen encoder target as the prediction residual. We hypothesize that manipulated clips produce, on average, larger prediction residuals than authentic clips, and use this as our consistency-margin prior. We process these residuals using a lightweight Latent Consistency Head (LCH), which separates residual magnitude from direction for training and classification. To test whether the direction of the consistency margin affects cross-dataset generalization, we compare standard and reversed margin objectives while keeping the remaining training setup fixed. We match the two settings on FF++ validation performance before evaluating them on unseen data. The reversed-margin setting exhibits a larger cross dataset generalization gap on average, providing evidence that the direction of the consistency margin affects cross-dataset transfer. Our complete model adds only 8.25M trainable parameters, which is 2.47% of the total 334M parameters. Trained only on FF++, it achieves an AUC of 90.5 on Celeb-DFv2 and performs well across several other cross-dataset benchmarks. Our ablations show that separating residual magnitude from direction, reducing dataset-specific variation, and using a low-rank projection improve cross-dataset generalization in our experiments.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-16T20:04:17Z</published>
+    <arxiv:comment>20 pages, 4 figures, 5 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Pradip Gupta</name>
+    </author>
+    <author>
+      <name>Shubham Mandloi</name>
+    </author>
+    <author>
+      <name>Ravi Kumar Satzoda</name>
+    </author>
+    <author>
+      <name>Sujeeth Bharadwaj</name>
+    </author>
+    <author>
+      <name>Yassine Benajiba</name>
+    </author>
+    <author>
+      <name>Dan Roth</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.21596v1</id>
+    <title>SADL: On the Demand-Supply Geometry of Representation Collapse</title>
+    <updated>2026-11-16T18:58:03Z</updated>
+    <link href="https://arxiv.org/abs/2611.21596v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.21596v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In Joint-Embedding Predictive Architectures (JEPAs), a well-constrained projector output does not by itself prevent representation collapse. We find that, from initialization, the encoder representation is dominated by a component shared by different inputs. A batch-normalized projector removes this component, so regularization after the projector cannot correct it, and the differences between representations shrink until they collapse. We propose SADL (Supply And Demand Loss), which keeps the original training objective and constrains the encoder directly when needed. SADL compares the representation differences that the projector output demands with the differences the encoder can retain and pass on to the projector, and adds a constraint on the encoder only when supply falls short of demand. It works with different Demand Regularizers and introduces no auxiliary networks, additional trainable parameters, or architectural changes. In single-task and jointly trained four-task LeWorldModel (LeWM) and INTACT experiments, SADL lowers the collapse rate over ten random seeds from 50% to 0%. After one epoch of training, encoder effective rank is 3.4-6.4 times that of the corresponding baseline without SADL, and latent prediction error falls to 1/20-1/303 of it. Without additional tuning, SADL stays robust as its loss weight spans orders of magnitude, and with several Demand Regularizers INTACT exceeds 95% mean search-free control success. On four image datasets, SADL also consistently improves accuracy and stability across random seeds. These results show that matching the representation differences a regularizer demands with the differences the encoder can supply leads to faster and more stable representation learning in control and image classification.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-16T18:58:03Z</published>
+    <arxiv:comment>49 pages, including references and appendices</arxiv:comment>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Junhan Sun</name>
+    </author>
+    <author>
+      <name>Yigui Feng</name>
+    </author>
+    <author>
+      <name>Mingzhe Liu</name>
+    </author>
+    <author>
+      <name>Haoyan Xu</name>
+    </author>
+    <author>
+      <name>Lei Ye</name>
+    </author>
+    <author>
+      <name>Ziqi Han</name>
+    </author>
+    <author>
+      <name>Hanru Bai</name>
+    </author>
+    <author>
+      <name>Yanzhao Zhang</name>
+    </author>
+    <author>
+      <name>Hao Zhao</name>
+    </author>
+    <author>
+      <name>Guofeng Zhang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.20916v1</id>
+    <title>EviBridge: Encoding Predictive Visual Evidence for Proactive Interaction</title>
+    <updated>2026-11-16T11:27:08Z</updated>
+    <link href="https://arxiv.org/abs/2611.20916v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.20916v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Tool-handover interaction calls for preparation before a response is warranted. The model waits until interaction cues appear, then prepares while assessing whether the accumulating evidence supports a response or calls for cancellation. We introduce EviBridge, a framework that integrates predictive visual representations into a vision-language interaction model for joint state and tool prediction. A trainable evidence interface maps features from a frozen V-JEPA 2 encoder into the language decoder alongside native visual inputs, preserving their temporal context and using only observations available at each decision time. The framework has two instantiations. EviBridge-E distinguishes recent from historical evidence and encodes the timing and spatial location of each observation. EviBridge-I preserves the temporal order of pooled V-JEPA 2 features and interaction turns and generates dedicated interaction tokens. We evaluate on FuGIBench, a streaming-video benchmark for preparation, response, and cancellation in tool-handover assistance. The best-performing variants of EviBridge-E and EviBridge-I achieve Overall scores of 0.6448 and 0.5892, compared with 0.2178 and 0.5327 for their respective task-adapted native baselines. These gains span target handovers, long waits, and cancelled requests, demonstrating the value of predictive visual evidence for interaction decisions.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-16T11:27:08Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Zhichao Huang</name>
+    </author>
+    <author>
+      <name>Changheng Cai</name>
+    </author>
+    <author>
+      <name>Song Ren</name>
+    </author>
+    <author>
+      <name>Zhichen Zhao</name>
+    </author>
+    <author>
+      <name>Hongsen Liu</name>
+    </author>
+    <author>
+      <name>Chaoyang Zheng</name>
+    </author>
+    <author>
+      <name>Wenxi Wu</name>
+    </author>
+    <author>
+      <name>Yichen Long</name>
+    </author>
+    <author>
+      <name>Yuan Fang</name>
+    </author>
+    <author>
+      <name>Luya Wang</name>
+    </author>
+    <author>
+      <name>Gufeng Liu</name>
+    </author>
+    <author>
+      <name>Yuchen Wang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.20593v1</id>
+    <title>JEPTERA: A Platform Agnostic JEPA-Assisted Model Predictive Planner for Urban UAV Navigation</title>
+    <updated>2026-11-16T06:14:33Z</updated>
+    <link href="https://arxiv.org/abs/2611.20593v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.20593v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Urban navigation for Unmanned Aerial Vehicles (UAVs) requires planning that accounts for environmental geometry, vehicle dynamics, and moving obstacles. This paper presents JEPTERA, a navigation architecture that integrates a Joint-Embedding Predictive Architecture (JEPA), Model Predictive Control (MPC), PID control, and a safety layer. JEPA predicts the UAV's motion response to candidate commands for MPC action selection, while the safety layer checks trajectories against occupied space and predicted obstacle motion. Simulator adapters and platform-specific YAML configurations separate the planning core from simulator interfaces. An ablation study evaluated six configurations across three gym scenarios, totaling 180 runs. The complete architecture achieved the highest aggregate success rate, completing 28 of 30 runs. Additional tests completed one route across three city maps without collisions. Separate integration tests demonstrated operation in Gazebo/ROS 2, MuJoCo, and CARLA without modifying the core planning logic. These results support the feasibility of the integrated architecture for simulated urban UAV navigation and its portability across simulator interfaces.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-16T06:14:33Z</published>
+    <arxiv:comment>6 pages, 3 figures. Submitted to conference</arxiv:comment>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Gibran Fathoni Belva</name>
+    </author>
+    <author>
+      <name>Mansur Arief</name>
+    </author>
+    <author>
+      <name>Ahmad Alfan Alfian Irfan</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.20510v1</id>
+    <title>WTR-Drive: World-Task Decomposition with Structured Risk Supervision for End-to-End Driving</title>
+    <updated>2026-11-16T04:30:41Z</updated>
+    <link href="https://arxiv.org/abs/2611.20510v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.20510v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Proposal-conditioned scene predictions can lack a common object-level reference across candidate trajectories. Aggregate planning scores also leave the objects and times associated with violations implicit. We present WTR-Drive (World-Task-Risk Driving), a Drive-JEPA-based planner that separates shared scene estimation from proposal-conditioned reasoning. A proposal-independent World Memory estimates object states, map structure, and future motion by re-reading the original visual features at each refinement round. Proposal feedback updates a residual Task branch without writing back to World Memory. This branch guides refinement through candidate-specific retrieval and gated visual feedback. A final Task readout supplies candidate-conditioned features for scoring. We derive structured risk targets from existing candidate-scoring rollouts without additional simulator calls. For at-fault collision and time-to-collision violations, the targets encode event existence, association with shared object slots, and the first violation time bin. On the NAVSIM navtest split, WTR-Drive achieves 94.66 PDMS on v1 and 88.24 EPDMS on v2 (expert-frame sequential evaluation). These scores are 0.96 and 0.44 points above the published Drive-JEPA values, respectively. Candidate-level analysis shows that higher best-candidate scores can coexist with lower selected-trajectory scores, revealing a gap between candidate quality and selection effectiveness.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-16T04:30:41Z</published>
+    <arxiv:comment>8 pages, 5 figures, 3 tables. Submitted to IEEE Intelligent Vehicles Symposium (IV) 2027</arxiv:comment>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Haoyu Xing</name>
+    </author>
+    <author>
+      <name>Shaobing Ding</name>
+    </author>
+    <author>
+      <name>Guanglei Zhao</name>
+    </author>
+    <author>
+      <name>Guanhua Zhao</name>
+    </author>
+    <author>
+      <name>Nawu Peng</name>
+    </author>
+    <author>
+      <name>Mingyang Hou</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.20458v1</id>
+    <title>VISTA: A Framework for Vision-Informed Semantic Traffic Awareness</title>
+    <updated>2026-11-16T03:26:30Z</updated>
+    <link href="https://arxiv.org/abs/2611.20458v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.20458v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The Internet of Things (IoT) is transforming intelligent transportation systems by connecting roadside cameras, edge computing units, vehicles, and traffic infrastructure into a shared sensing and decision-making ecosystem. However, transmitting raw traffic video over vehicle-to-everything (V2X) links is bandwidth-intensive, while deploying large multimodal models directly on resource-constrained vehicles is often impractical. To address these limitations, this article proposes VISTA (Vision-Informed Semantic Traffic Awareness), a multimodal vision-language edge-intelligence framework that combines predictive video representation learning with lightweight language-based reasoning to provide communication-efficient traffic situational awareness. In the proposed architecture, roadside surveillance units employ the Video Joint Embedding Predictive Architecture (V-JEPA) and an attentive-pooler module to convert traffic video clips into compact future-scene embeddings. These embeddings are transmitted through V2X links to vehicle-mounted systems, where a TinyLlama small language model, enhanced with a custom visual adapter, interprets the embeddings alongside natural-language (NL) traffic queries. VISTA enables vehicles to obtain interpretable traffic information, reason about upcoming scene dynamics, and identify potential collision risks without receiving raw video streams. Experimental results in a digital-twin urban traffic environment show that VISTA achieves 97.77% accuracy and an 89% F1 score for future collision prediction while reducing the communication payload by several orders of magnitude compared with raw RGB video transmission. These results demonstrate the feasibility of embedding-based multimodal intelligence for low-latency, communication-efficient, and safety-oriented IoT-enabled transportation systems.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.NI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-16T03:26:30Z</published>
+    <arxiv:comment>8 pages, 4 figures, Accepted for publication in IEEE Internet of Things Magazine, 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Murat Arda Onsu</name>
+    </author>
+    <author>
+      <name>Poonam Lohan</name>
+    </author>
+    <author>
+      <name>Burak Kantarci</name>
+    </author>
+    <author>
+      <name>Aisha Syed</name>
+    </author>
+    <author>
+      <name>Matthew Andrews</name>
+    </author>
+    <author>
+      <name>Sean Kennedy</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.19771v1</id>
+    <title>JEPA4R: Embodied JEPA World Models with 4D Point Planning</title>
+    <updated>2026-11-15T03:51:21Z</updated>
+    <link href="https://arxiv.org/abs/2611.19771v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.19771v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Joint-embedding predictive architecture (JEPA) world models predict future embeddings instead of pixels and plan in latent space. Two challenges remain: 2D images leave the metric geometry that manipulation acts on implicit and entangled with appearance, and what these models imagine stays hidden, as they are mostly judged in simulation by short-horizon latent planning. We present JEPA4R, a JEPA world model that observes single-depth-camera point clouds, predicts and plans in their latent space, and acts through a policy head on its frozen latents; we call this 4D point planning. A decoder on the frozen world model shows what it imagines as 4D point clouds, with a mean point error within 1.1 cm over 200 steps. Under the policy-learning protocols of OGBench and CortexBench, JEPA4R leads pixel JEPA models on OGBench Cube-Single, Cube-Double, Cube-Triple and Scene, and ranks first on MetaWorld and Adroit Relocate with 98.4% and 88.0%, above the runner-up, R3M, at 96.0% and 65.3%. Trained only in a digital twin, JEPA4R and its policy heads run zero-shot on the real arm with both a gripper and a dexterous hand.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-15T03:51:21Z</published>
+    <arxiv:comment>Code: https://github.com/AIGeeksGroup/JEPA4R, Website: https://aigeeksgroup.github.io/JEPA4R</arxiv:comment>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Jiarui Dong</name>
+    </author>
+    <author>
+      <name>Zhiheng Liang</name>
+    </author>
+    <author>
+      <name>Yanjun Li</name>
+    </author>
+    <author>
+      <name>Zeyu Zhang</name>
+    </author>
+    <author>
+      <name>Heejeong Nam</name>
+    </author>
+    <author>
+      <name>Haoyu Chen</name>
+    </author>
+    <author>
+      <name>Hao Tang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.19542v1</id>
+    <title>Func-JEPA: Learning a Sobolev Space of Functions as Latent Vectors</title>
+    <updated>2026-11-14T18:11:45Z</updated>
+    <link href="https://arxiv.org/abs/2611.19542v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.19542v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Pretraining an encoder once and reusing it across tasks is a widespread approach in vision and language. However, neural symbolic mathematics still trains a dedicated sequence-to-sequence model for each task, so that no representation of a function is shared. In this work, we propose the Function Joint-Embedding Predictive Architecture (Func-JEPA, abbreviated f-JEPA): an encoder of mathematical functions, pretrained on their symbolic form, whose latent space imitates the Sobolev space H^1 and in which differentiation is a learned latent operator. The norm of a latent is computed exactly from the function, whereas its direction is learned to match Sobolev angles. The frozen encoder is then reused by lightweight modules for decoding, composition, integration, and regression from samples. The representation and four downstream tasks are evaluated within and outside the pretraining distribution. f-JEPA recovers exact formulas from noisy samples more often than the compared symbolic-regression methods, whereas computer algebra and task-specific models remain stronger on standard integration and differential-equation benchmarks.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="math.NA" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-14T18:11:45Z</published>
+    <arxiv:comment>42 pages, 16 figures, 30 tables. Code: https://github.com/amorarc/Func-JEPA. Model and data: https://huggingface.co/amorarc/func-jepa</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Alejandro Moreno Arcas</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.19183v1</id>
+    <title>WA-JEPA: Goal-Aware Predictive Feedback Action Refinement for a World-Action Model</title>
+    <updated>2026-11-14T06:06:24Z</updated>
+    <link href="https://arxiv.org/abs/2611.19183v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.19183v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>JEPA-based world models predict action consequences in latent space, but representative planning approaches rely on candidate-action search, requiring repeated evaluation of action sequences and incurring substantial online computational cost. Direct action generation avoids this search, yet how to leverage latent predictions to guide action generation given task goals remains a key challenge in translating learned physical dynamics into effective decisions. We introduce WA-JEPA, a world-action model that couples action generation, action-conditioned latent prediction, and goal-aware feedback. The model first generates an action proposal and predicts the resulting future scenes and proprioceptive states, then refines the proposal through two complementary feedback paths, using the task goal as a reference. Goal-discrepancy residual feedback (GDRF) uses differences between the latent representations of predicted scenes and the task goal to guide chunk-wise action refinement. Future-scene context feedback (FSCF) preserves fine-grained predicted scene representations to guide subsequent action refinement. Jointly learned from offline demonstrations, this process iteratively updates the same plan before execution, making future predictions directly participate in action generation without candidate-action search. We evaluate short-horizon goal reaching, long-horizon tasks, and full-task execution. The results show that goal-aware predictive feedback supports competitive task performance while maintaining a compact model and low online computational cost. Code is available at https://github.com/Dovisya/WA-JEPA.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-14T06:06:24Z</published>
+    <arxiv:comment>16 pages, 5 figures, including supplementary material. Code available at https://github.com/Dovisya/WA-JEPA</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Tao An</name>
+    </author>
+    <author>
+      <name>Weihang Liang</name>
+    </author>
+    <author>
+      <name>Tianqi Wang</name>
+    </author>
+    <author>
+      <name>Chuqing Cao</name>
+    </author>
+    <author>
+      <name>Wenming Tan</name>
+    </author>
+    <author>
+      <name>Kai Zhang</name>
+    </author>
+    <author>
+      <name>Haibo Lei</name>
+    </author>
+    <author>
+      <name>Tao Xie</name>
+    </author>
+    <author>
+      <name>Lijun Zhao</name>
+    </author>
+    <author>
+      <name>Ruifeng Li</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.18979v1</id>
+    <title>Probing Where Surprise Happens: Localized Violation-of-Expectation Evaluation of Video World Models</title>
+    <updated>2026-11-13T22:16:34Z</updated>
+    <link href="https://arxiv.org/abs/2611.18979v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.18979v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Violation-of-expectation (VOE) benchmarks evaluate intuitive physics in video world models by testing whether physically impossible events produce greater prediction errors than matched possible events. However, conventional VOE evaluations aggregate prediction errors across space and time, making it unclear whether successful discrimination reflects model's understanding of physical violations at the locations and time where they occur. To address this limitation, we introduce localized VOE evaluation, a framework that measures prediction error differences between possible and impossible events within spatial regions and temporal intervals associated with physical violations. We compare global, temporally localized, and spatiotemporally localized evaluations of V-JEPA models pretrained on developmental egocentric videos or large-scale natural video datasets. Our results reveal that global and localized judgments can diverge in both directions: global aggregation can either obscure correct localized discrimination or produce apparent discrimination without corresponding localized evidence. During continued pretraining on developmental egocentric videos, agreement between global and localized judgments changes non-monotonically, while confidence in localized judgments increases despite modest improvements in accuracy. Together, these findings establish localized VOE evaluation as a complementary diagnostic for assessing intuitive physics in video world models and demonstrate that global prediction errors do not necessarily reflect the spatiotemporal evidence of physical violations.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.IV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-13T22:16:34Z</published>
+    <arxiv:comment>8 pages, 4 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <arxiv:journal_ref>NeurIPS 2026 BabyVLM Workshop</arxiv:journal_ref>
+    <author>
+      <name>Yanbin Xu</name>
+    </author>
+    <author>
+      <name>Ming bo Cai</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.18868v2</id>
+    <title>SLICES: A Benchmark and Evaluation Framework for Self-Supervised Learning on Sparse ICU Time Series</title>
+    <updated>2026-11-17T13:26:11Z</updated>
+    <link href="https://arxiv.org/abs/2611.18868v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.18868v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised learning (SSL) results for intensive care unit (ICU) time series are hard to compare when data processing, encoders, and adaptation vary together. We present SLICES, a benchmark and evaluation framework for comparing and extending SSL methods under a shared clinical setup. It fixes 24-hour value and observation-mask inputs, a Transformer encoder, patient-level splits, four endpoints, two adaptation protocols, and five matched seeds across MIMIC-IV, eICU-CRD, and their pooled union. Masked autoencoding (MAE), joint-embedding prediction (JEPA), and contrastive learning provide reference implementations. Among these objectives, MAE leads mean AUPRC in all nine frozen classification comparisons, also under converged probes, and in seven of nine fine-tuning comparisons. Fine-tuned MAE leads hospital mortality at full labels and scores higher than a supervised Transformer of the same architecture at every label fraction, and SSL fine-tuning gives the lowest length-of-stay error. Supervised baselines remain strong elsewhere: GRU-D leads 24-hour mortality and XGBoost leads acute kidney injury in all three regimes. Rankings depend on the adaptation protocol, the comparator set, and whether the probe loss matches the metric. A two-seed MIMIC-IV rerun with the maintained code stays within two across-seed SDs of the reference in all 48 downstream runs. The code repository supports new objectives, shared downstream evaluation, and regeneration of the reference results, so new SSL methods can be compared with these references under the same conditions. Generalization to unseen hospitals is not tested here and is the natural next extension.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-13T19:16:06Z</published>
+    <arxiv:comment>Accepted at the Machine Learning for Health (ML4H) Symposium 2026, Proceedings track (PMLR 346). 28 pages, 8 figures, 21 tables. v2: author block reformatted per ML4H format check; minor text edits to keep the page limit. Code: https://github.com/hannesill/SLICES/tree/ml4h-2026</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Hannes Ill</name>
+    </author>
+    <author>
+      <name>Dimitrios Proios</name>
+    </author>
+    <author>
+      <name>Leo Anthony Celi</name>
+    </author>
+    <author>
+      <name>Peter J. Schüffler</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.18097v1</id>
+    <title>AG-JEPA: Anatomically Guided Joint Embedding Predictive Architecture for Neurodegenerative Representation Learning</title>
+    <updated>2026-11-13T12:24:04Z</updated>
+    <link href="https://arxiv.org/abs/2611.18097v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.18097v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Brain MRI can reveal early signs of Alzheimers disease (AD) before measurable cognitive decline becomes apparent. However, during the transition from cognitively normal (CN) to mild cognitive impairment (MCI), the disease-related signals are often subtle and confined to only a few brain regions. Existing Joint Embedding Predictive Architecture (JEPA) models learn general structural representations but do not explicitly capture the anatomical regions affected in AD. We propose Anatomically Guided JEPA (AG-JEPA), which introduces anatomical tokens that interact with patch tokens during pretraining to learn region-specific representations from brain regions relevant to neurodegeneration. Building on this representation space, we further propose Prog-AG-JEPA, which models disease progression trajectory as a conditioned latent displacement within this space. We evaluate AG-JEPA across five downstream tasks spanning Alzheimer's disease diagnosis and progression prediction. AG-JEPA improves diagnosis and MCI prognosis, achieving an 8.4 percentage point AUROC gain over the strongest baseline on CN/MCI classification and a 7.1 percentage point gain on out-of-distribution CN/AD classification on the MR-RATE dataset, highlighting its effectiveness across both early-stage detection and cross-cohort generalization. For disease progression modeling, Prog-AG-JEPA consistently outperforms all baselines on future diagnosis and brain volume change prediction, demonstrating the value of anatomically grounded neurodegeneration representations for diagnosis and prognosis.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-13T12:24:04Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Azad Singh</name>
+    </author>
+    <author>
+      <name>Ayantika Das</name>
+    </author>
+    <author>
+      <name>Amog Rao</name>
+    </author>
+    <author>
+      <name>Aiman Farooq</name>
+    </author>
+    <author>
+      <name>Anirban Porya</name>
+    </author>
+    <author>
+      <name>Ananya Shukla</name>
+    </author>
+    <author>
+      <name>Sowbhagya Suresh</name>
+    </author>
+    <author>
+      <name>Srinivasan Iyengar</name>
+    </author>
+    <author>
+      <name>Mohit Jain</name>
+    </author>
+    <author>
+      <name>Mercy Prasanna Ranjit</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.17905v1</id>
+    <title>Cracks in Embeddings: Robustness and Stability of JEPA-Based Chest X-Ray Representations</title>
+    <updated>2026-11-13T08:47:46Z</updated>
+    <link href="https://arxiv.org/abs/2611.17905v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.17905v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised Joint Embedding Predictive Architecture (JEPA) models are increasingly used for medical imaging, however there is a limited understanding about robustness of these models toward real-world image changes. We test four JEPA-based chest X-ray encoders, trained on 78,468 NIH ChestX-ray14 images, under six tests: two black-box adversarial attacks (SPSA, Boundary Attack), three image corruptions (Gaussian noise, brightness shift, contrast shift), and a label-scarcity test, measuring embedding change and classification AUROC. These perturbations cause severe, model-dependent damage: encoder-level Cosine Similarity drops as low as 0.33, and AUROC falls by as much as 0.12 in the worst case (I-JEPA under the Boundary Test). We test two ways of training the small predictor on top of each frozen encoder to address this. Adversarial fine-tuning, trained on clean and perturbed images together, raises embedding consistency above 0.97 in nearly every case and improves AUROC, relative to the same perturbed baseline, for most models, with the largest gain of $+0.10$ on I-JEPA. A Vector-Quantized codebook method, trained only on clean images and evaluated on perturbed test images for the first time, instead degrades under distortion for all four models, most noticeably for I-JEPA ($-0.15$ AUROC on average), showing that its discrete bottleneck alone does not provide the robustness that comes from training on perturbed data directly.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-13T08:47:46Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Zahid Mansur</name>
+    </author>
+    <author>
+      <name>Kalpana Yadav</name>
+    </author>
+    <author>
+      <name>Deepak Mishra</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.17831v1</id>
+    <title>V-JEPA-LM: Video-Language Models That Read Dynamics Beyond Static, Text-Aligned Representations</title>
+    <updated>2026-11-13T07:05:22Z</updated>
+    <link href="https://arxiv.org/abs/2611.17831v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.17831v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>World-model video encoders such as V-JEPA learn how scenes change (direction, speed, order, state) from video alone. To answer questions, they are joined to a language model trained on captions and question-answer pairs. But each caption or question names only a few attributes of a clip, so the model learns to retrieve those attributes rather than to read the clip, and the dynamics the encoder carries go unused: on the same items, a linear probe reads speed from frozen V-JEPA features at 87% while the VLM answers at chance. We show where dynamics lives in a frozen encoder: in a subspace shared across videos for predictive encoders such as V-JEPA, but not as a shared component of frame-wise, text-aligned encoders such as SigLIP. We then build counterfactual supervision that makes the language model read it: pixel transformations turn public videos into answer-balanced variants whose answers are set by the transformation and differ only in the change. Trained in a single stage on 4.53M public samples with 32 visual tokens per frame, where open video LLMs use several stages, 9M to 172M samples and 64 to 256 tokens per frame on average, the resulting V-JEPA-LM models (1B to 8B, Qwen3 and Llama) lead every size class in average score across eleven video benchmarks; our 4B model scores 72.1, against 61.1 for the best open 4B and 64.8 for the best open 8B model. A controlled encoder x supervision study shows that the encoder decides what can be read and the supervision what is read: at a matched budget, counterfactual supervision adds 4.5 points on average and 38 on the speed questions of natural benchmarks. Code and models: https://github.com/kkt94/Llama-V-JEPA-LM.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-13T07:05:22Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Keuntae Kim</name>
+    </author>
+    <author>
+      <name>Dongjun Kim</name>
+    </author>
+    <author>
+      <name>Yong Suk Choi</name>
+    </author>
+  </entry>
+</feed>

@@ -1,0 +1,80 @@
+{
+  "arm": "sup",
+  "cell_id": "elecdev__b2",
+  "compute_cap_gpu_s": 126.98168314866666,
+  "derived": [
+    {
+      "fields": {
+        "compute_cap_gpu_s": 126.98168314866666,
+        "lr": 0.001
+      },
+      "run_id": "p2-elecdev-b2-sup-s0",
+      "sha256": "96c9f96213d0a0a3e57f8e7fc0c5cd2ea858380c4f3afb4c73ab4e7d8ab842b2"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 126.98168314866666,
+        "lr": 0.001
+      },
+      "run_id": "p2-elecdev-b2-sup-s1",
+      "sha256": "96c9f96213d0a0a3e57f8e7fc0c5cd2ea858380c4f3afb4c73ab4e7d8ab842b2"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 126.98168314866666,
+        "lr": 0.001
+      },
+      "run_id": "p2-elecdev-b2-sup-s2",
+      "sha256": "96c9f96213d0a0a3e57f8e7fc0c5cd2ea858380c4f3afb4c73ab4e7d8ab842b2"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 126.98168314866666,
+        "lr": 0.001
+      },
+      "run_id": "p2-elecdev-b2-sup-s3",
+      "sha256": "96c9f96213d0a0a3e57f8e7fc0c5cd2ea858380c4f3afb4c73ab4e7d8ab842b2"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 126.98168314866666,
+        "lr": 0.001
+      },
+      "run_id": "p2-elecdev-b2-sup-s4",
+      "sha256": "96c9f96213d0a0a3e57f8e7fc0c5cd2ea858380c4f3afb4c73ab4e7d8ab842b2"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "760dc688ee1a3a0fdd50fad2250a57b21b1e209f22fe5c8ef751afbe5954ce6c",
+  "phase": "p2",
+  "points": [
+    {
+      "count": 696,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 893,
+      "run_id": "p2-elecdev-b2-sup-s0-lrA",
+      "sha256": "3d9dbb242166a696cc54c764234ef112c3e351cf55fa4db7ade30dc89a57e4bf",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    },
+    {
+      "count": 711,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 893,
+      "run_id": "p2-elecdev-b2-sup-s0-lrB",
+      "sha256": "419e00c24c51ed31370f790b6b8f50f97c2109e77a75f36c3c56b95d19d9acd5",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    }
+  ],
+  "row_id": "p2-lrsel-elecdev-b2-sup",
+  "rule": "max_count",
+  "winner": 0.001
+}

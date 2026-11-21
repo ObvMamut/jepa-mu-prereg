@@ -1,0 +1,80 @@
+{
+  "arm": "sup",
+  "cell_id": "pendigits__b1",
+  "compute_cap_gpu_s": 108.592962532,
+  "derived": [
+    {
+      "fields": {
+        "compute_cap_gpu_s": 108.592962532,
+        "lr": 0.0003
+      },
+      "run_id": "p2-pendigits-b1-sup-s0",
+      "sha256": "1d6f9010b33d8e34e3b72c2c8bbc2a55aa35a10c5552d573fca786c7832494f4"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 108.592962532,
+        "lr": 0.0003
+      },
+      "run_id": "p2-pendigits-b1-sup-s1",
+      "sha256": "1d6f9010b33d8e34e3b72c2c8bbc2a55aa35a10c5552d573fca786c7832494f4"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 108.592962532,
+        "lr": 0.0003
+      },
+      "run_id": "p2-pendigits-b1-sup-s2",
+      "sha256": "1d6f9010b33d8e34e3b72c2c8bbc2a55aa35a10c5552d573fca786c7832494f4"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 108.592962532,
+        "lr": 0.0003
+      },
+      "run_id": "p2-pendigits-b1-sup-s3",
+      "sha256": "1d6f9010b33d8e34e3b72c2c8bbc2a55aa35a10c5552d573fca786c7832494f4"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 108.592962532,
+        "lr": 0.0003
+      },
+      "run_id": "p2-pendigits-b1-sup-s4",
+      "sha256": "1d6f9010b33d8e34e3b72c2c8bbc2a55aa35a10c5552d573fca786c7832494f4"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "4ed91e1ab8cb36c65da56978be9348458c93ddbaad9432d89ea7c0dcc2ee6a3a",
+  "phase": "p2",
+  "points": [
+    {
+      "count": 652,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 749,
+      "run_id": "p2-pendigits-b1-sup-s0-lrA",
+      "sha256": "9e7a58b64226ab6d60b8355124408c515971c7c4e5952bbfd9afb68ac72a6ad3",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    },
+    {
+      "count": 596,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 749,
+      "run_id": "p2-pendigits-b1-sup-s0-lrB",
+      "sha256": "cd63e085234b34791165d4778d8e660cdbf379bcbe57667b63410aa6735faab3",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    }
+  ],
+  "row_id": "p2-lrsel-pendigits-b1-sup",
+  "rule": "max_count",
+  "winner": 0.0003
+}
