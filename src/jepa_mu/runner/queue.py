@@ -29,7 +29,7 @@ The rules, and why
   child is then the leader of its own group, ``uv run`` and the python under it and the GPU
   sidecar all share it, and ``killpg`` hits exactly them (never the queue). The queue checks this
   after every launch.
-* **Hangs** (06:1014-1016): heartbeat age is measured on ``CLOCK_MONOTONIC``, which stops during a
+* **Hangs** (06:1091-1093): heartbeat age is measured on ``CLOCK_MONOTONIC``, which stops during a
   suspend, so only a real hang ages it. Age > ``hang_s`` (300 s) -> ``SIGTERM`` to the group, 30 s
   grace, ``SIGKILL``; cause ``hang``, counted.
 * **Suspends** (D07): ``BOOTTIME - MONOTONIC`` grows by the time spent suspended. Growth > 5 s

@@ -2107,3 +2107,26 @@ its review item.
     - *The projection.* The gate's disk projection now prices what a collected run keeps. On the
       committed L0-A queues, from an empty `runs/`, the grid's 366 runs come to 26.1 GB instead
       of 50.8 GB, a saving of 24.6 GB.
+
+### 10.6 During P4: the attention kernel's determinism warning
+
+45. *The fused-attention backward's determinism warning was never recorded* (Task X100; gate
+    ledger Entry 16, open items; 06 §7.2 and Flag 28). **ACCEPT, as an evidence fix, not a §4.4
+    amendment. Ruled by the user ("Fix during P4, no amendment").**
+    - *The finding.* The loop's capture matched only PyTorch's generic wording. The flash,
+      memory-efficient and cuDNN attention backwards say "… defaults to a non-deterministic
+      algorithm.", which was never recorded. So the P1–P4 smokes' "0 determinism warnings" were
+      blind at every attention shape.
+    - *The fix.* The capture records all three messages, classed `attention_kernel`. The smoke
+      fails a shape on any other determinism message, as before. It fails an attention-kernel
+      message unless the phase's SDPA bitwise check (`runner.sdpa_check`, run once per CUDA
+      smoke and recorded as `sdpa_bitwise`) found that shape bitwise reproducible.
+    - *Why accept.* The message describes the kernel, not the shape. At ≤ 64 tokens the backward
+      has one key block, so it has no reduction to reorder, and the check measures exactly that:
+      all 34 attention shapes were bitwise identical on CUDA on 2026-11-21, with the negative
+      control detected. No run's computation changes. A CPU before/after check of
+      `p1-forda-b1-jepa-s0` at `fa5182f` and at the fix found every tensor of the model state,
+      the optimizer and the RNG bitwise identical (06 Flag 28).
+    - *What stays open.* That the CUDA path is unchanged is argued from the diff, not measured on
+      CUDA, because P4 holds the GPU. The P5 smoke is the new step's first CUDA run. The
+      gate-ledger entry and the paper's disclosure are the controller's.
