@@ -6,8 +6,9 @@ may not start until its smoke test passed on the exact commit that will run it".
 ``runs/smoke/{phase}-{commit12}/`` and writes ``results/smoke/{phase}.json``. On CUDA it uses the
 GPU (each P1 shape: two short child processes plus one feature pass), so it refuses to start
 without ``--i-confirm-gpu`` (ruling R1). On CUDA it then runs the GPU variant of the
-resume-determinism test (``pytest -m gpu tests/train/test_train_resume.py``, digest 06 D13), and
-the smoke passes only if that passes too::
+resume-determinism test (``pytest -m gpu tests/train/test_train_resume.py``, digest 06 D13) and
+the SDPA bitwise check of the phase's shapes (``runner.sdpa_check``, 06 §7.2), and the smoke
+passes only if both pass too::
 
     uv run --frozen --offline python -I tools/smoke.py --phase p1 --i-confirm-gpu
 
@@ -24,7 +25,9 @@ PF10, refuse); the feature pass runs in its own short-lived child (``runner.smok
 stops the running child's whole process group and writes the partial result (``pass`` false).
 
 Exit status: 0 the smoke passed, 1 it ran and failed (the JSON names every failed shape; a
-shape with any determinism warning fails), 2 usage or a refusal before anything was launched,
+shape fails on any determinism warning other than the fused attention kernel's, and on that one
+unless the SDPA bitwise check found the shape reproducible), 2 usage or a refusal before
+anything was launched,
 3 the preflight refused (nothing created), 4 the preflight crashed or timed out (nothing created;
 its output is printed, read that first).
 """
@@ -77,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         SmokePreflightCrashed,
         SmokePreflightRefused,
         SmokeRefused,
+        determinism_summary,
         run_smoke,
     )
 
@@ -97,12 +101,25 @@ def main(argv: list[str] | None = None) -> int:
         vram = f"{peak / 2**30:.2f} GiB" if peak is not None else "-"
         print(f"{r['pool_slug']:>12} {r['backbone']} {r['arm']:<4} {r['base_run_id']:<34} "
               f"train {r['train_wall_s'] or 0:7.1f} s  probe {r['probe_s'] or 0:5.1f} s  "
-              f"VRAM {vram:>9}  {verdict}")  # fmt: skip
+              f"VRAM {vram:>9}  "
+              f"determinism_warnings={determinism_summary(r.get('determinism_warnings'))}  "
+              f"{verdict}")  # fmt: skip
     det = result["determinism_gpu"]
     if det is not None:
         verdict = "ok" if det["passed"] else "FAIL: " + "; ".join(det["errors"])
+        kinds = det.get("determinism_warning_kinds") or {}
+        classes = ", ".join(f"{k} {n}" for k, n in kinds.items())
         print(f"GPU resume determinism (pytest -m gpu): {det['wall_s'] or 0:.1f} s, "
-              f"{det['determinism_warnings']} determinism warnings  {verdict}")  # fmt: skip
+              f"{det['determinism_warnings']} determinism warnings ({classes or '-'})  "
+              f"{verdict}")  # fmt: skip
+    sdpa = result.get("sdpa_bitwise")  # absent from a result written before the check
+    if sdpa is not None:
+        bad = [*sdpa["errors"], *([f"not bitwise reproducible: {', '.join(sdpa['not_ok'])}"]
+                                  if sdpa["not_ok"] else [])]  # fmt: skip
+        verdict = "ok" if sdpa["passed"] else "FAIL: " + "; ".join(bad)
+        ran = sum(s["status"] == "ran" for s in sdpa["shapes"])
+        print(f"SDPA bitwise check (runner.sdpa_check): {sdpa['wall_s'] or 0:.1f} s, "
+              f"{ran} of {len(sdpa['shapes'])} shapes ran  {verdict}")  # fmt: skip
     print(f"smoke {a.phase} on {a.device} at {result['commit'][:12]}: "
           f"{'PASS' if result['pass'] else 'FAIL'}")  # fmt: skip
     return 0 if result["pass"] else 1
