@@ -51,9 +51,12 @@ The tree (RD-B7, RD-B10)
 the table's order. RD-B10 reads each row's condition off the owners' verdict fields:
 
 1. *L1 fails in >= 1 domain (anchor OK)*: some domain's H4 localizing call is the scoping null
-   (its L1 fails) AND anchor OK is true (05:1321). Without anchor OK a failing L1 could be the
-   code's fault, which is exactly what the anchor cells exist to rule out, so the row does not
-   apply and a note says why (anchor OK false, or not evaluable).
+   (its L1 fails) AND anchor OK is true (05:1321). Anchor OK shows that the pipeline reproduces
+   the theory's home-regime behaviour: early-rank-slope CIs above 0 on the CIFAR-100 anchors,
+   the image setting of the source paper's I-JEPA experiments. That reduces, but does not rule out,
+   an implementation fault behind a failing L1 in another domain (the paper's reading: outline
+   B3, Methods §4.2.7; Task X102, C4). Without anchor OK even that is missing, so the row does
+   not apply and a note says why (anchor OK false, or not evaluable).
 2. *L1 holds, L2 fails*: some domain's localizing call is the mechanism null.
 3. *H1+H2 pass, H5 passes*.
 4. *H1+H2 pass, H5 fails*: H5's verdict is not ``pass``, falsified **or** not supported. 05's rows
