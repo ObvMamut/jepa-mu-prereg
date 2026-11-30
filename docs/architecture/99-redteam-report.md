@@ -2120,7 +2120,10 @@ its review item.
     - *The fix.* The capture records all three messages, classed `attention_kernel`. The smoke
       fails a shape on any other determinism message, as before. It fails an attention-kernel
       message unless the phase's SDPA bitwise check (`runner.sdpa_check`, run once per CUDA
-      smoke and recorded as `sdpa_bitwise`) found that shape bitwise reproducible.
+      smoke and recorded as `sdpa_bitwise`) found that shape bitwise reproducible. The check
+      measures the grid phases' shapes only, so a CUDA smoke of P1 (complete, G3 passed) is
+      refused up front rather than recorded as "not applicable", which would clear its
+      attention-kernel messages with no measurement.
     - *Why accept.* The message describes the kernel, not the shape. At ≤ 64 tokens the backward
       has one key block, so it has no reduction to reorder, and the check measures exactly that:
       all 34 attention shapes were bitwise identical on CUDA on 2026-11-21, with the negative
@@ -2129,4 +2132,7 @@ its review item.
       the optimizer and the RNG bitwise identical (06 Flag 28).
     - *What stays open.* That the CUDA path is unchanged is argued from the diff, not measured on
       CUDA, because P4 holds the GPU. The P5 smoke is the new step's first CUDA run. The
-      gate-ledger entry and the paper's disclosure are the controller's.
+      clearance is not tied to the kernel that warned, and the check's copy of the train step
+      is not tested against `train_step`: both are kept as documented limits (06 Flag 28, "What
+      it does not cover"). The gate-ledger entry and the paper's disclosure are the
+      controller's.
