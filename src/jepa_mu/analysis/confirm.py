@@ -21,7 +21,8 @@ together, because its cells share data and are not independent), and inside each
 training seeds, with each resampled run's probe seeds nested (RD-B3, through
 ``stats.resample_cell``).
 
-* **Pass** iff ρ_dom >= 0.5 in at least 2 of the 3 domains AND the pooled lower bound is > 0.
+* **Pass** iff ρ_dom >= 0.5 in at least 2 of the 3 domains AND ρ_pooled > 0 AND the pooled
+  lower bound is > 0 (pr:732-734: "> 0 with 95% bootstrap CI excluding 0"; Task X102, A3).
 * **Falsified** iff the pooled lower bound is <= 0, OR ρ_dom <= 0 in at least 2 domains.
 * **Not supported** otherwise. The two clauses cannot both hold (pass needs two domains >= 0.5,
   which leaves at most one <= 0, and a lower bound > 0).
@@ -289,14 +290,20 @@ def _h1_verdict(rho_dom: Mapping[str, float], rho_pooled: float, lower: float) -
     """pr:756-780. An undefined domain counts toward neither clause; a NaN lower bound (every
     replicate dropped) meets neither ``> 0`` nor ``<= 0``.
 
+    The pass clause has two conditions on the pooled estimate, both checked: the estimate is
+    > 0 **and** its CI's lower bound is > 0 (pr:732-734, "> 0 with 95% bootstrap CI excluding
+    0"; pr:756-758; 04 §7.6's H1 row). A percentile lower bound can sit above a point estimate
+    <= 0 when the bootstrap distribution is skewed; that is no pass (Task X102, item A3). The
+    falsifier reads the bound only, as the prereg does.
+
     RD-B9: each real comparison goes through the tie-aware helpers, so an exact lower bound of 0
-    (computed one ulp either side) falsifies, and an exact ρ_dom of 0.5 counts toward the pass.
-    The domain counts compare exactly."""
+    (computed one ulp either side) falsifies, an estimate tying 0 is not > 0, and an exact
+    ρ_dom of 0.5 counts toward the pass. The domain counts compare exactly."""
     if math.isnan(rho_pooled):
         return "not_supported"  # no defined domain at all (pr:778-780)
     defined = [r for r in rho_dom.values() if not math.isnan(r)]
     n_high = sum(stats.at_least(r, H1_RHO_DOM) for r in defined)
-    if n_high >= _MIN_DOMAINS and stats.above(lower, 0.0):
+    if n_high >= _MIN_DOMAINS and stats.above(rho_pooled, 0.0) and stats.above(lower, 0.0):
         return "pass"
     n_low = sum(stats.at_most(r, 0.0) for r in defined)
     if stats.at_most(lower, 0.0) or n_low >= _MIN_DOMAINS:
