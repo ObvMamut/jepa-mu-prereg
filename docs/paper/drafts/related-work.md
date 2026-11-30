@@ -101,8 +101,9 @@ JEPA term survived training but lost to plain value prediction on 147 datasets
 formulations trained stably, without collapse, yet underperformed masked language modelling
 [arXiv:2610.29528, `gupta2026joint`]. That is a warning that "no collapse" does not mean
 "benefit", and it is the gap a collapse theory must cross to be useful here. In lung
-ultrasound, V-JEPA won in-distribution but fell to near chance on an independently acquired
-dataset where MoCo was best [arXiv:2609.16551, `heidari2026pretext`]. In CT, JEPA's point
+ultrasound, V-JEPA was close behind VideoMAE in-distribution (65.4 vs 66.5 balanced accuracy
+under linear probing) but fell to near chance on an independently acquired dataset where MoCo was
+best [arXiv:2609.16551, `heidari2026pretext`]. In CT, JEPA's point
 prediction pulls sporadic pathology toward the conditional mean while preserving predictable
 anatomy [arXiv:2610.13237]. In medical imaging, a matched comparison proposed that the spatial
 organisation of the signal predicts whether JEPA or view-invariant joint embedding wins
