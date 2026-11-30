@@ -638,6 +638,12 @@ under two readings:
 The core placement of Arm P's trainer thread is sampled during the grid (`ps -L -o psr`), as an
 engineering fact. It decides which reading is the realistic one.
 
+**Placement sample, 2026-11-30 11:16:47–11:21Z.** The run was `p4-sc35-b3-jepa-s0-lrA` (Arm P,
+JEPA, an LR-sweep point), trainer pid 7128, sampled 15 times at 20 s intervals. Its two busiest
+threads were on P-core CPUs (0–11; `/sys/devices/cpu_core/cpus` = 0-11, `cpu_atom` = 12-19) in all
+30 busy-thread samples, and on an E-core in none. Evidence: `docs/paper/exploratory/w1/psr-samples.txt`.
+**E5-P is therefore the realistic reading.** E5-E is kept as the stated upper bound.
+
 **Reading rule, fixed now:**
 - If E5-P changes no Arm S checkpoint, the bias is reported as bounded and immaterial.
 - If it changes some, the affected cells' Δ under the earlier checkpoint is reported as a
