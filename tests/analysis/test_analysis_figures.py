@@ -1,0 +1,467 @@
+"""The paper's figure pipeline: exports -> tidy CSVs + pgfplots snippets (docs/paper/figures.md).
+
+Every input here is synthetic (``fixtures.figure_exports``): headers from the package's column
+constants, values made up. No test reads ``results/``, ``runs/`` or any real result.
+
+What is pinned:
+
+* the data transforms: which rows each figure keeps, in what order, with which columns; that
+  CIs are carried through exactly (float round trip); that flagged and incomplete cells are kept
+  and marked, never dropped;
+* the cross-checks that refuse inconsistent exports (Δ from ``grid.csv`` vs ``benefit.csv``, μ in
+  ``predictors.csv`` vs ``benefit.csv``, a filed H2 class that is not a threshold);
+* that every ``.tex`` references its own CSVs and only columns those CSVs have;
+* determinism: the same inputs give byte-identical files.
+"""
+
+import csv
+import dataclasses
+import importlib.util
+import io
+import math
+import re
+from pathlib import Path
+
+import pytest
+from fixtures import figure_exports as fx
+
+from jepa_mu.analysis import benefit, figures, frozen, scorecard
+from jepa_mu.analysis.robustness import CONTROLS
+from jepa_mu.analysis.secondary import T_B_ORDER
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def ex() -> figures.Exports:
+    return figures.exports_from_bytes(fx.export_bytes())
+
+
+@pytest.fixture(scope="module")
+def v():
+    return fx.verdicts()
+
+
+def records(table: figures.Table) -> list[dict]:
+    return [dict(zip(table.columns, row, strict=True)) for row in table.rows]
+
+
+def by_cell(table: figures.Table) -> dict[str, dict]:
+    return {r["cell_id"]: r for r in records(table)}
+
+
+def parsed(table: figures.Table) -> list[dict[str, str]]:
+    """The table as written: what pgfplots (or a reader) sees."""
+    return list(csv.DictReader(io.StringIO(table.to_bytes().decode("utf-8"))))
+
+
+def same(a: float, b: float) -> bool:
+    return (math.isnan(a) and math.isnan(b)) or a == b
+
+
+# --------------------------------------------------------------------------- reading
+
+
+def test_exports_need_the_constant_headers(tmp_path):
+    data = fx.export_bytes()
+    bad = data["benefit.csv"].replace(b"d_ci_lo", b"d_ci_low", 1)
+    with pytest.raises(ValueError, match="benefit.csv"):
+        figures.exports_from_bytes({**data, "benefit.csv": bad})
+    fx.write_exports(tmp_path)
+    (tmp_path / "predictors.csv").unlink()
+    with pytest.raises(FileNotFoundError, match="predictors.csv"):
+        figures.read_exports(tmp_path)
+
+
+def test_exports_refuse_a_ragged_row():
+    data = fx.export_bytes()
+    with pytest.raises(ValueError, match="grid.csv"):
+        figures.exports_from_bytes({**data, "grid.csv": data["grid.csv"] + b"a,b\n"})
+
+
+# --------------------------------------------------------------------------- F2
+
+
+def test_f2_keeps_every_cell_in_domain_then_dataset_order(ex):
+    t = figures.f2_benefit_grid(ex)
+    rows = records(t)
+    assert len(rows) == len(fx.grid_cells())  # incomplete and flagged cells are not dropped
+    pos = fx.positions()
+    want = []
+    for dom in frozen.DOMAIN_ORDER:
+        cells = [c for c in fx.grid_cells() if fx.domain_of(c) == dom]
+        datasets = sorted({c.split("__")[0] for c in cells}, key=lambda ds: pos[f"{ds}__b1"])
+        want += [f"{ds}__{b}" for ds in datasets for b in fx.BACKBONES]
+    assert [r["cell_id"] for r in rows] == want
+    # one heatmap row per dataset, one column per backbone, a gap between domains
+    assert [r["col"] for r in rows[:3]] == [0, 1, 2]
+    ys = sorted({r["row"] for r in rows})
+    assert len(ys) == sum(len(d) for d in fx.DOMAINS.values())
+    assert ys == sorted(ys) and len(set(ys)) == len(ys)
+
+
+def test_f2_carries_d_and_its_ci_exactly_and_marks_special_cells(ex):
+    rows = by_cell(figures.f2_benefit_grid(ex))
+    for b in fx.benefit_rows():
+        r = rows[b["cell_id"]]
+        assert same(r["d"], b["d"])
+        assert same(r["d_ci_lo"], b["d_ci_lo"]) and same(r["d_ci_hi"], b["d_ci_hi"])
+        assert r["resolvable"] == int(b["resolvable"])
+    assert rows[fx.FLAGGED]["flagged"] == 1 and rows[fx.FLAGGED]["flagged_k"] == 1
+    assert rows[fx.INCOMPLETE]["complete"] == 0 and rows[fx.INCOMPLETE]["label"] == "incomplete"
+    assert rows[fx.UNRESOLVABLE]["label"] == "unresolvable"
+    assert rows[fx.INF_CI]["d_ci_hi"] == math.inf
+    # and as written: NaN and inf in spellings pgfplots reads
+    written = {r["cell_id"]: r for r in parsed(figures.f2_benefit_grid(ex))}
+    assert written[fx.INCOMPLETE]["d_ci_lo"] == "nan"
+    assert written[fx.INF_CI]["d_ci_hi"] == "inf"
+    assert float(written["forda__b2"]["d"]) == rows["forda__b2"]["d"]  # repr round trip
+
+
+def test_f2_floor_reads_arm_levels_from_grid_csv(ex):
+    rows = by_cell(figures.f2_arm_floor(ex))
+    assert set(rows) == set(fx.grid_cells())
+    for b in fx.benefit_rows():
+        r = rows[b["cell_id"]]
+        assert r["arm_r_floor"] == b["arm_r_floor"]
+        assert r["arm_p_acc"] - r["arm_s_acc"] == pytest.approx(b["delta"], abs=1e-9)
+    runs = fx.arm_runs("forda__b1")
+    assert rows["forda__b1"]["arm_s_acc"] == pytest.approx(
+        sum(sum(r) / 3 for r in runs["sup"]) / 5, abs=1e-9
+    )
+    assert rows[fx.INCOMPLETE]["complete"] == 0  # partial levels, marked
+
+
+def test_f2_floor_refuses_a_grid_csv_that_disagrees_with_benefit_csv(ex):
+    data = fx.export_bytes()
+    rows = list(csv.DictReader(io.StringIO(data["grid.csv"].decode())))
+    for r in rows:
+        if r["cell_id"] == "adult__b3" and r["arm"] == "jepa" and r["checkpoint"] == "primary":
+            r["top1_acc"] = (
+                repr(float(r["top1_acc"]) + 0.01) if r["endpoint"] == "linear" else r["top1_acc"]
+            )
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=benefit.GRID_COLUMNS, lineterminator="\n")
+    w.writeheader()
+    w.writerows(rows)
+    bad = figures.exports_from_bytes({**data, "grid.csv": buf.getvalue().encode()})
+    with pytest.raises(ValueError, match="adult__b3"):
+        figures.f2_arm_floor(bad)
+
+
+# --------------------------------------------------------------------------- F3
+
+
+def test_f3_marks_one_panel_per_domain(ex):
+    rows = records(figures.f3_rank_transport(ex))
+    assert len(rows) == len(fx.grid_cells())
+    for r in rows:
+        assert r["panel"] == frozen.DOMAIN_ORDER.index(r["domain"])
+    panels = [r["panel"] for r in rows]
+    assert panels == sorted(panels)
+    cells = by_cell(figures.f3_rank_transport(ex))
+    assert cells[fx.FLAGGED]["flagged"] == 1
+    assert cells[fx.INCOMPLETE]["complete"] == 0  # kept, drawn hollow: out of the ranks
+    for b in fx.benefit_rows():
+        assert cells[b["cell_id"]]["mu"] == b["mu"]
+    # an infinite CI bound is carried as is and flagged, so the snippet labels it
+    assert math.isinf(cells[fx.INF_CI]["d_ci_hi"]) and cells[fx.INF_CI]["ci_unbounded"] == 1
+    assert {c for c, r in cells.items() if r["ci_unbounded"]} == {fx.INF_CI}
+
+
+def test_f3_summary_reads_h1_and_marks_undefined(v):
+    rows = records(figures.f3_rank_summary(v))
+    assert [r["key"] for r in rows] == [*frozen.DOMAIN_ORDER, "pooled"]
+    ts, audio, tab, pooled = rows
+    assert ts["rho"] == 0.6 and (ts["loo_lo"], ts["loo_hi"]) == (0.4, 0.8)
+    assert math.isnan(ts["ci_lo"])  # H1 files no per-domain CI
+    assert math.isnan(audio["rho"]) and audio["rho_text"] == "undefined"
+    assert (pooled["rho"], pooled["ci_lo"], pooled["ci_hi"]) == (0.42, 0.05, 0.71)
+    assert tab["rho_text"] == "0.30"
+    assert [r["row"] for r in rows] == [0, 1, 2, 3] and audio["label_x"] == 0.0
+
+
+# --------------------------------------------------------------------------- F4
+
+
+def test_f4_orders_by_frac_unstable_and_places_the_filed_threshold(ex):
+    t = figures.f4_sign_prediction(ex, fx.predictions())
+    rows = records(t)
+    ts = [r for r in rows if r["domain"] == "ts"]
+    # ties (forda__b3 and elecdev__b2 at 1.0) break by cell id, bytewise
+    assert [r["cell_id"] for r in ts] == [
+        "forda__b1",
+        "elecdev__b1",
+        "forda__b2",
+        "elecdev__b3",
+        "elecdev__b2",
+        "forda__b3",
+    ]
+    assert [r["rank"] for r in ts] == [1, 2, 3, 4, 5, 6]
+    assert [r["predicted_positive"] for r in ts] == [0, 0, 0, 1, 1, 1]
+    th = {r["domain"]: r for r in records(figures.f4_sign_threshold(ex, fx.predictions()))}
+    assert th["ts"]["boundary"] == 3.5 and th["ts"]["theta_star"] == frozen.THETA_STAR["ts"]
+    assert th["audio"]["boundary"] == 1.5
+    # the hybrid interval, not the percentile CI, is the sign call's interval
+    cells = by_cell(t)
+    b = {r["cell_id"]: r for r in fx.benefit_rows()}["adult__b3"]
+    assert (cells["adult__b3"]["hybrid_lo"], cells["adult__b3"]["hybrid_hi"]) == (
+        b["delta_hybrid_lo"],
+        b["delta_hybrid_hi"],
+    )
+    assert cells[fx.UNRESOLVABLE]["resolvable"] == 0
+
+
+def test_f4_refuses_filed_classes_that_are_not_a_threshold(ex):
+    preds = fx.predictions()
+    for p in preds:
+        if p["cell_id"] == "forda__b1":
+            p["h2_predicted_positive"] = "true"  # the lowest ts cell, filed positive
+    with pytest.raises(ValueError, match="ts"):
+        figures.f4_sign_prediction(ex, preds)
+    with pytest.raises(ValueError, match="sc35__b2"):
+        figures.f4_sign_prediction(ex, [p for p in fx.predictions() if p["cell_id"] != "sc35__b2"])
+
+
+def test_f4_summary_names_each_domain_status(v):
+    rows = {r["domain"]: r for r in records(figures.f4_sign_summary(v))}
+    assert rows["ts"]["status"] == "scored" and rows["ts"]["ba"] == 0.83
+    assert (rows["ts"]["ba_ci_lo"], rows["ts"]["ba_ci_hi"]) == (0.6, 1.0)
+    assert rows["audio"]["status"] == "excluded one sided" and math.isnan(rows["audio"]["ba"])
+    assert rows["tab"]["status"] == "not scored"
+
+
+# --------------------------------------------------------------------------- F5
+
+
+def test_f5_joins_slopes_and_d_and_keeps_the_anchors_as_context(ex):
+    rows = by_cell(figures.f5_mediator_chain(ex))
+    assert fx.DROPPED not in rows  # a gate-3-dropped slot is in no figure
+    assert set(rows) == {*fx.grid_cells(), *fx.ANCHORS}
+    for a in fx.ANCHORS:
+        assert rows[a]["role"] == "anchor" and rows[a]["panel"] == 3 and math.isnan(rows[a]["d"])
+    b = {r["cell_id"]: r for r in fx.benefit_rows()}
+    for c in fx.grid_cells():
+        assert rows[c]["role"] == "grid" and same(rows[c]["d"], b[c]["d"])
+    assert math.isnan(rows[fx.INCOMPLETE]["early_rank_slope"])
+    assert rows[fx.FLAGGED]["flagged"] == 1
+
+
+def test_f5_refuses_mu_that_differs_between_exports():
+    data = fx.export_bytes()
+    bad = data["predictors.csv"].replace(b",true,110,", b",true,111,", 1)
+    assert bad != data["predictors.csv"]
+    with pytest.raises(ValueError, match="unstable_count"):
+        figures.f5_mediator_chain(figures.exports_from_bytes({**data, "predictors.csv": bad}))
+
+
+def test_f5_strip_reads_h4_per_domain_and_link(v):
+    rows = records(figures.f5_links(v))
+    assert len(rows) == 3 * 3
+    got = {(r["domain"], r["link"]): r for r in rows}
+    assert got[("ts", "L1")]["status"] == "holds" and got[("ts", "L1")]["rho"] == 0.8
+    assert got[("audio", "L2")]["status"] == "undefined"
+    assert got[("tab", "mediation")]["status"] == "holds"
+    loc = {r["domain"]: r["localizing"] for r in rows}
+    assert loc == {"ts": "mechanism null", "audio": "none", "tab": "scoping null"}
+
+
+# --------------------------------------------------------------------------- F6, F7, F8
+
+
+def test_f6_tables_read_h3(v):
+    shares = records(figures.f6_variance_shares(v))
+    assert [r["quantity"] for r in shares] == ["main", "backbone", "dataset", "interaction"]
+    assert (shares[0]["share"], shares[0]["ci_lo"], shares[0]["ci_hi"]) == (0.7, 0.45, 0.88)
+    assert shares[1]["share"] == 0.2 and shares[3]["ci_hi"] == 0.5
+    order = records(figures.f6_backbone_order(v))
+    ts = [r for r in order if r["domain"] == "ts"]
+    assert [r["backbone"] for r in ts] == list(T_B_ORDER)
+    assert [r["x"] for r in ts] == [0, 1, 2]
+    assert {r["order"] for r in ts} == {"match"}
+    assert {r["order"] for r in order if r["domain"] == "tab"} == {"undefined"}
+    assert {r["order"] for r in order if r["domain"] == "audio"} == {"mismatch"}
+
+
+def test_f7_reads_h5_in_control_order(v):
+    rows = records(figures.f7_controls(v))
+    assert [r["control"] for r in rows] == list(CONTROLS)
+    c4 = rows[CONTROLS.index("C4")]
+    assert math.isnan(c4["delta_rho"]) and c4["dropped"] == "audio"
+    assert rows[0]["bound"] == 0.1 and rows[0]["dropped"] == "none"
+
+
+def test_f8_anchor_and_smoke(ex, v):
+    rows = by_cell(figures.f8_anchor(ex, v.anchor))
+    assert set(rows) == set(fx.ANCHORS)
+    assert (rows[fx.ANCHORS[1]]["ci_lo"], rows[fx.ANCHORS[1]]["ci_hi"]) == (-0.1, 2.4)
+    no_ci = by_cell(figures.f8_anchor(ex, None))
+    assert math.isnan(no_ci[fx.ANCHORS[0]]["ci_lo"])
+    smoke = records(figures.f8_smoke(fx.smoke()))
+    mulo = [r for r in smoke if r["run"] == "mulo"]
+    assert [r["step"] for r in mulo] == list(range(21))  # sorted, one per step
+    assert next(r for r in mulo if r["step"] == 8)["rankme_c"] == 50.0 - 3.0 * 2  # first logged
+
+
+# --------------------------------------------------------------------------- tex
+
+
+_COLUMN_REFS = (
+    re.compile(r"\\thisrow\{([A-Za-z0-9_]+)\}"),
+    re.compile(r"\b(?:x|y|meta|x error|y error)=([A-Za-z0-9_]+)\b"),
+)
+
+
+def _figs(ex, v):
+    return figures.build(ex, predictions=fx.predictions(), verdicts=v, smoke=fx.smoke())
+
+
+def test_every_tex_plots_its_own_csvs_and_only_their_columns(ex, v):
+    figs = _figs(ex, v)
+    assert [f.stem for f in figs] == [
+        "f2_benefit_grid",
+        "f2b_arm_floor",
+        "f3_rank_transport",
+        "f4_sign_prediction",
+        "f5_mediator_chain",
+        "f6_variance",
+        "f7_controls",
+        "f8_anchor_smoke",
+    ]
+    # tables whose few values the snippet types in (a threshold line, a note) instead of plotting;
+    # the snippet still names them in a comment, so the CSV stays the record of what is drawn
+    inlined = {"f4_sign_threshold.csv", "f4_sign_summary.csv"}
+    for f in figs:
+        names = {t.name for t in f.tables}
+        plotted = set(re.findall(r"\]\s*\{\\jepafigdir/([A-Za-z0-9_]+\.csv)\}", f.tex))
+        noted = set(
+            re.findall(r"% values inlined from \{\\jepafigdir/([A-Za-z0-9_]+\.csv)\}", f.tex)
+        )
+        assert plotted == names - inlined, f.stem  # no foreign file is read
+        assert noted == names & inlined, f.stem
+        for t in f.tables:
+            # every \addplot table block on this file names only this file's columns
+            for block in re.findall(r"table\s*\[([^\]]*)\]\s*\{\\jepafigdir/" + t.name, f.tex):
+                for pat in _COLUMN_REFS:
+                    for col in pat.findall(block):
+                        assert col in t.columns, (f.stem, t.name, col)
+        cols = {c for t in f.tables for c in t.columns}
+        for col in _COLUMN_REFS[0].findall(f.tex):
+            assert col in cols, (f.stem, col)
+        assert "Caption draft" in f.tex and f.caption.strip()
+        # every horizontal zero line comes with an unmarked row at 0, so 0 is inside the y range
+        assert f.tex.count(r"\jfhline{jf zero}{0}") == f.tex.count("y expr=0"), f.stem
+
+
+def test_f4_types_in_exactly_the_threshold_and_note_values(ex, v):
+    f4 = next(f for f in _figs(ex, v) if f.stem == "f4_sign_prediction")
+    by_name = {t.name: t for t in f4.tables}
+    th = records(by_name["f4_sign_threshold.csv"])
+    lines = re.findall(r"\\jfvline\{jf bar\}\{([0-9.]+)\}", f4.tex)
+    assert [float(x) for x in lines] == [r["boundary"] for r in th]
+    for r in th:
+        assert f"{r['theta_star']:.4f}" in f4.tex
+    for r in records(by_name["f4_sign_summary.csv"]):
+        assert "{" + r["note"] + "}" in f4.tex
+
+
+def test_figures_without_verdicts_drop_only_the_verdict_layers(ex):
+    figs = {f.stem: f for f in figures.build(ex, predictions=fx.predictions())}
+    assert set(figs) == {
+        "f2_benefit_grid",
+        "f2b_arm_floor",
+        "f3_rank_transport",
+        "f4_sign_prediction",
+        "f5_mediator_chain",
+        "f8_anchor_smoke",
+    }
+    assert [t.name for t in figs["f3_rank_transport"].tables] == ["f3_rank_transport.csv"]
+    assert [t.name for t in figs["f8_anchor_smoke"].tables] == ["f8_anchor.csv"]
+
+
+def test_text_cells_are_pgfplots_safe(ex, v):
+    for f in _figs(ex, v):
+        for t in f.tables:
+            for row in parsed(t):
+                for cell in row.values():
+                    assert cell and not set(cell) & set(',"%#&$^~\\{}'), (t.name, cell)
+    with pytest.raises(ValueError, match="TeX"):
+        figures.Table("x.csv", ("a",), (("a,b",),)).to_bytes()
+
+
+# --------------------------------------------------------------------------- determinism + write
+
+
+def test_output_is_byte_identical_across_runs(tmp_path, ex, v):
+    a = figures.write(_figs(ex, v), tmp_path / "a")
+    again = figures.exports_from_bytes(fx.export_bytes())
+    b = figures.write(_figs(again, fx.verdicts()), tmp_path / "b")
+    assert [p.name for p in a] == [p.name for p in b]
+    for pa, pb in zip(a, b, strict=True):
+        assert pa.read_bytes() == pb.read_bytes(), pa.name
+    assert "figures-preview.tex" in {p.name for p in a}
+
+
+def test_write_refuses_a_directory_with_foreign_files(tmp_path, ex):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "f6_variance.tex").write_text("stale\n")
+    with pytest.raises(ValueError, match="f6_variance.tex"):
+        figures.write(figures.build(ex, predictions=fx.predictions()), out)
+
+
+# --------------------------------------------------------------------------- the tool
+
+
+def _tool():
+    spec = importlib.util.spec_from_file_location("tool_figures", REPO / "tools" / "figures.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_tool_writes_from_exports_and_refuses_bad_paths(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(frozen, "load_predictions", lambda: fx.predictions())
+    tool = _tool()
+    src = fx.write_exports(tmp_path / "results")
+    out = tmp_path / "figs"
+    assert tool.main(["--in", str(src), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out.split()
+    assert (out / "f2_benefit_grid.tex").is_file() and str(out / "f2_benefit_grid.csv") in printed
+    assert not (out / "f6_variance.tex").exists()  # no --root: no verdict layers
+    assert tool.main(["--in", str(src), "--out", str(src)]) == 2
+    (src / "grid.csv").unlink()
+    assert tool.main(["--in", str(src), "--out", str(tmp_path / "other")]) == 1
+
+
+def test_tool_root_adds_the_verdict_layers_from_the_same_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(frozen, "load_predictions", lambda: fx.predictions())
+    tool = _tool()
+    src = fx.write_exports(tmp_path / "root" / "results")
+    seen = {}
+
+    def fake_exports(inputs, out_dir):
+        seen["exports"] = Path(out_dir)
+        return [Path(fx.write_exports(Path(out_dir))) / n for n in scorecard.EXPORTS]
+
+    monkeypatch.setattr(scorecard, "load_inputs", lambda **kw: seen.setdefault("load", kw))
+    monkeypatch.setattr(scorecard, "exports", fake_exports)
+    monkeypatch.setattr(scorecard, "evaluate", lambda inputs: fx.verdicts())
+    monkeypatch.setattr(
+        tool.p1, "read_snapshots", lambda path: fx.smoke()[path.parent.name.rsplit("-", 1)[1]]
+    )
+    out = tmp_path / "figs"
+    root = tmp_path / "root"
+    assert tool.main(["--in", str(src), "--out", str(out), "--root", str(root)]) == 0
+    assert seen["load"]["results_csv"] == root / "results" / "results.csv"
+    assert not seen["exports"].is_relative_to(root)  # regenerated aside, never into results/
+    assert (out / "f6_variance.tex").is_file() and (out / "f8_smoke.csv").is_file()
+    # exports that are not what the root regenerates: refused, nothing mixed
+    stale = fx.export_bytes()["benefit.csv"].replace(b"forda", b"fordb")
+    (src / "benefit.csv").write_bytes(stale)
+    assert tool.main(["--in", str(src), "--out", str(tmp_path / "f2"), "--root", str(root)]) == 1
+
+
+def test_fixture_verdicts_are_the_real_type(v):
+    # the synthetic verdicts are a real scorecard.Verdicts, so a field rename breaks this test
+    assert dataclasses.is_dataclass(v) and isinstance(v, scorecard.Verdicts)
