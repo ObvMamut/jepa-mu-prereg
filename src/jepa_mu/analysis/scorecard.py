@@ -55,7 +55,7 @@ the table's order. RD-B10 reads each row's condition off the owners' verdict fie
    the theory's home-regime behaviour: early-rank-slope CIs above 0 on the CIFAR-100 anchors,
    the image setting of the source paper's I-JEPA experiments. That reduces, but does not rule out,
    an implementation fault behind a failing L1 in another domain (the paper's reading: outline
-   B3, Methods §4.2.7; Task X102, C4). Without anchor OK even that is missing, so the row does
+   B3, Methods §4.1.1; Task X102, C4). Without anchor OK even that is missing, so the row does
    not apply and a note says why (anchor OK false, or not evaluable).
 2. *L1 holds, L2 fails*: some domain's localizing call is the mechanism null.
 3. *H1+H2 pass, H5 passes*.
