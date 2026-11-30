@@ -3,7 +3,8 @@
 This page is the how-to and the why for the paper's figures. The figure *plan* (what each
 figure must show, and for which hypothesis) is `docs/paper/outline.md` §5, with the experiment →
 section → figure map in §3.3. The code is `src/jepa_mu/analysis/figures.py` (one function per
-figure, plus a writer) and the thin entrypoint `tools/figures.py`. The tests are
+figure, the `--root` integrity check `verdict_layers`, and a writer) and the thin entrypoint
+`tools/figures.py`, which only parses arguments and prints refusals. The tests are
 `tests/analysis/test_analysis_figures.py`, on the synthetic exports in
 `tests/fixtures/figure_exports.py`.
 
@@ -51,12 +52,18 @@ flowchart LR
   end
   SC["python -I -m jepa_mu.analysis.scorecard<br/>(final scorecard, P7)"]
   EX["results/grid.csv<br/>results/benefit.csv<br/>results/predictors.csv"]
+  MD["results/scorecard.md<br/>(the committed report)"]
+  B["bytes of the three exports<br/>(read once)"]
   T["tools/figures.py --in results --out DIR [--root .]"]
-  V["scorecard.Verdicts<br/>(re-evaluated with --root)"]
+  VL["figures.verdict_layers<br/>regenerate exports, compare to the bytes;<br/>render verdicts, compare to scorecard.md"]
   OUT["DIR/*.csv + DIR/*.tex<br/>DIR/figures-preview.tex"]
   TEX["paper .tex<br/>\input{DIR/f3_rank_transport.tex}"]
-  R --> SC --> EX --> T
-  R -. "--root" .-> V --> T
+  R --> SC --> EX --> B --> T
+  SC --> MD
+  R -. "--root" .-> VL
+  B -. "--root" .-> VL
+  MD -. "--root" .-> VL
+  VL -. "Verdicts" .-> T
   P --> T
   S -. "--root" .-> T
   T --> OUT --> TEX
@@ -70,18 +77,38 @@ There are two layers, and the split exists for a reason.
   `scorecard.PREDICTOR_COLUMNS`), so a renamed or reordered column is refused instead of being
   silently mis-plotted.
 - **The verdict layers** are F3's ρ panel, F4's balanced-accuracy notes, F5's per-link strip,
-  F6, F7, and the anchor CIs in F8. The exports do not carry these statistics. They exist only in
-  the `scorecard.Verdicts` object that `scorecard.evaluate` returns. With `--root`, the tool
-  re-evaluates them from the same inputs the scorecard read. It first regenerates the three
-  exports into a temporary folder and refuses to continue unless they are byte-identical to the
-  ones in `--in`. That check guarantees the marks and the verdicts come from **one** grid, never
-  from a stale export next to fresh verdicts.
+  F6, F7, and the anchor CIs and notes in F8. The exports do not carry these statistics. They
+  exist only in the `scorecard.Verdicts` object that `scorecard.evaluate` returns. With
+  `--root`, `figures.verdict_layers` re-evaluates them from the same inputs the scorecard read,
+  and binds them twice before any figure uses them:
+  1. **To the marks.** It regenerates the three exports into a temporary folder and refuses
+     unless each is byte-identical to the bytes the marks were parsed from. The tool reads `--in`
+     exactly **once**; those same bytes are parsed, hashed into each snippet's header, and
+     compared here. (A second read of the folder would leave a window: a scorecard rewriting
+     `results/` between the two reads could put fresh verdicts beside stale marks, and the check
+     would pass.)
+  2. **To the paper's report.** It renders those verdicts with `scorecard.render` and refuses
+     unless the result equals the committed `results/scorecard.md` byte for byte (the final
+     render records no time, so this is exact). Without this, the figures would show a
+     *re-derivation*: if the analysis code changed after the scorecard was committed, a figure
+     could disagree with the numbers in the paper's tables and nothing would say so.
+
+  Together these guarantee the marks, the verdict layers and the reported scorecard come from
+  **one** grid and **one** version of the code.
 
 **Assembly only.** `figures.py` computes no statistic, compares nothing against a threshold and
 recomputes no CI. Each number is taken from the module that owns it. There is one exception. F2's
 floor panel needs the Arm P and Arm S mean accuracies, which the exports don't carry. The code
 computes them with `stats.arm_mean`, the same function the benefit module uses, and refuses the
 exports unless P − S equals the exported Δ to within 1e-9.
+
+**The smoke logs are a hard dependency of `--root` (recorded, not changed).** `--root` also
+reads the smoke pair's `mediators.jsonl` for F8's left panel, and a missing or empty log refuses
+the whole `--root` run, so F3's ρ panel, F4's notes, F5's strip, F6 and F7 would be lost over a
+context-only panel. The review suggested decoupling them; the ruling for now is to keep the
+dependency and document it. The smoke pair are P1 runs (`runner.p1.SMOKE_RUN_IDS`), so their
+logs are in `runs/` long before the final scorecard, and in practice they exist. If one is ever lost, the marks-only run (step 2' below)
+still works, and the decoupling is a small change to `tools/figures.py`.
 
 ## 3. Regenerating the figures
 
@@ -91,7 +118,8 @@ Run these from the repository root, once the final scorecard has written its exp
 # 1. the final scorecard writes results/scorecard.md and the three exports
 uv run --frozen python -I -m jepa_mu.analysis.scorecard
 
-# 2. the figures, with every verdict layer (re-runs the scorecard's bootstraps: CPU only)
+# 2. the figures, with every verdict layer (re-runs the scorecard's bootstraps: CPU only;
+#    refuses unless the exports and results/scorecard.md are exactly what step 1 wrote)
 CUDA_VISIBLE_DEVICES= uv run --frozen python -I tools/figures.py --in results --out <DIR> --root .
 
 # 2'. marks only (no verdict layers: F6 and F7 are left out, the other figures lose their
@@ -108,7 +136,7 @@ The tool's rules, and the reason for each:
 |---|---|
 | `--out` must not be `--in` | The exports are inputs; the figures folder is output. Mixing them is how an export gets overwritten. |
 | `--out` must be empty, or hold only files this run writes | A figure left from an earlier run on other data (say F6 from a `--root` run) would otherwise sit beside fresh ones and look current. This is also why the preview's `.aux/.log/.pdf` go to `-output-directory`: a stale PDF next to new CSVs is exactly the confusion the rule prevents. |
-| Exit 1 with the reason | A missing or refused input (bad header, a ragged row, a Δ mismatch, exports that `--root` does not regenerate, an empty smoke log). |
+| Exit 1 with the reason | A missing or refused input: an export with a bad header, a ragged row or no data row, a Δ mismatch, filed H2 classes that disagree with the frozen θ\*, exports that `--root` does not regenerate, a `results/scorecard.md` that is missing or is not the render of these verdicts, a missing or empty smoke log. |
 | Exit 2 | A usage error. |
 | Byte-identical output for the same inputs | Rows follow `DOMAIN_ORDER` and the cells.csv position, floats are written with `repr`, and no timestamp is recorded. A regenerated figure diffs clean unless the data changed. Each snippet's header names the sha256-12 of the exports it was built from. |
 
@@ -165,11 +193,13 @@ skill's reserved status palette, and they always come with a word.
 | Green / amber / red with a word | F5 strip: holds / indeterminate / fails | Status colours are reserved for status. They always come with the status **word**, never colour alone. Any other reading is a hollow grey ring with its word. |
 | Solid thin grey line | Zero | Zero is a reference, not data, so it stays recessive. Every panel with a zero line also includes 0 in its y range, so the line is never off the axis and the reader always sees where 0 is. |
 | Dashed line | A pre-registered threshold (H1's ρ ≥ 0.5, H2's θ\*, H3's 60 %, H5's 0.10 margin) | Dashed means "a bar we committed to before seeing data". |
-| Triangle | A cell with a degenerate-flagged Arm P run | It stays in every statistic, so it stays in every figure, marked. A collapsed representation is exactly what low μ predicts (04 §7). |
+| Triangle (F3, F5); † (F2, F2b, F4) | A cell with a degenerate-flagged Arm P run | It stays in every statistic, so it stays in every figure that draws it, marked. A collapsed representation is exactly what low μ predicts (04 §7). A test requires every table with a `flagged` column to have a plot that selects `flagged==1`. |
 | Hollow circle (cross in F4) | An incomplete cell (a run failed and could not be completed) | The rank statistics drop it. The reader should see what was dropped. |
 | Filled vs hollow (F4) | Sign-resolvable vs not | Shape, not colour, so it survives greyscale. |
 | Heavy outline (F2) | A sign-resolvable cell | The same distinction, in a heatmap. |
-| "CI unbounded" label | A bootstrap CI with an infinite bound | pgfplots silently drops the infinite side of an error bar. A short one-sided bar would look *more* precise than the truth, so the CI is labelled instead. |
+| "CI unbounded" label | A finite d whose bootstrap CI has an infinite bound | pgfplots silently drops the infinite side of an error bar. A short one-sided bar would look *more* precise than the truth, so the CI is labelled instead. |
+| "d = ±∞ (G10)" at the panel edge (F3, F5); neutral labelled tile (F2) | A complete cell whose two arms are each constant: s_pooled = 0, so d = ±∞ | It ranks at its extreme, so it **is** in every ρ. pgfplots discards an infinite coordinate, so drawn naively the cell would vanish from the figure while still moving the statistic. It is drawn at `d_edge`, 15 % of the panel's finite span beyond its finite extent, and labelled; F2 gives it a grey tile, since no colour on a bounded scale means ∞. |
+| Log x-axis with round ticks (F3, F5) | The filed μ count, when every μ is positive | See F3 below. |
 
 A gate-3-dropped slot (`in_grid = false`, not an anchor) appears in no figure. The anchors appear
 only as context (F5, F8).
@@ -180,7 +210,10 @@ The CSV columns are in the file headers. This section covers what each figure sh
 that form, and where it differs from the outline. Each snippet's header carries a **caption
 draft**. Every draft is hedged: it states what the marks are and what the pre-registered reading
 would be, and it holds under every outcome branch of outline §4 (B1–B7). Under a null branch,
-the same figure is the evidence.
+the same figure is the evidence. Every threshold a caption states is formatted from `frozen`
+(or from the module that owns it: `confirm._MIN_DOMAINS`, `robustness.H5_BOUND_PCTL`), never
+retyped, so an amendment to `frozen.py` cannot leave a caption behind; a test checks each
+caption for its formatted constants.
 
 ### F1: design schematic (not generated)
 
@@ -191,14 +224,20 @@ F1 is a hand-drawn schematic with no data (outline §5). It belongs in the paper
 - **Shows:** every grid cell as one heatmap tile: rows are datasets grouped by domain (a gap
   between domains), columns are backbones b1–b3. Each tile shows the colour for d, the printed
   d and its 95 % CI, a heavy outline if it is sign-resolvable, † if flagged, and an empty tile
-  labelled "incomplete".
+  labelled "incomplete". A cell with d = ±∞ (G10) gets a neutral grey tile labelled
+  "d = +∞ / −∞, G10" instead of a colour.
+- **One layout rule:** F2 and F2b place rows with the same function (`_grouped_rows`: one row
+  per dataset or cell, half a row of gap between consecutive non-empty domains), and F2 reads its
+  tick labels and domain spans from the table it plots, so labels and tiles cannot drift apart.
+  Dataset names are escaped for every TeX special before they are typeset.
 - **Why a heatmap with printed values:** the grid *is* the artifact. A reader should see all
   cells at once and be able to read any value exactly. Colour gives the pattern; the text gives
   the number.
 - **F2b (the Arm R floor)** is a separate dot plot instead of the outline's inset. Per cell, it
   shows the Arm P mean and the Arm S mean in points on one accuracy axis, with the Arm R floor
-  as a tick. Comparing levels needs a common axis; an inset per domain would crowd the heatmap
-  and give each domain its own scale. The floor is context only and enters no test.
+  as a tick, and a † beside the Arm P dot of a flagged cell. Comparing levels needs a common
+  axis; an inset per domain would crowd the heatmap and give each domain its own scale. The floor
+  is context only and enters no test.
 
 ### F3: H1, within-domain rank transport (`f3_rank_transport`)
 
@@ -208,23 +247,54 @@ F1 is a hand-drawn schematic with no data (outline §5). It belongs in the paper
 - **Why a horizontal forest for the ρ panel:** it gives one row per domain, the labels read
   horizontally, and each printed value has its own row. A vertical layout needed rotated labels
   that collided.
-- **Differs from the outline:** the outline asks for a "within-domain Spearman + CI per
-  panel". H1 files **no per-domain CI**: `H1Result` carries only the pooled CI. The per-domain
-  whisker is therefore the **leave-one-dataset-out range** (`h1_leverage`, report-only), and
-  the caption says so. Adding a per-domain CI would need a new statistic in the scorecard, not a
-  figure change.
+- **Why a log μ axis (review M16):** H1 reads only ranks, so the axis must show the rank order
+  faithfully, and it should also let the reader see the filed values. Filed μ spans about two
+  decades across datasets (≈1.8k to ≈262k), and within a dataset b3 is about twice b1. On a linear
+  axis every panel bunches by dataset: the cells of the small-μ datasets pile up at the left
+  edge, so their order, the very thing H1 tests, is unreadable. A log axis is monotone, so
+  left-to-right is still exactly the rank order Spearman uses, and the spacing becomes readable.
+  The alternative, a rank axis, was rejected: it throws away the filed values, and an incomplete
+  cell (drawn hollow, out of the ranks) has no rank to be placed at. The log axis is used only
+  when every μ in the figure is positive, since a μ of 0 has no logarithm and would be dropped
+  silently; otherwise the axis is linear. Ticks are round values chosen per panel (decades if two
+  fit, else 1-3 steps, else 1-2-5 steps bracketing the data), because pgfplots alone labels a
+  narrow log panel with fractional decades such as "159".
+- **Infinite d:** a cell with d = ±∞ (G10) is drawn at the panel edge with a "d = ±∞ (G10)"
+  label, as a dot or a triangle as its flag says (see §5). It stays visible as long as it stays
+  in ρ.
+- **Differs from the outline:**
+  - The outline asks for a "within-domain Spearman + CI per panel". H1 files **no per-domain
+    CI**: `H1Result` carries only the pooled CI. The per-domain whisker is therefore the
+    **leave-one-dataset-out range** (`h1_leverage`, report-only), and the caption says so.
+    Adding a per-domain CI would need a new statistic in the scorecard, not a figure change.
+  - The outline's "summary band" is drawn as one dot with its CI per row (each domain's ρ, then
+    the pooled ρ). A band suggests a continuum; these are a few separate estimates, and a dot
+    with a whisker is the standard form for that.
 
 ### F4: H2, sign prediction (`f4_sign_prediction`)
 
 - **Shows:** per domain, cells ordered by their filed `frac_unstable`, with Δ and its hybrid
   95 % interval (the interval that decides resolvability). A dashed line marks the frozen θ\*, and
-  each side is labelled "pred. −" / "pred. +". The note under each panel gives the balanced
-  accuracy with its CI, or the pre-registered reason the domain is not scored.
+  each side is labelled "pred. −" / "pred. +". † marks a flagged cell. The note under each panel
+  always gives **k of n resolvable** (the outline's "unresolvable cells greyed, counted"; drawn
+  with or without verdicts), then, with verdicts, the balanced accuracy with its CI, or the
+  pre-registered reason the domain is not scored: excluded as one-sided, excluded by the edge
+  rule (no resolvable cell, or all of one true sign), under `H2_MIN_SCORED` resolvable, or no
+  grid cell at all.
 - **Why the boundary comes from the filed classes:** the line sits between the last
   predicted-negative and the first predicted-positive cell. Those classes are read **as filed**
   from `prereg/predictions-v1.csv`, never recomputed. If the filed classes are not a clean
   threshold on that ordering, the code refuses the input rather than drawing a misleading line.
-  The printed θ\* value comes from `frozen.THETA_STAR`.
+  The printed θ\* value comes from `frozen.THETA_STAR`, so a second guard makes sure the two
+  describe one threshold: every filed `theta_star_domain` must equal `frozen.THETA_STAR`, and
+  every filed class must equal `frac_unstable >= θ*_dom` (07 D13's rule). A disagreement is
+  refused, never reclassified. The real `prereg/predictions-v1.csv` passes this check (all
+  primary and alternate rows were checked).
+- **The caption's decision sentence follows the code:** H2's checks are applied in the order of
+  `confirm._h2_verdict` (underpowered, then falsified, then pass, else not supported; the first
+  that applies is reported). The caption is assembled from `figures.H2_RULES`, and a test derives
+  the order from `_h2_verdict` itself, on inputs that satisfy two outcomes at once, and pins
+  `H2_RULES` to it.
 - **Inlined tables:** the threshold position and the notes are only a few numbers, so they are
   typed into the snippet. Their CSVs (`f4_sign_threshold.csv`, `f4_sign_summary.csv`) are still
   written and are named in a `% values inlined from` comment. A test pins that the typed-in
@@ -238,6 +308,8 @@ F1 is a hand-drawn schematic with no data (outline §5). It belongs in the paper
   reading per domain: L1, L2, mediation, and the localizing call.
 - **Why a strip of words:** under a null branch the strip *is* the localization result (outline
   §5). Words with status colours read in greyscale and in a sentence.
+- The μ axes (top row and the anchors panel) are logarithmic under the same rule as F3, and an
+  infinite d in the L2 row is drawn at the panel edge, labelled, as in F3.
 
 ### F6: H3, variance decomposition (`f6_variance`; verdicts only)
 
@@ -247,15 +319,24 @@ F1 is a hand-drawn schematic with no data (outline §5). It belongs in the paper
   match; the panel title says match / mismatch / undefined.
 - **Why dots with CIs instead of stacked bars:** stacked bars can't carry a CI per component,
   and the reader can't compare the middle segments. One dot per share on a common 0–1 axis can.
-- **Differs from the outline:** the outline asks for "one bar per domain + pooled". H3's shares
-  are computed **on the full grid only** (`H3Result.shares`). There is no per-domain
-  decomposition to plot. As with F3, that would be a new statistic.
+- **Differs from the outline:**
+  - The outline asks for "one bar per domain + pooled". H3's shares are computed **on the full
+    grid only** (`H3Result.shares`). There is no per-domain decomposition to plot. As with F3,
+    that would be a new statistic.
+  - The outline lists a "seed error" share. H3's shares are shares of **non-seed** variance, so
+    seed error is not one of them (it is what the per-cell means average over). The figure plots
+    the statistic H3 tests; adding seed error would change the denominator and the meaning of
+    the 60 % bar.
+- The caption names both falsifiers: an interaction share above the combined main effects, and
+  a mismatch in at least two domains when H1 passes (RD-B6).
 
 ### F7: H5, controls (`f7_controls`; verdicts only)
 
 - **Shows:** a forest plot, one row per control C1–C6, with the paired-bootstrap Δρ and a whisker
   to its one-sided 90 % lower bound. A solid line marks 0 and a dashed line marks the 0.10 margin.
-  A domain dropped for a constant control is noted at right.
+  A domain dropped for a constant control is noted at right, and so is a defined Δρ̂ whose bound
+  is undefined (every replicate discarded): without the note, a dot with no whisker would read
+  as a very tight bound.
 - **Why a forest plot:** it is the standard form for "several estimates against one reference",
   and it reads at a glance which controls clear the margin.
 
@@ -264,6 +345,10 @@ F1 is a hand-drawn schematic with no data (outline §5). It belongs in the paper
 - **Shows:** left, the centred-RankMe trajectories of the `-mulo`/`-muhi` smoke pair, labelled
   directly at the line ends (needs `--root`, which reads `runs/`). Right, the anchor cells'
   early-rank slope with the 95 % CI where anchor OK was evaluated (needs verdicts).
+- An anchor with no early-rank slope (ladder item 1 dropped its runs) has no mark. It is left
+  out of the panel rather than shown as an empty tick, and named in a note under the figure,
+  followed by the scorecard's `anchor_notes` (which anchors anchor OK read, and why it is not
+  evaluated when it is not), escaped for TeX.
 - **The caption states the limits:** this is a sanity check, not a reproduction of the
   theory's boundary. Code validity rests on the oracle comparison and the audits (App. D).
 - If a run logged a step twice, the **first logged** value is plotted, so a re-logged step
@@ -281,7 +366,8 @@ The tests never touch a real result. They do not read `results/results.csv`,
 `results/interim/` or `runs/`. The fixture builds fake exports **from the column constants
 themselves**. It has 15 cells over five datasets and three backbones, plus two anchors and one
 gate-3-dropped slot, and it includes every special case: a flagged cell, an incomplete cell, a
-non-resolvable cell, a CI with an infinite bound, and a domain whose ρ is undefined. It also
+non-resolvable cell, a CI with an infinite bound, a cell with d = +∞ (constant arms), and a
+domain whose ρ is undefined. Its filed H2 classes follow 07 D13's rule with the frozen θ\*. It also
 includes a complete made-up `scorecard.Verdicts` (checked to be the real type) and a smoke log
 with a duplicated step.
 
@@ -290,21 +376,38 @@ What the tests pin:
 - **Transforms:** row order, ties and their tie-break, columns, CIs carried through exactly,
   flagged and incomplete cells kept and marked, the dropped slot excluded, and anchors only as
   context.
-- **Refusals:** a wrong header, a ragged row, P − S ≠ Δ, μ differing between exports, filed H2
-  classes that are not a threshold, a missing filed row, text a pgfplots CSV cannot hold, and a
-  foreign file in `--out`.
+- **Refusals:** a wrong header, a ragged row, an export with no data row, P − S ≠ Δ, μ differing
+  between exports, filed H2 classes that are not a threshold or disagree with the frozen θ\*, a
+  missing filed row, text a pgfplots CSV cannot hold, and a foreign file in `--out`.
 - **Snippets:** each `.tex` plots exactly its own CSVs (F4's two inlined tables are named in a
   comment instead), every column it names exists, every zero line comes with 0 in range, and
-  every snippet carries a caption draft.
+  every snippet carries a caption draft. Beyond that, a small parser in the tests reads each
+  `\addplot`'s style, filter conditions and x/y columns, and F3, F4 and F5 are pinned plot by
+  plot. A swapped axis, an inverted flag, or a filled mark on unresolvable cells fails a test.
+- **Infinite d:** an infinite d stays in every table, marked, with an edge position beyond the
+  panel's finite values, and is drawn and labelled; F2's colour plot never sees it.
+- **Captions:** each contains its frozen constants, and F4's decision order matches the order
+  derived from `confirm._h2_verdict`.
 - **Determinism:** two runs produce byte-identical files, preview included.
-- **The tool:** exit codes 0/1/2, and the `--root` path, including the refusal of stale exports.
+- **The tool and `verdict_layers`:** exit codes 0/1/2; the `--root` path; the refusal of each
+  stale export (in `verdict_layers` and through the tool); the refusal of a `scorecard.md` that is
+  not the render; and a race test in which the exports change on disk after the tool has read
+  them, which must still be refused. The stale-export tests were checked against a mutant with
+  the byte comparison removed (7 tests fail), and the race test against the earlier tool that
+  re-read the folder (it fails).
 
 What the tests do **not** cover: how the figures look. That was checked by compiling
 `figures-preview.tex` on the synthetic data and looking at every page, but only on 15 synthetic
-cells. The real grid has up to 24, so the F2 height and the F4 tick labels should be looked at
-again on the first real run.
+cells. The real grid has up to 24, so the F2 height, the F4 tick labels and the log-axis ticks
+should be looked at again on the first real run.
 
 ## 8. Notes for whoever edits the snippets
+
+**Why `figures.py` is one file (about 2,000 lines).** The review noted a clean seam between the
+tables and the TeX side and offered an optional split. The ruling is to keep one file: each
+figure's table function and its snippet are read and changed together (a new column means a new
+filter in the snippet), and keeping them side by side makes that pairing easy to review. The file
+is organised one section per figure, tables first, then snippets.
 
 These are pgfplots behaviours that cost time to find:
 
@@ -317,5 +420,9 @@ These are pgfplots behaviours that cost time to find:
 - The pgfplots CSV reader has no quoting, so a text cell can't hold a comma. The writer refuses
   one. Non-finite values are spelled `nan` / `inf`.
 - `\to` inside a tick-label list breaks the parser. Use `\rightarrow`.
+- pgfplots discards an infinite coordinate (`unbounded coords=discard`), so a d = ±∞ point would
+  vanish. Draw it at a finite edge position (`d_edge`) and label it.
+- On a log axis narrower than a decade, pgfplots labels fractional decades ("159", "263"). Give
+  `xtick` explicitly (`_log_ticks`).
 - `clip=false` is set so labels can sit outside the axis. Anything drawn at a data coordinate
   outside the range is then drawn too, which is why the zero rows exist.
