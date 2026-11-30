@@ -1,0 +1,737 @@
+# Draft — Appendix A: the pre-registration protocol and its audit trail
+
+**Status.** Drafted 2026-11-30, while phase P4 (SpeechCommands) is running. The grid finishes at
+P6, and P7 re-evaluates it. This appendix is the paper's account of *when* each prediction, rule
+and choice was fixed, and of how a reader can check it. It holds no benefit, correlation or sign
+result, and none of the numbers from the two read-only interim reports (§A.5).
+
+**How to read the sources.** Every factual claim names its source:
+
+- "Entry N" is gate-ledger entry N (`results/gate-ledger.md`), the study's append-only record of
+  gate events;
+- a short hash is a git commit, and `prereg-v1` / `prereg-v1.1` are the two annotated freeze tags;
+- "prereg §n" is `prereg/preregistration.md` as frozen at `prereg-v1`; "05", "06" are
+  `docs/architecture/05-experiments.md` and `06-engineering.md`;
+- "Appendix D" is the reproducibility appendix (compute, environment, determinism, incidents),
+  which this appendix cross-references rather than repeats.
+
+**Two clocks.** Times written "Z" without a qualifier are UTC by the laptop's clock. The laptop
+has no NTP daemon (Entry 7, item 6). Its offset from GitHub's server clock was measured at the
+gates: about 328 s behind on 2026-11-18 (Entry 6), 329 s on 2026-11-19 (Entry 7), 327 s and
+324 s on 2026-11-20 (Entries 8, 9), and about 320 s at the amendment push that evening (Entry 14).
+Times marked "(server)" are GitHub's own. The order of laptop times among themselves is reliable;
+their absolute values are not externally attested. The server times are the external evidence.
+
+**Who is who.** "The investigator" is the study's human author. The AI agent that operated the
+study (the "controller") ran the gates, the queues and the freeze steps, and ruled where a binding
+text needed a reading. "Executors" are the implementing or documenting agents whose pins and
+readings the controller accepted (prereg §0, "the status markers"). §A.6 sets out which decisions
+each of them made. <!-- USER DECISION: naming — how the paper names the operating
+agent (e.g. by product name, or only as "the controller") is the investigator's call. The ledger
+itself calls it "Claude". -->
+
+---
+
+## A.1 The timeline
+
+### A.1.1 Why two freezes, and why an external clock
+
+The study's claim is that μ, computed on a CPU before any training, predicts where JEPA
+pretraining helps. That claim means something only if the predictions, and the rules that will
+score them, were fixed before any outcome could have shaped them. The protocol therefore freezes
+in two stages (05 §4.2; prereg §1):
+
+- **Stage A, gate G1 (`prereg-v1`).** The μ pipeline, its predictions for every dataset that
+  could ever enter the grid (alternates included), the thresholds, the measurement instruments
+  and the rules later gates may apply. Fixed before any GPU run.
+- **Stage B, gate G3 (amendment 1, `prereg-v1.1`).** Which filed candidates fill the grid, the
+  run configs, the queue order, the epoch caps and micro-batches, chosen by a mechanical rule
+  that reads only pilot timing. Fixed before any grid run, and never allowed to modify a Stage A
+  file.
+
+A git commit's timestamp is written by the machine that makes it, so it can be backdated. Each
+freeze was therefore pushed to a private GitHub repository, whose server records when it received
+the commit (05 §4.3, honesty note; prereg §2). <!-- USER DECISION: whether the paper names the
+private remote; prereg §2 names it. -->
+
+### A.1.2 Every gate, with its commit, tag and receipt
+
+Commit times are git's (laptop clock), converted to UTC. An entry's commit is the commit that adds
+the entry; the ledger's rules have each entry name its own commit by subject line, since a file
+cannot contain the hash of the commit that adds it (ledger header, "Hashes").
+
+| Gate or event | Ledger | When (UTC, laptop) | Commit | Tag | External receipt (GitHub, server) |
+|---|---|---|---|---|---|
+| Pre-freeze design checkpoint 1 | Entry 1 | 2026-11-09 | `d25760a` (14:30:46Z) | — | not separate; an ancestor of `8051120`, received 2026-11-18 19:28:02Z |
+| Pre-freeze checkpoint 2 (H2's threshold rule; the G3 degradation rule) | Entry 2 | 2026-11-09 | `2cdcda5` (16:36:26Z) | — | as above |
+| Correction of Entry 2; the two-threshold budget test | Entry 3 | 2026-11-18 | `b225b76` (10:10:40Z) | — | as above |
+| Correction of Entry 3; the G1-checklist list | Entry 4 | 2026-11-18 | `21ed6f9` (10:31:02Z) | — | as above |
+| The investigator's G1-checklist decisions | Entry 5 | 2026-11-18, answered 13:02:43Z (Entry 6) | `972a1df` (13:10:18Z) | — | as above |
+| P0: μ for all 77 pool cells, on the CPU | Entry 6; prereg §18 | 2026-11-18, 14:25:58Z–14:42:01Z, at `81a9bec` | outputs in `19459bd` (15:00:53Z) | — | as above |
+| **G1: μ freeze and pre-registration** | **Entry 6** | **2026-11-18** | freeze commit **`8051120`** (19:22:05Z); entry `c8331e4` (19:45:47Z) | **`prereg-v1`**, tag object `21ffbdc6…`, tagger date 19:22:05Z | **commit `8051120` received 19:28:02Z; last push (the tag) by 19:28:05Z** |
+| Pre-G2: delegation; P1 go-live (first GPU run) | Entry 7 | 2026-11-19, ≈ 19:55Z; first GPU charge 19:57:15Z; P1 queue 21:02:27Z | `43edef9`, committed 2026-11-20 12:39:44Z | — | not separate; an ancestor of `8578bfd`, received 2026-11-20 19:50:30Z |
+| **G2: pilot P1, smoke pair, thermal re-bench** | **Entry 8** | **2026-11-20**; P1 ran 2026-11-19 21:02:27Z → 2026-11-20 04:24:10Z | `2d24a5d` (12:39:44Z) | — | as above |
+| Pre-G3: delegation; disk decisions | Entry 9 | 2026-11-20, ≈ 12:40Z | `11d513a` (12:45:44Z) | — | as above |
+| **G3: grid freeze at L0-A** | **Entry 10** | **2026-11-20**, `tools/g3.py` 12:45:52–12:45:55Z | record and grid `c88f9a7` (12:47:58Z); entry `de9e67d` (12:48:19Z) | — | as above |
+| **G4: scoop sweep, ruled clean** | **Entry 11** | **2026-11-20**, sweep 12:53:21–12:53:49Z; ruling between 13:02:48Z and 15:55Z | sweep `ea5b3fa` (13:02:48Z); entry `cad5437` (15:55:36Z) | — | as above |
+| **Amendment 1 approved and filed** | **Entry 12** | **2026-11-20**, approval between 13:02:48Z and 15:55Z | **`245cfd7`** (15:56:34Z) | **`prereg-v1.1`**, tag object `ed2b2572…`, tagger date 15:56:34Z | **pushed with `8578bfd`; received 19:50:30Z (Entry 14)** |
+| Cohort boundary: environment baseline re-recorded | Entry 13 | 2026-11-20, 19:26Z | `abc546b` (19:26:17Z); `5fd93b2` (19:26:36Z) | — | an ancestor of `8578bfd`, as above |
+| P2 smoke; the push; P2 go-live | Entry 14 | smoke 19:26:47Z–19:44:24Z; push 19:44:57Z–19:45:00Z; queue launch 19:45:24Z | `8578bfd` (19:38:13Z) | pushes `prereg-v1.1` | `8578bfd` received 19:50:30Z |
+| **Phase gate P2** | **Entry 15** | **2026-11-21**, ruling ≈ 16:31Z | `75e3b2e` (16:32:24Z) | — | **none recorded: not pushed** |
+| **Phase gate P3** | **Entry 16** | **2026-11-21**, ruling ≈ 23:40Z | `fa5182f` (23:43:22Z) | — | **none recorded: not pushed** |
+| P4 smoke passed; P4 starts | none yet (the P4 gate will record it) | 2026-11-21 | `5b64eab` (23:48:38Z) | — | none recorded |
+
+The tag messages, verbatim in their first lines (`git show --no-patch prereg-v1 prereg-v1.1`):
+
+```text
+8051120b2a9126be18909a6e428120b18c9b2bf3; Wed Nov 18 07:22:05 PM UTC 2026; sha256(MANIFEST-v1)=dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa
+245cfd7638abcf133322a6cdc8c681edd51faae3; Fri Nov 20 03:56:34 PM UTC 2026; sha256(MANIFEST-v1.1)=cec9087ced7fba5f0de92c8063dc9389938ee3104719f8e73c1178c32b81e396
+```
+
+Each message goes on to repeat sha256(`prereg/preregistration.md`), and the `prereg-v1.1`
+message also repeats sha256(MANIFEST-v1) and gives sha256 of the amendment file. Each ends with
+the clock note: about 328 s (`prereg-v1`) and 324 s (`prereg-v1.1`) behind GitHub's clock.
+
+**Where the receipts come from.** For `prereg-v1`, the prereg named the `created_at` of the tag's
+CreateEvent. That list stayed empty through 40 polls, so the receipt is GitHub's repository
+activity record instead: the `branch_creation` of the frozen branch with `after` = `8051120…` at
+19:28:02Z (server), and the repository's `pushed_at` of 19:28:05Z (server) for the tag push
+(Entry 6, "Deviation"). The raw API responses are archived verbatim in `docs/audits/g1/github/`.
+A fresh clone *from the remote* at `prereg-v1` then passed the manifest check (124 of 124) and the
+full bitwise μ re-run (Entry 6). For `prereg-v1.1`, the receipt is the activity record of the
+`push` to `main` and the `branch_creation` of `phase3-grid`, both at `8578bfd`, which descends from
+`245cfd7` (Entry 14; `git merge-base --is-ancestor 245cfd7 8578bfd`). Its raw responses are not
+archived in the repository. `[[TBD: archive them, or say why they cannot be]]`
+
+The scoop sweeps that bracket the grid are part of this record. G4 ran eight fixed arXiv queries
+and filed the exact query strings, their result counts and the sha256 of each raw XML response.
+One of them, `all:"JEPA" AND submittedDate:[202611020000 TO 202611201253]`, returned 63
+submissions (Entry 11). All 109 previously unseen hits were triaged, and the investigator ruled
+the sweep clean (Entry 11). The P2 gate re-ran the sweep; the P3 gate fell on the same UTC date
+and reused it (Entries 15, 16).
+
+### A.1.3 The same story as a picture
+
+```mermaid
+gantt
+    accTitle: Freezes, receipts and grid phases, 18 to 22 November 2026
+    accDescr: P0 computes mu on the CPU on 18 November and prereg-v1 is tagged and received by GitHub that evening. The P1 pilot runs on the GPU from the evening of 19 November to the early morning of 20 November. G3 freezes the grid at midday on 20 November, prereg-v1.1 is tagged mid-afternoon, the P2 smoke runs in the evening, and GitHub receives the amendment just before the P2 queue's first row. P2 and P3 then run, each closed by a phase gate on 21 November.
+    title Freezes, receipts and the first grid phases (UTC)
+    dateFormat YYYY-MM-DD HH:mm
+    axisFormat %d %b %Hh
+    section Stage A
+    G1-checklist decisions (Entry 5)      :milestone, e5, 2026-11-18 13:02, 1m
+    P0 mu run on the CPU                  :done, p0, 2026-11-18 14:25, 17m
+    prereg-v1 commit and tag              :milestone, t1, 2026-11-18 19:22, 1m
+    GitHub receipt of prereg-v1 (server)  :crit, milestone, r1, 2026-11-18 19:28, 1m
+    section Pilot
+    P1 smokes and pilot queue             :done, p1, 2026-11-19 19:57, 2026-11-20 04:24
+    section Stage B
+    G3 walk (Entry 10)                    :milestone, g3, 2026-11-20 12:45, 1m
+    prereg-v1.1 commit and tag            :milestone, t2, 2026-11-20 15:56, 1m
+    P2 smoke attempts 1 and 2             :done, s2, 2026-11-20 19:26, 18m
+    GitHub receipt of prereg-v1.1 (server) :crit, milestone, r2, 2026-11-20 19:50, 1m
+    section Grid
+    P2 queue with its power-off           :done, q2, 2026-11-20 19:45, 2026-11-21 14:44
+    P2 gate (Entry 15)                    :milestone, g5, 2026-11-21 16:32, 1m
+    P3 queue                              :done, q3, 2026-11-21 16:32, 2026-11-21 21:51
+    P3 gate (Entry 16)                    :milestone, g6, 2026-11-21 23:43, 1m
+```
+
+The two design checkpoints of 2026-11-09 (Entries 1–2) lie off the left edge, and P4 continues
+past the right one. The P2 and P3 bars run from each phase's first row start to its last row end
+in `results/budget.csv` at `5b64eab`.
+
+### A.1.4 What existed, and what did not, at each freeze
+
+A receipt proves that something existed *by* a time. It cannot prove that something else did not
+exist *before* it. The second half of each row below therefore rests on the project's own records,
+which a reader can inspect but which the server does not attest.
+
+| Point in time | What existed | What did not exist | Source |
+|---|---|---|---|
+| `prereg-v1` received, 2026-11-18 19:28:02Z (server) | μ, its secondaries and the H5 controls for all 77 pool cells; the thresholds; the frozen code; 20 hash-pinned dataset manifests; three clean-room re-implementations; a 2026-11-08 GPU benchmark on synthetic tensors | **any training run of any arm on any study dataset, on any device; any GPU-hour charged to the study; any probe fit, accuracy, Δ, CI or sign; any pilot timing** | prereg §18 ("Seen" / "Not seen before the freeze"). The first GPU charge in `results/budget.csv` starts 2026-11-19 19:57:15Z, and the first environment baseline was recorded at 19:56:59Z that day (Entry 7) |
+| `prereg-v1.1` tagged, 2026-11-20 15:56:34Z (laptop) | P1's measurements: timing runs, the G2 smoke pair, the thermal re-bench and the Arm S plateau pilots, 7.968 GPU-h in all (Entry 8); the G3 record (Entry 10) | **any grid run; any read of a test split** (P1 never reads one, 05 P1, ruling R15); **any benefit estimate** | Entries 8, 10, 12 ("What was already observed when it was drafted: P1's measurements only") |
+| `prereg-v1.1` received, 2026-11-20 19:50:30Z (server) | the above, plus the two P2 smoke attempts: 50-step engineering runs of the 18 P2 shapes. Their probe step scores on validation only, keeps only finiteness and seconds, and never reads the test split | **any finished grid row.** The first P2 row started at 19:45:27Z (laptop), about 17 s after the receipt at the measured ≈ 320 s offset, and finished at 19:48:40Z (laptop), about 19:54:00Z (server). It was a learning-rate sweep point | Entry 14; 06 §7.2; `results/budget.csv` |
+
+Two ordering facts tie the freezes to the runs mechanically. First, the frozen commits are
+ancestors of the code every grid row ran: `8051120` → `245cfd7` → `8578bfd` (the P2 start
+commit) → `75e3b2e` (P3) → `fa5182f` and `5b64eab` (P4) (`git merge-base --is-ancestor`;
+Entries 14–16). Second, no commit after either tag touches a file either manifest certifies
+(`git log prereg-v1..5b64eab -- <the 124 paths>` and `git log prereg-v1.1..5b64eab -- prereg/
+<the 138 paths>` are both empty at `5b64eab`), and every grid launch re-checks the tags and the
+hashes before it trains (Appendix D.1.5, checks PF03–PF07).
+
+---
+
+## A.2 What was frozen at each tag
+
+### A.2.1 The three layers
+
+A file cannot contain the hash of the commit that contains it. The freeze resolves this with
+three layers: **hashes certify files, the commit certifies the document, the tag certifies the
+commit** (05 §4.3; prereg §2).
+
+```mermaid
+flowchart TD
+    accTitle: How the two freezes certify themselves
+    accDescr: At gate 1, 124 files are hashed into MANIFEST-v1, which is inlined in the pre-registration document; one commit holds all of them, and the annotated tag prereg-v1 stores that commit's hash and the manifest's hash. At gate 3, MANIFEST-v1.1 keeps all 124 lines and adds 14, including the amendment; its commit is tagged prereg-v1.1. GitHub received the first commit on 18 November and a descendant of the second on 20 November.
+
+    subgraph SA["Stage A: gate 1, tag prereg-v1"]
+        FA["124 files: code closure, dataset manifests,<br/>uv.lock, μ outputs"] -->|sha256sum| MA["MANIFEST-v1.sha256<br/>dcbe8ea4…"]
+        MA -->|"inlined in prereg §19"| PR["preregistration.md<br/>b946e3a8…"]
+        MA --> CA["commit 8051120"]
+        PR --> CA
+        CA -->|"its hash and both sha256 in the message"| TA["annotated tag prereg-v1<br/>object 21ffbdc6…"]
+    end
+    subgraph SB["Stage B: gate 3, tag prereg-v1.1"]
+        FB["14 new files: amendment, g3.json, cells.csv,<br/>6 queues, 5 config manifests"] -->|sha256sum| MB["MANIFEST-v1.1.sha256<br/>138 lines, cec9087c…"]
+        CB["commit 245cfd7"] -->|"its hash and four sha256 in the message"| TB["annotated tag prereg-v1.1<br/>object ed2b2572…"]
+        MB --> CB
+    end
+    MA -->|"all 124 lines kept unchanged"| MB
+    CA -.->|ancestor of| CB
+    TA -->|push| GA["GitHub received 8051120<br/>2026-11-18 19:28:02Z, server"]
+    TB -->|"push, with 8578bfd"| GB["GitHub received 8578bfd<br/>2026-11-20 19:50:30Z, server"]
+```
+
+*Why a manifest, when git already hashes every file?* Three reasons. Git's object ids are SHA-1,
+and the manifest uses SHA-256. The manifest is a plain list that `sha256sum -c` and the μ
+pipeline's own `verify --hash-only` can check without trusting git (prereg §19). And its
+completeness is enforced: `verify` reports as `UNLISTED` any output, dataset manifest or code
+file that should be listed and is not, so an output cannot silently drop out of the freeze
+(prereg §15 A15, §19). Everything else in the freeze commit's tree, the specs under `docs/`
+included, is pinned by the commit id alone; where the prereg summarizes a spec, the spec *at the
+freeze commit* is the full statement (prereg §0).
+
+### A.2.2 The manifests, line by line
+
+| | `prereg/MANIFEST-v1.sha256` | `prereg/MANIFEST-v1.1.sha256` |
+|---|---|---|
+| Tag | `prereg-v1` → `8051120` | `prereg-v1.1` → `245cfd7` |
+| Lines | **124** | **138** |
+| sha256 of the manifest | `dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa` | `cec9087ced7fba5f0de92c8063dc9389938ee3104719f8e73c1178c32b81e396` |
+| Code | 21 files: the computed import closure of `jepa_mu.mu.*`, plus the tokenizer and mask modules and every file under `configs/mu/` and `configs/backbones/` (prereg §3) | unchanged |
+| Data | the 20 dataset manifests `data/manifests/*.json`, each pinning its raw and processed bytes by sha256 (prereg §18) | unchanged |
+| Environment | `uv.lock` | unchanged |
+| Predictions and recipes | `prereg/predictions-v1.csv` (sha256 `527a2e59…`), `prereg/recipes-v1.csv` | unchanged |
+| μ outputs | 80 files under `prereg/mu-v1/`: 77 cell files, `degeneracy_report.json`, `smoke_pair.json`, `OUTPUTS.sha256` | unchanged |
+| Added at G3 | — | 14 files: `prereg/amendment-1-g3-grid-freeze.md` (`cc41fc19…`), `results/g3/g3.json` (`f5747be3…`), `results/cells.csv`, the six queues `configs/queues/p2a.csv`…`p7a.csv`, and the five per-phase config manifests `configs/runs/MANIFEST-p2.sha256`…`MANIFEST-p6.sha256` |
+| Certified by the tag message, not the manifest | `prereg/preregistration.md`, sha256 `b946e3a800bbcb6a0103f8e1ed631007d403b9d5d2ef0f660e610ff0acb4e0f7` (it contains the manifest, so it cannot be listed in it) | the same, and the amendment's hash again |
+
+Sources: prereg §3 and §19; Entries 6 and 12; the amendment's closing list; the tag messages. The
+counts check: 21 + 20 + 1 + 2 + 80 = 124, and 124 + 14 = 138. MANIFEST-v1.1 is a superset: every
+one of MANIFEST-v1's 124 lines appears in it unchanged (Entry 12). The five config manifests form a
+second layer. They pin the 366 grid run configs, 135 + 45 + 45 + 135 + 6 for P2 to P6, so the
+138-line manifest pins every config through them.
+
+### A.2.3 How a reader checks the hashes
+
+The commands below need only git and coreutils. `git worktree add` checks a tag out into its own
+directory, so the clone's own checkout is not touched. (`git archive <tag> | tar -x -C <dir>` does
+the same without registering a worktree.)
+
+```sh
+# 0. A clone of the released repository.            [[TBD: release URL]]
+git clone <release-url> jepa-mu && cd jepa-mu
+
+# 1. The tags. Each message names its commit, the UTC date and the hashes.
+git show --no-patch prereg-v1 prereg-v1.1
+git rev-parse prereg-v1 'prereg-v1^{commit}' prereg-v1.1 'prereg-v1.1^{commit}'
+#   expect 21ffbdc6d4aa95b91b6757f3b2abcab91d1509d0  8051120b2a9126be18909a6e428120b18c9b2bf3
+#          ed2b257253fac0dfdaf64f8d6b3ccaea95faed98  245cfd7638abcf133322a6cdc8c681edd51faae3
+
+# 2. Each tag in its own worktree.
+git worktree add ../check-v1  prereg-v1
+git worktree add ../check-v11 prereg-v1.1
+
+# 3. Gate 1. First the manifest's own hash, then every file it lists.
+cd ../check-v1
+sha256sum prereg/MANIFEST-v1.sha256 prereg/preregistration.md
+#   both must equal the hashes in prereg-v1's tag message
+sha256sum -c prereg/MANIFEST-v1.sha256        # 124 lines, every one "OK"
+
+# 4. Amendment 1. The same, plus the superset and the config layer.
+cd ../check-v11
+sha256sum prereg/MANIFEST-v1.1.sha256 prereg/MANIFEST-v1.sha256 \
+          prereg/preregistration.md prereg/amendment-1-g3-grid-freeze.md
+#   all four must equal the hashes in prereg-v1.1's tag message
+sha256sum -c prereg/MANIFEST-v1.1.sha256      # 138 lines, every one "OK"
+comm -23 <(sort ../check-v1/prereg/MANIFEST-v1.sha256) \
+         <(sort prereg/MANIFEST-v1.1.sha256) | wc -l      # 0: no v1 line changed or vanished
+for p in 2 3 4 5 6; do sha256sum -c --quiet configs/runs/MANIFEST-p$p.sha256 && echo "p$p ok"; done
+
+# 5. Nothing certified moved afterwards (run from the clone).
+cd ../jepa-mu
+git log --oneline prereg-v1..HEAD   -- $(cut -c67- ../check-v1/prereg/MANIFEST-v1.sha256)          # empty
+git log --oneline prereg-v1.1..HEAD -- prereg/ $(cut -c67- ../check-v11/prereg/MANIFEST-v1.1.sha256) # empty
+
+# 6. Clean up.
+git worktree remove ../check-v1 && git worktree remove ../check-v11
+```
+
+The second `git log` in step 5 is empty unless a later numbered amendment has been filed, in
+which case it lists exactly that amendment's commit, and the amendment says what it changed.
+`[[TBD: re-run at the release commit]]`
+
+*Why step 3 hashes the manifest before checking it.* `sha256sum -c` alone shows only that the
+files match *a* manifest. Comparing the manifest's own hash with the tag message, and with the copy
+inlined in prereg §19, ties that manifest to the tag and to the document. That closes the one gap
+the completeness check leaves: an output deleted from both the disk and the manifest (prereg §19,
+"The blind spot"). `tests/test_prereg.py::test_manifest_inlined` checks the inlined copy
+mechanically.
+
+Going further, prereg §2 ("How a skeptic checks it", step 4) rebuilds the pinned environment and
+re-runs the μ pipeline bitwise against the filed outputs, and Appendix D.7 gives the steps to
+retrain. Bit-identity is claimed on this machine only (prereg §2; Appendix D.3.1).
+
+**The ledger itself** is append-only by rule, not by mechanism. A reader can list every line ever
+removed from it with
+`git log -p --format='commit %h' -- results/gate-ledger.md | grep -E '^-' | grep -v '^---'`.
+At `5b64eab` the removed lines are of three kinds:
+
+- the one-time revision of Entry 1, made before Entry 2 existed and documented in Entry 1's own
+  revision note (`2cdcda5`);
+- the rolling `<!-- Next: … -->` comment that sits after the newest entry;
+- two placeholder lines inside the newest entry, replaced by the outcome they announced: Entry
+  13's "the replacement runs next … filled in below once written" (replaced in `5fd93b2`, 19 s
+  after the entry's commit) and Entry 14's "Attempt 2: recorded below once it has run" (replaced
+  in `193490a`).
+
+No recorded fact was edited. The last two kinds are nonetheless edits of committed text, which the
+ledger's header rule ("never edit or delete a past entry") does not allow for. <!-- LEDGER NOTE:
+the investigator may want a short correction entry that names these two completions. -->
+
+### A.2.4 What the hashes and receipts prove, and what they do not
+
+- **They prove *what* was frozen.** Anyone holding the repository can recompute every hash above.
+- **They prove *when*, only up to GitHub's word.** The receipts are GitHub's own timestamps,
+  copied into the repository by the project. The remote is private, so no outsider can query it
+  now, and GitHub's short-lived event lists cannot be re-fetched later (prereg §2).
+  `[[TBD: whether the remote is opened at submission]]`
+- **They cannot prove a negative.** That no GPU run preceded `prereg-v1`, and no grid run preceded
+  `prereg-v1.1`, rests on the project's records: the budget ledger, the GPU logs, the environment
+  baselines and the queue consoles (§A.1.4).
+- **The manifests pin the μ pipeline and the grid's configs, not the training code.** Which code
+  each attempt ran is recorded per row (`code_commit` in `results/budget.csv`). A phase starts only
+  after its smoke has passed at that exact commit, and the queue halts if `HEAD` moves (Entry 14;
+  Appendix D.1.5). A fix to training code mid-grid is an amendment (05 §4.4; §A.4.5).
+- **Nothing after `8578bfd` has an external timestamp.** The repository's remote-tracking refs show
+  no push after the amendment push, so the phase-gate entries (Entries 15, 16) are attested by
+  local git only. `[[TBD: the last push and its receipt before submission]]`
+
+---
+
+## A.3 Amendment 1: the grid freeze
+
+**What it is.** `prereg/amendment-1-g3-grid-freeze.md`, generated by `tools/gen_configs.py` from
+G3's record and filed byte for byte from the draft committed in `c88f9a7` (Entries 10, 12). The
+draft's sha256 in Entry 10 and the filed file's sha256 in Entry 12 are the same,
+`cc41fc1933623f60c0839671c43fe37e33e4236812440b93d118fd2ab5d6bff5`.
+
+**The rule that decided it** (prereg §12.2; 05 G3). G3 re-budgets the whole grid from P1's measured
+rates and walks a pre-registered ladder of combinations, L0-A, L0-B, … L2-C, choosing the first one
+that passes both budget tests: (i) the projected training matrix ≤ 180 GPU-h, and (ii) the all-in
+projection, which adds the learning-rate sweeps and fixed-horizon continuations, ≤ 240 GPU-h. Each
+level is a pre-listed cut: SpeechCommands is subsampled first (A → B → C within each level), then
+the costliest tabular slot is dropped (L1), then the sweep is cut to two points (L2). The rule was
+built across the pre-freeze checkpoints: the degradation rule in Entry 2, the two-threshold test
+and the cut order in Entry 3 (correcting Entry 2's "total spend"), a correction in Entry 4, and
+the tabular-slot rule confirmed in Entry 5. It was frozen in `prereg-v1`.
+
+**How it ran** (Entry 10). `analysis.g3.walk` read exactly 12 hashed inputs, all of them P1
+records: the measured rates, the thermal baseline, the budget ledger, the evaluation timing and the
+eight Arm S pilot summaries (`results/g3/inputs.sha256`). It returned **L0-A**: test (i) 131.441 GPU-h and test
+(ii) 153.911 GPU-h. Every later combination in the walk would also have passed; the walk stops at
+the first that does. The sweep
+is two points because 05 §5.3's 25 GPU-h rule compares the 3-point sweep's estimate, 32.433 GPU-h,
+against 25 h, not because of L2. All three tabular primaries were feasible, so there was no swap
+and no drop, and SpeechCommands stays at its full variant (SC-A). The record, `g3.json`, was
+byte-identical to a dry run made earlier the same day, and so were all generated configs
+(Entry 10, "Cross-checks").
+
+**What it changed** (Stage B only; the amendment's "What changed"). The choices above; the tabular
+epoch caps from P1's time-cap rule; micro-batch 256 for every cell and arm that trains; the 26-row
+`results/cells.csv` (24 grid cells and 2 anchor cells), whose row positions seed every grid run;
+the six queues and 366 run configs; and the 30 *frozen readings*. A frozen reading is a place
+where the frozen text admits two implementations, written down with the one chosen, before any
+grid data existed (the amendment, "The frozen readings"; Entry 9). Some readings bear on verdicts,
+for example how a computed statistic that ties a threshold to within 1e-9 is compared with it
+(RD-B9). None moves a threshold.
+
+**What it did not touch.** No Stage A file changed (Entry 12):
+
+- MANIFEST-v1 (`dcbe8ea4…`) is carried whole inside MANIFEST-v1.1;
+- `prereg/preregistration.md` keeps its hash `b946e3a8…`, so the thresholds of prereg §5 are those
+  of `prereg-v1`;
+- `prereg/predictions-v1.csv` keeps its hash `527a2e59…`, so every filed μ, and the per-domain H2
+  threshold θ\*_dom computed from μ alone at P0, are unchanged. θ\*_dom is never recomputed, even
+  after a swap or drop (Entry 2, B1);
+- the 21 code files of the μ pipeline are unchanged.
+
+**When, and on what evidence.** The draft was committed at 12:47:58Z, the investigator approved it
+between 13:02:48Z and 15:55Z, and it was filed and tagged at 15:56:34Z (Entries 10–12). The
+approval is its own ledger line, as 05 §4.4 requires: "2026-11-20 · approver: the user (the
+repository owner) · amendment 1" (Entry 12). The amendment states what had been observed: "P1's
+measurements and nothing else: no grid run has started, so no benefit data exists." The 30 readings
+it files were confirmed under delegation (§A.6). They were written during the Phase-3 build. Their
+last substantive edit, to RD-D8 (how phase-gate budget projections split Arm P's measured
+time-ratio), was committed at 23:02Z on 2026-11-19, after P1's thermal re-bench and its first
+smoke-pair run had finished (`d91aa7b`; `results/budget.csv`). That edit concerns budget
+bookkeeping at later gates, not a threshold or a G3 choice, and no benefit data existed at any
+point before P2 (Entry 12). <!-- LEDGER NOTE: Entry 9 says the readings were "filed during
+Phase 3, before any P1 measurement existed". Git shows RD-D8 edited at 2026-11-19 23:02:38Z
+(d91aa7b) and line citations in RD-B6/B7/B10/D8 at 22:28:01Z (bfa0d27), after the P1 re-bench
+ended at 22:02:38Z. A correction entry would fix the record. -->
+
+**The amendment-0 series was never used.** The prereg reserved `amendment-0-g1-confirmations.md`
+(tags `prereg-v1.0.n`) for any rejection of the G1 confirmations, to be filed before any GPU run
+(prereg §2, §16.4). None was filed, because the confirmations were accepted as written (Entry 7;
+§A.6). No such file or tag exists.
+
+---
+
+## A.4 Deviations, corrections and evidence fixes
+
+### A.4.1 Before the freeze: the deviations log
+
+Prereg §15 lists every place where the frozen pipeline, its inputs or its rules differ from what a
+binding file, a spec, the upstream code or the plan said earlier. It has four parts:
+
+- **A (25 rows):** changes found while building the data layer and the μ core, all made before
+  P0's outputs existed, except two spec halves of one row (A24) that landed after the outputs had
+  been read;
+- **A′:** the estimator's deliberate departures from the upstream implementation (prereg §15 A′;
+  07 §5);
+- **B (15 rows):** rulings that changed the reading of a binding text, each labelled by who ruled
+  (the investigator, the controller, or an executor reading the controller accepted);
+- **C (10 rows):** every rule change made *after* P0's outputs were written, each with what had
+  been observed at the time.
+
+Part C is the one a skeptic should read first. P0 computed μ, and no benefit data existed then or
+at any point before P2. From 14:58:54Z on, when the controller first read P0's outputs, the rule
+changes were made by parties who had seen μ, so each is listed with its timing. None moves a
+threshold, a filed prediction or θ\*. One of them, C2, was motivated by μ's values; it adds a
+readout labelled exploratory that can never decide a hypothesis (prereg §15 C, "Why this is not a
+forking path"). The investigator's answers to the eight closure questions came at 14:57:05Z and
+14:58:35Z, after P0 had written its outputs but before the investigator or the controller had seen
+any of them (prereg §15 C1; `docs/audits/g1/timeline.md`).
+The frozen set itself did not change after P0: no commit from `81a9bec` (where P0 ran) to the
+freeze touches a certified file other than the outputs P0 added, and the diff from the freeze
+candidate `f21e44b` to `8051120` over all 124 paths is empty (Entry 6; prereg §15 C; checked again
+for this appendix with `git log` and `git diff`).
+
+### A.4.2 At the freeze: one procedural deviation
+
+The receipt source changed from the CreateEvent the prereg named to the repository activity record
+(§A.1.2; Entry 6, "Deviation"). The substance is unchanged: a server-side time for the exact commit
+frozen.
+
+### A.4.3 Corrections made by later entries
+
+Because the ledger is append-only, an error is corrected by a new entry that names the old one.
+Entry 3 corrects Entry 2 (the budget wording), Entry 4 corrects Entry 3 (how often the two-point
+sweep can act), and Entry 6 corrects Entry 5 (which consequences were the investigator's decisions
+and which were the executor's, and the controller's narrowing of the one-sided-domain trigger from
+resolvable cells to grid cells, which prereg §16.4 item 14 calls "outcome-blind") and the ledger
+header's stale section references. §A.2.3 lists the only
+in-place edits.
+
+### A.4.4 Two smoke-check defects
+
+Twice a phase smoke failed on a defect in the smoke's own check, not in training: P1's first smoke
+compared a per-process allocator counter that legitimately differs across processes (Entry 7), and
+P2's first attempt read a learning-rate sweep's by-design blank validation cells as non-finite
+(Entry 14). Each was fixed in test or check code, proven on the failed attempt's own artifacts, and
+followed by a passing smoke before the phase started. Neither changed what any run computes.
+Appendix D.3.4 gives the detail.
+
+### A.4.5 The determinism-capture defect: an evidence fix, not an amendment
+
+**What happened.** The training loop was meant to record every determinism warning that PyTorch
+emits under `warn_only`, and the phase smoke fails a shape that records one. The capture matched
+only PyTorch's generic wording, so the fused attention backward's differently worded warning was
+never recorded. The smokes' "0 determinism warnings" was blind at every attention shape. It was
+found on 2026-11-21 at 16:40Z, during P3 (Entry 16). Appendix D.3.5 tells the engineering story in
+full; this section is about how it was classified.
+
+**The rule it could have fallen under.** 05 §4.4: "A training-code bug found mid-grid is fixed on a
+new commit and filed as an amendment. The amendment lists the affected runs (those whose code path
+the fix touches) … The affected runs are re-executed from step 0 with their original seeds."
+
+**The ruling.** The investigator chose "Fix during P4, no amendment" (Entry 16). P4 runs the
+unchanged code. The fix is built and reviewed in a separate worktree during P4 and merged after P4
+and before the P5 smoke. It is ledgered as an evidence fix, not a §4.4 amendment, and disclosed in
+the paper (Entry 16).
+
+**Why the classification is defensible.** §4.4 defines the affected runs as "those whose code path
+the fix touches". Read literally, that is every run, because every run executes the training loop
+the fix edits. The ruling reads the rule by its purpose instead: affected runs are re-executed so
+that no result mixes runs computed by different code. Under that reading the question is whether
+the fix changes what any run computes. Three pieces
+of evidence say it does not:
+
+1. **The diff touches no computation.** The loop's change only routes warnings to the event log;
+   it sets no torch flag, selects no attention backend and reads no new config field (06 Flag 28
+   and `99-redteam-report.md` §10.6, on branch `fix/det-capture` at `195104c`).
+2. **CPU before/after, bitwise.** One real training run, `p1-forda-b1-jepa-s0` for 20 steps on
+   fake FordA data, was trained at `fa5182f` (before) and at `a3bb7fb` (the fix's training-path
+   code). Every tensor and array of `init.pt`, `primary.pt` and the three checkpoint files is
+   bitwise identical, 1,445 leaves in `ckpt/last.pt` alone (weights, best weights, optimizer state
+   and RNG states). Of the non-tensor leaves only two differ, a timer and the recorded commit id,
+   and `train_log.csv` differs only in its timing columns. As a control, `init.pt`
+   and `primary.pt` of the same run differ in all 378 weight tensors, so the comparison does see a
+   change (06 Flag 28, same branch).
+3. **CUDA, at the warned-about kernel.** On 2026-11-21 a measurement script enumerated the grid's
+   50 distinct (dataset, backbone, arm) shapes from its 366 committed configs and ran the 34 that
+   contain attention, built with the training code's own builders, flags, bf16 autocast and
+   micro-batch 256. All **34 of 34** gave one digest of the loss, the teacher targets and every
+   gradient over 10 repeats. The profiler shows the flash kernels running, and a negative control
+   with injected noise is detected. The reason is structural: the longest sequence in the grid is
+   64 tokens, one key block, so the backward has no atomic-add reduction to reorder (Entry 16;
+   `results/determinism/2026-11-21-sdpa-cuda/cuda_result.json`, whose summary reads
+   `shapes_run 34, bitwise_ok 34`, with 16 shapes skipped for having no attention).
+
+Since the runs already made are exactly what the fixed code would compute, §4.4 has no "affected
+run" to re-execute. What the fix changes is the evidence trail: what is recorded, and how a smoke
+judges it.
+
+**What the classification costs, stated plainly.**
+
+- *Evidence.* The per-run record of determinism warnings that the engineering spec promised does
+  not exist for P1–P4; it survives only in raw child logs (Appendix D.3.5). The P1–P4 smokes'
+  determinism check was blind at attention shapes.
+- *Scope of the proof.* That the CUDA training path is unchanged is argued from the diff, not
+  measured on CUDA, because P4 holds the GPU; the P5 smoke is the new check's first CUDA run. The
+  34-shape test repeats one step inside one process; the cross-process GPU resume test covers two
+  recipes (Appendix D.3.5; 99 §10.6).
+- *Compute.* 85 s of GPU time for the measurement, uncharged and disclosed (Entry 16), and at
+  most about 0.025 GPU-h per later CUDA smoke (06 Flag 28, on the fix branch).
+- *Timing.* The ruling came after both read-only interims existed (§A.5). The classification
+  selects no run by its outcome, but it is a discretionary act made after the peeks.
+
+**Status at the time of writing.** The fix is on branch `fix/det-capture` (head `195104c`), reviewed
+and not yet merged; no ledger entry records it yet. `[[TBD: the merge commit, the ledger entry that
+records the evidence fix, and the P5 smoke's per-shape SDPA result]]`
+
+### A.4.6 The P2 variance review, as a mechanism
+
+The phase-gate checklist treats a cell whose seed-to-seed standard deviation exceeds 4 points, twice
+the planning envelope's upper end, as a *review trigger, not a threshold change*. The review "may
+only look for a bug (§4.4) or record the fact. It never changes thresholds, seeds or arms" (05 §5.5,
+item 3). At the P2 gate one cell, `pendigits__b1` Arm P, triggered it (Entry 15). The review checked
+that the three seeds' resolved configs differed only as designed, that each run was a single
+attempt with finite losses, and that the probe was not the source; it traced the spread to the
+representation at the primary checkpoint. Its explanation is a mechanism of the frozen protocol:
+the plateau rule stops on validation JEPA loss, which bottoms out early, while the representation's
+rank is still climbing steeply, so a few epochs' difference in the stop moves the checkpoint along a
+steep curve. The rule was re-traced and had run exactly as written (02 A15; prereg §10.7). The fact
+was recorded and nothing changed; the pre-registered fixed-horizon read is the protocol's own
+sensitivity analysis for this case (Entry 15). The investigator ruled on the gate. No numbers from
+the review appear here, because the review sits beside the read-only interim (§A.5).
+
+---
+
+## A.5 Interim discipline
+
+**What the interims were.** At the P2 and P3 gates, and only there, the analysis code ran in a
+read-only interim mode over the cells then complete: a per-cell benefit table, a sign and
+resolvability table, and the within-domain rank correlation for each domain whose cells were all
+complete. Each report is stamped at top and bottom "READ-ONLY INTERIM — thresholds frozen at
+prereg-v1" and was appended to the ledger under its gate (Entries 15, 16). The files are
+`results/interim/p2-20261121T144609Z.md` (sha256 prefix `415920dc968e`, committed in `193490a`) and
+`results/interim/p3-20261121T215229Z.md` (prefix `70c5c7c6b28f`, committed in `d7b0f04`). The paper
+quotes none of their numbers.
+
+**Why they exist.** They were planned in the specs at the freeze commit (05 at `8051120`: the P2
+"read-only interim", the P3 "two-domain interim", and checklist item 7 of §5.5). The phase order
+front-loads the cheap domains so that "an early, cheap reality check" exists before the expensive
+blocks run (05 §1.1), and the interims are that check's record. The price is that partial outcomes
+were seen.
+
+**Why they are powerless.** 05 states the principle: "nothing downstream (thresholds, slots, caps)
+may change in response — interim peeks are honest only if they are powerless" (05, P2). The
+mechanisms that make it true:
+
+1. **No decision rule reads them.** The grid was chosen at G3 from timing alone, before any grid
+   data (§A.3). The degradation ladder that can still cut work later is triggered only by the budget
+   projection, acts in a frozen order, and each step is its own amendment that needs the
+   investigator's written approval (05 §5.5 item 4, §5.6, §4.4). The variance review may only look
+   for a bug or record a fact (§A.4.6).
+2. **Every lever is frozen and re-checked at launch.** The thresholds are in `prereg-v1`, the queues
+   and configs in `prereg-v1.1`, and every launch re-verifies the tags, the manifests and each run's
+   config hash before it trains (Appendix D.1.5, PF03–PF07). Reordering the queue to chase
+   promising-looking cells is forbidden as "outcome peeking by scheduler" (06 §8.4, item 3).
+3. **The code cannot turn a peek into a verdict.** In interim mode the scorecard evaluates no H1–H5
+   verdict and no decision-tree branch, writes no export, by default writes only
+   `results/interim/{phase}-{utc}.md`, and refuses an output named `scorecard.md`
+   (`src/jepa_mu/analysis/scorecard.py`, module docstring, "--interim"). The verdicts are
+   computed once, after P7 (05 §8.1).
+4. **Any later change must declare the peek.** An amendment states what had already been observed;
+   one filed after partial results must say so, and the analysis treats whatever it touched as
+   exploratory (05 §4.4; prereg §2).
+
+**What is not enforced.** The investigator and the controller read both interims. The discretionary
+acts that followed them are listed in the threats section (§7, S6): the P2 variance review, the
+evidence-fix ruling of §A.4.5, the disk-pruning decisions, and the writing of this paper. None
+changed a threshold, seed, arm, rule or computation, but none was blind.
+
+---
+
+## A.6 Delegation disclosure
+
+The study was operated by an AI agent, the controller, under the investigator's direction. Three
+ledger entries record delegation to it: Entries 7 and 9 each record a delegation, and Entry 12
+records that amendment 1 files readings confirmed under the second. Each says the paper must
+disclose it, and this section does. <!-- USER DECISION: naming -->
+
+**What was delegated.**
+
+1. **The G1 confirmations (Entries 6, 7).** At the freeze, prereg §16.4 listed 18 rules that were
+   not the investigator's decisions: executor readings, executor pins and controller rulings,
+   frozen as written and "pending the user's confirmation". The investigator had asked the
+   controller to proceed autonomously at 17:59:38Z, and the freeze went ahead before the
+   investigator had reviewed them; Entry 6 records this, and the prereg required the review before
+   any GPU run. On 2026-11-19, just before the first GPU run, the controller explained why a GPU
+   stop existed, and the investigator replied with a one-line message lifting the rule and allowing
+   the GPU and CPU to be used as the controller wished; Entry 7 quotes it verbatim and records it as
+   an explicit delegation. The controller then took each recommendation of the review page
+   unchanged: the 18 confirmations, three readings and the pilot additions were confirmed, so no
+   amendment-0 was filed. The other items on that page were operational. Entry 7 states: "The user
+   did not review prereg §16.4 items 1–18 … item by item." <!-- USER DECISION: whether the paper
+   quotes the investigator's message verbatim, as Entry 7 does, or only paraphrases it. -->
+2. **The 30 Phase-3 readings (Entry 9).** Before G3 the investigator chose, from a multiple-choice
+   prompt, the option to delegate the readings to the controller. The option's own text said that
+   each recommendation would be taken unchanged and that the paper must disclose the delegation.
+   All 30 readings were confirmed as filed, along with several operational items. The investigator
+   decided the merges, the push and the disk plan directly (Entry 9). Before this entry the
+   controller had seen a dry run of G3, whose result the real G3 then reproduced byte for byte
+   (Entries 9, 10).
+3. **Amendment 1's contents (Entry 12).** The investigator approved amendment 1 personally. The 30
+   readings inside it are those confirmed under delegation, as Entry 12 notes.
+
+**Who decided what, in one table.**
+
+| Decision | Decided by | Source |
+|---|---|---|
+| Design rulings, the H2 threshold rule, the G3 degradation rule and budget test | the investigator | Entries 1–3 |
+| The G1-checklist decisions; H2's two-domain minimum; the closure answers Q1–Q8; freezing the P0 finding as filed; the private remote | the investigator | Entries 5, 6; prereg §16.1–§16.3 |
+| The 18 G1 confirmations | written by executors or the controller; confirmed by the controller under delegation | Entries 6, 7 |
+| G2's verdict | a mechanical rule, run by the controller | Entry 8 |
+| The 30 Phase-3 readings | written by executors; confirmed by the controller under delegation | Entry 9 |
+| G3's choice | a mechanical rule | Entry 10 |
+| G4: scoop or clean | the investigator, on relevance paragraphs drafted by an analyst agent from the fetched abstracts and read by the controller | Entry 11 |
+| Approving amendment 1 | the investigator | Entry 12 |
+| Re-recording the environment baseline at the cohort boundary | the investigator | Entry 13 |
+| Fixing the P2 smoke's check and re-running it | the controller, under the investigator's standing approval to start P2 after a passing smoke | Entry 14 |
+| The P2 and P3 phase gates | the mechanical checklist, and the investigator for each ruling | Entries 15, 16 |
+| Evidence fix rather than amendment | the investigator | Entry 16 |
+
+Where the investigator ruled through a multiple-choice prompt, the controller wrote the options and
+marked one "(Recommended)". The investigator chose the marked option at G4, for amendment 1, at
+both phase gates and for the evidence fix (Entries 11, 12, 15, 16).
+
+**Why this matters, and what limits it.** A delegated confirmation is a weaker check than a human
+reading each item, and the paper says so (§7, S6). The delegation is not confined to bookkeeping:
+five of the 30 readings are labelled "stakes: verdict" in the amendment (RD-B1 to RD-B4 and
+RD-B9), and the G1 confirmations include how H1, H2, H4 and H5 treat undefined or one-sided cases
+(prereg §16.4 items 11, 14 and 15). Two facts bound the risk. Every delegated item was written, and
+visible in the repository, before any benefit data existed: the G1 confirmations before any GPU
+run, the readings before any grid run (§A.1.4; prereg §16.4). And the thresholds, the filed
+predictions and the rule for θ\* were not delegated: the thresholds are quoted verbatim from the
+binding research question (prereg §5), θ\*'s rule is the investigator's ruling (Entry 2), and the
+predictions are the frozen code's output (prereg §7). Entries 7 and 8 carried the open item
+"re-read the delegated confirmations"; no later entry records that it was done or closed. <!-- LEDGER NOTE: the open item disappears from
+Entry 9 onward without a closing line. Re-reading now is still possible, but rejecting an item
+would need an amendment naming the runs already made (Entry 7). -->
+
+Some operational items could not be carried out at all, because they need root, which the
+controller does not have: a hold on the GPU driver and kernel packages, a time-sync daemon, and a
+read of the kernel log after an unexplained CPU divergence. They remain open for the investigator
+(Entries 7, 9, 14).
+
+---
+
+## A.7 Reusing the protocol
+
+The protocol needs no service beyond a free private git remote. A study on one machine can adopt it
+whole. The checklist below is ordered as a study would meet it.
+
+**Before any expensive run (Stage A).**
+
+- [ ] File predictions for *every* candidate that could ever enter the grid, alternates and swap
+      targets included, so that no later swap needs a fresh prediction (05 §4.2 item 3).
+- [ ] Freeze the thresholds verbatim, together with every rule that can still change the design:
+      the degradation ladder, the swap rules, and the measurement and training protocol (05 §4.2).
+- [ ] Compute the frozen code set from the import graph rather than listing it by hand, and make the
+      checker refuse a manifest that omits a required file (prereg §3, §19).
+- [ ] Hash the code, the data manifests, the lock file and the outputs into one manifest. Inline it
+      in the pre-registration and put its hash in an annotated tag's message, with the commit hash
+      and the UTC date (05 §4.3).
+- [ ] Push at once to a remote that records receipt times, and archive the raw API responses
+      (Entry 6). Measure the local clock against the server's at every gate.
+- [ ] Mark every rule by who made it: the human's decision, the operator's ruling, an implementer's
+      pin or reading, or the spec (prereg §0).
+- [ ] Keep a deviations log, with what had been observed at each change (prereg §15).
+
+**Between the freezes (Stage B).**
+
+- [ ] Let the pilot read timing only, never a test split (05 P1, R15), and let a mechanical rule
+      with hashed inputs choose the grid (Entry 10).
+- [ ] File the grid choice as a numbered amendment whose manifest is a superset of the first, with
+      the human's written approval as its own ledger line (05 §4.4; Entry 12). Reserve a separate
+      amendment series for rejected confirmations, so it cannot collide with the grid freeze
+      (prereg §2).
+- [ ] Push the amendment before the first grid run, and record the receipt (Entry 14).
+
+**During the grid.**
+
+- [ ] Re-verify tags, manifests and config hashes at every launch (Appendix D.1.5).
+- [ ] Gate every phase with a fixed checklist whose review triggers may only find a bug or record a
+      fact (05 §5.5).
+- [ ] If you peek, make the peek powerless in code and say who saw it (§A.5).
+- [ ] Classify each mid-study fix by one test: does it change what any run computes? If it does, it
+      is an amendment with re-runs; if only what is recorded changes, show that with a bitwise
+      before/after and disclose it as an evidence fix (§A.4.5).
+- [ ] Disclose every delegated confirmation, and to whom it was delegated (§A.6).
+
+**Where we fell short, so that you need not.**
+
+- [ ] Archive the raw receipt for *every* tag. Ours exists for `prereg-v1` only (§A.1.2).
+- [ ] Push after every gate, not only at the freezes. Our phase gates have no external timestamp
+      (§A.2.4).
+- [ ] Run a time-sync daemon, or measure the offset at each gate as we did (Entry 7).
+- [ ] Do not commit placeholders inside ledger entries; append the outcome as a new line instead
+      (§A.2.3).
+- [ ] Close every delegated item explicitly, by a dated line saying whether it was re-read (§A.6).
+
+---
+
+## Why it's written this way
+
+*A note for the reader of this draft (the investigator), not for the paper.*
+
+- **A pre-registration is a claim about time.** Every section here answers one question: could
+  this have been chosen after the data that could have moved it? So each fact carries its time,
+  its commit and its source, and the appendix separates what a server attests (the two receipts)
+  from what only our own records show (the absence of earlier runs). Reviewers trust the second kind
+  less, and they are right to; saying which is which earns more trust than blurring them.
+- **The commands are there to be run.** A skeptic should not have to trust our word that 138 lines
+  check out. Every check in §A.2.3 was run for this draft and passed: on `git archive` copies of
+  the two tagged trees (used instead of `git worktree add`, so the live checkout's `.git` was not
+  written while P4 runs), with the history checks run against `5b64eab`.
+- **Defects and delegations are written as facts, in the ledger's own terms.** The capture defect,
+  the delegations, the in-place ledger completions and the gaps in our receipts are all here. A
+  protocol appendix that lists only what went right reads as advertising, and the point of this one
+  is that others can reuse the protocol knowing where it is weak.
+- **Classification arguments are shown, not asserted.** "Evidence fix, not amendment" is a judgment
+  call. The appendix quotes the rule it might have fallen under, states the test it applied, gives
+  the three pieces of evidence, and then lists what the classification costs and what it does not
+  prove, so that a reader can disagree on the merits.
+- **No interim numbers, and no outcome-dependent wording.** The interims and the variance review
+  appear as mechanisms only. Nothing here depends on how the scorecard comes out, so this appendix
+  holds under every branch of the outline.
+- **Ledger discrepancies are flagged, not silently fixed.** Where git disagrees with a ledger
+  sentence (the readings' timing in Entry 9, the two placeholder completions, the unclosed re-read
+  item), the paper text follows git and an HTML comment tells you where a correction entry would
+  help. Whether to file those entries is your call.
