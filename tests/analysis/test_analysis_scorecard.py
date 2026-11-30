@@ -747,3 +747,68 @@ def test_tree_readings_cite_their_owner():
         assert "analysis/scorecard.py" in READINGS[rid].owners, rid
         assert rid in text, rid
     assert "def tree_paths" in text
+
+
+REALIZED = (
+    "realized_unstable_count",
+    "realized_unstable_count_k2_t5",
+    "realized_unstable_count_k1_t2",
+)
+
+
+def _rewrite_snapshots(path: Path, snaps: list[dict]) -> None:
+    path.write_text("".join(sg.canonical_json(s) for s in snaps), encoding="utf-8")
+
+
+def test_realized_unstable_count_reported_never_promoted(grid, small, tmp_path):
+    """Task X102, A2. Prereg §10.5 (pr:1835-1839): the per-cell realized unstable-mode count
+    (κ = 1 at the end of epoch 5, the mean over the 3 Arm P seeds, A48) and the pre-listed
+    secondaries κ = 2 and t = epoch 2 "are reported and never promoted". All three come from
+    ``mediators.jsonl`` through ``trajectory_summary`` (the eval stage writes the primary's
+    ``results.csv`` column from the same call); they are exported in predictors.csv and printed,
+    and no verdict reads them.
+
+    The fixture's centred spectra are (4 + 0.1k, 2, 1, 0.5) at step k (4 steps per epoch): at
+    epochs 5 and 2 only the top value exceeds its step-0 value (count 1), and never twice it
+    (count 0)."""
+    inputs, v = small
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    scorecard.exports(inputs, plain)
+    pred = {r["cell_id"]: r for r in sg.read_csv(plain / "predictors.csv")}
+    for cell in (*sg.GRID, B1, B3):
+        assert [pred[cell][k] for k in REALIZED] == ["1.0", "0.0", "1.0"], cell
+
+    # sc35__b2: seed 1's epoch-5 spectrum grows (count 2 at κ = 1, 1 at κ = 2); seed 2 loses its
+    # epoch-2 snapshot, so its t = 2 count, and the cell's mean, are undefined. RankMe is
+    # untouched and epoch 2 lies outside the one-epoch window, so rank_slope_e1 still matches.
+    paths = copy_grid(grid, tmp_path / "root")
+    runs = {k: paths.runs_root / f"p4-sc35-b2-jepa-s{k}" / "mediators.jsonl" for k in (1, 2)}
+    snaps = sg.snapshot_lines(runs[1])
+    assert snaps[20]["step"] == 20
+    snaps[20]["sv_c"] = [9.0, 2.5, 1.0, 0.5]
+    _rewrite_snapshots(runs[1], snaps)
+    snaps = sg.snapshot_lines(runs[2])
+    assert snaps[8]["step"] == 8
+    _rewrite_snapshots(runs[2], snaps[:8] + snaps[9:])
+    rows = sg.read_csv(paths.results_csv)
+    for r in rows:  # the primary count's results.csv column, as the eval stage would write it
+        if r["run_id"] == "p4-sc35-b2-jepa-s1":
+            r["realized_unstable_count"] = "2"
+    sg.write_csv(paths.results_csv, rows)
+    edited = load(paths)
+    out = tmp_path / "edited"
+    out.mkdir()
+    scorecard.exports(edited, out)
+    row = {r["cell_id"]: r for r in sg.read_csv(out / "predictors.csv")}["sc35__b2"]
+    assert float(row["realized_unstable_count"]) == pytest.approx(4 / 3, abs=1e-15)
+    assert float(row["realized_unstable_count_k2_t5"]) == pytest.approx(1 / 3, abs=1e-15)
+    assert row["realized_unstable_count_k1_t2"] == ""
+    md = scorecard.render(v, edited, interim=None)
+    assert "## Realized unstable-mode count (pre-listed secondary; reported, never promoted)" in md
+    mu = sg.PRED["sc35__b2"]["unstable_count"]
+    assert f"| sc35__b2 | audio | {mu} | 1.3333 | 0.3333 | — |" in md
+    assert f"| elecdev__b1 | ts | {sg.PRED['elecdev__b1']['unstable_count']} | 1.0000 |" in md
+
+    # Never promoted: the verdicts never read the counts (an Inputs without them evaluates).
+    assert scorecard.evaluate(dataclasses.replace(inputs, realized=None), b=20).h1.verdict

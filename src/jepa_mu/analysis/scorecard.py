@@ -177,6 +177,18 @@ BENEFIT_CSV_COLUMNS = (
     *BUDGET_CENSORED,
 )
 _FILED_PREDICTORS = (MU_COLUMN, "mu_max", "frac_unstable", "frac_unstable_eq")
+# Task X102, A2: prereg §10.5 (pr:1835-1839, 04 §5): the realized unstable-mode count
+# #{i : s_i(t) > κ·s_i(0)} on the centred spectrum, κ = 1 at t = the end of epoch 5, per cell the
+# mean over the 3 Arm P seeds (A48), and the pre-listed secondaries κ = 2 and t = epoch 2:
+# "reported and never promoted". The keys are trajectory_summary's; its fourth count (κ = 2 at
+# t = 2) is not pre-listed, so it is not reported.
+REALIZED: Mapping[str, str] = MappingProxyType(
+    {
+        "realized_unstable_count": "κ = 1, t = epoch 5 (primary)",
+        "realized_unstable_count_k2_t5": "κ = 2, t = epoch 5",
+        "realized_unstable_count_k1_t2": "κ = 1, t = epoch 2",
+    }
+)
 PREDICTOR_COLUMNS = (
     "position",
     "cell_id",
@@ -188,6 +200,7 @@ PREDICTOR_COLUMNS = (
     *CONTROL_COLUMNS.values(),  # C1-C5 as filed (C3 by m, pr:1603)
     "c6_one_epoch_slope",  # C6: the mean over the cell's Arm P seeds (mediators.jsonl)
     "early_rank_slope",  # H4's mediator: the same mean, epochs 0-5
+    *REALIZED,  # the realized counts: the same mean (A48), reported, never promoted (A2)
 )
 
 
@@ -262,6 +275,8 @@ class Inputs:
     runs: Mapping[str, RunState]
     slopes: Mapping[str, tuple[float, ...]]  # early-rank slope per Arm P seed (H4, anchor OK)
     c6: Mapping[str, tuple[float, ...]]  # one-epoch slope per Arm P seed (H5's C6)
+    # REALIZED key -> per Arm P seed count (None: undefined), cells with all 3 seeds' logs
+    realized: Mapping[str, Mapping[str, tuple[int | None, ...]]]
     sidecars: Mapping[str, Mapping]  # run_id -> eval/primary.json, the attentive runs
     delta_fix_status: Mapping[str, str]  # in-grid cell -> one of the DELTA_FIX_* strings
     arm_r_n: Mapping[str, int]  # in-grid cell -> Arm R runs with linear primary rows
@@ -426,6 +441,7 @@ def load_inputs(
     slot: dict[tuple[str, str, int], RunState] = {}
     early: dict[str, dict[int, float]] = defaultdict(dict)
     one_epoch: dict[str, dict[int, float]] = defaultdict(dict)
+    counts: dict[str, dict[int, Mapping]] = defaultdict(dict)
     for run_id in sorted(by_run):
         state, traj = _run_state(
             run_id,
@@ -442,6 +458,7 @@ def load_inputs(
         if traj is not None:
             early[state.cell_id][state.seed] = traj["early_rank_slope"]
             one_epoch[state.cell_id][state.seed] = traj["one_epoch_slope"]
+            counts[state.cell_id][state.seed] = traj
 
     cells: list[CellInput] = []
     for row in cells_rows:
@@ -493,6 +510,11 @@ def load_inputs(
         sources.append(path)
     slopes = {c: s for c, by in early.items() if (s := _per_seed(by)) is not None}
     c6 = {c: s for c, by in one_epoch.items() if (s := _per_seed(by)) is not None}
+    realized = {
+        c: MappingProxyType({k: tuple(by[s][k] for s in _ARM_SEEDS["jepa"]) for k in REALIZED})
+        for c, by in counts.items()
+        if set(by) == set(_ARM_SEEDS["jepa"])
+    }
     digests = {p.name: sha256_file(p)[:12] for p in (results_csv, cells_csv) if p.exists()}
     return Inputs(
         results=tuple(MappingProxyType(r) for r in results),
@@ -501,6 +523,7 @@ def load_inputs(
         runs=MappingProxyType(runs),
         slopes=MappingProxyType(slopes),
         c6=MappingProxyType(c6),
+        realized=MappingProxyType(realized),
         sidecars=MappingProxyType(sidecars),
         delta_fix_status=MappingProxyType(
             {c.cell_id: _delta_fix_status(c, slot.get((c.cell_id, "jepa", 0))) for c in cells}
@@ -1322,6 +1345,7 @@ def render(v: Verdicts | None, tables: Inputs, *, interim: str | None) -> str:
             *_verdict_table(v),
             *_tree(v),
             *_h_sections(v),
+            *_realized(inputs),
             *_sign_table(inputs.cells),
             *_benefit_table(inputs, inputs.cells),
             *_censoring(inputs),
@@ -1363,6 +1387,49 @@ def _csv(columns: Sequence[str], rows: Sequence[Mapping[str, object]]) -> bytes:
     )
 
 
+def realized_means(inputs: Inputs, cell_id: str) -> dict[str, float | None]:
+    """A cell's realized counts (:data:`REALIZED`), each the mean over its 3 Arm P seeds, a float
+    (A48); None when a seed's count is undefined (its run stopped before epoch t, or a spectrum is
+    non-finite: ``trajectory_summary``) or the cell lacks a seed's log. Reported, never promoted:
+    no verdict reads them (pr:1835-1839; Task X102, A2)."""
+    per = inputs.realized.get(cell_id)
+    out: dict[str, float | None] = {}
+    for k in REALIZED:
+        seeds = None if per is None else per[k]
+        ok = seeds is not None and all(n is not None for n in seeds)
+        out[k] = math.fsum(seeds) / len(seeds) if ok else None
+    return out
+
+
+def _realized(inputs: Inputs) -> list[str]:
+    rows = [
+        [
+            c.cell_id,
+            c.domain,
+            c.row[MU_COLUMN],
+            *map(fmt, realized_means(inputs, c.cell_id).values()),
+        ]
+        for c in inputs.cells
+    ]
+    return [
+        "## Realized unstable-mode count (pre-listed secondary; reported, never promoted)",
+        "",
+        (
+            "The count #{i : s_i(t) > κ·s_i(0)} on the centred medprobe spectrum, i over the "
+            "descending singular values, per cell the mean over its 3 Arm P seeds (prereg §10.5, "
+            "A48), "
+            "recomputed from `mediators.jsonl` by `trajectory_summary`. κ = 1 at the end of "
+            "epoch 5 is the count; κ = 2 and t = epoch 2 are its pre-listed secondaries. "
+            "Reported and never promoted (pr:1835-1839): no verdict reads them. The full "
+            "columns are in `predictors.csv`. — : a seed's count is undefined (its run stopped "
+            "before epoch t, or a spectrum is non-finite), so the cell's mean is not formed."
+        ),
+        "",
+        *_table(("Cell", "Domain", "μ (filed)", *REALIZED.values()), rows),
+        "",
+    ]
+
+
 def _seed_mean(by_cell: Mapping[str, Sequence[float]], cell_id: str) -> float | None:
     """H4's own mean of a cell's 3 Arm P slopes (``secondary.seed_mean``); None without them."""
     return secondary.seed_mean(by_cell[cell_id], cell_id) if cell_id in by_cell else None
@@ -1396,6 +1463,7 @@ def exports(inputs: Inputs, out_dir: Path) -> list[Path]:
             **{k: filed[r["cell_id"]][k] for k in (*_FILED_PREDICTORS, *CONTROL_COLUMNS.values())},
             "c6_one_epoch_slope": _seed_mean(inputs.c6, r["cell_id"]),
             "early_rank_slope": _seed_mean(inputs.slopes, r["cell_id"]),
+            **realized_means(inputs, r["cell_id"]),
         }
         for r in inputs.cells_rows
     ]

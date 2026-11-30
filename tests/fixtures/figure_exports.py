@@ -282,6 +282,8 @@ def predictor_rows() -> list[dict]:
                 "c6_one_epoch_slope": 0.1 * pos[cell] if in_grid or cell in ANCHORS else None,
                 # a cell without its 3 Arm P slopes exports an empty slope (secondary.seed_mean)
                 "early_rank_slope": None if cell == INCOMPLETE else 0.5 + 0.01 * mu,
+                # the realized counts (A2): like the slope, empty without the 3 Arm P logs
+                **dict.fromkeys(scorecard.REALIZED, None if cell == INCOMPLETE else 1.0),
             }
         )
     return rows
