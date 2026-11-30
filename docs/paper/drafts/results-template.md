@@ -1,0 +1,916 @@
+# Draft — §5 Results, as a pre-committed template (fill, never reword)
+
+**Status.** Written 2026-11-30, while P4 runs, before any hypothesis has been evaluated. No
+result was read to write it: not `results/results.csv`, not `results/interim/`, not any benefit,
+correlation or sign. Every sentence below is a *template*. Its wording is fixed now, and only
+the `{{fields}}` are filled once the final scorecard exists (after P7).
+
+**What it was written against.** The verdict logic as implemented at `main` `5b64eab`:
+`src/jepa_mu/analysis/scorecard.py`, `confirm.py` (H1, H2), `secondary.py` (H3, H4, anchor OK),
+`robustness.py` (H5, global gate, `frac_unstable_eq`), `benefit.py` (per-cell benefit, the
+exports) and `frozen.py` (thresholds, `READINGS`). The binding texts are
+`prereg/preregistration.md` §5, §8, §10 and `prereg/amendment-1-g3-grid-freeze.md` (whose 30
+frozen readings are byte-identical to `frozen.READINGS`; checked 2026-11-30). The figure IDs are
+those of `docs/paper/figures.md` on branch `paper/figures` (commit `08a14b2`), and the section
+numbers follow `docs/paper/outline.md` §3.1: grid → H1 → H2 → H4 → H3 → H5.
+
+**Where the template does not settle something.** Some places in the code and the
+pre-registration disagree, or a pre-registered branch claim has no sentence for a reachable
+outcome. Those places are marked **UNRESOLVED (Xn)**, where Xn is an item of the register in
+§0.8. The template does not choose between the texts. Each UNRESOLVED marker needs a ruling,
+recorded in the gate ledger, **before P7**. After P7, a ruling could see the outcome. A place
+marked **See D: Xn** is a known discrepancy that does not leave a sentence open: the code follows
+a frozen amendment-1 reading, or the discrepancy cannot change a verdict. It is disclosed, not
+ruled on.
+
+---
+
+## 0. How to fill this
+
+### 0.1 The pipeline
+
+```mermaid
+flowchart LR
+  accTitle: How the results template is filled
+  accDescr: After P7 the final scorecard runs once and writes scorecard.md and three CSV exports. The figures tool reads the exports and re-evaluates the verdicts. The filler copies values from scorecard.md and the exports into the fixed sentences below, picking each sentence by the verdict string. Any change of wording goes to the deviation log and the gate ledger.
+  P7["P7 complete<br/>(gate ledger entry)"] --> SC["scorecard (once)<br/>results/scorecard.md<br/>grid.csv · benefit.csv · predictors.csv"]
+  SC --> FIG["tools/figures.py --root .<br/>F2–F8 (re-checks the exports)"]
+  SC --> PICK["pick the sentence<br/>by the verdict string"]
+  PICK --> FILL["copy the fields<br/>(4-dp strings as printed)"]
+  FIG --> FILL
+  FILL --> PAPER["paper §5"]
+  FILL -. "any rewording" .-> LOG["§11 deviation log<br/>+ gate-ledger line"]
+```
+
+### 0.2 Which command produces which field
+
+| Step | Command (repository root, after P7) | Produces | Fields it supplies |
+|---|---|---|---|
+| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv` (scorecard.py:1307-1315) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field |
+| 2 | `sha256sum results/scorecard.md results/{grid,benefit,predictors}.csv` | four digests | written into the §11 fill record before anything is copied |
+| 3 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I tools/figures.py --in results --out <DIR> --root .` (branch `paper/figures`, once merged) | F2–F8: CSVs plus pgfplots snippets | the figures. It refuses unless the exports regenerate byte-identically, so the figures and the sentences come from one grid |
+| 4 | only for a field marked ◆ whose printed value cannot settle it (§0.4) | the full-precision `Verdicts` object | see §0.4 |
+
+The scorecard is run **once** on the final grid (05 §8.1: "evaluated once, after P7"). If it is
+run again, the digests in step 2 must match. A different digest means the inputs changed. That
+is an incident: stop and log it.
+
+### 0.3 Field notation
+
+| Notation | Meaning |
+|---|---|
+| `{{h1.rho_pooled}}` | the attribute path on `scorecard.Verdicts`, the object `scorecard.evaluate` returns (scorecard.py:249-260). Every such field is printed in `results/scorecard.md`. §1 gives the section |
+| `{{h1.rho_dom[ts]}}` | a per-domain value. Domain keys are `ts`, `audio`, `tab`, in that order (`frozen.DOMAIN_ORDER`). In prose: `ts` → "time series", `audio` → "audio", `tab` → "tabular" |
+| `{{h1.ci.lo}}`, `{{h1.ci.hi}}` | element 0 and element 1 of a `(lo, hi)` tuple |
+| `{{benefit.csv: rule}}` | a value from the export, by the stated rule, for example a count of rows with `label = ok`. Booleans are spelled `True`/`False`, missing values are empty (`utils.log.format_cell`) |
+| `{{◆name}}` | **not printed and not exported.** The code computes it internally, or it follows from printed values. Its derivation rule is in §1. Listed in the report's §3 |
+| `{{◇name}}` | **not computed by any code.** The template cannot be filled there until the gap is closed (report §2, A-items) |
+| `[if …]` | a conditional clause. It is appended, in the order listed, exactly when its trigger holds. Triggers read field values only |
+| `{{list: X}}` | the items of X in their printed order, joined "A", "A and B", "A, B and C"; `none` if empty |
+
+### 0.4 Numbers
+
+- **Copy the scorecard's printed string.** `scorecard.fmt` prints 4 decimals, `undefined` for
+  NaN, `—` for None, `yes`/`no` for booleans, `+inf`/`-inf` for infinities (scorecard.py:568-581).
+  The sentence takes that string unchanged: no rounding to 2 decimals.
+  *Why:* rounding a value that sits next to a threshold can make it look as though it met the
+  threshold. For example, a ρ of 0.49996 is printed as 0.5000 but counts as below 0.5. Copying the
+  printed string adds no new rounding, and the scorecard's tie rule (RD-B9) has already decided
+  the comparison.
+- **A ◆ derivation** (a count such as "in 2 of 3 domains") applies the threshold to the printed
+  4-dp value. Only when the printed value *equals* the threshold to 4 dp (for example "0.5000"
+  against 0.5) does the filler read the full-precision value. This read-only call re-runs the same
+  frozen streams, so it returns the same numbers. It was written 2026-11-30 and has **not** been
+  run:
+
+  ```python
+  # run from the repository root, CPU only: CUDA_VISIBLE_DEVICES= uv run --frozen python -I
+  from pathlib import Path
+  from jepa_mu.analysis import scorecard as sc, stats
+  r = Path("results")
+  inputs = sc.load_inputs(results_csv=r / "results.csv", cells_csv=r / "cells.csv",
+                          runs_root=Path("runs"), configs=Path("configs"))
+  v = sc.evaluate(inputs)
+  print(repr(v.h1.rho_dom))  # then apply the threshold with stats.at_least / above / at_most / below
+  ```
+
+  A comparison is never re-implemented by hand: it always goes through the `stats` tie-aware
+  helper that the verdict itself used (named in §1).
+- **Per-cell values** are copied from the scorecard's "Per-cell benefit" and "Signs and
+  resolvability" tables (also 4 dp). They come from `benefit.csv` only when the scorecard does not
+  print them.
+- **LaTeX conversion is not rewording.** ρ → `$\rho$`, σ² → `$\sigma^2$`, figure and citation
+  keys, and en-dashes are typography.
+
+### 0.5 Selecting sentences
+
+1. For each hypothesis, read its verdict string from the "Verdicts" table of `scorecard.md`.
+2. Use **the one template whose state equals that string**. Templates are listed in the code's
+   decision order, so the first match is the code's own answer.
+3. Append every conditional clause whose trigger holds, in the listed order. A clause marked
+   **mandatory** is always appended.
+4. A verdict string that no template names, a stop condition (§0.6) or an UNRESOLVED marker on
+   the path being filled means **stop**. Log it (§11) and do not improvise.
+
+### 0.6 Stop conditions
+
+- The scorecard refuses (exit ≠ 0): a partial run, no b1-anchor rows, a cells.csv copy that
+  differs from the filed μ, and so on. No sentence is written. The refusal goes to the ledger.
+- Any file cited in the header was changed after `5b64eab`, checked with
+  `git diff 5b64eab -- src/jepa_mu/analysis/{scorecard,confirm,secondary,robustness,benefit,frozen}.py`.
+  The verdict inventory in §1 must then be re-verified against the new code before filling, and
+  the re-verification logged.
+- A guard in a template fails (for example `G-H1-1`).
+- The fill reaches an UNRESOLVED marker that has no ledger ruling.
+
+### 0.7 The no-rewording rule
+
+**A sentence may only be filled, never reworded**, except for grammatical agreement. Agreement
+means singular or plural ("cell is" / "cells are", "domain" / "domains"), a / an, list joining
+(§0.3), and a capital at the start of a sentence. Nothing else counts as agreement. All of the
+following are rewording:
+
+- adding or removing a hedge or an intensifier ("strongly", "only", "nearly", "clearly");
+- dropping a mandatory clause;
+- merging or splitting sentences;
+- reordering clauses;
+- changing a verdict word;
+- adding a sentence of interpretation to §5. Interpretation belongs in the Discussion, under the
+  outline §4 branch that the tree in §9 resolves.
+
+**Rewording is a deviation.** Each one is logged in §11 with the template ID, the old and new
+text, the reason and the date, and it gets one gate-ledger line. The paper's Appendix A lists
+every deviation from this template, in the same way as the pre-registration's deviations.
+
+### 0.8 Register of discrepancies (the Xn markers)
+
+Found while writing this template, by setting the code at `5b64eab` beside the binding texts.
+"pr" is `prereg/preregistration.md`; "ED" is `research/question/experiment-design.md`; "RQ" is
+`research/question/research-question.md`; "outline" is `docs/paper/outline.md` at drafts HEAD
+`21f7908`. The template takes no side on any of them.
+
+| Item | Code | Binding text | Effect on this template |
+|---|---|---|---|
+| **A1** budget-censored flag | not computed by any analysis code; `grid.csv` has no `stopped_by` (benefit.py:792-807) | pr:2031-2032 (§10.7): "a cell where every S seed hits the cap is flagged as budget-censored"; 02-training.md:483-486: "flagged in the analysis export". Also unstated: does `hard_ceiling` count as "the cap", or only `compute_cap`? | T-G-8 cannot be filled: **UNRESOLVED** |
+| **A2** realized unstable-mode count | not computed or exported by the scorecard (`PREDICTOR_COLUMNS`, scorecard.py:160-171) | pr:1835-1839 (§10.5): the per-cell count, and the secondaries κ = 2 and t = epoch 2, "are reported" | no template sentence exists for it. Adding one after P7 is a deviation |
+| **A3** H1 pass clause | checks only the CI lower bound > 0 (confirm.py:299) | pr:732-734 and RQ §4 (research-question.md:205-207) name "estimate > 0" and "CI excluding 0"; pr:756-758 equates them to "a lower bound > 0" | differs only if the percentile lower bound > 0 ≥ ρ_pooled. Guard G-H1-1 stops the fill then. **See D** |
+| **A4** H2 exclusion reason | the one-sided check runs before the edge rule (confirm.py:434-440) | 04 §7.3 items 1-2 (04-evaluation.md:1050-1060): edge rule first; pr §5 H2 computed list numbers the edge rule 3 and the one-sided exclusion 4 (pr:972-983) | verdict-neutral (both exclude), and cannot fire under amendment 1 ("one-class domains: none"). Only the printed reason could differ. **See D** |
+| **B1** H3 order | `falsified` is checked before `not_estimable` (secondary.py:494-498), as RD-B6 (amendment 1) reads it | pr:1049-1050 and 1063-1064 (§5 H3, Q5 gloss): "If all three components are ≤ 0, H3 is 'not estimable'", unconditionally | when every component is ≤ 0, two H3b mismatches with H1 passing give `falsified`, not `not_estimable`. **See D** (frozen reading) |
+| **B2** H4 pass and a mechanism null | `pass` reads L1 and mediation only, not L2 (secondary.py:787-790), as RD-B7 reads it | pr:1075-1080 (§5 H4): "L1 holds and L2 fails" is a falsifier | H4 can pass while one domain is a mechanism-level null. T-H4-1's clause discloses it. **See D** (frozen reading) |
+| **B3** tree row 4 | fires for any H5 ≠ pass: falsified or not supported, through any of C1-C6 (scorecard.py:558); its label says "(1-epoch diagnostic ties μ)" (scorecard.py:203) | 05:1325, pr:1111-1114 (§5 H5: "one-epoch-diagnostic parity kills the 'before any training' headline"), ED §9 (experiment-design.md:578: "μ beats the 1-epoch diagnostic?"), outline B2 (outline:177): all C6-specific | no pre-registered framing for H5 failing through C1-C5 only, or not supported through C6's margin; the printed row label can then be false. **UNRESOLVED** |
+| **C1** tree row 3 | H1, H2 and H5 pass; does not read L1 or L2 (scorecard.py:557) | outline B1 heading "(L1+L2 hold, H1+H2 pass, H5 passes)" (outline:166); ED §9 reaches the H1+H2 node only through L1 and L2 | a full positive can co-occur with row 1 or row 2. **UNRESOLVED** |
+| **C2** tree row 2 | fires when any one domain is a mechanism null (scorecard.py:556) | outline B4 "(L1 holds everywhere, L2 fails)" (outline:204) | a mechanism null in one domain while L1 fails or is indeterminate elsewhere has no outline branch. **UNRESOLVED** |
+| **C3** "H1 holds, H5 fails" | row 4 needs H1 **and** H2 to pass (scorecard.py:558); with H2 failing, only row 5 (mixed) holds (559) | RQ §5 table (research-question.md:413): "H1 holds, H5 fails (1-epoch ties μ)" is the demotion branch | the RQ branch is unreachable as named when H2 does not pass. **UNRESOLVED** |
+| **C4** what anchor OK shows | the scorecard's docstring (scorecard.py:53-56): the anchor rules out "the code's fault" | agree with the code: ED §9 (experiment-design.md:574), RQ §5 (research-question.md:414). Disagree: outline B3 (outline:193-200), Methods §4.2.7, `figures.md` F5/F8 | the meaning sentence for anchor OK and tree row 1 is left out. **UNRESOLVED** |
+
+---
+
+## 1. Field dictionary and the verdict inventory
+
+### 1.1 Where each field is printed
+
+| Field family | Source (dataclass, file:line) | Printed in `scorecard.md` |
+|---|---|---|
+| `h1.verdict`, `h1.rho_pooled`, `h1.ci`, `h1.rho_dom[d]`, `h1.undefined`, `h1.dropped_replicates`, `h1.incomplete`, `h1.band`, `h1.mc_fragile` | `confirm.H1Result` (confirm.py:147-161) | "## H1 — within-domain rank transport (confirmatory)" (scorecard.py:768-785); verdict also in "## Verdicts" |
+| `h1_leverage[d]` (min, max) | `confirm.h1_leverage` (confirm.py:354-371) | H1 table, column "Leave-one-dataset-out range (report only)" |
+| `h2.verdict`, `h2.n_resolvable`, `h2.scored`, `h2.excluded[d]`, `h2.ba[d]`, `h2.ci[d]`, `h2.band[d]`, `h2.mc_fragile[d]` | `confirm.H2Result` (confirm.py:164-181) | "## H2 — balanced sign prediction (confirmatory)" (scorecard.py:787-815), the table's "Status" column |
+| `h3.*`: `verdict`, `share`, `share_ci`, `components[k]`, `raw[k]`, `shares[k]`, `shares_ci[k]`, `zeroed`, `v_bar`, `n_b`, `n_d`, `coef_b`, `coef_d`, `order_match[d]`, `order_undefined`, `alpha[d][b]`, `order_match_rate[d]`, `incomplete`, `degenerate`, `discarded_replicates`, `undefined_share_replicates`, `interaction_dominated` | `secondary.H3Result` (secondary.py:210-238); `k` ∈ `sigma2_b`, `sigma2_d`, `sigma2_bc` | "## H3 — variance decomposition (secondary)" (scorecard.py:818-863); `interaction_dominated` only through the tree (row 6) and its note (scorecard.py:755-758) |
+| `h4.*`: `verdict`, per domain `l1`, `l1_rho`, `l1_ci`, `l2`, `l2_rho`, `l2_ci`, `rho_mu_d`, `mediation`, `mediation_gap`, `mediation_gap_ci`, `sign_agree`, `localizing`; `mu_beats_trajectory`, `mc_fragile[l1/l2][d]`, `undefined_replicates`, `incomplete` | `secondary.H4Result` (secondary.py:241-262) | "## H4 — early-rank links (secondary, localizing)" (scorecard.py:865-918) |
+| `anchor` (None or `AnchorResult`: `ci[cell]`, `ok`, `mc_fragile[cell]`), `anchor_notes` | scorecard.py:497-522; secondary.py:265-271, 830-860 | "### Anchor OK" (scorecard.py:920-931); "anchor OK" row of "## Verdicts" |
+| `h5.*`: `verdict`, per control `delta_rho`, `bound`, `band`, `mc_fragile`, `dropped`, `discarded_replicates` | `robustness.H5Result` (robustness.py:159-169); controls `C1`…`C6` | "## H5 — μ against the trivial controls (secondary)" (scorecard.py:934-956) |
+| `deciding_controls` | `robustness.deciding_controls` (robustness.py:457-465) | **only** under tree row 4 (scorecard.py:737-747). Otherwise ◆: the controls with `bound` ≤ 0 if H5 is falsified, else those not cleared (rule below) |
+| `global_gate.*`: `rho_global`, `passed`, `r_hat`, `rho_dis`, `flagged`, `discarded_splits` | `robustness.GlobalGate` (robustness.py:172-181) | "## Global gate (secondary, demoted) and frac_unstable_eq (exploratory)" (scorecard.py:958-966) |
+| `frac_eq.*`: `rho[d]`, `pooled`, `ci[k]`, `discarded[k]` | `robustness.FracEq` (robustness.py:184-191) | the same section, its table (scorecard.py:967-976) |
+| `tree_paths` | `scorecard.tree_paths` (scorecard.py:548-562) | "## Tree path" (scorecard.py:719-761), with its notes |
+| per-cell: `label`, `resolvable`, `flagged_k`, `flagged`, `delta`, `d`, `d_ci_lo/hi`, `delta_hybrid_lo/hi`, `s_p`, `s_s`, `s_pooled`, `delta_fix`, `delta_fix_status`, `arm_r_floor`, `arm_r_n`, `knn{10,20,200}_d`, `attentive_delta` | `benefit.BENEFIT_COLUMNS` + `scorecard.BENEFIT_CSV_COLUMNS` (benefit.py:755-790; scorecard.py:158) | `benefit.csv`; partly in "## Per-cell benefit" and "## Signs and resolvability" (scorecard.py:981-1073) |
+| `kNN ρ[d, k]`, attentive Δ per domain with `n_params` | `benefit.knn_rho`, `benefit.attentive_delta` | "## Context (never an input to H1–H5)" (scorecard.py:1076-1123); not exported |
+
+### 1.2 The ◆ derivations (computed internally, or derived from printed values)
+
+| Field | Rule (with the tie helper the verdict uses) | Code that computes it internally |
+|---|---|---|
+| `◆h1.n_high` | number of domains with printed `h1.rho_dom[d]` ≥ 0.5 (`stats.at_least`; `undefined` does not count) | confirm.py:298 |
+| `◆h1.n_low` | number of domains with `h1.rho_dom[d]` ≤ 0 (`stats.at_most`; `undefined` does not count) | confirm.py:301 |
+| `◆h1.low_domains` | those domains, in domain order | — |
+| `◆h2.n_scored` | number of entries in `h2.scored` | confirm.py:451 |
+| `◆h2.res[d]` | resolvable cells in domain d: the scorecard's line "Resolvable: ts k of n; …" (scorecard.py:996-1014) | confirm.py:433 |
+| `◆h2.fals_domains` | the scored domains whose `h2.ci[d].lo` ≤ 0.5 (`stats.at_most`) | confirm.py:405 |
+| `◆h2.below_domains` | the scored domains whose `h2.ba[d]` < 0.75 | confirm.py:407 |
+| `◆h2.as_filed[d]` | True iff d is scored and, in the scorecard's "Signs and resolvability" table, every row of d with Resolvable = yes has the same "Filed class" (+ or −). Then `h2.ba[d]` = 0.5000 and `h2.ci[d]` = [0.5000, 0.5000] (prereg §5 H2, computed-list item 4: "scored as filed") | not flagged anywhere |
+| `◆h3.n_match`, `◆h3.n_mismatch` | domains with H3b "match", and with "mismatch", from the H3b table (`undefined` counts as neither) | secondary.py:491-492 |
+| `◆h4.not_holding` | domains whose `h4.l1[d]` is `indeterminate` or `undefined` | — |
+| `◆h4.med_failing` | domains whose `h4.mediation[d]` is `fails` or `undefined` | — |
+| `◆deciding_controls` | if H5 is falsified: the controls with `bound` ≤ 0. If H5 is not supported: the controls without (`delta_rho` ≥ 0.10 and `bound` > 0) | robustness.py:457-465 |
+| `◆n_sd_above` | cells with `benefit.csv` `s_p` > 4.0 or `s_s` > 4.0 (`gate_blocks.SD_REVIEW_PTS`, strict >) | gate_blocks.py:552-557 (per phase only) |
+
+---
+
+## 2. §5.1 The benefit grid — Figures F2 and F2b
+
+These sentences describe the artifact. They carry no verdict, and every branch uses them. The
+cell states come from `benefit.py`: `label` ∈ {`ok`, `incomplete`, `unresolvable`}
+(benefit.py:112, assigned at 495 and 522). Resolvability is the hybrid interval's strict
+exclusion of 0 (benefit.py:368-397). The audit flag is `flagged_k` (benefit.py:325-339, RD-A3).
+
+**T-G-1 · the grid (mandatory).**
+> The grid has 24 cells: 3 backbones × 8 datasets, 9 time-series, 6 audio and 9 tabular (gate 3
+> dropped no slot; amendment 1). Of these, {{benefit.csv: rows with label = ok}} have a complete
+> seed set and a defined hybrid interval, {{benefit.csv: rows with label = incomplete}} are
+> incomplete, and {{benefit.csv: rows with label = unresolvable}} are complete but have an
+> undefined hybrid interval (Figure F2).
+
+**T-G-2 · resolvability (mandatory).**
+> {{benefit.csv: rows with resolvable = True}} of the 24 cells are sign-resolvable: their hybrid
+> 95% interval for Δ, Δ̂ ± t₀.₉₇₅,df · SE, excludes 0 strictly ({{◆h2.res[ts]}} of 9 time-series,
+> {{◆h2.res[audio]}} of 6 audio, {{◆h2.res[tab]}} of 9 tabular cells; Figure F2, heavy outline).
+
+**T-G-3 · incomplete cells.** [if any `label = incomplete`]
+> {{list: cell_id where label = incomplete}} could not be completed: a run failed and was not
+> recovered. Each is reported with its partial Δ and d (Appendix B), is dropped from every rank
+> statistic (H1, H3, H4, H5 and the global gate) before any resampling, and stays in H2's
+> denominator as not resolvable (RD-B4; prereg §10.4).
+
+**T-G-4 · unresolvable cells.** [if any `label = unresolvable`]
+> In {{list: cell_id where label = unresolvable}}, the hybrid interval is undefined (a zero
+> standard error or an undefined Welch df), so the cell is not sign-resolvable (prereg §10.4).
+
+**T-G-5 · a zero pooled SD (the G10 case).** [if `h3.degenerate` ≠ none]
+> In {{h3.degenerate}}, every run of both arms has the same accuracy, so the pooled seed SD is
+> exactly 0 and d is ±∞, or 0 when Δ = 0, by the pre-registered convention. Such a cell keeps its
+> rank in H1, H4, H5 and the global gate, because ranks handle ±∞. It is left out of H3's mean
+> squares and of v̄, because an infinite d has no variance decomposition (secondary.py:48-57). F2
+> labels its interval "CI unbounded".
+
+**T-G-6 · audit flags (RD-A3).** Two states.
+- *(a)* [if any `flagged = True`]
+  > The retrieval audit (MRR against a 1,000-permutation null, per Arm P primary) flagged
+  > {{benefit.csv: rows with flagged = True}} cell(s) as degenerate:
+  > {{list: "cell_id (flagged_k/3)"}}. A flagged cell stays in every statistic, because a
+  > collapsed representation is what low μ predicts (prereg §10.3). It is marked † in F2 and with
+  > a triangle in F3–F5.
+- *(b)* [otherwise]
+  > The retrieval audit flagged no Arm P primary as degenerate (prereg §10.3).
+
+**T-G-7 · the variance trigger (05 §5.5 item 3).** Two states.
+- *(a)* [if `◆n_sd_above` > 0]
+  > {{◆n_sd_above}} cell(s) have an arm seed SD above the 4-point review trigger
+  > ({{list: "cell_id (arm, SD)"}}). The trigger opens a review that may only look for a bug or
+  > record a fact. It changed no threshold, seed or arm (05 §4.4; gate ledger
+  > {{ledger entries}}).
+- *(b)* [otherwise]
+  > No cell has an arm seed SD above the 4-point review trigger.
+- **Mandatory caveat:** power was planned at seed SDs of about 1–2 pts (threats S2).
+
+**T-G-8 · budget-censored cells (prereg §10.7).** **UNRESOLVED (A1).** The pre-registration
+promises this flag ("a cell where every S seed hits the cap is flagged as budget-censored",
+pr:2031-2032), but no analysis code computes it, and `grid.csv` does not carry `stopped_by`.
+> {{◇n_censored}} cell(s) are budget-censored: every Arm S seed stopped at the compute cap
+> before plateauing ({{◇list}}), so Δ there is benefit over a compute-limited baseline
+> (prereg §10.7; threats C3).
+
+**T-G-9 · the fixed-horizon re-read (mandatory).**
+> Δ_fix, Arm P seed 0's linear test accuracy at the fixed horizon H_fix minus the mean of the
+> five Arm S primaries, is a point estimate with no CI (RD-C2). It is available for {{benefit.csv: rows with delta_fix_status = ok}} cells
+> [if any other status: and missing for {{list: "cell_id (delta_fix_status)"}}]. It is reported
+> per cell in Appendix C and enters no hypothesis.
+
+**T-G-10 · the Arm R floor (mandatory).**
+> Each cell's Arm R floor, the linear-probe accuracy of a frozen random-initialisation encoder
+> averaged over its {{benefit.csv: arm_r_n}} Arm R runs (up to 3), is shown in Figure F2b. It is
+> context and enters no hypothesis.
+
+---
+
+## 3. §5.2 H1 — within-domain rank transport (confirmatory) — Figure F3
+
+**Decision order in code** (`confirm._h1_verdict`, confirm.py:288-304). Each comparison goes
+through the RD-B9 tie helpers.
+
+1. `rho_pooled` is undefined → `not_supported` (295-296);
+2. `n_high` ≥ 2 **and** `ci.lo` > 0 → `pass` (298-300);
+3. `ci.lo` ≤ 0 **or** `n_low` ≥ 2 → `falsified` (301-303);
+4. otherwise → `not_supported` (304).
+
+The states are `H1Verdict = Literal["pass", "falsified", "not_supported"]` (confirm.py:137).
+
+**T-H1-0 · not_supported, with no defined domain** (step 1).
+> H1 is not supported: the within-domain Spearman ρ(μ, d) is undefined in every domain, so the
+> pooled estimate is undefined and neither the pass clause nor the falsification clause can be
+> met (prereg §5 H1; Figure F3). This is reported as no support, never as a partial pass.
+
+**T-H1-1 · pass** (step 2).
+> H1 passes. Within domains, the filed unstable-mode count μ ranks the benefit effect size d with
+> Spearman ρ = {{h1.rho_dom[ts]}} (time series), {{h1.rho_dom[audio]}} (audio) and
+> {{h1.rho_dom[tab]}} (tabular), reaching the pre-registered +0.5 in {{◆h1.n_high}} of 3 domains.
+> The pooled hierarchical estimate is ρ_pooled = {{h1.rho_pooled}}, with a 95% nested
+> cluster-bootstrap CI of [{{h1.ci.lo}}, {{h1.ci.hi}}] whose lower bound lies above 0 (Figure F3).
+
+- **Guard G-H1-1:** if `h1.rho_pooled` ≤ 0 while the verdict is `pass`, **stop** (See D: A3). The
+  pre-registration names the point estimate > 0 as a condition, and the code checks only the
+  lower bound.
+
+**T-H1-2 · falsified** (step 3). Pick the clause by which condition holds. Use both, joined by
+"and", if both hold.
+> H1 is falsified: {{clause}}. Within domains, ρ(μ, d) = {{h1.rho_dom[ts]}} (time series),
+> {{h1.rho_dom[audio]}} (audio) and {{h1.rho_dom[tab]}} (tabular), and the pooled estimate is
+> ρ_pooled = {{h1.rho_pooled}} (Figure F3).
+
+- clause (a) [`h1.ci.lo` ≤ 0]: "the pooled estimate's 95% CI, [{{h1.ci.lo}}, {{h1.ci.hi}}], has
+  its lower bound at or below 0"
+- clause (b) [`◆h1.n_low` ≥ 2]: "ρ(μ, d) is at or below 0 in {{◆h1.n_low}} of 3 domains
+  ({{◆h1.low_domains}})"
+- [if `h1.ci.hi` < 0] append: "The whole interval lies below 0: μ orders the cells in the reverse
+  direction, which the pre-registration counts as falsification (prereg §5 H1, closure Q2)."
+
+**T-H1-3 · not_supported, neither clause met** (step 4).
+> H1 is not supported: neither the pass clause (ρ ≥ +0.5 in at least 2 of 3 domains and a pooled
+> CI lower bound above 0) nor a falsification clause is met. Within domains, ρ(μ, d) =
+> {{h1.rho_dom[ts]}} (time series), {{h1.rho_dom[audio]}} (audio) and {{h1.rho_dom[tab]}}
+> (tabular), with {{◆h1.n_high}} domain(s) at or above +0.5 and {{◆h1.n_low}} at or below 0. The
+> pooled estimate is ρ_pooled = {{h1.rho_pooled}}, 95% CI [{{h1.ci.lo}}, {{h1.ci.hi}}]. This is
+> reported as no support, never as a partial pass (prereg §5 H1; Figure F3).
+
+**Conditional clauses for every H1 state**, in this order:
+
+- **C-H1-a** [`h1.undefined` ≠ none, and the verdict is not T-H1-0]: "ρ(μ, d) is undefined in
+  {{h1.undefined}}, where d is constant over the domain's cells. That domain meets neither clause,
+  and the pooled estimate and its CI are formed over the remaining domains with the weights
+  renormalized (prereg §5 H1)."
+- **C-H1-b** [`h1.incomplete` ≠ none]: "{{h1.incomplete}} {{is|are}} incomplete and dropped from
+  the ranks before any resampling (RD-B4)."
+- **C-H1-c** [`h1.dropped_replicates` > 0]: "{{h1.dropped_replicates}} of 10,000 bootstrap
+  replicates had no defined domain and were discarded."
+- **C-H1-d** [`h1.mc_fragile` = yes]: "The lower bound is Monte-Carlo-fragile: its
+  order-statistic band, [{{h1.band.lo}}, {{h1.band.hi}}], straddles 0, so another random stream
+  could have put it on the other side. The verdict stands as computed (RD-B2)."
+- **C-H1-e** (mandatory): "Leave-one-dataset-out ranges of ρ (report only): time series
+  [{{h1_leverage[ts].min}}, {{h1_leverage[ts].max}}], audio [{{h1_leverage[audio].min}},
+  {{h1_leverage[audio].max}}], tabular [{{h1_leverage[tab].min}}, {{h1_leverage[tab].max}}].
+  Audio has two datasets, so its range takes values in {−1, −½, ½, 1} and is not interpreted
+  (prereg §10.6)."
+- **C-H1-f** (mandatory; the per-domain whiskers in F3): "F3's per-domain whiskers are these
+  leave-one-dataset-out ranges, not CIs. H1 files a CI for the pooled estimate only."
+- **C-H1-g** (mandatory, for T-H1-2 and both not_supported templates): "At the planned seed
+  noise, H1's power is 0.44 at a true within-domain ρ of about 0.6 (prereg §10.6), so a non-pass
+  at moderate true correlations is weak evidence of absence."
+- **C-H1-h** (mandatory, every state): "μ is the initialisation-time count. It is saturated
+  (unstable fraction ≥ 0.99) in 10 of the 24 primary cells, and within a domain its ranking is
+  close to the product of its data-side and predictor-side mode counts (C4 × C5; prereg §8). H5
+  (§5.6) tests what the ranking adds over those counts."
+
+---
+
+## 4. §5.3 H2 — balanced sign prediction (confirmatory) — Figure F4
+
+**Decision order in code** (`confirm._h2_verdict`, confirm.py:398-409). The code order and the
+prereg order (pr:986-993) agree.
+
+1. `n_resolvable` < 12 **or** fewer than 2 scored domains → `underpowered` (403-404);
+2. ≥ 2 scored domains with `ci.lo` ≤ 0.5 → `falsified` (405-406);
+3. every scored domain has `ba` ≥ 0.75 → `pass` (407-408);
+4. otherwise → `not_supported` (409).
+
+Before the verdict, each domain gets a status (confirm.py:427-451; the scorecard's H2 "Status"
+column):
+
+- `excluded (one_sided)`, checked first in code;
+- `excluded (edge)`;
+- `scored` (not excluded and ≥ 6 resolvable cells);
+- `not scored (< 6 resolvable)`;
+- `no cell`.
+
+The states are `H2Verdict = Literal["underpowered", "falsified", "pass", "not_supported"]`
+(confirm.py:138).
+
+**T-H2-1 · underpowered** (step 1). Pick the clause by which trigger holds. Use both, joined by
+"and", if both hold.
+> H2 is underpowered: {{clause}}. It is reported as underpowered, never as support, and no
+> sign-accuracy claim is made (prereg §5 H2; Figure F4).
+
+- clause (a) [`h2.n_resolvable` < 12]: "only {{h2.n_resolvable}} of the 24 cells are
+  sign-resolvable, fewer than the pre-registered 12"
+- clause (b) [`◆h2.n_scored` < 2]: "{{◆h2.n_scored}} domain(s) are scored ({{h2.scored}}), fewer
+  than the 2 that the pre-registration requires"
+- **Mandatory caveat:** "H2 was expected to be declared underpowered unless benefits are about 3
+  points or more in most cells of at least two domains (prereg §10.6). The per-cell standard
+  errors of Δ (`delta_se`, Appendix B) are reported against the planned 0.9–1.5-point envelope
+  (outline §4, B7)."
+
+**T-H2-2 · falsified** (step 2).
+> H2 is falsified: in {{◆h2.fals_domains}}, {{◆h2.fals_domains|count}} of the {{◆h2.n_scored}}
+> scored domains, the 95% CI of the balanced sign accuracy has its lower bound at or below
+> chance (0.5). Balanced accuracies: {{list: "domain {{h2.ba[d]}} [{{h2.ci[d].lo}},
+> {{h2.ci[d].hi}}]" over h2.scored}} (Figure F4).
+
+- [if some d in `◆h2.fals_domains` has `h2.ba[d]` ≥ 0.75]: "In {{d}}, the point estimate reaches
+  0.75 but the interval still reaches down to 0.5. The pre-registered order checks falsification
+  before pass, so this counts toward falsification (04 §7.3)."
+
+**T-H2-3 · pass** (step 3).
+> H2 passes: in each of the {{◆h2.n_scored}} scored domains ({{h2.scored}}), the balanced sign
+> accuracy over sign-resolvable cells reaches 0.75: {{list: "domain {{h2.ba[d]}}
+> [{{h2.ci[d].lo}}, {{h2.ci[d].hi}}]"}}. {{h2.n_resolvable}} of the 24 cells are sign-resolvable
+> (Figure F4).
+
+- **Mandatory caveat:** "H2 tests a relative, within-domain sign rule: a cell is predicted
+  positive iff its unstable fraction is at least its domain's median θ\*_dom, which was frozen
+  from μ alone. It does not test the theory's absolute μ = 1 boundary, which every primary cell
+  exceeds at initialisation (prereg §5 H2)."
+- [if `◆h2.n_scored` < 3]: "The pass rests on {{◆h2.n_scored}} scored domains. {{per-domain
+  status sentences below for the others}}"
+
+**T-H2-4 · not_supported** (step 4).
+> H2 is not supported: fewer than 2 scored domains have a CI lower bound at or below 0.5, and
+> the balanced accuracy is below 0.75 in {{◆h2.below_domains}}. Balanced accuracies: {{list:
+> "domain {{h2.ba[d]}} [{{h2.ci[d].lo}}, {{h2.ci[d].hi}}]" over h2.scored}}. This is reported as
+> no support, never as falsification (04 §7.3; Figure F4).
+
+**Per-domain status sentences**, appended to every H2 state for each domain that is not
+`scored`, in domain order. 04 §7.3 requires the verdict to be reported with the number of scored
+domains and the name of each excluded one.
+
+- **T-H2-s1** `excluded (edge)`: "In {{domain}}, the resolvable cells all have the same true sign,
+  or none is resolvable, so balanced accuracy is undefined and the domain is excluded (edge
+  rule)."
+- **T-H2-s2** `excluded (one_sided)`: "In {{domain}}, the filed predictions over its grid cells
+  are all one class, so it is excluded as untestable after gate 3 (outcome-blind rule)." This
+  state is not expected: amendment 1 recorded no one-class domain. **See D: A4.** The code checks
+  this before the edge rule, and 04 §7.3 checks the edge rule first, so when both apply the
+  printed reason can differ from the specification's. The verdict is the same either way.
+- **T-H2-s3** `not scored (< 6 resolvable)`: "{{domain}} has {{◆h2.res[d]}} resolvable cells,
+  fewer than 6, so it is not scored. Its balanced accuracy, {{h2.ba[d]}} [{{h2.ci[d].lo}},
+  {{h2.ci[d].hi}}], is context and decides nothing."
+- **T-H2-s4** `no cell`: not reachable on the 24-cell grid. Stop if it appears.
+
+**Conditional for every H2 state:**
+- **C-H2-a** [`h2.mc_fragile[d]` = yes for a scored d]: "In {{d}}, the CI's lower bound is
+  Monte-Carlo-fragile (band [{{h2.band[d].lo}}, {{h2.band[d].hi}}] straddles 0.5). The verdict
+  stands as computed (RD-B2)."
+- **C-H2-b** [`◆h2.as_filed[d]` for some d]: "In {{d}}, the filed predictions are two-sided over
+  the domain's grid cells, but every resolvable cell carries one predicted class, so the domain
+  is scored as filed: balanced accuracy 0.5, CI {0.5}. It cannot pass and counts toward
+  falsification (prereg §5 H2, computed-list item 4)."
+
+---
+
+## 5. §5.4 H4 — the mediator chain, and the anchor qualifier — Figures F5 and F8
+
+**Decision order in code.**
+
+- **Per-domain links:** `_link` (secondary.py:707-721) returns, in order: `undefined` if ρ is
+  NaN; `fails` if ρ < 0.4; `undefined` if the CI has no defined replicate; `fails` if the lower
+  bound is ≤ 0; `holds` if ρ ≥ 0.7; otherwise `indeterminate`.
+- **Mediation:** `_mediation` (secondary.py:724-734) returns, in order: `undefined` if
+  ρ(μ, d) is NaN; `uninformative` if |ρ(μ, d)| < 0.1; `undefined` if ρ(slope, d) is NaN; then
+  `holds` or `fails`.
+- **Localizing calls** (secondary.py:769-776): `scoping_null` if L1 fails; else `mechanism_null`
+  if L1 holds and L2 fails; else none.
+- **The verdict** (secondary.py:787-796): `pass` if L1 holds in all 3 domains and mediation holds
+  or is uninformative in all 3; else `scoping_null` if any domain has it; else `mechanism_null`
+  if any domain has it; else `not_supported`.
+
+The states are `H4Verdict = Literal["pass", "scoping_null", "mechanism_null", "not_supported"]`
+(secondary.py:191).
+
+**T-H4-d · one sentence per domain (mandatory, in domain order).** State words: `holds` →
+"holds", `fails` → "fails", `indeterminate` → "is indeterminate", `undefined` → "is undefined",
+mediation `uninformative` → "is uninformative (|ρ(μ, d)| < 0.1, so it holds automatically)".
+> In {{domain}}, L1 {{h4.l1[d]}} (ρ(μ, early-rank slope) = {{h4.l1_rho[d]}}, 95% CI
+> [{{h4.l1_ci[d].lo}}, {{h4.l1_ci[d].hi}}]), L2 {{h4.l2[d]}} (ρ(slope, d) = {{h4.l2_rho[d]}},
+> CI [{{h4.l2_ci[d].lo}}, {{h4.l2_ci[d].hi}}]), and the mediation inequality
+> {{h4.mediation[d]}} (|ρ(slope, d)| − |ρ(μ, d)| = {{h4.mediation_gap[d]}}, CI
+> [{{h4.mediation_gap_ci[d].lo}}, {{h4.mediation_gap_ci[d].hi}}]; ρ(μ, d) = {{h4.rho_mu_d[d]}}).
+> The signs of ρ(μ, d) and ρ(slope, d) {{agree | disagree | cannot be compared}}.
+
+(`h4.sign_agree[d]`: yes → agree, no → disagree, — → cannot be compared.)
+
+**T-H4-1 · pass.**
+> H4 passes: μ ranks the realized early-rank slope with ρ ≥ 0.7 and a CI lower bound above 0 in
+> all three domains, and in every domain the realized trajectory ranks d at least as well as μ
+> does, within 0.1, or the comparison is uninformative (Figure F5).
+
+- [if any `h4.localizing[d]` = mechanism_null]: "The pass does not read L2. In
+  {{list: d with mechanism_null}}, L1 holds but L2 fails, which is that domain's mechanism-level
+  null; it is reported under the tree's second row (§9)." **See D: B2.** The code reads RD-B7 as
+  allowing this combination, while the pre-registered H4 text lists it as a falsifier.
+
+**T-H4-2 · scoping_null.**
+> H4 returns a theory-scoping null: in {{list: d with localizing = scoping_null}}, L1 fails
+> ({{per domain: "ρ = {{h4.l1_rho[d]}} below 0.4" | "CI lower bound {{h4.l1_ci[d].lo}} at or
+> below 0"}}), so the initialisation-time μ does not rank realized early collapse there
+> (Figure F5).
+
+- [if any domain is also mechanism_null]: "In {{list}}, L1 holds and L2 fails: a mechanism-level
+  null there."
+- **Mandatory caveat (threats C1, C6):** "This design cannot tell 'the initialisation-time
+  estimator is the wrong instrument here' from 'the theory does not transport here'. The paper
+  states both readings. The counts were also computed on data that only loosely satisfies the
+  theory's decoupling assumption (decoupling residuals 0.031–0.36 on the primary rows, filed at
+  P0 in `prereg/predictions-v1.csv`, column `decoupling_residual`)."
+- Whether this becomes tree row 1 depends on anchor OK (T-A-*, §9).
+
+**T-H4-3 · mechanism_null.**
+> H4 returns a mechanism-level null: in {{list: d with localizing = mechanism_null}}, L1 holds
+> (ρ(μ, slope) = {{h4.l1_rho[d]}}) but L2 fails (ρ(slope, d) = {{h4.l2_rho[d]}}, CI
+> [{{h4.l2_ci[d].lo}}, {{h4.l2_ci[d].hi}}]). There, μ predicts realized early collapse, but early
+> collapse does not rank the benefit (Figure F5).
+
+- [if L1 does not hold in all 3 domains]: "L1 does not hold in {{list: other domains with their
+  L1 state}}, so this null is scoped to {{list}}." **UNRESOLVED (C2):** outline B4's lead claim
+  ("μ-predictable off-domain") is written for L1 holding everywhere.
+
+**T-H4-4 · not_supported.** Exactly one clause applies.
+> H4 is not supported: {{clause}} (Figure F5).
+
+- clause (a) [`◆h4.not_holding` ≠ none]: "L1 is {{state}} in {{◆h4.not_holding}}, so it does not
+  hold in all three domains, and no domain has a localizing null"
+- clause (b) [L1 holds in all 3 and `◆h4.med_failing` ≠ none]: "L1 holds in all three domains,
+  but the mediation inequality {{fails | is undefined}} in {{◆h4.med_failing}}"
+
+**Conditional for every H4 state:**
+- **C-H4-a** [`h4.mu_beats_trajectory` = yes]: "Exploratory flag: at least two domains are
+  informative, and in every one of them μ ranks d better than the realized trajectory does, by
+  more than 0.1 (the mediation inequality fails). That contradicts the mediation account itself
+  (prereg §5 H4). It is reported and decides nothing." (secondary.py:777-778)
+- **C-H4-b** [`h4.mc_fragile[l1][d]` or `[l2][d]` = yes]: "The {{L1|L2}} lower bound in {{d}} is
+  Monte-Carlo-fragile. The call stands as computed (RD-B2)."
+- **C-H4-c** [`h4.incomplete` ≠ none]: "{{h4.incomplete}} {{is|are}} not ranked (RD-B4)."
+- **C-H4-d** (mandatory): "The rank mediators are instruments with their own failure modes:
+  effective rank can rise while a representation degrades (threats C5). Each link verdict
+  inherits them."
+
+### 5.1 Anchor OK (05 §8.1; closure Q5; RD-B10)
+
+The scorecard has four anchor states (scorecard.py:497-522; secondary.py:830-860):
+
+1. **refused** (no b1-anchor rows): the scorecard exits. Stop (§0.6).
+2. `anchor` is None → **not evaluable**.
+3. `anchor.ok` = yes.
+4. `anchor.ok` = no.
+
+**T-A-1 · not evaluable.**
+> Anchor OK is not evaluable: {{anchor_notes}}. The tree's theory-scoping row therefore cannot
+> hold (RD-B10; Figure F8).
+
+**T-A-2 · ok.**
+> Both anchor cells' early-rank-slope 95% CIs lie above 0: `cifar100__b1`
+> [{{anchor.ci[cifar100__b1].lo}}, {{anchor.ci[cifar100__b1].hi}}] and `cifar100__b3`
+> [{{anchor.ci[cifar100__b3].lo}}, {{anchor.ci[cifar100__b3].hi}}]. Anchor OK holds (Figures F5
+> and F8).
+
+- [if `anchor_notes` names the b3 anchor as dropped]: replace the b3 clause with "the b3 anchor
+  was dropped by ladder item 1, so the b1 anchor alone decides (prereg §5 H4)".
+
+**T-A-3 · not ok.**
+> Anchor OK does not hold: the early-rank-slope CI of {{list: anchor cells whose ci.lo ≤ 0}}
+> reaches 0 or below ({{CIs}}). The tree's theory-scoping row therefore cannot hold, even where L1
+> fails (RD-B10; Figure F8).
+
+**Mandatory clauses with every anchor state:**
+- **C-A-a:** "With three seeds and 10,000 replicates, each anchor's lower bound is the smallest
+  of its three seed slopes (digest B T12), so anchor OK amounts to all three seeds' slopes being
+  positive."
+- **C-A-b** [`anchor.mc_fragile[cell]` = yes]: the MC-fragile clause (RD-B2).
+- **C-A-c · what anchor OK means. UNRESOLVED (C4).** The texts disagree on what a passing anchor
+  shows:
+  - the scorecard's docstring (scorecard.py:53-56), experiment-design §9 ("anchor cell proves
+    our code is sound") and research-question §5 say it rules out the code as the cause of an L1
+    failure;
+  - outline §4 B3, Methods §4.2.7 and `figures.md` (F5, F8) say it does **not**, and that code
+    validity rests on the oracle comparison and the clean-room audits (Appendix D).
+
+  The template carries no meaning sentence until a ruling picks one.
+
+---
+
+## 6. §5.5 H3 — factorization and the backbone ordering — Figure F6
+
+**Decision order in code** (`secondary._h3_verdict`, secondary.py:482-501). Comparisons go
+through the RD-B9 tie helpers; counts are exact.
+
+1. `interaction_dominated`, or (`◆h3.n_mismatch` ≥ 2 and H1 = pass) → `falsified` (494-495);
+2. every component ≤ 0 → `not_estimable` (496-498);
+3. `share` ≥ 0.60 and `◆h3.n_match` ≥ 2 → `pass` (499-500);
+4. otherwise → `not_supported` (501).
+
+The states are `H3Verdict = Literal["pass", "falsified", "not_estimable", "not_supported"]`
+(secondary.py:190). **See D: B1.** The pre-registration's Q5 gloss makes "not estimable"
+unconditional when every component is ≤ 0. The code checks falsification first, as RD-B6
+(amendment 1) reads it.
+
+**T-H3-1 · falsified.** Pick the clause by which condition holds. Use both, joined by "and", if
+both hold.
+> H3 is falsified: {{clause}} (Figure F6).
+
+- clause (a) [`h3.interaction_dominated`; tree row 6 holds]: "the benefit grid is
+  interaction-dominated: the backbone × dataset interaction component, σ²_BC =
+  {{h3.components[sigma2_bc]}}, exceeds the two main effects combined (σ²_B =
+  {{h3.components[sigma2_b]}}, σ²_D = {{h3.components[sigma2_d]}}), and the main-effect share
+  is {{h3.share}} (95% CI [{{h3.share_ci.lo}}, {{h3.share_ci.hi}}]). A factorized μ cannot
+  predict an interaction pattern, so this is the theory-native structural negative"
+- clause (b) [not (a), or both; the scorecard's note "H3 is falsified by its ordering clause"]:
+  "H1 passes, but the fitted backbone main-effect order differs from the predictor-side order of
+  T_b (b2 > b3 > b1) in {{◆h3.n_mismatch}} of 3 domains ({{list}}): μ predicts, but not through
+  its claimed factorization"
+
+**T-H3-2 · not_estimable.**
+> H3 is not estimable: after negative components are set to 0, all three variance components are
+> 0 (raw: σ²_B = {{h3.raw[sigma2_b]}}, σ²_D = {{h3.raw[sigma2_d]}}, σ²_BC =
+> {{h3.raw[sigma2_bc]}}), so there is no non-seed variance to share out, and the ordering clause
+> does not falsify (prereg §5 H3; Figure F6).
+
+**T-H3-3 · pass.**
+> H3 passes: main effects account for {{h3.share}} of the non-seed variance (95% CI
+> [{{h3.share_ci.lo}}, {{h3.share_ci.hi}}]), at or above the pre-registered 0.60, and the fitted
+> backbone order matches T_b's in {{◆h3.n_match}} of 3 domains ({{list}}) (Figure F6).
+
+**T-H3-4 · not_supported.** Pick the clause by which condition holds. Use both, joined by "and",
+if both hold.
+> H3 is not supported: {{clause}} (Figure F6).
+
+- clause (a) [`h3.share` < 0.60]: "main effects account for {{h3.share}} of the non-seed variance
+  (95% CI [{{h3.share_ci.lo}}, {{h3.share_ci.hi}}]), below 0.60"
+- clause (b) [`◆h3.n_match` < 2]: "the backbone order matches T_b's in only {{◆h3.n_match}} of 3
+  domains"
+- [if `◆h3.n_mismatch` ≥ 2 and H1 ≠ pass] append: "The order mismatches in {{list}} do not
+  falsify H3, because the ordering clause applies only while H1 passes (prereg §5 H3)."
+
+**Clauses for every H3 state:**
+- **C-H3-a** (mandatory): "Components: σ²_B = {{h3.components[sigma2_b]}}, σ²_D =
+  {{h3.components[sigma2_d]}}, σ²_BC = {{h3.components[sigma2_bc]}} (zeroed: {{h3.zeroed}}),
+  with v̄ = {{h3.v_bar}} as the known within-cell error. Shares: backbone
+  {{h3.shares[sigma2_b]}}, dataset {{h3.shares[sigma2_d]}}, interaction {{h3.shares[sigma2_bc]}}
+  (2,000-replicate bootstrap CIs in F6). Inference is conditional on the grid's 8 datasets
+  (prereg §5 H3)."
+- **C-H3-b** (mandatory): "H3b per domain: {{list: "domain match|mismatch|undefined"}}. An
+  undefined order counts as neither a match nor a mismatch, and an exact tie counts as a
+  mismatch."
+- **C-H3-c** [`h3.incomplete` or `h3.degenerate` ≠ none]: "{{list}} {{is|are}} left out of the
+  mean squares, so the layout is unbalanced, and the components use Henderson's method III with
+  k_B = {{h3.coef_b}} and k_D = {{h3.coef_d}} (RD-B4)."
+- **C-H3-d** [`h3.discarded_replicates` > 0 or `h3.undefined_share_replicates` > 0]:
+  "{{h3.discarded_replicates}} of 2,000 replicates were discarded (a cell with no d scale), and
+  {{h3.undefined_share_replicates}} had every component 0."
+- **C-H3-e** (mandatory): "H3 is secondary and cannot rescue a failed confirmatory family (04
+  §7.7)."
+
+---
+
+## 7. §5.6 H5 — μ against the trivial controls — Figure F7
+
+**Decision order in code** (robustness.py:440-445). The two decisive comparisons are
+`_falsifies` (bound ≤ 0) and `_clears` (Δρ̂ ≥ 0.10 and bound > 0) (robustness.py:296-304).
+
+1. some control's `bound` ≤ 0 → `falsified`;
+2. every control clears → `pass`;
+3. otherwise → `not_supported`.
+
+An undefined (NaN) comparison meets neither, so it can only end in `not_supported`, or in
+`falsified` through another control (prereg pr:1173-1183). The states are
+`Verdict = Literal["pass", "falsified", "not_supported"]` (robustness.py:153).
+
+**Control names** (fixed): C1 dataset size (log₁₀ n_train); C2 spectral-decay slope; C3 intrinsic
+dimension (the MST log-log slope m); C4 data-side-only μ; C5 predictor-side-only μ; C6 one-epoch
+RankMe slope.
+
+**T-H5-c · one sentence per control (mandatory, C1 to C6).** State words: `bound` ≤ 0 → "μ is not
+shown to beat it"; clears → "cleared"; neither, with defined numbers → "not cleared (margin)";
+`delta_rho` or `bound` `undefined` → "undefined (no domain defined)".
+> {{name}} ({{Ck}}): Δρ̂ = {{h5.delta_rho[Ck]}}, one-sided 90% lower bound {{h5.bound[Ck]}};
+> {{state word}}.
+
+**T-H5-1 · falsified.**
+> H5 is falsified: against {{◆deciding_controls}}, the paired-bootstrap one-sided 90% lower bound
+> of Δρ = ρ_pooled(μ) − |ρ_pooled(control)| is at or below 0, so μ is not shown to beat
+> {{it|them}} (Figure F7).
+
+- [if C6 ∈ `◆deciding_controls`]: "The one-epoch diagnostic ties or beats μ. By the
+  pre-registration this removes the 'before any training' headline, and the paper leads with the
+  mediator chain and theory scoping (prereg §5 H5)."
+- [if C6 ∉ `◆deciding_controls`]: **UNRESOLVED (B3).** No pre-registered framing covers H5
+  failing on C1–C5 alone. The sentence above stands, and nothing is added.
+
+**T-H5-2 · pass.**
+> H5 passes: against every control, μ's pooled within-domain rank correlation is ahead by at
+> least 0.10, with a one-sided 90% lower bound above 0 (Figure F7).
+
+- **Mandatory caveat:** "μ beat C4 and C5 one at a time, although its within-domain ranking is
+  close to their product (prereg §8)."
+
+**T-H5-3 · not_supported.**
+> H5 is not supported: no control's lower bound is at or below 0, but μ does not clear
+> {{◆deciding_controls}} by the pre-registered margin, or that comparison is undefined
+> (Figure F7).
+
+- [if C6 ∈ `◆deciding_controls`]: **UNRESOLVED (B3).** The pre-registered reframe is written for
+  C6 *parity*, which here falls short of a tie.
+
+**Clauses for every H5 state:**
+- **C-H5-a** [`h5.dropped[C4]` contains audio; expected to fire]: "C4 is 1,024 in every audio
+  cell, so its Spearman there is undefined. The audio domain is dropped from the μ-versus-C4
+  comparison for both sides, which becomes (9 ρ_TS + 9 ρ_TAB)/18 (prereg §8)." For any other
+  non-empty `h5.dropped[Ck]`: "For {{Ck}}, {{h5.dropped[Ck]}} is dropped from both sides of the
+  comparison."
+- **C-H5-b** (mandatory): "C1–C4 are dataset-level, so they tie across a dataset's three
+  backbones and are limited by ties within a domain by construction. C5 is the comparison on μ's
+  predictor-side axis."
+- **C-H5-c** [C4 or C5 ∈ `◆deciding_controls`]: "Within a domain, μ's ranking is already close
+  to the product of C4 and C5 (ρ(count, C4 × C5) = 1.000, 0.956 and 1.000 at P0; prereg §8). The
+  pre-registration names this as the likely reason for failing against either."
+- **C-H5-d** [`h5.discarded_replicates[Ck]` > 0]: "{{n}} of 10,000 replicates had no defined
+  domain for {{Ck}} and were discarded."
+- **C-H5-e** [`h5.mc_fragile[Ck]` = yes]: "{{Ck}}'s lower bound is Monte-Carlo-fragile (band
+  [{{h5.band[Ck].lo}}, {{h5.band[Ck].hi}}] straddles 0). The verdict stands as computed (RD-B2)."
+- **C-H5-f** (mandatory): "H5 is secondary (04 §7.7)."
+
+---
+
+## 8. Secondary, exploratory and context outputs
+
+These go in Appendix C, which has no generated figure yet.
+
+**The global gate (secondary, demoted; robustness.py:487-519).**
+- **T-GG-1** [`global_gate.passed` = yes]: "The demoted global gate is met: the Spearman of μ
+  with d over all complete grid cells, across domains, is ρ_global = {{global_gate.rho_global}},
+  at or above 0.7."
+- **T-GG-2** [`passed` = no and `rho_global` defined]: "The demoted global gate is not met:
+  ρ_global = {{global_gate.rho_global}}, below 0.7."
+- **T-GG-3** [`rho_global` undefined]: "ρ_global is undefined, so the demoted global gate is not
+  met."
+- Mandatory with each, in order:
+  - [`r_hat` ≠ —]: "Its disattenuated companion is {{global_gate.rho_dis}}, with split-half
+    reliability R̂ = {{global_gate.r_hat}} from the 30 pinned seed splits (1P+3S | 2P+2S). The
+    two halves differ in arm composition, while the Spearman–Brown correction assumes equivalent
+    halves (04 §7.6, the unequal-half caveat)."
+  - [`r_hat` = —]: "R̂ ≤ 0, so the disattenuated companion is not estimable."
+  - [`flagged` = yes]: "|ρ_dis| > 1 is reported as is and flagged."
+  - [`discarded_splits` > 0]: "{{global_gate.discarded_splits}} of 30 splits were discarded."
+  - Always: "The gate never falsifies the headline on its own (prereg §10.6)."
+
+**`frac_unstable_eq` (exploratory; RD-B8).**
+- **T-FE-1** (mandatory): "Exploratory, added after P0 and before any benefit existed:
+  frac_unstable_eq, the unstable fraction at the theory's equilibrium predictor scale, has
+  Spearman ρ with d of {{frac_eq.rho[ts]}} (time series), {{frac_eq.rho[audio]}} (audio) and
+  {{frac_eq.rho[tab]}} (tabular), pooled {{frac_eq.pooled}} (95% CI [{{frac_eq.ci[pooled].lo}},
+  {{frac_eq.ci[pooled].hi}}]). It has no threshold and no verdict, enters no H1–H5 decision and
+  is never promoted (prereg §10.6)."
+
+**Context endpoints (never an input to H1–H5).**
+- **T-CX-1** (mandatory): "kNN, ranks only: the within-domain Spearman of the kNN-based d with
+  the linear d is {{list: "domain: k=10 x, k=20 y, k=200 z"}} (scorecard Context)."
+- **T-CX-2** [attentive rows exist]: "The attentive-minus-linear accuracy at Arm P seed 0's
+  primary averages {{per domain Δ_att}} points, with probe parameter counts of {{n_params}}.
+  Probe capacity is itself a confounder (prereg §10.3)."
+- **T-CX-3** [no attentive rows]: "No attentive-probe deltas were measured: ladder item 2
+  removed them ({{ledger entry}})."
+
+---
+
+## 9. The decision tree, the abstract sentence and the branch
+
+**The tree in code** (`scorecard.tree_paths`, scorecard.py:548-562; RD-B10). Every row whose
+condition holds is reported, in the table's order. Exactly one of rows 3, 4 and 5 always holds,
+so "(no row holds)" (scorecard.py:734-735) cannot occur.
+
+| Row | Condition in code | Outline branch |
+|---|---|---|
+| 1 | some `h4.localizing[d]` = scoping_null **and** anchor OK = yes | B3 |
+| 2 | some `h4.localizing[d]` = mechanism_null | B4 |
+| 3 | H1 = pass **and** H2 = pass **and** H5 = pass | B1 |
+| 4 | H1 = pass **and** H2 = pass **and** H5 ≠ pass | B2 |
+| 5 | not (H1 = pass and H2 = pass) | B6; also B7 if H2 = underpowered |
+| 6 | `h3.interaction_dominated` | B5 |
+
+**T-TR-1 · row 1.**
+> Tree row 1 holds: L1 fails in {{list}}, and the pre-registered anchor qualifier holds. The
+> study reports a theory-scoping null for {{list}}.
+
+- The meaning clause is **UNRESOLVED (C4)**; see C-A-c.
+
+**T-TR-1n · the scorecard's note** (scorecard.py:748-754): L1 fails, but anchor OK is false or
+not evaluable.
+> L1 fails in {{list}}, but the pre-registered anchor qualifier is {{not met | not evaluable}},
+> so the tree does not read this as a theory-scoping null. The L1 failure is reported as an H4
+> result only (05 §8.1).
+
+**T-TR-2 · row 2.**
+> Tree row 2 holds: the mechanism-level null holds in {{list}}.
+
+- [if L1 does not hold in all three domains]: **UNRESOLVED (C2).** Outline B4 is written for "L1
+  holds everywhere".
+
+**T-TR-3 · row 3.**
+> Tree row 3 holds: H1, H2 and H5 all pass.
+
+- [if row 1 or row 2 also holds]: **UNRESOLVED (C1).** Outline B1 ("L1+L2 hold") and
+  experiment-design §9 put the full positive behind L1 and L2. The code does not.
+
+**T-TR-4 · row 4.**
+> Tree row 4 holds: H1 and H2 pass, and H5 is {{h5.verdict}}, decided by
+> {{◆deciding_controls}} (the controls the scorecard names under the row).
+
+- [if C6 ∈ deciding]: the B2 framing applies (outline §4 B2).
+- [else]: **UNRESOLVED (B3).**
+
+**T-TR-5 · row 5.**
+> Tree row 5 holds: the confirmatory pair did not both pass (H1 {{h1.verdict}}, H2
+> {{h2.verdict}}), so the result is reported as mixed (prereg §10.6).
+
+- [if H1 = pass and H5 ≠ pass]: **UNRESOLVED (C3).** Research-question §5 names this case "H1
+  holds, H5 fails" (the demotion). The code gives row 5 only.
+
+**T-TR-6 · row 6.**
+> Tree row 6 holds: the grid is interaction-dominated (H3, §5.5).
+
+**The abstract's confirmatory sentence.** 04 §7.7 requires that both results be stated pass or
+fail in the abstract, whatever they are.
+- **T-AB-1** [H1 = pass and H2 = pass]: "Both confirmatory hypotheses pass: μ ranks the benefit
+  within domains (H1) and predicts its sign (H2)."
+- **T-AB-2** [otherwise]: "Of the two confirmatory hypotheses, H1 {{h1.verdict word}} and H2
+  {{h2.verdict word}}. By the pre-registration a positive result is claimed only when both pass,
+  so the result is reported as mixed."
+
+**Verdict words** (fixed): pass → "passes"; falsified → "is falsified"; not_supported → "is not
+supported"; underpowered → "is underpowered"; not_estimable → "is not estimable"; scoping_null →
+"returns a theory-scoping null"; mechanism_null → "returns a mechanism-level null".
+
+---
+
+## 10. Template count
+
+| Section | Verdict-state templates | Fixed per-item / descriptive templates |
+|---|---|---|
+| §5.1 grid | — | 10 (T-G-1 … T-G-10) |
+| H1 | 4 (T-H1-0 … T-H1-3) | — |
+| H2 | 4 (T-H2-1 … T-H2-4) | 4 domain-status templates (T-H2-s1 … s4) |
+| H4 | 4 (T-H4-1 … T-H4-4) | 1 per-domain template (T-H4-d) |
+| Anchor | 3 (T-A-1 … T-A-3) | — |
+| H3 | 4 (T-H3-1 … T-H3-4) | — |
+| H5 | 3 (T-H5-1 … T-H5-3) | 1 per-control template (T-H5-c) |
+| Global gate | 3 (T-GG-1 … T-GG-3) | — |
+| Exploratory, context | — | 4 (T-FE-1, T-CX-1 … 3) |
+| Tree | 7 (T-TR-1, 1n, 2 … 6) | — |
+| Abstract | 2 (T-AB-1, T-AB-2) | — |
+| **Total** | **34** | **20** |
+
+In addition there are 28 labelled conditional clauses (C-…) and 21 unlabelled [if …] clauses attached to single templates.
+
+---
+
+## 11. Fill record and deviation log (append-only)
+
+**Fill record** (written once, at the fill):
+
+| Item | Value |
+|---|---|
+| scorecard commit | |
+| `scorecard.md` sha256 | |
+| `grid.csv` / `benefit.csv` / `predictors.csv` sha256 | |
+| re-verification of §1 against the code (if needed, §0.6) | |
+| ledger rulings on each UNRESOLVED marker (A1, B3, C1–C4) | |
+
+**Deviations** (one row per reworded sentence; each also gets a gate-ledger line):
+
+| # | Date | Template ID | Original text | New text | Reason | Ledger entry |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+---
+
+## Why a pre-committed results template
+
+*A note for the investigator, not for the paper.*
+
+- **The thresholds were frozen; the sentences were not, until now.** The pre-registration
+  fixes *what counts* as a pass. It does not fix *how a result is described*. That second gap
+  is where researcher degrees of freedom usually return. A not-supported H1 can be written up as
+  "trending positive", and an underpowered H2 as "promising in two domains". Each wording is
+  defensible alone, and each is chosen after the data are seen. Fixing the sentence now, while
+  every outcome is still possible, closes that gap in the same way the freeze closed the
+  threshold gap.
+- **Why each sentence follows the code's decision order.** The scorecard checks the states in a
+  fixed order, and the first that applies wins. H2 shows why that matters. Two scored domains can
+  each have a balanced accuracy of 0.83 and a CI that reaches down to 0.5. Checked in the order
+  pass, then falsified, that is a pass. Checked in the pre-registered order, falsified, then
+  pass (which the code follows), it is a falsification. Listing the templates in the code's order
+  makes the filler's choice the code's choice, with nothing left to judge.
+- **Why "copy the printed string" and not "round to 2 decimals".** Next to a threshold,
+  rounding is a decision. If ρ = 0.49996 is shown as 0.50, a reader sees a pass on a value that
+  failed. The scorecard has already decided each comparison with the frozen tie rule (RD-B9). The
+  text should show the same digits that decision used.
+- **Why the caveats are mandatory and attached to verdicts.** A caveat that is optional gets
+  dropped from the good-news branches and kept in the bad-news ones. Each caveat here was written
+  down before the data: H1's power at ρ ≈ 0.6, μ's saturation, C4's constant audio values, and
+  the decoupling residuals. So each travels with every outcome it qualifies, whichever way the
+  result goes.
+- **Why some places say UNRESOLVED instead of picking a side.** Writing the template forced
+  every pre-registered branch to meet the code that decides it, and in a few places they do not
+  meet. The clearest is H5. The tree's "honest demotion" branch is written for "the one-epoch
+  diagnostic ties μ", but the code fires it when μ fails against *any* control. If μ loses only to
+  dataset size, the pre-registered framing would say something false. Settling that now, before
+  the grid finishes, is a decision made blind. Settling it after P7 would be one more fork in the
+  garden.
+- **Why rewording is allowed but logged.** A template can be wrong in ways nobody foresaw, for
+  example a sentence that is ungrammatical for an edge case. Forbidding every change would push
+  such fixes underground. Logging them keeps them visible: a reader can check each change against
+  the original and judge whether it moved the claim.
