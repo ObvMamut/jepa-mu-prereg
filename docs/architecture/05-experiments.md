@@ -1730,3 +1730,11 @@ condition changes.
     The prereg's reframe is C6-specific, so no pre-registered framing exists for those cases;
     that is a question for the paper's outcome map, not for the code. Cost if wrong: one label
     string.
+
+    *Kept asymmetry (X102 review M1).* The label says C1–C5 "tie or beat μ", but C6 always
+    "ties μ", because it keeps §8.1's words for C6. Both say the same thing, a one-sided
+    bound ≤ 0, so C6 can beat μ outright (say a Δρ̂ of −0.25 with a bound of −0.4) and the
+    label still says "ties". This is the prereg's own reading: pr:1112 calls this branch
+    "one-epoch-diagnostic parity", which is why the code keeps it. Red-team: if the paper's
+    outcome map words this branch, it should say "ties or beats μ", and quote C6's Δρ̂ beside
+    it.
