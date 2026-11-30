@@ -1340,7 +1340,10 @@ true ρ ≈ 0.8 cannot masquerade as a theory failure (experiment-design §8).
 2. `results/benefit.csv` — per cell: Δ, d, percentile CIs, the hybrid interval's SE, df and
    bounds (`delta_se`, `delta_df`, `delta_hybrid_lo`, `delta_hybrid_hi`, §4), resolvability,
    all endpoint variants (LP primary, kNN ranks, attentive delta, Arm R floor,
-   fixed-horizon sensitivity with the point estimate `delta_fix`).
+   fixed-horizon sensitivity with the point estimate `delta_fix`), and the budget-censored
+   flag (prereg §10.7, 02 §2.2) under both readings of "the cap": `budget_censored_cap` (every
+   Arm S run stopped at `compute_cap`) and `budget_censored_cap_or_ceiling` (at `compute_cap`
+   or `hard_ceiling`). A disclosure only: no statistic and no verdict reads it (Flag 18).
 3. `results/mediators/` — per run: snapshot-level rank trajectories + audit outputs.
 4. `results/predictors.csv` — per cell: μ-count, secondaries (including `frac_unstable_eq`,
    §7.5), C1–C6.
@@ -1669,3 +1672,26 @@ and put to the user on `docs/superpowers/phase3-user-review.md`.
       features, audit views included (RD-A8, controller ruling, Task 17); a diverged H_fix's 6
       empty rows (RD-C2); the note precedence; the Arm P primary's own run facts (R-T17a); the
       thermal-cell rule (R-T17b), with empty thermal rows counted in the weekly report.
+
+**Added 2026-11-30 (Task X102: the analysis code aligned with the pre-registration).** Source:
+`analysis/scorecard.py` on `fix/analysis-prereg`, and the results-template report's §2 (items A1
+and A2). No prereg file, threshold, filed prediction or frozen reading changes, and no verdict
+reads anything added here.
+
+18. **§7.8 item 2, the budget-censored flag (A1).** Prereg §10.7 (pr:2031-2032) promises that "a
+    cell where every S seed hits the cap is flagged as budget-censored", and 02 §2.2 puts the
+    flag "in the analysis export". No module computed it. The scorecard now reads each Arm S
+    run's primary `stopped_by` from `results.csv`, prints a per-cell table of Arm S stops, and
+    exports the flag in `benefit.csv`, under two readings:
+    - `budget_censored_cap`: every Arm S run stopped at `compute_cap`;
+    - `budget_censored_cap_or_ceiling`: every Arm S run stopped at `compute_cap` or
+      `hard_ceiling`.
+
+    *Why two.* The text names cap_S: the prereg's own sentence lists "plateau stop, cap, 3 × the
+    Arm-P epoch cap" as three separate stops, and 02 §2.2 calls the hard ceiling a runaway guard
+    "that should never bind". But neither text says what a cell whose Arm S runs did hit the
+    ceiling is. Ruling X4 (05 §6.2 row 18) reads `hard_ceiling` as censored wherever `epoch_cap`
+    is, and `epoch_cap` is not part of this flag. So the text does not settle the case, and
+    both are reported rather than one chosen silently. Red-team / controller: rule which reading
+    the paper reports. Cost if wrong: one column. A cell with no Arm S run has neither flag
+    (empty).

@@ -249,6 +249,7 @@ def benefit_rows() -> list[dict]:
                 "delta_fix": None,
                 "delta_fix_status": "absent: no seed-0 continuation (ladder item 3)",
                 "arm_r_n": 3,
+                **dict.fromkeys(scorecard.BUDGET_CENSORED, False),  # every Arm S seed plateaued
             }
         )
     return rows

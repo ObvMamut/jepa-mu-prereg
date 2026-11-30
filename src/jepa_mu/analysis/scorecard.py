@@ -160,7 +160,22 @@ DELTA_FIX_NO_SEED0 = "absent: no Arm P seed-0 run"
 DELTA_FIX_PARTIAL = "absent: Arm P seed 0's expected rows are incomplete"
 DELTA_FIX_NO_S = "absent: no Arm S run"
 
-BENEFIT_CSV_COLUMNS = (*benefit.BENEFIT_COLUMNS, "delta_fix_status", "arm_r_n")
+# Task X102, A1: "a cell where every S seed hits the cap is flagged as budget-censored"
+# (pr:2031-2032), "flagged in the analysis export" (02 §2.2). The text names cap_S's stop,
+# `compute_cap`; whether Arm S's runaway guard, `hard_ceiling`, also counts as "the cap" it does
+# not settle, so both readings are exported, never one chosen silently. Disclosure only.
+BUDGET_CENSORED: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "budget_censored_cap": frozenset({"compute_cap"}),
+        "budget_censored_cap_or_ceiling": frozenset({"compute_cap", "hard_ceiling"}),
+    }
+)
+BENEFIT_CSV_COLUMNS = (
+    *benefit.BENEFIT_COLUMNS,
+    "delta_fix_status",
+    "arm_r_n",
+    *BUDGET_CENSORED,
+)
 _FILED_PREDICTORS = (MU_COLUMN, "mu_max", "frac_unstable", "frac_unstable_eq")
 PREDICTOR_COLUMNS = (
     "position",
@@ -234,6 +249,7 @@ class RunState:
     hfix_diverged: bool  # RD-C2: hfix configured, but train_summary records no hfix.pt
     attentive: bool  # the config's eval.attentive (RD-C6: False once ladder item 2 dropped it)
     missing: int  # expected rows (results_io.expected_rows) not in results.csv
+    stopped_by: str | None  # the primary rows' stop reason (05 §6.2 col 18); None: no such row
 
 
 @dataclass(frozen=True)
@@ -336,6 +352,7 @@ def _run_state(
         hfix_diverged=diverged,
         attentive=cfg.attentive,
         missing=len(rio.missing_rows(rows, expected)),
+        stopped_by=_primary_stop(run_id, rows),
     )
     if summary is None:
         return state, None
@@ -353,6 +370,15 @@ def _run_state(
                 f"but one_epoch_slope recomputed from {path} is {want!r} (B R3, A G-A16)"
             )
     return state, traj
+
+
+def _primary_stop(run_id: str, rows: Sequence[Mapping[str, str]]) -> str | None:
+    """The run's stop reason on its primary rows: one value per (run, checkpoint), as
+    ``results_io`` checks on the way in; None when the run has no primary row."""
+    stops = {r["stopped_by"] for r in rows if r["checkpoint"] == "primary"}
+    if len(stops) > 1:
+        raise ValueError(f"{run_id}: primary rows disagree on stopped_by: {sorted(stops)}")
+    return next(iter(stops), None)
 
 
 def _per_seed(by_seed: Mapping[int, float]) -> tuple[float, ...] | None:
@@ -1134,6 +1160,78 @@ def _benefit_table(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
     ]
 
 
+def s_stops(inputs: Inputs) -> dict[str, tuple[str | None, ...]]:
+    """Per in-grid cell, the primary stop reason of each of its Arm S runs with rows, in seed
+    order (Task X102, A1)."""
+    by_cell: dict[str, dict[int, str | None]] = defaultdict(dict)
+    for r in inputs.runs.values():
+        if r.arm == "sup":
+            by_cell[r.cell_id][r.seed] = r.stopped_by
+    return {
+        c.cell_id: tuple(by_cell[c.cell_id][s] for s in sorted(by_cell[c.cell_id]))
+        for c in inputs.cells
+    }
+
+
+def budget_censored(stops: Sequence[str | None]) -> dict[str, bool | None]:
+    """The budget-censored flag under each reading of :data:`BUDGET_CENSORED`: True iff every
+    one of the cell's Arm S runs (``stops``, from :func:`s_stops`) stopped at a stop that
+    reading counts as the cap; None for a cell with no Arm S run. Disclosure only: no verdict
+    and no statistic reads it (pr:2031-2032; Task X102, A1)."""
+    return {
+        col: (all(s in caps for s in stops) if stops else None)
+        for col, caps in BUDGET_CENSORED.items()
+    }
+
+
+def _tally(stops: Sequence[str | None]) -> str:
+    """``stops`` counted, in ``results_io.STOPPED_BY``'s order: "compute_cap 3, plateau 2"."""
+    counts = defaultdict(int)
+    for s in stops:
+        counts[s] += 1
+    order = [s for s in rio.STOPPED_BY if s in counts] + ([None] if None in counts else [])
+    return ", ".join(f"{s or 'no primary row'} {counts[s]}" for s in order) or "no Arm S run"
+
+
+def _censoring(inputs: Inputs) -> list[str]:
+    stops = s_stops(inputs)
+    caps = {col: ", ".join(f"`{s}`" for s in sorted(c)) for col, c in BUDGET_CENSORED.items()}
+    rows = []
+    for c in inputs.cells:
+        flags = budget_censored(stops[c.cell_id])
+        rows.append([c.cell_id, c.domain, _tally(stops[c.cell_id]), *map(fmt, flags.values())])
+    flagged = {
+        col: [c.cell_id for c in inputs.cells if budget_censored(stops[c.cell_id])[col]]
+        for col in BUDGET_CENSORED
+    }
+    return [
+        "## Arm S stops and budget censoring (disclosure; enters no verdict)",
+        "",
+        (
+            "A cell where every Arm S seed hits the cap is flagged as budget-censored "
+            "(pr:2031-2032; 02 §2.2): its benefit is measured against an Arm S that the compute "
+            "match stopped, not one that plateaued. The text names cap_S's stop; whether Arm S's "
+            "runaway guard, `hard_ceiling` (3 x the Arm P epoch cap), also counts as the cap it "
+            "does not settle, so both readings are reported (Task X102, A1): "
+            + "; ".join(f"`{col}` counts {caps[col]}" for col in BUDGET_CENSORED)
+            + ". Both are in `benefit.csv`. No statistic and no verdict reads them."
+        ),
+        "",
+        *_table(
+            (
+                "Cell",
+                "Domain",
+                "Arm S stops",
+                *(f"Budget-censored ({' or '.join(sorted(c))})" for c in BUDGET_CENSORED.values()),
+            ),
+            rows,
+        ),
+        "",
+        "Flagged: " + "; ".join(f"`{col}` {_ids(flagged[col])}" for col in BUDGET_CENSORED) + ".",
+        "",
+    ]
+
+
 def _context(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
     """B G9: point estimates, no draws; context only, never an input to H1-H5."""
     ids = {c.cell_id for c in cells}
@@ -1226,6 +1324,7 @@ def render(v: Verdicts | None, tables: Inputs, *, interim: str | None) -> str:
             *_h_sections(v),
             *_sign_table(inputs.cells),
             *_benefit_table(inputs, inputs.cells),
+            *_censoring(inputs),
             *_context(inputs, inputs.cells),
         ]
         return "\n".join(out).rstrip("\n") + "\n"
@@ -1279,11 +1378,13 @@ def exports(inputs: Inputs, out_dir: Path) -> list[Path]:
     not a value to export as blank."""
     _require_complete_runs(inputs)  # parked ruling 1, before Δ_fix is exported
     out_dir = Path(out_dir)
+    stops = s_stops(inputs)
     ben = [
         {
             **row,
             "delta_fix_status": inputs.delta_fix_status[row["cell_id"]],
             "arm_r_n": inputs.arm_r_n[row["cell_id"]],
+            **budget_censored(stops[row["cell_id"]]),
         }
         for row in benefit.benefit_table(inputs.cells)
     ]

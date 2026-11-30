@@ -585,6 +585,63 @@ def test_exports_regenerated_not_read(small, tmp_path):
     assert {"var_d_boot", "var_delta_boot", "delta_fix_status", "arm_r_n"} <= set(head)
 
 
+# --------------------------------------------------------------------------- disclosures (X102)
+
+CAP, EITHER = "budget_censored_cap", "budget_censored_cap_or_ceiling"
+
+
+def _set_s_stops(paths: sg.GridPaths, stops: dict[str, tuple[str, ...]]) -> None:
+    """Rewrite ``stopped_by`` on every row of each listed cell's Arm S runs, seed by seed."""
+    rows = sg.read_csv(paths.results_csv)
+    for r in rows:
+        if r["arm"] == "sup" and r["cell_id"] in stops:
+            r["stopped_by"] = stops[r["cell_id"]][int(r["train_seed"])]
+    sg.write_csv(paths.results_csv, rows)
+
+
+def test_budget_censored_flag_is_exported_under_both_readings(grid, small, tmp_path):
+    """Task X102, A1. pr:2031-2032 and 02:483-486: a cell where every Arm S seed stopped at the
+    compute cap is flagged as budget-censored in the analysis export. The text does not settle
+    whether ``hard_ceiling`` counts as "the cap", so both readings are exported, in benefit.csv,
+    and printed. A disclosure only: the verdicts are those of the unedited grid."""
+    cap5, ceil5 = ("compute_cap",) * 5, ("hard_ceiling",) * 5
+    stops = {
+        "forda__b1": cap5,  # every S seed at the cap: flagged under both readings
+        "forda__b3": ceil5,  # every S seed at the ceiling: only the inclusive reading
+        "elecdev__b1": ("compute_cap",) * 3 + ("hard_ceiling",) * 2,  # a mix: inclusive only
+        "elecdev__b2": ("compute_cap",) * 4 + ("plateau",),  # one plateaued: neither
+    }
+    want = {
+        "forda__b1": (True, True),
+        "forda__b3": (False, True),
+        "elecdev__b1": (False, True),
+        "elecdev__b2": (False, False),
+    }
+    paths = copy_grid(grid, tmp_path / "root")
+    _set_s_stops(paths, stops)
+    inputs = load(paths)
+    out = tmp_path / "exports"
+    out.mkdir()
+    scorecard.exports(inputs, out)
+    ben = {r["cell_id"]: r for r in sg.read_csv(out / "benefit.csv")}
+    assert len(ben) == 24
+    for cell, row in ben.items():
+        cap, either = want.get(cell, (False, False))  # every other cell plateaued
+        assert (row[CAP], row[EITHER]) == (str(cap), str(either)), cell
+    # Printed too, with the readings named, as a disclosure.
+    md = scorecard.render(small[1], inputs, interim=None)
+    assert "## Arm S stops and budget censoring (disclosure; enters no verdict)" in md
+    assert "| forda__b1 | ts | compute_cap 5 | yes | yes |" in md
+    assert "| forda__b3 | ts | hard_ceiling 5 | no | yes |" in md
+    assert "| elecdev__b1 | ts | compute_cap 3, hard_ceiling 2 | no | yes |" in md
+    assert "| elecdev__b2 | ts | plateau 1, compute_cap 4 | no | no |" in md
+    assert "| pendigits__b1 | ts | plateau 5 | no | no |" in md
+    # No S run at all: neither reading is defined.
+    assert scorecard.budget_censored(()) == {CAP: None, EITHER: None}
+    # Never a verdict: the edited grid evaluates exactly as the unedited one.
+    assert repr(scorecard.evaluate(inputs, b=20)) == repr(scorecard.evaluate(small[0], b=20))
+
+
 # --------------------------------------------------------------------------- parked rulings
 
 
