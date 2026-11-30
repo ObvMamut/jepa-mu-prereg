@@ -13,8 +13,9 @@ header comes from the package's own column constants, never retyped:
 The values are small and hand-chosen, with one of each special case the figures must keep and
 mark: a flagged cell (``elecdev__b2``, ``flagged_k = 1``), an incomplete cell (``helena__b3``: 2
 Arm P runs, every CI empty), a complete cell whose hybrid interval is undefined (``adult__b2``,
-label ``unresolvable``), a cell with an infinite CI bound (``sc35__b1``, G10), a gate-3-dropped
-row in ``predictors.csv`` (``jannis__b1``, ``in_grid=false``) and the two anchors. The domains
+label ``unresolvable``), a cell with an infinite CI bound (``sc35__b1``, G10), a complete cell
+whose arms are constant so d = +inf (``helena__b2``, G10: s_pooled = 0), a gate-3-dropped row in
+``predictors.csv`` (``jannis__b1``, ``in_grid=false``) and the two anchors. The domains
 are smaller than the real 9/6/9 on purpose: ts 6 cells, audio 3, tab 6.
 
 Δ in ``benefit.csv`` is computed here from the same accuracies ``grid.csv`` holds, so the figure
@@ -49,6 +50,7 @@ FLAGGED = "elecdev__b2"
 INCOMPLETE = "helena__b3"
 UNRESOLVABLE = "adult__b2"
 INF_CI = "sc35__b1"
+INF_D = "helena__b2"  # constant arms: s_pooled = 0, d = +inf (G10), and it still ranks
 
 # frac_unstable per grid cell; the filed H2 class is ">= the domain median" (07 D13's rule),
 # and two ts cells tie at 1.0 to exercise the tie order.
@@ -126,8 +128,11 @@ def arm_runs(cell_id: str) -> dict[str, list[list[float]]]:
     """Per arm, each run's test top-1 per probe seed, in points."""
     base = _base(cell_id)
     n_p = 2 if cell_id == INCOMPLETE else 3
-    p = [[base + SHIFT[cell_id] + e + q for q in _PROBE] for e in _P_NOISE[:n_p]]
-    s = [[base + e + q for q in _PROBE] for e in _S_NOISE]
+    noise_p, noise_s = (0.0,) * 3, (0.0,) * 5  # INF_D: every run of an arm alike
+    if cell_id != INF_D:
+        noise_p, noise_s = _P_NOISE, _S_NOISE
+    p = [[base + SHIFT[cell_id] + e + q for q in _PROBE] for e in noise_p[:n_p]]
+    s = [[base + e + q for q in _PROBE] for e in noise_s]
     r = [[12.0 + 0.5 * BACKBONES.index(cell_id[-2:]) + e + q for q in _PROBE] for e in _R_NOISE]
     return {"jepa": p, "sup": s, "rand": r}
 
@@ -193,7 +198,7 @@ def benefit_rows() -> list[dict]:
         n_p, n_s = len(rp), len(rs)
         s_p, s_s = float(np.std(rp, ddof=1)), float(np.std(rs, ddof=1))
         s_pooled = math.sqrt(((n_p - 1) * s_p**2 + (n_s - 1) * s_s**2) / (n_p + n_s - 2))
-        d = delta / s_pooled
+        d = delta / s_pooled if s_pooled > 0 else math.copysign(math.inf, delta)
         complete = cell != INCOMPLETE
         label = "ok" if complete else "incomplete"
         nan = math.nan

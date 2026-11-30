@@ -364,6 +364,33 @@ def _layout(cells: Sequence[Mapping[str, str]]) -> tuple[dict[str, float], list[
     return rows, spans
 
 
+# An infinite d (G10: constant arms, s_pooled = 0) ranks as the extreme value, so the cell is in
+# every ρ; pgfplots would discard it as an unbounded coordinate. It is drawn at the panel's edge
+# instead, this share of the panel's finite span beyond the finite extent, and labelled.
+_EDGE = 0.15
+
+
+def _sign_of_inf(x: float) -> int:
+    return (x == math.inf) - (x == -math.inf)
+
+
+def _mark_unbounded(rows: Sequence[dict], cols: Sequence[str]) -> None:
+    """Set ``d_unbounded`` (+1, -1, 0) and ``d_edge`` (where an infinite d is drawn; NaN for a
+    finite d) on ``rows``, per ``panel``, from the finite values of ``cols`` and 0 (the zero
+    line is in every d panel)."""
+    by_panel: dict[int, list[dict]] = defaultdict(list)
+    for r in rows:
+        by_panel[r["panel"]].append(r)
+    for panel in by_panel.values():
+        finite = _finite([0.0, *(r[c] for r in panel for c in cols)])
+        lo, hi = min(finite), max(finite)
+        pad = _EDGE * ((hi - lo) or 1.0)
+        for r in panel:
+            sign = _sign_of_inf(r["d"])
+            r["d_unbounded"] = sign
+            r["d_edge"] = hi + pad if sign > 0 else lo - pad if sign < 0 else math.nan
+
+
 # --------------------------------------------------------------------------- F2
 
 
@@ -377,6 +404,7 @@ F2_COLUMNS = (
     "d",
     "d_ci_lo",
     "d_ci_hi",
+    "d_unbounded",
     "complete",
     "resolvable",
     "flagged",
@@ -404,6 +432,7 @@ def f2_benefit_grid(ex: Exports) -> Table:
                 "d": _float(r, "d"),
                 "d_ci_lo": _float(r, "d_ci_lo"),
                 "d_ci_hi": _float(r, "d_ci_hi"),
+                "d_unbounded": _sign_of_inf(_float(r, "d")),
                 "complete": _bool(r, "complete"),
                 "resolvable": _bool(r, "resolvable"),
                 "flagged": _bool(r, "flagged"),
@@ -498,6 +527,8 @@ F3_COLUMNS = (
     "d_ci_lo",
     "d_ci_hi",
     "ci_unbounded",
+    "d_unbounded",
+    "d_edge",
     "complete",
     "flagged",
 )
@@ -517,11 +548,12 @@ F3_SUMMARY_COLUMNS = (
 
 def f3_rank_transport(ex: Exports) -> Table:
     """F3's marks (H1): per grid cell, the filed μ count against d with its 95% CI; one panel
-    per domain. ``ci_unbounded`` marks a CI with an infinite bound (G10: d* = ±inf in at least
-    2.5% of the replicates), which pgfplots would otherwise draw as a short one-sided bar."""
+    per domain. ``ci_unbounded`` marks a finite d whose CI has an infinite bound (G10: d* = ±inf
+    in at least 2.5% of the replicates), which pgfplots would otherwise draw as a short one-sided
+    bar; ``d_unbounded`` and ``d_edge`` mark and place a d that is itself infinite."""
     out = []
     for r in _cells(ex):
-        lo, hi = _float(r, "d_ci_lo"), _float(r, "d_ci_hi")
+        lo, hi, d = _float(r, "d_ci_lo"), _float(r, "d_ci_hi"), _float(r, "d")
         out.append(
             {
                 "cell_id": r["cell_id"],
@@ -530,14 +562,15 @@ def f3_rank_transport(ex: Exports) -> Table:
                 "dataset": r["dataset"],
                 "backbone": r["backbone"],
                 "mu": _float(r, "mu"),
-                "d": _float(r, "d"),
+                "d": d,
                 "d_ci_lo": lo,
                 "d_ci_hi": hi,
-                "ci_unbounded": math.isinf(lo) or math.isinf(hi),
+                "ci_unbounded": math.isfinite(d) and (math.isinf(lo) or math.isinf(hi)),
                 "complete": _bool(r, "complete"),
                 "flagged": _bool(r, "flagged"),
             }
         )
+    _mark_unbounded(out, ("d", "d_ci_lo", "d_ci_hi"))
     return _table("f3_rank_transport.csv", F3_COLUMNS, out)
 
 
@@ -760,6 +793,8 @@ F5_COLUMNS = (
     "mu",
     "early_rank_slope",
     "d",
+    "d_unbounded",
+    "d_edge",
     "complete",
     "flagged",
 )
@@ -825,6 +860,7 @@ def f5_mediator_chain(ex: Exports) -> Table:
     if grid_ids != set(ben):
         raise ValueError(f"benefit.csv cells not in_grid in predictors.csv: {set(ben) - grid_ids}")
     out.sort(key=lambda r: r["panel"])  # stable: position order within a panel
+    _mark_unbounded(out, ("d",))
     return _table("f5_mediator_chain.csv", F5_COLUMNS, out)
 
 
@@ -1163,6 +1199,13 @@ def _f2_tex(ex: Exports, t: Table) -> Figure:
         rf"{{{DOMAIN_NAME[d]}}};" + "\n"
         for d, a, b in spans
     )
+    inf_labels = [
+        rf"\addplot[only marks, mark=none, nodes near coords={{$d = {text}\infty$\\[-2pt]{{\tiny G10}}}}, "
+        rf"every node near coord/.style={{anchor=center, align=center, font=\scriptsize, text=jfInk}}, "
+        rf"{_filter(rf'\thisrow{{complete}}==1 && \thisrow{{d_unbounded}}{sign}')}] table[x=col, y=row] {data};"
+        + "\n"
+        for sign, text in ((">0", "+"), ("<0", "-"))
+    ]
     cell = (_num(-hw), _num(-hh), _num(2 * hw), _num(2 * hh))
     ring = (_num(0.7 - hw), _num(0.7 - hh), _num(2 * hw - 1.4), _num(2 * hh - 1.4))
     body = rf"""\pgfdeclareplotmark{{jfcell}}{{\pgfpathrectangle{{\pgfqpoint{{{cell[0]}pt}}{{{cell[1]}pt}}}}{{\pgfqpoint{{{cell[2]}pt}}{{{cell[3]}pt}}}}\pgfusepathqfill}}%
@@ -1177,9 +1220,13 @@ def _f2_tex(ex: Exports, t: Table) -> Figure:
   colorbar horizontal, colorbar style={{height=5pt, width={3 * ux}pt, xlabel={{$d$ (Arm P $-$ Arm S, pooled-SD units)}},
     tick label style={{font=\scriptsize, text=jfInkTwo}}, label style={{font=\scriptsize, text=jfInkTwo}},
     axis line style={{draw=none}}, major tick length=0pt}}]
-% complete cells: fill by d (an incomplete cell has no d as defined, so no fill)
+% complete cells: fill by d (an incomplete cell has no d as defined, so no fill; an infinite d,
+% G10, has no colour on a bounded scale: a neutral tile, printed)
 \addplot[scatter, only marks, mark=jfcell, point meta=explicit, scatter/use mapped color={{fill=mapped color, draw=none}},
-  {_filter(r"\thisrow{complete}==1")}] table[x=col, y=row, meta=d] {data};
+  {_filter(r"\thisrow{complete}==1 && \thisrow{d_unbounded}==0")}] table[x=col, y=row, meta=d] {data};
+\addplot[only marks, mark=jfcell, mark options={{fill=jfMid, draw=none}},
+  {_filter(r"\thisrow{complete}==1 && \thisrow{d_unbounded}!=0")}] table[x=col, y=row] {data};
+{"".join(inf_labels)}
 % sign-resolvable cells: a heavy outline
 \addplot[only marks, mark=jfring, mark options={{draw=jfInk, line width=1.4pt}},
   {_filter(r"\thisrow{resolvable}==1")}] table[x=col, y=row] {data};
@@ -1192,7 +1239,7 @@ def _f2_tex(ex: Exports, t: Table) -> Figure:
   visualization depends on={{\thisrow{{d_ci_lo}} \as \jfcilo}}, visualization depends on={{\thisrow{{d_ci_hi}} \as \jfcihi}},
   nodes near coords={{\pgfmathprintnumber[fixed, fixed zerofill, precision=2, showpos]{{\pgfplotspointmeta}}\\[-2pt]{{\tiny[\pgfmathprintnumber[fixed, fixed zerofill, precision=2]{{\jfcilo}}, \pgfmathprintnumber[fixed, fixed zerofill, precision=2]{{\jfcihi}}]}}}},
   every node near coord/.style={{anchor=center, align=center, font=\scriptsize, text=jfInk}},
-  {_filter(r"\thisrow{complete}==1")}] table[x=col, y=row, meta=d] {data};
+  {_filter(r"\thisrow{complete}==1 && \thisrow{d_unbounded}==0")}] table[x=col, y=row, meta=d] {data};
 % flagged cells: a dagger in the corner
 \addplot[only marks, mark=none, nodes near coords={{\dag}},
   every node near coord/.style={{anchor=north east, font=\tiny, text=jfInk, xshift={hw}pt, yshift={hh}pt}},
@@ -1260,6 +1307,55 @@ CAPTION_F3 = (
 )
 
 
+def _log_ticks(values: Sequence[float]) -> tuple[tuple[float, ...], tuple[float, float] | None]:
+    """Round tick values for a log μ axis over ``values``: the decades inside the range when two
+    fit, else the 1-3 steps, else the 1-2-5 steps; with fewer than two inside, the 1-2-5 values
+    that bracket the range, returned as the axis limits too."""
+    lo, hi = min(values), max(values)
+    ks = range(math.floor(math.log10(lo)) - 1, math.ceil(math.log10(hi)) + 2)
+    for mults in ((1,), (1, 3), (1, 2, 5)):
+        cands = sorted(float(m * 10**k) for k in ks for m in mults)
+        inside = tuple(c for c in cands if lo <= c <= hi)
+        if len(inside) >= 2:
+            return inside, None
+    below = max(c for c in cands if c <= lo)
+    above = min(c for c in cands if c >= hi and c > below)  # one value: still a range
+    return (below, *inside, above), (below, above)
+
+
+def _mu_axis(values: Iterable[float]) -> str:
+    """A μ panel's axis keys: logarithmic when every finite μ is positive (H1 and L1 read ranks;
+    filed μ spans about two decades across datasets, so a linear axis bunches whole datasets,
+    while a log axis keeps the left-to-right order and the values), with round ticks; linear
+    otherwise, since a μ of 0 has no log and would be dropped."""
+    mus = _finite(values)
+    if not mus or min(mus) <= 0:
+        return ""
+    ticks, limits = _log_ticks(mus)
+    keys = f", xmode=log, log ticks with fixed point, xtick={{{_ticks(ticks)}}}"
+    if limits is not None:
+        keys += f", xmin={_num(limits[0])}, xmax={_num(limits[1])}"
+    return keys
+
+
+def _infinite_d(sel: str, x: str, data: str) -> str:
+    """An infinite d's marks at the panel edge (``d_edge``), dot or triangle as its flag says,
+    and the label that says which infinity it is."""
+    out = ""
+    for style, flag in (("jf dot", 0), ("jf flagged", 1)):
+        cond = sel + rf" && \thisrow{{flagged}}=={flag} && \thisrow{{d_unbounded}}!=0"
+        out += rf"\addplot[forget plot, {style}, {_filter(cond)}] table[x={x}, y=d_edge] {data};"
+        out += "\n"
+    for sign, text in ((">0", "+"), ("<0", "-")):
+        out += (
+            rf"\addplot[forget plot, only marks, mark=none, nodes near coords={{$d = {text}\infty$ "
+            rf"(G10)}}, every node near coord/.style={{anchor=west, xshift=2pt, font=\tiny, "
+            rf"text=jfInkTwo}}, {_filter(sel + rf' && \thisrow{{d_unbounded}}{sign}')}] "
+            rf"table[x={x}, y=d_edge] {data};" + "\n"
+        )
+    return out
+
+
 # A CI with an infinite bound is labelled, never drawn as a short bar (pgfplots drops the
 # infinite side of an error bar silently).
 _CI_OPEN = (
@@ -1270,6 +1366,8 @@ _CI_OPEN = (
 
 def _f3_tex(ex: Exports, marks: Table, summary: Table | None) -> Figure:
     data = _src(marks.name)
+    recs = _recs(marks)
+    every_mu = _col(marks, "mu")
     n = len(DOMAIN_ORDER) + (summary is not None)
     panels = []
     for i, dom in enumerate(DOMAIN_ORDER):
@@ -1282,17 +1380,19 @@ def _f3_tex(ex: Exports, marks: Table, summary: Table | None) -> Figure:
                 r"\addlegendimage{jf hollow}\addlegendentry{incomplete (out of the ranks)}" + "\n"
             )
         sel = rf"\thisrow{{panel}}=={i}"
+        fin = r" && \thisrow{d_unbounded}==0"
+        log_mu = _mu_axis([r["mu"] for r in recs if r["panel"] == i]) if _mu_axis(every_mu) else ""
         panels.append(
-            rf"""\nextgroupplot[title={{{DOMAIN_NAME[dom]}}}, xlabel={{$\mu$ count}}{", ylabel={$d$ (pooled-SD units)}" if first else ""}]
+            rf"""\nextgroupplot[title={{{DOMAIN_NAME[dom]}}}, xlabel={{$\mu$ count}}{log_mu}{", ylabel={$d$ (pooled-SD units)}" if first else ""}]
 {legend}\jfhline{{jf zero}}{{0}}
-{_zero_row("mu", data, sel)}\addplot[forget plot, jf dot, jf yci, {_filter(sel + r" && \thisrow{complete}==1 && \thisrow{flagged}==0")}]
+{_zero_row("mu", data, sel)}\addplot[forget plot, jf dot, jf yci, {_filter(sel + r" && \thisrow{complete}==1 && \thisrow{flagged}==0" + fin)}]
   table[x=mu, y=d, {_yci("d_ci_lo", "d_ci_hi", "d")}] {data};
-\addplot[forget plot, jf flagged, jf yci, {_filter(sel + r" && \thisrow{complete}==1 && \thisrow{flagged}==1")}]
+\addplot[forget plot, jf flagged, jf yci, {_filter(sel + r" && \thisrow{complete}==1 && \thisrow{flagged}==1" + fin)}]
   table[x=mu, y=d, {_yci("d_ci_lo", "d_ci_hi", "d")}] {data};
 \addplot[forget plot, jf hollow, {_filter(sel + r" && \thisrow{complete}==0")}] table[x=mu, y=d] {data};
 \addplot[forget plot, only marks, mark=none, {_CI_OPEN}, {_filter(sel + r" && \thisrow{ci_unbounded}==1")}]
   table[x=mu, y=d] {data};
-"""
+{_infinite_d(sel + r" && \thisrow{complete}==1", "mu", data)}"""
         )
     tables = [marks]
     if summary is not None:
@@ -1450,24 +1550,34 @@ def _f5_tex(ex: Exports, marks: Table, links: Table | None) -> Figure:
         return out + (rf"\\{{\scriptsize {ci}}}" if ci else "")
 
     def cells(sel: str, x: str, y: str) -> str:
-        return "".join(
+        fin = r" && \thisrow{d_unbounded}==0" if y == "d" else ""
+        out = "".join(
             rf"\addplot[forget plot, {style}, {_filter(sel + cond)}] table[x={x}, y={y}] {data};"
             + "\n"
             for style, cond in (
-                ("jf dot", r" && \thisrow{complete}==1 && \thisrow{flagged}==0"),
-                ("jf flagged", r" && \thisrow{complete}==1 && \thisrow{flagged}==1"),
+                ("jf dot", r" && \thisrow{complete}==1 && \thisrow{flagged}==0" + fin),
+                ("jf flagged", r" && \thisrow{complete}==1 && \thisrow{flagged}==1" + fin),
                 ("jf hollow", r" && \thisrow{complete}==0"),
             )
         )
+        if y == "d":
+            out += _infinite_d(sel + r" && \thisrow{complete}==1", x, data)
+        return out
+
+    recs = _recs(marks)
+    log = bool(_mu_axis(_col(marks, "mu")))  # one axis kind for the whole figure
+
+    def mu_axis(panel: int) -> str:
+        return _mu_axis([r["mu"] for r in recs if r["panel"] == panel]) if log else ""
 
     for i, dom in enumerate(DOMAIN_ORDER):
         panels.append(
-            rf"""\nextgroupplot[title={{{title(DOMAIN_NAME[dom], dom, "L1")}}}, xlabel={{$\mu$ count}}{", ylabel={early-rank slope}" if i == 0 else ""}]
+            rf"""\nextgroupplot[title={{{title(DOMAIN_NAME[dom], dom, "L1")}}}, xlabel={{$\mu$ count}}{mu_axis(i)}{", ylabel={early-rank slope}" if i == 0 else ""}]
 {cells(rf"\thisrow{{panel}}=={i}", "mu", "early_rank_slope")}"""
         )
     if has_anchor:
         panels.append(
-            rf"""\nextgroupplot[title={{Anchors (context)}}, xlabel={{$\mu$ count}}]
+            rf"""\nextgroupplot[title={{Anchors (context)}}, xlabel={{$\mu$ count}}{mu_axis(ANCHOR_PANEL)}]
 \addplot[forget plot, only marks, mark=diamond*, mark size=2.6pt, mark options={{fill=jfOrange, draw=white}},
   point meta=explicit symbolic, nodes near coords, every node near coord/.style={{anchor=west, font=\scriptsize, text=jfInk}},
   {_filter(rf"\thisrow{{panel}}=={ANCHOR_PANEL}")}] table[x=mu, y=early_rank_slope, meta=backbone] {data};

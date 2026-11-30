@@ -59,6 +59,45 @@ def same(a: float, b: float) -> bool:
     return (math.isnan(a) and math.isnan(b)) or a == b
 
 
+def _bracketed(text: str, start: int) -> tuple[str, int]:
+    """The text from ``start`` up to the ``]`` that closes it outside any ``{...}``."""
+    depth = 0
+    for i in range(start, len(text)):
+        c = text[i]
+        depth += (c == "{") - (c == "}")
+        if c == "]" and depth == 0:
+            return text[start:i], i + 1
+    raise AssertionError(f"unclosed [ at {start}")
+
+
+_ATOM = re.compile(r"\\thisrow\{(\w+)\}\s*(==|!=|>=|<=|>|<)\s*(-?[0-9.]+)")
+
+
+def plots(tex: str) -> list[dict]:
+    """Every ``\\addplot[...] table[...] {\\jepafigdir/x.csv}`` of a snippet: its options, the
+    ``\\thisrow`` atoms of its row filter, its x and y columns and its CSV."""
+    out, i = [], 0
+    while (i := tex.find("\\addplot[", i)) != -1:
+        opts, j = _bracketed(tex, i + len("\\addplot["))
+        i = j
+        m = re.match(r"\s*table\s*\[", tex[j:])
+        if not m:
+            continue
+        topts, k = _bracketed(tex, j + m.end())
+        src = re.match(r"\s*\{\\jepafigdir/([A-Za-z0-9_]+\.csv)\}", tex[k:])
+        x, y = re.search(r"\bx=(\w+)", topts), re.search(r"\by=(\w+)", topts)
+        out.append(
+            {
+                "opts": opts,
+                "atoms": {f"{c}{op}{v}" for c, op, v in _ATOM.findall(opts)},
+                "x": x and x.group(1),
+                "y": y and y.group(1),
+                "csv": src and src.group(1),
+            }
+        )
+    return out
+
+
 # --------------------------------------------------------------------------- reading
 
 
@@ -182,7 +221,8 @@ def test_f3_marks_one_panel_per_domain(ex):
     assert cells[fx.INCOMPLETE]["complete"] == 0  # kept, drawn hollow: out of the ranks
     for b in fx.benefit_rows():
         assert cells[b["cell_id"]]["mu"] == b["mu"]
-    # an infinite CI bound is carried as is and flagged, so the snippet labels it
+    # an infinite CI bound is carried as is and flagged, so the snippet labels it; a cell whose
+    # d itself is infinite is flagged as such instead (its CI is infinite too)
     assert math.isinf(cells[fx.INF_CI]["d_ci_hi"]) and cells[fx.INF_CI]["ci_unbounded"] == 1
     assert {c for c, r in cells.items() if r["ci_unbounded"]} == {fx.INF_CI}
 
@@ -197,6 +237,104 @@ def test_f3_summary_reads_h1_and_marks_undefined(v):
     assert (pooled["rho"], pooled["ci_lo"], pooled["ci_hi"]) == (0.42, 0.05, 0.71)
     assert tab["rho_text"] == "0.30"
     assert [r["row"] for r in rows] == [0, 1, 2, 3] and audio["label_x"] == 0.0
+
+
+def _with_d(ex_bytes: dict[str, bytes], cell: str, d: str) -> figures.Exports:
+    """The fixture's exports with one cell's d (and its CI) set to ``d``, e.g. ``-inf``."""
+    rows = list(csv.DictReader(io.StringIO(ex_bytes["benefit.csv"].decode())))
+    for r in rows:
+        if r["cell_id"] == cell:
+            r["d"] = r["d_ci_lo"] = r["d_ci_hi"] = d
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=scorecard.BENEFIT_CSV_COLUMNS, lineterminator="\n")
+    w.writeheader()
+    w.writerows(rows)
+    return figures.exports_from_bytes({**ex_bytes, "benefit.csv": buf.getvalue().encode()})
+
+
+def test_an_infinite_d_stays_in_every_table_marked_and_placed_at_the_edge(ex):
+    # G10: constant arms give d = ±inf; the cell enters ρ at its extreme rank, so it must stay
+    # in the figures, marked, at the panel's edge: never discarded as an unbounded coordinate
+    assert by_cell(figures.f2_benefit_grid(ex))[fx.INF_D]["d_unbounded"] == 1
+    for table, cols in (
+        (figures.f3_rank_transport(ex), ("d", "d_ci_lo", "d_ci_hi")),
+        (figures.f5_mediator_chain(ex), ("d",)),
+    ):
+        rows = by_cell(table)
+        r = rows[fx.INF_D]
+        assert r["d"] == math.inf and r["d_unbounded"] == 1 and r["complete"] == 1, table.name
+        panel = [x for x in rows.values() if x["panel"] == r["panel"]]
+        finite = [x[c] for x in panel for c in cols if math.isfinite(x[c])]
+        assert r["d_edge"] > max([0.0, *finite]), table.name
+        assert all(math.isnan(x["d_edge"]) for x in rows.values() if x["d_unbounded"] == 0)
+    assert by_cell(figures.f3_rank_transport(ex))[fx.INF_D]["ci_unbounded"] == 0
+    neg = _with_d(fx.export_bytes(), fx.INF_D, "-inf")
+    r = by_cell(figures.f3_rank_transport(neg))[fx.INF_D]
+    tab = [x for x in records(figures.f3_rank_transport(neg)) if x["domain"] == "tab"]
+    assert r["d_unbounded"] == -1
+    assert r["d_edge"] < min([0.0, *(x["d"] for x in tab if math.isfinite(x["d"]))])
+
+
+def test_an_infinite_d_is_drawn_and_labelled_never_discarded(ex, v):
+    figs = {f.stem: f for f in _figs(ex, v)}
+    for stem, x in (("f3_rank_transport", "mu"), ("f5_mediator_chain", "early_rank_slope")):
+        ps = plots(figs[stem].tex)
+        for p in ps:  # the finite-d marks leave the infinite ones to the edge plots
+            if p["y"] == "d" and ("jf dot" in p["opts"] or "jf flagged" in p["opts"]):
+                assert "d_unbounded==0" in p["atoms"], (stem, p["opts"])
+        edge = [p for p in ps if p["y"] == "d_edge"]
+        assert {p["x"] for p in edge} == {x}, stem
+        assert any("jf dot" in p["opts"] and "d_unbounded!=0" in p["atoms"] for p in edge), stem
+        assert any("jf flagged" in p["opts"] and "d_unbounded!=0" in p["atoms"] for p in edge)
+        for sign, text in ((">0", "+\\infty"), ("<0", "-\\infty")):
+            assert any(f"d_unbounded{sign}" in p["atoms"] and text in p["opts"] for p in edge), (
+                stem,
+                sign,
+            )
+    f2 = plots(figs["f2_benefit_grid"].tex)
+    colour = [p for p in f2 if "scatter" in p["opts"]]
+    assert colour and all("d_unbounded==0" in p["atoms"] for p in colour)
+    for sign, text in ((">0", "+\\infty"), ("<0", "-\\infty")):
+        assert any(f"d_unbounded{sign}" in p["atoms"] and text in p["opts"] for p in f2), sign
+
+
+def test_mu_axes_are_logarithmic_when_every_mu_is_positive(ex, v):
+    # H1 and L1 read ranks; filed μ spans about two decades across datasets, so a linear axis
+    # bunches whole datasets. A log axis keeps the left-to-right order (the ranks) and the values.
+    figs = {f.stem: f for f in _figs(ex, v)}
+    assert figs["f3_rank_transport"].tex.count("xmode=log") == len(frozen.DOMAIN_ORDER)
+    assert figs["f5_mediator_chain"].tex.count("xmode=log") == len(frozen.DOMAIN_ORDER) + 1
+    data = fx.export_bytes()
+    zero = {
+        **data,
+        "benefit.csv": data["benefit.csv"].replace(
+            b",adult__b1,tab,adult,b1,100.0,", b",adult__b1,tab,adult,b1,0.0,", 1
+        ),
+        "predictors.csv": data["predictors.csv"].replace(
+            b",adult__b1,tab,adult,b1,true,100,", b",adult__b1,tab,adult,b1,true,0,", 1
+        ),
+    }
+    assert zero != data
+    figs = {
+        f.stem: f
+        for f in figures.build(figures.exports_from_bytes(zero), predictions=fx.predictions())
+    }
+    assert "xmode=log" not in figs["f3_rank_transport"].tex  # a μ of 0 has no log: linear
+    assert "xmode=log" not in figs["f5_mediator_chain"].tex
+
+
+@pytest.mark.parametrize(
+    ("mus", "ticks", "limits"),
+    [
+        ((1800.0, 9000.0, 262000.0), (10000.0, 100000.0), None),  # decades, when two fit
+        ((2500.0, 40000.0), (3000.0, 10000.0, 30000.0), None),  # else 1-3 steps
+        ((150.0, 290.0), (100.0, 200.0, 500.0), (100.0, 500.0)),  # else 1-2-5, bracketed
+        ((140.0, 190.0), (100.0, 200.0), (100.0, 200.0)),
+    ],
+)
+def test_log_mu_ticks_are_round_values(mus, ticks, limits):
+    # pgfplots alone puts fractional-decade ticks (159, 263) on a panel spanning under a decade
+    assert figures._log_ticks(mus) == (ticks, limits)
 
 
 # --------------------------------------------------------------------------- F4
