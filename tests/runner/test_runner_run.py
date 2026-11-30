@@ -1091,27 +1091,35 @@ def test_smoke_start_is_exempt_from_pf07b(tmp_path, child_env, capsys):
     """R-T21b: a phase smoke reads the frozen layer only, so the real preflight's PF07b is
     vacuous for a ``--smoke-steps`` start: an S sweep point, whose derived file (its cap) cannot
     exist before the P finals, gets no PF07b line through ``main``'s ``--preflight-only`` branch
-    or through the child, and gets one without the flag. The real ``preflight`` runs every check
-    (nvidia-smi and the verify runner faked); the repository has no grid config, so PF07b fails
-    closed there, and other checks may fail too: only PF07b's lines are compared. On a root that
-    has the config, the check reports the missing derived file, and nothing under ``smoke``."""
+    or through the child, and gets one without the flag.
+
+    The real ``preflight`` runs every check (nvidia-smi and the verify runner faked) on a scratch
+    root that has the config and no derived file, never on the repository, whose
+    ``configs/derived`` the study fills as it runs (the P2 results commit holds this run's file).
+    ``main`` hands the preflight the code tree (``--root`` moves only the child's own reads), so
+    ``real`` points the context at the scratch root. That root is no git checkout and has no
+    config manifest, so other checks refuse both starts (PF07 among them): the exit code is 3
+    either way, and only PF07b's lines tell the two apart. Called on its own on that root, PF07b
+    reports the missing derived file, and nothing under ``smoke``."""
     fakes = _test_module("_run_pf_fakes", "tests/runner/test_runner_preflight.py")
+    root = _grid_root(tmp_path, S_SWEEP)  # its config, no derived file
 
     def real(ctx):
         fake = {"nvidia_smi": fakes.FakeSmi(), "verify_runner": fakes.FakeVerify(0)}
-        return pf.preflight(dataclasses.replace(ctx, **fake))
+        return pf.preflight(dataclasses.replace(ctx, repo_root=root, **fake))
 
     for i, (flag, want) in enumerate(((["--smoke-steps", "5"], 0), ([], 1))):
         runs = tmp_path / "runs" / "smoke" / f"p2-{i}"
-        argv = [S_SWEEP, "--runs-root", str(runs), "--device", "cpu", *flag]
+        argv = [S_SWEEP, "--runs-root", str(runs), "--device", "cpu", "--root", str(root), *flag]
         assert run.main([*argv, "--preflight-only"], preflight_fn=real) == EXIT_PREFLIGHT
         out = capsys.readouterr().out.splitlines()
+        assert any(ln.startswith("PREFLIGHT-FAIL PF07 ") for ln in out), out  # the scratch root
         assert len(_pf07b(out)) == want, out
         assert run.main(argv, preflight_fn=real, train_fn=_must_not_run) == EXIT_PREFLIGHT
+        assert len(_pf07b(capsys.readouterr().out.splitlines())) == want
         st = read_status(runs / S_SWEEP)
         assert st["exit_code"] == EXIT_PREFLIGHT
         assert len(_pf07b(st["exit_cause"].split(" | "))) == want, st["exit_cause"]
-    root = _grid_root(tmp_path, S_SWEEP)  # its config, no derived file
     ctx = pf.PreflightContext(repo_root=root, run_id=S_SWEEP, expected_commit=None,
                               config_manifest=Path("configs/runs/MANIFEST-p2.sha256"))  # fmt: skip
     (detail,) = pf.CHECKS["PF07b"](ctx)
