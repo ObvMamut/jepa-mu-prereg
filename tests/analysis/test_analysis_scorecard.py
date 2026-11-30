@@ -860,3 +860,13 @@ def test_realized_unstable_count_reported_never_promoted(grid, small, tmp_path):
 
     # Never promoted: the verdicts never read the counts (an Inputs without them evaluates).
     assert scorecard.evaluate(dataclasses.replace(inputs, realized=None), b=20).h1.verdict
+
+    # One record (fix round 1, M2): a results.csv count that disagrees with the count
+    # recomputed from mediators.jsonl (a stale eval stage, a hand-repaired row) is refused, as a
+    # disagreeing rank_slope_e1 is, so predictors.csv and results.csv cannot quote two counts.
+    for r in rows:
+        if r["run_id"] == "p4-sc35-b2-jepa-s1":
+            r["realized_unstable_count"] = "1"  # the count before the spectrum grew
+    sg.write_csv(paths.results_csv, rows)
+    with pytest.raises(ValueError, match=r"p4-sc35-b2-jepa-s1: realized_unstable_count '1'"):
+        load(paths)

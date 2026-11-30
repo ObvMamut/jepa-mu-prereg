@@ -1724,7 +1724,11 @@ reads anything added here.
     no report or export carried them. The scorecard now takes them from the same call that gives
     it the slopes, prints a per-cell section and adds three `predictors.csv` columns. No new
     measurement: the eval stage writes `results.csv`'s `realized_unstable_count` from that same
-    call. *Choices:* a cell's value is the mean over its 3 Arm P seeds, a float (A48), and empty
+    call. Like `rank_slope_e1`, the scorecard checks that column on every Arm P row with
+    mediators against the count it recomputes, and refuses a mismatch. Without that check, a
+    row from a stale eval stage or a hand-repaired row could leave `results.csv` and
+    `predictors.csv` quoting two different counts for one cell (X102 review M2).
+    *Choices:* a cell's value is the mean over its 3 Arm P seeds, a float (A48), and empty
     when a seed's count is undefined (a run that stopped before epoch t, or a non-finite
     spectrum). `trajectory_summary`'s fourth count, κ = 2 at t = epoch 2, is not pre-listed and
     is not reported. Cost if wrong: report columns only.

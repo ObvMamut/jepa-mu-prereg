@@ -338,7 +338,7 @@ def _run_state(
     sources: list[Path],
 ) -> tuple[RunState, dict | None]:
     """The run's expected-row state and, for an Arm P run, its trajectory summary, with
-    ``rank_slope_e1`` checked against it (G-A16)."""
+    ``rank_slope_e1`` and ``realized_unstable_count`` checked against it (G-A16; X102 M2)."""
     run_dir = runs_root / run_id
     cfg = read_run_config(run_dir / CONFIG, root=configs, cells_csv=cells_csv)
     sources.append(run_dir / CONFIG)
@@ -376,14 +376,26 @@ def _run_state(
         raise ValueError(f"{run_id}: rows in results.csv but no {path} (B R3: the slopes' source)")
     traj = trajectory_summary(read_snapshots(path), int(summary["spe"]))
     sources.append(path)
-    want = format_cell(traj["one_epoch_slope"])
+    # The run-level mediators the rows carry, against the same call recomputed (the eval stage
+    # writes both from it): the slope, and the realized count the exports report (X102 M2).
+    want = {
+        "rank_slope_e1": (format_cell(traj["one_epoch_slope"]), "one_epoch_slope", "B R3"),
+        "realized_unstable_count": (
+            format_cell(traj["realized_unstable_count"]),
+            "realized_unstable_count",
+            "pr:1835-1839",
+        ),
+    }
     for r in rows:
         # R15's empty hfix rows carry no mediators (RD-C2); every other Arm P row does.
-        if r["note"] != "hfix_diverged" and r["rank_slope_e1"] != want:
-            raise ValueError(
-                f"{run_id}: rank_slope_e1 {r['rank_slope_e1']!r} on its {r['checkpoint']} rows, "
-                f"but one_epoch_slope recomputed from {path} is {want!r} (B R3, A G-A16)"
-            )
+        if r["note"] == "hfix_diverged":
+            continue
+        for col, (value, name, where) in want.items():
+            if r[col] != value:
+                raise ValueError(
+                    f"{run_id}: {col} {r[col]!r} on its {r['checkpoint']} rows, but {name} "
+                    f"recomputed from {path} is {value!r} ({where}, A G-A16)"
+                )
     return state, traj
 
 
