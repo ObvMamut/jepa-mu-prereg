@@ -93,11 +93,14 @@ There are two layers, and the split exists for a reason.
      *re-derivation*: if the analysis code changed after the scorecard was committed, a figure
      could disagree with the numbers in the paper's tables and nothing would say so.
 
-  Together these guarantee the marks, the verdict layers and the reported scorecard come from
-  **one** grid and **one** version of the code.
+  Together these guarantee that the marks, the verdict layers and the reported scorecard come from
+  **one** grid and **one** version of the code, to the precision `scorecard.md` prints (4 decimals).
+  F8's smoke-trajectory panel is the exception. It is read from `runs/<smoke>/mediators.jsonl`, the
+  immutable P1 smoke runs, and is bound to no committed record. It is context, not a verdict layer.
 
-**Assembly only.** `figures.py` computes no statistic, compares nothing against a threshold and
-recomputes no CI. Each number is taken from the module that owns it. There is one exception. F2's
+**Assembly only.** `figures.py` computes no statistic, reclassifies nothing and recomputes no CI. Its one
+threshold comparison is the θ\* guard (M5): it refuses when the filed H2 classes disagree with
+`frac_unstable >= THETA_STAR`, and never re-labels a cell. Each number is taken from the module that owns it. There is one exception. F2's
 floor panel needs the Arm P and Arm S mean accuracies, which the exports don't carry. The code
 computes them with `stats.arm_mean`, the same function the benefit module uses, and refuses the
 exports unless P − S equals the exported Δ to within 1e-9.
