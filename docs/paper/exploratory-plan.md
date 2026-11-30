@@ -600,6 +600,53 @@ about the summary statistic, not about μ as such.
 Here "not pass" covers falsified, not supported and underpowered. An underpowered H2 has no
 sign verdict, so no split reading is made from it.
 
+## 6b. E5: is Arm S's compute cap too generous? (gap N3; added by the controller 2026-11-30, before any final result)
+
+**Why.** Arm S's cap, `cap_S`, comes from Arm P's measured GPU-seconds, and those are CUDA-event
+times. The timer's own docstring (`train/checkpoint.py:396–451`) says CUDA events count GPU idle
+time. Arm P draws its masks on the main thread at the start of each step (`train/jepa.py:238`),
+inside the timed window (`train/loop.py:762–770`), and the step waits for the GPU twice before
+its optimizer step (`jepa.py:254, 257`). So the mask draw barely overlaps GPU work. Arm S has no
+host-side mask work.
+
+The asymmetry inflates `cap_S` and favours Arm S, which biases the benefit Δ = P − S **toward
+zero**. Red-team ruling 20 (`99-redteam-report.md:76`) picked CUDA-event timing precisely to
+exclude "JEPA's mask sampling". Prereg A20 later moved the draw into the main process, and no
+spec records that it then fell inside the timed window.
+
+**Bound.** This was measured before any result: a CPU micro-benchmark of the sampler, 200 calls
+per geometry, against the step times in `results/throughput_ref.csv`. The mask draw is at most
+7.6 % of Arm P's step time (SC35 b2), so `cap_S` is up to 8.2 % too generous. By domain:
+time series and audio 4.2–7.6 %, tabular ≤ 1.5 %. The CIFAR anchor has no Arm S. These figures
+assume the trainer's main thread runs on a performance core. On an efficiency core the sampler
+is 3.3–3.6× slower, and the share could reach about 27 % (FordA b2). Evidence:
+`docs/paper/exploratory/w1/`.
+
+**Statistic, fixed now.** `cap_S` is read only by Arm S's stop test (`loop.py:874`), and a smaller
+cap only stops the same trajectory earlier. So the check is exact on the existing logs, with no
+GPU time. After P6, for every Arm S final, re-apply the frozen stop rule (A15 and the compute cap)
+to its `train_log.csv`, with `cap_S × (1 − f_cell)`. Here f_cell is the cell's measured mask share
+under two readings:
+- **E5-P:** the share on a performance core (the bound above);
+- **E5-E:** the share on an efficiency core.
+
+**Reported:**
+- the number of Arm S runs whose stop epoch or primary checkpoint would change, per domain;
+- for cells where any changes, Δ recomputed with the earlier Arm S checkpoint, beside the
+  primary Δ.
+
+The core placement of Arm P's trainer thread is sampled during the grid (`ps -L -o psr`), as an
+engineering fact. It decides which reading is the realistic one.
+
+**Reading rule, fixed now:**
+- If E5-P changes no Arm S checkpoint, the bias is reported as bounded and immaterial.
+- If it changes some, the affected cells' Δ under the earlier checkpoint is reported as a
+  labelled sensitivity. The text states the direction: the primary Δ understates P's advantage
+  in those cells.
+- E5 never changes a verdict and never replaces the primary Δ.
+- A GPU re-measurement (≤ 2 GPU-h, after P6) runs only if E5-P flags cells and the user
+  approves it.
+
 ## 7. Boundaries
 
 - **No verdict moves.** No E-analysis enters `scorecard.py`'s verdicts, the decision tree

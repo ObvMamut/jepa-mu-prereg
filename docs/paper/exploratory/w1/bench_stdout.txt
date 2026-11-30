@@ -1,0 +1,38 @@
+slug        kind          T  wall_med  wall_p90  cpu_med  idx_KB
+forda       ts_span      31     9.983    10.400    9.951    62.0
+elecdev     ts_span      12     4.256     4.511    4.248    24.0
+pendigits   ts_span      16     3.764     3.979    3.758    32.0
+audiomnist  spec_block   64    12.991    14.082   12.946   128.0
+sc35        spec_block   64    13.030    13.977   12.996   128.0
+adult       tab_subset   14     0.870     0.876    0.868    28.0
+helena      tab_subset   27     1.015     1.024    1.014    54.0
+jannis      tab_subset   54     1.303     1.313    1.300   108.0
+cifar100    multiblock   64     5.533     5.651    5.521   120.0
+
+slug        bb   stepP_ms  stepS_ms src      med%   p90% capS+%(med)
+forda       b1     159.65    121.67 timing   6.25   6.51        6.67
+forda       b2     133.71    102.79 shape    7.47   7.78        8.07
+forda       b3     186.78     93.96 shape    5.34   5.57        5.65
+elecdev     b1      89.06     61.08 timing   4.78   5.07        5.02
+elecdev     b2      65.24     39.41 shape    6.52   6.92        6.98
+elecdev     b3      86.26     55.69 shape    4.93   5.23        5.19
+pendigits   b1     145.02     72.93 timing   2.60   2.74        2.66
+pendigits   b2      89.41     60.43 shape    4.21   4.45        4.40
+pendigits   b3      96.54     65.56 shape    3.90   4.12        4.06
+audiomnist  b1     234.77    182.10 timing   5.53   6.00        5.86
+audiomnist  b2     173.62     92.45 shape    7.48   8.11        8.09
+audiomnist  b3     235.42    125.29 shape    5.52   5.98        5.84
+sc35        b1     238.51    179.67 timing   5.46   5.86        5.78
+sc35        b2     171.22     90.50 shape    7.61   8.16        8.24
+sc35        b3     236.88    125.67 shape    5.50   5.90        5.82
+adult       b1      84.06     62.41 timing   1.03   1.04        1.05
+adult       b2      57.22     33.20 shape    1.52   1.53        1.54
+adult       b3      84.94     49.63 shape    1.02   1.03        1.03
+helena      b1     120.88     91.13 timing   0.84   0.85        0.85
+helena      b2      87.67     51.74 shape    1.16   1.17        1.17
+helena      b3     121.35     68.42 shape    0.84   0.84        0.84
+jannis      b1     203.01    159.74 timing   0.64   0.65        0.65
+jannis      b2     163.16     91.50 shape    0.80   0.80        0.81
+jannis      b3     215.07    116.93 shape    0.61   0.61        0.61
+cifar100    b1     213.21       nan timing   2.60   2.65        2.66
+cifar100    b3     259.38       nan shape    2.13   2.18        2.18
