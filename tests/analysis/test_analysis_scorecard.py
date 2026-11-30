@@ -788,6 +788,47 @@ def test_readings_disclosed_from_the_registry(small, monkeypatch, rid):
         assert real[rid].reading not in md
 
 
+def test_h2_one_sided_exclusion_is_worded_untestable_after_g3(small):
+    """Audit #24: pr:1234 words a one-sided exclusion "untestable after G3". The edge rule keeps
+    its own reason (it is outcome-based, so "after G3" would be wrong for it)."""
+    inputs, v = small
+    h2 = v.h2
+    one_sided = dataclasses.replace(
+        h2,
+        scored=tuple(d for d in h2.scored if d != "tab"),
+        excluded=MappingProxyType({"tab": "one_sided"}),
+    )
+    md = scorecard.render(dataclasses.replace(v, h2=one_sided), inputs, interim=None)
+    assert "untestable after G3" in md and "excluded (one_sided)" not in md
+    edge = dataclasses.replace(one_sided, excluded=MappingProxyType({"tab": "edge"}))
+    md = scorecard.render(dataclasses.replace(v, h2=edge), inputs, interim=None)
+    assert "excluded (edge)" in md and "untestable after G3" not in md
+
+
+DISCLOSED_RULES = (
+    ("#29", "secondary._backbone_order", "1e-9", "RD-B9"),
+    ("#33", "secondary.h3", "pooled SD", "bootstrap replicate"),
+    ("#56", "snapshots.trajectory_summary", "RankMe", "not finite"),
+    ("N4", "realized_unstable_count_k2_t2", "never promoted", "kappa = 2"),
+)
+
+
+def test_header_discloses_the_as_implemented_rules(small):
+    """X103: the scorecard header states #29, #33, #56 and N4 with their code anchors, in the
+    final report and in the interim peek (both print the header). Disclosure only."""
+    inputs, v = small
+    reports = [
+        scorecard.render(v, inputs, interim=None),
+        scorecard.render(None, inputs, interim="p2"),
+    ]
+    for md in reports:
+        head = md.split("## Frozen analysis keys", 1)[1].split("\n## ", 1)[0]
+        assert "As-implemented rules (disclosure only; no verdict changes)" in head
+        for tag, anchor, *phrases in DISCLOSED_RULES:
+            assert tag in head and anchor in head, tag
+            assert all(p in head for p in phrases), tag
+
+
 def test_tree_readings_cite_their_owner():
     """X0.2: RD-B7 and RD-B10 name this module as an owner, and their IDs are at its code."""
     text = Path(scorecard.__file__).read_text(encoding="utf-8")

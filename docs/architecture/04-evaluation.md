@@ -1732,3 +1732,23 @@ reads anything added here.
     when a seed's count is undefined (a run that stopped before epoch t, or a non-finite
     spectrum). `trajectory_summary`'s fourth count, κ = 2 at t = epoch 2, is not pre-listed and
     is not reported. Cost if wrong: report columns only.
+
+20. **§7.6, the scorecard header's as-implemented rules (X103; audit #29, #33, #56, N4).** The
+    scorecard header (`scorecard.AS_IMPLEMENTED`) now states four rules the code applies that
+    the prereg and the RD-* readings do not. No behaviour changed and no verdict reads them.
+    (a) *#29:* H3b's descending-order test uses `stats.above`, so a gap <= 1e-9 between two
+    backbone effects is a tie and a tie is a mismatch. The prereg says "exact float ties"; RD-B9
+    covers a statistic against a frozen threshold, not two statistics, so this reaches past its
+    scope (`secondary._backbone_order`). (b) *#33:* H3 leaves out a complete cell whose pooled SD
+    is exactly 0 and discards a bootstrap replicate in which a resampled layout cell has pooled SD
+    0, both under the Task 14 controller ruling, which is not among amendment 1's frozen
+    readings (`secondary.h3`). (c) *#56:* the mediator slope skips a snapshot whose centred
+    RankMe is not finite; `early_rank_n_points` logs the count but the scorecard does not print
+    it (`snapshots.trajectory_summary`). (d) *N4:* `realized_unstable_count_k2_t2` (κ = 2, t =
+    epoch 2) is computed but is not one of the pre-listed secondaries (item 19) and is not
+    reported. *Why disclosure and not a change:* each is rare or unreachable on the frozen grid,
+    and changing any of them would be a behaviour change after the freeze. Red-team /
+    controller: either file them in an amendment or keep the disclosure. Cost if wrong: header
+    text only. Separately, the H4 mediation label for ρ(μ, d) < 0.1 with a NaN ρ(slope, d) now
+    reads `undefined`, as RD-B7 says (audit #38); H4's verdict is unchanged because L1 is NaN
+    there too. An H2 domain excluded by the one-sided rule prints "untestable after G3" (#24).

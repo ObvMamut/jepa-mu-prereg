@@ -714,6 +714,35 @@ def _ids(ids: Sequence[str]) -> str:
     return ", ".join(ids) if ids else "none"
 
 
+AS_IMPLEMENTED = (
+    (
+        "**#29, H3b ties** (`secondary._backbone_order`): the descending order of the backbone "
+        "effects is compared with `stats.above`, so a gap <= 1e-9 between two backbone effects is a "
+        "tie, and a tie is a mismatch. That applies RD-B9 beyond its scope (a statistic against a "
+        "frozen threshold); the prereg says only that exact float ties are a mismatch."
+    ),
+    (
+        "**#33, H3 degenerate cells** (`secondary.h3`): a complete cell whose pooled SD is exactly 0 "
+        "has no d scale and is left out of the mean squares and of v-bar; a bootstrap replicate in "
+        "which a resampled layout cell has pooled SD 0 is discarded and counted. Both rest on the "
+        "controller ruling of Task 14, not on a frozen reading."
+    ),
+    (
+        "**#56, the mediator slope** (`snapshots.trajectory_summary`, its `window`): a snapshot whose "
+        "centred RankMe is not finite (a fully collapsed embedding) is skipped, and the slope uses "
+        "the remaining points; `early_rank_n_points` logs the count but this report does not "
+        "print it."
+    ),
+    (
+        "**N4, a fourth realized-count combination** (`snapshots.trajectory_summary`, "
+        "`realized_unstable_count_k2_t2`): kappa = 2 at t = 2 is computed beside the pre-listed "
+        "secondaries (kappa = 2 at t = 5, kappa = 1 at t = 2) but is not pre-listed, and this report "
+        "does not print it. If it is ever reported it is exploratory, never promoted; no verdict "
+        "reads it."
+    ),
+)
+
+
 def _header(inputs: Inputs) -> list[str]:
     aid = frozen.AID
     lo = stats.order_band(frozen.B_MAIN, 0.025)
@@ -739,6 +768,11 @@ def _header(inputs: Inputs) -> list[str]:
             "band's two ends is flagged MC-fragile; nothing is decided on the flag."
         ),
         f"- **RD-B9, ties at a threshold**: {frozen.READINGS['RD-B9'].reading}",
+        (
+            "- **As-implemented rules (disclosure only; no verdict changes)**: rules the code "
+            "applies that the prereg and RD-* readings do not state. No verdict reads this list."
+        ),
+        *(f"  - {line}" for line in AS_IMPLEMENTED),
         (
             f"- **Inputs**: {files}; `prereg/predictions-v1.csv` (μ and C1-C5, sha256-checked "
             "against the frozen manifest); `runs/*/mediators.jsonl` (the slopes and C6)."
@@ -917,7 +951,12 @@ def _h_sections(v: Verdicts) -> list[str]:
     rows = []
     for d in doms:
         if d in h2.excluded:
-            status = f"excluded ({h2.excluded[d]})"
+            # pr:1234: a one-sided domain is "untestable after G3"; the edge rule keeps its reason.
+            status = (
+                "untestable after G3"
+                if h2.excluded[d] == "one_sided"
+                else f"excluded ({h2.excluded[d]})"
+            )
         elif d in h2.scored:
             status = "scored"
         elif d in h2.ba:

@@ -723,13 +723,13 @@ def _link(rho: float, lo: float) -> Link:
 
 def _mediation(rho_mu_d: float, rho_traj_d: float) -> Mediation:
     """|ρ(traj, d)| >= |ρ(μ, d)| - 0.1. Uninformative where |ρ(μ, d)| < 0.1, the same 0.1: the
-    right side is then negative and the inequality holds automatically (pr Q5)."""
-    if math.isnan(rho_mu_d):
+    right side is then negative and the inequality holds automatically (pr Q5). RD-B7: undefined
+    when ρ(μ, d) is NaN, and also when ρ(slope, d) is NaN, which is tested before the cut (a NaN
+    ρ(slope, d) is a constant slope, so L1 is NaN too and H4 cannot pass either way)."""
+    if math.isnan(rho_mu_d) or math.isnan(rho_traj_d):
         return "undefined"
     if stats.below(abs(rho_mu_d), H4_MED_MARGIN):  # RD-B9: a tie at 0.1 is informative
         return "uninformative"
-    if math.isnan(rho_traj_d):  # RD-B7: also undefined when ρ(slope, d) is NaN
-        return "undefined"
     # RD-B9: ">=" includes a tie (0.4 - 0.1 computes as 0.30000000000000004).
     return "holds" if stats.at_least(abs(rho_traj_d), abs(rho_mu_d) - H4_MED_MARGIN) else "fails"
 
