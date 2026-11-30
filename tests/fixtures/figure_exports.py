@@ -249,7 +249,10 @@ def benefit_rows() -> list[dict]:
                 "delta_fix": None,
                 "delta_fix_status": "absent: no seed-0 continuation (ladder item 3)",
                 "arm_r_n": 3,
-                **dict.fromkeys(scorecard.BUDGET_CENSORED, False),  # every Arm S seed plateaued
+                # Every Arm S seed plateaued, except on the incomplete cell: there a seed has no
+                # rows and the rest hit the cap, so its flag is undetermined and exports empty
+                # (fix round 1, I1); the figures read that empty value too.
+                **dict.fromkeys(scorecard.BUDGET_CENSORED, None if cell == INCOMPLETE else False),
             }
         )
     return rows

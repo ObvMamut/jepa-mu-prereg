@@ -1183,50 +1183,66 @@ def _benefit_table(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
     ]
 
 
-def s_stops(inputs: Inputs) -> dict[str, tuple[str | None, ...]]:
-    """Per in-grid cell, the primary stop reason of each of its Arm S runs with rows, in seed
-    order (Task X102, A1)."""
+def s_stops(inputs: Inputs) -> dict[str, dict[int, str | None]]:
+    """Per in-grid cell, ``{seed: primary stop reason}`` over its Arm S runs with rows; a
+    planned seed with no rows is absent (Task X102, A1)."""
     by_cell: dict[str, dict[int, str | None]] = defaultdict(dict)
     for r in inputs.runs.values():
         if r.arm == "sup":
             by_cell[r.cell_id][r.seed] = r.stopped_by
-    return {
-        c.cell_id: tuple(by_cell[c.cell_id][s] for s in sorted(by_cell[c.cell_id]))
-        for c in inputs.cells
-    }
+    return {c.cell_id: dict(sorted(by_cell[c.cell_id].items())) for c in inputs.cells}
 
 
-def budget_censored(stops: Sequence[str | None]) -> dict[str, bool | None]:
-    """The budget-censored flag under each reading of :data:`BUDGET_CENSORED`: True iff every
-    one of the cell's Arm S runs (``stops``, from :func:`s_stops`) stopped at a stop that
-    reading counts as the cap; None for a cell with no Arm S run. Disclosure only: no verdict
-    and no statistic reads it (pr:2031-2032; Task X102, A1)."""
+def budget_censored(stops: Mapping[int, str | None]) -> dict[str, bool | None]:
+    """The budget-censored flag under each reading of :data:`BUDGET_CENSORED`, over a cell's
+    ``{seed: stop}`` (from :func:`s_stops`). pr:2031 asks whether *every* S seed hit the cap, and
+    the frozen design plans ``S_SEEDS`` (fix round 1, I1):
+
+    * False as soon as one seed stopped at a stop the reading does not count as the cap: that
+      decides it, whatever the missing seeds did;
+    * True only when every planned seed has a stop and each counts as the cap;
+    * otherwise None, undetermined: some planned seed has no rows (or no primary row, which
+      ``results_io`` makes unreachable for Arm S), and every stop present counts as the cap.
+      Exported empty and printed "—", never a silent False; a cell with no Arm S run is None.
+
+    Disclosure only: no verdict and no statistic reads it (pr:2031-2032; Task X102, A1)."""
+    known = {seed: s for seed, s in stops.items() if s is not None}
+    whole = set(_ARM_SEEDS["sup"]) <= set(known)
     return {
-        col: (all(s in caps for s in stops) if stops else None)
+        col: (False if any(s not in caps for s in known.values()) else True if whole else None)
         for col, caps in BUDGET_CENSORED.items()
     }
 
 
-def _tally(stops: Sequence[str | None]) -> str:
-    """``stops`` counted, in ``results_io.STOPPED_BY``'s order: "compute_cap 3, plateau 2"."""
+def _tally(stops: Mapping[int, str | None]) -> str:
+    """``stops`` counted, in ``results_io.STOPPED_BY``'s order, then the planned Arm S seeds
+    with no rows: "plateau 1, compute_cap 3, no rows 1"."""
     counts = defaultdict(int)
-    for s in stops:
+    for s in stops.values():
         counts[s] += 1
     order = [s for s in rio.STOPPED_BY if s in counts] + ([None] if None in counts else [])
-    return ", ".join(f"{s or 'no primary row'} {counts[s]}" for s in order) or "no Arm S run"
+    parts = [f"{s or 'no primary row'} {counts[s]}" for s in order]
+    if missing := len(set(_ARM_SEEDS["sup"]) - set(stops)):
+        parts.append(f"no rows {missing}")
+    return ", ".join(parts)
 
 
 def _censoring(inputs: Inputs) -> list[str]:
     stops = s_stops(inputs)
     caps = {col: ", ".join(f"`{s}`" for s in sorted(c)) for col, c in BUDGET_CENSORED.items()}
     rows = []
+    flags = {c.cell_id: budget_censored(stops[c.cell_id]) for c in inputs.cells}
     for c in inputs.cells:
-        flags = budget_censored(stops[c.cell_id])
-        rows.append([c.cell_id, c.domain, _tally(stops[c.cell_id]), *map(fmt, flags.values())])
-    flagged = {
-        col: [c.cell_id for c in inputs.cells if budget_censored(stops[c.cell_id])[col]]
-        for col in BUDGET_CENSORED
-    }
+        f = flags[c.cell_id]
+        rows.append([c.cell_id, c.domain, _tally(stops[c.cell_id]), *map(fmt, f.values())])
+
+    def cells_at(want: bool | None) -> str:
+        return "; ".join(
+            f"`{col}` {_ids([c.cell_id for c in inputs.cells if flags[c.cell_id][col] is want])}"
+            for col in BUDGET_CENSORED
+        )
+
+    n = len(_ARM_SEEDS["sup"])
     return [
         "## Arm S stops and budget censoring (disclosure; enters no verdict)",
         "",
@@ -1237,7 +1253,11 @@ def _censoring(inputs: Inputs) -> list[str]:
             "runaway guard, `hard_ceiling` (3 x the Arm P epoch cap), also counts as the cap it "
             "does not settle, so both readings are reported (Task X102, A1): "
             + "; ".join(f"`{col}` counts {caps[col]}" for col in BUDGET_CENSORED)
-            + ". Both are in `benefit.csv`. No statistic and no verdict reads them."
+            + f". A flag is yes only when all {n} planned Arm S seeds have a stop and each counts "
+            "as the cap, and no as soon as one seed stopped otherwise; while a planned seed has "
+            "no rows and every stop present counts, it is undetermined (—, empty in the export), "
+            "never yes and never no. Both are in `benefit.csv`. No statistic and no verdict "
+            "reads them."
         ),
         "",
         *_table(
@@ -1250,7 +1270,9 @@ def _censoring(inputs: Inputs) -> list[str]:
             rows,
         ),
         "",
-        "Flagged: " + "; ".join(f"`{col}` {_ids(flagged[col])}" for col in BUDGET_CENSORED) + ".",
+        f"Flagged: {cells_at(True)}.",
+        "",
+        f"Undetermined (an Arm S seed has no rows): {cells_at(None)}.",
         "",
     ]
 

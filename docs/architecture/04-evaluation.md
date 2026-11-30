@@ -1342,8 +1342,11 @@ true ρ ≈ 0.8 cannot masquerade as a theory failure (experiment-design §8).
    all endpoint variants (LP primary, kNN ranks, attentive delta, Arm R floor,
    fixed-horizon sensitivity with the point estimate `delta_fix`), and the budget-censored
    flag (prereg §10.7, 02 §2.2) under both readings of "the cap": `budget_censored_cap` (every
-   Arm S run stopped at `compute_cap`) and `budget_censored_cap_or_ceiling` (at `compute_cap`
-   or `hard_ceiling`). A disclosure only: no statistic and no verdict reads it (Flag 18).
+   Arm S seed stopped at `compute_cap`) and `budget_censored_cap_or_ceiling` (at `compute_cap`
+   or `hard_ceiling`). "Every" means all 5 planned seeds (`S_SEEDS`). A flag is `True` only when
+   all 5 have a stop and each counts as the cap. It is `False` as soon as one seed stopped
+   otherwise. It is empty (undetermined) while a planned seed has no rows and every stop present
+   counts. A disclosure only: no statistic and no verdict reads it (Flag 18).
 3. `results/mediators/` — per run: snapshot-level rank trajectories + audit outputs.
 4. `results/predictors.csv` — per cell: μ-count, secondaries (including `frac_unstable_eq`,
    §7.5), C1–C6, H4's early-rank slope, and the realized unstable-mode count (§5: κ = 1 at the
@@ -1686,9 +1689,24 @@ reads anything added here.
     flag "in the analysis export". No module computed it. The scorecard now reads each Arm S
     run's primary `stopped_by` from `results.csv`, prints a per-cell table of Arm S stops, and
     exports the flag in `benefit.csv`, under two readings:
-    - `budget_censored_cap`: every Arm S run stopped at `compute_cap`;
-    - `budget_censored_cap_or_ceiling`: every Arm S run stopped at `compute_cap` or
+    - `budget_censored_cap`: every Arm S seed stopped at `compute_cap`;
+    - `budget_censored_cap_or_ceiling`: every Arm S seed stopped at `compute_cap` or
       `hard_ceiling`.
+
+    *Missing seeds (X102 review I1).* "Every S seed" means all 5 seeds the frozen design plans
+    (`g3_cost.S_SEEDS`), not the runs that happen to have rows. A queue outage can leave a cell
+    with 3 of its 5 seeds, all at the cap, and those 3 cannot say what the other 2 would have
+    done. So each reading gives one of three values:
+    - `True` when all 5 seeds have a stop and each counts as the cap;
+    - `False` as soon as one present seed stopped otherwise (a plateau, say), whatever the
+      missing seeds would have done;
+    - undetermined otherwise: some seed has no rows and every stop present counts. This is
+      exported empty, printed "—" and listed under "Undetermined", never `True` and never a
+      silent `False`.
+
+    The readings decide separately. One seed at `hard_ceiling` with others missing gives `False`
+    for the cap reading and leaves the inclusive one undetermined. The printed tally counts the
+    missing seeds ("compute_cap 3, no rows 2").
 
     *Why two.* The text names cap_S: the prereg's own sentence lists "plateau stop, cap, 3 × the
     Arm-P epoch cap" as three separate stops, and 02 §2.2 calls the hard ceiling a runaway guard
@@ -1697,7 +1715,7 @@ reads anything added here.
     is, and `epoch_cap` is not part of this flag. So the text does not settle the case, and
     both are reported rather than one chosen silently. Red-team / controller: rule which reading
     the paper reports. Cost if wrong: one column. A cell with no Arm S run has neither flag
-    (empty).
+    (empty, by the missing-seed rule).
 
 19. **§7.8 item 4, the realized unstable-mode count (A2).** Prereg §10.5 (pr:1835-1839) and this
     file's §5 table promise the per-cell realized count (κ = 1, t = epoch 5) and its pre-listed

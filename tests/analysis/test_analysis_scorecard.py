@@ -637,9 +637,57 @@ def test_budget_censored_flag_is_exported_under_both_readings(grid, small, tmp_p
     assert "| elecdev__b2 | ts | plateau 1, compute_cap 4 | no | no |" in md
     assert "| pendigits__b1 | ts | plateau 5 | no | no |" in md
     # No S run at all: neither reading is defined.
-    assert scorecard.budget_censored(()) == {CAP: None, EITHER: None}
+    assert scorecard.budget_censored({}) == {CAP: None, EITHER: None}
     # Never a verdict: the edited grid evaluates exactly as the unedited one.
     assert repr(scorecard.evaluate(inputs, b=20)) == repr(scorecard.evaluate(small[0], b=20))
+
+
+def test_budget_censored_flag_needs_every_planned_s_seed(grid, small, tmp_path):
+    """Task X102 fix round 1, I1. pr:2031 quantifies over every S seed, and the frozen design
+    plans five (``g3_cost.S_SEEDS``). So the flag is True only when all five planned seeds have
+    a stop and each counts as the cap; False as soon as one present seed stopped otherwise,
+    whatever the missing seeds did; and undetermined (None: exported empty, printed "—"), never
+    True and never a silent False, while seeds are missing and every present one counts."""
+    planned = scorecard._ARM_SEEDS["sup"]
+    assert planned == (0, 1, 2, 3, 4)
+    bc = scorecard.budget_censored
+    at_cap = dict.fromkeys(planned, "compute_cap")
+    assert bc(at_cap) == {CAP: True, EITHER: True}  # all five at the cap
+    for present in ((0, 1, 2), (0,), (1, 2, 3, 4)):  # missing seeds, the rest at the cap
+        assert bc({s: "compute_cap" for s in present}) == {CAP: None, EITHER: None}, present
+    stops = {0: "compute_cap", 1: "compute_cap", 2: "compute_cap", 3: "plateau"}
+    assert bc(stops) == {CAP: False, EITHER: False}  # seed 4 missing, seed 3 plateaued
+    # Each reading decides on its own: a ceiling stop is "otherwise" for the cap reading only.
+    assert bc({0: "hard_ceiling", 1: "compute_cap"}) == {CAP: False, EITHER: None}
+    assert bc({**at_cap, 4: "hard_ceiling"}) == {CAP: False, EITHER: True}
+
+    # End to end: forda__b1 has all five at the cap; forda__b2 seeds 0-2 at the cap and 3-4
+    # never ran; elecdev__b3 seeds 0-2 at the cap, seed 3 plateaued and seed 4 never ran.
+    paths = copy_grid(grid, tmp_path / "root")
+    cap5 = ("compute_cap",) * 5
+    _set_s_stops(
+        paths,
+        {
+            "forda__b1": cap5,
+            "forda__b2": cap5,
+            "elecdev__b3": ("compute_cap",) * 3 + ("plateau",) * 2,
+        },
+    )
+    gone = {("forda__b2", "3"), ("forda__b2", "4"), ("elecdev__b3", "4")}
+    drop_rows(paths, lambda r: not (r["arm"] == "sup" and (r["cell_id"], r["train_seed"]) in gone))
+    inputs = load(paths)
+    out = tmp_path / "exports"
+    out.mkdir()
+    scorecard.exports(inputs, out)
+    ben = {r["cell_id"]: r for r in sg.read_csv(out / "benefit.csv")}
+    assert (ben["forda__b1"][CAP], ben["forda__b1"][EITHER]) == ("True", "True")
+    assert (ben["forda__b2"][CAP], ben["forda__b2"][EITHER]) == ("", "")
+    assert (ben["elecdev__b3"][CAP], ben["elecdev__b3"][EITHER]) == ("False", "False")
+    md = scorecard.render(small[1], inputs, interim=None)
+    assert "| forda__b1 | ts | compute_cap 5 | yes | yes |" in md
+    assert "| forda__b2 | ts | compute_cap 3, no rows 2 | — | — |" in md
+    assert "| elecdev__b3 | ts | plateau 1, compute_cap 3, no rows 1 | no | no |" in md
+    assert "Undetermined (an Arm S seed has no rows): `budget_censored_cap` forda__b2;" in md
 
 
 # --------------------------------------------------------------------------- parked rulings
