@@ -464,6 +464,36 @@ representation that carries no usable instance information
 **Not covered.** The mediators are instruments with their own failure modes. A link verdict in H4
 inherits them.
 
+### C6. μ's data side assumes a shared basis that the real data only loosely supplies
+
+**Threat.** μ's per-mode ratio pairs each drive $c_k$ with its own decay $a_k$ in one shared
+eigenbasis (07 D4). Its stability results are proved under exact decoupling. The specification
+expected that to hold nearly on the data side. The decoupling residuals filed at P0, before any
+training, say otherwise:
+- small only on the two all-numeric tabular rows, 0.031 (Jannis) and 0.043 (Helena);
+- 0.16–0.36 on the other primary rows, and 0.475 on the anchor.
+
+The values are in `prereg/predictions-v1.csv`, column `decoupling_residual`; see Methods §4.2.2.
+So the counts we test are computed by the paper's formula on data that violates its assumption to
+a measured, row-dependent degree.
+
+**Mitigation.**
+- The residual was measured and filed with the predictions, not assumed. It is pre-registration
+  output: no result could have shaped it.
+- The test asks whether μ *as computed* predicts benefit. That question is well-posed whether or
+  not the theory's assumption holds. A predictive μ under a loose assumption is still a usable
+  gauge.
+- No primary row has a negative $c_k$, the failure a non-symmetric masked cross-moment could
+  produce.
+
+**Not covered.**
+- A null result cannot be pinned on the theory itself rather than on its assumption failing on
+  these data. Under B3/B4 the paper must say the theory was tested *outside* its decoupled regime.
+- A positive result cannot be credited to the theory's mechanism either: on the time-series and
+  audio rows the decoupling is loose.
+- The residual is filed per row, not tested as a moderator. Any analysis relating it to μ's
+  per-domain accuracy is exploratory.
+
 ---
 
 ## 7.3 External validity

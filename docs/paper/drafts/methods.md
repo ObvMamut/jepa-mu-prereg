@@ -1,25 +1,36 @@
 # Draft — Methods (outline §3 and §4.1–§4.2, with the H5 controls)
 
-**Status.** Drafted 2026-11-18, before the gate-1 freeze. At the time of writing, **μ has not
-been computed on any real dataset and no training run of any arm has taken place**: 0 of the
-300 GPU-hours are spent. Every number below is one of four kinds, and the kind is stated
-where it appears: (i) a published number of the source paper, attributed to it; (ii) a design
-constant of the frozen specification; (iii) a data-free computation on the pinned predictor
+**Status.** Drafted 2026-11-18, before the gate-1 freeze. Revised 2026-11-30 against the
+frozen design: the pre-registration `prereg-v1` (frozen 2026-11-18) and its amendment 1, the
+gate-3 grid freeze (`prereg-v1.1`, filed 2026-11-20). Since the first draft, μ has been computed
+once on real data, at P0 (2026-11-18, CPU only, train splits only), and its outputs are frozen;
+pilot P1 and gates G2, G3 and G4 have passed; and the training grid is running (phases P2–P6).
+**No benefit, probe or hypothesis outcome appears in this draft**, and none will until the grid
+finishes at P6. Every number below is one of five kinds, and the kind is stated where it
+appears: (i) a published number of the source paper, attributed to it; (ii) a design constant of
+the frozen specification; (iii) a data-free computation on the pinned predictor
 initialisation, the synthetic test fixtures, or the upstream mask collator, labelled as such;
-(iv) an explicit placeholder. Placeholders are `[TBD-P0: …]` (produced by the CPU μ run that
-precedes the freeze), `[TBD-FREEZE: …]` (produced by the freeze itself: hashes, tag,
-timestamps), `[TBD-G3: …]` (fixed at gate 3 from pilot timing) and `[TBD-RESULTS]` (known only
-after training).
+(iv) a value filed by the frozen pipeline at P0 (a prediction, a control or an audit, never an
+outcome), or an engineering measurement that gate 3 froze (timing, memory, epoch caps,
+GPU-hours), each with its frozen source; (v) an explicit placeholder, `[TBD-RESULTS]`, known
+only after training. The first draft also carried `[TBD-P0: …]`, `[TBD-FREEZE: …]` and
+`[TBD-G3: …]` placeholders; all of them are now resolved from frozen files, and the
+placeholder index at the end says where each value came from.
 
 **Scope of this draft.** It covers the outline's §3 (background on the μ theory) and §4.1–§4.2
 (the grid, the candidate pool, the backbones, the μ pipeline and the freeze), plus the
 definitions of the trivial-baseline controls C1–C3 and the side ablations C4–C5 that the same
 pipeline files. The arms and matching rules (§4.3), endpoints (§4.4), mediator logging (§4.5)
-and statistical plan (§4.6) are drafted separately.
+and statistical plan (§4.6) are drafted separately. Where §4.1 needs a training value that gate
+3 froze (the learning-rate sweep grid, the epoch caps, the micro-batch), it states the value and
+its source; the training protocol itself belongs to §4.3.
 
 **Sources.** `docs/architecture/07-mu-estimator.md` (cited as 07, with its decisions D1–D15,
-deviations V1–V10 and flags), `prereg/preregistration.md` (prereg), `docs/architecture/03-data.md`
-§1b (03), `docs/architecture/01-model.md` §1–§4 and §6 (01), and the source paper,
+deviations V1–V10 and flags), `prereg/preregistration.md` (prereg),
+`prereg/amendment-1-g3-grid-freeze.md` (amendment 1), the P0 outputs the pre-registration
+freezes (`prereg/predictions-v1.csv`, `prereg/mu-v1/`), `results/gate-ledger.md` (ledger, cited by entry),
+`docs/architecture/03-data.md` §1b (03), `docs/architecture/01-model.md` §1–§4 and §6 (01),
+`docs/architecture/05-experiments.md` (05), and the source paper,
 Drive-vs-Decay [arXiv:2610.02344, `costa2026drive`], whose equation numbers are used
 throughout. Citations follow `[arXiv:ID, bibkey]`.
 
@@ -154,10 +165,20 @@ has real dynamic range only when the spectrum decays about as fast as $i^{-2}$; 
 synthetic cells reach a saturated fraction of at least 0.99. Near saturation the count is
 essentially (valid data modes) × (valid predictor modes): it measures dimensions, not
 stability, and would rank cells by $N$ and predictor width. Whether real raw-token spectra put
-any primary cell in that regime is unknown until P0 `[TBD-P0: n_saturated and saturated_cells
-from degeneracy_report.json; per-domain range of frac_unstable]`. A report-only readout that
-rescales each predictor draw to the paper's equilibrium scale ($s_{\max} = 1$) is filed beside
-every cell to show how much of each count is the initialisation scale (§4.2.5).
+primary cells in that regime was unknown when the design was written; P0 answered it before
+the freeze (prereg §7, §13; `prereg/mu-v1/degeneracy_report.json`). Ten of the 24 primary cells
+are saturated ($\overline f \ge 0.99$): all six audio cells, the three ElectricDevices cells and
+`forda__b2`. No tabular cell is (the tabular maximum is 0.9897), and the primary fractions span
+0.7065 to 1. Within each domain the count orders the primary cells almost exactly as the number
+of valid pairs does: Spearman 1.000, 0.956 and 0.996 for time series, audio and tabular. At our
+initialisation, then, the primary statistic is close to a dimension count. These are properties
+of μ alone, not of any benefit. The user's decision, taken after reading them and before the
+freeze, was to freeze as filed and disclose: no hypothesis, threshold, θ\*, control or
+prediction changed (prereg §13, §16.3). *Why not change μ instead:* any change made after seeing
+how the counts rank the cells would be a μ chosen with that knowledge, which is exactly what a
+pre-registration exists to prevent. A readout that rescales each predictor draw to the paper's
+equilibrium scale ($s_{\max} = 1$) is filed beside every cell to show how much of each count is
+the initialisation scale; with the same decision it became an exploratory secondary (§4.2.5).
 
 ---
 
@@ -172,25 +193,63 @@ The benefit grid crosses three backbone families with eight datasets in three do
 classes, AudioMNIST) and tabular (Adult, Helena, Jannis). CIFAR-100 is a reference cell
 outside the grid. It is the theory's home turf in one sense only: the source paper ran its
 I-JEPA experiments there, although its quantitative initialisation-time validation is tabular.
-Its $\mu$ and its training measurements are reported as context. It does **not** validate our
+Its $\mu$ and its training measurements are reported as context. Its $\mu$ is filed with all
+three backbones, but it is trained with B1 and B3 only, in the JEPA arm alone, three seeds each,
+at the unswept base learning rate 1e-3; it has no from-scratch arm and no random-init floor
+(05 P6; prereg §10.3, §10.7; amendment 1's cell list). It does **not** validate our
 implementation: the source paper calls the initialisation-time quantity null on images
 (§3.4), and the one check of the implementation that the anchor hosts, the smoke pair of
 §4.2.7, is a sanity check and nothing more (07 D9, D13).
 
-Two rules can still change the grid after the freeze, and both read pilot timing only, never
-an outcome (05 G3). Gate 3 may swap a slot for a pre-listed alternate of the same domain. It
-then walks a pre-registered degradation ladder and stops at the first step at which the pilot
-projects the training matrix at or below 180 h and the all-in spend at or below 240 h. Within
-each level SpeechCommands is subsampled first (variants A, then B, then C), because that keeps
-every cell. Level 0 is the plan as written. Level 1 drops the tabular slot with the highest
-projected cost, which shrinks the grid to 7 datasets and 21 cells, with 6 tabular cells.
-Level 2 also narrows the learning-rate sweep from three points to two. If no step passes, the
-study falls back as the decision memo pre-commits. The thresholds of every hypothesis are
-unchanged by either rule (user-confirmed). In particular, H2's "fewer than 12 sign-resolvable
-cells means underpowered" stays an absolute 12 after a drop. H2 also has a second
-underpowered condition that a gate-3 change can trigger: it needs at least 2 scored domains
-(§4.2.6). `[TBD-G3: final slot assignment, SpeechCommands variant (SC-A/B/C), whether a
-tabular slot was dropped, and the number of domains H2 scores]`.
+Rules fixed at the freeze could still change the grid at gate 3. They read pilot timing (and,
+for the tabular feasibility test, measured memory) only, never an outcome (prereg §12.2; 05
+G3). A swap rule replaces a primary by the next pre-listed alternate of its domain in two cases
+only: a download or parse failure, or a tabular primary that is *infeasible*, meaning that the
+budget test below fails even in the cheapest grid that could contain it, or that its
+time-capped epoch count is below 50. A degradation rule then walks nine combinations in a
+pre-registered order and takes the first that passes a two-threshold budget test: (i) the
+projected training matrix at or below 180 GPU-h **and** (ii) the all-in projection, which adds
+the learning-rate sweeps and the seed-0 fixed-horizon continuations, at or below 240 GPU-h.
+Level 0 is the plan as written: three tabular slots and a three-point sweep {3e-4, 1e-3, 3e-3}.
+Level 1 drops the tabular slot with the highest projected cost, which shrinks the grid to 7
+datasets and 21 cells, with 6 tabular cells. Level 2 is Level 1 with the two-point sweep
+{3e-4, 1e-3}. Within each level SpeechCommands is tried in full (variant A) and then subsampled
+(B, a stratified 50% of its train split, then C, 25%), because subsampling keeps every cell while
+dropping a slot loses three. Independently of the level, if the measured three-point sweep
+estimate for the full grid exceeds 25 GPU-h, the two-point sweep applies at every level. That
+estimate is computed once, for the full grid, because each combination has a different sweep
+cost and a per-combination comparison could give different answers. If no combination passes,
+the pilot-budget trigger fires, and the switch to the fallback question is the user's ruling,
+never automatic. The thresholds of every hypothesis are unchanged by any of these rules
+(user-confirmed). In particular, H2's "fewer than 12 sign-resolvable cells means
+underpowered" stays an absolute 12 after a drop. H2 also has a second underpowered condition
+that a gate-3 change can trigger: it needs at least 2 scored domains (§4.2.6).
+
+**What gate 3 chose** (amendment 1, approved by the user and filed on 2026-11-20; ledger
+Entries 10 and 12). Every primary downloaded and parsed, and all three tabular primaries were
+feasible, so nothing was swapped. Priced from the pilot's measured rates, the full grid
+projected to 131.4 GPU-h for the matrix and 153.9 GPU-h all-in, so the first combination, L0-A,
+passed with 48.6 h and 86.1 h of headroom: full SpeechCommands (SC-A, all 84,843 training
+clips), all three tabular slots and all 24 cells. The three-point sweep was estimated at 32.4
+GPU-h, above the 25 h cut, so the sweep runs at two points, {3e-4, 1e-3}, for every cell and
+both arms; the sweep was cut by that rule, not by the level. No domain's filed predictions
+over its post-G3 cells are one-sided, so H2 scores at most three domains; how many it does
+score depends on outcomes that do not exist yet. The tabular epoch caps come from a time-cap
+rule, floor(1.6 GPU-h ÷ the dataset's projected epoch time averaged over the three families),
+and gate 3 fixed them at 399 epochs for Adult, 206 for Helena and 91 for Jannis. The other caps
+are fixed: 300 epochs for time series, 100 for AudioMNIST, 80 for SpeechCommands and 200 for the
+anchor (prereg §10.7). After gate 3, re-tokenizing or re-subsampling SpeechCommands is
+prohibited (prereg §11).
+
+After gate 3 the grid can still shrink, but only by a second, smaller ladder that a later phase
+gate applies when it projects the study above 240 GPU-h (05 §5.6, frozen at gate 3; prereg
+§12.2). Its steps, in order, are to drop the anchor's B3 cell, drop the attentive-probe deltas,
+drop seed 0's fixed-horizon re-reads, and skip the optional held-out confirmation. It never
+cuts seeds, arms, a domain, a domain's second dataset, mediator logging or the retrieval audit,
+and it has no SpeechCommands step, because re-subsampling after gate 3 is prohibited. If the
+projection still exceeds 240 h after the whole ladder, the grid finishes if it is at or below
+300 h, with the breach disclosed; above 300 h it stops and the user rules. Each step is its own
+amendment.
 
 #### 4.1.2 The candidate pool
 
@@ -214,8 +273,12 @@ Higgs and ALOI (tabular).
 
 **Table 1. Grid rows and the anchor: tokenization, mask and μ dimensions.** $T$ is the token
 count, $N$ the dimension of the flattened raw-token vector, $p_{\mathrm{tgt}}$ the expected
-target-token fraction. Train counts follow the published splits, with a validation split carved
-from train (03 §1b.3).
+target-token fraction. Train / test are our splits, with a validation split held out of train
+and never counted in it: a stratified 10% of the published train split for time series and the
+anchor (published test kept), the official list files for SpeechCommands (validation 9,981
+clips), a speaker-disjoint 8-speaker block for AudioMNIST (4,000 clips; train and test are
+disjoint speaker sets too), and for tabular rows a stratified 80/20 train/test split followed by
+a 90/10 train/validation split of the 80% (03 §1b.3, §4).
 
 | Row | Domain | Source | Train / test | Tokenizer | $T$ | $N$ | Mask | $p_{\mathrm{tgt}}$ |
 |---|---|---|---|---|---|---|---|---|
@@ -224,10 +287,14 @@ from train (03 §1b.3).
 | PenDigits | ts | UEA 2018 | 6,745 / 3,498 | patch 1, 2 channels | 16 | 16 | spans, time-aligned | 0.5 |
 | SC35 | audio | SpeechCommands v0.02 | 84,843 / 11,005 | 32×32 log-mel, patch 4×4 | 64 | 1,024 | two 4×4 blocks | 0.5 |
 | AudioMNIST | audio | AudioMNIST repository | 20,000 / 6,000 (speaker-disjoint) | as SC35 | 64 | 1,024 | two 4×4 blocks | 0.5 |
-| Adult | tab | OpenML 1590 | 35,167 / 9,768 | one token per feature, one-hot categoricals | 14 | 88 (expected) | random feature subset | 0.5 |
+| Adult | tab | OpenML 1590 | 35,167 / 9,768 | one token per feature, one-hot categoricals | 14 | 88 | random feature subset | 0.5 |
 | Helena | tab | OpenML 41169 | 46,941 / 13,039 | as Adult (27 numeric) | 27 | 27 | random feature subset | 14/27 |
 | Jannis | tab | OpenML 41168 | 60,287 / 16,747 | as Adult (54 numeric) | 54 | 54 | random feature subset | 0.5 |
-| CIFAR-100 (anchor) | image | torchvision | 45,000 / 10,000 | patch 4×4×3 | 64 | 3,072 | I-JEPA multiblock (07 D13) | realized |
+| CIFAR-100 (anchor) | image | torchvision | 45,000 / 10,000 | patch 4×4×3 | 64 | 3,072 | I-JEPA multiblock (07 D13) | 0.42589 (realized) |
+
+Adult's $N$ was an expectation from the categories OpenML declares; the realized width,
+recorded at preprocessing, is the same 88 (prereg §4.3). The anchor's $p_{\mathrm{tgt}}$ is the
+value filed at P0, explained below.
 
 The tokenizer emits raw, unlearned token vectors, shared by all three backbones and by the
 $\mu$ pipeline through one hashed module (01 §2). Time series are z-normalised per series and
@@ -262,8 +329,14 @@ quirks move the realized context fraction far from the nominal 0.85: in the upst
 at batch 256 we measured a realized context fraction of about 0.17 and a target-union fraction
 of about 0.43 (07 App. B; a data-free measurement of the mask alone). The exact expectation of
 the target-union fraction is 0.428373, derived analytically from the collator's size
-distribution `[TBD-P0: realized p_tgt of cifar100 and of the seven cifar100ctx* rows, from
-prereg/mu-v1/cells/*.json; expected 0.42589 for cifar100 on the pinned stream (also ctx85 and the pis rows); the other six ctx rows have their own pinned values, 0.4256–0.4320]`.
+distribution. The value $\mu$ uses is instead the mean over the pinned 1,024 draws, filed at P0
+(the `p_tgt` field of `prereg/mu-v1/cells/*.json`; prereg §4.3): 0.425888 for the anchor with
+every backbone, for the mask-ratio setting identical to it and for all ten init-gain rows, and
+0.425552 (context ratio 0.4, the smallest in the pool) to 0.431992 (context ratio 0.2) for the
+other six mask-ratio settings. The anchor's value lies 0.0025 below the exact expectation, about
+one Monte-Carlo standard deviation of a 1,024-draw stream. *Why the stream and not the
+expectation:* the data-side mask moments come from the same 1,024 draws, so using their own
+target fraction keeps both factors of $\mu$ describing one and the same mask sample (07 D5).
 
 #### 4.1.3 The three backbone families
 
@@ -301,7 +374,16 @@ encoder, as canonical I-JEPA does, while B2 and B3 cannot drop tokens and must f
 learned mask vector, so "family" includes the masking interface. B2's tabular variant convolves
 over feature tokens in a pinned column order (numeric columns, then categorical, each in
 manifest order), an inductive bias chosen for recipe uniformity, not plausibility. Every probe
-and mediator reads the same fixed layer, the mean-pooled terminal feature map. The B1 trunk, trained supervised with bf16 mixed precision on 64 tokens, measured 1.12 GiB of peak VRAM at batch 256 and 2.18 GiB at batch 512, against 3.3 GiB usable on the 4 GB card (`research/constraints.md`; 01 §7 derives the JEPA arms' budgets from these two points); the $\mu$ pipeline itself uses no GPU.
+and mediator reads the same fixed layer, the mean-pooled terminal feature map of the online
+encoder; the EMA teacher only supplies the training targets and the validation loss (prereg
+§10.1). The B1 trunk, trained supervised with bf16 mixed precision on 64 tokens, measured
+1.12 GiB of peak VRAM at batch 256 and 2.18 GiB at batch 512, against 3.3 GiB usable on the
+4 GB card (`research/constraints.md`; 01 §7 derives the JEPA arms' budgets from these two
+points); the $\mu$ pipeline itself uses no GPU. The pilot settled the question for the real
+recipes: all 50 of its rate runs (every dataset × backbone × arm combination of the grid, plus
+the anchor's B1 and B3) fitted the binding batch of 256 in one pass, with a largest peak of
+1.83 GiB. Gate 3 therefore fixed the micro-batch at 256 for every cell and arm, so no grid run
+uses gradient accumulation (ledger Entries 8 and 10; amendment 1).
 
 ### 4.2 The μ pipeline
 
@@ -409,14 +491,27 @@ c_k = v_k^\top \Sigma_{X1} v_k, \qquad r_k = \frac{|c_k|}{a_k},
 $$
 
 so that each drive $c_k$ stays attached to its own decay $a_k$ (07 D4). On the data side the
-shared-basis assumption is nearly true, and we measure rather than assume it: every cell files
-the decoupling residual
+specification expected the shared-basis assumption to hold nearly (07 D4: it is exact for a
+Bernoulli mask on a unit-diagonal $\Sigma$, and the paper reports a data-side commutator of order
+$10^{-4}$ on CIFAR-10 raw patches, its Table 6, a different measure from the one below), and we
+measure rather than assume it: every cell files the decoupling
+residual
 $\delta_{\mathrm{dec}} = \lVert V^\top\Sigma_{X1}V - \mathrm{diag}(V^\top\Sigma_{X1}V)\rVert_F \,/\,
 \lVert V^\top\Sigma_{X1}V\rVert_F$ and the number of modes with $c_k < 0$, which a non-symmetric
-$\Sigma_{X1}$ under structured masks could in principle produce `[TBD-P0: δ_dec and n_negative_c
-per row]`. Data modes with $a_k \le 10^{-12} a_{\max}$ are excluded and reported, never counted
+$\Sigma_{X1}$ under structured masks could in principle produce. The values filed at P0
+(`decoupling_residual`, `n_negative_c`) show how far that expectation holds. No primary row and
+not the anchor has a negative $c_k$; only the time-series alternate StarLightCurves has one.
+The residual, however, is small only on the two all-numeric tabular rows: 0.031 (Jannis) and
+0.043 (Helena), then 0.161 (Adult), 0.180 (FordA), 0.215 (ElectricDevices), 0.265
+(SpeechCommands), 0.306 (AudioMNIST) and 0.360 (PenDigits), and 0.475 on the anchor. So the
+eigenvector pairing is a measured approximation whose quality varies by an order of magnitude
+across rows: on the time-series, audio and anchor rows, between about a fifth and a half of
+$V^\top\Sigma_{X1}V$ (in Frobenius norm) lies off the diagonal that $r_k$ reads. The residual enters no test; it is filed so that a reader can weigh each row's
+$\mu$ by it. Data modes with $a_k \le 10^{-12} a_{\max}$ are excluded and reported, never counted
 as unstable (07 D7); known sources are constant features, empty one-hot slots and the anchor's 15
-tokens that the multiblock collator never places in the context.
+tokens that the multiblock collator never places in the context. At P0 the only primary row with
+excluded data modes is Adult (6 of 88), and the anchor excludes 720 coordinates, those 15
+tokens × 48 (prereg §18).
 
 #### 4.2.3 The predictor side at initialisation
 
@@ -465,7 +560,8 @@ side (singular values) is deliberate, and it is a choice.
 Two of the paper's guarantees do not transfer to this estimator, and we claim neither. The
 upper bound $\mu \le \tilde\mu$ (its Proposition C.4) and the statement that $|U|$ equals the
 number of unstable Jacobian eigenvalues (Lemma 3.4) are both proved under exact decoupling with
-real spectra, which fails on the predictor side at initialisation. Our count is therefore the
+real spectra, which fails on the predictor side at initialisation and holds only approximately
+on the data side, by the filed residuals of §4.2.2. Our count is therefore the
 theory's statistic evaluated on our factor estimates, not a certified eigenvalue count; the
 paper's own caveat, that "singular values alone cannot decide the stability of $\mathcal J$;
 the gap is a non-normality effect" (its Theorem A.2(v)), applies directly. The independence of
@@ -530,7 +626,10 @@ App. A.4), all above 1. Together these imply $|U^{(i)}| \ge |\mathcal L^{(i)}|$ 
 every primary cell, so the count cannot be zero at our initialisation. The argument has one
 gap. Relative exclusion of near-null data modes can lower the bound on $\max_k r_k$, and 07
 D13 shows this could matter for the anchor only if $\lambda_{\max}(\Sigma)/a_{\max}$ exceeded
-about $4\cdot10^4$. Every cell files its $r_k$, so the bound is checked per cell, not assumed.
+about $4\cdot10^4$. Every cell files its $r_k$, so the bound is checked per cell, not assumed. At
+P0 it held: $\max_k r_k$ lies between 1.15 (ElectricDevices) and 1.89 (the anchor) on every
+primary row and the anchor (the filed `r_modes` of `prereg/mu-v1/cells/*.json`, read for this
+revision), and no primary cell has a zero count (prereg §13).
 
 #### 4.2.5 The pipeline trigger and the equilibrium readout
 
@@ -541,14 +640,22 @@ $\overline{|U|} = 0$, and the trigger fires iff all 24 primary cells are saturat
 zero. The zero branch is unreachable at our initialisation, up to the per-cell check of
 §4.2.4; the saturation branch is
 reachable, which is exactly the scope risk of §3.4. A mostly saturated grid fires nothing, but
-the distribution of the count is reported before the freeze either way `[TBD-P0: trigger_fires,
-n_saturated, n_zero, frac_unstable_range from degeneracy_report.json]`. Beside every cell we
+the distribution of the count is reported before the freeze either way. At P0 the trigger did
+not fire: 10 of the 24 primary cells are saturated, none is zero, and the primary fractions span
+0.7065 to 1 (`degeneracy_report.json`; §3.4 lists the saturated cells). Beside every cell we
 also file the *equilibrium readout*, the same three statistics with each draw's singular values
 rescaled to $s^{\mathrm{eq}}_\ell = s_\ell / s_{\max}$, i.e. at the top eigenvalue the paper
 reports after training (its App. I.8). It is invariant to the initialisation scale and changes
 only the top of the predictor spectrum, not its shape, so it is a readout of how much of each
-count is the initialisation scale, not a model of equilibration. It never enters the trigger,
-the smoke pair, the threshold of H2 or any hypothesis test.
+count is the initialisation scale, not a model of equilibration. It was specified as
+report-only. After P0 showed the near-saturation of §3.4, the user made its fraction,
+`frac_unstable_eq`, an **exploratory secondary**: it is reported with its within-domain and
+pooled Spearman correlation with the benefit and a bootstrap interval, labelled exploratory,
+with no threshold and no verdict, and it is never promoted (prereg §13, §16.3; the frozen
+reading RD-B8 in amendment 1). It still never enters the trigger, the smoke pair, the threshold
+of H2 or any hypothesis test. Over the primary cells it spans 0.377 to 0.763, far from
+saturation, which is what removing the initialisation scale should do. *Why exploratory and not
+more:* it was promoted after its values had been seen, so it cannot carry confirmatory weight.
 
 #### 4.2.6 The predictions derived from μ alone: θ\*, the H2 sign rule and the H3b ordering
 
@@ -588,22 +695,48 @@ lower half do not; it does **not** test the theory's absolute boundary $\mu = 1$
 primary cell exceeds at our initialisation. An earlier calibration, $\theta^* = 0$ ("any
 unstable mode"), was withdrawn before any real-data $\mu$ existed because it predicted
 "positive" in all 24 cells and so fixed H2's balanced accuracy at 0.5 in advance (07 Flags 23,
-29) `[TBD-P0: θ*_ts, θ*_audio, θ*_tab and the predicted-positive/negative split per domain]`.
+29).
+
+**The filed thresholds and predictions** (`theta_star_domain` and `h2_predicted_positive` in
+`prereg/predictions-v1.csv`; prereg §6.1). Each θ\* is the median of the unrounded 64-draw means,
+printed here to 12 significant digits:
+
+| Domain | $\theta^*_{\mathrm{dom}}$ | Predicted positive | Predicted negative |
+|---|---|---|---|
+| time series | 0.984649658203 | ElectricDevices B1, B2, B3; FordA B2; PenDigits B2 (5) | FordA B1, B3; PenDigits B1, B3 (4) |
+| audio | 0.999226768812 | AudioMNIST B2; SpeechCommands B1, B2 (3) | AudioMNIST B1, B3; SpeechCommands B3 (3) |
+| tabular | 0.874209933811 | Adult B1, B2, B3; Jannis B2, B3 (5) | Helena B1, B2, B3; Jannis B1 (4) |
+
+The 5/4 and 3/3 splits come from the rule, not from the data: with nine values the median is
+the fifth of them, and $\ge$ puts that cell on the positive side (`pendigits__b2` and
+`jannis__b3` sit exactly at their domain's θ\*), while with six values the median falls between
+the third and the fourth, which do not tie here. Ties above the median, such as the three
+ElectricDevices cells at exactly 1, do not change the count. Every alternate row carries its own
+filed prediction against its domain's θ\*, so a swap would have needed no new prediction; the
+anchor and smoke rows carry none. At gate 3 no domain's filed predictions over its post-G3 cells
+were one-sided, so no domain is excluded on that ground (§4.1.1).
 
 H3b compares the backbone ordering implied by $\mu$'s predictor side with the backbone main
 effect fitted to the benefit grid. The predictor-side scalar is the geometric mean
 $T_b = \exp\big(\mathrm{mean}_{i,\ell}\, \log(0.5/s^{(i)}_\ell)\big)$ over a backbone's
 non-excluded modes and 64 draws (07 D11). It depends only on the initialisation, so its
 predicted ordering is known before any data: the data-free values are 8.88 (B1), 27.1 (B2) and
-13.4 (B3), predicting **B2 > B3 > B1** `[TBD-P0: filed pred_factor_scalar per backbone]`.
+13.4 (B3), predicting **B2 > B3 > B1**. The values filed at P0 (`pred_factor_scalar`, the same
+on every row of a backbone) are 8.87983741426, 27.0868267037 and 13.416195077, the same ordering;
+they agree with the data-free values to the printed digits because $T_b$ does not depend on the
+data (prereg §7). Note that this is not the order in which the count ranks the backbones: within
+every primary dataset the count orders them B1 < B2 < B3, the order of their valid predictor
+modes (96, 128, 256; prereg §8), which is the dimension effect of §3.4.
 
 #### 4.2.7 The anchor and the μ-collapse smoke pair
 
-Before any grid run, two short CIFAR-100 B1 pretraining runs check that the implemented $\mu$
-separates a configuration that should collapse from one that should not (prereg §6.2). The pair
-cannot come from the mask ratio: since $\max_k r_k \ge 1$ for any mask and B1's
-$t_{\min} \ge 2.57$ at the anchor's $p_{\mathrm{tgt}}$, every mask-ratio setting has
-$|U| \ge 96$ in every draw (§4.2.4). It can only come from the predictor scale, as the paper's
+Before any grid run, two short (75-epoch) CIFAR-100 B1 pretraining runs check that the
+implemented $\mu$ separates a configuration that should collapse from one that should not
+(prereg §6.2). The pair cannot come from the mask ratio: since $\max_k r_k \ge 1$ for any mask
+and B1's $t_{\min} \ge 0.425552/0.166186 \approx 2.56$ in every draw (the lowest pinned
+$p_{\mathrm{tgt}}$ among the anchor and its mask-ratio settings, divided by the largest
+$s_{\max}$ over B1's 64 draws; the worst draw at the anchor's own $p_{\mathrm{tgt}}$ gives
+2.5627), every mask-ratio setting has $|U| \ge 96$ in every draw (§4.2.4; prereg §6.2). It can only come from the predictor scale, as the paper's
 Eq. 9 suggests. Ten settings of a gain $g \in \{1, 2.5, 5, 10, 25, 40, 50, 100, 250, 500\}$,
 taken from the released tabular phase grid's initialisation scales at or above 0.02, multiply
 both predictor maps of the same 64 draws, so that $s(g) = g^2 s(1)$ and the settings differ by
@@ -613,11 +746,32 @@ collapse-side run uses the zero setting with the smallest $g$ and the escape-sid
 positive setting with the largest $g$. Five order checks that hold for any data are asserted
 before the pair is written, and if no setting is zero or a check fails, no pair is selected and
 the case is escalated before any GPU time is spent; the grid is not extended after the anchor's
-$r_{\max}$ has been seen `[TBD-P0: r_max, class of each setting, selected pair or escalation,
-from smoke_pair.json]`. A seven-setting mask-ratio grid is filed alongside as a report-only
-readout and selects nothing.
+$r_{\max}$ has been seen. P0 filed a pair without escalation (`prereg/mu-v1/smoke_pair.json`;
+prereg §6.2). The anchor's $r_{\max}$ is 1.893. The settings $g = 1$, 2.5 and 5 are positive
+(fractions 0.9996, 0.429 and 0.0056), every $g \ge 10$ is zero, and none is mixed, so the
+collapse-side run (`-mulo`) uses $g = 10$ and the escape-side run (`-muhi`) $g = 5$. This is the
+pair that 07 D13's data-free table predicts for any $r_{\max}$ between 1 and 2.84 (2.88–2.90 at
+the realized $p_{\mathrm{tgt}}$). That band edge is about 1.5 times the anchor's value, so the
+pair hinges neither on the exact $r_{\max}$ nor on the $p_{\mathrm{tgt}}$ correction (prereg
+§6.2). A seven-setting mask-ratio grid is filed alongside as a
+report-only readout and selects nothing; its fractions span only 0.99757 to 0.99959, the
+proof's prediction that the mask ratio barely moves the initialisation-time count.
 
-The smoke pair is weaker evidence than its name suggests, for three reasons we state in advance.
+*How gate G2 reads the pair* (the user's decision of 2026-11-18, closure Q8; prereg §6.2). G2
+passes iff both runs finish their 75 epochs with finite losses, **and** `-muhi`'s early-rank
+slope over epochs 0–5 exceeds `-mulo`'s, **and** `-muhi`'s realized unstable count at epoch 5
+exceeds `-mulo`'s. On a failure, up to 10 GPU-h of reserve could go to the smoke test, after
+which the user would choose between the fallback question and proceeding with G2 recorded as
+failed under the source paper's caveat that the initialisation-time quantity is null on images. Each run also logs the
+count of its own single torch draw at step 0, which is recorded and never used to re-seed,
+because choosing a seed after seeing its $|U|$ would select on $\mu$. G2 passed on 2026-11-20
+with no debugging: both runs finished 75 epochs with finite losses, and `-muhi` exceeded `-mulo`
+on both statistics (early-rank slope 0.90 against 0.47; realized count at epoch 5, 70 against
+20), so the implemented $\mu$ separates the pair in the direction the theory predicts (ledger
+Entry 8).
+
+The smoke pair is weaker evidence than its name suggests, for three reasons we stated in
+advance and that apply unchanged to the pass above.
 It rests on the initialisation-time quantity that the paper calls null on images (§3.4). The
 collapse-side setting necessarily has $g \ge 10$, where the mean $s_{\max}$ is at least 15
 times the paper's equilibrium value, and the predictor re-equilibrates during training, so
@@ -673,11 +827,29 @@ $$
 
 each counting modes of the factor it keeps, not pairs, so that the data-only control does not
 re-import the backbone through the predictor width. The sixth control, C6, is a one-epoch
-training diagnostic (the slope of centred effective rank over the first epoch); its definition
-is frozen here and its values come from the training logs. C1, C2, C3 and C4 are
-dataset-level: each ties across a dataset's three backbones and is tie-limited within a domain
+training diagnostic: the ordinary-least-squares slope of centred effective rank (RankMe) over
+the five snapshots at epochs 0, ¼, ½, ¾ and 1 of each pretraining run, averaged over the cell's
+three JEPA seeds; its definition is frozen here and its values come from the training logs
+(prereg §8, §10.5). C1, C2, C3 and C4 are dataset-level: each ties across a dataset's three backbones and is tie-limited within a domain
 by construction. C5 is the control that varies with the backbone, and so the one that bears on
 $\mu$'s backbone-aware axis.
+
+P0 already fixes two facts about these controls, both properties of $\mu$ and the data, not of
+any benefit (prereg §8). First, C4 equals 1,024 in all six audio cells, because every data mode
+of both audio datasets is unstable against $\bar t$. Its Spearman correlation is then undefined
+on the audio domain, and under a controller ruling written after P0's values had been read and
+before any benefit existed (R-a; prereg §15 part C, row C4), the audio domain is dropped from
+the $\mu$-versus-C4 comparison for both $\mu$ and C4, which then runs on time series and
+tabular only; $\mu$'s comparisons with the other five controls keep all
+three domains. *Why drop it for both:* comparing $\mu$ on three domains with C4 on two would not
+be a paired comparison. Second, the count sits close to its ceiling, (valid data modes) ×
+(valid predictor modes): C5 equals the valid predictor modes in every primary cell, and C4
+equals the valid data modes in every time-series and audio cell, against 81 of 82 for Adult,
+21 of 27 for Helena and 49 of 54 for Jannis (`data_side_only`, `pred_side_only` and `n_modes`
+in `prereg/predictions-v1.csv`). So within a domain $\mu$'s ranking is almost a function of C4 × C5 (Spearman 1.000, 0.956 and
+1.000 for time series, audio and tabular). The product is not one of the six controls, and H5
+compares $\mu$ with C4 and C5 one at a time, as designed before P0. If $\mu$ beats them, it does
+so despite this; if it fails against one of them, this is the likely reason.
 
 #### 4.2.9 Determinism and provenance
 
@@ -690,12 +862,15 @@ digits. Each cell stores its two factors ($r_k$ and the 64 per-draw $t_\ell$) ra
 up to 786,432 products per draw, which is both smaller and strictly more informative, since the
 factor structure is what H3 tests (07 D15). The filed counts, computed in float64 before
 rounding, are authoritative; a count recomputed from the rounded factors can differ only for
-pairs within about $10^{-11}$ of the threshold. The pipeline costs 0 GPU-hours and 0 VRAM; its
-CPU time is estimated at about 2.5 h single-threaded, a pessimistic estimate and not a bound,
-dominated by the 25
-CIFAR-100 rows that simulate the multiblock mask (07 Flag 21) `[TBD-P0: measured wall-clock of
-the P0 run]`. Bit-identical re-runs are claimed on this machine and BLAS build only.
-Re-implementation is a weaker claim than re-running; §4.2.1 states which pinned values a
+pairs within about $10^{-11}$ of the threshold. The pipeline costs 0 GPU-hours and 0 VRAM. Its
+CPU time was estimated at about 2.5 h single-threaded, pessimistically, because the 25
+CIFAR-100 rows simulate the multiblock mask (07 Flag 21). The P0 run took 16 min 3.5 s of wall
+clock for the predictions (maximum resident memory 2.51 GB), and the full verification, which
+re-hashes the outputs and re-runs the whole pipeline to compare every output byte, took a
+further 15 min 51.6 s and reproduced every byte (prereg §17, §18; ledger Entry 6). The same
+bitwise re-run passed again on the freeze candidate before the tag, and once more after it from
+a fresh clone of the pushed freeze commit (ledger Entry 6). Bit-identical re-runs are claimed on
+this machine and BLAS build only. Re-implementation is a weaker claim than re-running; §4.2.1 states which pinned values a
 re-implementation can and cannot reproduce.
 
 #### 4.2.10 Deviations from the upstream code and from the paper
@@ -717,7 +892,7 @@ shows that our code agrees with upstream wherever the two are meant to agree.
 | V2 | patch-embedded tokens plus positional embedding, pooled over positions | raw tokens flattened over positions | Eq. 1–2 define $x$ as the encoder input; pooling discards the cross-position structure a token mask acts on; a family-independent data side |
 | V3 | scalar Bernoulli mask at the nominal ratio 0.85 (as in the paper's own image μ) | exact moments of the realized mask distribution | Eq. 2's definition; the anchor's realized context is about 0.17, not 0.85 |
 | V4 | singular values of $\Sigma_{X1}$, sorted | Rayleigh quotients on $\Sigma_{11}$'s eigenvectors | keeps each drive paired with its decay (App. A.4) |
-| V5 | $p_{\mathrm{tgt}} = 1 - $ context ratio (0.15 at the anchor) | realized expected target fraction (≈ 0.428 at the anchor) | under multiblock, context and target are not complements; mixing 0.15 with realized context moments would be inconsistent |
+| V5 | $p_{\mathrm{tgt}} = 1 - $ context ratio (0.15 at the anchor) | realized expected target fraction (0.42589 at the anchor, filed at P0; §4.1.2) | under multiblock, context and target are not complements; mixing 0.15 with realized context moments would be inconsistent |
 | V6 | absolute $10^{-12}$ cut on the product $a_k p_\ell$ | relative $10^{-12}$ cut per factor | scale invariance |
 | V7 | the run's single initialisation | mean over 64 initialisation draws | the count is a property of the initialisation distribution |
 | V8 | 30 training batches of 128 | $n = \min(n_{\mathrm{train}}, 20{,}000)$ hashed rows; anchor masks from 1,024 independent batches of 256 | Monte-Carlo error of batch-level mask draws |
@@ -745,9 +920,14 @@ negative $c_k$. Two readings of binding text were ruled by the user before the f
 recorded as marked glosses: the experiment design's "transcribed from the released code" now
 reads "specified from the paper's equations, with the released code as a test oracle", and its
 "token-correlation eigenspectrum" for C2 now reads "centred, not standardised, covariance".
-One binding sentence remains open, the research question's description of EMA rate, mask ratio
-and predictor scale as "equivalent knobs on μ" (07 Flag 19a), which under D12 holds for the
-dynamics $\mu$ governs but not for the initialisation-time count.
+One binding sentence was still open at the first draft, the research question's description of
+EMA rate, mask ratio and predictor scale as "equivalent knobs on μ" (07 Flag 19a). It now carries
+an executor-reading gloss (A57): read it as knobs on the dynamics $\mu$ governs; only mask ratio
+and predictor scale move the initialisation-time count, and the EMA rate changes how fast a mode
+escapes or collapses, not whether it does (D12). The gloss was frozen as written and pending the
+user's confirmation, and was confirmed on 2026-11-19 with the other gate-1 confirmations, by the
+project's controller under the user's explicit delegation rather than by the user item by item
+(prereg §16.4 item 1; ledger Entry 7; §4.2.11). The paper must say so.
 
 #### 4.2.11 Pre-registration and freeze mechanics
 
@@ -764,15 +944,17 @@ including imports inside functions, to a file; an import that resolves to no fil
 because an import the walk cannot see would be an unhashed dependency. Computing the closure
 matters because, for example, the recipe loader that turns the hashed backbone YAML into $\mu$'s
 widths and initialisation scale lives outside the $\mu$ directory, and a hand-written list could
-silently omit it. At drafting time the closure has 21 files whose only third-party imports are
-numpy, scipy, threadpoolctl and PyYAML `[TBD-FREEZE: closure at the freeze commit, and any
-change from the 21-file drafting list]`. The data-loading layer is deliberately outside the
+silently omit it. At the freeze the closure has 21 files, the same list that P0's run printed,
+and their only third-party imports are numpy, scipy, threadpoolctl and PyYAML. No commit between
+P0 and the freeze touched them, the dataset manifests or the lock file, so the filed outputs
+were produced by exactly the frozen code (prereg §3, §15 part C; ledger Entry 6). The
+data-loading layer is deliberately outside the
 closure: the bytes $\mu$ reads are pinned by the sha256 hashes in the dataset manifests, and
 the preprocessing code is pinned indirectly through each manifest's `prep_version` and
 `processed_sha256`. Beyond code, the manifest hashes every dataset manifest, every $\mu$ output
 (one canonical JSON per cell, the degeneracy report and the smoke-pair record), the predictions
 CSV (77 rows × 31 columns, a pure projection of the cell files), the recipe parameter-count CSV,
-and the dependency lock file.
+and the dependency lock file: 124 hashed paths in all.
 
 **How it is frozen.** A file cannot contain the hash of the commit that contains it, so the
 freeze uses three layers, in which hashes certify files, a commit certifies the document, and a
@@ -783,17 +965,38 @@ tag certifies the commit:
 3. one commit adds the frozen set, the manifest and the document;
 4. an annotated tag `prereg-v1` records that commit's hash, the UTC date and the manifest's
    sha256;
-5. the tag is pushed to a private remote whose server-side receipt time is recorded;
+5. the commit and the tag are pushed to a private GitHub remote whose server-side receipt time
+   is recorded;
 6. the project's gate ledger records the tag, commit, timestamps and the gate-1 checklist.
 
-`[TBD-FREEZE: freeze commit hash, tag message, sha256(MANIFEST-v1), UTC freeze date, remote
-receipt time]`.
+The freeze took place on 2026-11-18 (ledger Entry 6). The freeze commit is
+`8051120b2a9126be18909a6e428120b18c9b2bf3`. The annotated tag `prereg-v1` names it and carries
+the UTC date and sha256(`MANIFEST-v1`) =
+`dcbe8ea4d158e4360e1441e87f4584b5670620a2acbd2d78f9454091976c99aa`, plus the hash of the
+pre-registration document. The commit and the tag were made at 19:22:05Z by the laptop's clock,
+which was measured that day at about 328 s behind GitHub's. GitHub's receipt time, the external
+timestamp, is **2026-11-18T19:28:02Z** (server) for the freeze commit, and 19:28:05Z for the last
+push, the tag. Both come from GitHub's repository activity API rather than from the events list
+that the pre-registration named, because that list stayed empty through 20 minutes of polling.
+The ledger records this as a deviation of source, not of substance: either list gives a
+server-side time for the exact commit the tag names, and either is self-reported, since the
+remote is private until publication and GitHub does not keep old events; the raw responses are
+archived (ledger Entry 6; prereg §2).
 
 **How a reader verifies it.** `git show prereg-v1` gives the commit and the manifest hash.
-Checking out that commit, `sha256sum -c prereg/MANIFEST-v1.sha256` must pass for every file, and
-`python -I -m jepa_mu.mu.verify` re-hashes the computed closure, reports any closure file the
+Checking out that commit, `sha256sum prereg/MANIFEST-v1.sha256` must equal both the hash in the
+tag message and the one printed in the pre-registration, which ties the manifest to the tag and
+the document; `sha256sum -c prereg/MANIFEST-v1.sha256` must then pass for every file. Finally,
+`uv run --frozen python -I -m jepa_mu.mu.verify`, run from an empty environment (`env -i`) with
+only the three thread counts pinned, re-hashes the computed closure, reports any closure file the
 manifest omits as unlisted, checks the filed outputs against their own hash list, and re-runs
-the full pipeline into scratch space, comparing every output byte. The re-run needs the data,
+the full pipeline into scratch space, comparing every output byte (prereg §2). *Why `uv run
+--frozen` and `env -i`:* the manifest certifies the lock file's bytes, not what is installed, and
+the frozen code pins only the thread counts, so the locked interpreter and libraries and an
+environment free of BLAS or CPU-dispatch overrides are what make the re-run the same computation.
+Amendment 1 is checked the same way through its tag `prereg-v1.1` and
+`prereg/MANIFEST-v1.1.sha256`, which repeats all 124 lines of `MANIFEST-v1` unchanged and adds
+14, so the manifests are append-only (ledger Entry 12). The re-run needs the data,
 which is not in the repository; the registry rebuilds it from the raw downloads and aborts
 unless every processed hash recorded in the committed manifests is reproduced. Bit identity of
 the re-run is claimed on the freeze machine only; on other hardware or another BLAS build the
@@ -810,29 +1013,74 @@ at Stage A. Every later deviation is its own numbered, append-only amendment wit
 manifest and tag, stating what changed, which pre-listed rule authorised it, and what had been
 observed at the time; an amendment filed after partial results is labelled as such and
 everything it touches is analysed as exploratory. The document closes with a record of what was
-and was not visible at freeze time; by construction the latter includes every training run,
-every probe fit and every benefit estimate `[TBD-FREEZE: what had been observed at freeze time,
-including the date of the P0 run and that no earlier real-data μ run preceded it]`.
+and was not visible at freeze time (prereg §18). *Seen:* the public metadata and the raw and
+processed arrays of all 20 dataset rows, the three clean-room checks of §4.2.1, a GPU benchmark
+on synthetic tensors, and P0's own outputs for all 77 cells. P0 ran on 2026-11-18 from 14:25:58Z
+to 14:42:01Z (laptop clock), and no earlier real-data $\mu$ run preceded it: one attempt the same
+minute aborted before the pipeline started and wrote nothing (prereg §15 part C). *Not seen:* any
+training run of any arm, any probe fit, accuracy or benefit estimate, any mediator trajectory and
+any pilot timing; 0 GPU-hours had been spent. A further set of rule changes was made after P0's
+outputs had been written and before the freeze: the user's answers to the pre-freeze closure
+questions, given before anyone had read an output, and, after the outputs had been read, among
+others the exploratory status of the equilibrium readout (§4.2.5) and the C4 ruling of §4.2.8.
+Each is listed with what had been observed when it was made (prereg §15 part C), and none moves a
+threshold, a filed prediction or θ\*.
+
+**Stage B as filed** (amendment 1; ledger Entries 10 and 12). The user approved amendment 1 on
+2026-11-20, in the same exchange in which the user ruled gate G4's scoop sweep clean (ledger
+Entries 11 and 12). The amendment records that it was drafted with P1's measurements visible
+and nothing else: no grid run had
+started, so no benefit existed. Besides the choice of §4.1.1, it freezes the 26-row cell list
+(the 24 grid cells and the anchor's B1 and B3; the row position is each cell's seed identity),
+the queue of every phase, the run configurations of P2–P6 with one hash manifest per phase, and
+the 30 frozen readings (`analysis.frozen.READINGS`): places where the frozen text admits two
+readings, each implemented as its one recommended reading with no switch, so that the choice is
+visibly made before any grid data exist. A run configuration freezes every field except the two
+values that can only exist mid-grid, the winning learning rate of a cell's final runs (known
+after its sweep) and the from-scratch arm's compute cap (known after the JEPA arm's finals).
+The runner writes those to a separate derived layer, and each derived file's hash is recorded in
+the ledger when it is written (prereg §10.7; reading RD-C4). The amendment's tag, `prereg-v1.1`,
+reached GitHub at **2026-11-20T19:50:30Z** (server), before the first grid run (ledger Entry 14).
+Two delegations must be disclosed with it. The gate-1 confirmations of prereg §16.4, which the
+freeze had filed as written and pending the user's confirmation, were confirmed on 2026-11-19
+(ledger Entry 7), and the 30 readings on 2026-11-20 (ledger Entry 9). Both times the user
+delegated the decision to the project's controller, which took each review page's
+recommendation unchanged; the user did not review the items one by one. No rejection was filed,
+so the amendment-0 route that the freeze reserved for one was never used.
 
 **Compute accounting for the freeze.** P0 is CPU-only: 0 GPU-hours and 0 VRAM of the 300
-GPU-hour budget. The grid that the freeze makes possible is planned at a 176.9 h training
-matrix and 196.9–204.9 h all-in at planning rates, against a 240 h working cap; gate 3 replaces
-these projections with pilot measurements before any grid run `[TBD-G3: measured projection]`
-`[TBD-RESULTS: GPU-hours actually spent]`.
+GPU-hour budget. Before the pilot, the grid was estimated at planning rates; the closure
+register's central estimate put the full grid (L0-A) at about 201 h of training matrix and
+about 234 h all-in, which would have failed test (i) and moved the choice to subsampled
+SpeechCommands (L0-B, about 175 h and 202 h). These were estimates, and gate 3 replaced them with
+the pilot's measurements, as designed (prereg §12.2, §18). The pilot itself (P1, with the G2
+smoke pair, the 1 h thermal re-bench and the first phase smokes) spent 7.97 GPU-h (ledger
+Entry 8). From its measured rates, with a measured thermal discount of 0.906 (sustained over cold
+throughput), gate 3 projected the full grid at **131.4 GPU-h** of training matrix, which counts
+the pilot's spend, and **153.9 GPU-h** all-in, against the 180 h and 240 h tests, the 240 h
+working cap and the 300 GPU-h budget (amendment 1; ledger Entry 10). The longest measured
+epoch of any grid run is about 110 s (SpeechCommands with B3 in the JEPA arm; amendment 1), so
+under the checkpoint rule (at the first epoch boundary at least 10 min after the previous
+checkpoint; prereg §10.7) a crash loses at most about 10 min plus one epoch of training. Peak
+memory is in §4.1.3. These are projections, and each later phase gate re-projects from measured
+rates `[TBD-RESULTS: GPU-hours actually spent]`.
 
 ---
 
 ## Placeholder index
 
-| Placeholder | Produced by | Where it lands |
-|---|---|---|
-| `[TBD-P0: realized p_tgt per multiblock row]` | P0 μ run, `prereg/mu-v1/cells/*.json` | §4.1.2, Table 1 |
-| `[TBD-P0: δ_dec, n_negative_c per row]` | P0 cell files | §4.2.2 |
-| `[TBD-P0: trigger_fires, n_saturated, saturated_cells, frac_unstable range]` | `degeneracy_report.json` | §3.4, §4.2.5 |
-| `[TBD-P0: θ*_dom per domain and predicted split]` | `predictions-v1.csv` | §4.2.6 |
-| `[TBD-P0: filed T_b per backbone]` | `predictions-v1.csv` | §4.2.6 |
-| `[TBD-P0: r_max, smoke classes, pair or escalation]` | `smoke_pair.json` | §4.2.7 |
-| `[TBD-P0: P0 wall-clock]` | P0 run log | §4.2.9 |
-| `[TBD-FREEZE: closure, hashes, tag, timestamps, observed-at-freeze]` | freeze commit and ledger | §4.2.11 |
-| `[TBD-G3: slots, SC variant, tabular drop, H2 scored domains, measured projection]` | gate-3 amendment | §4.1.1, §4.2.11 |
-| `[TBD-RESULTS]` | training | §4.2.11 |
+Every placeholder except `[TBD-RESULTS]` was resolved on 2026-11-30 from frozen or append-only
+records; none of the resolved values is a training outcome.
+
+| Placeholder | Produced by | Where it lands | Status (2026-11-30) |
+|---|---|---|---|
+| `[TBD-P0: realized p_tgt per multiblock row]` | P0 μ run, `prereg/mu-v1/cells/*.json` | §4.1.2, Table 1 | resolved: prereg §4.3 |
+| `[TBD-P0: δ_dec, n_negative_c per row]` | P0 cell files | §4.2.2 | resolved: `decoupling_residual` (`prereg/predictions-v1.csv`) and `n_negative_c` (cell files) |
+| `[TBD-P0: trigger_fires, n_saturated, saturated_cells, frac_unstable range]` | `degeneracy_report.json` | §3.4, §4.2.5 | resolved: prereg §7, §13 |
+| `[TBD-P0: θ*_dom per domain and predicted split]` | `predictions-v1.csv` | §4.2.6 | resolved: prereg §6.1 |
+| `[TBD-P0: filed T_b per backbone]` | `predictions-v1.csv` | §4.2.6 | resolved: prereg §7 |
+| `[TBD-P0: r_max, smoke classes, pair or escalation]` | `smoke_pair.json` | §4.2.7 | resolved: prereg §6.2 |
+| `[TBD-P0: P0 wall-clock]` | P0 run log | §4.2.9 | resolved: prereg §17, §18; ledger Entry 6 |
+| `[TBD-FREEZE: closure, hashes, tag, timestamps, observed-at-freeze]` | freeze commit and ledger | §4.2.11 | resolved: prereg §3, §18; ledger Entry 6; the tag `prereg-v1` |
+| `[TBD-G3: slots, SC variant, tabular drop, H2 scored domains, measured projection]` | gate-3 amendment | §4.1.1, §4.2.11 | resolved: amendment 1; ledger Entries 10 and 12 |
+| `[TBD-RESULTS]` | training | §4.2.11 | open until the grid finishes (P6) |
