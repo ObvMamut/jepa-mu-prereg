@@ -609,8 +609,8 @@ inside the timed window (`train/loop.py:762–770`), and the step waits for the 
 its optimizer step (`jepa.py:254, 257`). So the mask draw barely overlaps GPU work. Arm S has no
 host-side mask work.
 
-The asymmetry inflates `cap_S` and favours Arm S, which biases the benefit Δ = P − S **toward
-zero**. Red-team ruling 20 (`99-redteam-report.md:76`) picked CUDA-event timing precisely to
+The asymmetry inflates `cap_S` and favours Arm S, which biases the benefit Δ = P − S **downward, against Arm P**, whatever Δ's sign (toward zero only
+when Δ > 0; correction 2026-11-30, before any result). Red-team ruling 20 (`99-redteam-report.md:76`) picked CUDA-event timing precisely to
 exclude "JEPA's mask sampling". Prereg A20 later moved the draw into the main process, and no
 spec records that it then fell inside the timed window.
 
