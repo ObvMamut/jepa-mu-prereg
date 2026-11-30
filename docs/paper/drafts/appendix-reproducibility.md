@@ -1,0 +1,786 @@
+# Draft — Appendix D: compute, environment, determinism and incidents
+
+**Status.** Drafted 2026-11-30, while phase P4 (SpeechCommands) is running. The grid finishes
+at P6, and P7 re-evaluates it. Every number below is one of three kinds, and each says which:
+
+1. **Measured.** Read from the gate ledger (`results/gate-ledger.md`, cited as "Entry N"), from
+   the committed budget ledger `results/budget.csv` at commit `5b64eab`, from the queue
+   consoles, or from the determinism record `results/determinism/2026-11-21-sdpa-cuda/`.
+2. **A design constant** of the frozen specification. These are cited by spec section: 02 is
+   training, 05 experiments and 06 engineering.
+3. **A placeholder**, `[[TBD: …]]`, for anything that only the finished grid or a later ledger
+   entry can supply.
+
+This appendix states engineering facts only. It contains no benefit, correlation or sign
+result. Those live in the scorecard (§5), which is computed once, after P7.
+
+**Sources.** 06 §1, §4–§8 (engineering); 02 §1.2, §1.6, §2.2, §7, §8 (training); 05 §5.5–§5.6
+(the phase gate and the degradation ladder); `research/constraints.md` (hardware); and ledger
+Entries 6–16.
+
+---
+
+## D.0 The order of events
+
+The order of events is what makes the pre-registration meaningful. Two things were frozen and
+received by an external server before any grid run started: the μ predictions (G1), and then
+the grid itself (G3, amendment 1). Each grid phase then starts only after a smoke test passes
+on the exact commit that will run it, and ends at a gate that checks completeness, variance,
+budget, throughput and the literature before the next phase may start.
+
+```mermaid
+flowchart LR
+    accTitle: The gate sequence of the study
+    accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 and P3 are done, P4 is running, and P5, P6 and the P7 evaluation sweep follow.
+
+    P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
+    G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal re-bench"]
+    P1 --> G2["G2: pass"] --> G3["G3: grid at L0-A"] --> G4["G4: no scoop"]
+    G4 --> A1["amendment 1<br/>prereg-v1.1<br/>received 2026-11-20 19:50Z"]
+    A1 --> C2["env baseline,<br/>cohort 2"]
+    C2 --> PH["for each of P2…P6:<br/>smoke on the exact commit<br/>→ queue → phase gate"]
+    PH --> P7["P7: final evaluation<br/>sweep and audits"]
+    P7 --> SC["scorecard, computed once"]
+```
+
+At the time of writing, P2 and P3 have passed their gates (Entries 15 and 16), and P4 is
+running. `[[TBD: the gate dates for P4–P6 and P7]]`
+
+---
+
+## D.1 Hardware and software
+
+### D.1.1 The machine
+
+Every number in the paper comes from one consumer laptop, and nothing else was rented or
+borrowed. We give the hardware in full because, at this scale, the hardware is part of the
+measurement (§D.3.1).
+
+| Resource | Value | How it constrains the study |
+|---|---|---|
+| GPU | NVIDIA GeForce RTX 3050 Laptop GPU (GA107, Ampere, compute capability 8.6) | bf16 tensor cores. A short bench measured 11.35 TFLOPS bf16 matmul, before any thermal throttling (constraints) |
+| VRAM | 4 GB, 3.68 GiB visible to torch | the study works inside a **3.3 GiB** envelope, which every smoke checks |
+| CPU, RAM | 20 cores; 31 GB RAM; **no swap** | the linear and kNN probe fits run on the CPU (§D.2.2). Without swap, memory pressure kills processes instead of slowing them (§D.4.4, incident 1) |
+| Disk | a project cap of 60 GB on `data/` + `runs/` + `results/` | §D.5 |
+| Power | mains only. The launch preflight refuses to start a run on battery (PF09) | §D.4 |
+| OS | Void Linux, runit as init, elogind for logins and power keys, kernel 6.18.63_1 | no systemd, so no user services. The queue is a detached user process (§D.4.3) |
+
+The largest peak VRAM of any run so far is **1.832 GiB** (P1). The phase smokes measured
+0.17–1.01 GiB per shape for P2, 0.55–1.64 GiB for P3 and 0.55–1.64 GiB for P4 (Entries 8, 14
+and 15; `results/smoke/p4.json`). Every grid cell therefore trains at the binding batch of 256
+with no gradient accumulation: the micro-batch is 256 in every (cell, arm) pair (Entry 10).
+
+### D.1.2 The pinned software stack
+
+| Layer | Pinned value | Why it is pinned |
+|---|---|---|
+| Python | 3.12.12 (`.python-version` fixes 3.12) | interpreter drift changes hash seeds, pickle formats and stdlib behaviour |
+| torch | **2.15.0+cu132** (CUDA 13.2), with torchaudio 2.11.1 and torchvision 0.29.2 from the same CUDA index | the numerical stack is part of the measurement (§D.3) |
+| cuDNN | 9.26.0.51 (the locked `nvidia-cudnn-cu13` wheel) | |
+| Scientific libraries | numpy 2.3.5, scipy 1.17.1, pandas 3.0.6, scikit-learn 1.9.1, aeon 1.6.0, pyyaml 6.0.3, threadpoolctl 3.8.0 | `uv.lock` is the reproduction contract |
+| NVIDIA driver | 595.112.07, recorded and not managed | §D.1.4 |
+| Lock file | `uv.lock`, sha256 prefix `34a206935d75…` (Entry 13) | |
+
+The environment is materialised only with `uv sync --frozen`, which installs exactly the lock
+and never re-resolves it. Nothing in the stack was upgraded during the study window, security
+releases included (06 §1.2).
+
+Two further guarantees tie the stack to the pre-registration:
+
+- **The lock file is certified.** `uv.lock` is one of the 124 files hashed into the gate-1
+  manifest `prereg/MANIFEST-v1.sha256` (Entry 6). Adding or upgrading any package would
+  therefore fail every launch preflight until a pre-registration amendment approved it.
+- **What is installed must match the lock.** The manifest certifies the lock's bytes, not
+  what sits in `.venv`. The preflight check PF06 compares the installed versions of torch,
+  numpy, scipy, scikit-learn, pyyaml and threadpoolctl with `uv.lock`, and refuses on any
+  difference.
+
+### D.1.3 The environment fingerprint and the two cohorts
+
+Every run records an **environment fingerprint**: the first 12 hex digits of sha256 over a
+canonical JSON object. The object holds the torch version, its CUDA version, the cuDNN version,
+the GPU name, the driver version, sha256(`uv.lock`), the six checked package versions, the
+Python version and the pinned CPU probe-thread count (06 §1.3).
+
+The kernel, the hostname and the boot id are recorded in each run's `meta.json` but are kept
+**outside** the hash. They change without changing any number.
+
+**How it is checked.** `tools/env_baseline.py --record` wrote a baseline once, before the first
+GPU run. It refuses to overwrite that baseline unless given a written reason (`--replace
+"<reason>"`). Every launch then compares the live fingerprint against the baseline (preflight
+PF11). A mismatch blocks the queue until a dated ledger entry records a new cohort. The rule is
+that rows with different fingerprints are never pooled silently (06 §1.3).
+
+**The fingerprint changed once, on purpose.** Phase 3 pinned the CPU probe stage to 4 threads,
+because the probe fits' result bits depend on the thread count, and that count is a fingerprint
+field. The study therefore has two cohorts (Entry 13):
+
+| Cohort | Fingerprint | Recorded (UTC) | Runs |
+|---|---|---|---|
+| 1 | `8d6376bccf12` | 2026-11-19T19:56:59Z | P1 (the pilot) and its smoke |
+| 2 | `b53193c155ca` | 2026-11-20T19:26:25Z | every run from P2 on |
+
+The only field that differs is `cpu_probe_threads`, which was `None` in cohort 1 and is 4 in
+cohort 2. The GPU training environment is identical in both cohorts. P1's runs are pilots, so no
+grid result spans the boundary.
+
+The fingerprint was re-checked by hand before each relaunch after an outage (§D.4.4), and it
+still matched `b53193c155ca` both times.
+
+### D.1.4 What is not pinned, and how we compensate
+
+- **The driver and the kernel.** Void Linux is a rolling release. The package hold that would
+  freeze the driver and kernel needs root, and it was not set (Entry 7, item 5). The fingerprint
+  is the guard instead: a driver change would block the queue at the next launch (PF11). A
+  kernel change would not change the fingerprint, by design. Both stayed at 595.112.07 and
+  6.18.63_1 through P4's relaunch `[[TBD: confirm at the end of P6]]`.
+- **The wall clock.** No NTP daemon runs on this laptop. We measured the clock offset against
+  GitHub's `Date` header at the gates instead. The local clock read **320–329 s behind**
+  between 2026-11-18 and 2026-11-20 (Entries 6–9, 14).
+  - Supervision does not depend on the wall clock. Heartbeats, hang detection and suspend
+    detection use `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME` (06 §8.1).
+  - The external timestamps of the freeze come from GitHub's server, not the laptop:
+    - the `prereg-v1` freeze commit was received at **2026-11-18T19:28:02Z** (Entry 6);
+    - amendment 1, the grid freeze `prereg-v1.1`, was received at **2026-11-20T19:50:30Z**
+      (Entry 14), before any grid run started.
+
+### D.1.5 The launch preflight
+
+Every launch runs the same checks twice: in the queue process and again in the run's own child
+process (06 §7.3). All checks run, without short-circuiting, so one launch reports everything
+that is wrong. Any failure prints one `PREFLIGHT-FAIL <check> <detail>` line and refuses the
+launch.
+
+| Check | What it establishes |
+|---|---|
+| PF01 | the code, configs, lock and prereg trees are clean. Ignored files count as dirt, except bytecode |
+| PF02 | `HEAD` is the commit the queue started on, so a commit during a phase halts the queue |
+| PF03 | `prereg-v1` is an annotated tag, an ancestor of `HEAD`, and peels to the freeze commit |
+| PF04, PF04b | the manifest named in the newest `prereg-v1[.n]` tag, and the pre-registration document itself, hash to the values in that tag's message |
+| PF05 | the gate-1 hash check (`jepa_mu.mu.verify --hash-only`) passes in a clean `env -i` subprocess |
+| PF06 | the installed packages equal `uv.lock`, and the interpreter is the project venv |
+| PF07, PF07b | the run's config, and its derived layer (an LR or a compute cap written mid-grid), match their committed hashes |
+| PF08 | the disk watchdog is not at halt (§D.5) |
+| PF09 | the laptop is on mains power |
+| PF10 | no process holds the GPU |
+| PF11 | the environment fingerprint equals the recorded baseline (§D.1.3) |
+
+The checks split into two kinds, and the queue treats them differently:
+
+- **Integrity failures stop the queue for a human:** PF01–PF07 and PF11. They are facts about
+  the code, the data or the environment, and retrying cannot fix them.
+- **Transient failures are re-checked every 300 s:** PF08, PF09 and PF10. Disk space, mains
+  power and a busy GPU can clear on their own.
+
+---
+
+## D.2 The compute budget and how it is accounted
+
+### D.2.1 The budget
+
+The budget is 300 GPU-hours, with a working cap of 240 h that keeps a 20 % margin for failed
+runs and debugging (constraints). Three tests apply it at different times:
+
+- **At gate 3** (G3, before any grid run), the projected training matrix had to be ≤ 180 h, and
+  the all-in projection ≤ 240 h. "All-in" means the matrix plus the LR sweeps and the
+  fixed-horizon continuations.
+- **At every later phase gate**, a projection above 240 h triggers the pre-registered
+  degradation ladder (05 §5.6). The ladder's four cuts are fixed in advance and never touch
+  seeds, arms, domains, mediator logging or the retrieval audit.
+- **If the projection still exceeds 240 h after the full ladder**, the grid finishes provided
+  the projection is ≤ 300 h, and the breach of the working cap is disclosed. Above 300 h the
+  grid stops and the investigator rules.
+
+### D.2.2 The accounting unit, and what is charged
+
+The ledger charges **wall time per attempt**. An attempt is one process start of one run.
+`wall_s` is the attempt's `CLOCK_MONOTONIC` lifetime, so time spent suspended is excluded while
+work later lost to a crash is included. The rationale is that "spent" means GPU time that is
+gone, whether or not it produced a result (06 §8.1, D22).
+
+A second meter, `cuda_gpu_s`, accumulates the CUDA-event time bracketing each training step:
+forward, backward, the optimizer step and the EMA update. That meter drives the compute
+matching between the arms (02 §2.2), not the budget. At `5b64eab` the ledger holds 550 attempt
+rows:
+
+- **19.220 h** of charged wall time;
+- **14.168 h** of CUDA-event time.
+
+The gap is the work that happens outside the training-step bracket: validation, mediator
+snapshots, checkpoint I/O, process start-up and the GPU evaluation stage.
+
+**What is charged:**
+
+- every attempt of every GPU run, failed and interrupted ones included;
+- every child of every phase smoke, the smoke's probe child, and its GPU determinism test;
+- the thermal re-bench, which charges itself;
+- each final's GPU evaluation stage (feature extraction, audit views, attentive probes), which
+  goes to the final's own budget row;
+- an attempt that ends without a new checkpoint, under `reserve/lost`. No attempt has done so
+  yet: each of the three interrupted grid or pilot attempts had written a checkpoint first
+  (§D.4.4).
+
+**What is not charged, and why:**
+
+| Not charged | Why | Size |
+|---|---|---|
+| The μ pipeline (P0) | CPU only, float64, single-threaded | 0 GPU-h. `predict` took 16 min 4 s of CPU, and the full bitwise `verify` 15–18 min (Entry 6) |
+| The CPU evaluation stage (linear and kNN probe fits) | it runs in a separate CPU process with the GPU hidden. A CPU step must not hold the GPU slot | `[[TBD: total CPU-stage wall time from the status files]]` |
+| CPU queue rows (`p*-lrsel-*`, `p*-cap-*`, `p7-reeval`) | LR selection, compute-cap computation and the final re-evaluation are CPU-only. Their wall time goes to `status.json` and a `note` event, never to the GPU ledger | `[[TBD]]` |
+| Queue downtime, inter-run cooldowns, suspends | no attempt is alive, so nothing is metered | §D.4.4 lists the downtime |
+| CPU rehearsals | a CPU queue refuses to start against the real ledger, and needs a scratch one (06 §8.1) | 0 GPU-h |
+| **The attention-determinism diagnostic** (§D.3.5) | run by hand outside the queue, on 2026-11-21 from 21:52:55Z to 21:54:20Z | **85 s of GPU time (≈ 0.024 h), uncharged, disclosed here and in Entry 16** |
+| The pre-study GPU bench | it ran on 2026-11-08 and sized the plan, before the budget ledger existed | small, not part of the 300 h |
+
+### D.2.3 Measured spend by category and phase
+
+Below are the charged wall hours at `5b64eab`, the commit that recorded the P4 smoke, computed
+read-only from `results/budget.csv`. The categories are the rows of the pre-registered compute
+matrix (experiment-design §6), plus named reserves.
+
+| Category | What it holds | Hours |
+|---|---|---|
+| `row1/timing`, `row1/shape`, `row1/s-pilot`, `row1/eval` | P1 timing runs, shape pass, Arm S plateau pilots, eval-timing pass | 2.000, 0.271, 1.887, 0.036 |
+| `row2/smoke-pair` | the G2 μ-collapse smoke pair | 1.923 |
+| `row3/rebench` | the 1 h thermal re-bench | 1.002 |
+| `row4/ts-p`, `row5/ts-s` | time-series finals, Arm P and Arm S | 3.485, 1.078 |
+| `row6/au-p`, `row7/au-s` | AudioMNIST finals, Arm P and Arm S | 3.016, 1.159 |
+| `row13/eval` | Arm R, the random-initialisation floor (evaluation only) | 0.093 |
+| `reserve/tuning` | the LR sweep points | 2.083 |
+| `reserve/phase-smoke` | the phase smokes, P1–P4 | 1.186 |
+| `reserve/lost` | attempts that ended without a new checkpoint | 0.000 |
+| **Total** | | **19.220 h of 300 (6.4 %)** |
+
+| Phase | Charged hours | of which phase smoke |
+|---|---|---|
+| P1, the pilot (G2 inputs) | 7.968 | 0.848 (two attempts, §D.3.4) |
+| P2, time series | 5.935 | 0.196 (two attempts, §D.3.4) |
+| P3, AudioMNIST | 5.237 | 0.062 |
+| P4, SpeechCommands | `[[TBD]]` | 0.080 |
+| P5, tabular | `[[TBD]]` | `[[TBD]]` |
+| P6, the CIFAR-100 anchor | `[[TBD]]` | `[[TBD]]` |
+| P7, the final evaluation sweep | `[[TBD]]` | — |
+| **Grid total** | **`[[TBD: total GPU-h at the end of P7]]`** | |
+
+**Projection against the plan.** G3 priced every run at its epoch cap, so its projection was
+deliberately conservative (user decision Q7):
+
+- G3 projected 131.441 h for the matrix and 153.911 h all-in, at level L0-A, the undegraded
+  grid (Entry 10).
+- The phase gates re-project with measured rates. They projected 59.912 h after P2 and
+  67.140 h after P3 (Entries 15 and 16).
+- The difference arises because most runs stop at a plateau well before their caps. The
+  measured-to-planned rate ratios at the P3 gate ranged from 0.178 to 0.737 across the
+  remaining-work classes.
+- The degradation ladder has not been activated. `[[TBD: whether any later gate activates it;
+  the final projection against 240 h and 300 h]]`
+
+---
+
+## D.3 Determinism and reproducibility
+
+### D.3.1 What we claim, and what we do not
+
+The determinism scope is fixed in the specification (06 §6) and is narrower than "anyone can
+reproduce our numbers":
+
+1. **The μ pipeline is bitwise reproducible** on this machine and BLAS build: CPU, float64,
+   single-threaded, with no torch in its numerical path. At the freeze, a fresh clone from the
+   GitHub remote reran the full bitwise `verify` and exited 0 (Entry 6).
+2. **Training is same-machine reproducible within torch's deterministic-algorithms coverage.**
+   The data order, mask draws, splits, probe sets and schedules are exact functions of the
+   config, the seed rule and the step counter. A resumed run therefore consumes the identical
+   stream (02 §7.2).
+3. **Cross-GPU-type reproducibility is not claimed.** Identical JEPA configurations have been
+   reported to move by up to 4 probe points between GPU types [arXiv:2609.32481, `xie2026jepa`]
+   `[[TBD: confirm the 4-point figure against the full text; the abstract reports GPU-matched
+   comparisons only]]`. All our numbers are single-GPU-type numbers.
+
+### D.3.2 Seeding
+
+Every random stream comes from one rule (02 §7.3):
+
+`np.random.SeedSequence([20261118, cell_id, arm_id, seed_index, stream_id])`
+
+- `cell_id` is the cell's position in `results/cells.csv`, and `arm_id` is a fixed enum
+  (P1's pilot cells use 1000 + their prediction row, so they never replay a grid stream).
+- There are five streams: 0 init, 1 data order, 2 masks, 3 probe (with the probe-seed index
+  appended), and 4 library globals. Stream 4 seeds Python, numpy, torch and each dataloader
+  worker, from a spawned child of the run's sequence.
+- A sweep point reuses seed 0's streams 0–2, so the LR is the only thing that differs between
+  sweep points.
+- The validation masks are drawn once per dataset, from `default_rng(2000 + d)` for d = 0…7.
+  Every seed and every backbone of a dataset therefore sees identical validation masks.
+- **No seed is ever re-rolled.** A crashed run resumes from its checkpoint and is never
+  restarted under a new seed. Picking a lucky seed is worth about one standard deviation
+  [arXiv:2109.08203, `picard2021torchmanualseed3407`].
+
+### D.3.3 Numerical flags
+
+Every training process applies the same flags at start-up (`utils/seeding.apply_process_flags`;
+02 §7.1–§7.2; 06 §6.2):
+
+- `torch.backends.cudnn.benchmark = False`. Benchmark mode chooses kernels by timing them, and
+  timing varies with thermal load.
+- `torch.use_deterministic_algorithms(True, warn_only=True)`.
+  - `warn_only` lets an op that has no deterministic CUDA kernel run anyway, with a warning,
+    rather than crash an unattended run at hour 3.
+  - The price of `warn_only` is that the warnings must actually be caught. §D.3.5 is about the
+    case where they were not.
+- `CUBLAS_WORKSPACE_CONFIG=:4096:8`, set in the run child before torch is imported, because
+  cuBLAS reads it once, when CUDA initialises.
+- TF32 is off for both matmul and cuDNN.
+- **bf16 autocast** wraps the training forward pass and the loss, the EMA teacher's forward
+  included. There is no GradScaler, because bf16 has fp32's exponent range.
+  - The master weights, gradients, optimizer state, EMA update, normalisation and softmax
+    internals all stay in fp32.
+  - Feature extraction, mediator snapshots and the retrieval audit run in fp32 without
+    autocast.
+  - The μ pipeline and the mediator SVDs run in float64 on the CPU.
+- The CPU probe stage pins OpenMP, MKL and OpenBLAS to 4 threads. That count is the
+  `cpu_probe_threads` fingerprint field.
+
+### D.3.4 The bitwise resume test
+
+Resumability is treated as a correctness property, not a convenience: a run killed at any
+instant must continue to the same result. The test is a two-process one. A run is SIGKILLed
+after its epoch-2 checkpoint and resumed in a fresh `python -I` process. It is then compared
+bitwise with an uninterrupted run, on every weight, every optimizer and RNG state, the stopper,
+the log columns and the mediators (06 §7.1).
+
+- **On the CPU** it runs in every `make check`.
+- **On the GPU** it runs inside every phase smoke, on the real recipes of two Arm P FordA
+  configurations (B1 and B2), one CUDA trainer at a time. A smoke passes only if this test
+  passes.
+
+| Smoke | Commit | GPU resume test | Note |
+|---|---|---|---|
+| P1 #1 | `79adaa8` | **fail** | Every weight and state matched. The test compared `peak_vram_bytes`, a per-process allocator measurement, which differs legitimately across processes. Ruled a test defect, and the test now excludes that counter (Entry 7) |
+| P1 #2 | `b3429ec` | pass | 50 shapes |
+| P2 #1 | `5fd93b2` | pass (55.7 s) | the smoke failed on a different defect, below |
+| P2 #2 | `8578bfd` | pass (59.2 s) | 18 shapes |
+| P3 | `193490a` | pass (54.5 s) | 6 shapes |
+| P4 | `fa5182f` | pass (54.0 s) | 6 shapes |
+| P5, P6 | `[[TBD]]` | `[[TBD]]` | the first smokes on the fixed capture (§D.3.5) |
+
+Two smoke failures were defects in the smoke's own checks, not in training. Both are disclosed:
+
+- **The P1 counter.** Described in the table above.
+- **The P2 sweep blanks (Entry 14).** A sweep point validates only at its stopping epoch, by
+  design, so its earlier log rows carry an empty validation metric. The smoke's check, written
+  for P1, read those blanks as non-finite.
+  - The fix (`30085f8`) was written test-first.
+  - On attempt 1's own run directories, the corrected check finds no error, and the old check
+    finds exactly this one error in each of the 18 shapes.
+  - Attempt 1 cost 345.4 s of charged wall time and 43.6 CUDA-seconds.
+
+### D.3.5 The attention-kernel warning: a blind check, found and resolved
+
+This finding is reported in full, because it shows a gap in our own instrument.
+
+**What was wrong.** With `warn_only=True` (§D.3.3), each determinism warning was supposed to be
+captured into the run's `events.jsonl` as a `determinism_warning` event. The smoke would then
+fail any shape that logged one (06 §6.2, §7.2). The capture, however, matched only PyTorch's
+generic wording, "does not have a deterministic implementation" (`train/loop.py:209`).
+
+The fused attention backward warns in different words: "Flash Attention defaults to a
+non-deterministic algorithm…" (`attention_backward.cu:157`). This torch build also has
+Memory-Efficient and cuDNN-attention variants of the message. As a result (Entry 16):
+
+- every run logged **zero** determinism events;
+- yet the raw `child.log` carries the message in 43 of 61 P1 runs, in 66 of 162 P2 runs, and in
+  every P3 run with attention;
+- so the smokes' "0 determinism warnings" result was **blind for every attention shape until
+  the fix**. Entry 16 names the P2 and P3 smokes. The P1 and P4 smokes ran the same capture
+  code, so the same holds for them.
+- The per-run record of the non-deterministic residue that 06 §6.2 promised does not exist for
+  P1–P4. It survives only in the raw `child.log` files.
+
+**How it was found.** It was found during P3, on 2026-11-21 at 16:40Z, by reading the raw child
+logs, not by any check.
+
+**What was measured.** `results/determinism/2026-11-21-sdpa-cuda/` holds the script, a CPU
+validation, a negative control, and the CUDA result and log.
+
+- *Coverage.* The script read the grid's 366 committed run configs, selected the 294 that
+  train (sweep points, finals and anchors), and enumerated their 50 distinct (dataset,
+  backbone, arm) shapes. It ran the **34 shapes that contain
+  attention**, every domain and backbone and both arms where the network has attention. The 16
+  Arm S shapes of the convolutional and mixer families have no attention call and were skipped.
+- *Fidelity.* Each shape was built with the training code's own builders, seeds, flags and
+  bf16 autocast, at the real micro-batch of 256 and, for Arm P, the run's real first mask draw.
+- *The test.* One training step's forward and backward, repeated 10 times in one process. The
+  loss, the teacher targets and every parameter gradient were hashed after each repeat.
+- *The result.* **All 34 shapes gave one digest over all 10 repeats.**
+  - The profiler shows the flash forward and `flash_attn_backward` kernels in every shape, so
+    the warned-about kernel is the one that ran.
+  - Each distinct attention call signature was also bitwise stable when tested on its own.
+  - A negative control, which injects noise of relative size 10⁻⁶, is detected, so the test is
+    not vacuous.
+  - The CPU validation (3 repeats) also passed on all 34 shapes.
+- *Why it holds.* The longest sequence anywhere in the grid is 64 tokens, which fits in one key
+  block. The flash backward therefore has no cross-block atomic-add reduction whose order could
+  vary.
+- *The cost.* 85 s of GPU time, uncharged (§D.2.2).
+
+**The resolution** (the investigator's ruling, Entry 16):
+
+- P4 runs the unchanged code, with the same kernels as P1–P3.
+- A fix was built in a separate worktree during P4:
+  - the capture recognises all three attention-kernel messages;
+  - the smoke runs the bitwise test above on the phase's own shapes, and fails only if a shape
+    is not reproducible;
+  - any other determinism message still fails the smoke.
+- The fix is merged after P4 and before the P5 smoke. It is recorded as an evidence fix, not a
+  pre-registration amendment, because no run's computation changes. A CPU before-and-after
+  bitwise check is part of the fix.
+- `[[TBD: the merge commit; the CPU before/after check; the P5 and P6 smokes' per-shape bitwise
+  results]]`
+
+**What this evidence does and does not establish.** It establishes that the warned-about kernel
+produced identical bits, repeat after repeat, at every attention shape the study trains. It does
+not establish the following:
+
+- **Bitwise identity across processes** for 32 of the 34 attention shapes. The cross-process
+  GPU resume test covers only the two FordA Arm P recipes, though one of them,
+  `p1-forda-b1-jepa-s0`, contains attention and passed in every smoke.
+- **Determinism of a whole training run** beyond one step.
+- **Ops whose warnings use some third wording**, which the old capture would also have missed.
+
+§7 (threats I6) carries the residual risk.
+
+### D.3.6 One unreproduced CPU divergence
+
+Once, during a `make check` under heavy load, two fresh and identical CPU training processes
+differed in the last bit of an epoch-1 loss. No checkpoint, kill or resume was involved (06
+§7.1).
+
+- *What the debugging found.* It never recurred: 96 fresh processes, and 20 of 20 full test
+  runs at load averages of 18–45, were all bit-identical. The one mechanism found is MKL's
+  SGEMM, which silently changes its rounding path when an internal buffer allocation fails.
+  The trigger was not shown.
+- *Why GPU training is unaffected.* GPU training runs on cuBLAS, a separate path.
+- *Where it does apply.* The CPU probe fits use the same SGEMM path. A probe fit rerun could, in
+  principle and rarely, differ in its last bits. That matters for a byte-for-byte rerun check,
+  not for any decision.
+- *What we decided.* The bitwise test was kept with no tolerance, so a recurrence would be
+  caught rather than hidden.
+
+---
+
+## D.4 Checkpoint and resume
+
+### D.4.1 What a checkpoint holds, and when it is written
+
+One versioned file holds everything a run needs to continue (02 §8.2):
+
+- **identity:** the config hash, the gate-1 manifest hash and the schema version;
+- **weights:** the online encoder, the predictor or head, and the fp32 EMA teacher;
+- **optimizer and schedule:** the AdamW state, the step and epoch counters, and the stopper's
+  best value, best epoch and patience;
+- **meters:** the CUDA-event GPU-seconds and the run-wide peak VRAM;
+- **every RNG state:** Python, numpy, torch CPU and CUDA, and the run's data-order and mask
+  generators;
+- **the mediator-snapshot cursor.**
+
+**When it is written.** Checkpoints land on epoch boundaries only, at the first boundary at
+least 600 s after the previous checkpoint, plus forced checkpoints at the plateau decision and at
+the stop.
+
+- *Why epoch boundaries only.* An epoch boundary is a clean RNG cut. A mid-epoch resume would
+  need dataloader fast-forward machinery, and that machinery's bugs are the silent,
+  non-deterministic kind.
+- *What it costs.* A crash loses at most one checkpoint interval plus one epoch. The longest
+  measured epoch in the study is about 100 s (Entry 10).
+
+**How it is written.** The checkpoint goes to `ckpt/.tmp.pt`, which is fsynced and then
+atomically renamed to `ckpt/last.pt`, after which the directory is fsynced. Three safeguards
+protect the copy on disk:
+
+- The previous `last.pt` becomes `prev.pt` only if it passes a zip and CRC check, so a damaged
+  file can never push the only good copy out.
+- The reader tries `last.pt`, then `prev.pt`, and never the temporary file. It records which
+  file it loaded (`loaded_from`).
+- A changed identity (exit 4), or two damaged files (exit 6), stop the queue for a human.
+  Nothing is deleted, because the evidence must survive.
+
+**The resume contract** (02 §8.4):
+
+- the data and mask streams replay exactly;
+- schedules are functions of the step counter only;
+- the stopping state is restored, so a crash can never reset patience;
+- the logs are cut back to the checkpoint and then appended, so every epoch and every snapshot
+  appears exactly once;
+- the event log is **never** cut, because it is the record of what happened, the crash and the
+  resume included.
+
+### D.4.2 The queue and a row's lifecycle
+
+One queue process (`tools/runqueue.py`) runs one phase's rows strictly in their frozen order,
+one run at a time. Its rules (06 §8.1):
+
+- **The supervisor.** The training child touches `status.json` every 60 s from its main
+  thread. A heartbeat older than 5 min with a live child counts as a hang: the child gets
+  SIGTERM, then SIGKILL, and the attempt counts.
+- **Suspends.** A suspend is detected as growth in BOOTTIME − MONOTONIC and is never counted
+  against a run.
+- **Retries.** At most three consecutive counted failures *without checkpoint progress* are
+  allowed, so a long run that crashes but keeps checkpointing is never failed.
+- **Backoff.** The wait before relaunch k is min(30·2^(k−1), 600) s.
+- **Reboots.** A restarted queue reconciles every row against its `status.json`, its process
+  identity (pid, start time, boot id) and its run lock. A row whose child died with the machine
+  becomes `interrupted` with cause `reboot`, and it resumes from `ckpt/last.pt`.
+- **Sleep and lid.** While the queue runs, an `elogind-inhibit` lock blocks sleep, idle and,
+  with `--lid inhibit`, the lid switch. The lock does **not** block a power-key press or a
+  desktop shutdown.
+
+```mermaid
+stateDiagram-v2
+    accTitle: A queue row's lifecycle, with the study's real interruptions
+    accDescr: A queued row is preflighted and launched. A failed check blocks it. An integrity failure waits for a human, while a disk, power or busy-GPU failure is re-checked every 300 seconds. A running row checkpoints at epoch boundaries. A crash, an out-of-memory kill, a hang or a reboot makes it interrupted, and after a backoff it resumes from last.pt. In this study that happened three times so far, once from each cause shown, and each time the run resumed and finished or is still running. A finished training run passes through evaluating to done, then has its rows committed and its checkpoints collected.
+
+    [*] --> queued
+    queued --> preflight
+    preflight --> blocked: a check fails
+    blocked --> preflight: a human fixes an integrity failure (PF01-07, PF11), or disk / AC / GPU clears on the 300 s re-check
+    preflight --> running: all checks pass
+    running --> running: checkpoint at an epoch boundary (>= 600 s since the last)
+    running --> interrupted: crash, OOM kill, hang, reboot
+    interrupted --> running: backoff, resume from ckpt/last.pt
+    interrupted --> failed: > 3 counted failures with no new checkpoint
+    running --> evaluating: training stopped (plateau, cap, diverged)
+    evaluating --> done: GPU evaluation stage written
+    done --> gc: CPU probe rows committed, checkpoints collected
+    gc --> [*]
+
+    note right of interrupted
+        P1: OOM kill, 2026-11-20 03:03Z
+        P2: power-off, 2026-11-20 21:29Z
+        P4: AC lost + shutdown, 2026-11-22 00:35Z
+    end note
+```
+
+### D.4.3 Why outages cost calendar time, not GPU time
+
+The queue is a detached user process, started by hand, and nothing restarts it. The laptop has
+no systemd, a runit service would need root, and the investigator's standing rule allows no
+background services or timers unless asked (06 §8.1; Entry 7, item 7). A shutdown therefore
+leaves the GPU idle until someone notices and relaunches the queue.
+
+The reconciliation then makes the outage almost free in GPU terms. The checkpoint caps the lost
+work at one interval, and the reboot is detected and absorbed, so a run is never failed by it.
+What the outage does cost is calendar time. Since the P4 incident, the operator checks the
+queue's liveness at the start of every working session: whether the process is alive, whether
+an exit marker exists, and whether the machine has rebooted since the last console line. This is
+a procedure, not code.
+
+### D.4.4 The interruptions, measured
+
+| # | Phase and row | When (UTC) | Cause | Last checkpoint | Re-executed work | Idle time |
+|---|---|---|---|---|---|---|
+| 1 | P1, `p1-sc35-b1-sup-s0` (an Arm S plateau pilot) | 2026-11-20 03:03:11Z | the kernel OOM killer (exit 137). The operator had run four parallel CPU test loops beside the queue, which took available memory from ≈ 17 GB to 5.8 GB on a machine with no swap (Entry 8) | epoch 17 | about one epoch, ≈ 1 GPU-min. The partial epoch-18 log row was dropped | 30 s backoff |
+| 2 | P2, `p2-elecdev-b3-jepa-s0` (row 39, a seed-0 final at epoch 216 of 300) | 2026-11-20 21:29:34Z | an orderly power-off, which the investigator confirmed as theirs (Entries 14 and 15). No `ac_lost` event, so the machine was on mains | epoch 60, step 1860, its only checkpoint because the 600 s interval had not come round again | epochs 61–216 and 31 mediator snapshots, ≈ 9 min | ≈ 13.0 h: back at 10:25:34Z on 2026-11-21, relaunched at 10:27:24Z |
+| 3 | P4, `p4-sc35-b1-jepa-s0-lrB` (row 2 of 54, a sweep point) | 2026-11-22: `ac_lost` at 00:35:46.030Z, an orderly `system down` at 00:35:53Z | external power dropped, then an orderly shutdown 7 s later. **What initiated the shutdown is not established** | epoch 7, step 2317, the interval save at 00:26:42Z | epochs 8–13 and one mediator snapshot, ≈ 9 min of wall time (≈ 8 min of CUDA-event time by the run's meters) `[[TBD: Entry 17's figure]]` | **200.07 h**: relaunched 2026-11-30 08:39:46Z. Seven boots came in between, with 80.83 h of machine-up time and the GPU idle |
+| — | P4–P6 | `[[TBD: further incidents]]` | | | | |
+
+All three interrupted attempts had written a checkpoint first, so each was charged to its own
+row and none to `reserve/lost`.
+
+**How the recoveries went.** In incidents 2 and 3:
+
+- The operator checked before the relaunch that the fingerprint still matched, that every
+  record file ended on a complete line, that `ckpt/last.pt` passed a zip integrity test, and
+  that the old queue's lock and process were gone.
+- The relaunch used the same command on the same commit: `8578bfd` for P2, and `5b64eab` for P4,
+  whose difference from the smoke commit `fa5182f` is confined to `results/`.
+- The queue logged `reboot counted=True -> interrupted`, waited its 30 s backoff, and the trainer
+  logged a `resume` event with `loaded_from: last` and the dropped log epochs.
+- No finished row was touched.
+
+**What is not verified.** None of the three resumed runs was re-run uninterrupted for
+comparison. That they equal an uninterrupted run rests on the resume test (§D.3.4), which
+certifies the path they took, not these runs themselves.
+
+**The ledger's bill.** The GPU cost of all interruptions so far is minutes. The calendar cost is
+about 213 h, almost all of it from incident 3.
+
+---
+
+## D.5 Storage and the pruning policy
+
+**The limits.** The project caps `data/` + `runs/` + `results/` at 60 GB (constraints). A
+watchdog sums the three trees the way `du` does, warns above 50 GB and halts launches above
+58 GB (06 §8.3, as built). The processed data take about 12 GB.
+
+**Why pruning was needed.** Before any rule existed, the measured per-run checkpoint sizes
+projected the grid to ≈ 62 GB, which is above the halt line (06 §8.3, Flag 25).
+
+**The rules.** Each one deletes a file class that nothing reads afterwards:
+
+| Rule | What is deleted | What is kept | Authority |
+|---|---|---|---|
+| Finished runs | `ckpt/prev.pt` | everything else | spec (06 §8.3) |
+| Pilot checkpoints after G3 | `ckpt/last.pt` of every finished P1 run | weights files, P1's `ckpt/best.pt` | spec |
+| **Collected grid runs** (finals, anchors, Arm R) | the pooled feature arrays, and `ckpt/last.pt`, `ckpt/best.pt`, `ckpt/prev.pt` | `init.pt`, `primary.pt`, `hfix.pt`, all logs and records | **the investigator's decision, 2026-11-20** (Entry 9). It replaces the original "keep `last.pt` + `best.pt`" |
+| Sweep points | never collected | `ckpt/last.pt` and the feature cache | — |
+| Phase smokes | the `.pt` files, once the smoke has passed and its record is committed | logs, configs and records | **the investigator's decision, 2026-11-21** (Entry 15) |
+
+**The deletions so far:**
+
+- the 446 smoke checkpoints of the two P1 smokes, **22.229 GB** (Entry 9);
+- 13 `prev.pt` files, 1.66 GB (Entry 9);
+- the 184 checkpoints of the two P2 smoke attempts, **9.73 GB** (Entry 15);
+- the P3 smoke's 38 checkpoints, 2.16 GB (Entry 15);
+- the P4 smoke's checkpoints (`[[TBD: bytes]]`).
+
+As of 2026-11-30 no `.pt` file remains under `runs/smoke/`.
+
+**The projections at the gates:**
+
+| Gate | Usage now | Projected end of grid | Verdict |
+|---|---|---|---|
+| P2 (Entry 15) | 36.0 GB | 52.050 GB, then ≈ 42.3 GB after the smoke prunes | above the 50 GB warn line before the prunes, below it after |
+| P3 (Entry 16) | 29.5 GB | 42.461 GB | within the warn line |
+| P4–P6 | `[[TBD]]` | `[[TBD]]` | |
+
+**What the pruning costs a reader:**
+
+- *What remains possible.* Every primary, fixed-horizon and initial weights file is kept. Any
+  endpoint can be re-extracted from `primary.pt` or `hfix.pt` and re-probed, and every log and
+  record stays.
+- *What becomes impossible.* A collected run's training cannot be continued past its stop,
+  because its optimizer state is gone. No pre-registered step needs that.
+- *How to retrain instead.* Retraining a run means rerunning it from its seeds (§D.3.2), which
+  replays the same data and mask streams.
+
+---
+
+## D.6 Thermal throttling
+
+**Why it matters.** Laptop GPUs throttle on multi-hour loads. A throttling machine burns budget
+faster than the plan assumes. It also lengthens the CUDA-event time of each training step, and
+that time is what Arm S's compute cap reads (§7, threat I1). The study therefore measures throttling instead of assuming it, through
+four instruments:
+
+1. **A cold-versus-late re-bench.** It was run once, as P1's first row, from a 49 °C cold start
+   (Entry 8). The thermal discount is D = late ÷ cold throughput = **0.906**:
+   - cold: 1355.43 img/s at an SM clock of 1222 MHz;
+   - late: 1227.91 img/s, over 349 windows of 10 s;
+   - D ≥ 0.85, so the rule that would hand a low D to the investigator did not fire.
+2. **A GPU-log sidecar on every CUDA run.** It samples temperature, clocks, power, the throttle
+   reasons and mains power every 10 s (06 §5.2). Across all of P1:
+   - the GPU sat in *software* thermal slowdown in 1821 of 2177 samples;
+   - it never entered *hardware* slowdown;
+   - it peaked at 82 °C, on mains throughout.
+
+   Every pilot rate, and so every planning number, was therefore measured in the same throttled
+   regime the grid runs in.
+3. **A clock derate in the weekly thermal summaries.** The derate is the median busy SM clock
+   divided by the re-bench's cold clock. It is a clock ratio, so it differs from D, which is a
+   throughput ratio.
+
+   | Summary | Window (UTC) | Median / p95 temperature | Derate |
+   |---|---|---|---|
+   | at the P2 gate (Entry 15) | 2026-11-14T14:51Z to 2026-11-21T14:51Z | 75 / 75 °C | 0.9574 |
+   | at the P3 gate (Entry 16) | 2026-11-14T21:54Z to 2026-11-21T21:54Z | 75 / 75 °C | 0.9697 |
+   | later summaries | `[[TBD]]` | | |
+
+   The two windows overlap, so they do not yet form an independent weekly trend. Neither shows
+   slowdown eating into the reserve.
+4. **Throughput checks.** There are two, and they act differently:
+   - *The 60 % alert.* An in-loop alert logs an event if a run's img/s stays below 60 % of its
+     pilot rate for more than 30 min. It never stops anything.
+   - *The 75 % halt.* After every grid run, the queue compares the run's mean training
+     throughput with its pilot rate, and halts the queue if the ratio is below 0.75 (05 §5.5
+     item 5; 02 §8.7).
+
+   | Phase | Checks | Minimum ratio | Median | Maximum | Halts / alerts |
+   |---|---|---|---|---|---|
+   | P2 | 108 | **0.979** | 1.231 | 1.810 | 0 / 0 |
+   | P3 | 36 | **0.903** | 0.996 | 1.040 | 0 / 0 |
+   | P4 | `[[TBD]]` | `[[TBD]]` | `[[TBD]]` | `[[TBD]]` | `[[TBD]]` |
+   | P5, P6 | `[[TBD]]` | | | | |
+
+   A ratio above 1 means the run trained faster than its pilot reference. The halt is
+   one-sided, so only the minimum matters for it.
+
+**The cooldown rule.** If hardware slowdown persists for more than 10 min, the queue inserts a
+15-min idle gap between runs, never inside one. A pause inside a run would distort the GPU-seconds
+the compute matching reads. As of 2026-11-30 the rule has never fired, in agreement with the
+absence of hardware slowdown.
+
+**The P4 relaunch.** The GPU read 49 °C idle at the relaunch.
+
+---
+
+## D.7 What a reader needs to re-run the study
+
+**Hardware.** You need an NVIDIA GPU with at least 4 GB and bf16 support, 31 GB of RAM or more
+(keep more than 10 GB free during training), about 60 GB of disk, and Linux with either
+`elogind-inhibit` or `systemd-inhibit`. The queue refuses to start without one of them. Bitwise
+agreement with our numbers can be expected only on the same GPU type with the same driver and
+stack (§D.3.1). Elsewhere, expect statistical agreement at best, and expect Arm S to stop at
+different epochs, because its cap is measured GPU time (§7, threat I1).
+
+**The steps.** Run every Python command as
+`uv run --frozen --offline --no-sync python -I …` from the repository root.
+
+1. **Get the code at a frozen tag.** Clone the release `[[TBD: release URL and tag]]`. The
+   freeze tags are `prereg-v1` (μ and the predictions) and `prereg-v1.1` (the grid). Then check
+   `sha256sum -c prereg/MANIFEST-v1.1.sha256`. Its 138 lines must all read OK.
+2. **Build the environment.** Run `uv sync --frozen`. It installs Python 3.12 and
+   torch 2.15.0+cu132 from the CUDA 13.2 index.
+3. **Get the data.** Run `-m jepa_mu.data.registry fetch --all`, then `verify --all`. This is
+   the only step that needs the network. It checks every dataset against its committed manifest
+   in `data/manifests/` and takes about 12 GB.
+4. **Reproduce μ.** Run `-m jepa_mu.mu.verify`. It reproduces every filed prediction byte for
+   byte, in about 16–18 min of CPU.
+5. **Record your environment.** Run `tools/env_baseline.py --record`. On your machine the
+   fingerprint will differ from ours. That is expected, and it is recorded rather than hidden.
+6. **Train, one phase at a time.**
+   - `tools/smoke.py --phase pN --device cuda --i-confirm-gpu`. A phase may start only after its
+     smoke has passed on the same commit.
+   - Then `tools/runqueue.py --queue configs/queues/pNa.csv --lid inhibit`.
+   - Use the committed configs and queues. Do **not** regenerate them: the tabular epoch caps
+     and the micro-batches were fixed at G3 from this laptop's measurements, and PF07 refuses a
+     regenerated config.
+   - Commit nothing while a queue runs, because PF02 halts the queue when `HEAD` moves.
+7. **Watch and gate.** `tools/status.py` prints one line per row. `tools/gate_block.py` renders
+   each phase gate's checklist from the records.
+
+**The expected cost.** `[[TBD: total GPU-h]]` of charged wall time, in which no single run
+exceeds `[[TBD: longest run]]`. The calendar time at our rate was `[[TBD: grid start to P7
+end]]`, including the outages in §D.4.4.
+
+**What we release.** `[[TBD]]`:
+
+- the code at the freeze tags;
+- the frozen pre-registration with its manifests and GitHub receipts;
+- `results/` with the budget, the GPU logs, every run's records and the gate ledger;
+- every run directory's logs and kept weights;
+- the determinism record (§D.3.5).
+
+---
+
+## Why it's written this way
+
+*A note for the reader of this draft (the investigator), not for the paper.*
+
+- **It is an audit trail, not a brochure.** A pre-registered study's credibility rests on a
+  reader being able to check that nothing moved after the data that could have moved it. So
+  every engineering number here points to the ledger entry or file it came from. Every number
+  the grid has not produced yet is a visible `[[TBD]]`, never a guess.
+- **Failures are listed beside successes, on purpose.** The blind determinism check, the two
+  smoke-check defects, the OOM kill the operator caused, and the 200-hour idle outage all
+  appear. A reproducibility appendix that lists only what went right reads as advertising.
+  Disclosing the failures shows what the safeguards caught, and it is how we earn trust at
+  this scale.
+- **Every claim is paired with its scope.** "Bitwise on this machine" is a different claim from
+  "reproducible anywhere". §D.3.1 states the narrow version and says plainly what is not
+  claimed. §D.3.5 ends with what the evidence does not establish, because a reviewer will ask.
+- **GPU time and calendar time are kept apart.** The interruptions cost minutes of GPU and days
+  of wall clock. Conflating the two would either inflate the budget or hide the operational
+  lesson, namely that nothing relaunches a dead queue.
+- **Each mechanism comes with its reason.** Examples are epoch-boundary checkpoints, the atomic
+  rename and the fingerprint outside the hash. Each "because" is there so that a reader who
+  wants to re-implement a part knows which details carry weight and which are incidental.

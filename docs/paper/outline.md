@@ -242,8 +242,8 @@ and pre-registration; all numbers one-GPU-type, ≥ 3 seeds, no seed dropped (21
 **Universal non-claims (every branch, from `research-question.md` §6):** nothing about
 ImageNet/video/robotics-scale transplants; nothing beyond EMA-teacher I-JEPA-class
 training (2301.08243 via the EB-JEPA stack 2602.03604 — not SIGReg/LeJEPA 2511.08544);
-nothing beyond frozen-probe benefit; no fine-tuning claims (2609.16551 shows endpoints
-reorder methods); no planning/world-model claims.
+nothing beyond frozen-probe benefit; no fine-tuning claims; and no cross-dataset ranking claims (2609.16551 shows
+method rankings reversing between two evaluation datasets under one frozen-probe protocol); no planning/world-model claims.
 
 ---
 
@@ -318,8 +318,9 @@ results exist is deliberate (it cannot be softened later to protect a finding). 
    dynamics is untested here and stated as future work — mirroring 2609.31680's own
    single-instantiation limitation.
 3. **Probe-scoped benefit.** "Benefit" always means frozen-linear-probe benefit at a
-   pre-registered fixed layer (+BN). Fine-tuning endpoints can fully reorder methods
-   (2609.16551); kNN and one attentive-probe delta per domain bound, but do not remove,
+   pre-registered fixed layer (+BN). Rankings can depend on the endpoint and on the
+   evaluation set: under one fixed frozen-probe protocol, 2609.16551 saw the method ranking
+   reverse between two lung-ultrasound datasets. kNN and one attentive-probe delta per domain bound, but do not remove,
    endpoint dependence (2506.10178).
 4. **Statistical reach: n = 24 cells, or 21 after a gate-3 tabular drop** (9/6/6 per
    domain). The hypotheses' absolute thresholds are kept after a drop (user-confirmed): H2's
