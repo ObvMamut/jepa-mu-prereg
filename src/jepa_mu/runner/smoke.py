@@ -123,7 +123,11 @@ classes, and the smoke treats them differently:
   test, is ``bitwise_ok``. A shape's attention-kernel messages are not an error when the check
   passed for that shape (:func:`attention_kernel_error`); they are when it found the shape not
   reproducible, has no record of it, or did not run (a CPU smoke runs no check: torch's CPU
-  kernel is a different one, so on the CPU the module checks its own plumbing only).
+  kernel is a different one, so on the CPU the module checks its own plumbing only). The check
+  measures the grid phases' shapes only (P2-P6), so nothing could clear a message of a P1 pilot
+  shape: a CUDA smoke of P1 is refused before anything starts (``SmokeRefused``; P1 is
+  complete, G3 passed). The CPU rehearsal of P1 still runs, and there the message stays an
+  error.
 * ``other`` (the generic "does not have a deterministic implementation", or an event written
   before the classes existed): always a shape error, as before.
 
@@ -1370,6 +1374,15 @@ def run_smoke(
         raise SmokeRefused(f"device must be one of {DEVICES}, got {device!r}")
     if not 1 <= steps <= run.SMOKE_STEPS_MAX:
         raise SmokeRefused(f"steps must be 1..{run.SMOKE_STEPS_MAX}, got {steps}")
+    if device == "cuda" and phase not in sdpa_check.GRID_PHASES:
+        # 06 §7.2: only a measured, reproducible record of a shape clears its attention-kernel
+        # messages, and the SDPA check measures the grid phases' shapes only
+        raise SmokeRefused(
+            f"a CUDA smoke of {phase} is refused: P1 is complete (G3 passed); its pilot shapes "
+            "are not in the SDPA-measured grid set "
+            f"({', '.join(sdpa_check.GRID_PHASES)}), so nothing could clear their "
+            "attention-kernel messages (06 §7.2). The CPU rehearsal (--device cpu) still runs"
+        )
     commit = q.git_head(REPO_ROOT)
     root = repo_path(runs_root) if runs_root is not None else (
         REPO_ROOT / SMOKE_RUNS / f"{phase}-{commit[:12]}"

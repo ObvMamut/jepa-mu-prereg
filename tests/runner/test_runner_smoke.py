@@ -1133,6 +1133,66 @@ def test_attention_kernel_warnings_need_the_phase_sdpa_check(tmp_path, monkeypat
     assert not torch.cuda.is_initialized()
 
 
+P1_REFUSAL = "P1 is complete (G3 passed); its pilot shapes are not in the SDPA-measured grid set"
+
+
+def test_a_p1_attention_kernel_message_is_never_cleared_without_a_measured_record(
+    tmp_path, monkeypatch, capsys
+):
+    """06 §7.2: the SDPA bitwise check measures the grid's shapes (P2-P6) only, so nothing could
+    clear an attention-kernel message of a P1 pilot shape. A CUDA smoke of P1 is therefore
+    refused up front, in the library and by the tool (exit 2), before any child or file; the CPU
+    P1 rehearsal still runs, and there the message stays an error. No record without a measured,
+    reproducible run of that very shape clears it: no check (the CPU), a check that did not run,
+    a record with no shapes whatever it claims (a "not applicable" one included), another
+    shape's record, or a skipped or errored record of the shape."""
+    monkeypatch.setattr(smoke, "launch_child", _must_not_run)
+    monkeypatch.setattr(smoke, "run_preflight_child", _must_not_run)
+    root, out = tmp_path / "runs" / "smoke" / "p1-cuda", tmp_path / "p1-cuda.json"
+    with pytest.raises(smoke.SmokeRefused) as e:
+        smoke.run_smoke("p1", device="cuda", shapes=[("forda", "b1", "jepa")], runs_root=root,
+                        out=out, determinism_runner=_must_not_run,
+                        sdpa_runner=_must_not_run)  # fmt: skip
+    assert P1_REFUSAL in str(e.value) and "--device cpu" in str(e.value)
+    assert not root.exists() and not out.exists()
+    tool = _load("tool_smoke_p1", REPO / "tools" / "smoke.py")
+    assert tool.main(["--phase", "p1", "--device", "cuda", "--i-confirm-gpu"]) == 2
+    assert P1_REFUSAL in capsys.readouterr().err
+
+    record = {"count": 2, "messages": [FLASH], "attention_kernel": 2, "other": 0}
+    shape = ("forda", "b1", "jepa")
+    unmeasured = {
+        "no check (the CPU)": None,
+        "not run": smoke._sdpa_not_run("the smoke stopped at x (a refusal)"),
+        "not applicable": {"passed": True, "not_applicable": "p1 has no grid shapes",
+                           "shapes": [], "not_ok": [], "errors": []},
+        "another shape's": {"passed": True, "shapes": [_sdpa_rec("sc35__b1__jepa")],
+                            "not_ok": [], "errors": []},
+        "skipped": {"passed": True, "shapes": [_sdpa_rec("forda__b1__jepa", status="skipped")],
+                    "not_ok": [], "errors": []},
+        "errored": {"passed": False, "shapes": [_sdpa_rec("forda__b1__jepa", status="error")],
+                    "not_ok": [], "errors": ["forda__b1__jepa: RuntimeError: boom"]},
+    }  # fmt: skip
+    for name, sdpa in unmeasured.items():
+        err = smoke.attention_kernel_error(record, shape, sdpa)
+        assert err is not None and err.startswith("determinism warnings: 2 attention_kernel"), name
+
+    monkeypatch.setattr(smoke, "BUDGET", tmp_path / "budget.csv")
+    monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
+    monkeypatch.setattr(smoke, "run_probe_child", _fake_probe_child())
+    _fake_attempts(monkeypatch, tmp_path, {TIMING: [(FLASH, "attention_kernel")]})
+    cpu = smoke.run_smoke("p1", device="cpu", shapes=[shape],
+                          runs_root=tmp_path / "runs" / "smoke" / "p1-cpu",
+                          out=tmp_path / "p1-cpu.json", determinism_runner=_must_not_run,
+                          sdpa_runner=_must_not_run)  # fmt: skip
+    (s,) = cpu["shapes"]
+    assert s["determinism_warnings"]["attention_kernel"] == 1
+    (err,) = s["errors"]
+    assert err.startswith("determinism warnings: 1 attention_kernel") and "CUDA only" in err
+    assert cpu["sdpa_bitwise"] is None and cpu["pass"] is False
+    assert not torch.cuda.is_initialized()
+
+
 def _fake_trained(self, res) -> bool:
     """A ``_Smoke.train`` stand-in: a clean shape, ready for the probe step (nothing runs)."""
     res.run_dir.mkdir(parents=True)
@@ -1172,15 +1232,17 @@ def _fake_probe_child(calls: list | None = None):
 def test_run_smoke_cuda_path_requires_the_determinism_test(tmp_path, monkeypatch):
     """``run_smoke`` on CUDA runs the determinism step and then the SDPA bitwise check after the
     shapes and the probe child, records both and passes only if both passed; on the CPU it
-    records null for both and runs neither. The preflight, the shapes, the probe child and both
-    steps' children are fakes, so ``"cuda"`` stays a string."""
+    records null for both and runs neither. A grid phase (P4), because only a grid phase has
+    shapes for the SDPA check (P1: the not-applicable test above). The preflight, the shapes,
+    the probe child and both steps' children are fakes, so ``"cuda"`` stays a string."""
     monkeypatch.setattr(smoke, "BUDGET", tmp_path / "budget.csv")  # never the repository's ledger
     monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
     monkeypatch.setattr(smoke._Smoke, "train", _fake_trained)
     probes: list = []
     monkeypatch.setattr(smoke, "run_probe_child", _fake_probe_child(probes))
-    smoke_root, shape = tmp_path / "runs" / "smoke", [("forda", "b1", "jepa")]
-    sdpa_ok, sdpa_bad = [_sdpa_rec("forda__b1__jepa")], [_sdpa_rec("forda__b1__jepa", ok=False)]
+    smoke_root, shape = tmp_path / "runs" / "smoke", [("sc35", "b1", "jepa")]
+    base = {t.shape: t.row.run_id for t in smoke.smoke_targets("p4")}[shape[0]]
+    sdpa_ok, sdpa_bad = [_sdpa_rec("sc35__b1__jepa")], [_sdpa_rec("sc35__b1__jepa", ok=False)]
     cases = (
         ("ok", _fake_pytest(0), sdpa_ok, True),
         ("bad", _fake_pytest(1), sdpa_ok, False),
@@ -1188,7 +1250,7 @@ def test_run_smoke_cuda_path_requires_the_determinism_test(tmp_path, monkeypatch
     )
     for name, runner, sdpa_shapes, want in cases:
         out = tmp_path / f"{name}.json"
-        result = smoke.run_smoke("p1", device="cuda", shapes=shape, runs_root=smoke_root / name,
+        result = smoke.run_smoke("p4", device="cuda", shapes=shape, runs_root=smoke_root / name,
                                  out=out, determinism_runner=runner,
                                  sdpa_runner=_fake_sdpa(shapes=sdpa_shapes))  # fmt: skip
         assert result["pass"] is want, name
@@ -1214,16 +1276,16 @@ def test_run_smoke_cuda_path_requires_the_determinism_test(tmp_path, monkeypatch
                         "jepa_mu.runner.smoke"]  # fmt: skip
     assert _probe_args(argv) == (
         {"--device": "cuda", "--out": str(smoke_root / "ok" / "probe" / "result.json")},
-        [str(smoke_root / "ok" / TIMING)],
+        [str(smoke_root / "ok" / base)],
     )
     assert env == q.child_env(q.git_head(REPO), device="cuda")  # the children's environment
     for name in ("determinism-gpu", "sdpa-bitwise"):  # an earlier smoke's
         (smoke_root / f"again-{name}" / name).mkdir(parents=True)
         with pytest.raises(smoke.SmokeRefused, match=f"{name} already exists"):
-            smoke.run_smoke("p1", device="cuda", shapes=shape,
+            smoke.run_smoke("p4", device="cuda", shapes=shape,
                             runs_root=smoke_root / f"again-{name}", out=tmp_path / "x.json",
                             determinism_runner=_must_not_run, sdpa_runner=_must_not_run)  # fmt: skip
-    result = smoke.run_smoke("p1", device="cpu", shapes=shape, runs_root=smoke_root / "c",
+    result = smoke.run_smoke("p4", device="cpu", shapes=shape, runs_root=smoke_root / "c",
                              out=tmp_path / "cpu.json", determinism_runner=_must_not_run,
                              sdpa_runner=_must_not_run)  # fmt: skip
     assert result["determinism_gpu"] is None and result["sdpa_bitwise"] is None
@@ -1236,14 +1298,14 @@ def test_run_smoke_cuda_path_requires_the_determinism_test(tmp_path, monkeypatch
 
     monkeypatch.setattr(smoke._Smoke, "train", refused)
     monkeypatch.setattr(smoke, "run_probe_child", _must_not_run)  # nothing trained: no child
-    result = smoke.run_smoke("p1", device="cuda", shapes=[("forda", "b1", "jepa")],
+    result = smoke.run_smoke("p4", device="cuda", shapes=shape,
                              runs_root=smoke_root / "r", out=tmp_path / "r.json",
                              determinism_runner=_must_not_run, sdpa_runner=_must_not_run)  # fmt: skip
     det, sdpa = result["determinism_gpu"], result["sdpa_bitwise"]
     assert result["pass"] is False and det["passed"] is False and det["wall_s"] is None
-    assert det["errors"] == [f"not run: the smoke stopped at {TIMING} (a refusal)"]
+    assert det["errors"] == [f"not run: the smoke stopped at {base} (a refusal)"]
     assert (sdpa["passed"], sdpa["wall_s"], sdpa["shapes"]) == (False, None, [])
-    assert sdpa["errors"] == [f"not run: the smoke stopped at {TIMING} (a refusal)"]
+    assert sdpa["errors"] == [f"not run: the smoke stopped at {base} (a refusal)"]
     assert not torch.cuda.is_initialized()
 
 
@@ -1501,7 +1563,8 @@ def test_ctrl_c_mid_child_kills_its_group_and_writes_the_partial_result(
     grandchild in its group): the group is killed and gone, the partial result is written
     (``aborted``, ``pass`` false, the first shape ``aborted``, the second ``not run``), and the
     interrupt propagates. On CUDA the cut-short attempt is still one ledger row and the
-    determinism test is recorded as not run. ``"cuda"`` reaches only fakes."""
+    determinism test and the SDPA check are recorded as not run. The CPU variant smokes P1, the
+    CUDA one P4 (a CUDA smoke of P1 is refused up front). ``"cuda"`` reaches only fakes."""
     monkeypatch.setattr(smoke, "BUDGET", tmp_path / "budget.csv")
     monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
     monkeypatch.setattr(smoke, "run_probe_child", _must_not_run)
@@ -1525,9 +1588,14 @@ def test_ctrl_c_mid_child_kills_its_group_and_writes_the_partial_result(
 
     monkeypatch.setattr(smoke, "time", Interrupting)
     out = tmp_path / "out.json"
+    if device == "cpu":
+        phase, shapes = "p1", [("forda", "b1", "jepa"), ("adult", "b3", "sup")]
+    else:
+        phase, shapes = "p4", [("sc35", "b1", "jepa"), ("sc35", "b1", "sup")]
+    first_run = {t.shape: t.row.run_id for t in smoke.smoke_targets(phase)}[shapes[0]]
     with pytest.raises(KeyboardInterrupt):
-        smoke.run_smoke("p1", device=device, steps=4, shapes=[("forda", "b1", "jepa"),
-                        ("adult", "b3", "sup")], runs_root=tmp_path / "runs" / "smoke" / "x",
+        smoke.run_smoke(phase, device=device, steps=4, shapes=shapes,
+                        runs_root=tmp_path / "runs" / "smoke" / "x",
                         out=out, determinism_runner=_must_not_run,
                         sdpa_runner=_must_not_run)  # fmt: skip
     pgid = int(pid_file.read_text())
@@ -1545,7 +1613,9 @@ def test_ctrl_c_mid_child_kills_its_group_and_writes_the_partial_result(
         for step in ("determinism_gpu", "sdpa_bitwise"):
             assert result[step]["errors"] == ["not run: the smoke was aborted (KeyboardInterrupt)"]
         rows = budget._ledger(ledger).read()
-        assert [(r["note"], r["outcome"]) for r in rows] == [(f"{TIMING} child 1", "interrupted")]
+        assert [(r["note"], r["outcome"]) for r in rows] == [
+            (f"{first_run} child 1", "interrupted")
+        ]  # fmt: skip
     else:
         assert result["determinism_gpu"] is None and result["sdpa_bitwise"] is None
         assert not ledger.exists()
@@ -1594,7 +1664,7 @@ def pytest_child(argv, env, log):
     return 0
 
 def sdpa_child(argv, env, log):  # never the real one: on CUDA it would use the GPU
-    rec = {"id": "forda__b1__jepa", "pool_slug": "forda", "backbone": "b1", "arm": "jepa",
+    rec = {"id": "sc35__b1__jepa", "pool_slug": "sc35", "backbone": "b1", "arm": "jepa",
            "status": "ran", "bitwise_ok": True, "distinct_hashes": 1, "isolated_sdpa_ok": True,
            "warnings": []}
     doc = {"shapes": [rec], "summary": {"errors": []}, "exit_code": 0}
@@ -1610,11 +1680,11 @@ real = smoke.run_smoke
 
 def seamed(phase, *, device, steps):
     return real(phase, device=device, steps=steps, runs_root=tmp / "runs" / "smoke" / "fp",
-                shapes=[("forda", "b1", "jepa"), ("adult", "b3", "sup")],
+                shapes=[("sc35", "b1", "jepa"), ("sc35", "b1", "sup")],
                 out=tmp / "out.json", determinism_runner=pytest_child, sdpa_runner=sdpa_child)
 
 smoke.run_smoke = seamed
-rc = tool.main(["--phase", "p1", "--device", "cuda", "--i-confirm-gpu"])
+rc = tool.main(["--phase", "p4", "--device", "cuda", "--i-confirm-gpu"])
 print(json.dumps({"rc": rc, "at_import": at_import, "at_end": torch_mods(),
                   "pass": json.loads((tmp / "out.json").read_text())["pass"]}))
 """
@@ -1622,8 +1692,8 @@ print(json.dumps({"rc": rc, "at_import": at_import, "at_end": torch_mods(),
 
 def test_the_smoke_process_never_imports_torch(tmp_path):
     """The reviewer's footprint check: a fresh ``python -I`` imports ``tools/smoke.py`` and
-    ``runner.smoke``, and drives a whole CUDA smoke through the tool (preflight, shapes, probe
-    child and determinism test faked) to a pass. Not one ``torch`` module is loaded, so this
+    ``runner.smoke``, and drives a whole CUDA smoke of a grid phase through the tool (preflight,
+    shapes, probe child, determinism test and SDPA check faked) to a pass. Not one ``torch`` module is loaded, so this
     process can hold no CUDA context while its children preflight (PF10)."""
     r = subprocess.run([sys.executable, "-I", "-c", FOOTPRINT, str(tmp_path)], cwd=REPO,
                        capture_output=True, text=True, timeout=120, check=False)  # fmt: skip

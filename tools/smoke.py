@@ -10,7 +10,11 @@ resume-determinism test (``pytest -m gpu tests/train/test_train_resume.py``, dig
 the SDPA bitwise check of the phase's shapes (``runner.sdpa_check``, 06 §7.2), and the smoke
 passes only if both pass too::
 
-    uv run --frozen --offline python -I tools/smoke.py --phase p1 --i-confirm-gpu
+    uv run --frozen --offline python -I tools/smoke.py --phase p5 --i-confirm-gpu
+
+That check measures the grid phases' shapes only (P2-P6), so a CUDA smoke of P1 is refused
+before anything starts (exit 2): P1 is complete (G3 passed), and nothing could clear its pilot
+shapes' attention-kernel messages. ``--phase p1 --device cpu``, the CPU rehearsal, still runs.
 
 Every child goes through the real preflight PF01-PF11, and before it creates anything the smoke
 runs that preflight once for its first shape (``runner.run <run> --preflight-only``). Before

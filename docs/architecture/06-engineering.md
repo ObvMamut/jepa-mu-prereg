@@ -850,7 +850,12 @@ flowchart TD
     shape, so counting it would fail every smoke on a message that is, here, harmless.
     Ignoring it would leave the attention shapes with no determinism evidence beyond the two
     GPU-test configs. A CPU smoke runs no SDPA check (the CPU kernel is a different one), so
-    there an attention-kernel message stays an error.
+    there an attention-kernel message stays an error. A CUDA smoke of P1 is refused up front
+    (`SmokeRefused`, exit 2, nothing created), because the check measures the grid phases'
+    shapes only (P2–P6): P1 is complete (G3 passed) and its pilot shapes are not in the
+    SDPA-measured grid set, so nothing could clear their attention-kernel messages, and
+    recording the check as "not applicable" instead would clear them with no measurement, the
+    very hole this check closes; the CPU rehearsal of P1 still runs.
   - *History, disclosed (gate ledger Entry 16, open items).* Until Task X100 the capture
     matched the generic wording only, so the attention kernel's message was never recorded:
     every smoke before the fix (P1–P4) reported 0 determinism warnings while being blind at
