@@ -2107,3 +2107,269 @@ its review item.
     - *The projection.* The gate's disk projection now prices what a collected run keeps. On the
       committed L0-A queues, from an empty `runs/`, the grid's 366 runs come to 26.1 GB instead
       of 50.8 GB, a saving of 24.6 GB.
+
+## Adjudications 2026-11-30 (paper-drafts review)
+
+*Why this section exists.* Refreshing the paper's Methods draft against the frozen and as-built
+design turned up places where two documents disagree. They are listed in
+`docs/paper/drafts/reports/2026-11-30-methods-refresh-log.md` §3, plus a fifth from the
+determinism-capture fix. Each one is sorted into one of two kinds:
+
+- **(a) a wording inconsistency.** The implemented behaviour matches the binding text under
+  its decided reading, and only a lower-ranked document says something else. The ruling
+  names the binding reading and why it binds, and makes the smallest edit that stops the
+  lower document from contradicting it.
+- **(b) a real deviation.** The implementation departs from a binding text. That is
+  **ESCALATE**: the entry says what deviates, which runs it touches and whether it could
+  have moved a result, and nothing is resolved here. The user decides.
+
+*The authority used.* This follows `00-PROJECT.md` §6. The pre-registration
+(`prereg/preregistration.md`, "pr") and amendment 1
+(`prereg/amendment-1-g3-grid-freeze.md`, "am1") outrank every spec. The decided readings are
+am1's 30 frozen readings (verbatim in `analysis.frozen.READINGS`) and this report. `prereg/`
+is never edited: where the prereg's own text disagrees with itself, the entry records the
+reading, and the file stays as filed. Line numbers are those of `paper/drafts-r2` at
+`a24e174`, before this section's own edits to 03 and 07, which are cited by section.
+
+| # | Conflict | Kind | Binding reading | Edit made |
+|---|---|---|---|---|
+| ADJ-1 | Which fields each config layer holds | (a) | am1 RD-C4 | none here; 05 and 06 follow-ups listed |
+| ADJ-1b | Where a derived file's sha256 is recorded (found while checking ADJ-1) | **(b) ESCALATE** | none filed | none |
+| ADJ-2 | 03 §1b.3: how val is made | (a) | pr §10.7, "The validation split" | 03 §1b.3 preamble; 03 Flag 42 |
+| ADJ-3 | 07 D4's "nearly true" against the filed δ_dec | (a) | pr §4.1 D4 and §4.4 | 07 D4; 07 Flag 41 |
+| ADJ-4 | The I.8 readout: "report-only" or an exploratory secondary | (a) | the user's P0 decision (pr §16.3, §10.6), am1 RD-B8 | 07 symbol table and D9; 07 Flag 42 |
+| ADJ-5 | 06 §6.2's per-run record of non-deterministic ops | (a), by the user's ruling at gate-ledger Entry 16 | Entry 16 | none: 06 waits for `fix/det-capture` |
+
+### ADJ-1. The scope of the two config layers — (a)
+
+- **The disagreement.**
+  - pr §10.7 A05 (l.2083–2089) says G3 freezes `configs/runs/*.yaml` "with every field
+    except `lr` and `compute_cap_gpu_s`". Read literally, a sweep point's `lr` and the
+    anchor's 1e-3 would also live in derived files.
+  - A05's next sentence says the derived files hold "(the sweep winner; cap_S)". Its *Why* says
+    the two values "exist only mid-grid". A sweep point's lr and the anchor's lr are neither
+    a winner nor mid-grid. So A05 contradicts itself.
+- **The binding reading: RD-C4** (am1 l.264–270). The frozen layer holds every value known at
+  G3, including each sweep point's lr and the anchor's 1e-3. A derived file holds only what
+  appears mid-grid: a P final's winning `lr`, an S sweep point's `compute_cap_gpu_s`, and an
+  S final's `lr` and `compute_cap_gpu_s`.
+- **Why it binds.**
+  - RD-C4 is one of the 30 readings that am1 files verbatim. The user approved am1 at
+    gate-ledger Entry 12 (2026-11-20); the readings were confirmed under the user's
+    delegation (Entry 9). Am1 is later than pr, it is part of the pre-registration record,
+    and it was put to the user as this exact question (`phase3-user-review.md`, "RD-C4").
+  - It also takes A05's own *Why* at its word. A value known at G3 is stronger evidence
+    inside the G3 manifest than in a side file written later.
+- **The implementation complies.** This was checked on the files, read-only, in the main
+  checkout.
+  - `runner.grid._cell_runs` puts `SWEEP_LRS[x]` in each sweep point's config, `ANCHOR_LR`
+    in each anchor's and `None` in each final's `lr`. No grid config sets
+    `compute_cap_gpu_s`, so it is null in the frozen layer.
+  - `runner.resolve.required_derived` lists the derived keys by kind and arm.
+    `merge_derived` fills a frozen null only. `runner.sweep._prepare_derived` refuses a
+    derived file for any run that takes none.
+  - The committed configs agree:
+    - `p2-forda-b1-jepa-s0-lrA` has `lr: 0.0003`;
+    - `p2-forda-b1-jepa-s0` has `lr: null`;
+    - `p6-cifar100-b1-jepa-s0` has `lr: 0.001`.
+  - `configs/derived/` holds 120 files, 90 for P2 and 30 for P3: 36 P finals, 24 S sweep
+    points and 60 S finals. None is for a P sweep point, an anchor or Arm R.
+- **Edits.**
+  - pr stays as filed.
+  - Methods already follows RD-C4.
+  - Two specs repeat A05's literal clause and should each gain a pointer to RD-C4: 05 §3
+    l.234–239 and 06 §7.3 l.891–894. Neither is edited here.
+    - 05 is outside this review's file list.
+    - 06 waits until `fix/det-capture` merges. That branch rewrites much of 06 and
+      appends Flag 28 at the end, where a new flag would collide.
+
+### ADJ-1b. Where a derived file's sha256 is recorded — **ESCALATE** (b)
+
+This is not one of the five conflicts. It turned up while checking ADJ-1, and no filed reading
+covers it.
+
+- **The deviation.**
+  - pr defines "Ledger" as `results/gate-ledger.md` (l.83). A05 (l.2085–2087) says each
+    derived file's sha256 "is recorded in the ledger when written". It also says the
+    preflight checks each derived file "against its ledger record".
+  - As built, `runner.sweep.write_derived` records the sha256 in `results/derived.csv` when
+    the file is written. Each row holds the run id, sha256, fields, writer, UTC time and an
+    `inputs_sha256`. Preflight PF07b checks the file against that row (02 §4.2, item 4,
+    "The two layers"; 06 §7.3, PF07b).
+  - The gate ledger holds no derived sha256. Entries 15 and 16 cite the commits that hold
+    the derived layer (`193490a`, `d7b0f04`).
+  - The choice was an engineering one: phase-2 digest 06 item K9 ("PROPOSED
+    `results/derived.csv` machine record, cited by the ledger") and phase-3 digest D G-11
+    ("A CSV, because a markdown ledger cannot be machine-checked"). It is not one of am1's
+    readings, and no user ruling on it was found. RD-C4's filed text calls the derived files
+    "ledger-hashed" but does not say which ledger.
+- **The runs it touches.** Every run that has a derived file: the P finals, S sweep points
+  and S finals.
+  - So far that is the 120 files of P2 and P3.
+  - P4 adds its own as its `lrsel` and `cap` rows run, and P5 follows.
+  - P1 (before G3), the P sweeps, the anchor and Arm R have no derived file.
+- **Could it have influenced a result?** No.
+  - Where a hash is kept changes no value. Each derived value is written once and carries
+    the hash of its inputs, so it can be re-derived from the sweep and cap records.
+  - PF07b's check is as strict as a ledger lookup would be. `derived.csv` is committed with
+    each phase's records, as the ledger is committed at each phase gate.
+  - The open question is only whether the as-built record is the one the frozen text names.
+- **What the user is asked.**
+  - One option is to record a reading that `results/derived.csv`, cited by the gate-ledger
+    entries, is A05's "ledger record".
+  - The other is to have the derived sha256s transcribed into the gate ledger, for
+    instance at each phase gate.
+  - Until then, Methods l.1041–1042 ("each derived file's hash is recorded in the ledger
+    when it is written") is accurate only under the first option, and should not be
+    finalised.
+
+### ADJ-2. 03 §1b.3 and the validation splits — (a)
+
+- **The disagreement.** 03 §1b.3's preamble said "val is never published and is carved from
+  the published train split by R7". The table below it, §2.2 and §4 say otherwise:
+  - SpeechCommands uses the official `validation_list.txt` (9,981 clips), a published val
+    split;
+  - AudioMNIST publishes no split at all, and its val is an 8-speaker block of 4,000 clips;
+  - the tabular sets publish no split, and R7 carves test and then val from all rows.
+- **The binding reading.** pr §10.7, "The validation split" (l.1977–1981), says the val split
+  "is 03 §4's" and lists the rules:
+  - a stratified 10% of the published train split, `rng(0)`, for time series and the anchor;
+  - the official list files for SpeechCommands;
+  - the speaker-disjoint 8-speaker block for AudioMNIST;
+  - the stratified 90/10 split of the 80% train pool for tabular.
+
+  ED §1 agrees: SpeechCommands uses its official lists, and AudioMNIST has a pinned
+  speaker-disjoint split.
+- **The implementation complies.**
+  - `data/speech.py` reads `validation_list.txt` and `testing_list.txt`.
+  - `data/audiomnist.speaker_split` assigns 12 test, 8 val and 40 train speakers.
+  - The manifests' `split_counts` match: `sc35` val 9,981, `audiomnist` val 4,000, `forda`
+    360, `adult` 3,907, `cifar100` 5,000.
+- **The edit.** The preamble now lists the val rule by what each source publishes, and it
+  points to §4 and to pr §10.7. It changes no split, count, index file or hash. 03 Flag 42
+  records it.
+
+### ADJ-3. 07 D4's data-side expectation against the filed residuals — (a)
+
+- **The disagreement.** 07 D4's *Why* said the shared-basis assumption "*is* nearly true" on
+  the data side. The residuals P0 filed (`prereg/predictions-v1.csv`, `decoupling_residual`;
+  one value per dataset, because δ_dec has no predictor input) are:
+  - Jannis 0.031 and Helena 0.043, the only small ones;
+  - Adult 0.161, FordA 0.180, ElectricDevices 0.215, SpeechCommands 0.265, AudioMNIST 0.306
+    and PenDigits 0.360;
+  - the CIFAR-100 anchor 0.475.
+- **Why this is (a), not (b).** The binding text is pr §4.1's D4 row and §4.4.
+  - It pins the rule: Σ₁₁ = Σ ⊙ P, Σ_X1 = Σ·diag(ρ), `eigh(Σ₁₁)`, c_k = v_kᵀΣ_X1v_k,
+    r_k = |c_k|/a_k.
+  - It files δ_dec as a column. It sets no threshold on it, attaches no expectation to it,
+    and makes no rule depend on it.
+  - The code computes and files δ_dec as specified (`mu/spectrum.py`), and no analysis
+    module reads it.
+  - So nothing that was implemented departs from anything binding. What failed is a
+    rationale in a lower-ranked spec: a forecast, not a pin.
+  - The rule's own justification is the pairing argument: the diagonal keeps each c_k with
+    its a_k when the basis is only approximate. That argument does not depend on how small
+    δ_dec is. A large δ_dec weakens how closely the estimate tracks the theory's c_k, and
+    that is what threat C6 discloses.
+- **The edit.**
+  - 07 D4 has a dated post-P0 bullet with the filed values. It says the rule is frozen and
+    unchanged, and that the paper discloses the gap as threat C6.
+  - The D4/D5 note now calls the data-side mismatch "partial" instead of "small".
+  - The bullet does not compare δ_dec with the paper's Table 6 commutator, because they are
+    different measures. The Table 6 value is still relied on through 07 and was not
+    re-checked against the paper here.
+  - 07 Flag 41 records it.
+
+### ADJ-4. The status of the I.8 readout — (a)
+
+- **The disagreement.**
+  - "Report-only" appears in pr §13's I.8 paragraph (l.2436–2438) and in 07: the symbol
+    table, the §3 diagram, D8, D9, D15, §5.2, §8 item 2, Appendix A and Flag 24.
+  - "An exploratory secondary" appears in pr §7 (l.1532–1536), pr §10.6 (l.1924–1932), pr
+    §13's closing paragraph (l.2466–2469), pr §16.3, pr §15 row C2 (l.2662), am1 RD-B8
+    (l.224–230) and 04 §7.5. There it gets a within-domain Spearman with d and a CI from
+    analysis id 7.
+- **The binding reading: an exploratory secondary.** It has no threshold, no verdict, never
+  enters `trigger_fires`, the smoke pair, θ\* or any H1–H5 test, and is never promoted.
+- **Why it binds.**
+  - "Report-only" is the 2026-11-09 ruling (07 §8 item 2). The user's P0 decision came
+    later (2026-11-18T16:05:06Z, pr §16.3) and explicitly added the exploratory secondary.
+    Pr records that decision in §7, §10.6, §13's closing paragraph, §15 C2 and §16.3.
+  - Am1's RD-B8 then fixed how it is reported.
+  - The two labels agree on everything that matters for inference: neither lets the
+    readout into a test. So the later, specific decision governs the label. The exclusion
+    list in pr §13's "report-only" sentence stays binding word for word.
+- **The implementation complies.**
+  - `analysis.robustness.frac_eq` implements RD-B8, with a Spearman and a CI and no verdict.
+  - The scorecard labels it exploratory.
+  - `mu.aggregate.degeneracy_report`'s trigger reads `frac_unstable`, never the `_eq`
+    fields.
+- **The edit.**
+  - 07's symbol-table row and D9's heading now give both statuses.
+  - D9 has a *Status* bullet that says how to read the "report-only" labels that remain,
+    each of which records the 2026-11-09 filing.
+  - 07 Flag 42 records it.
+  - pr §13 stays as filed.
+
+### ADJ-5. 06 §6.2 and the record of non-deterministic ops — (a), by the user's ruling
+
+- **The disagreement.** 06 §6.2 (l.627–632) says each warn-only determinism warning "is
+  captured once into `events.jsonl`, so we have a per-run record". For P1–P4 that is false
+  for the only such warning that occurred.
+  - `train/loop.py:209` matched only PyTorch's generic wording. The fused attention
+    backward's message, "Flash Attention defaults to a non-deterministic algorithm…",
+    reached only the child's stderr, which the queue appends to `runs/<id>/child.log`.
+  - The fix on `fix/det-capture` (06 Flag 28 and 99 §10.6 item 45 on that branch) records it
+    in `events.jsonl` as `warning_kind: attention_kernel` from P5 on, and no longer in
+    `child.log`.
+- **Why this is (a).**
+  - No text that outranks 06 requires the record. Searches for determinism, the
+    deterministic-algorithms settings, `events.jsonl` and `child.log` find no such
+    requirement in pr, am1 or the rank 1–4 files: pr §14 covers only the μ pipeline's
+    determinism.
+  - So this was an implementation-vs-spec defect, not a departure from the pre-registration.
+  - It has already been put to the user, who ruled at gate-ledger Entry 16 (2026-11-21):
+    "Fix during P4, no amendment". It is an evidence fix, merged after P4 and before the P5
+    smoke, and disclosed in the paper.
+  - Under that ruling, 06 §6.2 reads as follows:
+    - the per-run record is the run's `child.log` for P1–P4, one line per attempt;
+    - it is `events.jsonl` from P5 on.
+
+    The as-built system matches that reading. Nothing is resolved here that the user had
+    not already decided. If the controller counts 06 itself as the binding text, this entry
+    is (b), already escalated and ruled; the facts below are the ones an escalation would
+    carry.
+- **The runs it touches.** Checked read-only on 2026-11-30 by grepping every
+  `runs/*/child.log` and `events.jsonl`.
+  - The attention message is in the `child.log` of every Arm P run, whose predictor uses
+    attention, and of every B1 (ViT) Arm S run. It is in no B2 or B3 Arm S run, no Arm R
+    run and no CPU row. By phase:
+    - P1: 43 of 61 runs (27 Arm P, 16 Arm S);
+    - P2: 66 of 162 (45 Arm P, 21 Arm S);
+    - P3: 22 of 54 (15 Arm P, 7 Arm S);
+    - P4, which is running: every run started so far, 3 of 3.
+  - A resumed run has one line per attempt. `p2-elecdev-b3-jepa-s0`, resumed after the
+    Entry 14 power-off, has 2.
+  - No `child.log` holds any other determinism message, and no `events.jsonl` holds a
+    determinism event. So the attention backward is the whole non-deterministic residue
+    that P1–P4 recorded.
+- **Could it have influenced a result?** Not through the record.
+  - Where a warning is logged changes no computation. The fix's CPU before/after check
+    found the model, optimizer and RNG state bitwise identical (06 Flag 28 on the branch).
+  - The kernel the message describes was measured on 2026-11-21: all 34 grid attention
+    shapes were bitwise identical over 10 repeats, and the negative control was detected
+    (Entry 16).
+  - That measurement does not cover P1's pilot shapes. P1 fed the G2 and G3 gates, and
+    `results/results.csv` holds no P1 row, so no P1 run enters an H1–H5 statistic.
+  - The smokes' blind "0 determinism warnings" is 06 §7.2's matter, ruled at the same entry.
+- **The edit.** None in 06 now. Once `fix/det-capture` has merged, 06 §6.2's `warn_only`
+  bullet should gain a sentence on the record before and after the fix:
+  - for P1–P4 the capture matched only the generic wording, so the attention backward's
+    message is in each run's `child.log` (one line per attempt) and `events.jsonl` has no
+    `determinism_warning`;
+  - from P5 on it is an `events.jsonl` event with `warning_kind: attention_kernel`, no longer
+    in `child.log`;
+  - an audit of P1–P4 reads `child.log`.
+
+  That edit adds a 06 flag citing this entry. The paper's disclosure (Entry 16) should name
+  `child.log` as the P1–P4 record.
