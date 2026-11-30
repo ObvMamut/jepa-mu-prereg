@@ -132,11 +132,16 @@ classes, and the smoke treats them differently:
   before the classes existed): always a shape error, as before.
 
 The check's record is ``sdpa_bitwise: {passed, shapes, not_ok, wall_s, errors, exit_code,
-result, log}``: one compact record per checked shape (its ``bitwise_ok``, distinct hashes,
-isolated attention tests, profiled SDPA op names, peak VRAM and warnings; the full record
-stays in ``result``), ``not_ok`` the shapes that ran and were not reproducible. ``passed``
-needs exit 0, a readable result with at least one shape, no errored shape and an empty
-``not_ok``; the smoke passes only if it passed. On CUDA its wall time is one ledger row
+result, log, environment, notes}``: one compact record per checked shape (its ``bitwise_ok``,
+distinct hashes, isolated attention tests, profiled SDPA op names, peak VRAM and warnings; the
+full record stays in ``result``), ``not_ok`` the shapes that ran and were not reproducible,
+and the measurement's torch / CUDA build, GPU, warn-only flag, enabled SDPA backends and commit
+(``environment``) plus the module's notes, so the committed smoke record shows what gave the
+pass. ``passed`` needs exit 0, a readable result whose shapes are a list of records, at least
+one shape, no errored shape and an empty ``not_ok``, and on CUDA the conditions the clearance
+rests on, read from the result rather than trusted from the argv: device ``cuda``, this phase
+alone, at least 10 repeats, no batch override, every shape at its config's real batch. The
+smoke passes only if it passed. On CUDA its wall time is one ledger row
 (``cuda_gpu_s`` 0, as for the determinism test); on the CPU it is ``null``. It is not run when a
 child refused. This changes what the smoke judges, not what any run computes: ``train.loop``
 only routes warnings, and sets no flag and picks no backend.
@@ -671,6 +676,10 @@ _SDPA_SHAPE_KEYS = (
     "batch", "batch_is_real", "isolated_sdpa_ok", "sdpa_ops_profiled", "peak_vram_mib",
 )  # fmt: skip
 _SDPA_ISO_KEYS = ("q_shape", "dtype", "backend_choice", "distinct_hashes", "bitwise_ok")
+# The measurement's environment the smoke keeps (review M13): which build, GPU and attention
+# flags gave the result, in the committed smoke record (the check's own result is under runs/).
+_SDPA_ENV_KEYS = ("torch", "torch_cuda", "gpu", "deterministic_warn_only", "sdp_enabled",
+                  "git_head")  # fmt: skip
 
 
 def sdpa_command(device: str, phase: str, out: Path) -> list[str]:
@@ -709,6 +718,30 @@ def _sdpa_ok(r: Mapping) -> bool:
     )
 
 
+def _cuda_conditions(doc: Mapping, phase: str, shapes: Sequence[Mapping]) -> list[str]:
+    """The conditions a CUDA clearance rests on, read from what the check recorded rather than
+    from the argv the smoke handed it (review M2): measured on CUDA, for this phase alone, with
+    at least :data:`sdpa_check.DEFAULT_REPEATS` repeats, no batch override, and every shape that
+    ran at its config's real batch. One error per unmet condition."""
+    errors = []
+    if doc.get("device") != "cuda":
+        errors.append(f"sdpa_check measured on device {doc.get('device')!r}, not 'cuda'")
+    if doc.get("phases") != [phase]:
+        errors.append(f"sdpa_check measured phases {doc.get('phases')!r}, not [{phase!r}]")
+    repeats = doc.get("repeats")
+    if not isinstance(repeats, int) or repeats < sdpa_check.DEFAULT_REPEATS:
+        errors.append(
+            f"sdpa_check ran {repeats!r} repeats, fewer than {sdpa_check.DEFAULT_REPEATS}"
+        )
+    if doc.get("batch_override") is not None:
+        errors.append(f"sdpa_check ran with batch override {doc['batch_override']!r}, not the "
+                      "configs' own batch")  # fmt: skip
+    ran = [r for r in shapes if r["status"] == "ran"]
+    if small := [r["id"] for r in ran if r["batch_is_real"] is not True]:
+        errors.append(f"sdpa_check ran shapes not at the configs' real batch: {', '.join(small)}")
+    return errors
+
+
 def sdpa_bitwise(
     root: Path,
     *,
@@ -720,9 +753,12 @@ def sdpa_bitwise(
     runner: SdpaRunner,
 ) -> dict:
     """Run the SDPA bitwise check once for the phase's shapes (module docstring); its ledger row
-    on CUDA; the record ``{passed, shapes, not_ok, wall_s, errors, exit_code, result, log}``.
-    ``passed`` needs exit 0, a readable result with at least one shape, no errored shape, and
-    every shape that ran reproducible in both tests (``not_ok`` lists those that are not)."""
+    on CUDA; the record ``{passed, shapes, not_ok, wall_s, errors, exit_code, result, log,
+    environment, notes}``. ``passed`` needs exit 0, a readable result whose shapes are a list
+    of records, at least one shape, no errored shape, every shape that ran reproducible in both
+    tests (``not_ok`` lists those that are not), and on CUDA the measurement conditions
+    (:func:`_cuda_conditions`). ``environment`` is the subset :data:`_SDPA_ENV_KEYS` of the
+    check's environment, ``notes`` its notes (why per-shape warnings thin out, among them)."""
     base = Path(root) / SDPA_DIR
     base.mkdir(parents=True)
     out, log = base / "result.json", base / "sdpa_check.log"
@@ -743,12 +779,19 @@ def sdpa_bitwise(
         errors.append(
             f"sdpa_check could not run: {str(doc['fatal_error']).strip().splitlines()[-1]}"
         )
-    shapes = [_sdpa_shape(r) for r in doc.get("shapes") or []]
+    raw = doc.get("shapes") or []
+    malformed = not isinstance(raw, list) or not all(isinstance(r, Mapping) for r in raw)
+    if malformed:  # review M4: recorded, never a crash of this process
+        errors.append(f"malformed result at {out}: shapes is not a list of records")
+    shapes = [] if malformed else [_sdpa_shape(r) for r in raw]
     errors += [f"{r['id']}: {r['error']}" for r in shapes if r["status"] == "error"]
-    if doc and not doc.get("fatal_error") and not shapes:
+    if doc and not doc.get("fatal_error") and not shapes and not malformed:
         errors.append("sdpa_check checked no shape")
+    if device == "cuda" and doc:  # the CPU plumbing test narrows the run on purpose
+        errors += _cuda_conditions(doc, phase, shapes)
     not_ok = [r["id"] for r in shapes if r["status"] == "ran" and not _sdpa_ok(r)]
     passed = not errors and not not_ok
+    measured_env, notes = doc.get("environment"), doc.get("notes")
     if device == "cuda":  # the CPU charges nothing
         _charge(budget_path, phase=phase, commit=commit, wall_s=wall_s, cuda_gpu_s=0.0,
                 start_utc=start_utc, outcome="done" if passed else "failed",
@@ -762,6 +805,12 @@ def sdpa_bitwise(
         "exit_code": rc,
         "result": str(out),
         "log": str(log),
+        "environment": (
+            {k: measured_env.get(k) for k in _SDPA_ENV_KEYS}
+            if isinstance(measured_env, Mapping)
+            else None
+        ),
+        "notes": list(notes) if isinstance(notes, list) else [],
     }
 
 
@@ -1132,7 +1181,8 @@ def _not_run(why: str) -> dict:
 def _sdpa_not_run(why: str) -> dict:
     """The ``sdpa_bitwise`` record of a CUDA smoke that never reached the check."""
     return {"passed": False, "shapes": [], "not_ok": [], "wall_s": None,
-            "errors": [f"not run: {why}"], "exit_code": None, "result": None, "log": None}  # fmt: skip
+            "errors": [f"not run: {why}"], "exit_code": None, "result": None, "log": None,
+            "environment": None, "notes": []}  # fmt: skip
 
 
 def determinism_summary(record: Mapping | None) -> str:

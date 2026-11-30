@@ -928,7 +928,7 @@ def test_run_determinism_child_mechanics(tmp_path):
 # --------------------------------------------------------------------------- the SDPA bitwise check
 
 
-def _sdpa_rec(sid: str, *, ok=True, iso_ok=True, status="ran") -> dict:
+def _sdpa_rec(sid: str, *, ok=True, iso_ok=True, status="ran", real=True) -> dict:
     """One shape record as ``runner.sdpa_check`` writes it (the fields the smoke keeps)."""
     dataset, bb, arm = sid.split("__")[:3]
     rec = {"id": sid, "dataset": dataset, "pool_slug": dataset, "backbone": bb, "arm": arm,
@@ -938,7 +938,7 @@ def _sdpa_rec(sid: str, *, ok=True, iso_ok=True, status="ran") -> dict:
                "backend_choice": "FLASH_ATTENTION", "repeats": 10,
                "distinct_hashes": 1 if iso_ok else 2, "bitwise_ok": iso_ok}  # fmt: skip
         rec.update(bitwise_ok=ok, distinct_hashes=1 if ok else 3, repeats=10, batch=256,
-                   batch_is_real=True, isolated_sdpa_ok=iso_ok, isolated_sdpa=[iso],
+                   batch_is_real=real, isolated_sdpa_ok=iso_ok, isolated_sdpa=[iso],
                    sdpa_ops_profiled={"_flash_attention_backward": 3, "flash_attn_backward": 3},
                    peak_vram_mib=512.0, differences=[], sdpa_calls=[])  # fmt: skip
     elif status == "error":
@@ -946,16 +946,35 @@ def _sdpa_rec(sid: str, *, ok=True, iso_ok=True, status="ran") -> dict:
     return rec
 
 
-def _fake_sdpa(rc=None, *, shapes, fatal=None, write=True, calls=None):
+# A measurement's environment and notes as ``runner.sdpa_check`` records them (abridged)
+FAKE_SDPA_ENV = {"python": "3.12.8", "torch": "2.15.0+cu132", "torch_cuda": "13.2",
+                 "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU", "deterministic_warn_only": True,
+                 "sdp_enabled": {"flash": True, "mem_efficient": True, "math": True,
+                                 "cudnn": True, "fp16_bf16_reduction_math": False},
+                 "git_head": "d" * 40, "jepa_mu_file": "/x/src/jepa_mu/__init__.py"}  # fmt: skip
+FAKE_SDPA_NOTES = [
+    "warnings: C++ TORCH_WARN_ONCE fires once per process, so later shapes can show none",
+    "device cpu checks the plumbing only: torch's CPU SDPA is a different kernel.",
+]
+SDPA_ENV_KEPT = ("torch", "torch_cuda", "gpu", "deterministic_warn_only", "sdp_enabled",
+                 "git_head")  # fmt: skip
+
+
+def _fake_sdpa(rc=None, *, shapes, fatal=None, write=True, calls=None, doc_extra=None):
     """A fake ``SdpaRunner``: the module's result document at ``--out`` (its summary and exit code
     computed by ``runner.sdpa_check`` itself, unless ``rc`` overrides the exit), or none
-    (``write=False``). Nothing is executed."""
+    (``write=False``). The document records the conditions the argv asked for (device, phase,
+    repeats, no batch override), the environment and the notes, as the module does;
+    ``doc_extra`` overrides any of its keys. Nothing is executed."""
 
     def runner(argv, env, log):
         if calls is not None:
             calls.append((list(argv), dict(env), log))
         doc = {"device": argv[argv.index("--device") + 1],
-               "phases": [argv[argv.index("--phase") + 1]], "shapes": shapes}  # fmt: skip
+               "phases": [argv[argv.index("--phase") + 1]],
+               "repeats": int(argv[argv.index("--repeats") + 1]), "batch_override": None,
+               "environment": FAKE_SDPA_ENV, "notes": FAKE_SDPA_NOTES,
+               "shapes": shapes}  # fmt: skip
         if fatal is not None:
             doc["fatal_error"], code = fatal, sdpa_check.EXIT_ERROR
         else:
@@ -963,6 +982,7 @@ def _fake_sdpa(rc=None, *, shapes, fatal=None, write=True, calls=None):
             code = sdpa_check.exit_code_of(doc["summary"])
         code = code if rc is None else rc
         doc["exit_code"] = code
+        doc.update(doc_extra or {})
         if write:
             Path(argv[argv.index("--out") + 1]).write_text(json.dumps(doc), encoding="utf-8")
         log.write_text("fake sdpa_check\n", encoding="utf-8")
@@ -975,7 +995,9 @@ def test_sdpa_bitwise_record_and_charge(tmp_path):
     """The SDPA step's wiring, with fake runners (never CUDA): the child's command (``python -I -B
     -m jepa_mu.runner.sdpa_check``, the phase, 10 repeats, its result under the runs root) and
     environment, the record ``{passed, shapes, not_ok, wall_s, errors}`` with the evidence fields
-    per shape, the pass rule (a shape that differs in either test, an errored shape, a check that
+    per shape and the measurement's environment and notes (review M13: the committed smoke
+    record must show which build, GPU and flags gave the pass, and why per-shape warnings thin
+    out), the pass rule (a shape that differs in either test, an errored shape, a check that
     could not run, no result, a non-zero exit), one ledger row per CUDA run and none on the CPU."""
     ledger = tmp_path / "budget.csv"
     env = q.child_env("c" * 40, device="cuda")
@@ -993,6 +1015,8 @@ def test_sdpa_bitwise_record_and_charge(tmp_path):
     assert first["distinct_hashes"] == 1
     assert first["sdpa_ops_profiled"] == {"_flash_attention_backward": 3, "flash_attn_backward": 3}
     assert first["isolated_sdpa"][0]["bitwise_ok"] is True and first["warnings"] == []
+    assert rec["environment"] == {k: FAKE_SDPA_ENV[k] for k in SDPA_ENV_KEPT}
+    assert rec["notes"] == FAKE_SDPA_NOTES
     ((argv, got_env, log),) = calls
     out = root / "sdpa-bitwise" / "result.json"
     assert argv == ["uv", "run", "--frozen", "--offline", "--no-sync", "python", "-I", "-B", "-m",
@@ -1017,6 +1041,8 @@ def test_sdpa_bitwise_record_and_charge(tmp_path):
             assert any("sc35__b3__jepa" in e and "RuntimeError: boom" in e for e in rec["errors"])
         if name == "fatal":
             assert any("RuntimeError: no CUDA" in e for e in rec["errors"])
+        if name == "no-result":
+            assert (rec["environment"], rec["notes"]) == (None, [])
     rows = budget._ledger(ledger).read()
     assert [(r["run_id"], r["category"], r["outcome"], r["cuda_gpu_s"]) for r in rows] == [
         ("p4-smoke", "reserve/phase-smoke", "done" if i == 0 else "failed", "0.0") for i in range(7)
@@ -1027,6 +1053,57 @@ def test_sdpa_bitwise_record_and_charge(tmp_path):
                              runner=_fake_sdpa(shapes=good, calls=calls),
                              **{**kw, "budget_path": cpu_ledger})  # fmt: skip
     assert rec["passed"] is True and calls[-1][0][11] == "cpu" and not cpu_ledger.exists()
+
+
+def test_sdpa_bitwise_checks_the_measurement_conditions_on_cuda(tmp_path):
+    """Review M2: on CUDA a pass rests on the conditions the check recorded, not on the argv the
+    smoke handed it: measured on CUDA, for this phase alone, with at least
+    ``sdpa_check.DEFAULT_REPEATS`` repeats, no batch override, and every shape that ran at its
+    config's real batch. Each unmet condition is an error, so a later edit to ``sdpa_command``
+    or a debugging ``--batch`` cannot clear attention-kernel messages on a reduced run. On the
+    CPU the rule is unchanged: the plumbing test narrows the run on purpose."""
+    kw = {"phase": "p4", "commit": "c" * 40, "budget_path": tmp_path / "budget.csv",
+          "env": q.child_env("c" * 40, device="cuda")}  # fmt: skip
+    good = [_sdpa_rec("sc35__b1__jepa"), _sdpa_rec("sc35__b2__sup", status="skipped")]
+    unmet = {
+        "device": ({"device": "cpu"}, good, "measured on device 'cpu', not 'cuda'"),
+        "phases": ({"phases": ["p4", "p5"]}, good, "measured phases ['p4', 'p5'], not ['p4']"),
+        "repeats": ({"repeats": 2}, good, "2 repeats, fewer than 10"),
+        "no-repeats": ({"repeats": None}, good, "None repeats, fewer than 10"),
+        "batch": ({"batch_override": 4}, good, "batch override 4"),
+        "batch_is_real": ({}, [_sdpa_rec("sc35__b1__jepa", real=False)],
+                          "not at the configs' real batch: sc35__b1__jepa"),
+    }  # fmt: skip
+    for name, (extra, shapes, words) in unmet.items():
+        root = tmp_path / "runs" / "smoke" / name
+        rec = smoke.sdpa_bitwise(root, device="cuda",
+                                 runner=_fake_sdpa(shapes=shapes, doc_extra=extra), **kw)  # fmt: skip
+        assert rec["passed"] is False and rec["not_ok"] == [], name
+        assert [e for e in rec["errors"] if words in e] == rec["errors"] != [], (name, rec)
+        if name != "device":  # the CPU's own document says cpu
+            cpu = smoke.sdpa_bitwise(tmp_path / "runs" / "smoke" / f"{name}-cpu", device="cpu",
+                                     runner=_fake_sdpa(shapes=shapes, doc_extra=extra), **kw)  # fmt: skip
+            assert (cpu["passed"], cpu["errors"]) == (True, []), name
+    ok = smoke.sdpa_bitwise(tmp_path / "runs" / "smoke" / "ok", device="cuda",
+                            runner=_fake_sdpa(shapes=good), **kw)  # fmt: skip
+    assert (ok["passed"], ok["errors"]) == (True, [])
+
+
+def test_sdpa_bitwise_records_a_malformed_result(tmp_path):
+    """Review M4: a result document whose ``shapes`` is not a list of records (truncated,
+    hand-edited, a future format) is recorded as the check's error, with no shapes, instead of
+    crashing the smoke process into its abort path."""
+    kw = {"phase": "p4", "commit": "c" * 40, "budget_path": tmp_path / "budget.csv",
+          "env": q.child_env("c" * 40, device="cuda")}  # fmt: skip
+    malformed = {"a-dict": {"sc35__b1__jepa": _sdpa_rec("sc35__b1__jepa")}, "a-null": [None],
+                 "a-string": "sc35__b1__jepa"}  # fmt: skip
+    for name, bad in malformed.items():
+        root = tmp_path / "runs" / "smoke" / name
+        rec = smoke.sdpa_bitwise(root, device="cuda",
+                                 runner=_fake_sdpa(shapes=[], doc_extra={"shapes": bad}), **kw)  # fmt: skip
+        out = root / "sdpa-bitwise" / "result.json"
+        assert rec["passed"] is False and rec["shapes"] == [] and rec["not_ok"] == [], name
+        assert rec["errors"] == [f"malformed result at {out}: shapes is not a list of records"]
 
 
 def test_sdpa_child_runs_the_real_module_on_the_cpu(tmp_path):
@@ -1666,8 +1743,10 @@ def pytest_child(argv, env, log):
 def sdpa_child(argv, env, log):  # never the real one: on CUDA it would use the GPU
     rec = {"id": "sc35__b1__jepa", "pool_slug": "sc35", "backbone": "b1", "arm": "jepa",
            "status": "ran", "bitwise_ok": True, "distinct_hashes": 1, "isolated_sdpa_ok": True,
-           "warnings": []}
-    doc = {"shapes": [rec], "summary": {"errors": []}, "exit_code": 0}
+           "batch_is_real": True, "warnings": []}
+    arg = lambda name: argv[argv.index(name) + 1]
+    doc = {"device": arg("--device"), "phases": [arg("--phase")], "repeats": int(arg("--repeats")),
+           "batch_override": None, "shapes": [rec], "summary": {"errors": []}, "exit_code": 0}
     Path(argv[argv.index("--out") + 1]).write_text(json.dumps(doc))
     log.write_text("fake\\n")
     return 0
