@@ -265,7 +265,7 @@ DETERMINISM_EVENT = "determinism_warning"  # utils.log EVENT_KINDS, written by t
 # imports torch). Every other determinism message, of any class or none, is "other".
 ATTENTION_KERNEL = "attention_kernel"
 SDPA_DIR = "sdpa-bitwise"  # under the smoke runs root: the SDPA bitwise check's result and log
-SDPA_TIMEOUT_S = 1800.0  # the measured check took about 2 min for all 50 grid shapes (CUDA)
+SDPA_TIMEOUT_S = 1800.0  # the measured check took 85 s for all 50 grid shapes, 34 ran (CUDA)
 PREFLIGHT_ONLY_FLAG = "--preflight-only"  # runner.run
 PREFLIGHT_TIMEOUT_S = 600.0  # the real preflight takes seconds (nvidia-smi, git, the venv)
 PROBE_DIR = "probe"  # under the smoke runs root: the probe child's result

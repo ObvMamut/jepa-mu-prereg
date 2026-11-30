@@ -928,6 +928,12 @@ def test_run_determinism_child_mechanics(tmp_path):
 # --------------------------------------------------------------------------- the SDPA bitwise check
 
 
+# The profiled op names of a CUDA shape (cuda_result.json, 2026-11-21; ``flash_attn_backward``
+# is only the log table's abbreviation, review M9), three passes each
+FLASH_OPS = {"_flash_attention_backward": 3, "_scaled_dot_product_flash_attention_backward": 3,
+             "ScaledDotProductFlashAttentionBackward0": 3}  # fmt: skip
+
+
 def _sdpa_rec(sid: str, *, ok=True, iso_ok=True, status="ran", real=True) -> dict:
     """One shape record as ``runner.sdpa_check`` writes it (the fields the smoke keeps)."""
     dataset, bb, arm = sid.split("__")[:3]
@@ -939,7 +945,7 @@ def _sdpa_rec(sid: str, *, ok=True, iso_ok=True, status="ran", real=True) -> dic
                "distinct_hashes": 1 if iso_ok else 2, "bitwise_ok": iso_ok}  # fmt: skip
         rec.update(bitwise_ok=ok, distinct_hashes=1 if ok else 3, repeats=10, batch=256,
                    batch_is_real=real, isolated_sdpa_ok=iso_ok, isolated_sdpa=[iso],
-                   sdpa_ops_profiled={"_flash_attention_backward": 3, "flash_attn_backward": 3},
+                   sdpa_ops_profiled=FLASH_OPS,
                    peak_vram_mib=512.0, differences=[], sdpa_calls=[])  # fmt: skip
     elif status == "error":
         rec["error"] = "Traceback (most recent call last):\n  ...\nRuntimeError: boom\n"
@@ -1013,7 +1019,7 @@ def test_sdpa_bitwise_record_and_charge(tmp_path):
     first = rec["shapes"][0]
     assert first["bitwise_ok"] is True and first["isolated_sdpa_ok"] is True
     assert first["distinct_hashes"] == 1
-    assert first["sdpa_ops_profiled"] == {"_flash_attention_backward": 3, "flash_attn_backward": 3}
+    assert first["sdpa_ops_profiled"] == FLASH_OPS
     assert first["isolated_sdpa"][0]["bitwise_ok"] is True and first["warnings"] == []
     assert rec["environment"] == {k: FAKE_SDPA_ENV[k] for k in SDPA_ENV_KEPT}
     assert rec["notes"] == FAKE_SDPA_NOTES
@@ -1114,8 +1120,12 @@ def test_sdpa_child_runs_the_real_module_on_the_cpu(tmp_path):
     commit = q.git_head(REPO)
     env = {**q.child_env(commit, device="cpu"), "OMP_NUM_THREADS": "4", "MKL_NUM_THREADS": "4"}
 
+    shapes, _ = sdpa_check.enumerate_shapes(phases=("p6",))
+    sid = next(s["id"] for s in shapes
+               if (s["pool_slug"], s["backbone"], s["arm"]) == ("cifar100", "b1", "jepa"))  # fmt: skip
+
     def narrowed(argv, env, log):
-        extra = ["--only", "cifar100__b1__jepa", "--batch", "2", "--repeats", "2"]
+        extra = ["--only", sid, "--batch", "2", "--repeats", "2"]
         return smoke.run_sdpa_child([*argv, *extra], env, log)
 
     root = tmp_path / "runs" / "smoke" / "p6-cpu"
@@ -1124,7 +1134,7 @@ def test_sdpa_child_runs_the_real_module_on_the_cpu(tmp_path):
     assert rec["passed"] is True, (rec, Path(rec["log"]).read_text(encoding="utf-8"))
     (s,) = rec["shapes"]
     assert (s["id"], s["status"], s["bitwise_ok"], s["isolated_sdpa_ok"], s["batch"]) == (
-        "cifar100__b1__jepa", "ran", True, True, 2,
+        sid, "ran", True, True, 2,
     )  # fmt: skip
     assert any(k.endswith("flash_attention_for_cpu_backward") for k in s["sdpa_ops_profiled"])
     assert "SUMMARY: 1 shapes run, 1 bitwise_ok" in Path(rec["log"]).read_text(encoding="utf-8")
@@ -1156,7 +1166,9 @@ def test_attention_kernel_warnings_need_the_phase_sdpa_check(tmp_path, monkeypat
     stays a string): a shape whose only determinism messages are the attention kernel's has no
     error when the phase's SDPA bitwise check passed for it, and an error when that check found
     it not reproducible or has no record of it; a shape with any other determinism message fails
-    either way. The result carries ``sdpa_bitwise``; on the CPU there is no check, so an
+    either way. A shape whose only SDPA record is ``skipped`` or ``error`` is not cleared
+    (review M8). An abort after the shapes still judges their attention-kernel messages, as
+    unexamined. The result carries ``sdpa_bitwise``; on the CPU there is no check, so an
     attention-kernel message would fail the shape."""
     monkeypatch.setattr(smoke, "BUDGET", tmp_path / "budget.csv")
     monkeypatch.setattr(smoke, "run_preflight_child", _preflight_ok())
@@ -1203,6 +1215,30 @@ def test_attention_kernel_warnings_need_the_phase_sdpa_check(tmp_path, monkeypat
     assert bad["sdpa_bitwise"]["not_ok"] == ["sc35__b1__jepa"] and bad["pass"] is False
     (err,) = smoke_with("missing", [s_ok])["shapes"][0]["errors"]  # no record of the P shape
     assert "no record of this shape" in err
+    for status in ("skipped", "error"):  # a record of the shape, but no measured pass: its
+        # status alone must refuse it, even when its other fields claim a bitwise pass
+        rec = {**_sdpa_rec("sc35__b1__jepa"), **_sdpa_rec("sc35__b1__jepa", status=status)}
+        assert (rec["status"], rec["bitwise_ok"], rec["isolated_sdpa_ok"]) == (status, True, True)
+        res = smoke_with(f"p-{status}", [rec], shapes=[p_shape])
+        (err,) = res["shapes"][0]["errors"]
+        assert err == ("determinism warnings: 2 attention_kernel, and the SDPA bitwise check did "
+                       "not pass for sc35__b1__jepa"), status  # fmt: skip
+        assert res["sdpa_bitwise"]["passed"] is (status == "skipped") and res["pass"] is False
+
+    def lost(argv, env, log):  # the check's child is lost: the smoke aborts after the shapes
+        raise RuntimeError("sdpa child lost")
+
+    with pytest.raises(RuntimeError, match="sdpa child lost"):
+        smoke.run_smoke("p4", device="cuda", shapes=[p_shape],
+                        runs_root=tmp_path / "runs" / "smoke" / "abort",
+                        out=tmp_path / "abort.json", determinism_runner=_fake_pytest(0),
+                        sdpa_runner=lost)  # fmt: skip
+    aborted = json.loads((tmp_path / "abort.json").read_text(encoding="utf-8"))
+    why = "not run: the smoke was aborted (RuntimeError: sdpa child lost)"
+    assert aborted["aborted"] == "RuntimeError: sdpa child lost" and aborted["pass"] is False
+    assert aborted["sdpa_bitwise"]["errors"] == [why]
+    head = "determinism warnings: 2 attention_kernel, and the SDPA bitwise check"
+    assert aborted["shapes"][0]["errors"] == [f"{head} has no record of this shape ({why})"]
     cpu = smoke_with("cpu", [], shapes=[p_shape], device="cpu")
     assert cpu["sdpa_bitwise"] is None and cpu["pass"] is False
     (err,) = cpu["shapes"][0]["errors"]
