@@ -84,11 +84,14 @@ from a stratified bootstrap on ``analysis_rng(3)``.
   never read from ``label``: a T4-like cell (label ``"ok"``, a percentile CI excluding 0, a hybrid
   interval containing it) is ``"ok"`` and not resolvable (parked controller ruling). An
   incomplete cell is never resolvable and stays in the denominator (pr:1813-1815).
-* **One-sided exclusion** (pr:974-980): a domain whose filed predictions over all of its grid
-  cells, resolvable or not, are one class is excluded as untestable (``"one_sided"``). Gate 3
-  can see that before any grid run; on the filed grid it never fires (B T17).
 * **Edge rule** (pr:972-973): a domain whose resolvable cells are all one *true* sign (or that has
   none) has an undefined BA and is excluded (``"edge"``).
+* **One-sided exclusion** (pr:974-980): otherwise, a domain whose filed predictions over all of
+  its grid cells, resolvable or not, are one class is excluded as untestable (``"one_sided"``).
+  Gate 3 can see that before any grid run; on the filed grid it never fires (B T17).
+* **The order** is the prereg's (its list numbers the edge rule 3 and the one-sided exclusion 4,
+  pr:972-983) and 04 §7.3's ("the existing rules first and unchanged"). Both exclude the domain,
+  so the order decides only the reason reported when both apply (Task X102, A4).
 * **Scored**: not excluded and >= 6 resolvable cells. A scored domain whose resolvable cells
   carry one predicted class is "scored as filed: balanced accuracy 0.5, CI {0.5}" (pr:980-983).
   That needs no special case: under RD-B1's true-class strata every replicate's BA* is then 0.5.
@@ -438,12 +441,15 @@ def h2(cells: Sequence[CellInput], *, b: int = B_MAIN) -> H2Result:
         preds = [predicted(c) for c in grid]  # all grid cells, resolvable or not (pr:974-980)
         res = [c for c in grid if c.benefit.resolvable]
         n_res[dom] = len(res)
-        if all(preds) or not any(preds):
-            excluded[dom] = "one_sided"
-            continue
+        # pr:972-983's order (rule 3, then rule 4) and 04 §7.3's ("the existing rules first and
+        # unchanged"): the edge rule, then the one-sided exclusion (Task X102, A4). Either
+        # excludes the domain; the order decides only the reason reported when both apply.
         truth = [true_sign(c) for c in res]
         if all(truth) or not any(truth):  # the edge rule: BA undefined (pr:972-973)
             excluded[dom] = "edge"
+            continue
+        if all(preds) or not any(preds):
+            excluded[dom] = "one_sided"
             continue
         strata[dom] = (np.array([predicted(c) for c in res]), np.array(truth))
 

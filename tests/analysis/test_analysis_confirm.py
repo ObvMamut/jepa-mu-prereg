@@ -902,6 +902,32 @@ def test_h2_one_sided_exclusion_never_fires():
     assert dict(res.excluded) == {"tab": "one_sided"} and res.n_resolvable == 8
 
 
+def test_h2_edge_rule_is_checked_before_one_sided():
+    """pr:972-983 numbers the edge rule 3 and the one-sided exclusion 4, and 04 §7.3 applies
+    "the existing rules first and unchanged" (the edge rule), then the one-sided check. When
+    both apply, the reason reported is "edge"; the domain is excluded either way, so only the
+    printed reason can differ, never the verdict (Task X102, item A4)."""
+    tab = dom_cells("tab")
+    rest = [*perfect("ts"), *perfect("audio")]
+    both = {
+        # every filed class positive AND every resolvable cell one true sign
+        "one_true_sign": [h2_cell(c, 1, True) for c in tab],
+        # every filed class positive AND no resolvable cell at all
+        "none_resolvable": [h2_cell(c, 0, True) for c in tab],
+    }
+    # Control: one-sided only (both true signs among the resolvable cells).
+    one_sided = [h2_cell(c, 1 if k % 2 else -1, True) for k, c in enumerate(tab)]
+    ref = confirm.h2([*rest, *one_sided], b=50)
+    assert dict(ref.excluded) == {"tab": "one_sided"}
+    for case, cells in both.items():
+        res = confirm.h2([*rest, *cells], b=50)
+        assert dict(res.excluded) == {"tab": "edge"}, case
+        assert "tab" not in res.ba and "tab" not in res.ci, case
+        # The verdict and what it rests on are those of the one-sided exclusion.
+        assert (res.verdict, res.scored, dict(res.ba)) == (ref.verdict, ref.scored, dict(ref.ba))
+        assert res.verdict == "pass" and res.scored == ("ts", "audio")
+
+
 # --------------------------------------------------------------------------- H2: verdict order
 
 
