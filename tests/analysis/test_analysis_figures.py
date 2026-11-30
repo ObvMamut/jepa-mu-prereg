@@ -509,6 +509,101 @@ def test_every_tex_plots_its_own_csvs_and_only_their_columns(ex, v):
         assert f.tex.count(r"\jfhline{jf zero}{0}") == f.tex.count("y expr=0"), f.stem
 
 
+def _has(ps: list[dict], style: str, atoms: set[str], x: str, y: str) -> bool:
+    """A plot drawn with ``style`` over exactly the rows ``atoms`` select, at (x, y)."""
+    return any(
+        style in p["opts"] and p["atoms"] == atoms and (p["x"], p["y"]) == (x, y) for p in ps
+    )
+
+
+def test_every_flagged_column_is_drawn_as_a_mark(ex, v):
+    # flagged cells stay in every statistic, so every figure that carries the flag marks them
+    for f in _figs(ex, v):
+        ps = plots(f.tex)
+        for t in f.tables:
+            if "flagged" in t.columns:
+                assert any(p["csv"] == t.name and "flagged==1" in p["atoms"] for p in ps), (
+                    f.stem,
+                    t.name,
+                )
+    f4 = next(f for f in _figs(ex, v) if f.stem == "f4_sign_prediction")
+    assert r"\addlegendentry{\dag{} flagged Arm P run}" in f4.tex
+
+
+def test_f3_f4_f5_draw_each_style_over_the_rows_it_names(ex, v):
+    # what is drawn, not just which columns exist: a swapped x/y, an inverted flag or a filled
+    # mark on unresolvable cells all fail here
+    figs = {f.stem: plots(f.tex) for f in _figs(ex, v)}
+    for i in range(len(frozen.DOMAIN_ORDER)):
+        panel = f"panel=={i}"
+        f3, f4, f5 = (
+            figs["f3_rank_transport"],
+            figs["f4_sign_prediction"],
+            figs["f5_mediator_chain"],
+        )
+        fin = "d_unbounded==0"
+        assert _has(f3, "jf dot", {panel, "complete==1", "flagged==0", fin}, "mu", "d")
+        assert _has(f3, "jf flagged", {panel, "complete==1", "flagged==1", fin}, "mu", "d")
+        assert _has(f3, "jf hollow", {panel, "complete==0"}, "mu", "d")
+        assert _has(f4, "jf dot", {panel, "resolvable==1"}, "rank", "delta")
+        assert _has(f4, "jf hollow", {panel, "resolvable==0", "complete==1"}, "rank", "delta")
+        assert _has(f4, "mark=x", {panel, "complete==0"}, "rank", "delta")
+        assert _has(f4, r"\dag", {panel, "flagged==1"}, "rank", "delta")
+        for y, extra in (("early_rank_slope", set()), ("d", {fin})):
+            x = "mu" if y == "early_rank_slope" else "early_rank_slope"
+            assert _has(f5, "jf dot", {panel, "complete==1", "flagged==0", *extra}, x, y)
+            assert _has(f5, "jf flagged", {panel, "complete==1", "flagged==1", *extra}, x, y)
+            assert _has(f5, "jf hollow", {panel, "complete==0"}, x, y)
+    # filled marks never stand for an unresolvable cell, and no mark style reads the wrong flag
+    for p in figs["f4_sign_prediction"]:
+        if "jf dot" in p["opts"]:
+            assert "resolvable==1" in p["atoms"], p["opts"]
+
+
+def test_one_layout_rule_for_the_grid_rows():
+    # one row per key, half a row of gap between consecutive non-empty domains, whatever
+    # domain comes first
+    assert figures._grouped_rows([("ts", "a"), ("ts", "b"), ("tab", "c")]) == {
+        "a": 0.0,
+        "b": 1.0,
+        "c": 2.5,
+    }
+    assert figures._grouped_rows([("audio", "x"), ("tab", "y"), ("tab", "x")]) == {
+        "x": 0.0,
+        "y": 1.5,
+    }
+
+
+def test_f2_ticks_come_from_the_table_it_plots_and_data_text_is_escaped(ex):
+    t = figures.f2_benefit_grid(ex)
+    renamed = dataclasses.replace(
+        t,
+        rows=tuple(
+            tuple(
+                "for_da&x" if (c == "dataset" and val == "forda") else val
+                for c, val in zip(t.columns, row, strict=True)
+            )
+            for row in t.rows
+        ),
+    )
+    tex = figures._f2_tex(ex, renamed).tex
+    assert r"{for\_da\&x}" in tex and "for_da&x" not in tex
+    ticks = re.search(r"ytick=\{([^}]*)\}", tex).group(1)
+    assert [float(x) for x in ticks.split(",")] == sorted({r["row"] for r in records(t)})
+    b = figures.f2_arm_floor(ex)
+    renamed_b = dataclasses.replace(
+        b,
+        rows=tuple(
+            tuple(
+                "for_da" if (c == "dataset" and val == "forda") else val
+                for c, val in zip(b.columns, row, strict=True)
+            )
+            for row in b.rows
+        ),
+    )
+    assert r"for\_da b1" in figures._f2b_tex(ex, renamed_b).tex
+
+
 def test_f4_types_in_exactly_the_threshold_and_note_values(ex, v):
     f4 = next(f for f in _figs(ex, v) if f.stem == "f4_sign_prediction")
     by_name = {t.name: t for t in f4.tables}

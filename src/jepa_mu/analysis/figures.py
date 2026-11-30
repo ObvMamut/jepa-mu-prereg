@@ -346,22 +346,20 @@ def _cells(ex: Exports) -> list[Mapping[str, str]]:
     return rows
 
 
-def _layout(cells: Sequence[Mapping[str, str]]) -> tuple[dict[str, float], list[tuple]]:
-    """F2's rows: one per dataset, in domain order then first position, with half a row of gap
-    between domains. Returns ``{dataset: row}`` and ``[(domain, first row, last row)]``."""
+def _grouped_rows(items: Sequence[tuple[str, str]]) -> dict[str, float]:
+    """F2's and F2b's rows: ``items`` are (domain, key) in plotting order; one row per distinct
+    key (its first appearance), with half a row of gap between consecutive non-empty domains.
+    The one layout rule for both panels."""
     rows: dict[str, float] = {}
-    spans = []
-    k = 0
-    for i, dom in enumerate(DOMAIN_ORDER):
-        datasets = list(dict.fromkeys(r["dataset"] for r in cells if r["domain"] == dom))
-        if not datasets:
+    gaps, last = 0, None
+    for dom, key in items:
+        if key in rows:
             continue
-        first = k + 0.5 * i
-        for ds in datasets:
-            rows[ds] = k + 0.5 * i
-            k += 1
-        spans.append((dom, first, rows[datasets[-1]]))
-    return rows, spans
+        if last is not None and dom != last:
+            gaps += 1
+        last = dom
+        rows[key] = len(rows) + 0.5 * gaps
+    return rows
 
 
 # An infinite d (G10: constant arms, s_pooled = 0) ranks as the extreme value, so the cell is in
@@ -418,7 +416,7 @@ def f2_benefit_grid(ex: Exports) -> Table:
     gap between domains), d and its percentile 95% CI as exported, and the marks: ``resolvable``
     (the hybrid interval excludes 0), ``flagged`` (RD-A3), ``complete`` (RD-B4)."""
     cells = _cells(ex)
-    rows, _ = _layout(cells)
+    rows = _grouped_rows([(r["domain"], r["dataset"]) for r in cells])
     out = []
     for r in cells:
         out.append(
@@ -454,6 +452,7 @@ F2B_COLUMNS = (
     "arm_r_floor",
     "arm_r_n",
     "complete",
+    "flagged",
 )
 
 
@@ -481,12 +480,13 @@ def _arm_levels(ex: Exports) -> dict[tuple[str, str], float]:
 
 def f2_arm_floor(ex: Exports) -> Table:
     """F2's floor panel: per cell, the Arm P and Arm S mean accuracies (points, from
-    ``grid.csv``) and the exported Arm R floor (04 §3.3). Refuses exports whose Arm P minus Arm
+    ``grid.csv``), the exported Arm R floor (04 §3.3) and the flag. Refuses exports whose Arm P minus Arm
     S mean is not the exported Δ (to 1e-9): the two files would then not be one grid."""
     cells = _cells(ex)
     levels = _arm_levels(ex)
+    rows = _grouped_rows([(r["domain"], r["cell_id"]) for r in cells])
     out = []
-    for i, r in enumerate(cells):
+    for r in cells:
         cid = r["cell_id"]
         p, s = levels.get((cid, "jepa"), math.nan), levels.get((cid, "sup"), math.nan)
         delta = _float(r, "delta")
@@ -502,12 +502,13 @@ def f2_arm_floor(ex: Exports) -> Table:
                 "domain": r["domain"],
                 "dataset": r["dataset"],
                 "backbone": r["backbone"],
-                "row": i + 0.5 * DOMAIN_ORDER.index(r["domain"]),
+                "row": rows[cid],
                 "arm_p_acc": p,
                 "arm_s_acc": s,
                 "arm_r_floor": _float(r, "arm_r_floor"),
                 "arm_r_n": int(r["arm_r_n"]),
                 "complete": _bool(r, "complete"),
+                "flagged": _bool(r, "flagged"),
             }
         )
     return _table("f2b_arm_floor.csv", F2B_COLUMNS, out)
@@ -1118,9 +1119,24 @@ def _zero_row(x: str, data: str, cond: str) -> str:
     )
 
 
+_TEX_SPECIAL = {
+    "\\": r"\textbackslash{}",
+    "{": r"\{",
+    "}": r"\}",
+    "$": r"\$",
+    "&": r"\&",
+    "#": r"\#",
+    "_": r"\_",
+    "%": r"\%",
+    "^": r"\^{}",
+    "~": r"\~{}",
+}
+
+
 def _typeset_safe(text: str) -> str:
-    """Text a snippet typesets (tick labels, notes): no TeX specials beyond math we wrote."""
-    return text.replace("_", r"\_")
+    """Data text a snippet typesets (tick labels, notes), every TeX special escaped: a dataset
+    name or a note is never TeX source."""
+    return "".join(_TEX_SPECIAL.get(c, c) for c in text)
 
 
 def _ticks(values: Sequence[float]) -> str:
@@ -1182,8 +1198,13 @@ CAPTION_F2 = (
 
 def _f2_tex(ex: Exports, t: Table) -> Figure:
     recs = _recs(t)
-    rows, spans = _layout(_cells(ex))
-    ds_rows = sorted(rows.items(), key=lambda kv: kv[1])
+    # ticks and domain spans from the table itself, so tiles and labels cannot disagree
+    ds_rows = sorted(dict.fromkeys((r["dataset"], r["row"]) for r in recs), key=lambda kv: kv[1])
+    spans = []
+    for dom in DOMAIN_ORDER:
+        ys = [r["row"] for r in recs if r["domain"] == dom]
+        if ys:
+            spans.append((dom, min(ys), max(ys)))
     dmax = max([abs(x) for r in recs if r["complete"] for x in _finite([r["d"]])] or [1.0])
     lim = max(0.5, math.ceil(dmax * 2) / 2)
     ux, uy = 46.0, 19.0  # pt per backbone column / dataset row
@@ -1214,7 +1235,7 @@ def _f2_tex(ex: Exports, t: Table) -> Figure:
 \begin{{axis}}[jf, x={ux}pt, y={uy}pt, y dir=reverse, axis lines=box, axis line style={{draw=none}}, major tick length=0pt,
   xmin=-0.5, xmax=2.5, ymin={_num(ds_rows[0][1] - 0.5)}, ymax={_num(ds_rows[-1][1] + 0.5)},
   xtick={{0,1,2}}, xticklabels={{{",".join(BACKBONES)}}}, xticklabel pos=upper,
-  ytick={{{_ticks([r for _, r in ds_rows])}}}, yticklabels={{{_labels([ds for ds, _ in ds_rows])}}},
+  ytick={{{_ticks([r for _, r in ds_rows])}}}, yticklabels={{{_labels([_typeset_safe(ds) for ds, _ in ds_rows])}}},
   colormap={{jfdiv}}{{color=(jfNeg) color=(jfMid) color=(jfPos)}},
   point meta min={_num(-lim)}, point meta max={_num(lim)},
   colorbar horizontal, colorbar style={{height=5pt, width={3 * ux}pt, xlabel={{$d$ (Arm P $-$ Arm S, pooled-SD units)}},
@@ -1255,7 +1276,8 @@ CAPTION_F2B = (
     r"Arm P (JEPA-pretrained) run, the mean Arm S (supervised) run and the Arm R floor "
     r"(random-init encoders, mean over up to three runs). The floor puts each benefit against "
     r"`any features at all'; it is context and enters no hypothesis test. A cell marked "
-    r"incomplete shows the means of the runs it has."
+    r"incomplete shows the means of the runs it has; \dag{} marks a cell with a degenerate-flagged "
+    r"Arm P run (kept in every statistic)."
 )
 
 
@@ -1264,7 +1286,9 @@ def _f2b_tex(ex: Exports, t: Table) -> Figure:
     data = _src(t.name)
     ys = [r["row"] for r in recs]
     labels = [
-        f"{r['dataset']} {r['backbone']}" + ("" if r["complete"] else " (incomplete)") for r in recs
+        _typeset_safe(f"{r['dataset']} {r['backbone']}")
+        + ("" if r["complete"] else " (incomplete)")
+        for r in recs
     ]
     seps = ""
     for a, b in itertools.pairwise(recs):
@@ -1277,13 +1301,16 @@ def _f2b_tex(ex: Exports, t: Table) -> Figure:
   ymin={_num(ys[0] - 0.7)}, ymax={_num(ys[-1] + 0.7)}, ytick={{{_ticks(ys)}}},
   yticklabels={{{_labels(labels)}}}, xlabel={{Linear-probe test top-1 (points)}},
   xmajorgrids, major grid style={{jfAxis!40, line width=0.3pt}},
-  legend style={{at={{(0.5,1.02)}}, anchor=south, /tikz/every even column/.append style={{column sep=8pt}}}}, legend columns=3]
+  legend style={{at={{(0.5,1.02)}}, anchor=south, /tikz/every even column/.append style={{column sep=8pt}}}}, legend columns=4]
 \addlegendimage{{only marks, mark=*, mark size=1.9pt, mark options={{fill=jfBlue, draw=white}}}}\addlegendentry{{Arm P mean}}
 \addlegendimage{{only marks, mark=square*, mark size=1.7pt, mark options={{fill=jfOrange, draw=white}}}}\addlegendentry{{Arm S mean}}
 \addlegendimage{{only marks, mark=jftick, mark size=3pt, mark options={{draw=jfInk, line width=1pt}}}}\addlegendentry{{Arm R floor}}
+\addlegendimage{{empty legend}}\addlegendentry{{\dag{{}} flagged Arm P run}}
 \addplot[forget plot, only marks, mark=jftick, mark size=3pt, mark options={{draw=jfInk, line width=1pt}}] table[x=arm_r_floor, y=row] {data};
 \addplot[forget plot, only marks, mark=square*, mark size=1.7pt, mark options={{fill=jfOrange, draw=white, line width=0.4pt}}] table[x=arm_s_acc, y=row] {data};
 \addplot[forget plot, only marks, mark=*, mark size=1.9pt, mark options={{fill=jfBlue, draw=white, line width=0.4pt}}] table[x=arm_p_acc, y=row] {data};
+\addplot[forget plot, only marks, mark=none, nodes near coords={{\dag}}, every node near coord/.style={{anchor=west, xshift=2pt, font=\scriptsize, text=jfInk}},
+  {_filter(r"\thisrow{flagged}==1")}] table[x=arm_p_acc, y=row] {data};
 {seps}\end{{axis}}
 \end{{tikzpicture}}
 """
@@ -1466,6 +1493,7 @@ def _f4_tex(ex: Exports, marks: Table, threshold: Table, summary: Table | None) 
                 r"\addlegendimage{jf hollow}\addlegendentry{not resolvable}" + "\n"
                 r"\addlegendimage{only marks, mark=x, mark size=2pt, jfInkTwo}"
                 r"\addlegendentry{incomplete}" + "\n"
+                r"\addlegendimage{empty legend}\addlegendentry{\dag{} flagged Arm P run}" + "\n"
             )
         note = ""
         if dom in notes:
@@ -1490,6 +1518,8 @@ def _f4_tex(ex: Exports, marks: Table, threshold: Table, summary: Table | None) 
   table[x=rank, y=delta, {_yci("hybrid_lo", "hybrid_hi", "delta")}] {data};
 \addplot[forget plot, only marks, mark=x, mark size=2pt, jfInkTwo, {_filter(sel + r" && \thisrow{complete}==0")}]
   table[x=rank, y=delta] {data};
+\addplot[forget plot, only marks, mark=none, nodes near coords={{\dag}}, every node near coord/.style={{anchor=south west, xshift=1pt, font=\scriptsize, text=jfInk}},
+  {_filter(sel + r" && \thisrow{flagged}==1")}] table[x=rank, y=delta] {data};
 {note}"""
         )
     tables = [marks, threshold] + ([summary] if summary is not None else [])
@@ -1500,7 +1530,7 @@ def _f4_tex(ex: Exports, marks: Table, threshold: Table, summary: Table | None) 
 \begin{{groupplot}}[jf, group style={{group size={len(doms)} by 1, horizontal sep=0.8cm}},
   width={_num(0.98 / len(doms) + 0.05)}\linewidth, height=4.4cm,
   legend style={{at={{(0,1.36)}}, anchor=south west, /tikz/every even column/.append style={{column sep=8pt}}}},
-  legend columns=3]
+  legend columns=4]
 {"".join(panels)}\end{{groupplot}}
 \end{{tikzpicture}}
 """
@@ -1813,7 +1843,7 @@ def _f8_tex(ex: Exports, anchor: Table | None, smoke: Table | None) -> Figure:
         recs = _recs(anchor)
         panels.append(
             rf"""\nextgroupplot[title={{Anchor cells}}, xmin=-0.6, xmax={_num(len(recs) - 0.4)}, xtick={{{_ticks(range(len(recs)))}}},
-  xticklabels={{{_labels([r["backbone"] for r in recs])}}}, xlabel={{CIFAR-100 backbone}}, ylabel={{early-rank slope}}]
+  xticklabels={{{_labels([_typeset_safe(r["backbone"]) for r in recs])}}}, xlabel={{CIFAR-100 backbone}}, ylabel={{early-rank slope}}]
 \jfhline{{jf zero}}{{0}}
 {_zero_row("x", a, r"\thisrow{x}>=0")}\addplot[forget plot, only marks, mark=diamond*, mark size=2.6pt, mark options={{fill=jfOrange, draw=white}}, jf yci=jfOrange]
   table[x=x, y=early_rank_slope, {_yci("ci_lo", "ci_hi", "early_rank_slope")}] {a};
