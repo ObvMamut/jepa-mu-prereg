@@ -7,7 +7,9 @@ learned about its own instrument since the first GPU run.
 The verdicts of H1–H5 are unknown. Every statement below either holds under every outcome
 branch of outline §4, or names the verdicts it assumes. The text quotes no benefit,
 correlation or sign result, interim or final. Placeholders `[[TBD: …]]` mark what only the
-finished grid can supply.
+finished grid can supply. Revised the same day (task A4), before any result: I1 follows
+exploratory analysis E5 as reconciled in `exploratory-plan.md` §6b, and the gauge sentences in
+the decoupling threat and E1 follow the investigator's pre-result rulings 1 and 3.
 
 **How to read each threat.** Every threat has three parts:
 
@@ -121,8 +123,9 @@ them Arm S's cap, are inflated by the draw. A CPU micro-benchmark of the sampler
 pilot's step times (an engineering measurement) bounds the draw at 4.2–7.6 % of Arm P's step in
 time series and audio and at most 1.5 % in tabular, so the cap is up to 8.2 % too generous to Arm
 S with the trainer on a performance core, and up to about 27 % on an efficiency core. The trainer
-was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The bias favours Arm S, so in
-expectation it lowers Δ = P − S, pulling a positive Δ toward zero (Methods §4.3.3).
+was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The
+bias favours Arm S, so in expectation it lowers Δ = P − S whatever Δ's sign: in an affected cell
+the primary Δ understates Arm P's advantage, or overstates its deficit (Methods §4.3.3).
 
 **Mitigation.**
 
@@ -137,18 +140,24 @@ expectation it lowers Δ = P − S, pulling a positive Δ toward zero (Methods �
 - **Averaging.** The cap averages three P seeds.
 - **An exact check of the mask-draw bias.** The cap is read only by Arm S's stop test, and a
   smaller cap only stops the same trajectory earlier. Exploratory analysis E5, declared before
-  any final result, therefore re-applies the frozen stop rule to every Arm S final's training log
-  after P6, with the cap reduced by each cell's measured mask share on a performance core and on
-  an efficiency core, and reports per domain how many Arm S stop epochs or primary checkpoints
-  would change (`exploratory-plan.md` §6b). It needs no GPU.
+  any final result, therefore re-applies the frozen stop rule to the training log of every Arm S
+  run, finals and LR-sweep points, after P6, with the cap reduced by each cell's measured mask
+  share on a performance core (E5-P, the realistic reading) and on an efficiency core (E5-E, the
+  upper bound). It reports per domain how many Arm S runs would change their stop epoch or
+  primary checkpoint. For a cell where any would, it reports Δ recomputed with the earlier Arm S
+  checkpoint where that checkpoint was kept, and otherwise the Arm S validation metric at the
+  earlier stop epoch, read from the training log as a labelled proxy, with no probe re-run
+  (`exploratory-plan.md` §6b). It needs no GPU.
 
 **Not covered.**
 
-- The mask-draw bias is bounded, not removed. The primary Δ keeps it, exploratory analysis E5
-  never changes a verdict, and where it finds an Arm S checkpoint that would change, the earlier
-  checkpoint may not have been retained, so its sensitivity read may be limited to validation
-  accuracy unless a GPU re-measurement is approved. The bias differs across cells, so it can also
-  touch within-domain ranks.
+- The mask-draw bias is bounded, not removed. The primary Δ keeps it, and exploratory analysis E5
+  never changes a verdict. Where E5 finds an Arm S checkpoint that would change, the earlier
+  checkpoint is often not kept (checkpoints are garbage-collected), so its sensitivity read is
+  then the validation-metric proxy, not a Δ, unless a GPU re-measurement is approved. In those
+  cells the text states the direction, fixed in advance: the primary Δ is biased downward,
+  against Arm P, whatever Δ's sign. The bias differs across cells, so it can also touch
+  within-domain ranks.
 - We do not estimate how much thermal variation moves an S stop epoch, and no run was repeated
   in a different thermal state to measure it.
 - A replication on other hardware, or on this laptop in another season, should expect different
@@ -583,8 +592,9 @@ a measured, row-dependent degree.
 - The residual was measured and filed with the predictions, not assumed. It is pre-registration
   output: no result could have shaped it.
 - The tests ask whether μ's summaries *as computed* predict benefit. That question is well-posed
-  whether or not the theory's assumption holds. A predictive summary under a loose assumption is
-  still a usable gauge.
+  whether or not the theory's assumption holds. A summary that predicts under a loose assumption
+  could still serve as a gauge. Whether ours does is decided by the confirmatory tests, the
+  mediator chain and a held-out confirmation, not by this argument (§5 and §6.2).
 - No primary row has a negative $c_k$, the failure a non-symmetric masked cross-moment could
   produce.
 
@@ -640,8 +650,11 @@ that one threshold works across cells whose pair counts differ by orders of magn
 where a go/no-go gauge would save serious compute (video, robotics, ImageNet scale) are exactly
 the ones this hardware cannot test.
 
-**Mitigation.** The gauge's decision value is framed as *backbone selection at small scale*, never
-as compute savings, under every branch.
+**Mitigation.** A gauge is claimed under one outcome only: both confirmatory hypotheses and H5
+pass, the mediator chain holds in every domain, and a pre-registered confirmation on two held-out
+datasets passes (the investigator's rulings of 2026-11-30, made before any result). Even there,
+its decision value is framed as *backbone selection at small scale*, never as compute savings, and
+it carries the sentence "here the gauge reads a dimension count".
 
 **Not covered.** Whether anything here holds at scale is untested and unclaimed.
 

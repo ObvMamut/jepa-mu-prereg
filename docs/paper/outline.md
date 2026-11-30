@@ -7,7 +7,9 @@ real data and before any GPU run.
 Revised 2026-11-30 (wave 3, framing pass): §2 and §4 re-derived from the verdict code's flat tree
 (`docs/paper/branch-map-v2.md`), review r2's outline items applied (X2, F1, F3–F5, O1, O2, W1, W2,
 W4, W7, W9), during P4, before any final result; the reviser read no interim report and no result
-value.
+value. Revised again the same day, still before any final result, to apply the investigator's
+pre-result rulings (`pre-result-rulings-2026-11-30.md`): title T1 only (§1), and the gauge only
+under B1 with the chain held and the held-out confirmation passed (§4; Flag 6).
 **Binding inputs:** `research/question/research-question.md` (H1–H5, scope limits),
 `research/question/experiment-design.md` (datasets, arms, matrix, statistical plan,
 decision tree — source of truth), `research/question/decision-memo.md` §4 (headline
@@ -35,23 +37,30 @@ The outline is written for the *unknown* outcome. Square-bracketed placeholders 
 
 ---
 
-## 1. Working title options
+## 1. Title
 
-The title must contain the token "JEPA" — the decision pipeline itself nearly missed a
-direct scoop (arXiv:2610.35766) because that paper's title lacked it (decision-memo §3);
-we do not inflict the same discoverability failure on our own paper. It should also
-signal pre-registration, the field's scarcest credibility asset at this scale.
+**The title is T1, under every outcome** (the investigator's ruling 1 of 2026-11-30, given before
+any final result; `pre-result-rulings-2026-11-30.md`):
 
-| # | Title | When to prefer it |
-|---|---|---|
-| T1 | **Does a Stability Ratio Predict When JEPA Pretraining Helps? A Pre-Registered Test of Drive-vs-Decay Beyond Its Home Regime** | Default; works for positive, mixed, and negative outcomes |
-| T2 | **μ Before You Train: A Pre-Registered Cross-Domain Test of JEPA's Stability Theory as a Transplant Gauge** | Positive framing B1 with the chain held in every domain (§4). Not recommended: at our initialisation |U| orders cells as their mode dimension does, so a gauge marquee would overstate a dimension count (§4, the dimension fact) |
-| T3 | **When Does JEPA Pretraining Beat Training From Scratch? A Pre-Registered 3-Backbone × 8-Dataset Benefit Grid and a Theory-Based Predictor** | Grid-forward framing; strongest for the mixed and underpowered framings (B6, B7) where the grid artifact is the headline |
-| T4 | **Where Drive-vs-Decay Breaks: Scoping a Quantitative JEPA Stability Theory Outside Its Home Regime** | Theory-scoping null (B3) as the dominant chain clause |
-| T5 | **Early Stability Is Not the Bottleneck: JEPA Collapse Dynamics Transport Across Domains but Do Not Predict Transplant Benefit** | Mechanism-level null (B4) with L1 holding in all three domains; the subtitle's "Do Not Predict" is scoped to our grid (r2 O2) |
+> **Does a Stability Ratio Predict When JEPA Pretraining Helps? A Pre-Registered Test of
+> Drive-vs-Decay Beyond Its Home Regime**
 
-Subtitle convention for all variants: the phrase "pre-registered" appears in title or
-subtitle, never only in the body.
+Why this title, and why only one:
+
+- **It contains "JEPA".** The decision pipeline itself nearly missed a direct scoop
+  (arXiv:2610.35766) because that paper's title lacked the token (decision-memo §3); we do not
+  inflict the same discoverability failure on our own paper.
+- **It signals pre-registration** in the title itself, the field's scarcest credibility asset at
+  this scale.
+- **It is a question, so it is true under every outcome.** A positive, a mixed and a null result
+  all answer it.
+- **It was fixed before the verdicts.** The earlier outline offered one title per framing (T3 for
+  the grid-forward framings, T4 for a scoping null, T5 for a mechanism-level null). Choosing among
+  them after P7 would have been one more outcome-dependent choice, so the ruling's single title
+  retires them.
+- **T2 is rejected** ("μ Before You Train: … as a Transplant Gauge"). At our initialisation |U|
+  orders cells as their mode dimension does (§4, the dimension fact), so a gauge marquee would
+  overstate what any outcome of this grid can show.
 
 ---
 
@@ -107,9 +116,9 @@ Why hedged this way:
 
 | § | Section | Content | Feeds from | Tests |
 |---|---|---|---|---|
-| 1 | Introduction | The two literatures (theory and transplants); the bridge question; headline framing per decision-memo change 8 (external-validity test + backbone-mechanism candidate first, gauge as corollary); contributions list; outcome-branch honesty paragraph | — | — |
+| 1 | Introduction | The two literatures (theory and transplants); the bridge question; headline framing per decision-memo change 8 (external-validity test + backbone-mechanism candidate first; a gauge only as a corollary under B1 with the chain held and the held-out confirmation passed, §4); contributions list; outcome-branch honesty paragraph | — | — |
 | 2 | Related work | (a) Theory camp: 2610.02344 and what it validated in-regime; (b) transplant negatives: 2609.31680, 2609.25541, 2610.29528, 2609.16551; (c) the instrument class: pre-training-time scores (2609.32481 — precedent; images and video, ImageNet-100 and UCF101); (d) transferability estimation (2610.17573, 2602.23916) — needs trained checkpoints, different target, one paragraph to prevent the "this is just TE" misreading; (e) controlled benefit grids: 2610.32067 (single-domain EEG) — our subsidiary claim is scoped against it | literature slices 02, 04, 06, 08 | — |
-| 3 | Background: the μ theory | Pedagogical recap of drive γ vs decay σ; why μ is CPU-computable pre-training; the two published properties under test (rank tracking, factorization); the research question's paraphrase that predictor scale, mask ratio and EMA are "equivalent knobs" on μ (the source's abstract calls them "distinct mechanisms for shifting μ"), stated as **not a property under test**: under `07-mu-estimator.md` D12 the EMA is not an input of the init-time μ, and only mask ratio and predictor scale move the init-time count (the mask ratio cannot reach \|U\| = 0 at the D6 init); the gloss (closure A57) was confirmed on 2026-11-19 under delegation (Methods §4.2.11; ledger Entry 7); exact statement of what "external validity" demands of it | slice 04; `research-question.md` §3 | — |
+| 3 | Background: the μ theory | Pedagogical recap of drive γ vs decay σ; why μ is CPU-computable pre-training; the two published properties under test (rank tracking, factorization); the research question's paraphrase that predictor scale, mask ratio and EMA are "equivalent knobs" on μ (the source's abstract calls them "distinct mechanisms for shifting μ"), stated as **not a property under test**: under `07-mu-estimator.md` D12 the EMA is not an input of the init-time μ, and only mask ratio and predictor scale move the init-time count (the mask ratio cannot reach \|U\| = 0 at the D6 init); the gloss (closure A57) was confirmed on 2026-11-19 under delegation (Methods §4.7.6; ledger Entry 7); exact statement of what "external validity" demands of it | slice 04; `research-question.md` §3 | — |
 | 4 | Pre-registered design | 4.1 grid (3 recipes × 8 datasets + CIFAR-100 anchor); 4.2 μ pipeline + freeze protocol (hash, timestamp, gate 1); 4.3 arms P/S/R and matching rules (plateau stopping, compute cap, tuning parity — each pinned to the failure mode it prevents: 2609.25541, 2003.08505); 4.4 endpoints (frozen probe+BN at fixed layer per 2304.03456, 2407.12210, 2610.32067; kNN secondary); 4.5 mediator logging (RankMe 2210.02885 centred+uncentred per 2610.09647; retrieval audit 2608.20516); 4.6 statistical plan (within-domain primaries, balanced sign, variance decomposition per 2103.03098, disattenuated secondary) | `experiment-design.md` §1–§8 | — |
 | 5.1 | Results: the benefit grid | The 24-cell d grid itself (21 cells if gate 3 drops a tabular slot), both arms, floors, resolvability status per cell | P2–P5 + P7 | — (artifact) |
 | 5.2 | Results: rank transport | Within-domain Spearman per domain + pooled hierarchical estimate vs frozen thresholds | P0 μ + §5.1 grid | **H1** |
@@ -293,18 +302,24 @@ flowchart TB
   uninformative):
   - The theory's count, estimated at initialisation, predicted benefit in our grid along the route
     the theory names. The count that starts the route orders cells as their mode dimension does.
-  - Corollary, explicitly scoped: a CPU-only backbone screen *for small-scale transplants*, never
-    framed as large-scale compute savings. Here the screen reads a dimension count; that it reads
-    stability beyond dimension is not shown.
-  - Optional: spend ≤ 10 h of reserve on the pre-registered two-dataset held-out confirmation
-    before claiming the screen.
-  - Title T1. T2's marquee would overstate a dimension count (open question in
-    `branch-map-v2.md` §8).
+  - **The held-out confirmation runs first** (ruling 3, committed 2026-11-30 before any result).
+    Under this variant the pre-registered two-dataset held-out confirmation (≤ about 10 GPU-h from
+    the reserve; tree row 3's execution consequence) is filed as an amendment, naming two
+    pre-listed alternates with filed predictions before their first GPU run, and runs before any
+    gauge is claimed. Its pass criterion is the amendment's, fixed before those runs.
+  - **B1, if chain held and the held-out confirmation passes:** the corollary, explicitly scoped: a
+    CPU-only backbone screen, a pre-flight gauge, *for small-scale transplants*, never framed as
+    large-scale compute savings. Always with the dimension sentence of ruling 1: "here the gauge
+    reads a dimension count; that it reads stability beyond dimension is not shown".
+  - **B1, if chain held and the held-out confirmation fails or does not run:** the B1 positive
+    stands as reported on the grid. The confirmation's result is reported in full, and the paper
+    claims no gauge. (A run that does not happen, for example because the budget ladder's item 4
+    dropped it, counts as no pass: the gauge was conditional on one.)
 - **B1, if the chain is open** (results-template report S-C1; row 1 or 2 may also hold):
   - |U| is an empirical predictor of benefit in our grid, which at our initialisation orders cells
     as their mode dimension does, but the route is not established.
   - No gauge or screen, and no "transports" in the theory's sense.
-  - The chain clauses say where the route broke. Title T1.
+  - The chain clauses say where the route broke.
 - **Not claimed:**
   - stability content beyond dimension, in any form;
   - anything about L2 free of the checkpoint-selection coupling (threat I2; exploratory analysis
@@ -329,7 +344,6 @@ flowchart TB
   - any "zero-GPU" or "before any training" gauge;
   - "the a-priori theory adds nothing" (absence of evidence, r2 F2);
   - "early collapse dynamics predict benefit", unless L2 held in every domain.
-- Title T1 with a reworked subtitle.
 
 #### B6 — Mixed (row 5: not both confirmatory hypotheses pass)
 
@@ -352,7 +366,6 @@ flowchart TB
   - support from a hypothesis that did not pass;
   - per-domain "μ predicts in [domain]" as a verdict, since per-domain estimates are descriptions;
   - "noise-limited", unless B7's noise variant applies.
-- Title T3.
 
 ### Layer B — sign testability
 
@@ -400,8 +413,7 @@ flowchart TB
   specification comes from elsewhere: the oracle comparison against the released code (07 D14,
   §5.1) and the clean-room re-implementations (`docs/audits/`, 2026-11-18).
 - **Scope.** To our knowledge, a first scoping result for 2610.02344: a validity map its follow-ups
-  can engage. The benefit grid is released as a standalone artifact. Title T4 if B3 is the dominant
-  clause.
+  can engage. The benefit grid is released as a standalone artifact.
 
 #### B4 — Mechanism-level null in a domain (L1 holds, L2 fails; tree row 2)
 
@@ -411,7 +423,6 @@ flowchart TB
 - **B4, if L1 held in all three domains:** the study-level reading in the prereg's words, "early
   collapse is not the bottleneck for transplant benefit", scoped to our grid. L1 holding means that
   |U|, which here orders cells as their mode dimension does, ranked the realised early collapse.
-  Title T5.
 - **Otherwise:** the per-domain clause only (results-template report S-C2).
 - **Not claimed:**
   - "eliminating the leading candidate mechanism";
@@ -519,7 +530,8 @@ localization result, and F3/F4 showing flat clouds are the evidence, not an emba
      evidence, whichever direction it points.
   2. **The transplant camps** — time series (2609.31680), tabular (2609.25541,
      2410.05016), audio, and the ~620-hit X-JEPA genre: a benefit grid at their native
-     scale and (branch-dependent) a pre-flight gauge or a named dead end.
+     scale and, only under B1 with the chain held and the held-out confirmation passed
+     (§4), a pre-flight gauge; otherwise a named dead end or an open question.
   3. **The evaluation/metrics-crisis line** — 2610.19375, 2608.20516, 2210.02885,
      2610.09647: the mediator-chain instrumentation and the H5 "one-epoch diagnostic"
      comparison live in their conversation.
@@ -544,8 +556,9 @@ results exist is deliberate (it cannot be softened later to protect a finding). 
 
 1. **No upward extrapolation.** Everything is validated where pretraining costs hours.
    The regimes where a go/no-go gauge would save serious compute (video, robotics,
-   ImageNet-scale) are exactly the regimes this hardware cannot test. The gauge's decision
-   value is framed as *backbone selection at small scale*, never compute savings.
+   ImageNet-scale) are exactly the regimes this hardware cannot test. Where a gauge is claimed
+   at all (§4: B1, chain held, held-out confirmation passed), its decision value is framed as
+   *backbone selection at small scale*, never compute savings.
 2. **One JEPA instantiation.** EMA-teacher masked-latent JEPA only (2301.08243 /
    2602.03604). Whether μ-like quantities govern teacher-free (SIGReg/LeJEPA, 2511.08544)
    dynamics is untested here and stated as future work — mirroring 2609.31680's own
@@ -683,3 +696,18 @@ promotion candidate if a later pass disagrees); flag 3 — confirmed: arXiv cs.L
    - *What did not change:* every threshold, verdict rule and pre-registered sentence. This is a
      framing revision made during P4, before any final result; its author read no interim report
      and no result value.
+
+6. **The investigator's pre-result rulings applied (2026-11-30, before any final result).**
+   `pre-result-rulings-2026-11-30.md` records four rulings, given while P4 ran at row 6 of 54.
+   This outline applies three of them:
+   - **Title T1 under every outcome** (ruling 1). §1 now names one title. The per-framing title
+     lines of §4 are gone.
+   - **The gauge only under B1 with the chain held, always with the dimension sentence** (ruling 1),
+     and **only after the held-out confirmation passes** (ruling 3). §4's "B1, if the chain held"
+     now splits on that confirmation: it passes (the gauge, with "here the gauge reads a dimension
+     count") or it fails or does not run (B1 stands, the failure is reported, no gauge).
+   - **Branch map v2 approved with all its §8 answers** (ruling 2), so §4 no longer
+     points to an "open question" of the map.
+   - *Why it matters:* each choice was made blind. The title, the gauge's conditions and the
+     wording under every verdict were fixed while no verdict existed, so none of them can have
+     been fitted to one.

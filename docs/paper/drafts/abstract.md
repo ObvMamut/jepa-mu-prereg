@@ -6,7 +6,11 @@ from the grid appears here, including from the read-only interim reports (`resul
 which stay powerless. Every number the final grid will supply is a placeholder `[[TBD: …]]`.
 Revised the same day (wave 3), before any result: the blocks now follow the framings of
 `docs/paper/branch-map-v2.md`, which are derived from the verdict code, and the reviser read no
-interim report and no result value.
+interim report and no result value. Revised again the same day, still before any result, to apply
+the investigator's pre-result rulings (`pre-result-rulings-2026-11-30.md`): the gauge appears only
+under B1 with the chain held **and** the pre-registered held-out confirmation passed, always with
+"here the gauge reads a dimension count" (rulings 1 and 3), so "B1, if both links held" is now two
+blocks; and the C6 block says "matched or beat", since a falsifying bound covers both (05 Flag 24).
 
 **How to assemble it at M7.** The paper text is everything in blockquotes; everything unquoted is
 a note. Keep, in this order:
@@ -84,9 +88,14 @@ Joint-Embedding Predictive Architectures", and it is still v1.
 > pre-registered margin. But within each domain |U| orders cells as their mode dimension does, a
 > fact fixed before any result, so this grid cannot show stability content beyond dimension.
 
-<!-- B1, if both mediator links held in every domain -->
-> Both mediator links held everywhere; for small-scale transplants, |U| is a CPU-only backbone
-> screen, here reading a dimension count.
+<!-- B1, if both mediator links held in every domain and the held-out confirmation passed -->
+> Both mediator links held everywhere and a pre-registered two-dataset held-out confirmation
+> passed, so |U| is a CPU-only backbone gauge for small-scale transplants; here the gauge reads a
+> dimension count.
+
+<!-- B1, if the held-out confirmation failed or did not run (both mediator links held in every domain) -->
+> Both mediator links held everywhere, but a pre-registered two-dataset held-out confirmation
+> [[TBD: failed / did not run]], so we claim no gauge.
 
 <!-- B1, if the mediator chain did not hold in every domain -->
 > The mediator chain did not hold everywhere, so the prediction's route is not established; we
@@ -98,7 +107,7 @@ Joint-Embedding Predictive Architectures", and it is still v1.
 > added value is not established; we claim no gauge.
 
 <!-- B2, if the one-epoch diagnostic (control C6) is among the controls that falsified H5 -->
-> A one-epoch diagnostic tied |U|, so, as pre-committed, we withdraw the "before any
+> A one-epoch diagnostic matched or beat |U|, so, as pre-committed, we withdraw the "before any
 > training" framing.
 
 <!-- B6 -->
@@ -192,20 +201,25 @@ Measured on 2026-11-30 with an awk word split over the blockquote lines, the sam
 Markers are excluded, and placeholders are counted as written.
 
 Fixed parts: the shared opening has **104 words**, the confirmatory sentence **28** and the release
-sentence **21** (7 when shortened). Blocks: B1 42, with chain held 19 or chain open 18; B2 41, with
-control C6 19; B6 11, with rank only 27, sign only 18, or neither-and-held 15; B7 19, with a cause
+sentence **21** (7 when shortened). Blocks: B1 42, with chain held and the held-out confirmation
+passed 29, chain held and the confirmation failed or not run 22, or chain open 18; B2 41, with
+control C6 17; B6 11, with rank only 27, sign only 18, or neither-and-held 15; B7 19, with a cause
 conditional 8 or 15; B3 29, B4 27, B0 15, combined chain block 24; B9 21, B5 21, B8 9.
 
 A script enumerated every assembly the framings allow: which headline, whether B7 can occur
 with it, which chain blocks, and which H3 block. It applied the overflow steps in order. The
-script is `scratchpad/V1/abstract_words.py` (reported in `branch-map-v2.md` §6); its output:
+script is `docs/paper/branch-map-v2-evidence/abstract_words.py` (reported in `branch-map-v2.md`
+§6). Re-run on 2026-11-30 after the held-out split (task A4); the archived script knows one
+"chain held" headline, so the row for the held-out-failed block comes from a copy extended by
+that one headline, with nothing else changed. Its output:
 
 | Headline | Assemblies | Smallest (no chain, B7 or H3 block) | Largest as written | Largest after the overflow steps | Steps needed |
 |---|---|---|---|---|---|
-| B1 held | 3 | 214 | 235 | 235 | - |
+| B1 held, held-out passed | 3 | 224 | 245 | 245 | - |
+| B1 held, held-out failed or not run | 3 | 217 | 238 | 238 | - |
 | B1 open | 21 | 213 | 305 | 249 | -,a,ab,abc,ac |
 | B2 | 24 | 194 | 286 | 250 | -,a,ab |
-| B2 + C6 | 24 | 213 | 305 | 249 | -,a,ab,abc,ac |
+| B2 + C6 | 24 | 211 | 303 | 249 | -,ab,abc,ac |
 | B6 rank | 96 | 191 | 317 | 249 | -,a,ab,abc,ac |
 | B6 sign | 24 | 182 | 274 | 247 | -,ab |
 | B6 neither | 84 | 164 | 290 | 249 | -,a,ab |
@@ -233,8 +247,12 @@ counts, so re-run the script after editing.
    the verdicts behind the mediator story would be the spin the design forbids. The confirmatory
    sentence is therefore shared, not repeated per block.
 3. **Each block copies outline §4 and goes no further.**
-   - **B1.** The gauge appears only when both links held in every domain. It is scoped to
-     small-scale transplants and to choosing a backbone, and it carries the dimension limit.
+   - **B1.** The gauge appears only when both links held in every domain **and** the
+     pre-registered two-dataset held-out confirmation passed (rulings 1 and 3). It is scoped to
+     small-scale transplants and to choosing a backbone, and it carries the ruling's sentence
+     "here the gauge reads a dimension count". If the confirmation fails or does not run, the
+     block says so and claims no gauge. *Why a held-out test first:* the 24 cells both suggested
+     the reading and tested it, and a gauge is a claim about cells nobody has run yet.
    - **B2.** It names the control that decided H5. Only parity with the one-epoch diagnostic
      withdraws the "before any training" framing, as the prereg pre-committed.
    - **B3.** It states both readings, instrument and transport.

@@ -10,7 +10,11 @@ pipeline's detail move to §4.7, appendix material (r2 CL4); and project-interna
 editorial notes move to §4.8 (r2 CL2). Since the first draft, μ has been computed once on real
 data, at P0 (2026-11-18, CPU only, train splits only), and its outputs are frozen; pilot P1 and gates G2, G3 and G4 have passed;
 and the training grid is in progress (phases P2–P6, then the final evaluation sweep P7). Every
-P0 number was re-derived from `prereg/predictions-v1.csv`.
+P0 number was re-derived from `prereg/predictions-v1.csv`. Revised again the same day (task A4),
+before any result: §4.3.3 follows exploratory analysis E5 as reconciled in `exploratory-plan.md`
+§6b (`4cd2b77`), the budget ladder's held-out step notes the investigator's ruling 3, and the code
+notes of §4.8.2 describe the analysis code at `456537e`. The LaTeX build now typesets §4.7–§4.8
+as Appendix A.9–A.10 (`latex/build.py`).
 
 **No benefit, probe or hypothesis outcome appears in this draft**, and none will until the
 hypotheses are evaluated, once, after P7. Every number below is one of five kinds, and the kind
@@ -791,17 +795,23 @@ run found the trainer's two busiest threads on performance cores in all 30 sampl
 performance-core bound is the realistic one and the efficiency-core figure a stated upper bound.
 
 *Which way it pushes.* Extra compute can only add later candidate checkpoints for Arm S, so the
-bias favours Arm S and in expectation lowers Δ = P − S: it pulls a positive Δ toward zero, and in
-affected cells the primary Δ understates Arm P's advantage (or overstates its deficit). Its size
-differs across cells, so it can also touch H1's within-domain ranks. It needs no GPU to
-check, because cap_S is read only by Arm S's stop test and a smaller cap only stops the same
-trajectory earlier. Exploratory analysis E5, declared before any final result
-(`exploratory-plan.md` §6b), therefore re-applies the frozen stop rule exactly to every Arm S
-final's training log after P6, with cap_S reduced by each cell's measured mask share under both
-readings, and reports per domain how many Arm S stop epochs or primary checkpoints would change,
-with a sensitivity reading for any affected cell (a validation-accuracy proxy where the earlier
-checkpoint was not kept). It never changes a verdict and never replaces the primary Δ. The other host work inside the bracket, two synchronisations and the
-input copy, is shared by both arms.
+bias favours Arm S and in expectation lowers Δ = P − S, whatever Δ's sign: in an affected cell the
+primary Δ understates Arm P's advantage, or overstates its deficit. Its size differs across cells,
+so it can also touch H1's within-domain ranks. It needs no GPU to check, because cap_S is read
+only by Arm S's stop test and a smaller cap only stops the same trajectory earlier. Exploratory
+analysis E5, declared before any final result (`exploratory-plan.md` §6b), therefore re-applies
+the frozen stop rule exactly to the training log of every Arm S run, finals and LR-sweep points,
+after P6, with cap_S reduced by each cell's measured mask share under both readings (E5-P, the
+realistic one, and E5-E, the upper bound). It reports per domain how many Arm S runs would change
+their stop epoch or primary checkpoint. For any affected cell it reports Δ recomputed with the
+earlier Arm S checkpoint where that checkpoint was kept; where checkpoint garbage collection did
+not keep it, it reports instead the Arm S validation metric at the earlier stop epoch, read from
+`train_log.csv`, as a labelled proxy, with no probe re-run. *Why a proxy, not a Δ:* a Δ needs the
+earlier checkpoint's probe accuracy, and re-creating that checkpoint would mean re-training. The
+proxy shows how Arm S's validation metric differs at the earlier stop: evidence on the bias's
+direction and rough size, on validation data, not a measured change in the test-set Δ. E5 never changes a verdict and never replaces the primary Δ.
+The other host work inside the bracket, two synchronisations and the input copy, is shared by
+both arms.
 
 **How Arm S stops.** The compute cap is checked at epoch boundaries. Arm S stops at the boundary
 whose cumulative GPU-seconds is nearest cap_S, predicted from the running mean epoch time: at the
@@ -814,7 +824,12 @@ rate holds at $\eta_{\min}$. <!-- OPEN ITEM: N2, the prereg's copy of the rule o
 
 **The budget-censored flag.** A cell in which every Arm S seed hits the cap is flagged as
 budget-censored: its Arm S stopped because the budget ran out, not because it plateaued, so its
-benefit may overstate the gap to a fully trained Arm S. <!-- CODE NOTE: A1, the flag is not computed at 5b64eab; see §4.8.2 -->
+benefit may overstate the gap to a fully trained Arm S. The pre-registration names the compute cap
+and does not say whether the hard ceiling also counts as "the cap", so the flag counts
+compute-cap stops only, and the wider reading, which also counts the hard ceiling, is reported
+beside it as a disclosure. The flag needs every one of the five Arm S seeds' stops: one seed that
+stopped otherwise clears it, and a cell in which a seed left no rows and every other seed hit the
+cap is reported as undetermined. Neither reading enters a verdict. <!-- CODE NOTE: A1, computed on branch fix/analysis-prereg at 456537e, merge pending after P4; see §4.8.2 -->
 
 #### 4.3.4 The equal-tuning-budget learning-rate sweep
 
@@ -1054,7 +1069,7 @@ on the centred spectrum, with $i$ indexing the descending-sorted singular values
 primary setting is $\kappa = 1$ at $t$ = the end of epoch 5; the inequality is strict, and the
 per-cell value is the mean over the three seeds, a float. The pre-listed secondaries, $\kappa = 2$
 and $t$ = epoch 2, are **reported and never promoted**. No hypothesis reads the count: H4's L1 uses
-the slope. <!-- CODE NOTE: A2, the per-cell mean and the secondaries are not exported at 5b64eab; OPEN ITEM N4, an unlisted kappa = 2, t = 2 combination; see §4.8.2 -->
+the slope. <!-- CODE NOTE: A2, the per-cell mean and the secondaries are reported on branch fix/analysis-prereg at 456537e, merge pending after P4; N4, the unlisted kappa = 2, t = 2 combination is computed and not printed; see §4.8.2 -->
 
 #### 4.5.5 Where the mediators enter
 
@@ -1184,7 +1199,7 @@ $$
   does not pass, falsified or not supported, and its label names the control or controls that
   decided H5; the paper uses the one-epoch reframe ("the one-epoch diagnostic ties
   $\lvert U\rvert$") only when control C6 is among them. The abstract claims a positive result only
-  if H1 and H2 both pass. <!-- CODE NOTE: A3 (H1 pass), A4 (H2 exclusion order), B3 (tree row 4 label); see §4.8.2 -->
+  if H1 and H2 both pass. <!-- CODE NOTE: A3 (H1 pass), A4 (H2 exclusion order), B3 (tree row 4 label): aligned on branch fix/analysis-prereg at 456537e, merge pending after P4; see §4.8.2 -->
 
 #### 4.6.4 Where amendment 1 reads the prereg-v1 text differently
 
@@ -1219,11 +1234,11 @@ E1–E5 (`exploratory-plan.md`) and are never promoted to confirmatory status.
 
 ### 4.7 Provenance, freeze and deviations (appendix material)
 
-This subsection holds what r2 CL4 asked to move out of the main text: the full gate-3 rules and the
-details of the pool and recipes, the re-implementation checks, the μ pipeline's details and
-structural facts, determinism, the deviation list and the freeze mechanics. Nothing in it changes a
-rule stated in §3–§4.6. Project-internal anchors stay inline here, because this is where provenance
-belongs. At assembly it moves to Appendix A.
+This subsection holds what was moved out of the main text: the full gate-3 rules and the details
+of the pool and recipes, the re-implementation checks, the μ pipeline's details and structural
+facts, determinism, the deviation list and the freeze mechanics. Nothing in it changes a rule
+stated in §3–§4.6. Project-internal anchors stay inline here, because this is where provenance
+belongs. The paper typesets it in Appendix A, after the pre-registration protocol it documents.
 
 #### 4.7.1 The grid, the pool and the recipes in detail
 
@@ -1264,7 +1279,10 @@ series, 100 for AudioMNIST, 80 for SpeechCommands and 200 for the anchor (prereg
 ladder that a later phase gate applies when it projects the study above 240 GPU-h (05 §5.6, frozen
 at gate 3; prereg §12.2). Its steps, in order, are to drop the anchor's B3 cell, drop the
 attentive-probe deltas (ladder item 2), drop seed 0's fixed-horizon re-reads (item 3), and skip the
-optional held-out confirmation. It never cuts seeds, arms, a domain, a domain's second dataset,
+held-out confirmation (item 4). That confirmation is optional in 05; the investigator committed it
+on 2026-11-30, before any result, for the one outcome that could license a gauge (tree row 3 with
+the mediator chain held in every domain), so skipping it there means that no gauge is claimed
+(`pre-result-rulings-2026-11-30.md`, ruling 3). It never cuts seeds, arms, a domain, a domain's second dataset,
 mediator logging or the retrieval audit, and it has no SpeechCommands step, because re-subsampling
 after gate 3 is prohibited. If the projection still exceeds 240 h after the whole ladder, the grid
 finishes if it is at or below 300 h, with the breach disclosed; above 300 h it stops and the
@@ -1762,8 +1780,8 @@ crash therefore loses at most about 10 min plus one such epoch of training. Peak
 ### 4.8 Anchors (appendix material)
 
 The body of §3–§4.6 cites only paper sections and the pre-registration by section. This subsection
-lets a referee check that text against the frozen documents line by line. At assembly it moves to
-Appendix A, beside the family map of Appendix A.8.
+lets a referee check that text against the frozen documents line by line. The paper typesets it in
+Appendix A, after the family map of Appendix A.8.
 
 #### 4.8.1 How to read an anchor
 
@@ -1786,23 +1804,31 @@ Appendix A, beside the family map of Appendix A.8.
 These notes are removed before submission, once their items close. The body marks each with an
 HTML comment at the place it concerns.
 
+- **Where these code notes stand.** A1–A4 and B3 are fixed on branch `fix/analysis-prereg` at
+  `456537e` (task reports X102 and X103). `main` stays at `5b64eab` while P4 runs; the branch
+  merges after the P4 gate, before any verdict is computed. The analysis code does not touch
+  training, so the merge changes no run. The notes go once the merge is in `main`.
 - **A1, code note (§4.3.3; Table 4).** At `5b64eab` no analysis module computes the budget-censored
-  flag, and the grid export omits the per-run stop reason it needs (`analysis/benefit.py`
-  `GRID_COLUMNS`). The pre-registration text is the plan (controller direction, 2026-11-30); the code
-  change is pending. The pre-registration also leaves open whether a `hard_ceiling` stop counts as
-  hitting "the cap"; the same ruling has to settle that.
+  flag. At `456537e` the scorecard computes it from each Arm S run's stop reason, under both
+  readings of "the cap": `budget_censored_cap` (`compute_cap` only) is the flag, and
+  `budget_censored_cap_or_ceiling` (also `hard_ceiling`) is a disclosure (controller ruling A1,
+  provisional). Each is yes, no or undetermined, and both are in `benefit.csv`.
 - **A2, code note (§4.5.4).** Each run's $\kappa = 1$, $t = 5$ count is computed and filed with its
-  result rows (`mediators/snapshots.py` `trajectory_summary`; `eval/stage.py`), but no analysis
-  module forms the per-cell mean or exports it, and the secondaries reach no export and no scorecard
-  section. The pre-registration text is the plan; the code change is pending.
-- **A3, code note (Table 4, H1).** `analysis/confirm.py` `_h1_verdict` checks only lower > 0. The
-  plan is the pre-registration's two conditions, point > 0 and lower > 0 (controller ruling A3); the
-  code is being aligned. The readings differ only if lower > 0 ≥ point.
-- **A4, code note (Table 4, H2).** `confirm.h2` tests the one-sided rule before the edge rule. The
-  plan is the pre-registration's order. Both exclude, so only the printed reason can differ.
+  result rows (`mediators/snapshots.py` `trajectory_summary`; `eval/stage.py`). At `5b64eab` no
+  analysis module forms the per-cell mean or reports the secondaries. At `456537e` the scorecard
+  reports all three pre-listed counts, each the mean over the three Arm P seeds, in a section of
+  its own and in `predictors.csv`, and checks the primary count against the one filed with the
+  result rows.
+- **A3, code note (Table 4, H1).** At `5b64eab`, `analysis/confirm.py` `_h1_verdict` checks only
+  lower > 0. At `456537e` it checks the pre-registration's two conditions, point > 0 and
+  lower > 0 (controller ruling A3). The readings differ only if lower > 0 ≥ point.
+- **A4, code note (Table 4, H2).** At `5b64eab`, `confirm.h2` tests the one-sided rule before the
+  edge rule. At `456537e` it follows the pre-registration's order, edge rule first, and the
+  scorecard prints a one-sided domain as "untestable after G3". Both exclude, so only the printed
+  reason could differ.
 - **B3, code note (Table 4, tree row 4).** Row 4 fires for any H5 that does not pass, as RD-B10
-  freezes. Its label at `5b64eab`, "1-epoch diagnostic ties μ", is specific to control C6 and is
-  being fixed on branch `fix/analysis-prereg` (controller ruling B3).
+  freezes. Its label at `5b64eab`, "1-epoch diagnostic ties μ", is specific to control C6. At
+  `456537e` the printed label names the control(s) that decided H5 (controller ruling B3).
 - **N1, open item (§4.4.5).** The code reads the kNN Spearman as
   $\rho(d_{\mathrm{kNN},k}, d)$ per domain and $k$, the agreement of the kNN-based benefit with the
   linear-probe benefit (`analysis/benefit.py` `knn_rho`). That is an engineering reading (digest B
@@ -1833,8 +1859,9 @@ HTML comment at the place it concerns.
   is why exploratory analysis E5 (`exploratory-plan.md` §6b) can check the bias exactly from the
   logs. This note goes at submission; the §4.3.3 disclosure stays.
 - **N4, open item (§4.5.4).** `trajectory_summary` also computes a fourth combination, $\kappa = 2$
-  at $t = 2$, which the pre-registration does not list. If it is ever reported, it is labelled
-  exploratory.
+  at $t = 2$, which the pre-registration does not list. At `456537e` the scorecard does not print
+  it and discloses that in its header, with three other as-implemented rules. If it is ever
+  reported, it is labelled exploratory.
 - **N5, open item (§4.3.2).** The code also declares divergence on a non-finite global gradient
   norm, before the optimizer step (`train/jepa.py` `train_step`; 02 ruling R10, written after the
   freeze). The pre-registration names only the losses. The check can move a divergence about one

@@ -6,7 +6,10 @@ from the grid appears here, including from the read-only interim reports (`resul
 which stay powerless. Every number the final grid will supply is a placeholder `[[TBD: …]]`.
 Revised the same day (wave 3), before any result: the paragraphs now follow the layered framings
 of `docs/paper/branch-map-v2.md`, and the eight uncovered paragraphs (U1–U8) are resolved into
-them. The reviser read no interim report and no result value.
+them. The reviser read no interim report and no result value. Revised again the same day (task
+A4), before any result: the chain-held B1 paragraph is split by the held-out confirmation's
+result (rulings 1 and 3, `pre-result-rulings-2026-11-30.md`), and the C6 sentence says "matched
+or beat".
 
 **How to assemble it at M7.** Keep, in this order:
 
@@ -44,10 +47,15 @@ on our data. The result shows that the theory's count predicts the benefit here,
 predicts it for the theory's reasons.
 <!-- /B1 -->
 
-<!-- B1, if both links held in every domain -->
-Both links of the mediator chain held. Within the domains and scale tested, the count is a
-CPU-only reading for choosing a backbone in small-scale transplants, and here it reads a dimension
-count.
+<!-- B1, if both links held in every domain and the held-out confirmation passed -->
+Both links of the mediator chain held, and a pre-registered confirmation on two held-out datasets
+passed. Within the domains and scale tested, the count is a CPU-only reading for choosing a
+backbone in small-scale transplants; here the gauge reads a dimension count.
+<!-- /B1 -->
+
+<!-- B1, if the held-out confirmation failed or did not run (both links held in every domain) -->
+Both links of the mediator chain held, but the pre-registered confirmation on two held-out
+datasets [[TBD: failed / did not run]], so, as committed before any result, we claim no gauge.
 <!-- /B1 -->
 
 <!-- B1, if the chain did not hold in every domain -->
@@ -62,7 +70,7 @@ The count, which at our initialisation orders cells as their mode dimension does
 <!-- /B2 -->
 
 <!-- B2, if control C6 is among the controls that falsified H5 -->
-A one-epoch training diagnostic tied it. As we committed to before any run, we withdraw the claim
+A one-epoch training diagnostic matched or beat it. As we committed to before any run, we withdraw the claim
 of a gauge that works before training: early-collapse diagnostics predict transplant benefit here,
 and the a-priori theory was not shown to add to one epoch of training.
 <!-- /B2 -->

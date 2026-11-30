@@ -4,7 +4,9 @@
 H1–H5 are not known, and nothing below reports one.** No benefit estimate, correlation or sign
 from the grid appears in this draft, including from the read-only interim reports
 (`results/interim/`), which stay powerless. Every number that will come from the final results
-is a placeholder `[[TBD: …]]`.
+is a placeholder `[[TBD: …]]`. Revised again on 2026-11-30 (task A4), before any result, to apply
+the investigator's pre-result rulings (`pre-result-rulings-2026-11-30.md`): title T1, and a gauge
+only under B1 with the chain held and the held-out confirmation passed.
 
 **How the outcome-dependent text is marked (revised 2026-11-30, wave 3).**
 
@@ -23,8 +25,10 @@ is a placeholder `[[TBD: …]]`.
   problem.
 - **At writing time (M7),** keep the realised alternatives in that order, and delete the rest and
   the markers.
-- **The gauge paragraph** after the contributions is marked for B1 with the chain held. No count
-  changes with it.
+- **The gauge paragraph** after the contributions is marked for B1 with the chain held, in two
+  variants (rulings 1 and 3 of `pre-result-rulings-2026-11-30.md`): the pre-registered held-out
+  confirmation passed (the gauge, always with "here the gauge reads a dimension count"), or it
+  failed or did not run (no gauge). No count changes with it.
 
 Every other sentence is meant to stay true under every framing. The statistics are named apart, as
 the ruling on r2 W2 requires:
@@ -44,8 +48,8 @@ keys from `research/literature/bibliography.bib`. An ID marked † has no bib ke
 with neither key nor † is in the survey without one. Every ID below was re-fetched from the arXiv
 Atom API on 2026-11-30, in one request at 08:46Z and, for 2103.06944, a second one at 08:57Z
 (UTC). Every fetched title matches its bib entry or the title recorded in `review-r1.md` §1,
-and 2610.02344 is still v1. Each use was checked against the fetched abstract. All but one ID are in `review-r1.md` §1. The exception is 2609.35473 (†),
-cited here from its fetched abstract. The full-text read that gate 4 left open was done on 2026-11-30 (`related-work-addendum-2026-11-30.md`). It confirms this use: the paper's statistic is read from trained encoders, it predicts CER rather than benefit over scratch, and its "benefit" means the choice of pretraining data.
+and 2610.02344 is still v1. Each use was checked against the fetched abstract, and for 2609.35473 against the full text. All but one ID are in `review-r1.md` §1. The exception is 2609.35473 (†),
+read in full (abstract and the v2 full text) on 2026-11-30 (`related-work-addendum-2026-11-30.md` §1, re-checked against the HTML in the B4 report). The full text confirms this use: the paper's statistic is read from trained encoders, it predicts CER rather than benefit over scratch, and its "benefit" means the choice of pretraining data.
 
 ---
 
@@ -92,7 +96,7 @@ need a trained model, and across 260 vision models the reliability of every such
 on architecture and training objective [arXiv:2608.23182, `arputharaj2026comparative`].
 Transferability estimators such as LEEP [arXiv:2002.12462†] and LogME [arXiv:2102.11005†] rank
 checkpoints that already exist, not models that have yet to be pretrained. The accounts of domain
-fit proposed so far are empirical, confined to one application area, and mostly choose between
+fit proposed so far are each confined to one application area and mostly choose between
 self-supervised objectives rather than between pretraining and training from scratch
 [arXiv:2603.22649; arXiv:2609.35473†]. The closest instrument, a score of what a mask leaves
 unrecoverable, is computed before training, but it predicts which mask works best within JEPA,
@@ -113,8 +117,9 @@ dataset–backbone pairs with more unstable modes should gain more from pretrain
 a predictor-side factor, it is also backbone-aware, which makes it a candidate mechanism for the
 backbone dependence that 2609.31680 reports and leaves open. That study concerns forecasting and
 our time-series tasks are classification, so we test the mechanism on the backbone effects of our
-own grid. We call this use of μ a *pre-flight gauge*: a reading taken on the ground that says
-whether the flight is worth attempting.
+own grid. We call this proposed use of μ a *pre-flight gauge*: a reading taken on the ground that
+would say whether the flight is worth attempting. This paper tests the premise of such a gauge; it
+does not assume one.
 
 The theory's own evidence marks where the bridge might fail. Drive-vs-Decay was validated as an
 account of early collapse. It confirms its predicted phase boundary across more than 800
@@ -239,8 +244,8 @@ claim a gauge.
 <!-- /B2 -->
 
 <!-- B2, if control C6 is among the controls that falsified H5 -->
-The one-epoch training diagnostic tied |U|: the one-sided lower bound of |U|'s advantage over it
-was at most 0. As pre-committed, we withdraw the "before any training" framing and lead with the
+The one-epoch training diagnostic matched or beat |U|: the one-sided lower bound of |U|'s
+advantage over it was at most 0. As pre-committed, we withdraw the "before any training" framing and lead with the
 mediator chain. The predictive power we measured was not shown to exceed that of a reading taken
 after one epoch of training, so it is not shown to need the a-priori theory.
 <!-- /B2 -->
@@ -394,12 +399,21 @@ Each of the following contributions stands whatever the verdicts are.
    the full singular-value logs of every pretraining run, so that any rank aggregate can be
    recomputed without retraining; and the gate ledger [[TBD: archive and URL]].
 
-<!-- B1, if both links held in every domain -->
-Under this outcome the study also yields a corollary, scoped to the domains and scale tested:
-|U| is a CPU-only reading, filed before training and confirmed under pre-registration, for
-choosing a backbone in small-scale transplants. We call this use a pre-flight gauge. At our
-initialisation its within-domain ordering is that of the mode dimension, so here the gauge reads a
-dimension count; that it reads stability beyond dimension is not shown.
+<!-- B1, if both links held in every domain and the held-out confirmation passed -->
+Under this outcome, and because the pre-registered two-dataset held-out confirmation also passed
+[[TBD: the two datasets; the amendment's criterion and the result]], the study yields a
+corollary, scoped to the domains and scale tested: |U| is a CPU-only reading, filed before
+training and confirmed under pre-registration, for choosing a backbone in small-scale
+transplants. We call this use a pre-flight gauge. At our initialisation its within-domain ordering
+is that of the mode dimension, so here the gauge reads a dimension count; that it reads stability
+beyond dimension is not shown.
+<!-- /B1 -->
+
+<!-- B1, if the held-out confirmation failed or did not run (both links held in every domain) -->
+Before any result we committed, for this outcome, to a pre-registered two-dataset held-out
+confirmation before claiming any gauge. It [[TBD: failed: the amendment's criterion and the result
+/ did not run: the reason]], so we claim no gauge. The result above stands on the 24 cells that
+tested it; whether |U| can choose a backbone beyond them is not shown.
 <!-- /B1 -->
 
 Section 2 positions the study, Section 3 restates the μ theory, and Section 4 gives the
@@ -455,9 +469,12 @@ flowchart TB
    pain: they cannot tell in advance whether pretraining will help. Opening with it gives both
    readers a reason to continue. The binding headline (decision-memo change 8) still governs what
    the paper claims. The first contribution is the external-validity test. The gauge survives
-   only as a corollary paragraph marked for B1 with both links held in every domain, and even
-   there it carries the dimension limit. The gauge is introduced as a hypothesis ("this paper
-   tests whether"), never as a finding, so the opening reads the same under every framing.
+   only as a corollary paragraph marked for B1 with both links held in every domain **and** the
+   pre-registered held-out confirmation passed (the investigator's rulings 1 and 3, 2026-11-30,
+   before any result), and even there it carries the sentence "here the gauge reads a dimension
+   count". The gauge is introduced as a proposed use that the paper tests ("this paper tests the
+   premise of such a gauge"), never as a finding, so the opening reads the same under every
+   framing. The title is T1 under every outcome (outline §1).
 
 2. **The cost argument is about the controlled comparison, not one run.** The task brief put the
    problem as "spending compute to find out is expensive". At hours-scale a single pretraining run
@@ -509,7 +526,9 @@ flowchart TB
    - Branch-free contributions keep the paper citable on its worst framing, through the test,
      the grid, the protocol, the methodology and the release.
    - The one claim that needs a positive result, the gauge, is quarantined in its own marked
-     paragraph.
+     paragraph, and it needs more than the grid: a held-out confirmation on two datasets chosen
+     and predicted in advance. *Why:* the 24 cells both suggested the reading and tested it, and a
+     gauge is a claim about cells nobody has run yet.
 
 6. **The citations are few and chosen.** An introduction is not a related-work section. Four
    negative results from four domains show the problem is general. Two pre-JEPA ImageNet papers

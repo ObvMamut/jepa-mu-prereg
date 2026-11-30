@@ -4,7 +4,7 @@
 Run from the repository (or worktree) root:
 
     CUDA_VISIBLE_DEVICES= uv run --frozen --offline --no-sync python -I -B \
-        docs/paper/latex/build.py [--branch all|B0..B9|B1,B5] [--title T1..T5]
+        docs/paper/latex/build.py [--branch all|B0..B9|B1,B5]
 
 Standard library only. Pandoc does the markdown -> LaTeX conversion; this script does
 the project-specific work around it, which pandoc cannot know about:
@@ -20,6 +20,9 @@ the project-specific work around it, which pandoc cannot know about:
 5. replace mermaid diagrams by a placeholder box naming the diagram.
 6. strip the hand-written heading numbers (LaTeX numbers sections itself) and check
    that LaTeX's numbering will agree with the numbers the drafts' prose refers to.
+7. move appendix material that a draft keeps in its body to the appendix: Methods
+   §4.7-§4.8 are typeset as Appendix A.9-A.10, after the pre-registration appendix, and
+   every prose reference to them ("§4.7.3", "Methods §4.7.6") is renumbered to match.
 
 Everything it writes goes to docs/paper/latex/build/ (gitignored). It never edits a
 draft. Missing drafts get a stub section, so main.tex always compiles.
@@ -43,7 +46,9 @@ PAPER_BIB = ROOT / "docs" / "paper" / "references.bib"
 RESEARCH_BIB = ROOT / "research" / "literature" / "bibliography.bib"
 
 BRANCHES = [f"B{i}" for i in range(0, 10)]  # branch map v2: B0-B9
-TITLES = ["T1", "T2", "T3", "T4", "T5"]
+# The title is T1 under every outcome (the investigator's ruling 1 of 2026-11-30,
+# docs/paper/pre-result-rulings-2026-11-30.md); outline §1's other options are retired.
+TITLES = ["T1"]
 
 
 @dataclass(frozen=True)
@@ -54,24 +59,43 @@ class Draft:
     section; build.py uses it only to check that the drafts' own numbers agree.
     `title` is used for a stub when the draft is missing, and for the \\section that
     build.py emits when a draft's ## headings are subsections (threats, appendix D).
+
+    A part of a draft: `source` names the draft file when it is not `name`, and `upto`
+    / `after` (a heading regex) keep only the text before / from that heading on. A
+    "continuation" part emits no \\section: its headings continue the subsections of
+    the section `first` names, which the draft before it in PAPER opened.
     """
 
     name: str
     title: str
     first: str
-    kind: str = "section"  # "abstract" | "section" | "template" (the results template)
+    kind: str = "section"  # "abstract" | "section" | "template" | "continuation"
+    source: str = ""  # the draft file's basename, when it differs from `name`
+    upto: str = ""
+    after: str = ""
 
+    @property
+    def file(self) -> str:
+        return self.source or self.name
+
+
+# Methods §4.7 (provenance, freeze and deviations) and §4.8 (anchors) are appendix
+# material by the draft's own headings. They are typeset as the last subsections of
+# Appendix A, the pre-registration appendix they document; §4 ends at §4.6.
+METHODS_APPENDIX = r"^###\s+4\.7\s"
 
 PAPER = [
     Draft("abstract", "Abstract", "", kind="abstract"),
     Draft("introduction", "Introduction", "1"),
     Draft("related-work", "Related work", "2"),
-    Draft("methods", "Background and pre-registered design", "3"),
+    Draft("methods", "Background and pre-registered design", "3", upto=METHODS_APPENDIX),
     Draft("results-template", "Results", "5", kind="template"),
     Draft("discussion", "Discussion", "6"),
     Draft("threats-to-validity", "Threats to validity", "7"),
     Draft("conclusion", "Conclusion", "8"),
     Draft("appendix-preregistration", "The pre-registration", "A"),
+    Draft("methods-appendix", "The pre-registration", "A", kind="continuation",
+          source="methods", after=METHODS_APPENDIX),
     Draft("appendix-reproducibility", "Compute, environment, determinism and incidents", "D"),
 ]
 
@@ -395,6 +419,108 @@ def keep_paper_text(name: str, text: str, report: Report,
     return out, h1, dropped_front
 
 
+def take_part(draft: Draft, lines: list[str], report: Report | None) -> tuple[list[str], int]:
+    """The part of a draft's paper text that `draft.upto` / `draft.after` select.
+
+    Returns (lines, index of the first kept line). The split heading must exist: a
+    renamed heading would otherwise silently put the appendix back into the body."""
+    pattern = draft.upto or draft.after
+    if not pattern:
+        return lines, 0
+    in_code = split_lines_outside_fences(lines)
+    cut = next((i for i, (ln, c) in enumerate(zip(lines, in_code))
+                if not c and re.match(pattern, ln)), None)
+    if cut is None:
+        raise SystemExit(f"{draft.name}: no heading in {draft.file}.md matches /{pattern}/; "
+                         "update METHODS_APPENDIX in build.py")
+    if report is not None:
+        where = "before" if draft.upto else "from"
+        report.note(draft.name, f"kept the part of {draft.file}.md {where} the heading "
+                                f"'{lines[cut].strip()}'")
+    if draft.upto:
+        kept = lines[:cut]
+        while kept and (not kept[-1].strip() or kept[-1].strip() == "---"):
+            kept.pop()
+        return kept, 0
+    return lines[cut:], cut
+
+
+def continuation_map(report: Report) -> tuple[dict[str, str], dict[str, int]]:
+    """Old subsection numbers of each continuation part -> their appendix numbers, and
+    for each continuation part, how many subsections its section already has.
+
+    Methods' '### 4.7' and '### 4.8' follow the last '## A.n' of appendix A, so they
+    become A.(n+1) and A.(n+2). Computed from the drafts, so a new A.n subsection
+    renumbers them without an edit here."""
+    mapping: dict[str, str] = {}
+    starts: dict[str, int] = {}
+    for k, d in enumerate(PAPER):
+        if d.kind != "continuation":
+            continue
+        host = next((p for p in reversed(PAPER[:k]) if p.first == d.first), None)
+        if host is None or not (DRAFTS / f"{host.file}.md").exists():
+            report.warn(d.name, f"no draft opens section {d.first}; "
+                                "its headings keep their numbers")
+            continue
+        scratch = Report()
+        host_lines, _, _ = keep_paper_text(host.name, (DRAFTS / f"{host.file}.md").read_text(
+            encoding="utf-8"), scratch)
+        n = sum(1 for ln in host_lines
+                if (m := HEADING.match(ln)) and len(m.group(1)) == 2
+                and (split_heading_number(m.group(2))[0] or "").startswith(f"{d.first}."))
+        part, _ = take_part(d, keep_paper_text(d.name, (DRAFTS / f"{d.file}.md").read_text(
+            encoding="utf-8"), scratch)[0], None)
+        olds = [num for ln in part
+                if (m := HEADING.match(ln)) and len(m.group(1)) == 3
+                and (num := split_heading_number(m.group(2))[0])]
+        for i, old in enumerate(olds):
+            mapping[old] = f"{d.first}.{n + i + 1}"
+        starts[d.name] = n
+        report.note(d.name, "renumbered: " + ", ".join(f"§{o} -> §{mapping[o]}" for o in olds))
+    return mapping, starts
+
+
+def renumber_refs(name: str, lines: list[str], mapping: dict[str, str], report: Report,
+                  headings: bool = False) -> list[str]:
+    """Rewrite prose references to moved subsections ("Methods §4.7.6" -> "Appendix A.9.6",
+    "§4.7.3" -> "§A.9.3"), and with `headings`, the moved headings' own numbers.
+
+    A bare "§4.7" right after another document's name ("05 §4.7", "prereg §4.7",
+    "`02-training.md` §4.7") is that document's section, not the paper's: it is left alone."""
+    if not mapping:
+        return lines
+    keys = "|".join(re.escape(k) for k in sorted(mapping, key=len, reverse=True))
+    methods_ref = re.compile(rf"Methods\s+§\s*({keys})(?!\d)((?:\.\d+)*)")
+    bare_ref = re.compile(rf"§\s*({keys})(?!\d)((?:\.\d+)*)")
+    head = re.compile(rf"^(#{{3,6}}\s+)({keys})(?!\d)((?:\.\d+)*)(\s)")
+    other_doc = re.compile(r"(?:\b(?:\d\d|pr|prereg|am1|ED|RQ|outline|amendment)|\.md`?)\s*$")
+    in_code = split_lines_outside_fences(lines)
+    out, n = [], 0
+    for line, c in zip(lines, in_code):
+        if not c:
+            line, k1 = methods_ref.subn(
+                lambda m: f"Appendix {mapping[m.group(1)]}{m.group(2)}", line)
+            k2 = 0
+
+            def bare(m: re.Match[str]) -> str:
+                nonlocal k2
+                if other_doc.search(m.string[:m.start()]):
+                    return m.group(0)
+                k2 += 1
+                return f"§{mapping[m.group(1)]}{m.group(2)}"
+
+            line = bare_ref.sub(bare, line)
+            n += k1 + k2
+            if headings:
+                line = head.sub(
+                    lambda m: f"{m.group(1)}{mapping[m.group(2)]}{m.group(3)}{m.group(4)}", line)
+        out.append(line)
+    if n:
+        report.note(name, f"{n} prose reference(s) to a moved subsection renumbered "
+                          f"({', '.join(f'§{o} -> §{v}' for o, v in mapping.items())})")
+    return out
+
+
 # ----------------------------------------------------------------------- mermaid
 
 
@@ -695,14 +821,18 @@ def plan_headings(lines: list[str], draft: Draft) -> HeadingPlan:
 
 
 def number_headings(name: str, lines: list[str], plan: HeadingPlan, sec_num: str,
-                    report: Report) -> list[str]:
-    """Strip hand numbers; check them against LaTeX's counters; handle '.0' starts."""
+                    report: Report, after_subsection: int | None = None) -> list[str]:
+    """Strip hand numbers; check them against LaTeX's counters; handle '.0' starts.
+
+    `after_subsection`: the part continues section `sec_num` after that many
+    subsections (a "continuation" part), so its first heading is a subsection."""
     in_code = split_lines_outside_fences(lines)
     counters = [0, 0, 0, 0]  # section, subsection, subsubsection, paragraph
     counter_names = ["section", "subsection", "subsubsection", "paragraph"]
     appendix = sec_num.isalpha()
-    if plan.section_from_h1 is not None:
+    if plan.section_from_h1 is not None or after_subsection is not None:
         counters[0] = ord(sec_num) - 64 if appendix else int(sec_num or 0)
+        counters[1] = after_subsection or 0
     else:
         counters[0] = (ord(sec_num) - 65 if appendix else int(sec_num or 1) - 1)
     out = []
@@ -1281,13 +1411,18 @@ def write_unicode_tex(texts: list[str], report: Report) -> None:
 # ------------------------------------------------------------------------- driver
 
 
-def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report) -> str:
-    path = DRAFTS / f"{draft.name}.md"
+def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report,
+                renumber: dict[str, str] | None = None,
+                starts: dict[str, int] | None = None) -> str:
+    path = DRAFTS / f"{draft.file}.md"
     slug = draft.name
+    renumber = renumber or {}
     if not path.exists():
         report.warn(draft.name, f"missing draft {path.relative_to(ROOT)}; writing a stub")
         if draft.kind == "abstract":
             return f"\\tbd{{abstract not drafted yet: docs/paper/drafts/{draft.name}.md}}\n"
+        if draft.kind == "continuation":
+            return f"% {draft.name}: its source draft {draft.file}.md is missing\n"
         return (f"\\section{{{draft.title}}}\\label{{sec:{slug}}}\n\n"
                 f"\\tbd{{draft not written yet: docs/paper/drafts/{latex_escape(draft.name)}.md}}\n")
 
@@ -1299,7 +1434,14 @@ def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report)
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     lines, h1, offset = keep_paper_text(draft.name, text, report,
                                         paper_refs_only=draft.kind == "template")
-    lines = relines(replace_mermaid(draft.name, lines, report, offset))
+    lines, cut = take_part(draft, lines, report)
+    continuation = draft.kind == "continuation"
+    lines = renumber_refs(draft.name, lines, renumber, report, headings=continuation)
+    if continuation:
+        # "(appendix material)" says where a heading belongs; in the appendix it is noise.
+        lines = [re.sub(r"\s*\(appendix material\)\s*$", "", ln) if HEADING.match(ln) else ln
+                 for ln in lines]
+    lines = relines(replace_mermaid(draft.name, lines, report, offset + cut))
     quoted_abstract = draft.kind == "abstract" and any(ln.startswith(">") for ln in lines)
     if quoted_abstract:
         # The abstract draft's convention: the paper text (the shared opening and every
@@ -1322,6 +1464,11 @@ def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report)
         # The abstract environment carries its own title: drop the draft's headings.
         lines = [ln for ln in lines if not HEADING.match(ln)]
         plan = HeadingPlan(shift=-1, section_from_h1=None)
+    elif continuation:
+        # '### A.9' -> \subsection, '#### A.9.1' -> \subsubsection, after the host's A.n.
+        plan = HeadingPlan(shift=-1, section_from_h1=None)
+        lines = relines(number_headings(draft.name, lines, plan, sec_num, report,
+                                        after_subsection=(starts or {}).get(draft.name, 0)))
     else:
         plan = plan_headings(lines, draft)
         if plan.section_from_h1 is not None:
@@ -1348,9 +1495,11 @@ def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report)
     tex = run_pandoc(draft.name, md, plan.shift, report)
     tex = re.sub(r"\\label\{", f"\\\\label{{{slug}:", tex)
     tex = postprocess(draft.name, tex, report)
-    header = (f"% Generated by docs/paper/latex/build.py from docs/paper/drafts/{draft.name}.md.\n"
-              f"% Do not edit: edit the draft and rebuild.\n")
-    if plan.section_from_h1 is None and draft.kind != "abstract":
+    part = f" (the part {'before' if draft.upto else 'from'} /{draft.upto or draft.after}/)" \
+        if draft.upto or draft.after else ""
+    header = (f"% Generated by docs/paper/latex/build.py from docs/paper/drafts/{draft.file}.md"
+              f"{part}.\n% Do not edit: edit the draft and rebuild.\n")
+    if plan.section_from_h1 is None and draft.kind not in ("abstract", "continuation"):
         # Label the draft's first \section so main.tex can refer to it.
         tex = re.sub(r"(\\section\{[^\n]*?\})(\\label\{[^}]*\})?",
                      lambda m: m.group(1) + (m.group(2) or "") + f"\\label{{sec:{slug}}}",
@@ -1364,7 +1513,8 @@ def main() -> int:
                     help="'all' (default: every alternative, boxed and labelled), or one "
                          "branch B0..B9, or a comma list such as B1,B5 for co-occurring branches")
     ap.add_argument("--title", default="T1", choices=TITLES,
-                    help="title option from docs/paper/outline.md §1 (default T1)")
+                    help="the title: T1, fixed under every outcome by the investigator's "
+                         "ruling of 2026-11-30 (docs/paper/outline.md §1)")
     args = ap.parse_args()
 
     if args.branch.lower() == "all":
@@ -1383,12 +1533,14 @@ def main() -> int:
 
     texts = []
     present = []
+    sources = list(dict.fromkeys(d.file for d in PAPER))
+    renumber, starts = continuation_map(report)
     for d in PAPER:
-        tex = build_draft(d, branch, k2i, i2k, report)
+        tex = build_draft(d, branch, k2i, i2k, report, renumber=renumber, starts=starts)
         (BUILD / f"{d.name}.tex").write_text(tex, encoding="utf-8")
         texts.append(tex)
-        if (DRAFTS / f"{d.name}.md").exists():
-            present.append(d.name)
+        if (DRAFTS / f"{d.file}.md").exists() and d.file not in present:
+            present.append(d.file)
 
     label = "all (every alternative boxed)" if branch is None else ",".join(sorted(branch))
     info = [
@@ -1396,7 +1548,7 @@ def main() -> int:
         f"\\def\\titlechoice{{{args.title}}}",
         f"\\newcommand{{\\buildbranch}}{{{latex_escape(label)}}}",
         f"\\newcommand{{\\buildbib}}{{{latex_escape(bib_src)}}}",
-        f"\\newcommand{{\\builddrafts}}{{{len(present)} of {len(PAPER)}}}",
+        f"\\newcommand{{\\builddrafts}}{{{len(present)} of {len(sources)}}}",
     ]
     (BUILD / "buildinfo.tex").write_text("\n".join(info) + "\n", encoding="utf-8")
     write_unicode_tex(texts, report)
@@ -1419,7 +1571,7 @@ def main() -> int:
     if report.unmapped:
         print(f"unmapped arXiv IDs ({len(report.unmapped)}): "
               + ", ".join(sorted(report.unmapped)), file=sys.stderr)
-    print(f"built {len(present)} of {len(PAPER)} drafts into {BUILD.relative_to(ROOT)}/ "
+    print(f"built {len(present)} of {len(sources)} drafts into {BUILD.relative_to(ROOT)}/ "
           f"(branch {label}); details in build/build-report.txt", file=sys.stderr)
     return 0
 

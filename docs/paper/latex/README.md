@@ -11,7 +11,6 @@ cd docs/paper/latex
 make                      # every outcome branch, each alternative in a labelled box
 make BRANCH=B3            # the text of one outcome branch only
 make BRANCH=B1,B5         # co-occurring branches (see "Branch selection" below)
-make TITLE=T4             # another title option from outline §1 (T1 is the default)
 make md                   # only the markdown -> LaTeX step
 make clean                # delete build/
 ```
@@ -49,6 +48,7 @@ before and after pandoc runs:
 | `---` between sections | Dropped | In LaTeX a thematic break prints a stray rule. |
 | Hand-written heading numbers (`### 4.2.1 …`, `## D.0 …`, `## 2. §5.1 …`) | Strips them and lets LaTeX number the headings, then **checks** that LaTeX's number equals the draft's, warning on each mismatch. A `.0` start (`7.0`, `D.0`) sets the counter so LaTeX also counts from 0. | The prose cross-refers by number ("§4.2.3", "Appendix D.1.4"). If LaTeX numbered differently, every such reference would silently point to the wrong place. |
 | A draft whose `##` headings are subsections (threats §7, appendices A and D, the results template) | Emits the `\section{…}` itself, titled from the table at the top of `build.py` | Those drafts put the section's name in their H1 title, which is front matter. |
+| Appendix material inside a body draft: Methods `### 4.7 … (appendix material)` and `### 4.8 … (appendix material)` | Splits `methods.md` at `### 4.7` (`METHODS_APPENDIX` in `build.py`). §3–§4.6 stay in the body (`build/methods.tex`); §4.7–§4.8 become `build/methods-appendix.tex`, which `main.tex` inputs right after Appendix A, so they are typeset as its last subsections, A.9 and A.10. The new numbers are computed from the number of `## A.n` subsections in `appendix-preregistration.md`. Every prose reference to a moved subsection, in any draft, is renumbered in the build: "Methods §4.7.6" prints "Appendix A.9.6", and "§4.7.3" prints "§A.9.3". The "(appendix material)" tag is dropped from the moved headings. The report lists the mapping and the count of references renumbered | The draft keeps Methods in one file, so its cross-references stay checkable while the text is edited, but in the paper a reader wants §4 to end with the design. Provenance, deviations and the anchor tables are evidence for the appendix that documents the pre-registration. The markdown is never edited: the split happens only in `build/`. |
 | Mermaid diagrams | A grey placeholder box naming the diagram (its `accTitle`) and quoting its description (`accDescr`). A `### Figure N (…)` heading right above a diagram becomes the box's title. | pdflatex cannot run mermaid. Rendering them would need a headless browser (mermaid-cli), a new dependency. They are drawn properly at M7. |
 | ``[arXiv:ID, `key`]``, `[arXiv:ID]`, `[arXiv:ID†]`, `;`-lists, and ``[arXiv:ID, `key`, Appendix B.3]`` | `\citep{key}`; a bare ID is looked up by `eprint` in the bibliography; a locator becomes `\citep[Appendix B.3]{key}`. An ID with no bib entry prints as a red `[arXiv:ID]` and is listed in the report. | Citing by arXiv ID keeps the drafts checkable against the arXiv API; the paper needs BibTeX keys. |
 | `[[TBD: …]]`, `{{field}}`, `[TBD-…]` (also inside backticks) | A red `\tbd{…}` | A missing number must be impossible to miss in the PDF. |
@@ -59,7 +59,10 @@ before and after pandoc runs:
 
 **Step 2, `latexmk`.** `main.tex` holds the preamble (article class, natbib, hyperref, booktabs,
 amsmath, pgfplots with `compat=1.18`, xcolor, a DRAFT watermark), the title and author, and an
-`\input` of each built section. latexmk reruns pdflatex and bibtex until the citations and
+`\input` of each built section. The title is T1, "Does a Stability Ratio Predict When JEPA
+Pretraining Helps? A Pre-Registered Test of Drive-vs-Decay Beyond Its Home Regime", under every
+outcome: the investigator fixed it before any result (`docs/paper/pre-result-rulings-2026-11-30.md`,
+ruling 1; outline §1), so the build no longer offers the other options. latexmk reruns pdflatex and bibtex until the citations and
 cross-references settle. That is why it is used instead of a fixed number of pdflatex runs.
 
 ## Branch selection

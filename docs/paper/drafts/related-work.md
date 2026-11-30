@@ -3,7 +3,7 @@
 **Status.** Drafted 2026-11-18, before the gate-1 freeze, when μ had not been computed on any
 real dataset and no training run had taken place. Revised 2026-11-30 (next paragraph). It
 positions the study and reports no result of ours. Its one placeholder, `[TBD-FREEZE: …]` in
-§2.6, is now filled from Methods §4.2.11.
+§2.6, is now filled from Methods §4.7.6.
 
 **Revision of 2026-11-30.** This revision weighs the literature addendum of that date
 (`related-work-addendum-2026-11-30.md`) item by item and integrates the items that sharpen the
@@ -40,8 +40,8 @@ are marked † on first use; they need entries before the paper is typeset.
 *Additions of 2026-11-30.* Each ID added in the revision was re-fetched from the arXiv Atom API
 on 2026-11-30, in one `id_list` request at 09:54Z, and each sentence about it was checked
 against the fetched abstract. The exception is arXiv:2609.35473: sentences that name its
-results table or an appendix rest on the addendum's full-text read of v2 (addendum §1), not on
-the abstract. The added IDs are marked † on first use, like the 2026-11-18 ones. They also carry
+results table or an appendix rest on the addendum's full-text read of v2 (addendum §1), re-checked
+against the v2 HTML on 2026-11-30 (B4 report), not on the abstract. The added IDs are marked † on first use, like the 2026-11-18 ones. They also carry
 a new key of the bib file's `<firstauthor><year><word>` form, which is not yet in
 `bibliography.bib`: `ren2026content` (2611.35007), `garridomunoz2026handwritten` (2609.35473),
 `ill2026slices` (2611.18868), `alvarezcasado2026phenomenon` (2609.32928), `sun2026sadl`
@@ -157,14 +157,18 @@ organisation of the signal predicts whether JEPA or view-invariant joint embeddi
 prediction wins where the nuisance is high-entropy and irrelevant to the task
 [arXiv:2602.02603]. Handwriting recognition is the mirror case. There, an analysis of pixel
 variance places the discriminative signal in the high-variance directions. A matched comparison
-of six methods on six benchmarks, with full labels, found pixel-reconstruction pretraining ahead
-of JEPA-style and contrastive pretraining on every benchmark under both frozen probes
-[arXiv:2609.35473†, `garridomunoz2026handwritten`]. The same study also reports a full
-recognition pipeline, which adds a language-model decoder. In its results table, under both
-decoder configurations, both JEPA variants end with a higher mean character error rate than the
-same backbone trained through that pipeline with no self-supervised stage. Three of the other
-four methods do too, and only masked autoencoding ends below that baseline. This is our reading
-of a single-seed table.
+of six methods on six benchmarks, with full labels and encoders pretrained on the real
+handwriting, found masked autoencoding (MAE), the best of the two pixel-reconstruction methods,
+ahead of every JEPA-style and contrastive method on every benchmark under both frozen probes
+[arXiv:2609.35473†, `garridomunoz2026handwritten`]. The other pixel method, SimMIM, is not: on
+Parzival, under the BiLSTM-CTC probe, V-JEPA 2 beats it. The same study also reports a full recognition pipeline, which adds
+a language-model decoder. In its results table, after full fine-tuning, both JEPA variants end
+with a higher mean character error rate than the same backbone trained through that pipeline
+with no self-supervised stage (V-JEPA 2 9.5% and I-JEPA 12.5%, against 5.7%). Three of the other
+four methods also end above it, and only masked autoencoding ends below. The table prints a
+single no-SSL figure without naming its decoder configuration; the encoder-frozen figures implied
+by the table's superscripts rank the same way against it. This is our reading of a single-seed
+table, and the paper draws no conclusion from that row.
 
 Two readings of this literature compete. On the first, the benefit depends on what the mask
 leaves predictable in each dataset, which is a data-side quantity that a theory could compute.
@@ -242,7 +246,7 @@ where the source paper disclaims that quantity, and on an image-like audio token
 take the disclaimer to apply by analogy (Methods §3.4). Second, the target changes from effective rank, a mediator, to
 frozen-probe benefit over matched from-scratch training, an outcome the theory was never
 validated against. Third, our estimator departs from the released code in ten recorded ways,
-listed in Methods §4.2.10. A failure on our grid is therefore evidence about the theory's
+listed in Methods §4.7.5. A failure on our grid is therefore evidence about the theory's
 extension and about our estimator, which the design cannot separate; it is not a refutation of
 the theory in its own regime. The mediator chain (H4) can say which link failed, not why.
 A theory that does quantify the benefit of latent prediction exists, but for a synthetic family
@@ -315,7 +319,7 @@ the trained, frozen encoder, and the statistic is the gap between their R². Acr
 this gap tracked character error rate within each of six self-supervised methods
 [arXiv:2609.35473, `garridomunoz2026handwritten`]. It needs a trained encoder, so it belongs
 here, and its target is an absolute error rate, not a benefit over training from scratch. The
-study's abstract also calls pixel-grounded methods "the only family to benefit from pretraining
+study's arXiv abstract also calls pixel-grounded methods "the only family to benefit from pretraining
 on real handwriting". In the full text, that benefit is the change from synthetic to real
 pretraining data, not pretraining against none. This literature constrains us in
 two ways. It is why effective rank appears in our design only as a mediator, read in both
@@ -487,7 +491,7 @@ thresholds and controls for every row that could enter the grid. At the gate-1 f
 18 November 2026, before any training run, these were written as canonical files, hashed into a
 manifest, committed, tagged `prereg-v1`, and pushed to a private remote. The remote's
 server-side receipt time for the freeze commit, 2026-11-18T19:28:02Z, does not depend on our
-clock (Methods §4.2.11). The grid's composition was fixed in a second stage, amendment 1, from
+clock (Methods §4.7.6). The grid's composition was fixed in a second stage, amendment 1, from
 pilot timing alone, and it was timestamped the same way before the first grid run. A reader can
 re-hash the files and re-run the frozen pipeline to check that the predictions on record are
 the ones the code produces. A reader
@@ -496,7 +500,7 @@ but not the pinned mask values, which need the hashed module under the locked nu
 (Methods §4.2.1). A prose
 commitment cannot be checked this way. The mechanism has limits that we state rather than hide.
 A local timestamp proves nothing on its own, and until the remote is made public its receipt
-time is one we report (Methods §4.2.11). The re-run is bit-identical only on the freeze machine.
+time is one we report (Methods §4.7.6). The re-run is bit-identical only on the freeze machine.
 Registering code also turns the code's defects into defects of the protocol. A recent study of
 pre-registered, software-intensive experiments makes this point. It classifies the resulting
 repairs by defect class and by timing, before or after data collection, and introduces a
@@ -504,7 +508,7 @@ verifiable non-impact claim for repairs made after data collection
 [arXiv:2611.04338†, `chen2026patching`]. Our freeze has a rule for the same problem. Every
 later deviation is its own numbered, append-only amendment. It states what changed, which
 pre-listed rule authorised it, and what had been observed at the time, and one filed after
-partial results is labelled as such (Methods §4.2.11). And registering a prediction does not
+partial results is labelled as such (Methods §4.7.6). And registering a prediction does not
 make it a good one; it only makes a bad one visible.
 
 ---

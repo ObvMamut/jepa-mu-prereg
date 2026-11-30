@@ -6,16 +6,39 @@ progress; P5–P7 have not run. While writing it, the author read no `results/re
 quoted are P0 facts: the μ values filed in `prereg/predictions-v1.csv` before any training,
 re-derived for this map.
 
+**Approved, 2026-11-30.** The investigator approved this map before any final result, with all
+six answers of §8: Q2–Q6 with the map itself (ruling 2 of `pre-result-rulings-2026-11-30.md`), Q1
+by ruling 1. The grid was then in P4, at row 6 of 54. The same rulings fixed two things the map had left as recommendations, and both are applied
+below:
+
+- **Ruling 1, the gauge.** The "screen backbones on a CPU" corollary appears only under B1 with the
+  mediator chain held in every domain, always with the sentence "here the gauge reads a dimension
+  count". The title is T1 under every outcome.
+- **Ruling 3, the held-out confirmation.** Under that same outcome, the pre-registered two-dataset
+  held-out confirmation (≤ about 10 GPU-h, filed as an amendment) runs before any gauge is claimed.
+  If it fails, the paper claims no gauge. "B1, if chain held" therefore splits in two (§3.2, §3.3).
+
 **Derived from.**
 
 - The verdict code at main `5b64eab`: `src/jepa_mu/analysis/{scorecard,confirm,secondary,robustness}.py`.
   The copy in this worktree is identical.
+- **Re-checked against branch `fix/analysis-prereg` at `456537e`** (2026-11-30), the analysis code
+  that merges into main after the P4 gate. Its changes are H1's pass clause (ruling A3), H2's
+  edge-before-one-sided order and the "untestable after G3" status, tree row 4's printed label
+  (ruling B3), H4's `undefined` mediation tested before the 0.1 cut (RD-B7), the budget-censored
+  flag, the realized counts and the as-implemented disclosure. None adds or removes a state of any
+  field in §1, and no tree row's condition changed, so the framings and the §6 coverage proof
+  stand. The line numbers in §1 and §2 are those of `456537e`.
 - Read against `prereg/preregistration.md` (prereg-v1) and `prereg/amendment-1-g3-grid-freeze.md`,
   in particular RD-B6, RD-B7 and RD-B10.
-- The controller's provisional rulings of 2026-11-30, which the user confirms at the P4 gate:
-  - C4 (anchor): anchor OK reduces, but does not rule out, an implementation fault;
-  - B3: tree row 4 names the control(s) that decided H5;
-  - A3: H1 passes iff the pooled estimate > 0 and its 95 % CI lower bound > 0;
+- The rulings of 2026-11-30:
+  - C4 (anchor): anchor OK reduces, but does not rule out, an implementation fault. Approved on the
+    paper side by the investigator with this map (ruling 2);
+  - B3: tree row 4 names the control(s) that decided H5. Approved on the paper side with this map
+    (ruling 2); the code's label follows it at `456537e`;
+  - A3: H1 passes iff the pooled estimate > 0 and its 95 % CI lower bound > 0. The code follows it
+    at `456537e`; the code fixes remain the controller's provisional rulings until the investigator
+    answers the gate's remaining calls;
   - r2 W1, W2 and W4: the sentences quoted in §4.
 - The coordinator's corrections of the same day: H3 reads T_b, not |U|; label hygiene (control Cn,
   threat Cn, exploratory analysis En); and the dimension fact of `exploratory-plan.md` §3, which
@@ -63,21 +86,21 @@ verdict exists.**
 
 Every framing below is a condition on these fields, and on nothing else.
 
-| Field | States | Code (5b64eab) | Pre-registered anchor |
+| Field | States | Code (`456537e`) | Pre-registered anchor |
 |---|---|---|---|
-| **H1** verdict | pass · falsified · not_supported | `confirm.py:288-304` `_h1_verdict` | pr:730-780, Q2 gloss |
-| **H2** verdict | underpowered · falsified · pass · not_supported (checked in that order) | `confirm.py:398-409` `_h2_verdict` | pr:782-999, Q1/Q3 glosses |
-| H2's underpowered trigger | < 12 resolvable cells · < 2 scored domains · both | `confirm.py:404` | pr:789-791; user decision 2026-11-18 |
+| **H1** verdict | pass · falsified · not_supported | `confirm.py:292-314` `_h1_verdict` | pr:730-780, Q2 gloss |
+| **H2** verdict | underpowered · falsified · pass · not_supported (checked in that order) | `confirm.py:408-419` `_h2_verdict` | pr:782-999, Q1/Q3 glosses |
+| H2's underpowered trigger | < 12 resolvable cells · < 2 scored domains · both | `confirm.py:413` | pr:789-791; user decision 2026-11-18 |
 | **H3** verdict | falsified · not_estimable · pass · not_supported (in that order, RD-B6) | `secondary.py:482-501` `_h3_verdict` | pr:1020-1064 |
 | H3's falsifying clause | `interaction_dominated` (σ²_BC > σ²_B + σ²_D), and/or the ordering clause (≥ 2 mismatches **and** H1 pass) | `secondary.py:494` | pr:1027-1031 |
 | **H4** per domain: L1, L2 | holds · fails · indeterminate · undefined | `secondary.py:707-721` `_link` | pr:1070-1103, Q5 gloss |
-| H4 per domain: mediation | holds · fails · uninformative · undefined | `secondary.py:724-734` `_mediation` | pr:1072-1073, Q5 gloss |
+| H4 per domain: mediation | holds · fails · uninformative · undefined (either ρ NaN, tested before the 0.1 cut) | `secondary.py:724-734` `_mediation` | pr:1072-1073, Q5 gloss |
 | H4 per domain: localizing | scoping_null (L1 fails) · mechanism_null (L1 holds, L2 fails) · none | `secondary.py:769-776` | pr:1075-1080, RD-B7 |
 | H4 verdict | pass (all L1 hold, all mediation holds/uninformative; **L2 not read**) · scoping_null · mechanism_null · not_supported | `secondary.py:786-796` | RD-B7 |
 | H4 exploratory flag | `mu_beats_trajectory`: mediation fails in every informative domain, with ≥ 2 informative domains | `secondary.py:777-778` | pr:1079-1080 |
 | **H5** verdict | falsified (any control's bound ≤ 0) · pass (every control Δρ̂ ≥ 0.10 and bound > 0) · not_supported | `robustness.py:440-445` | pr:1105-1115 |
 | H5 deciding controls | the falsifiers if falsified; the controls not cleared if not_supported; none on pass | `robustness.py:457-465` | RD-B10 ("naming the control(s) that decided it") |
-| **Anchor OK** | True · False · None (not evaluable); no `b1` anchor rows → the scorecard refuses | `scorecard.py:497-522` | pr:1096-1098 |
+| **Anchor OK** | True · False · None (not evaluable); no `b1` anchor rows → the scorecard refuses | `scorecard.py:566-591` | pr:1096-1098 |
 
 The six H5 controls are control C1 (dataset size), C2 (spectral-decay slope), C3 (MST intrinsic-dimension slope),
 C4 (data-side-only μ), C5 (predictor-side-only μ) and C6 (the one-epoch RankMe slope; pr §8). Each
@@ -127,7 +150,7 @@ theory, and the framings below say so.
 
 ## 2. The tree as the code implements it
 
-`tree_paths` (`scorecard.py:548-562`) computes six booleans from the verdicts and prints the label
+`tree_paths` (`scorecard.py:617-631`) computes six booleans from the verdicts and prints the label
 of every row whose boolean is true, in table order. Nothing is sequential: no row's condition reads
 another row.
 
@@ -179,9 +202,13 @@ Two facts about this tree organise the whole map.
 2. **Rows 1, 2 and 6 are add-ons** (yellow). Any subset of them can hold beside any headline row.
    They are **qualifiers** of the headline, never alternatives to it.
 
-The scorecard also prints two notes under the table (`scorecard.py:737-757`):
+The scorecard also prints two notes under the table (`scorecard.py:892-914`):
 
-- under row 4, the controls that decided H5, with their Δρ̂ and bound;
+- under row 4, the controls that decided H5, with their Δρ̂ and bound. At `456537e` the row's
+  printed label also names them (`row4_outcome`, `scorecard.py:642-680`): "(1-epoch diagnostic
+  ties μ)" only when control C6 is among the falsifiers, "(C1 ties or beats μ)" and the like for
+  other falsifiers, and "H5 not supported (no control ties μ; Δρ̂ below the 0.10 margin against
+  …)" for a margin shortfall;
 - when L1 fails somewhere but anchor OK is not True: "the scoping-null row does not apply: the
   anchors do not vouch for the code (05:1321)".
 
@@ -220,6 +247,8 @@ where the framing survives. B0, B8 and B9 are new (§7).
 |---|---|---|---|---|
 | A headline | **B1** | Positive confirmatory result | H1 = pass ∧ H2 = pass ∧ H5 = pass | **3** (exactly) |
 | | B1, if chain held | … through the theory's route | B1 ∧ every domain: L1 = holds ∧ L2 = holds ∧ mediation ∈ {holds, uninformative} | 3, never 1 or 2 |
+| | … and the held-out confirmation passes | the gauge, with the dimension sentence (rulings 1 and 3) | B1-held ∧ the two-dataset held-out confirmation passes by its amendment's criterion | 3 |
+| | … and the held-out confirmation fails or does not run | B1 stands; no gauge; the failure reported (ruling 3) | B1-held ∧ not the above | 3 |
 | | B1, if chain open | … route not established (S-C1) | B1 ∧ not the above | 3, + 1 and/or 2 possible |
 | | **B2** | Confirmatory pass, incremental value not established | H1 = pass ∧ H2 = pass ∧ H5 ≠ pass | **4** (exactly), + 1 and/or 2 possible |
 | | B2, if one-epoch parity | the prereg's reframe | B2 ∧ H5 = falsified ∧ C6 ∈ deciding_controls | 4 |
@@ -242,6 +271,13 @@ where the framing survives. B0, B8 and B9 are new (§7).
 | D factorisation | **B9** | H3 passed | H3 = pass | not 6 |
 | | **B5** | Interaction-dominated grid (D8) | `interaction_dominated` | **6** (exactly) |
 | | **B8** | H3 neither passed nor interaction-dominated (U6) | H3 ∈ {falsified by the ordering clause alone, not_estimable, not_supported} | not 6 |
+
+**The held-out split is outside the code.** The scorecard knows nothing of the held-out
+confirmation: it runs after P7, on two datasets outside the grid, under an amendment filed before
+their first GPU run, and that amendment fixes its pass criterion. So the two sub-variants of "B1,
+if chain held" are not code fields, and the §6 enumeration does not see them. They partition
+B1-held exactly (the confirmation passes, or it does not: it fails or never runs), so the
+coverage of §6 carries over unchanged.
 
 The chain layer's study-level reading is a function of the per-domain clauses. When every domain is
 "held", the headline's own "if chain held" text carries it. Otherwise the clauses that apply are
@@ -275,11 +311,31 @@ that licenses the wording.
     sign of transplant benefit in our grid under pre-registration, beyond six simple controls,
     along the route the theory names. With the dimension limit: the count that starts the route
     orders cells as their mode dimension does.
-  - *Corollary, scoped:* a CPU-only backbone screen for small-scale transplants like ours, never
-    framed as compute savings at scale. At our initialisation the screen reads a dimension count,
-    and that it reads stability beyond dimension is not shown. Optionally, the pre-registered
-    two-dataset held-out confirmation from the ≤ 10 h reserve (row 3's execution consequence)
-    runs before the gauge is claimed.
+  - *The held-out confirmation runs first* (ruling 3). Row 3's execution consequence, which 05
+    §8.1 lists as optional, is committed under this variant: the pre-registered two-dataset
+    held-out confirmation (≤ about 10 GPU-h from the reserve) is filed as an amendment, naming two
+    pre-listed alternates with filed predictions before their first GPU run, and its result is in
+    before any gauge is claimed. The amendment fixes its pass criterion before those runs. Exactly
+    one of the two sub-variants below follows.
+  - **B1, if chain held and the held-out confirmation passes.** "A pre-registered confirmation on
+    two held-out datasets, filed before their first GPU run, passed [criterion and result]. Within
+    the domains and scale tested, |U| is therefore a CPU-only reading for choosing a backbone in
+    small-scale transplants, a pre-flight gauge. Here the gauge reads a dimension count; that it
+    reads stability beyond dimension is not shown."
+    - *Claimed:* the scoped corollary, never framed as compute savings at scale, and resting on
+      more than the 24 cells that tested it.
+    - *Not claimed:* that the gauge reads stability beyond dimension; any gauge outside the
+      domains, the scale and the training regime tested.
+  - **B1, if chain held and the held-out confirmation fails or does not run.** "A pre-registered
+    confirmation on two held-out datasets, filed before their first GPU run, [failed: criterion and
+    result / did not run: reason]. As committed before any result, we therefore claim no gauge.
+    The confirmatory result above stands on the 24 cells that tested it."
+    - *Claimed:* the confirmatory, H5 and chain results as stated, and the confirmation's result,
+      reported in full.
+    - *Not claimed:* any gauge or backbone screen; that the failure refutes the grid result (two
+      datasets test whether the reading carries over, not whether it held on the grid).
+    - A confirmation that never runs (for example because the budget ladder's item 4 dropped it)
+      counts as no pass: the gauge was conditional on one.
 - **B1, if chain open** (S-C1). "The mediator chain did not hold in every domain [chain clauses], so
   the route by which |U| predicts benefit is not established."
   - *Claimed:* the confirmatory and H5 results as stated. |U| is an empirical predictor of benefit
@@ -302,7 +358,9 @@ that licenses the wording.
   - 05 §8.1 row 3 ("full positive") and its consequence;
   - for "if chain open", H4's localizing clause (pr:1075-1080), quoted under B3 and B4;
   - for the dimension limit, r2 W1 and the P0 facts in `exploratory-plan.md` §3 (dated
-    2026-11-30, before any result).
+    2026-11-30, before any result);
+  - for the gauge and its two sub-variants, rulings 1 and 3 of `pre-result-rulings-2026-11-30.md`
+    and 05 §8.1 row 3's execution consequence.
 
 #### B2 — Confirmatory pass, incremental value not established (row 4: H1 pass ∧ H2 pass ∧ H5 ≠ pass)
 
@@ -334,8 +392,11 @@ that licenses the wording.
 - **Not claimed (both variants):**
   - any "zero-GPU" or "before any training" gauge;
   - "a one-epoch diagnostic did as well", unless C6 is a falsifier;
-  - the printed row-4 label's parenthesis ("1-epoch diagnostic ties μ") as a finding: the paper
-    reads the scorecard's note naming the deciders instead.
+  - the printed row-4 label as a finding. At `456537e` the label is true of the H5 at hand and
+    names the deciders (§2), but the paper prints its own sentences, which name the same controls
+    with their Δρ̂ and bounds. One asymmetry is kept in the code (05 Flag 24): the label says
+    control C6 "ties" μ even when C6's Δρ̂ shows it ahead, while it says C1–C5 "tie or beat". The
+    paper's parity wording above ("as well as the count or better") covers both.
 - **Licensed by:**
   - RD-B10 row 4: "row 4 iff H1 and H2 pass and H5 does not pass (falsified or not supported),
     naming the control(s) that decided it" (amend1:174);
@@ -350,7 +411,7 @@ that licenses the wording.
 
 - **Headline.** "The results are mixed: [confirmatory sentence]." The prereg's word "mixed" is
   kept in every row-5 outcome. The explicit verdicts follow it immediately, so the word cannot
-  mislead (open question Q4).
+  mislead (§8 Q4, approved).
 - **B6, if rank only** (H1 pass, H2 not; S-C3 and D5):
   - "The count |U|, which at our initialisation orders cells as their mode dimension does, ranked
     benefit within domains, but the fraction f did not predict its sign (H2
@@ -437,7 +498,7 @@ The chain is localising, not global (pr:1074). Each domain gets exactly one clau
 - **Licensed by:**
   - pr:1075-1077: "L1 fails in a domain (ρ < 0.4 or CI includes 0) → **the theory itself does not
     transport there** (link-1 scoping null…)";
-  - 05 §8.1 row 1 and the scorecard's note (`scorecard.py:748-753`);
+  - 05 §8.1 row 1 and the scorecard's note (`scorecard.py:904-910`);
   - ruling C4;
   - D2: both readings are stated, the prereg's and the instrument reading, because 07 D9 scoped the
     estimator after the prereg's wording was written.
@@ -563,6 +624,10 @@ inside B2 and B6.
   passing, or as support: "μ's count, which at our initialisation orders cells as their mode
   dimension does". It is stated as established from the filed values before any result. No
   sentence claims or implies stability content beyond dimension.
+- **The gauge sentence (rulings 1 and 3, 2026-11-30).** A gauge, or any "screen backbones on a CPU"
+  corollary, is printed only under "B1, if chain held and the held-out confirmation passes", and
+  always with "here the gauge reads a dimension count; that it reads stability beyond dimension is
+  not shown". Every other framing that mentions a gauge says that none is claimed.
 - **The factorisation sentence (r2 W4, ruling).** Wherever the count's additivity is used: the W4
   sentence quoted under B5.
 - **Priority (r2 X2, D3).** No "only". Every surviving "first" carries "to our knowledge" and is tied
@@ -594,6 +659,7 @@ the U, S-C, S-B3, D1 and D5 rows mechanically. The other D rows are wording rule
 | U7 | B7 with realised SEs inside the 0.9–1.5-pt envelope | **B7, if noise within plan** (or scoring only) | the cause is benefit size; never the noise sentence |
 | U8 | L1 fails in some domains, L2 fails in an L1-holding one | **chain layer, B3 + B4 clauses** | per-domain clauses; no study-level B4 sentence |
 | S-C1 | row 3 with row 1 or 2 | **B1, if chain open** | no route claim, no gauge |
+| S-HO | row 3 with the chain held: the held-out confirmation passes, fails or does not run (ruling 3, 2026-11-30) | **B1, if chain held**, split in two (§3.3) | the gauge only on a pass, with the dimension sentence; otherwise the confirmation's result and no gauge |
 | S-C2 | mechanism null in one domain while L1 fails or is open elsewhere | **B4** (per-domain clause only) | the study-level sentence needs L1 to hold in all three |
 | S-C3 | "H1 holds, H5 fails" is unreachable as RQ names it | **B6, if rank only** | named controls; "one-epoch" only if C6 falsifies |
 | S-C4 | what anchor OK shows | **B3** (anchor conditionals) | ruling C4: "reduces, but does not rule out" |
@@ -775,6 +841,22 @@ worst assembly after the overflow steps: 250 -> FITS
 So the largest assembly is 250 words after the overflow steps. Any edit to an abstract block
 needs the script re-run.
 
+**Re-run after the held-out split (2026-11-30, task A4).** The abstract's "chain held" block is
+now two blocks (§3.3): the held-out confirmation passed (29 words, with "here the gauge reads a
+dimension count") or failed or did not run (22 words). The C6 block says "matched or beat" (17
+words). The archived script, now at `docs/paper/branch-map-v2-evidence/abstract_words.py`, was
+re-run unchanged, and a copy extended by the one new headline gave the extra row:
+
+```text
+block words: opening 104, conf 28, release 21, B1 42, B1-held 29, B1-hofail 22, B1-open 18, B2 41, B2-C6 17, B6 11, B6-rank 27, B6-sign 18, B6-nh 15, B7 19, B7-exc 8, B7-win 15, B3 29, B4 27, B0 15, chain 24, B9 21, B5 21, B8 9
+| B1 held | 3 | 224 | 245 | 245 | - |
+| B1 held, held-out failed | 3 | 217 | 238 | 238 | - |
+| B2 + C6 | 24 | 211 | 303 | 249 | -,ab,abc,ac |
+worst assembly after the overflow steps: 250 -> FITS
+```
+
+The other rows are unchanged. The largest assembly is still 250 words.
+
 ---
 
 ## 7. Labels and the LaTeX build
@@ -796,7 +878,14 @@ needs the script re-run.
 
 ---
 
-## 8. Open questions (each with a recommendation)
+## 8. Questions, recommendations and the investigator's answers
+
+All six recommendations below were **approved by the investigator on 2026-11-30**, before any final
+result (`pre-result-rulings-2026-11-30.md`): Q1 by ruling 1, and Q2–Q6 with the map itself by
+ruling 2. (Ruling 2 speaks of "the five answers in map §8": Q2–Q6, since ruling 1 settles Q1.
+That is this map's reading of the count; the investigator did not list the questions.) Each
+question keeps its original wording, as the record of what was approved; the line under it gives
+the answer.
 
 1. **Does the gauge corollary need the chain to hold?** *Recommendation: yes.* B1 claims the gauge
    only "if chain held". Under "if chain open", |U| still predicted (H1, H2 and H5 passed). But the
@@ -807,21 +896,29 @@ needs the script re-run.
    held", always with the sentence "here the gauge reads a dimension count; that it reads
    stability beyond dimension is not shown", and prefer title T1 over T2 ("μ Before You Train"),
    whose marquee would overstate it.
+   **Approved 2026-11-30 (ruling 1).** The gauge appears only under "B1, if chain held",
+   always with the dimension sentence, and the title is T1 under every outcome. Ruling 3 adds a
+   condition: the pre-registered two-dataset held-out confirmation runs first, and the gauge is
+   claimed only if it passes (§3.3).
 2. **Where should B2 split?** r2 F2 splits it into "C6 decided" and "a CPU control decided".
    *Recommendation: split on parity instead* (H5 falsified with C6 among the falsifiers, against
    everything else). The prereg's reframe is licensed by parity, and C6 "not supported" means μ was
    *ahead* of C6, just by less than 0.10. Under r2's split, that case would print the parity reframe,
    which the ruling forbids ("never 'ties'"), and U2 would straddle both variants.
+   **Approved 2026-11-30 (ruling 2):** split on parity.
 3. **The rule that decides B7's cause.** *Recommendation:* the median of `delta_se` over complete
    primary cells, against the planned 1.5-point upper edge. This is the quantity the 0.9–1.5-pt
    envelope was stated in (RQ:445, ED:545), a median is robust to one wild cell, and the rule is
    fixed here, before any SE is seen.
+   **Approved 2026-11-30 (ruling 2):** the median `delta_se` against 1.5 points.
 4. **"Mixed" when neither confirmatory hypothesis passes.** The prereg calls every non-positive
    outcome "mixed" (pr:1944), which reads oddly when both fail. *Recommendation: keep the word*,
    followed at once by both explicit verdicts. Changing it would be a deviation from the frozen text
    to protect a framing.
+   **Approved 2026-11-30 (ruling 2):** "mixed" is kept, followed by both verdicts.
 5. **The RQ §5 "H1 holds, H5 fails" case (S-C3, D5).** *Recommendation:* B6-rank, as the code and 05
    §8.1 compute it, with the C6 wording only on parity. RQ §5's table stays a dated record.
+   **Approved 2026-11-30 (ruling 2):** B6-rank.
 6. **What if exploratory analysis E1 reads "beats"?** On the complete grid it cannot without exact
    ties in d, but it can with ties (bound 0.107) or if time series loses weight (bound 0.172)
    (§1.1). V4's reading rule then says "the filed count ranks benefit beyond what n_data · n_pred
@@ -830,3 +927,4 @@ needs the script re-run.
    exploratory (T-E1-1), with the corner condition that made it reachable named in the same
    sentence, and no framing quotes or relies on it. The ruling governs the framings; E1's own
    report is not a framing.
+   **Approved 2026-11-30 (ruling 2):** T-E1-1 verbatim, exploratory, relied on by no framing.

@@ -3,7 +3,6 @@
 #   make                      # every branch alternative, boxed; title T1
 #   make BRANCH=B3            # one outcome branch's text only
 #   make BRANCH=B1,B5         # co-occurring branches (B5 and B7 can join another)
-#   make TITLE=T4             # another title option from outline §1
 #   make md                   # only run build.py (markdown -> build/*.tex)
 #   make clean                # delete build/
 #
@@ -16,6 +15,7 @@
 # from the repository root, as the project rules require.
 
 BRANCH ?= all
+# The title is T1 under every outcome (ruling 1 of 2026-11-30); build.py accepts no other.
 TITLE  ?= T1
 ROOT   := $(abspath ../../..)
 PY     := cd $(ROOT) && CUDA_VISIBLE_DEVICES= nice -n 10 uv run --frozen --offline --no-sync python -I -B

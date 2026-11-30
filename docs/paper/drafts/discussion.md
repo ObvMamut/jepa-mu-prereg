@@ -5,6 +5,12 @@ H1–H5 are not known, and nothing below reports one.** No benefit estimate, cor
 from the grid appears here, including from the read-only interim reports (`results/interim/`),
 which stay powerless. Every number the final grid will supply is a placeholder `[[TBD: …]]`.
 
+Revised again the same day (task A4), still before any result: under B1 with the chain held, the
+gauge now needs the pre-registered held-out confirmation to pass, and a failed or unrun
+confirmation has its own paragraph (the investigator's rulings 1 and 3,
+`pre-result-rulings-2026-11-30.md`). The C6 parity sentences say "matched or beat", since a
+falsifying bound covers both.
+
 Revised the same day (wave 3), before any result:
 
 - §6.2 now follows the layered framings of `docs/paper/branch-map-v2.md`, which are derived from
@@ -258,7 +264,8 @@ Two limits apply under every variant.
 2. **It is not a way to save compute at scale.** At the scale tested, pretraining costs hours.
    Nothing here licenses extrapolation to scales where skipping a run would matter (§6.3).
 
-Whether the reading can serve as a screen depends on the mediator chain.
+Whether the reading can serve as a screen depends on the mediator chain and, where the chain
+holds, on a held-out confirmation committed before any result.
 <!-- /B1 -->
 
 <!-- B1, if both links held in every domain -->
@@ -267,14 +274,27 @@ the realised early collapse, and early collapse ranked the benefit. Within the d
 tested, the prediction travels the route the theory names, although the count that starts it
 orders cells as their mode dimension does.
 
-For a practitioner, this yields a scoped corollary, which we call a pre-flight gauge: a CPU-only
-reading for choosing a backbone in small-scale transplants. At our initialisation the gauge reads
-a dimension count. That it reads stability beyond dimension is not shown, and the mode dimension
-alone orders the cells of each domain the same way wherever it does not tie. To our knowledge
-(§6.1), it is the first predictor of JEPA transplant benefit that is computed before training and
-confirmed under pre-registration. [[TBD: if the optional held-out confirmation ran: "A
-pre-registered confirmation on two held-out datasets [[TBD: result]]." Otherwise: "We did not run
-the optional held-out confirmation, so the reading rests on the same 24 cells that tested it."]]
+Before any result, we committed to claim a gauge under this outcome only after a pre-registered
+confirmation on two held-out datasets, named from the pre-listed alternates with predictions filed
+before their first GPU run. *Why a held-out test:* the 24 cells both suggested the reading and
+tested it, and a gauge is a claim about cells nobody has run yet.
+<!-- /B1 -->
+
+<!-- B1, if both links held in every domain and the held-out confirmation passed -->
+That confirmation passed [[TBD: the two datasets; the amendment's criterion and the result]]. For
+a practitioner, this yields a scoped corollary, which we call a pre-flight gauge: a CPU-only
+reading for choosing a backbone in small-scale transplants. Here the gauge reads a dimension
+count. That it reads stability beyond dimension is not shown, and the mode dimension alone orders
+the cells of each domain the same way wherever it does not tie. To our knowledge (§6.1), it is the
+first predictor of JEPA transplant benefit that is computed before training and confirmed under
+pre-registration, on the grid and on two held-out datasets.
+<!-- /B1 -->
+
+<!-- B1, if the held-out confirmation failed or did not run (both links held in every domain) -->
+That confirmation [[TBD: failed: the amendment's criterion and the result / did not run: the
+reason]], so we claim no gauge. The grid result stands on the 24 cells that tested it. Two
+held-out datasets test whether the reading carries beyond the grid, not whether it held on the
+grid, so this is not a failure of H1, H2 or H5.
 <!-- /B1 -->
 
 <!-- B1, if the chain did not hold in every domain -->
@@ -327,7 +347,7 @@ predictor-side factors.
 
 <!-- B2, if control C6 is among the controls that falsified H5 -->
 The one-epoch diagnostic, the slope of effective rank over each pretraining run's first epoch,
-tied |U|. Read against the theory, this is a result about the instrument, not about the
+matched or beat |U|. Read against the theory, this is a result about the instrument, not about the
 mechanism. The slope *is* the realised early dynamics that μ is meant to forecast, measured
 directly instead of computed in advance. As we committed to before any run
 [[TBD: pointer to the pre-written claim]], we withdraw the claim of a gauge that works before any
@@ -369,7 +389,7 @@ within domains [[TBD: pooled ρ̂ (95% CI); k of 3 domains]], but f did not pred
 [[TBD: verdict]]). The two summaries order cells differently within domains (§6.1), so this split
 is a statement about the summary as well as about the theory (threat C7).
 [[TBD: H5's verdict. If it is not a pass, name the deciding controls, and say that the one-epoch
-diagnostic tied |U| only if control C6 falsified H5.]]
+diagnostic matched or beat |U| only if control C6 falsified H5.]]
 <!-- /B6 -->
 
 <!-- B6, if H2 passed and H1 did not -->
@@ -728,7 +748,7 @@ readings, as built, to choose backbones in the domains where they failed.
 4. **An underpowered H2 is no evidence at all about sign prediction.** It is a statement about the
    design's resolution.
 5. **It does not show that no pre-training-time predictor of benefit exists.** Other quantities,
-   other estimators of μ (for instance one at the equilibrium scale), and the empirical
+   other estimators of μ (for instance one at the equilibrium scale), and the
    domain-fit accounts proposed so far [arXiv:2603.22649; arXiv:2609.35473†] are untouched.
 6. **It does not say whether JEPA pretraining helps.** The grid itself reports, cell by cell, where
    it helped, where it hurt, and where seed noise left the sign open.
@@ -771,7 +791,7 @@ The future work is ordered from what follows from any outcome to what follows fr
 
 Some future work follows from one outcome only:
 
-- <!-- B1, if both links held in every domain --> the pre-registered held-out confirmation, if it was not run;
+- <!-- B1, if the held-out confirmation failed or did not run (both links held in every domain) --> a new pre-registered held-out test of the reading on further datasets, since ours [[TBD: failed / did not run]];
 - <!-- B2, if control C6 is among the controls that falsified H5 --> a pre-registered test of the one-epoch diagnostic as a hypothesis with thresholds of its own;
 - <!-- B3 --> a failing domain whose substrate the source validated, as the sharpest test between the two readings;
 - <!-- B4 --> what, other than early stability, decides whether a frozen probe reads more from a pretrained encoder;

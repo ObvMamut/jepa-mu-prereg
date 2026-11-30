@@ -131,29 +131,16 @@
 \input{build/unicode}
 
 % ------------------------------------------------------------------------ title
-% Options from docs/paper/outline.md §1. T1 is the default; choose with
-% `make TITLE=T2` (build.py --title T2).
+% Title T1 under every outcome: the investigator's ruling 1 of 2026-11-30
+% (docs/paper/pre-result-rulings-2026-11-30.md; outline §1). The other options are retired.
 \newcommand{\titleTone}{Does a Stability Ratio Predict When JEPA Pretraining Helps?
   A Pre-Registered Test of Drive-vs-Decay Beyond Its Home Regime}
-\newcommand{\titleTtwo}{\texorpdfstring{$\mu$}{mu} Before You Train: A Pre-Registered
-  Cross-Domain Test of JEPA's Stability Theory as a Transplant Gauge}
-\newcommand{\titleTthree}{When Does JEPA Pretraining Beat Training From Scratch?
-  A Pre-Registered 3-Backbone \texorpdfstring{$\times$}{x} 8-Dataset Benefit Grid and a
-  Theory-Based Predictor}
-\newcommand{\titleTfour}{Where Drive-vs-Decay Breaks: Scoping a Quantitative JEPA
-  Stability Theory Outside Its Home Regime}
-\newcommand{\titleTfive}{Early Stability Is Not the Bottleneck: JEPA Collapse Dynamics
-  Transport Across Domains but Do Not Predict Transplant Benefit}
 \newcommand{\papertitle}{\titleTone}
-\ifdefstring{\titlechoice}{T2}{\renewcommand{\papertitle}{\titleTtwo}}{}
-\ifdefstring{\titlechoice}{T3}{\renewcommand{\papertitle}{\titleTthree}}{}
-\ifdefstring{\titlechoice}{T4}{\renewcommand{\papertitle}{\titleTfour}}{}
-\ifdefstring{\titlechoice}{T5}{\renewcommand{\papertitle}{\titleTfive}}{}
 
 \title{\papertitle}
 \author{\tbd{TBD}}
 \date{Draft compiled \today\ from the markdown drafts (\builddrafts\ present).
-  Branch view: \buildbranch. Title option \titlechoice.}
+  Branch view: \buildbranch. Title \titlechoice.}
 
 % -------------------------------------------------------------------- hyperref last
 \usepackage[hidelinks,unicode,psdextra]{hyperref}
@@ -215,6 +202,7 @@
 
 \appendix
 \input{build/appendix-preregistration} % Appendix A
+\input{build/methods-appendix}         % A.9-A.10: Methods §4.7-§4.8, appendix material
 
 \section{Per-cell tables}\label{sec:appendix-tables}
 \tbd{Appendix B (outline §3.1): all seeds, all arms, kNN and attentive deltas, retrieval
