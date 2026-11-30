@@ -43,7 +43,7 @@ signal pre-registration, the field's scarcest credibility asset at this scale.
 | T1 | **Does a Stability Ratio Predict When JEPA Pretraining Helps? A Pre-Registered Test of Drive-vs-Decay Beyond Its Home Regime** | Default; works for positive, mixed, and negative outcomes |
 | T2 | **μ Before You Train: A Pre-Registered Cross-Domain Test of JEPA's Stability Theory as a Transplant Gauge** | Positive branch (B1) — the gauge earns the marquee |
 | T3 | **When Does JEPA Pretraining Beat Training From Scratch? A Pre-Registered 3-Backbone × 8-Dataset Benefit Grid and a Theory-Based Predictor** | Grid-forward framing; strongest for mixed/underpowered branches where the grid artifact is the headline |
-| T4 | **Where Drive-vs-Decay Breaks: Scoping the Only Quantitative JEPA Dynamics Theory Outside Its Home Regime** | Theory-scoping null (B3) |
+| T4 | **Where Drive-vs-Decay Breaks: Scoping a Quantitative JEPA Stability Theory Outside Its Home Regime** | Theory-scoping null (B3) |
 | T5 | **Early Stability Is Not the Bottleneck: JEPA Collapse Dynamics Transport Across Domains but Do Not Predict Transplant Benefit** | Mechanism-level null (B4) |
 
 Subtitle convention for all variants: the phrase "pre-registered" appears in title or
@@ -59,10 +59,10 @@ Placeholders in `[brackets]`; branch-dependent sentences marked ⟨B#⟩. Target
 > rate of hundreds of papers per year, yet a 2026 wave of negative results — time series
 > (arXiv:2609.31680), tabular (arXiv:2609.25541), EHR (arXiv:2610.29528) — shows the
 > benefit of JEPA pretraining over training from scratch is unpredictable and
-> backbone-dependent, with no theory of domain fit. Separately, Drive-vs-Decay
-> (arXiv:2610.02344) derives the field's only quantitative JEPA training-dynamics
-> theory: a CPU-computable stability ratio μ = γ/σ governing early collapse. These
-> literatures do not cite each other. We pre-registered the bridge: μ, with its full
+> backbone-dependent, with no settled account of domain fit. Separately, Drive-vs-Decay
+> (arXiv:2610.02344) derives a quantitative theory of early JEPA training dynamics:
+> a CPU-computable stability ratio μ = γ/σ governing early collapse. We pre-registered
+> the bridge: μ, with its full
 > pipeline frozen and timestamped before any GPU run, predicting within-domain benefit
 > rank and sign across a 3-backbone × 8-dataset grid (time series, audio, tabular;
 > matched compute, plateau stopping, equal tuning, frozen-probe endpoint; [N] runs,
@@ -388,3 +388,17 @@ promotion candidate if a later pass disagrees); flag 3 — confirmed: arXiv cs.L
    specify arXiv cs.LG only; naming specific 2027 venues would be speculation the repo's
    citation/verification discipline cannot back. If the user wants a conference plan, it
    should be a separate, dated decision.
+
+4. **Uniqueness claims removed (2026-11-30, from the Introduction draft's review).** The §1
+   T4 title and the §2 abstract draft called Drive-vs-Decay "the field's only quantitative
+   JEPA (training-)dynamics theory", said "no theory of domain fit" exists, and said the two
+   literatures "do not cite each other". The drafts now say "a quantitative theory of early
+   JEPA training dynamics" and "no settled account of domain fit", and drop the third claim.
+   - *Why:* our own related work cites a deep-linear JEPA dynamics analysis
+     [arXiv:2407.03475]. Domain-fit accounts exist [arXiv:2603.22649; arXiv:2609.35473].
+     Nobody checked the full reference lists for the "do not cite" claim.
+   - *Scope:* the framing's substance (decision-memo change 8, binding) is unchanged: an
+     external-validity test of Drive-vs-Decay outside its home regime, plus a candidate
+     mechanism for the backbone puzzle. Only the unsupported words "only" and "first" go.
+   - `research/` keeps the original wording as the dated record. `00-PROJECT.md` §1 was
+     corrected the same way.

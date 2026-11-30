@@ -10,16 +10,16 @@ resuming this project, read this file first, then follow §7 ("How to resume wor
 
 This is an original machine-learning research project, run end-to-end on a single consumer
 laptop (RTX 3050, 4 GB VRAM), targeting an arXiv (cs.LG) paper. The scientific object is a
-bridge between two JEPA literatures that currently do not cite each other. On one side,
-Drive-vs-Decay (arXiv:2610.02344) is the field's only quantitative theory of JEPA training
+bridge between two JEPA literatures. On one side,
+Drive-vs-Decay (arXiv:2610.02344) is a quantitative theory of early JEPA training
 dynamics: it derives a per-mode **stability ratio μ = γ/σ** — a drive force from
 predictable structure versus a decay force toward representational collapse — that is
 computable **on CPU, before any training**, from the dataset's token statistics and the
 model recipe. On the other side, a 2026 wave of careful negative results (time series
 arXiv:2609.31680, tabular arXiv:2609.25541, EHR arXiv:2610.29528, medical OOD
 arXiv:2609.16551) asks "when does JEPA pretraining help at all?" and answers with a shrug:
-benefit is backbone-dependent, mechanism unknown, no predictive theory of domain fit
-exists. We test — under pre-registration, with every threshold frozen before the first GPU
+benefit is backbone-dependent, mechanism unknown, no settled predictive account of domain
+fit. We test — under pre-registration, with every threshold frozen before the first GPU
 run — whether μ predicts where JEPA pretraining beats matched from-scratch training across
 a 3-backbone × 8-dataset grid spanning time series, audio, and tabular data.
 
@@ -49,10 +49,11 @@ The binding, final wording of the research question lives in
 > baselines, every null localized by a three-link mediator chain, and μ's factorized
 > structure tested against a variance decomposition of the benefit grid?
 
-**Headline framing (binding, decision-memo change 8):** the paper leads as (a) the first
-external-validity test of the field's only quantitative JEPA dynamics theory outside its
-home regime, and (b) the first candidate mechanism for the backbone-dependence puzzle of
-2609.31680. The zero-GPU go/no-go gauge is the corollary, scoped to small-scale transplants.
+**Headline framing (binding, decision-memo change 8):** the paper leads as (a) an
+external-validity test of a quantitative JEPA dynamics theory (Drive-vs-Decay) outside its
+home regime, and (b) a candidate mechanism for the backbone-dependence puzzle of
+2609.31680. (Wording corrected 2026-11-30: "only" and "first" were unsupported; see
+`docs/paper/outline.md` Flags 4. The framing's substance is unchanged.) The zero-GPU go/no-go gauge is the corollary, scoped to small-scale transplants.
 
 The five pre-registered hypotheses (full mechanism → prediction → falsification detail in
 `research/question/research-question.md` §4; thresholds there are frozen at gate 1):
