@@ -1,0 +1,3 @@
+2026-11-30T10:40:13Z
+3ec2dbc9bbf7034f7d1faf8ffcccb2f3728aeb2e0ca5fc5bfcb8a8e6e2f3ff2c  e3/exploratory-plan.pre-run.md
+90580ae07c3b499ab2a3a6ce99db8ecf5b896a5eed2d29bc8e0db6c37ccafbd6  e3/e3_redraw.py

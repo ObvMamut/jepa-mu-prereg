@@ -1,0 +1,11 @@
+[e3 11:34:30] subset check forda: n_train=3241 k=3241 seed0==filed: True; seed1==seed0: True
+[e3 11:34:30] subset check elecdev: n_train=8033 k=8033 seed0==filed: True; seed1==seed0: True
+[e3 11:34:30] subset check pendigits: n_train=6745 k=6745 seed0==filed: True; seed1==seed0: True
+[e3 11:34:30] subset check sc35: n_train=84843 k=20000 seed0==filed: True; seed1==seed0: False
+[e3 11:34:30] subset check audiomnist: n_train=20000 k=20000 seed0==filed: True; seed1==seed0: True
+[e3 11:34:30] subset check adult: n_train=35167 k=20000 seed0==filed: True; seed1==seed0: False
+[e3 11:34:30] subset check helena: n_train=46941 k=20000 seed0==filed: True; seed1==seed0: False
+[e3 11:34:30] subset check jannis: n_train=60287 k=20000 seed0==filed: True; seed1==seed0: False
+[e3 11:34:31] adult__b1 recomputed in 0.9 s
+[e3 11:34:31] check adult__b1: 35 cell-JSON fields and 17 CSV columns compared; mismatches: 0
+{"check_cell": "adult__b1", "json_fields": 35, "csv_columns": 17, "mismatches": 0}
