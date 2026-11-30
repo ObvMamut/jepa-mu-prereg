@@ -9,7 +9,8 @@ cannot fail would make ``bitwise_ok`` vacuous), the phase filter picks the phase
 tool refuses the GPU without its confirmation. They read the committed run configs and queue
 files (the smoke's own view of a phase), never ``prereg/``, and assert nothing about
 ``results/cells.csv``'s notes, so a later amendment that re-emits configs moves both sides
-together.
+together. The real shape is selected by what it is, ``(pool_slug, backbone, arm)``, not by its
+id, which gains a ``__v0`` suffix if a re-emit gives it a second variant.
 """
 
 import importlib.util
@@ -29,7 +30,7 @@ from jepa_mu.utils.seeding import CUBLAS_WORKSPACE_CONFIG
 
 REPO = Path(__file__).resolve().parents[2]
 CPU = torch.device("cpu")
-ANCHOR_B1 = "cifar100__b1__jepa"  # P6's b1 anchor: 6 configs to read, T = 64, attention
+ANCHOR_B1 = ("cifar100", "b1", "jepa")  # P6's b1 anchor: 6 configs to read, T = 64, attention
 
 
 @pytest.fixture(autouse=True)
@@ -57,33 +58,57 @@ def process_state(monkeypatch):
     random.setstate(rng[2])
 
 
-def _shape(phase: str, sid: str) -> dict:
+def _shape(phase: str, key: tuple[str, str, str]) -> dict:
+    """The phase's first variant of the shape ``key = (pool_slug, backbone, arm)``."""
     shapes, _ = sc.enumerate_shapes(phases=(phase,))
-    return next(s for s in shapes if s["id"] == sid)
+    return next(s for s in shapes if (s["pool_slug"], s["backbone"], s["arm"]) == key)
 
 
 def test_a_tiny_shape_is_bitwise_reproducible_on_the_cpu(tmp_path):
     """The CLI end to end on one real shape at a small batch: exit 0, one ``ran`` record that is
     bitwise ok in both tests, with the evidence fields the CUDA run kept (distinct hashes, the
     profiled SDPA ops, the isolated-attention test, the warnings)."""
-    out = tmp_path / "result.json"
-    rc = sc.main(["--device", "cpu", "--phase", "p6", "--only", ANCHOR_B1, "--batch", "4",
+    out, sid = tmp_path / "result.json", _shape("p6", ANCHOR_B1)["id"]
+    rc = sc.main(["--device", "cpu", "--phase", "p6", "--only", sid, "--batch", "4",
                   "--repeats", "2", "--out", str(out)])  # fmt: skip
     doc = json.loads(out.read_text(encoding="utf-8"))
     assert rc == sc.EXIT_OK == doc["exit_code"]
     assert (doc["device"], doc["phases"], doc["repeats"]) == ("cpu", ["p6"], 2)
     (r,) = doc["shapes"]
-    assert (r["id"], r["pool_slug"], r["backbone"], r["arm"]) == (ANCHOR_B1, "cifar100", "b1",
-                                                                 "jepa")  # fmt: skip
+    assert (r["id"], r["pool_slug"], r["backbone"], r["arm"]) == (sid, *ANCHOR_B1)
     assert (r["status"], r["bitwise_ok"], r["distinct_hashes"]) == ("ran", True, 1)
     assert r["isolated_sdpa_ok"] is True and r["isolated_sdpa"]
     assert all(i["bitwise_ok"] and i["distinct_hashes"] == 1 for i in r["isolated_sdpa"])
     assert r["batch_is_real"] is False and r["batch"] == 4 and r["probe_pass_matches"] is True
-    # the CPU's own kernel ran (the plumbing; the CUDA run records flash_attn_backward)
+    # the CPU's own kernel ran (the plumbing; the CUDA run records _flash_attention_backward)
     assert any(k.endswith("flash_attention_for_cpu_backward") for k in r["sdpa_ops_profiled"])
     assert isinstance(r["warnings"], list)
     assert doc["summary"]["not_ok"] == [] and doc["summary"]["errors"] == []
     assert not torch.cuda.is_initialized()
+
+
+@pytest.mark.parametrize("cells", ["missing", "a-dropped-column"])
+def test_a_cells_csv_cross_check_failure_is_a_note(tmp_path, monkeypatch, cells):
+    """Review M3: the ``results/cells.csv`` cross-check gives notes, never errors. A missing file,
+    or a column a later grid re-emit dropped, is recorded as one note, and the check itself still
+    runs and passes; it must not become ``fatal_error`` and exit 2, which would leave every
+    attention shape of the phase's smoke with no record."""
+    bad = tmp_path / "cells.csv"
+    if cells == "a-dropped-column":  # no micro_batch_P / micro_batch_S
+        bad.write_text("cell_id,dataset,backbone,in_grid,role\nc1,cifar100,b1,true,anchor\n",
+                       encoding="utf-8")  # fmt: skip
+    real = sc.repo_path
+    monkeypatch.setattr(sc, "repo_path",
+                        lambda rel: bad if str(rel) == "results/cells.csv" else real(rel))  # fmt: skip
+    out, sid = tmp_path / "result.json", _shape("p6", ANCHOR_B1)["id"]
+    rc = sc.main(["--device", "cpu", "--phase", "p6", "--only", sid, "--batch", "4",
+                  "--repeats", "2", "--out", str(out)])  # fmt: skip
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert "fatal_error" not in doc and rc == sc.EXIT_OK == doc["exit_code"], doc.get("fatal_error")
+    (note,) = doc["enumeration"]["cells_csv_notes"]
+    error = "FileNotFoundError" if cells == "missing" else "KeyError: 'micro_batch_P'"
+    assert note.startswith("cells.csv cross-check skipped: ") and error in note
+    assert [r["status"] for r in doc["shapes"]] == ["ran"]
 
 
 def test_the_negative_control_is_detected(monkeypatch):
@@ -116,11 +141,13 @@ def test_the_negative_control_is_detected(monkeypatch):
     assert (clean["bitwise_ok"], clean["distinct_hashes"]) == (True, 1)
 
 
-@pytest.mark.parametrize("phase", ["p4", "p6"])
+@pytest.mark.parametrize("phase", sc.GRID_PHASES)
 def test_the_phase_filter_selects_the_phase_shapes(phase):
     """``--phase`` reads only ``configs/runs/{phase}-*.yaml`` and yields exactly the model shapes
     the phase's smoke trains (``runner.smoke.smoke_shapes``, from the phase's queue): the smoke
-    checks the phase's shapes, no more and no fewer."""
+    checks the phase's shapes, no more and no fewer. Every grid phase, P5 (the first production
+    run of the step) included: a queue that diverged from its configs would otherwise show only
+    in that phase's CUDA smoke, as "no record" (review M7)."""
     shapes, source = sc.enumerate_shapes(phases=(phase,))
     assert source["phases"] == [phase]
     assert source["n_configs_read"] == len(

@@ -83,7 +83,10 @@ because the check can run beside a live checkout: it must never write bytecode i
 This module imports no torch at import time; :func:`run_cli` sets the process environment first.
 
 Exit code: 0 every shape bitwise ok, 1 any shape differs, 2 on any error. The result JSON is
-written in every case (``fatal_error`` set when the check could not run at all).
+written in every case (``fatal_error`` set when the check could not run at all), except a usage
+error: argparse exits 2 before anything is written (an unknown device or phase, ``--phase p1``
+included, ``--repeats`` below 2, a bad ``--batch`` or ``--arms``). The ``results/cells.csv``
+cross-check gives notes only: a missing file or column is one note, never an error.
 """
 
 from __future__ import annotations
@@ -302,7 +305,9 @@ def enumerate_shapes(
 
 def cross_check_cells(shapes: list[dict], arms: Sequence[str]) -> list[str]:
     """``results/cells.csv`` against the enumerated shapes, on the rows of their datasets only (a
-    phase filter selects some datasets); attaches in_grid / role / cell_id. Notes, never errors."""
+    phase filter selects some datasets); attaches in_grid / role / cell_id. Notes, never errors:
+    :func:`check` turns a missing file or column (``OSError``, ``KeyError``, ``ValueError``)
+    into one note."""
     import csv
 
     with repo_path("results/cells.csv").open(newline="", encoding="utf-8") as f:
@@ -773,8 +778,12 @@ def check(args: argparse.Namespace) -> int:
         doc["environment"] = environment(device)
 
         shapes, source = enumerate_shapes(args.arms, phases)
+        try:
+            cells_notes = cross_check_cells(shapes, args.arms)
+        except (OSError, KeyError, ValueError) as e:  # notes, never errors (review M3)
+            cells_notes = [f"cells.csv cross-check skipped: {type(e).__name__}: {e}"]
         doc["enumeration"] = {"source": source, "n_shapes": len(shapes),
-                              "cells_csv_notes": cross_check_cells(shapes, args.arms)}  # fmt: skip
+                              "cells_csv_notes": cells_notes}  # fmt: skip
         if args.only:
             shapes = [s for s in shapes if any(fnmatch.fnmatch(s["id"], p) for p in args.only)]
         if not shapes:
