@@ -9,11 +9,15 @@ positions the study and reports no result of ours. Its one placeholder, `[TBD-FR
 (`related-work-addendum-2026-11-30.md`) item by item and integrates the items that sharpen the
 positioning. It also rewrites the §2.6 claim that pre-registration is rarely discussed in machine
 learning, which is no longer true, and updates the positioning summary to match the introduction
-draft. The grid is running (phase P4). No grid result, interim number or sign appears here, and
+draft. The grid is in phase P4. No grid result, interim number or sign appears here, and
 every added sentence is meant to hold under all outcome branches of `outline.md` §4. The drafting
 report for this revision records which addendum items were taken, which were dropped, and why.
 One superlative was also removed: §2.2 no longer calls 2609.31680 "the largest cross-architecture
-study to date", because no search we ran supports that claim.
+study to date", because no search we ran supports that claim. A second revision the same day
+applies referee review r2 (`review-r2.md`, items O3, O4, O6–O12, O15 and X7). Each changed
+sentence about a cited paper was re-checked against its abstract, fetched from the arXiv Atom API
+on 2026-11-30 at 10:32Z; where a sentence rests on the full text instead, the survey's full-text
+read is named.
 
 **How this section maps onto the outline.** The outline (§3.1, row 2) asks for five
 positioning moves: (a) the theory camp and what Drive-vs-Decay validated in its own regime;
@@ -100,15 +104,17 @@ method dominated [arXiv:2011.13377†]. Pretraining on the target data alone can
 pretraining, and masked autoencoders are more robust than joint-embedding methods to the type
 and size of the pretraining data [arXiv:2112.10740, `elnouby2021large`]. In language, a second
 phase of in-domain pretraining helped across four domains [arXiv:2004.10964†]. Our study
-inherits this framing. The benefit of pretraining is a property of a (data, recipe) pair, not
-of the method, and the open problem is to predict it.
+inherits this framing. We take as a working hypothesis that whether pretraining helps is a
+property of a (data, recipe) pair, not of the method alone, and the open problem is to predict
+it. The results above show that the benefit varies; they do not show that the method plays no
+part.
 
 JEPA has since been transplanted to most modalities, usually by porting the I-JEPA recipe with
-small changes. In audio, A-JEPA applies it to spectrogram patches and reports gains over
-reconstruction-based (AudioMAE-style) pretraining [arXiv:2311.15830, `fei2023jepa`].
-Audio-JEPA, a near-verbatim I-JEPA port, reports matching or beating wav2vec 2.0 and data2vec
-on X-ARES [arXiv:2507.02915, `tuncay2025audio`]; the survey notes that this reaches it through
-secondary summaries. A systematic ablation of design choices exists for general audio
+small changes. In audio, A-JEPA applies it to spectrogram patches and reports state-of-the-art
+results on several audio and speech classification tasks, against models with externally
+supervised pretraining [arXiv:2311.15830, `fei2023jepa`]. Audio-JEPA, a near-verbatim I-JEPA
+port, reports performance comparable to wav2vec 2.0 and data2vec on X-ARES with under a fifth of
+their training data [arXiv:2507.02915, `tuncay2025audio`]. A systematic ablation of design choices exists for general audio
 [arXiv:2405.08679, `riou2024investigating`]. A-JEPA's own motivation concedes that the vanilla
 mask transplant does not make the task hard enough on spectrograms. In time series, a minimal
 patch-mask-predict JEPA gives competitive classification and forecasting
@@ -126,14 +132,16 @@ gains for some backbones and consistent degradation for others, even on the same
 [arXiv:2609.31680, `feng2026joint`]. Our backbone families are designed to probe this puzzle. If
 benefit is backbone-dependent, a useful predictor must have a backbone-aware term, and μ's
 predictor-side factor is one. On a TabPFN-style tabular foundation-model prior, a stabilised
-JEPA term survived training but lost to plain value prediction on 147 datasets
+JEPA term survived training but trailed plain value prediction across 147 real datasets, at
+32:70 wins to losses on classification and 8:24 on regression, in one run per arm
 [arXiv:2609.25541, `jeon2026jepa`]. On longitudinal electronic health records, three JEPA
 formulations trained stably, without collapse, yet underperformed masked language modelling
 [arXiv:2610.29528, `gupta2026joint`]. That is a warning that "no collapse" does not mean
 "benefit", and it is the gap a collapse theory must cross to be useful here. In lung
-ultrasound, V-JEPA was close behind VideoMAE in-distribution (65.4 vs 66.5 balanced accuracy
-under linear probing) but fell to near chance on an independently acquired dataset where MoCo was
-best [arXiv:2609.16551, `heidari2026pretext`]. On sparse ICU time series, a benchmark fixed the
+ultrasound, with encoders pretrained on one corpus, V-JEPA was level with VideoMAE on the POCUS
+benchmark under linear probing (65.4 ± 11.7 against 66.5 ± 13.1 balanced accuracy), but fell to
+near chance on an independently acquired dataset where MoCo was best
+[arXiv:2609.16551, `heidari2026pretext`]. On sparse ICU time series, a benchmark fixed the
 inputs, the encoder, patient-level splits and two adaptation protocols, over five matched seeds.
 Masked autoencoding led JEPA and contrastive learning in mean AUPRC in all nine frozen
 classification comparisons. Rankings depended on the adaptation protocol, on the comparator set,
@@ -158,14 +166,17 @@ same backbone trained through that pipeline with no self-supervised stage. Three
 four methods do too, and only masked autoencoding ends below that baseline. This is our reading
 of a single-seed table.
 
-Two readings of this literature compete, and our design is built to tell them apart. On the
-first, the benefit depends on what the mask leaves predictable in each dataset, which is a
-data-side quantity that a theory could compute. On the second, it depends on uncontrolled
-details of each study, such as probes, budgets, tuning and splits, and no data statistic will
-predict it. Most transplant papers compare one JEPA against one baseline on one domain, under
-the authors' own protocol, so they cannot separate the two readings. Our grid holds the
-protocol fixed across three domains and three backbone families, and it pre-registers the
-prediction. If μ still fails, the second reading gains weight.
+Two readings of this literature compete. On the first, the benefit depends on what the mask
+leaves predictable in each dataset, which is a data-side quantity that a theory could compute.
+On the second, it depends on uncontrolled details of each study, such as probes, budgets, tuning
+and splits, and no data statistic will predict it. Most transplant papers compare one JEPA
+against one baseline on one domain, under the authors' own protocol, so they cannot separate the
+two readings. Our grid holds the protocol fixed across three domains and three backbone
+families, so the variation it shows does not come from differences of protocol between studies.
+The variance decomposition (H3) says how much of that variation is systematic, and μ is one
+pre-registered candidate for explaining it. A failure of μ would be evidence against μ, or
+against its initialisation-time estimate, not evidence for the second reading, and it would say
+nothing about data statistics that our controls do not sample.
 
 ### 2.3 Collapse and training-dynamics theory
 
@@ -226,13 +237,14 @@ early-training only, that decoupling is approximate, and that interaction with S
 regularisers is not addressed.
 
 Our study therefore differs from Drive-vs-Decay in three ways, and each one weakens what a
-positive result could claim. First, we evaluate μ at initialisation in every domain, including
-the image anchor and the image-like audio token grid, where the source paper disclaims that
-quantity (Methods §3.4). Second, the target changes from effective rank, a mediator, to
+positive result could claim. First, we evaluate μ at initialisation in every domain: on images,
+where the source paper disclaims that quantity, and on an image-like audio token grid, where we
+take the disclaimer to apply by analogy (Methods §3.4). Second, the target changes from effective rank, a mediator, to
 frozen-probe benefit over matched from-scratch training, an outcome the theory was never
 validated against. Third, our estimator departs from the released code in ten recorded ways,
-listed in Methods §4.2.10. A failure on our grid is therefore not, by itself, a refutation of
-the theory in its own regime. The mediator chain (H4) is our attempt to say which link broke.
+listed in Methods §4.2.10. A failure on our grid is therefore evidence about the theory's
+extension and about our estimator, which the design cannot separate; it is not a refutation of
+the theory in its own regime. The mediator chain (H4) can say which link failed, not why.
 A theory that does quantify the benefit of latent prediction exists, but for a synthetic family
 of data. For strings generated by a probabilistic context-free grammar whose hidden tree has
 depth L, supervised or token-level self-supervised learning needs a number of samples
@@ -360,19 +372,23 @@ choose among the checkpoints that result.
 ### 2.5 Small-compute methodology and controlled benefit grids
 
 The study runs on one 4 GB laptop GPU, and a growing literature treats that scale as a
-legitimate place to test claims rather than a compromise. Several of the most informative 2026
-JEPA papers already run there. A 0.7M-parameter study found that I-JEPA with its standard
+legitimate place to test claims rather than a compromise. Several informative 2026 JEPA studies
+run at small scale. A 0.7M-parameter study found that I-JEPA with its standard
 half-width predictor reads out a shared factor at about 40% of SimCLR's score. Widening the
 predictor to encoder width reversed the ordering at every seed
 [arXiv:2610.32562, `kakati2026shared`]. This bears directly on our recipes. B1 inherits the
 half-width predictor, while B2 and B3 use encoder-width predictors, so predictor proportion is
-one of the things a "backbone family" bundles. A study of one 15M-parameter world model found
-one-step prediction loss a poor proxy for planning [arXiv:2610.19375, `cheung2026one`]. An
-independent reproduction of LeWorldModel, with all evaluation on one laptop CPU, found that
+one of the things a "backbone family" bundles. A study of one end-to-end JEPA world model, of
+about 15M parameters by the survey's full-text read, found one-step prediction loss a poor proxy
+for planning [arXiv:2610.19375, `cheung2026one`]. An independent reproduction of LeWorldModel,
+trained on roughly 25 US dollars of rented compute and evaluated entirely on one laptop CPU, found that
 the outcome hinged on four undocumented evaluation conventions that appear in no released
-configuration file [arXiv:2608.10145, `singh2026evaluation`]. The mask-recoverability study reported differences of up to four
-points between GPU types for identical configurations [arXiv:2609.32481, `xie2026jepa`]. That
-is one reason our μ pipeline is CPU-only, float64 and bit-reproducible on its own machine.
+configuration file [arXiv:2608.10145, `singh2026evaluation`]. The mask-recoverability study
+compares its masks on the same kind of GPU, and by the survey's full-text read it reports
+differences of up to four points between GPU types for identical configurations
+[arXiv:2609.32481, `xie2026jepa`] `[[TBD: pin the section at submission]]`. Hardware
+sensitivity of this kind is one reason our μ pipeline is CPU-only, float64 and bit-reproducible
+on its own machine.
 
 Small scale also has known traps, which our design guards against explicitly. Below about
 500K parameters, standard SSL can collapse entirely [arXiv:2605.08241, `wilson2026tinyssl`].
@@ -436,7 +452,7 @@ claim to be the first controlled benefit grid.
 
 ### 2.6 Pre-registration in machine learning
 
-Pre-registration is long established in medicine and psychology, and in machine learning it is
+Pre-registration is established in medicine and psychology, and in machine learning it is
 no longer rare. An arXiv search returned 133 papers in cs.LG, stat.ML, cs.AI or cs.CV,
 submitted in November 2026 alone, whose abstracts mention it. Most of them mention language
 models or agents, and one is a JEPA study.[^prereg-count] Its case for ML has been made in
@@ -448,13 +464,13 @@ threaten the integrity of results, with a lightweight template and a qualitative
 effect [arXiv:2311.18807†]. A survey of ML-based science found data leakage affecting 329
 papers across 17 fields, and proposed reporting sheets to catch it before publication
 [arXiv:2207.07048†]. Leakage is the failure our frozen reader is built to prevent for μ: it
-has no path to the validation or test arrays. Within the small-compute JEPA
-literature, two 2026 papers already practise what these papers propose. One runs three
-pre-registered studies of physical structure in a JEPA's latents, each once on sealed
-held-out data, in about 70 logged hours on one consumer GPU
+has no path to the validation or test arrays. One small-compute JEPA study already practises
+what these papers propose. It runs three pre-registered studies of physical structure in a
+JEPA's latents, each tested once on held-out data, in about 70 logged hours on one consumer GPU
 [arXiv:2611.05577]. Its headline test is negative: on the pre-registered criteria, the JEPA does
-not organise its latents around fluid quantities better than an untrained network. Another
-freezes its promotion rules before running its staged screens [arXiv:2606.11387, `polania2026small`].
+not organise its latents around fluid quantities better than an untrained network. Outside JEPA,
+a micro-pretraining study, run on A100 and L40S hosts, froze its promotion rules before its
+expensive continuations [arXiv:2606.11387, `polania2026small`].
 
 [^prereg-count]: The query, run on 2026-11-30 against the arXiv API, was
     `(abs:"pre-registered" OR abs:"preregistered" OR abs:"preregistration" OR
@@ -498,7 +514,8 @@ make it a good one; it only makes a bad one visible.
 Relative to the theory camp, this study tests Drive-vs-Decay outside its validated regime, on
 a target it was not built for, using an initialisation-time estimator that the source paper
 disclaims for images. A positive result would extend the theory; a negative one is evidence
-about that extension and about our estimator, not a refutation in its home regime. A theory
+about that extension and about our estimator, which the design cannot separate, and not a
+refutation in its home regime. A theory
 that quantifies the benefit of latent prediction exists for a synthetic grammar; μ is instead a
 quantity computed on each real dataset before training. The study's scope is the EMA-teacher
 recipe class and frozen-linear-probe benefit. Its results do not carry over by default to
@@ -506,9 +523,9 @@ SIGReg-class recipes, because the anti-collapse mechanism changes what a JEPA re
 Relative to the transplant literature, it replaces single-domain, single-protocol comparisons
 with a matched three-domain, three-family grid. Because μ has a predictor-side factor, it is
 also a candidate mechanism for backbone-dependent benefit, which we test on the backbone effects
-of our own grid. Relative to the accounts of domain fit, which are qualitative or empirical,
-decided one application area at a time, and mostly choose between self-supervised objectives
-rather than between pretraining and training from scratch, μ is label-free, computed before
+of our own grid. Relative to the accounts of domain fit, which are confined to one application
+area at a time and mostly compare self-supervised objectives rather than pretraining against
+training from scratch, μ is label-free, computed before
 training, and aimed at the pretrain-versus-scratch difference in each cell. Control C2 tests the
 label-free part of the variance-spectrum account. Relative to mask recoverability, the closest
 pre-training-time instrument, it changes the target from the best mask within JEPA, on images

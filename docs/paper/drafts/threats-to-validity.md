@@ -5,7 +5,7 @@ the outline's ten threats (written 2026-11-09 and revised 2026-11-18) with what 
 learned about its own instrument since the first GPU run.
 
 The verdicts of H1–H5 are unknown. Every statement below either holds under every outcome
-branch of outline §4 (B1–B7), or names the branch it assumes. The text quotes no benefit,
+branch of outline §4, or names the verdicts it assumes. The text quotes no benefit,
 correlation or sign result, interim or final. Placeholders `[[TBD: …]]` mark what only the
 finished grid can supply.
 
@@ -37,19 +37,28 @@ We sort the threats into the four classical families:
 - **external:** how far does a result travel beyond these cells?
 - **statistical conclusion:** are the decisions sound at this sample size, under these rules?
 
+The construct-validity labels C1–C7 name threats. They are unrelated to H5's controls C1–C6, which
+this section always writes as "control C1" … "control C6". Likewise, the external-validity
+labels E1–E4 are unrelated to the exploratory analyses E1–E4 of `exploratory-plan.md`, which
+this section always writes as "exploratory analysis E1" … "E4". The symbols $\lvert U\rvert$ (the
+unstable count, H1's statistic) and $f$ (the unstable fraction, H2's) are those of the notation
+table in Methods §3.
+
 | # | Threat | Main mitigation | Main residual |
 |---|---|---|---|
 | I1 | Compute is matched in measured GPU time on a throttling laptop | one machine and regime; throughput checks; no mid-run pauses | GPU-seconds are not FLOPs, and the size of the effect is not estimated |
-| I2 | The primary checkpoint is selected by a pretext signal | a frozen rule; a recorded review; the fixed-horizon re-read | the re-read has one seed, and the arms select asymmetrically |
+| I2 | The primary checkpoint is selected by a pretext signal | a frozen rule; a recorded review; the fixed-horizon re-read | the re-read has one seed; the arms select asymmetrically; L2 and control C6 can be coupled to an early checkpoint |
 | I3 | The cosine runs to the cap, and the plateau rule truncates it | the same fixed curve for both arms; the fixed-horizon re-read | the primaries are un-annealed, and the re-read is asymmetric |
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
 | I5 | Single-GPU, non-bitwise risk | an attention bitwise diagnostic; resume tests; the capture fix | within-process, one-step evidence; the claim is same-machine only |
 | I6 | Mid-study fixes to the instrument | test-first fixes, each recorded in the ledger | classified by people who had seen the interims |
-| C1 | μ at initialisation, not after equilibration; saturation | a scoped claim; the trigger rule; the equilibrium readout | a null cannot separate "wrong instrument" from "no transport" |
+| C1 | μ at initialisation, not after equilibration; dimension and saturation; one data-side draw | a scoped claim; the trigger rule; the equilibrium readout; pre-declared exploratory comparisons | a null cannot separate "wrong instrument" from "no transport"; a success cannot separate stability from dimension |
 | C2 | Benefit is defined by a probe | kNN and attentive context; a pinned protocol | no fine-tuning endpoint |
 | C3 | Benefit is measured against a specific Arm S | equal tuning; the same schedule; the Arm R floor | no augmentation, and a 2-point LR sweep |
-| C4 | Backbone and predictor are entangled | side-ablated μ controls | no full factorial |
+| C4 | Backbone and predictor are entangled | side-ablated μ controls | no full factorial; μ's two backbone orderings disagree |
 | C5 | The rank mediators are contested | two-sided RankMe; the retrieval audit | the mediators are themselves instruments |
+| C6 | μ's data side assumes a shared basis that the data only loosely supply | the decoupling residual is measured and filed per row | the counts are tested outside the theory's decoupled regime, to a row-dependent degree |
+| C7 | H1 and H2 test two different summaries of μ | both are named, and their agreement is a P0 fact | a split verdict is a statement about the summary |
 | E1 | No upward extrapolation | the claim is framed as small-scale backbone selection | untestable here |
 | E2 | One JEPA instantiation | stated scope | teacher-free JEPAs untested |
 | E3 | Dataset selection | slot and alternate rules published | 8 datasets, not a sample |
@@ -58,7 +67,7 @@ We sort the threats into the four classical families:
 | S2 | Seed variance above the plan | a review trigger; fixed seeds | one cell already exceeded the trigger |
 | S3 | Tabular may be noise-limited | disclosed as a residual risk | it may contribute to sign analyses only |
 | S4 | Single-seed reads and Monte Carlo error | MC bands; a tie tolerance; labelled point estimates | Δ_fix has no CI |
-| S5 | Multiplicity | the confirmatory family is {H1, H2}, decided by fixed rules | no alpha spending |
+| S5 | Multiplicity, and a point-threshold pass rule | the confirmatory family is {H1, H2}, decided by fixed rules | no alpha spending; H2 can pass while a domain's interval includes 0.5 |
 | S6 | Frozen thresholds and interim peeks | external timestamps; powerless interims | the peeks were seen; some confirmations were delegated |
 
 Where the outline's items went:
@@ -76,7 +85,8 @@ Where the outline's items went:
 | 9 | E3 |
 | 10 | C5 |
 
-I1–I6, C1, C3 and S2 are new. They come from what P1–P3 taught us about the instrument.
+I1–I6, C1, C3, C6, C7, S2, S4 and S5 are new. They come from what P0–P3 taught us about the
+instrument, from the specifications' own analysis rules, and from a referee read of the drafts.
 
 ---
 
@@ -145,7 +155,7 @@ time-series cell, `pendigits__b1`, whose Arm P seed SD exceeded the 4-point revi
 In short, the selection rule converts small differences in *when* the pretext loss bottoms out
 into large differences in *what* the endpoint reads.
 
-Two consequences follow, and neither depends on the outcome:
+Three consequences follow, and none depends on the sign of any result:
 
 - **Variance.** The rule can inflate Arm P's seed variance wherever the loss minimum falls on a
   steep part of the representation's trajectory. That directly costs sign-resolvability (S2).
@@ -154,6 +164,14 @@ Two consequences follow, and neither depends on the outcome:
   checkpoints chosen by criteria that are not equally aligned with the endpoint. In any cell, and
   whatever the sign of Δ there, part of Δ's magnitude and variance may reflect *where the rule
   reads Arm P*, and not only what JEPA pretraining banked.
+- **Coupling with the early-rank statistics.** When e\* falls this early, the endpoint is read on
+  the early rank trajectory itself. Two pre-registered quantities are built from that same
+  trajectory: the mediator link L2, Spearman(early-rank slope over epochs 0–5, benefit), and
+  control C6, the RankMe slope over epochs 0–1 (Methods §4.2.8, §4.5). Both can then correlate
+  with benefit *mechanically*. A faster early rise in rank puts the representation higher on its
+  curve at an early e\*, and the probe there reads higher, whatever pretraining banked. The
+  coupling would push L2 toward "holds", and so H4 toward support, and it would push H5 toward a
+  shortfall decided by control C6. Its direction is known. Its size is not.
 
 **Mitigation.**
 
@@ -170,11 +188,18 @@ Two consequences follow, and neither depends on the outcome:
 - **A visible trajectory.** The mediator logs, a full singular-value spectrum every quarter-epoch
   for every pretraining run, let a reader see where each primary checkpoint sits on its rank
   curve.
+- **A pre-declared check of the coupling.** The distribution of e\* per cell, in epochs and as a
+  fraction of the stop epoch, and L2 and Δρ(|U|, control C6) recomputed on Δ_fix, are
+  pre-declared as exploratory analysis E2 (`exploratory-plan.md`). They were declared before any
+  final result and are never promoted to a verdict.
 
 **Not covered.**
 
 - Δ_fix rests on one seed per cell, so it carries no seed CI. It cannot by itself separate the
   selection effect from seed noise (S4).
+- The coupling of L2 and control C6 to an early e\* is bounded only by exploratory analysis E2,
+  which inherits Δ_fix's
+  single seed and is exploratory. The frozen verdicts of H4 and H5 are computed on Δ as filed.
 - The fixed-horizon read is ladder item 3, so a budget emergency could drop it (05 §5.6).
   `[[TBD: whether the ladder was activated]]`
 - How many cells are affected is not known. One cell crossed the trigger in P2, and none in P3.
@@ -287,8 +312,8 @@ If the warned-about kernel were non-deterministic at our shapes, three things wo
   - the profiler confirms the warned-about kernel ran;
   - the reason it holds is that no sequence exceeds 64 tokens, one key block, so the backward
     has no reordered reduction.
-- **The cross-process resume test.** It passed in every smoke, on a recipe that contains
-  attention.
+- **The cross-process resume test.** It passed in every smoke, on two FordA Arm P recipes (B1 and
+  B2), both of which contain attention through their transformer predictors.
 - **A strengthened smoke.** From P5 on, the smoke runs the bitwise test on each phase's own
   shapes. `[[TBD: the P5 and P6 smoke results]]`
 - **A narrow claim.** Our reproducibility claim is deliberately narrow: same machine, within
@@ -333,12 +358,12 @@ same people who had seen the read-only interims (S6).
 
 ## 7.2 Construct validity
 
-### C1. μ at initialisation, not after equilibration; and saturation
+### C1. μ at initialisation, not after equilibration; dimension, saturation and one data-side draw
 
 **Threat.** The hypotheses test μ **at initialisation**. Its predictor side comes from the pinned
 initialisation draws (std 0.02). μ after the predictor has equilibrated is neither
-pre-registered nor computed (07 D9). The source paper limits the init-time quantity in two ways
-[arXiv:2610.02344, `costa2026drive`]:
+pre-registered nor computed (07 D9). The source paper
+[arXiv:2610.02344, `costa2026drive`] limits the init-time quantity in two ways:
 
 - it validates the quantity's rank relation on tabular data only;
 - it calls the quantity null on images, where it measures its mediator after equilibration
@@ -350,10 +375,30 @@ A second problem is specific to our narrow predictors:
   for flat data spectra.
 - **The P0 run confirmed it.** **10 of the 24 primary cells** have a saturated unstable fraction
   (≥ 0.99; Entry 6).
-- **What saturation means.** Near saturation the count is essentially (valid data modes) × (valid
-  predictor modes), so it measures *dimensions*, not *stability* (07 D9, scope risk 2).
+- **The count tracks dimension in every domain, saturated or not.** $\lvert U\rvert$ ranks each
+  domain's primary cells almost exactly as the valid-pair count
+  $n_{\mathrm{data}} n_{\mathrm{pred}}$ does: Spearman 1.000, 0.956 and 0.996 in time series,
+  audio and tabular. Tabular has no saturated cell, yet its correlation is 0.996. So within a
+  domain the count ranks cells almost as a dimension count would, and whatever stability content
+  it carries is a small residual on top (07 D9, scope risk 2; Methods §3.4).
 - **The scale gap.** The paper's equilibrium predictor scale, λ_max(W_pᵀW_p) ≈ 0.8–1.1, is
   roughly 12× (B3) to 65× (B2) the square of our initial top singular value s_max.
+
+A third problem is that the data side is one draw, and in audio the ranking rests on small
+residuals (Methods §4.2.2, §4.2.4):
+
+- **One data-side estimate.** Each row's data side comes from one row subsample of
+  n = min(n_train, 20,000) rows (SpeechCommands has 84,843 training clips) and one mask stream of
+  1,024 draws. The spread filed with each count is over the 64 predictor draws only, so the data
+  side's sampling error is in no reported spread.
+- **Audio's count does not separate its two datasets.** Both audio datasets have the same 1,024
+  valid data modes, so the dataset share of log |U| in audio is about 10⁻⁶: within audio, H1 is
+  in effect a test of backbone order. The count's ordering of the two datasets, and H2's audio
+  split, rest on the pairs that stay stable, 0 to 544 of 98,304–262,144 per cell (AudioMNIST
+  102, 67 and 544; SpeechCommands 5, 0 and 346, for B1, B2 and B3).
+- **Time series is ordered mostly by input dimension.** There the dataset share of log |U| is
+  0.926, and it mostly reflects the number of valid data modes, which there equals the input
+  dimension: 16, 96 and 496 for PenDigits, ElectricDevices and FordA (Methods §4.2.4).
 
 **Mitigation.**
 
@@ -365,18 +410,34 @@ A second problem is specific to our narrow predictors:
   was to freeze the predictions as filed and disclose it (Entry 6). A report-only readout
   rescaled to the paper's equilibrium scale (`frac_unstable_eq`) is filed beside every cell as
   an exploratory secondary.
-- **Controls under H5.** H5's controls set μ against dataset size, spectral slope, intrinsic
-  dimension and the side-ablated μ. The predictor-side-only μ (C5) is the closest control for "μ
-  ranks cells by width".
+- **Controls under H5.** H5's controls set |U| against dataset size, spectral slope, intrinsic
+  dimension and the two side-ablated counts (controls C1–C5). Control C4 covers the data half of
+  a dimension reading and control C5 the predictor half. Neither covers their product.
+- **Pre-declared exploratory comparisons.** Two analyses are declared in `exploratory-plan.md`
+  before any final result, and neither can become a verdict. Exploratory analysis E1 sets |U|
+  against the product $n_{\mathrm{data}} n_{\mathrm{pred}}$ with H5's paired bootstrap and
+  margin, and we state in advance that |U|'s content beyond dimension is supported only if |U|
+  beats that product. Exploratory analysis E3 re-draws the data side once, on the CPU, with a
+  second mask stream and a second row subsample (which differs only for the four datasets with
+  more than 20,000 training rows), and reports how far the filed H2 classes and |U| orderings
+  move; it cannot change a filed prediction.
 
 **Not covered.**
 
-- **Under a null branch (B3–B5),** this design cannot tell "the init-time estimator is the wrong
-  instrument here" from "the theory does not transport here". The paper must say both (outline
-  §4, B3).
-- **Under a positive branch (B1–B2),** a success driven by saturated cells may reflect dimension
-  more than stability. H5's dataset-level controls are tie-limited within domains, so they bound
-  that reading only partly.
+- **If L1 fails, or H1 or H2 does not pass,** this design cannot tell "the init-time estimator is
+  the wrong instrument here" from "the theory does not transport here". The paper says both, and
+  the mediator chain can say which link failed, not why.
+- **If H1 or H2 passes,** the success may reflect dimension more than stability, in every domain
+  and not only in saturated cells. A product of two dimension counts could beat each one alone,
+  so an H5 pass against controls C4 and C5 does not separate stability from dimension. H5's
+  dataset-level controls are also tie-limited within domains. Only exploratory analysis E1 bears
+  on this reading, and it is exploratory.
+- **The data side's sampling error is not estimated.** Exploratory analysis E3 gives one second
+  draw, not an interval.
+  Where it moves a prediction, the filed prediction still stands, and the paper reports the move.
+- **Within audio, H1 tests backbone order**, and its ordering of the two datasets rests on at
+  most 544 stable pairs per cell. An audio result cannot be read as evidence that |U| distinguishes the two
+  audio datasets.
 
 ### C2. Benefit is defined by a probe
 
@@ -442,10 +503,21 @@ parametrisation within a family. Predictor width alone has reversed small-scale 
 - **B2's tabular variant has an arbitrary order.** It convolves over a feature order that was
   pinned for uniformity across recipes, not for plausibility.
 
-**Mitigation.** The side-ablated μ controls separate the data side from the predictor side of μ
-(H3, H5).
+A third fact concerns μ itself.
 
-**Not covered.** A full encoder × predictor factorial is future work.
+- **μ makes two backbone predictions, and they disagree.** H3b's predictor-side scalar $T_b$
+  orders the backbones B2 > B3 > B1. The count |U|, H1's statistic, orders them B1 < B2 < B3 in
+  every primary dataset, which is the order of their valid predictor modes (Methods §4.2.6). The
+  first is a claim about the predictor's stability factor, the second mostly about its width.
+
+**Mitigation.** The side-ablated counts (controls C4 and C5) separate the data side from the
+predictor side of μ (H3, H5). A claim about the mechanism of backbone effects is tied to H3b's
+ordering by $T_b$, which is the pre-registered mechanism test, and the paper says that it differs
+from the ordering by |U|.
+
+**Not covered.** A full encoder × predictor factorial is future work. Neither backbone ordering
+can show that predictor width, rather than the masking interface or the trunk, drives a backbone
+effect.
 
 ### C5. The rank mediators are contested (outline item 10)
 
@@ -470,6 +542,7 @@ inherits them.
 eigenbasis (07 D4). Its stability results are proved under exact decoupling. The specification
 expected that to hold nearly on the data side. The decoupling residuals filed at P0, before any
 training, say otherwise:
+
 - small only on the two all-numeric tabular rows, 0.031 (Jannis) and 0.043 (Helena);
 - 0.16–0.36 on the other primary rows, and 0.475 on the anchor.
 
@@ -478,21 +551,56 @@ So the counts we test are computed by the paper's formula on data that violates 
 a measured, row-dependent degree.
 
 **Mitigation.**
+
 - The residual was measured and filed with the predictions, not assumed. It is pre-registration
   output: no result could have shaped it.
-- The test asks whether μ *as computed* predicts benefit. That question is well-posed whether or
-  not the theory's assumption holds. A predictive μ under a loose assumption is still a usable
-  gauge.
+- The tests ask whether μ's summaries *as computed* predict benefit. That question is well-posed
+  whether or not the theory's assumption holds. A predictive summary under a loose assumption is
+  still a usable gauge.
 - No primary row has a negative $c_k$, the failure a non-symmetric masked cross-moment could
   produce.
 
 **Not covered.**
+
 - A null result cannot be pinned on the theory itself rather than on its assumption failing on
-  these data. Under B3/B4 the paper must say the theory was tested *outside* its decoupled regime.
+  these data. If either link of the mediator chain fails, the paper says the theory was tested
+  *outside* its decoupled regime.
 - A positive result cannot be credited to the theory's mechanism either: on the time-series and
   audio rows the decoupling is loose.
-- The residual is filed per row, not tested as a moderator. Any analysis relating it to μ's
-  per-domain accuracy is exploratory.
+- The residual is filed per row, not tested as a moderator. Any analysis relating it to the
+  per-domain accuracy of |U| or f is exploratory.
+
+### C7. H1 and H2 test two different summaries of μ
+
+**Threat.** The two confirmatory hypotheses do not test the same number. H1 ranks cells by the
+unstable count |U| (`unstable_count`). H2 thresholds the unstable fraction
+f = |U| / (n_data · n_pred) (`frac_unstable`) at its domain median θ\*_dom (Methods §4.2.4,
+§4.2.6). Dividing by the valid-pair count removes the dimension effect that dominates |U| (C1), so
+the two summaries need not order the cells alike, and on the filed primary cells they agree only
+loosely:
+
+- within-domain Spearman(|U|, f) is 0.220 in time series, −0.429 in audio and 0.767 in tabular;
+- in audio they disagree about B3: |U| ranks the two B3 cells first and second in the domain,
+  while f puts both below θ\*_audio and predicts their benefit negative.
+
+A split confirmatory verdict, H1 passing and H2 not or the reverse, can therefore reflect the
+choice of summary rather than the theory. And a sentence such as "μ predicted rank and sign"
+would merge two instruments.
+
+**Mitigation.**
+
+- The paper names the two summaries separately everywhere (|U| and f, Methods §3), and it states
+  each verdict against its own summary.
+- Their agreement on the filed cells is a P0 fact: it is computed from the filed predictions
+  alone, so it was fixed when they were and cannot have been tuned to any verdict.
+- Exploratory analysis E4 (`exploratory-plan.md`) prints their agreement beside the H1 and H2
+  verdicts, and fixes in advance how a split verdict is worded: as a statement about the summary,
+  never as "μ predicts rank but not sign".
+
+**Not covered.** The design has no third statistic that could adjudicate between the two
+summaries, so a split verdict is a statement about the summary. The fraction was chosen for H2 so
+that one threshold works across cells whose pair counts differ by orders of magnitude (Methods
+§4.2.6), not to make the two tests agree.
 
 ---
 
@@ -536,7 +644,7 @@ published in the pre-registration. G3 swapped and dropped nothing (Entry 10).
 
 - identical JEPA configurations have been reported to differ by up to 4 probe points across GPU
   types [arXiv:2609.32481, `xie2026jepa`]
-  `[[TBD: confirm the figure against the full text; the abstract reports GPU-matched comparisons]]`;
+  `[[TBD: pin the section; the figure is from the project survey's full-text read, while the abstract reports only GPU-matched comparisons ("19 points on the same kind of GPU")]]`;
 - undocumented conventions can decide reproduction outcomes
   [arXiv:2608.10145, `singh2026evaluation`].
 
@@ -589,8 +697,10 @@ weak evidence of absence.
 review trigger at 4 pts (05 §5.5 item 3). In P2, one cell's Arm P seed SD exceeded the trigger.
 The mechanism is I2, not a bug (Entry 15). In P3, none did. `[[TBD: P4–P6]]`
 
-Larger-than-planned variance shrinks the set of sign-resolvable cells, which pushes H2 toward the
-underpowered branch (B7). Cells whose true |benefit| is ≲ 1 pt are unresolvable by design.
+Larger-than-planned variance shrinks the set of sign-resolvable cells, which pushes H2 toward its
+"underpowered" verdict. Even at the planned variance the unresolvable band is wider than 1 pt:
+under the pre-registered hybrid interval, at a per-run SD of 1.5 pts, only about half of the
+cells with a true 3-pt benefit resolve (prereg §5, H2, the correction to RQ:446).
 
 **Mitigation.**
 
@@ -600,7 +710,7 @@ underpowered branch (B7). Cells whose true |benefit| is ≲ 1 pt are unresolvabl
 - H2's resolvability rule reports unresolvable cells rather than hiding them.
 
 **Not covered.** If variance is high in many cells, H2 may be declared underpowered. The paper
-then reports the realised SEs against the planned envelope (outline §4, B7).
+then reports the realised SEs against the planned envelope (outline §4, the underpowered branch).
 
 ### S3. Tabular may be noise-limited (outline item 5)
 
@@ -610,7 +720,7 @@ then reports the realised SEs against the planned envelope (outline §4, B7).
 **Mitigation.** This was disclosed as an accepted residual risk before any run.
 
 **Not covered.** The tabular domain may contribute only to sign and mediator analyses (outline §4,
-B6).
+the mixed or scoped-validity branch).
 
 ### S4. Single-seed reads, Monte Carlo error and ties
 
@@ -634,9 +744,16 @@ B6).
 **Not covered.** A decision flagged MC-fragile stands as computed, and the flag only informs the
 reader.
 
-### S5. Multiplicity
+### S5. Multiplicity, and a point-threshold pass rule
 
-**Threat.** Five hypotheses over three domains create many ways to find something.
+**Threat.** Five hypotheses over three domains create many ways to find something. One of the
+fixed rules is also coarser than it looks. H2 passes if every scored domain's balanced accuracy is
+at least 0.75 as a *point* estimate; no interval is required for a pass, while falsification
+needs at least two scored domains whose interval's lower bound is ≤ 0.5 (prereg §5, H2; Methods
+§4.6). With 6–9 cells per domain and imbalanced resolvable classes, balanced accuracy moves in
+large steps. Take a hypothetical audio outcome in which benefit follows |U| exactly, only the
+lowest-|U| cell is negative and all six cells resolve. Against the filed predictions it scores
+(3/5 + 1/1)/2 = 0.80. So H2 can pass while a scored domain's interval still includes 0.5.
 
 **Mitigation.**
 
@@ -647,9 +764,14 @@ reader.
 - **Labelled secondaries.** H3–H5 are labelled secondary and cannot rescue a failed confirmatory
   family. Anything not enumerated in the evaluation specification is labelled exploratory (04
   §7.7).
+- **Class counts beside every balanced accuracy.** The paper states that H2's pass rule is a point
+  threshold, and it reports each domain's resolvable class counts and interval beside every
+  balanced accuracy, so a reader can see how coarse each one is.
 
 **Not covered.** No alpha spending is applied, by design. The protection is the freeze plus the
-fixed rules, which is only as good as S6.
+fixed rules, which is only as good as S6. The point-threshold pass rule stands as frozen: a pass
+in which a scored domain's interval includes 0.5 is reported as a pass, with that interval beside
+it.
 
 ### S6. Frozen thresholds and the interim-peek discipline (outline item 8, expanded)
 
@@ -711,7 +833,8 @@ tunable.
 
 - **Written before the results, so it cannot be softened later.** The outline drafted this
   section first for exactly that reason. This expansion keeps the rule: it adds what the
-  instrument taught us in P1–P3 (I1–I6, C1, C3, S2) and drops nothing from the original ten.
+  instrument taught us in P0–P3 and what a referee read of the drafts found (I1–I6, C1, C3, C6,
+  C7, S2, S4, S5), and drops nothing from the original ten.
 - **"Not covered" is the most important part.** Reviewers trust a threats section in proportion
   to how specific its admissions are. "The fixed-horizon read has one seed and compares an
   annealed P against a truncated S" is checkable. "Results may be sensitive to training length"
@@ -722,7 +845,8 @@ tunable.
   the prose depend on a peek.
 - **Every branch must survive the text.** Phrases such as "whatever the sign of Δ", "under a null
   branch" and "under a positive branch" keep each paragraph true whether the scorecard lands on
-  B1 or B7. Where a consequence depends on the outcome, the branch is named.
+  full support or on an underpowered H2. Where a consequence depends on the outcome, the verdicts
+  it assumes are named, not an outline branch number, because those numbers may change.
 - **Engineering incidents appear here only when they threaten a conclusion.** The outages, the
   blind check and the mid-study fixes are told in full in Appendix D. This section keeps just
   the part that bears on inference (I4–I6), so the reader can weigh it without wading through

@@ -1,7 +1,8 @@
 # Draft — Appendix D: compute, environment, determinism and incidents
 
-**Status.** Drafted 2026-11-30, while phase P4 (SpeechCommands) is running. The grid finishes
-at P6, and P7 re-evaluates it. Every number below is one of three kinds, and each says which:
+**Status.** Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and
+P7 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`,
+items X6, X7, X9–X11 and O13). Every number below is one of three kinds, and each says which:
 
 1. **Measured.** Read from the gate ledger (`results/gate-ledger.md`, cited as "Entry N"), from
    the committed budget ledger `results/budget.csv` at commit `5b64eab`, from the queue
@@ -31,7 +32,7 @@ budget, throughput and the literature before the next phase may start.
 ```mermaid
 flowchart LR
     accTitle: The gate sequence of the study
-    accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 and P3 are done, P4 is running, and P5, P6 and the P7 evaluation sweep follow.
+    accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 and P3 are done, P4 has started, and P5, P6 and the P7 evaluation sweep follow.
 
     P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
     G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal re-bench"]
@@ -43,8 +44,8 @@ flowchart LR
     P7 --> SC["scorecard, computed once"]
 ```
 
-At the time of writing, P2 and P3 have passed their gates (Entries 15 and 16), and P4 is
-running. `[[TBD: the gate dates for P4–P6 and P7]]`
+At the time of writing, P2 and P3 have passed their gates (Entries 15 and 16), and P4 has
+started. `[[TBD: the gate dates for P4–P6 and P7]]`
 
 ---
 
@@ -263,7 +264,7 @@ matrix (experiment-design §6), plus named reserves.
 | **Grid total** | **`[[TBD: total GPU-h at the end of P7]]`** | |
 
 **Projection against the plan.** G3 priced every run at its epoch cap, so its projection was
-deliberately conservative (user decision Q7):
+deliberately conservative (the investigator's decision, closure Q7):
 
 - G3 projected 131.441 h for the matrix and 153.911 h all-in, at level L0-A, the undegraded
   grid (Entry 10).
@@ -293,8 +294,9 @@ reproduce our numbers":
    stream (02 §7.2).
 3. **Cross-GPU-type reproducibility is not claimed.** Identical JEPA configurations have been
    reported to move by up to 4 probe points between GPU types [arXiv:2609.32481, `xie2026jepa`]
-   `[[TBD: confirm the 4-point figure against the full text; the abstract reports GPU-matched
-   comparisons only]]`. All our numbers are single-GPU-type numbers.
+   `[[TBD: pin the section; the figure is from the project survey's full-text read, while the
+   abstract reports only GPU-matched comparisons ("19 points on the same kind of GPU")]]`. All
+   our numbers are single-GPU-type numbers.
 
 ### D.3.2 Seeding
 
@@ -442,12 +444,12 @@ produced identical bits, repeat after repeat, at every attention shape the study
 not establish the following:
 
 - **Bitwise identity across processes** for 32 of the 34 attention shapes. The cross-process
-  GPU resume test covers only the two FordA Arm P recipes, though one of them,
-  `p1-forda-b1-jepa-s0`, contains attention and passed in every smoke.
+  GPU resume test covers only the two FordA Arm P recipes, B1 and B2. Both contain attention,
+  through their transformer predictors, and both passed in every smoke.
 - **Determinism of a whole training run** beyond one step.
 - **Ops whose warnings use some third wording**, which the old capture would also have missed.
 
-§7 (threats I6) carries the residual risk.
+§7 (threat I5) carries the residual risk; threat I6 covers how the fix was classified.
 
 ### D.3.6 One unreproduced CPU divergence
 
@@ -491,7 +493,7 @@ the stop.
   need dataloader fast-forward machinery, and that machinery's bugs are the silent,
   non-deterministic kind.
 - *What it costs.* A crash loses at most one checkpoint interval plus one epoch. The longest
-  measured epoch in the study is about 100 s (Entry 10).
+  measured epoch of a grid run is about 100 s (99.96 s; amendment 1, Entry 10).
 
 **How it is written.** The checkpoint goes to `ckpt/.tmp.pt`, which is fsynced and then
 atomically renamed to `ckpt/last.pt`, after which the directory is fsynced. Three safeguards
@@ -537,7 +539,7 @@ one run at a time. Its rules (06 §8.1):
 ```mermaid
 stateDiagram-v2
     accTitle: A queue row's lifecycle, with the study's real interruptions
-    accDescr: A queued row is preflighted and launched. A failed check blocks it. An integrity failure waits for a human, while a disk, power or busy-GPU failure is re-checked every 300 seconds. A running row checkpoints at epoch boundaries. A crash, an out-of-memory kill, a hang or a reboot makes it interrupted, and after a backoff it resumes from last.pt. In this study that happened three times so far, once from each cause shown, and each time the run resumed and finished or is still running. A finished training run passes through evaluating to done, then has its rows committed and its checkpoints collected.
+    accDescr: A queued row is preflighted and launched. A failed check blocks it. An integrity failure waits for a human, while a disk, power or busy-GPU failure is re-checked every 300 seconds. A running row checkpoints at epoch boundaries. A crash, an out-of-memory kill, a hang or a reboot makes it interrupted, and after a backoff it resumes from last.pt. In this study that happened three times so far: one out-of-memory kill and two shutdowns. Each time the run resumed. A finished training run passes through evaluating to done, then has its rows committed and its checkpoints collected.
 
     [*] --> queued
     queued --> preflight
@@ -718,9 +720,10 @@ absence of hardware slowdown.
 **Hardware.** You need an NVIDIA GPU with at least 4 GB and bf16 support, 31 GB of RAM or more
 (keep more than 10 GB free during training), about 60 GB of disk, and Linux with either
 `elogind-inhibit` or `systemd-inhibit`. The queue refuses to start without one of them. Bitwise
-agreement with our numbers can be expected only on the same GPU type with the same driver and
-stack (§D.3.1). Elsewhere, expect statistical agreement at best, and expect Arm S to stop at
-different epochs, because its cap is measured GPU time (§7, threat I1).
+agreement is claimed only on this machine: for the μ pipeline, and for training within torch's
+deterministic-algorithms coverage as the resume tests exercise it (§D.3.1, §D.3.4). We have not
+tested whether it holds on another card of the same type. Elsewhere, expect statistical agreement at best, and
+expect Arm S to stop at different epochs, because its cap is measured GPU time (§7, threat I1).
 
 **The steps.** Run every Python command as
 `uv run --frozen --offline --no-sync python -I …` from the repository root.

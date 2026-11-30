@@ -1,7 +1,8 @@
 # Draft — Appendix A: the pre-registration protocol and its audit trail
 
-**Status.** Drafted 2026-11-30, while phase P4 (SpeechCommands) is running. The grid finishes at
-P6, and P7 re-evaluates it. This appendix is the paper's account of *when* each prediction, rule
+**Status.** Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and P7
+re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`, item
+CL2): §A.8 maps the paper's internal pointers to their sources. This appendix is the paper's account of *when* each prediction, rule
 and choice was fixed, and of how a reader can check it. It holds no benefit, correlation or sign
 result, and none of the numbers from the two read-only interim reports (§A.5).
 
@@ -36,8 +37,8 @@ itself calls it "Claude". -->
 
 ### A.1.1 Why two freezes, and why an external clock
 
-The study's claim is that μ, computed on a CPU before any training, predicts where JEPA
-pretraining helps. That claim means something only if the predictions, and the rules that will
+The study's hypothesis is that μ, computed on a CPU before any training, predicts where JEPA
+pretraining helps. A test of it means something only if the predictions, and the rules that will
 score them, were fixed before any outcome could have shaped them. The protocol therefore freezes
 in two stages (05 §4.2; prereg §1):
 
@@ -704,6 +705,43 @@ whole. The checklist below is ordered as a study would meet it.
 - [ ] Do not commit placeholders inside ledger entries; append the outcome as a new line instead
       (§A.2.3).
 - [ ] Close every delegated item explicitly, by a dated line saying whether it was re-read (§A.6).
+
+## A.8 Project-internal references
+
+The paper's parenthetical pointers, such as "(07 D13)", "(RD-B8)", "(Entry 6)" or "(closure Q8)",
+name the study's own specifications and records. They tell a reader where each fact or rule is
+written down, so that it can be checked. The text never needs them to be read. The table maps
+each kind of pointer to its home in the released repository. "At `prereg-v1`" means the file as
+frozen at that tag (commit `8051120`); "at `prereg-v1.1`" means as frozen at the amendment tag
+(commit `245cfd7`); §A.2 gives the hashes.
+
+| Pointer | What it names | Where it lives |
+|---|---|---|
+| "01" … "07", with "§n" | the seven design specifications | `docs/architecture/01-model.md` … `07-mu-estimator.md`, at `prereg-v1` |
+| "07 D*n*" | decision D*n* of the μ-estimator specification, D1–D15 | `07-mu-estimator.md` §4 |
+| "07 App. A", "07 App. B" | its data-free sanity check, and its oracle numbers | `07-mu-estimator.md`, appendices A and B |
+| "07 Flag *n*", "06 Flag *n*" | an item a specification flagged for the red-team review | the "Flags" section at the end of each specification |
+| "scope risk *n*" | a scope risk recorded under 07 D9 | `07-mu-estimator.md` §4, D9 |
+| "02 A*n*", "closure register A*n*" | a pre-freeze work order of class A, and where it was applied | `docs/superpowers/phase2-prep/closure-register.md` §3; the spec named before it |
+| "05 R*n*" | a Phase 2 plan ruling, recorded in the experiments specification | `05-experiments.md`, at the line citing it |
+| "G1" … "G4" | the design gates | `05-experiments.md` §1.2 and §4 |
+| ladder items, "L0-A" … "L2-C" | the degradation ladder and its levels | `05-experiments.md` §5.6; the frozen order in prereg §12.2 |
+| "SC-A", "SC-B", "SC-C" | the SpeechCommands variants that nest inside each ladder level | prereg §12.2; amendment 1 |
+| "prereg §*n*", "prereg §*n* H*k*" | a section of the pre-registration | `prereg/preregistration.md`, at `prereg-v1` |
+| "closure Q*n*" | the investigator's answer to pre-freeze closure question Q*n* (Q1–Q8) | prereg §16.2 |
+| "R-a" | a controller ruling on the H5 clauses, which reads the investigator's Q6 answer | prereg §5 (H5, the glosses after Q6) and §15 part C |
+| "amendment 1" | the grid freeze | `prereg/amendment-1-g3-grid-freeze.md`, at `prereg-v1.1` |
+| "RD-A*n*" … "RD-D*n*" | one of the 30 readings filed with amendment 1, each implemented with no switch | amendment 1, "Readings"; the same text is `analysis.frozen.READINGS` in the frozen code |
+| "Entry *n*" | gate-ledger entry *n* | `results/gate-ledger.md`, append-only |
+| "PF01" … "PF11" (and "PF07b") | a check of the launch preflight | Appendix D.1.5 |
+| "RQ:*n*", "pr:*n*" | line *n* of the research question, or of the pre-registration | `research/question/research-question.md`, `prereg/preregistration.md`, both at `prereg-v1` |
+| "experiment-design §*n*", "decision memo" | the planning documents that preceded the specifications | `research/question/experiment-design.md`, `decision-memo.md` |
+| "E1" … "E4" in Methods | an exploratory analysis declared before any final result | `docs/paper/exploratory-plan.md` |
+
+Two families of labels reuse letters. H5's controls are C1–C6, while the threats of §7 are
+labelled C1–C7 and E1–E4; §7 writes the controls as "control C*n*" and the analyses as
+"exploratory analysis E*n*". The backbone families are B1–B3, while the outline's outcome
+branches are also numbered from B1; the paper names a branch by its verdicts, not by its number.
 
 ---
 
