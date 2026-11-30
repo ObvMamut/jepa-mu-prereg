@@ -1,0 +1,236 @@
+% main.tex -- the paper's LaTeX driver.
+%
+% The text lives in docs/paper/drafts/*.md. build.py converts each draft into
+% build/<draft>.tex; this file only sets up the document and \input's those files.
+% Build with `make` in this folder (see README.md). Do not edit build/*: it is
+% regenerated on every build.
+%
+% Engine: pdflatex. arXiv compiles pdflatex sources by default, so everything here
+% sticks to packages in a standard TeX Live.
+
+\documentclass[11pt]{article}
+
+% ---------------------------------------------------------------- what this build is
+% buildinfo.tex is written by build.py: the title choice (--title), the branch view
+% (--branch), the bibliography source and how many drafts exist.
+\input{build/buildinfo}
+
+% ---------------------------------------------------------------------- fonts, input
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{textcomp}
+\usepackage{microtype}
+\usepackage[margin=1in]{geometry}
+
+% ------------------------------------------------------------------ maths, tables
+\usepackage{amsmath,amssymb}
+\usepackage{longtable,booktabs,array,calc}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+% ---------------------------------------------------------- figures (pgfplots)
+% The figure pipeline (branch paper/figures, docs/paper/figures.md) writes one
+% pgfplots snippet + CSVs per figure. These three lines are what its snippets need.
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18}
+\newcommand{\jepafigdir}{figures}% folder holding the snippets and their CSVs
+
+% ---------------------------------------------------------------------- citations
+\usepackage[authoryear,round]{natbib}
+
+% --------------------------------------------------------------- draft watermark
+\usepackage{draftwatermark}
+\SetWatermarkText{DRAFT}
+\SetWatermarkLightness{0.93}
+\SetWatermarkScale{1.1}
+
+% ------------------------------------------------------- what pandoc's output needs
+% pandoc's LaTeX writer emits \tightlist in lists and longtables with \real widths
+% (from calc). These are the definitions pandoc's own template would add.
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+\setlength{\LTcapwidth}{\linewidth}% table captions as wide as the text
+\usepackage{soul}% \st{} for ~~strikeout~~
+\usepackage{fvextra}% code blocks: build.py turns pandoc's verbatim into wrapping Verbatim
+\setlength{\emergencystretch}{3em}% fewer overfull lines in text with long tokens
+
+% ---------------------------------------------------- draft-only visible markers
+% \tbd{...}: a value the finished grid will supply ([[TBD: ...]], {{field}}, [TBD-...]).
+% \unmappedcite{...}: an arXiv ID with no entry in the bibliography yet.
+% \unicodemissing{...}: a character build.py has no LaTeX mapping for.
+\definecolor{tbdred}{HTML}{C62828}
+\definecolor{branchframe}{HTML}{1565C0}
+\definecolor{branchback}{HTML}{E3F2FD}
+\definecolor{stubframe}{HTML}{616161}
+\definecolor{stubback}{HTML}{F5F5F5}
+\DeclareRobustCommand{\tbd}[1]{{\color{tbdred}\textbf{[}#1\textbf{]}}}
+\DeclareRobustCommand{\unmappedcite}[1]{{\color{tbdred}[#1]}}
+\DeclareRobustCommand{\unicodemissing}[1]{{\color{tbdred}\textbf{\{#1\}}}}
+% \editnote{TAG}{text}: an editorial flag left in a draft as <!-- USER DECISION: ... -->
+% or <!-- LEDGER NOTE: ... -->. Not paper text; shown so open decisions stay visible.
+\definecolor{noteorange}{HTML}{E65100}
+\DeclareRobustCommand{\editnote}[2]{{\color{noteorange}\sffamily\footnotesize[\textbf{#1:} #2]}}
+
+% Outcome-branch alternatives (build.py --branch all): one labelled box per alternative,
+% and an inline tag for a sub-sentence that belongs to one branch.
+\usepackage[skins,breakable]{tcolorbox}
+\definecolor{uncframe}{HTML}{B26A00}
+\definecolor{uncback}{HTML}{FFF8E1}
+\tcbset{uncovered/.style={colframe=uncframe, colback=uncback}}
+% Inside the boxes, keep the article's paragraphs (indent) with a little space between them;
+% tcolorbox's default parbox mode would run paragraphs together.
+\tcbset{draftpars/.style={parbox=false, before upper={\setlength{\parskip}{3pt plus 1pt}}}}
+% \begin{branchbox}[uncovered]{title}: amber, for a verdict combination that no
+% pre-registered branch covers (the abstract's U1--U8 blocks).
+\newtcolorbox{branchbox}[2][]{breakable, enhanced, colframe=branchframe, colback=branchback,
+  boxrule=0.6pt, arc=1pt, left=4pt, right=4pt, top=2pt, bottom=2pt,
+  fonttitle=\sffamily\small\bfseries, coltitle=white, title={#2}, draftpars, #1}
+\DeclareRobustCommand{\branchtag}[1]{%
+  {\setlength{\fboxsep}{1pt}\colorbox{branchframe}{\textcolor{white}{\sffamily\scriptsize\bfseries #1}}}}
+
+% The results template (results-template.md): one box per pre-committed sentence,
+% titled with its template ID (T-H1-1 ...), so the draft PDF shows every variant.
+\definecolor{tplframe}{HTML}{2E7D32}
+\definecolor{tplback}{HTML}{F1F8E9}
+\newtcolorbox{templatebox}[1]{breakable, enhanced, colframe=tplframe, colback=tplback,
+  boxrule=0.6pt, arc=1pt, left=4pt, right=4pt, top=2pt, bottom=2pt,
+  fonttitle=\sffamily\small\bfseries, coltitle=white, title={#1}, draftpars}
+
+% Mermaid diagrams are not rendered: build.py puts this box in their place.
+\newtcolorbox{diagramstub}[1]{breakable, enhanced, colframe=stubframe, colback=stubback,
+  boxrule=0.6pt, arc=1pt, fonttitle=\sffamily\small\bfseries, coltitle=white,
+  title={Diagram placeholder: #1}, fontupper=\small}
+
+% Figure stubs F2--F8. If the figure pipeline's snippet exists in \jepafigdir, it is
+% \input; otherwise a framed box names the figure and its planned content.
+%   #1 figure id (F2)   #2 snippet basename (f2_benefit_grid)   #3 short title
+%   #4 planned content (docs/paper/outline.md §5)            #5 section it serves
+\newcommand{\figstub}[5]{%
+  \begin{figure}[htbp]
+    \centering
+    \IfFileExists{\jepafigdir/#2.tex}{%
+      \input{\jepafigdir/#2.tex}%
+    }{%
+      \fbox{\parbox{0.92\linewidth}{\small\sffamily
+        \textbf{#1 (planned): #3}\par\smallskip
+        \rmfamily #4\par\smallskip
+        \textit{Snippet: \texttt{\jepafigdir/\detokenize{#2}.tex} (not present). Serves #5.}}}%
+    }
+    \caption{#3. \tbd{caption: start from the draft in the snippet's header}}
+    \label{fig:#1}
+  \end{figure}}
+
+% ------------------------------------------------------------------------ unicode
+% Generated by build.py: \DeclareUnicodeCharacter for every Greek letter and math
+% symbol the drafts use (pdflatex does not know them by default).
+\input{build/unicode}
+
+% ------------------------------------------------------------------------ title
+% Options from docs/paper/outline.md §1. T1 is the default; choose with
+% `make TITLE=T2` (build.py --title T2).
+\newcommand{\titleTone}{Does a Stability Ratio Predict When JEPA Pretraining Helps?
+  A Pre-Registered Test of Drive-vs-Decay Beyond Its Home Regime}
+\newcommand{\titleTtwo}{\texorpdfstring{$\mu$}{mu} Before You Train: A Pre-Registered
+  Cross-Domain Test of JEPA's Stability Theory as a Transplant Gauge}
+\newcommand{\titleTthree}{When Does JEPA Pretraining Beat Training From Scratch?
+  A Pre-Registered 3-Backbone \texorpdfstring{$\times$}{x} 8-Dataset Benefit Grid and a
+  Theory-Based Predictor}
+\newcommand{\titleTfour}{Where Drive-vs-Decay Breaks: Scoping a Quantitative JEPA
+  Stability Theory Outside Its Home Regime}
+\newcommand{\titleTfive}{Early Stability Is Not the Bottleneck: JEPA Collapse Dynamics
+  Transport Across Domains but Do Not Predict Transplant Benefit}
+\newcommand{\papertitle}{\titleTone}
+\ifdefstring{\titlechoice}{T2}{\renewcommand{\papertitle}{\titleTtwo}}{}
+\ifdefstring{\titlechoice}{T3}{\renewcommand{\papertitle}{\titleTthree}}{}
+\ifdefstring{\titlechoice}{T4}{\renewcommand{\papertitle}{\titleTfour}}{}
+\ifdefstring{\titlechoice}{T5}{\renewcommand{\papertitle}{\titleTfive}}{}
+
+\title{\papertitle}
+\author{\tbd{TBD}}
+\date{Draft compiled \today\ from the markdown drafts (\builddrafts\ present).
+  Branch view: \buildbranch. Title option \titlechoice.}
+
+% -------------------------------------------------------------------- hyperref last
+\usepackage[hidelinks,unicode,psdextra]{hyperref}
+\usepackage{bookmark}
+\urlstyle{same}
+\pdfstringdefDisableCommands{%
+  \def\tbd#1{[#1]}\def\branchtag#1{#1: }\def\unmappedcite#1{[#1]}%
+  \def\unicodemissing#1{?}\def\editnote#1#2{}}
+\hypersetup{pdftitle={\papertitle}, pdfauthor={TBD}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\input{build/abstract}
+\end{abstract}
+
+\input{build/introduction}      % §1
+\input{build/related-work}      % §2
+\input{build/methods}           % §3 background, §4 design
+
+\input{build/results-template}  % §5
+\setcounter{figure}{1}% so that F2 is Figure 2: F1 is the introduction's schematic
+% Figures F2--F7 serve §5 (outline §5). Floats: LaTeX places them near here.
+\figstub{F2}{f2_benefit_grid}{The benefit grid}
+  {3\,$\times$\,8 annotated heatmap of the effect size $d$ (probe accuracy, Arm P minus Arm S,
+   in pooled-SD units), with a per-cell CI glyph, sign-resolvable cells outlined, and the Arm R
+   floor as a separate dot plot (snippet \texttt{f2b\_arm\_floor}). Fed by P2--P5 arms P and S
+   and the P7 probes.}{§5.1}
+\figstub{F3}{f3_rank_transport}{H1, within-domain rank transport}
+  {One scatter per domain of the filed unstable-mode count against $d$ with its 95\% CI, and a
+   forest panel of each domain's Spearman $\rho$ and the pooled estimate against the dashed
+   0.5 bar. Fed by the P0 $\mu$ values and the F2 grid.}{§5.2}
+\figstub{F4}{f4_sign_prediction}{H2, sign prediction}
+  {Per domain, cells ordered by their filed \texttt{frac\_unstable}, with $\Delta$ and its
+   hybrid 95\% interval, the frozen $\theta^*$ as a dashed line, and the balanced accuracy with
+   its CI (or the pre-registered reason a domain is not scored). Fed by P0 and F2.}{§5.3}
+\figstub{F5}{f5_mediator_chain}{H4, the mediator chain}
+  {Top row, link L1: $\mu$ against the realised early-rank slope per domain, with the
+   CIFAR-100 anchor as context only. Bottom row, link L2: early-rank slope against $d$. A strip
+   of words gives each link's pre-registered reading per domain. Fed by the mediator SVD logs
+   of every pretraining run (P2--P6) and F2.}{§5.4}
+\figstub{F6}{f6_variance}{H3, variance decomposition}
+  {Variance shares of the $d$ grid (main effects, backbone, dataset, interaction) with
+   bootstrap CIs against the dashed 60\% bar; per domain, the fitted backbone main effects in
+   descending $T_b$ order (rank match or mismatch). Fed by the F2 grid with seed replicates and
+   the P0 side-ablated $\mu$.}{§5.5}
+\figstub{F7}{f7_controls}{H5, incremental value over the controls}
+  {Forest plot of the paired-bootstrap $\Delta\rho$ ($\mu$ minus each control C1--C6) with
+   one-sided 90\% lower bounds, a solid zero line and the dashed 0.10 margin. Fed by the P0
+   controls, the epoch-1 slopes from the mediator logs and F2.}{§5.6}
+
+\input{build/discussion}        % §6
+\input{build/threats-to-validity} % §7
+\input{build/conclusion}        % §8
+
+\bibliographystyle{plainnat}
+\bibliography{build/references}
+
+\appendix
+\input{build/appendix-preregistration} % Appendix A
+
+\section{Per-cell tables}\label{sec:appendix-tables}
+\tbd{Appendix B (outline §3.1): all seeds, all arms, kNN and attentive deltas, retrieval
+audits, Arm R floors. Filled from P7; no draft yet.}
+
+\section{Sensitivity analyses}\label{sec:appendix-sensitivity}
+\tbd{Appendix C (outline §3.1): the fixed-horizon re-read, the disattenuated global
+Spearman, probe-protocol details. No draft yet.}
+
+% F8 serves §4 and Appendix C (outline §5).
+\figstub{F8}{f8_anchor_smoke}{Smoke pair and anchors}
+  {Left, the centred-RankMe trajectories of the \texttt{-mulo}/\texttt{-muhi} smoke pair,
+   labelled as a sanity check and not a reproduction of the theory's boundary. Right, the
+   CIFAR-100 anchor cells' early-rank slope with its 95\% CI. Fed by the P1 smoke runs and
+   P6.}{§4 and Appendix C}
+
+\input{build/appendix-reproducibility} % Appendix D
+
+\end{document}
