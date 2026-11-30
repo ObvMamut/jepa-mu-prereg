@@ -1,0 +1,69 @@
+per-domain states: 64 raw -> 24 classes; reduction exact: True
+chains: 2,600 multisets of 3 classes = 262,144 ordered raw triples (every predicate reads the domains through any/all, so order is irrelevant)
+group sizes: headline x chain 655,200; sign testability 12; factorisation 13
+full product covered: 102,211,200 combinations of classes
+
+[1] exactly-one checks (violations, must all be 0):
+    layer A not exactly one: 0
+    variant A not exactly one: 0
+    layer B not exactly one: 0
+    layer D not exactly one: 0
+    clause not exactly one: 0
+    C-HELD != chain_held: 0
+
+[2] tree trio (violations, must be 0):
+    not exactly one of rows 3/4/5: 0
+
+[3] framing -> tree rows that always / sometimes co-occur:
+    B1                    always [3]       sometimes [1, 2]
+    B1-held               always [3]       sometimes []
+    B1-open               always [3]       sometimes [1, 2]
+    B2                    always [4]       sometimes [1, 2]
+    B2-C6                 always [4]       sometimes [1, 2]
+    B2-other              always [4]       sometimes [1, 2]
+    B6                    always [5]       sometimes [1, 2]
+    B6-rank               always [5]       sometimes [1, 2]
+    B6-sign               always [5]       sometimes [1, 2]
+    B6-neither            always [5]       sometimes [1, 2]
+    C-HELD                always []        sometimes [3, 4, 5]
+    C-LOCAL               always []        sometimes [1, 2, 3, 4, 5]
+    clause B3-anchored    always [1]       sometimes [2, 3, 4, 5]
+    clause B3-unanchored  always []        sometimes [2, 3, 4, 5]
+    clause B4             always [2]       sometimes [1, 3, 4, 5]
+    clause B0             always []        sometimes [1, 2, 3, 4, 5]
+    clause HELD           always []        sometimes [1, 2, 3, 4, 5]
+    B9                    always []        sometimes []
+    B5                    always [6]       sometimes []
+    B8                    always []        sometimes []
+
+[4] report cases: combinations hit, and hits outside the assigned framing/variant:
+    U1      layer A -> B2       B2-other         hits       12  outside 0
+    U2      layer A -> B2       B2-other         hits       36  outside 0
+    U3      layer C -> C-LOCAL  B0               hits  273,168  outside 0
+    U4      layer C -> C-LOCAL                   hits  224,784  outside 0
+    U5      layer A -> B6       B6-neither       hits      336  outside 0
+    U6      layer D -> B8                        hits        7  outside 0
+    U7      layer B -> B7       not B7-noise     hits        3  outside 0
+    U8      layer C -> C-LOCAL  B3+B4            hits   63,504  outside 0
+    S-C1    layer A -> B1       B1-open          hits    2,936  outside 0
+    S-C2    layer C -> C-LOCAL  B4               hits  136,080  outside 0
+    S-C3    layer A -> B6       B6-rank          hits  140,400  outside 0
+    S-C4    layer C -> C-LOCAL  B3               hits  367,920  outside 0
+    S-B3    layer A -> B2       B2-other         hits   31,200  outside 0
+    D1      layer C -> C-LOCAL  B3-unanchored    hits  245,280  outside 0
+    D5      layer A -> B6       B6-rank          hits   93,600  outside 0
+
+[5] identities (violations, must be 0):
+    B1 <=> row 3: 0
+    B2 <=> row 4: 0
+    B6 <=> row 5: 0
+    B3 anchored <=> row 1: 0
+    B4 <=> row 2: 0
+    B5 <=> row 6: 0
+    chain held but row 1 or 2: 0
+    B7 without B6: 0
+
+variant counts (headline x chain group; B and D groups):
+    B1-held 3, B1-open 7,797, B2-C6 15,600, B2-other 31,200, B5 3, B6-neither 327,600, B6-rank 163,800, B6-sign 109,200, B7-noise 2, B7-scoring 2, B7-size 2, B8 7, B9 3, tested 6
+
+RESULT: PASS

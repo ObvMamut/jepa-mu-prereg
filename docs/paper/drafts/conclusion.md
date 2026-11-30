@@ -4,15 +4,22 @@
 H1–H5 are not known, and nothing below reports one.** No benefit estimate, correlation or sign
 from the grid appears here, including from the read-only interim reports (`results/interim/`),
 which stay powerless. Every number the final grid will supply is a placeholder `[[TBD: …]]`.
+Revised the same day (wave 3), before any result: the paragraphs now follow the layered framings
+of `docs/paper/branch-map-v2.md`, and the eight uncovered paragraphs (U1–U8) are resolved into
+them. The reviser read no interim report and no result value.
 
-**How to assemble it at M7.**
+**How to assemble it at M7.** Keep, in this order:
 
-- Keep the paragraph of the realised branch (`docs/paper/outline.md` §4) and the closing paragraph,
-  which holds on every branch.
-- Delete the rest and the markers.
-- B5 can be added beside any branch, and B7 beside any branch in which H2 is underpowered.
-- The `UNCOVERED` paragraphs are not pre-registered branches. They match the uncovered blocks of
-  `abstract.md` and `discussion.md`, and they need the user's ruling before use.
+1. the opening paragraph, which states both confirmatory verdicts (r2 F1);
+2. exactly one headline paragraph (B1, B2 or B6), with the conditionals under it that hold;
+3. the B7 paragraph and its conditional, if H2 was declared underpowered;
+4. one chain sentence for each kind of per-domain clause that holds (B3, B4 or B0);
+5. exactly one H3 sentence (B9, B5 or B8);
+6. the closing paragraph.
+
+Every alternative opens with `<!-- B# -->` and closes with `<!-- /B# -->`. Delete the ones that
+did not happen and every marker. Each one is written to stand beside every one of the other
+layers, exactly as in `abstract.md`, `introduction.md` and `discussion.md`.
 
 **Citations.** None. A conclusion restates what the paper has already supported, so every source
 is cited where its claim is made (§1, §6, §7).
@@ -21,100 +28,121 @@ is cited where its claim is made (§1, §6, §7).
 
 ## 8. Conclusion
 
+We asked whether a quantity from JEPA theory, computed on a CPU before any training, can say where
+JEPA pretraining will pay off, and we fixed every prediction before the first training run. Of the
+two confirmatory hypotheses, H1, that μ's unstable-mode count |U| ranks the benefit within
+domains, [[TBD: passed / was not supported / was falsified]], and H2, that its unstable fraction f
+predicts the benefit's sign, [[TBD: passed / was not supported / was falsified / was declared
+underpowered]].
+
 <!-- B1 -->
-We asked whether a quantity from JEPA theory, computed on a CPU before any training, can say
-where JEPA pretraining will pay off. Under pre-registration, across 24 cells in three domains, it
-could. Drive-vs-Decay's μ, evaluated at initialisation, ranked the frozen-probe benefit within
-domains and predicted its sign. It beat every trivial control and a one-epoch training
-diagnostic, and both links of the mediator chain held. The theory's quantity therefore transports
-outside its home regime. Within the domains and scale tested, it is a zero-GPU go/no-go reading
-for choosing a backbone in small-scale transplants. μ at our initialisation is close to a count
-of dimensions, and the theory's decoupling holds only loosely on our data. The result therefore
-shows that μ predicts, not that it predicts for the theory's reasons.
+|U| also beat every pre-registered control, a one-epoch training diagnostic among them, by the
+pre-registered margin. At our initialisation, however, the count orders the cells of each domain
+as their mode dimension does, a fact we established before any result. So the grid cannot show it
+carrying stability content beyond that dimension, and the theory's decoupling holds only loosely
+on our data. The result shows that the theory's count predicts the benefit here, not that it
+predicts it for the theory's reasons.
+<!-- /B1 -->
+
+<!-- B1, if both links held in every domain -->
+Both links of the mediator chain held. Within the domains and scale tested, the count is a
+CPU-only reading for choosing a backbone in small-scale transplants, and here it reads a dimension
+count.
+<!-- /B1 -->
+
+<!-- B1, if the chain did not hold in every domain -->
+The mediator chain did not hold everywhere, so the route of the prediction is not established,
+and we claim no gauge.
+<!-- /B1 -->
 
 <!-- B2 -->
-Under pre-registration, Drive-vs-Decay's μ, evaluated at initialisation, ranked JEPA's
-frozen-probe benefit within domains and predicted its sign, and both links of the mediator chain
-held. But the slope of effective rank over one epoch of training predicted as well. Early collapse
-diagnostics predict transplant benefit, and the a-priori theory adds nothing measurable over one
-epoch of training. As we committed to before any run, we withdraw the claim of a gauge that works
-before training. The mediator chain is the result.
+The count, which at our initialisation orders cells as their mode dimension does, did not beat
+[[TBD: the deciding control(s)]] by the pre-registered margin. Its value beyond
+[[TBD: it / them]] is therefore not established, and we claim no gauge.
+<!-- /B2 -->
 
-<!-- B3 -->
-We asked Drive-vs-Decay's μ, evaluated at initialisation, to predict JEPA's transplant benefit in
-three domains it was never validated on. In [[TBD: domain(s)]], it failed the first step: it did
-not rank the realised early collapse. This design cannot say whether the theory does not
-transport there or our initialisation-time estimator is the wrong instrument there, so we say
-both. The result is a scoping map for the theory outside its home regime, and the benefit grid
-stands on its own.
-
-<!-- B4 -->
-μ, evaluated at initialisation, ranked the realised early collapse in every domain, but early
-collapse did not rank the benefit. Early stability is real, and it is predictable before training
-outside the theory's home regime. It is not the bottleneck for whether JEPA pretraining pays off in
-our grid, and it is ruled out as the mechanism behind the grid's backbone effects. A practitioner
-who sees stable early training has learned that the representations will grow, not that
-pretraining will help.
-
-<!-- B5 -->
-The benefit grid was dominated by backbone × dataset interactions. A factorised μ separates into a
-data part and a backbone part, so it cannot express them, for a reason the theory's own
-factorisation makes precise. The backbone dependence of JEPA's benefit in our grid needs an
-account that can express interactions, and factorised accounts are ruled out as its mechanism.
+<!-- B2, if control C6 is among the controls that falsified H5 -->
+A one-epoch training diagnostic tied it. As we committed to before any run, we withdraw the claim
+of a gauge that works before training: early-collapse diagnostics predict transplant benefit here,
+and the a-priori theory was not shown to add to one epoch of training.
+<!-- /B2 -->
 
 <!-- B6 -->
-The verdicts were mixed, and the pre-registered reading is a validity map. μ met its
-within-domain criteria in [[TBD: domains]] and was noise-limited in [[TBD: domain]], a risk
-disclosed before any run. The map tells the next study two things: where the theory's extension
-has been tested and survived, and where, at this scale, benefits are too small next to seed noise
-for any predictor to be checked.
+The pre-registered positive result needs both, and it was not reached: the results are mixed.
+<!-- /B6 -->
+
+<!-- B6, if H1 passed and H2 did not -->
+|U|, which orders cells as their mode dimension does, ranked the benefit, but f did not predict its
+sign. The two summaries order cells differently, so the split is partly a statement about the
+summary.
+<!-- /B6 -->
+
+<!-- B6, if H2 passed and H1 did not -->
+f predicted the sign of the benefit, but |U| did not rank it. The two summaries order cells
+differently, so the split is partly a statement about the summary.
+<!-- /B6 -->
+
+<!-- B6, if neither passed and both links held in every domain -->
+Both links of the mediator chain held everywhere, yet they did not compose into a rank prediction
+at this sample size.
+<!-- /B6 -->
 
 <!-- B7 -->
-Too few cells were sign-resolvable for H2 to give a verdict: [[TBD: n]] of 24 cells, in
-[[TBD: m]] scored domains. We therefore make no claim about predicting the sign of benefit. H1
-[[TBD: verdict]] and the mediator chain [[TBD: link verdicts]] stand on their own. The power design
-was insufficient against the realised seed noise; it used test sets of at least 1,000 and five
-scratch seeds per cell. A test of sign prediction at this scale needs more seeds per cell, and
-the same budget then buys fewer cells.
+Too few cells were sign-resolvable for H2 to give a verdict ([[TBD: n]] of 24 cells, in
+[[TBD: m]] scored domains), so we make no claim about predicting the sign of benefit. A test of
+sign prediction at this scale needs more seeds per cell, and the same budget then buys fewer cells.
+<!-- /B7 -->
 
-<!-- UNCOVERED: U1 — H1+H2 pass and both links hold, μ beats the one-epoch diagnostic, but another control ties μ (H5 falsified). Needs the user's ruling. -->
-μ, evaluated at initialisation, ranked JEPA's frozen-probe benefit within domains and predicted
-its sign, and both links of the mediator chain held. But μ was not shown to beat
-[[TBD: control]]. By H5's pre-registered reading, the theory adds nothing over that statistic
-here. We therefore claim no gauge.
+<!-- B7, if fewer than 12 cells resolved and the realised standard errors exceeded the planned envelope -->
+The realised seed noise exceeded the planned envelope.
+<!-- /B7 -->
 
-<!-- UNCOVERED: U2 — H1+H2 pass, both links hold, H5 "not supported". Needs the user's ruling. -->
-μ ranked and signed JEPA's frozen-probe benefit within domains, and both links held. But it beat
-[[TBD: control(s)]] by less than the pre-registered margin, so its incremental value is not
-supported, and we claim no gauge.
+<!-- B7, if fewer than 12 cells resolved and the realised standard errors stayed within the planned envelope -->
+The realised seed noise stayed within plan: JEPA's benefits at this scale were too small to
+resolve.
+<!-- /B7 -->
 
-<!-- UNCOVERED: U3 — link 1 indeterminate in ≥ 1 domain, failing in none. Needs the user's ruling. -->
-H1 [[TBD: verdict]] and H2 [[TBD: verdict]]. The first link of the mediator chain neither held
-nor failed in [[TBD: domain(s)]], so the chain localises nothing there. We report the verdicts
-without a branch-level conclusion.
+<!-- B3 -->
+In [[TBD: domain(s)]], the count failed the chain's first step: it did not rank the realised early
+collapse. The design cannot say whether the theory does not transport there or our
+initialisation-time estimator is the wrong instrument, so we say both.
+<!-- /B3 -->
 
-<!-- UNCOVERED: U4 — H1 and/or H2 pass with a failed link. Needs the user's ruling. -->
-μ predicted the benefit ([[TBD: H1, H2 verdicts]]), but not through the pre-registered route:
-[[TBD: the failed link and domain(s)]]. That contradicts the mediation account the design assumed.
-We report it as exploratory and claim neither the bridge nor a gauge.
+<!-- B3, if anchor OK -->
+With the anchor check passed, the result is a scoping map for the theory outside its home regime.
+<!-- /B3 -->
 
-<!-- UNCOVERED: U5 — both links hold, H1 and H2 both fail. Needs the user's ruling. -->
-Both links of the mediator chain held, yet μ did not predict the benefit directly (H1
-[[TBD: verdict]]; H2 [[TBD: verdict]]). Links that each cleared their thresholds did not compose
-into a usable prediction at this sample size.
+<!-- B3, if anchor OK is false or could not be evaluated -->
+The anchor check did not pass, so we report the failure as a verdict on the chain only, not as a
+scoping result.
+<!-- /B3 -->
 
-<!-- UNCOVERED: U6 — a sentence beside any paragraph: H3 falsified through the backbone ordering, or not supported / not estimable. Needs the user's ruling. -->
-H3 [[TBD: verdict]]. [[TBD: if falsified through the ordering: μ predicts, but not through its
-claimed factorisation.]]
+<!-- B4 -->
+In [[TBD: domain(s)]], the count ranked the realised early collapse, but early collapse did not
+rank the benefit. There we find no support for early stability as what decides whether JEPA
+pretraining pays off. A practitioner who sees stable early training has learned that the
+representations will grow, not that pretraining will help.
+<!-- /B4 -->
 
-<!-- UNCOVERED: U7 — replaces the B7 power sentence when realised errors stayed inside the planned envelope. Needs the user's ruling. -->
-Realised standard errors stayed inside the planned envelope, so too few cells were resolvable
-because JEPA's benefits at this scale were small, not because noise exceeded plan.
+<!-- B0 -->
+In [[TBD: domain(s)]] the mediator chain neither held nor failed, so it localises nothing there.
+<!-- /B0 -->
 
-<!-- UNCOVERED: U8 — a sentence for the B3 paragraph: link 2 failed in a domain where link 1 held. Needs the user's ruling. -->
-In [[TBD: domain(s)]], where the first link held, the second failed. We report this as H4's
-per-domain verdict, without the mechanism-level claim, which needs the first link to hold
-everywhere.
+<!-- B9 -->
+μ's predictor-side scalar ordered the backbone families as their fitted effects did (H3),
+consistent with a backbone-aware mechanism for the backbone effects in our grid.
+<!-- /B9 -->
+
+<!-- B5 -->
+The benefit grid was dominated by backbone × dataset interactions. Our filed counts are additive
+in log at this initialisation, so they cannot follow it. In our grid the backbone question has to
+be settled dataset by dataset, and it needs an account that can express interactions.
+<!-- /B5 -->
+
+<!-- B8 -->
+H3 [[TBD: was not supported / was not estimable / was falsified by its ordering clause]], so we
+make no claim about the mechanism of the backbone effects in our grid.
+<!-- /B8 -->
 
 <!-- ALL BRANCHES: the closing paragraph -->
 The pre-registered scorecard is H1 [[TBD: verdict]], H2 [[TBD: verdict]], H3 [[TBD: verdict]],
@@ -136,22 +164,24 @@ GPU, within a 300 GPU-hour budget, of which it used [[TBD: total GPU-hours]].
 
 *A note for the investigator, not paper text.*
 
-1. **One short paragraph per branch.** The outline gives the conclusion two jobs: the scorecard
-   summary and the release pointers (outline §3.1, row 8). Each paragraph answers the paper's
-   question in the branch's own words from outline §4, and the closing paragraph carries what holds
-   on every branch. A reader who skips to the end gets the verdict and the deliverables without
-   meeting a new claim.
+1. **Both verdicts first, then short layered sentences.** The outline gives the conclusion two
+   jobs: the scorecard summary and the release pointers (outline §3.1, row 8). The opening states
+   H1 and H2 whatever they are (pr:1933-1934; r2 F1). Each later sentence answers one layer of the
+   verdict in the framing's own words from `branch-map-v2.md`, and the closing paragraph carries
+   what holds under every outcome. A reader who skips to the end gets the verdicts and the
+   deliverables without meeting a new claim.
 2. **No new claim and no new citation.** A conclusion that says something the Discussion did not
    support is the most common place for overclaiming to hide. Every sentence here restates a
    sentence of the matching `discussion.md` block in fewer words.
-3. **The positive paragraph keeps its caveat.** B1 ends on "μ predicts, not … for the theory's
-   reasons". The caveat (threats C1 and C6) belongs to the result, not to a limitations section the
-   reader may skip. A success paragraph without it would claim more than the design can show.
-4. **The null paragraphs end on what still stands.** B3 ends on the grid, B4 on what a practitioner
-   learns, and B7 on what the next study needs. A null result framed only as "μ failed" reads as a
-   shrug. The design was built so that no outcome is one (`research-question.md` §5).
-5. **The uncovered paragraphs mirror the other two files.** U1–U8 appear in all three drafts with
-   the same scope. Whatever ruling the user makes on one of them then lands in three places at once,
-   and the abstract, discussion and conclusion cannot drift apart.
+3. **The positive paragraph keeps both of its caveats.** B1 states the dimension fact and ends on
+   "predicts, not … for the theory's reasons". The caveats (threats C1 and C6, and the dimension
+   fact fixed before any result) belong to the result, not to a limitations section the reader may
+   skip. A success paragraph without them would claim more than the design can show.
+4. **The null sentences end on what still stands.** B3 ends on the scoping map, B4 on what a
+   practitioner learns, and B7 on what the next study needs. B4 says "we find no support", not
+   "ruled out" (r2 O2): six to nine cells per domain cannot show absence.
+5. **The same layers in four files.** The abstract, introduction, discussion and conclusion use
+   the same markers and the same layer order. Whatever the scorecard says then selects the same
+   framing in all four, and they cannot drift apart.
 6. **"To our knowledge" appears once, with a pointer to the search.** It points to §6.1, where the
    search and its limits are stated, so that the hedge refers to something a reader can check.
