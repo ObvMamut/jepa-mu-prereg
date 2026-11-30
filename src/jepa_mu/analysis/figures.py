@@ -61,16 +61,24 @@ from types import MappingProxyType
 
 import numpy as np
 
-from jepa_mu.analysis import benefit, p1, scorecard, stats
+from jepa_mu.analysis import benefit, confirm, p1, scorecard, stats
 from jepa_mu.analysis.frozen import (
+    B_H3,
     DOMAIN_ORDER,
     H1_RHO_DOM,
+    H2_BA,
+    H2_FALSIFY_LB,
+    H2_MIN_RESOLVABLE,
+    H2_MIN_SCORED,
     H3_SHARE,
+    H4_FAIL,
+    H4_HOLD,
+    H4_MED_MARGIN,
     H5_MARGIN,
     T_B,
     THETA_STAR,
 )
-from jepa_mu.analysis.robustness import CONTROLS
+from jepa_mu.analysis.robustness import CONTROLS, H5_BOUND_PCTL
 from jepa_mu.analysis.secondary import BACKBONES, COMPONENTS, T_B_ORDER, AnchorResult
 from jepa_mu.mediators.snapshots import Snapshot
 from jepa_mu.runner.p1 import SMOKE_RUN_IDS, SMOKE_SUFFIXES
@@ -108,7 +116,11 @@ SHARE_ROWS = (  # F6's rows: H3's tested quantity first, then its three componen
     ("dataset", "Dataset ($\\sigma^2_D$)"),
     ("interaction", "Interaction ($\\sigma^2_{BC}$)"),
 )
-_COMPONENT_OF = MappingProxyType(dict(zip(("backbone", "dataset", "interaction"), COMPONENTS)))
+_COMPONENT_OF = MappingProxyType(  # by name, never by COMPONENTS' order
+    {"backbone": "sigma2_b", "dataset": "sigma2_d", "interaction": "sigma2_bc"}
+)
+if set(_COMPONENT_OF.values()) != set(COMPONENTS):  # pragma: no cover
+    raise ImportError("figures._COMPONENT_OF must map exactly secondary.COMPONENTS")
 STRIP_LINKS = ("L1", "L2", "mediation")
 STRIP_CODE = MappingProxyType({"holds": 0, "fails": 1, "indeterminate": 2})  # else 3: no call
 _POINTS = benefit.POINTS
@@ -654,8 +666,11 @@ def _sign_cells(
 ) -> dict[str, list[dict[str, object]]]:
     """Per domain, the grid cells ordered by filed ``frac_unstable`` (ties by cell id, bytewise),
     each with its filed H2 class. The class is read as filed (``confirm.predicted``'s rule),
-    never recomputed from θ*; the order must put every filed negative before every positive, or
-    the filed classes are not a threshold and the figure refuses."""
+    never recomputed from θ*, and the figure refuses unless the filing is the one threshold it
+    draws: every filed negative ordered before every positive (the dashed line sits between
+    them), each filed ``theta_star_domain`` equal to ``frozen.THETA_STAR`` (the θ* it prints),
+    and each class equal to ``frac_unstable >= θ*_dom`` (07 D13's rule). A refusal, never a
+    reclassification."""
     pred = {r["cell_id"]: r for r in ex.predictors}
     filed = {p["cell_id"]: p for p in predictions}
     by_dom: dict[str, list[dict[str, object]]] = {d: [] for d in DOMAIN_ORDER}
@@ -668,6 +683,13 @@ def _sign_cells(
         cls = filed[cid]["h2_predicted_positive"]
         if cls not in ("true", "false"):
             raise ValueError(f"{cid}: h2_predicted_positive {cls!r} is not a filed class")
+        dom = r["domain"]
+        theta = filed[cid].get("theta_star_domain", "")
+        if not re.fullmatch(r"[0-9.eE+-]+", theta) or float(theta) != THETA_STAR[dom]:
+            raise ValueError(
+                f"{cid}: filed theta_star_domain {theta!r} is not frozen.THETA_STAR[{dom!r}] "
+                f"= {THETA_STAR[dom]!r}"
+            )
         frac = pred[cid]["frac_unstable"]
         if "frac_unstable" in filed[cid] and filed[cid]["frac_unstable"] != frac:
             raise ValueError(
@@ -689,6 +711,14 @@ def _sign_cells(
                 f"{dom}: the filed H2 classes, ordered by frac_unstable, are not one threshold "
                 f"({[c['row']['cell_id'] for c in cells]} -> {classes})"
             )
+        for c in cells:
+            if (c["frac"] >= THETA_STAR[dom]) != c["positive"]:
+                cls = "positive" if c["positive"] else "negative"
+                raise ValueError(
+                    f"{c['row']['cell_id']}: filed {cls} with frac_unstable {c['frac']!r} against "
+                    f"theta*_{dom} = {THETA_STAR[dom]!r} (07 D13: positive iff frac_unstable >= "
+                    "theta*)"
+                )
     return by_dom
 
 
@@ -744,14 +774,15 @@ def f4_sign_threshold(ex: Exports, predictions: Sequence[Mapping[str, str]]) -> 
 _EXCLUDED = MappingProxyType(
     {
         "one_sided": "excluded: one filed class after G3 (untestable; no score)",
-        "edge": "excluded: resolvable cells all one sign (edge rule; no score)",
+        "edge": "excluded: resolvable cells: none, or all one true sign (edge rule; no score)",
     }
 )
 
 
 def f4_sign_summary(v: scorecard.Verdicts) -> Table:
-    """F4's panel notes (H2): each domain's status (scored, excluded and why, not scored, no
-    cell) and, where it drew, its balanced accuracy and 95% CI."""
+    """F4's panel notes (H2): each domain's status (scored, excluded and why, not scored, or no
+    grid cell: ``confirm.h2`` leaves a domain with no cell out of both ``ba`` and ``excluded``)
+    and, where it drew, its balanced accuracy and 95% CI."""
     h2 = v.h2
     nan = math.nan
     out = []
@@ -765,9 +796,10 @@ def f4_sign_summary(v: scorecard.Verdicts) -> Table:
         elif dom in h2.scored:
             status, note = "scored", f"scored: BA {ba:.2f} (CI {lo:.2f} to {hi:.2f})"
         elif dom in h2.ba:
-            status, note = "not scored", f"not scored: under 6 resolvable (BA {ba:.2f})"
+            status = "not scored"
+            note = f"not scored: under {H2_MIN_SCORED} resolvable (BA {ba:.2f})"
         else:
-            status, note = "no cell", "no resolvable cell"
+            status, note = "no cell", "no grid cell"
         out.append(
             {
                 "domain": dom,
@@ -975,9 +1007,15 @@ F8_SMOKE_COLUMNS = ("run", "run_index", "step", "epoch_frac", "rankme_c")
 
 
 def f8_anchor(ex: Exports, anchor: AnchorResult | None) -> Table:
-    """F8 right: the anchor cells in ``predictors.csv`` with their exported early-rank slope (the
-    mean over their Arm P seeds) and, when anchor OK was evaluated, its 95% CI (analysis 9)."""
-    rows = [p for p in ex.predictors if p["cell_id"] in GRID_ANCHORS]
+    """F8 right: the anchor cells in ``predictors.csv`` with an exported early-rank slope (the
+    mean over their Arm P seeds) and, when anchor OK was evaluated, its 95% CI (analysis 9). An
+    anchor with no slope (ladder item 1 dropped its runs) has no mark: it is left out here and
+    named under the figure (``_anchor_gaps``), never an empty tick."""
+    rows = [
+        p
+        for p in ex.predictors
+        if p["cell_id"] in GRID_ANCHORS and math.isfinite(_float(p, "early_rank_slope"))
+    ]
     rows.sort(key=lambda p: GRID_ANCHORS.index(p["cell_id"]))
     out = []
     for x, p in enumerate(rows):
@@ -996,6 +1034,21 @@ def f8_anchor(ex: Exports, anchor: AnchorResult | None) -> Table:
             }
         )
     return _table("f8_anchor.csv", F8_ANCHOR_COLUMNS, out)
+
+
+def _anchor_gaps(ex: Exports, v: scorecard.Verdicts | None) -> list[str]:
+    """F8's notes: each anchor in ``predictors.csv`` without a slope, then ``anchor_notes`` (which
+    anchors anchor OK read, and why it is not evaluated if it is not), escaped for TeX."""
+    out = [
+        f"{p['backbone']} anchor: no early-rank slope"
+        for p in sorted(
+            (p for p in ex.predictors if p["cell_id"] in GRID_ANCHORS),
+            key=lambda p: GRID_ANCHORS.index(p["cell_id"]),
+        )
+        if not math.isfinite(_float(p, "early_rank_slope"))
+    ]
+    out += [] if v is None else list(v.anchor_notes)
+    return [_typeset_safe(n) for n in out]
 
 
 def f8_smoke(smoke: Mapping[str, Sequence[Snapshot]]) -> Table:
@@ -1190,7 +1243,9 @@ CAPTION_F2 = (
     r"hybrid $t$ interval for $\Delta$ excludes 0); \dag{} marks a cell with at least one of "
     r"its three Arm P runs flagged degenerate by the retrieval audit, which stays in every "
     r"statistic; an empty cell is incomplete (a run failed and could not be completed) and "
-    r"enters no rank statistic. The colour scale is symmetric about 0, and the printed sign "
+    r"enters no rank statistic. A cell whose two arms are each constant has $d = \pm\infty$ "
+    r"(G10): it keeps its extreme rank in every statistic and is drawn as a neutral, labelled "
+    r"tile, off the colour scale. The colour scale is symmetric about 0, and the printed sign "
     r"carries the polarity in greyscale. The figure selects nothing: it shows every grid cell, "
     r"whatever its sign."
 )
@@ -1322,15 +1377,20 @@ def _f2b_tex(ex: Exports, t: Table) -> Figure:
 
 CAPTION_F3 = (
     r"Within-domain rank transport (H1, confirmatory). One panel per domain: each grid cell's "
-    r"filed $\mu$ unstable-mode count (computed before any training, frozen at gate 1) against "
-    r"its benefit $d$, with the percentile 95\% CI; triangles mark cells with a degenerate-"
-    r"flagged Arm P run (kept in every statistic), hollow circles incomplete cells (out of the "
-    r"ranks); a CI with an infinite bound is labelled, not drawn. Right panel: each domain's "
-    r"Spearman $\rho_{\mathrm{dom}}$ (grey whisker: leave-one-dataset-out range, report-only) "
-    r"and the size-weighted pooled $\rho$ with its 95\% nested cluster-bootstrap CI (black). "
-    r"Dashed line: the pre-registered bar $\rho_{\mathrm{dom}} "
-    r"\ge 0.5$; H1 passes if at least two of three domains reach it and the pooled CI lies "
-    r"above 0. A flat or falling cloud is the evidence against H1, read the same way."
+    r"filed $\mu$ unstable-mode count (computed before any training, frozen at gate 1; a log "
+    r"axis when every count is positive, which keeps the rank order H1 reads) against its "
+    r"benefit $d$, with the percentile 95\% CI; triangles mark cells with a degenerate-flagged "
+    r"Arm P run (kept in every statistic), hollow circles incomplete cells (out of the ranks); a "
+    r"CI with an infinite bound is labelled, not drawn, and a cell with $d = \pm\infty$ (G10: "
+    r"both arms constant), which ranks at its extreme, is drawn at the panel edge and labelled. "
+    r"Right panel: each domain's Spearman $\rho_{\mathrm{dom}}$ (grey whisker: "
+    r"leave-one-dataset-out range, report-only) and the size-weighted pooled $\rho$ with its "
+    r"95\% nested cluster-bootstrap CI (black). Dashed line: the pre-registered bar "
+    rf"$\rho_{{\mathrm{{dom}}}} \ge {H1_RHO_DOM:g}$. H1 passes if at least "
+    rf"{confirm._MIN_DOMAINS} of {len(DOMAIN_ORDER)} domains reach it and the pooled CI's lower "
+    rf"bound is above 0; it is falsified if that bound is at or below 0 or at least "
+    rf"{confirm._MIN_DOMAINS} domains have $\rho_{{\mathrm{{dom}}}} \le 0$, and is not "
+    r"supported otherwise. A flat or falling cloud is the evidence against H1, read the same way."
 )
 
 
@@ -1459,17 +1519,41 @@ def _f3_tex(ex: Exports, marks: Table, summary: Table | None) -> Figure:
 # --------------------------------------------------------------------------- tex: F4
 
 
+# H2's checks in ``confirm._h2_verdict``'s order, the first that applies reported (a test
+# derives the order from that function and pins this tuple to it).
+H2_RULES = (
+    (
+        "underpowered",
+        (
+            rf"H2 is underpowered with fewer than {H2_MIN_RESOLVABLE} resolvable cells or fewer "
+            rf"than {confirm._MIN_DOMAINS} scored domains"
+        ),
+    ),
+    (
+        "falsified",
+        (
+            rf"otherwise falsified if at least {confirm._MIN_DOMAINS} scored domains have a CI "
+            rf"lower bound $\le {H2_FALSIFY_LB:g}$"
+        ),
+    ),
+    (
+        "pass",
+        rf"otherwise it passes if every scored domain has balanced accuracy $\ge {H2_BA:g}$",
+    ),
+    ("not_supported", r"and is not supported if not"),
+)
 CAPTION_F4 = (
     r"Sign prediction (H2, confirmatory). Each domain's grid cells ordered by their filed "
     r"$\mathrm{frac\_unstable}$; dashed line: the frozen per-domain threshold "
     r"$\theta^*_{\mathrm{dom}}$ (the domain median, fixed at gate 1), so cells to its right are "
     r"filed as predicted positive. Points: $\Delta$ in points with its hybrid 95\% interval, "
     r"the interval that decides sign-resolvability; filled: sign-resolvable, hollow: not "
-    r"resolvable, crosses: incomplete. The note gives the domain's balanced accuracy and 95\% "
-    r"stratified-bootstrap CI when it is scored, or the pre-registered reason it is not. H2 "
-    r"passes only with balanced accuracy $\ge 0.75$ in every scored domain, at least 12 "
-    r"resolvable cells and at least 2 scored domains; otherwise it is reported as falsified, "
-    r"not supported or underpowered, in that order of checks."
+    r"resolvable, crosses: incomplete; \dag{} marks a cell with a degenerate-flagged Arm P run "
+    r"(kept in every statistic). Under each panel: its count of resolvable cells, then the "
+    r"domain's balanced accuracy and 95\% stratified-bootstrap CI when it is scored (at least "
+    rf"{H2_MIN_SCORED} resolvable cells), or the pre-registered reason it is not. "
+    + "; ".join(phrase for _, phrase in H2_RULES)
+    + "."
 )
 
 
@@ -1495,12 +1579,13 @@ def _f4_tex(ex: Exports, marks: Table, threshold: Table, summary: Table | None) 
                 r"\addlegendentry{incomplete}" + "\n"
                 r"\addlegendimage{empty legend}\addlegendentry{\dag{} flagged Arm P run}" + "\n"
             )
-        note = ""
-        if dom in notes:
-            note = (
-                rf"\node[jf note, anchor=north west, text width={_num(0.9 / len(doms))}\linewidth] at "
-                rf"(rel axis cs:0,-0.42) {{{notes[dom]}}};" + "\n"
-            )
+        # the outline's "unresolvable cells ... counted": always, with or without verdicts
+        count = f"{th[dom]['n_resolvable']} of {th[dom]['n_cells']} resolvable"
+        text = f"{{{count}}}" + (rf"\\{{{notes[dom]}}}" if dom in notes else "")
+        note = (
+            rf"\node[jf note, anchor=north west, align=left, text width={_num(0.9 / len(doms))}\linewidth] at "
+            rf"(rel axis cs:0,-0.42) {{{text}}};" + "\n"
+        )
         b = th[dom]["boundary"]
         theta = rf"$\theta^*_{{\mathrm{{{dom}}}}}$ = {th[dom]['theta_star']:.4f}"
         panels.append(
@@ -1542,16 +1627,19 @@ def _f4_tex(ex: Exports, marks: Table, threshold: Table, summary: Table | None) 
 
 CAPTION_F5 = (
     r"The mediator chain (H4, secondary, localizing). Top row, L1: each grid cell's filed "
-    r"$\mu$ count against its early-rank slope (centred RankMe per epoch over epochs 0--5, mean "
-    r"over the three Arm P seeds). The right panel shows the CIFAR-100 anchor cells as context "
-    r"only: the source theory calls the init-time quantity null on images, so the anchors are "
-    r"not a check that the code is right. Bottom row, L2: the early-rank slope against benefit "
-    r"$d$. Panel titles: the domain's Spearman $\rho$ for that link with its 95\% bootstrap CI. "
-    r"Strip: each link's "
-    r"pre-registered reading per domain (L1 holds at $\rho \ge 0.7$ and fails at $\rho < 0.4$ "
-    r"or a CI lower bound $\le 0$; L2 fails the same way; the mediation inequality is "
-    r"uninformative where $|\rho(\mu, d)| < 0.1$). The strip localizes a failure on whichever "
-    r"link it falls; a null here is a result, not a missing one."
+    r"$\mu$ count (a log axis when every count is positive) against its early-rank slope "
+    r"(centred RankMe per epoch over epochs 0--5, mean over the three Arm P seeds). The right "
+    r"panel shows the CIFAR-100 anchor cells as context only: the source theory calls the "
+    r"init-time quantity null on images, so the anchors are not a check that the code is right. "
+    r"Bottom row, L2: the early-rank slope against benefit $d$; a cell with $d = \pm\infty$ "
+    r"(G10) ranks at its extreme and is drawn at the panel edge, labelled. Panel titles: the "
+    r"domain's Spearman $\rho$ for that link with its 95\% bootstrap CI. Strip: each link's "
+    r"pre-registered reading per domain (a link fails at $\rho < "
+    rf"{H4_FAIL:g}$ or a CI lower bound $\le 0$, checked first, and holds at $\rho \ge "
+    rf"{H4_HOLD:g}$; mediation holds where $|\rho(\mathrm{{slope}}, d)| \ge |\rho(\mu, d)| - "
+    rf"{H4_MED_MARGIN:g}$ and is uninformative where $|\rho(\mu, d)| < {H4_MED_MARGIN:g}$). The "
+    r"strip localizes a failure on whichever link it falls; a null here is a result, not a "
+    r"missing one."
 )
 
 
@@ -1683,12 +1771,14 @@ def _f5_tex(ex: Exports, marks: Table, links: Table | None) -> Figure:
 CAPTION_F6 = (
     r"Variance decomposition of the benefit grid (H3, secondary). Left: shares of non-seed "
     r"variance from the expected-mean-squares estimator (a negative component is set to 0 and "
-    r"reported), with percentile 95\% CIs from the full-pipeline bootstrap ($B$ = 2,000); dashed "
-    r"line: the pre-registered 60\% bar for the main-effect share. Right: per domain, the fitted "
-    r"backbone main effects $\hat\alpha_b$, with the backbones placed in the descending order of "
-    r"$\mu$'s predictor-side factor $T_b$, so a strictly falling line is an exact rank match "
-    r"(chance 1/6 per domain). H3 needs the 60\% share and a match in at least two of three "
-    r"domains; an interaction share above the combined main effects falsifies it."
+    rf"reported), with percentile 95\% CIs from the full-pipeline bootstrap ($B$ = {B_H3:,}); "
+    rf"dashed line: the pre-registered {H3_SHARE * 100:g}\% bar for the main-effect share. "
+    r"Right: per domain, the fitted backbone main effects $\hat\alpha_b$, with the backbones "
+    r"placed in the descending order of $\mu$'s predictor-side factor $T_b$, so a strictly "
+    r"falling line is an exact rank match (chance 1/6 per domain). H3 passes with the "
+    rf"{H3_SHARE * 100:g}\% share and a match in at least 2 of {len(DOMAIN_ORDER)} domains; it is "
+    r"falsified by an interaction share above the combined main effects, or by a mismatch in at "
+    r"least 2 domains when H1 passes."
 )
 
 
@@ -1748,12 +1838,14 @@ def _f6_tex(ex: Exports, shares: Table, order: Table) -> Figure:
 CAPTION_F7 = (
     r"$\mu$ against the trivial controls (H5, secondary). For each control, the paired-bootstrap "
     r"$\Delta\rho = \rho_{\mathrm{pooled}}(\mu) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$ "
-    r"(dot) and its one-sided 90\% lower bound (the 10th percentile; left whisker end). Solid "
-    r"line: 0; dashed line: the pre-registered margin 0.10. H5 passes only if every control has "
-    r"$\Delta\hat\rho \ge 0.10$ with its bound above 0; a control whose bound is at or below 0 "
-    r"ties or beats $\mu$, which for the one-epoch slope (C6) retracts the `before any "
-    r"training' framing. A domain where a control is constant is dropped for both $\mu$ and that "
-    r"control (noted at right)."
+    rf"(dot) and its one-sided {100 - H5_BOUND_PCTL:g}\% lower bound (the "
+    rf"{H5_BOUND_PCTL:g}th percentile; left whisker end). Solid line: 0; dashed line: the "
+    rf"pre-registered margin {H5_MARGIN:.2f}. H5 passes only if every control has "
+    rf"$\Delta\hat\rho \ge {H5_MARGIN:.2f}$ with its bound above 0; a control whose bound is "
+    r"at or below 0 ties or beats $\mu$ and falsifies H5, which for the one-epoch slope (C6) "
+    r"retracts the `before any training' framing. A domain where a control is constant is "
+    r"dropped for both $\mu$ and that control, and a bound left undefined by discarded "
+    r"replicates is noted (at right)."
 )
 
 
@@ -1767,6 +1859,8 @@ def _f7_tex(ex: Exports, t: Table) -> Figure:
         parts = []
         if math.isnan(r["delta_rho"]):
             parts.append("undefined")
+        elif math.isnan(r["bound"]):  # no whisker is not a tight bound: say so
+            parts.append("bound undefined (all replicates discarded)")
         if r["dropped"] != "none":
             parts.append(f"dropped: {r['dropped']}")
         if parts:
@@ -1800,13 +1894,16 @@ CAPTION_F8 = (
     r"paper's tabular phase boundary: the collapse side sits at gain $g \ge 10$, more than 15 "
     r"times the paper's equilibrium $s_{\max}$, and the predictor re-equilibrates in training. "
     r"Right: the anchor cells' early-rank slope (mean over three Arm P seeds) with its 95\% CI "
-    r"where anchor OK was evaluated (anchor OK asks whether every lower bound is above 0). "
-    r"Evidence that the code implements its specification comes from the oracle comparison and "
-    r"the clean-room audits (App. D), not from this figure."
+    r"where anchor OK was evaluated (anchor OK asks whether every lower bound is above 0); an "
+    r"anchor without a slope, and the reason anchor OK is not evaluated when it is not, are "
+    r"noted below. Evidence that the code implements its specification comes from the oracle "
+    r"comparison and the clean-room audits (App. D), not from this figure."
 )
 
 
-def _f8_tex(ex: Exports, anchor: Table | None, smoke: Table | None) -> Figure:
+def _f8_tex(
+    ex: Exports, anchor: Table | None, smoke: Table | None, notes: Sequence[str] = ()
+) -> Figure:
     panels, tables = [], []
     if smoke is not None:
         tables.append(smoke)
@@ -1853,9 +1950,20 @@ def _f8_tex(ex: Exports, anchor: Table | None, smoke: Table | None) -> Figure:
 \begin{{groupplot}}[jf, group style={{group size={len(panels)} by 1, horizontal sep=1.3cm}},
   width=0.42\linewidth, height=4.2cm]
 {"".join(panels)}\end{{groupplot}}
-\end{{tikzpicture}}
+{_notes_below(notes)}\end{{tikzpicture}}
 """
     return _snippet("f8_anchor_smoke", CAPTION_F8, ex, tables, body)
+
+
+def _notes_below(notes: Sequence[str]) -> str:
+    """Escaped notes under a whole picture, one per line."""
+    if not notes:
+        return ""
+    lines = r"\\".join(notes)
+    return (
+        r"\node[jf note, anchor=north west, align=left, text width=0.84\linewidth] at "
+        rf"([yshift=-2pt]current bounding box.south west) {{{lines}}};" + "\n"
+    )
 
 
 # --------------------------------------------------------------------------- build + write
@@ -1890,7 +1998,8 @@ def build(
     anchor = f8_anchor(ex, None if verdicts is None else verdicts.anchor)
     smoke_t = None if smoke is None else f8_smoke(smoke)
     if anchor.rows or smoke_t is not None:
-        figs.append(_f8_tex(ex, anchor if anchor.rows else None, smoke_t))
+        notes = _anchor_gaps(ex, verdicts)
+        figs.append(_f8_tex(ex, anchor if anchor.rows else None, smoke_t, notes))
     return tuple(figs)
 
 

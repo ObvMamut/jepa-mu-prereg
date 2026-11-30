@@ -21,13 +21,14 @@ import io
 import math
 import re
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from fixtures import figure_exports as fx
 
-from jepa_mu.analysis import benefit, figures, frozen, scorecard
-from jepa_mu.analysis.robustness import CONTROLS
-from jepa_mu.analysis.secondary import T_B_ORDER
+from jepa_mu.analysis import benefit, confirm, figures, frozen, scorecard
+from jepa_mu.analysis.robustness import CONTROLS, H5_BOUND_PCTL
+from jepa_mu.analysis.secondary import COMPONENTS, T_B_ORDER
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -379,12 +380,39 @@ def test_f4_refuses_filed_classes_that_are_not_a_threshold(ex):
         figures.f4_sign_prediction(ex, [p for p in fx.predictions() if p["cell_id"] != "sc35__b2"])
 
 
+def test_f4_refuses_filed_classes_that_disagree_with_the_frozen_threshold(ex):
+    # a monotone class order that is not frac_unstable >= θ*_dom: the dashed line (from the
+    # classes) and the printed θ* (from frozen) would describe two thresholds
+    preds = fx.predictions()
+    for p in preds:
+        if p["cell_id"] == "forda__b2":  # 0.90 < θ*_ts, filed positive: still monotone
+            p["h2_predicted_positive"] = "true"
+    with pytest.raises(ValueError, match="forda__b2.*theta"):
+        figures.f4_sign_prediction(ex, preds)
+    preds = fx.predictions()
+    preds[0]["theta_star_domain"] = "0.5"
+    with pytest.raises(ValueError, match="theta_star_domain"):
+        figures.f4_sign_prediction(ex, preds)
+
+
 def test_f4_summary_names_each_domain_status(v):
     rows = {r["domain"]: r for r in records(figures.f4_sign_summary(v))}
     assert rows["ts"]["status"] == "scored" and rows["ts"]["ba"] == 0.83
     assert (rows["ts"]["ba_ci_lo"], rows["ts"]["ba_ci_hi"]) == (0.6, 1.0)
     assert rows["audio"]["status"] == "excluded one sided" and math.isnan(rows["audio"]["ba"])
     assert rows["tab"]["status"] == "not scored"
+    assert f"under {frozen.H2_MIN_SCORED} resolvable" in rows["tab"]["note"]
+    # a domain with no grid cell at all is neither scored nor excluded; edge covers zero or
+    # one-signed resolvable cells
+    h2 = dataclasses.replace(
+        v.h2,
+        ba=MappingProxyType({"ts": 0.83}),
+        ci=MappingProxyType({"ts": (0.6, 1.0)}),
+        excluded=MappingProxyType({"audio": "edge"}),
+    )
+    rows = {r["domain"]: r for r in records(figures.f4_sign_summary(dataclasses.replace(v, h2=h2)))}
+    assert (rows["tab"]["status"], rows["tab"]["note"]) == ("no cell", "no grid cell")
+    assert "none; or all one true sign" in rows["audio"]["note"]
 
 
 # --------------------------------------------------------------------------- F5
@@ -445,6 +473,92 @@ def test_f7_reads_h5_in_control_order(v):
     c4 = rows[CONTROLS.index("C4")]
     assert math.isnan(c4["delta_rho"]) and c4["dropped"] == "audio"
     assert rows[0]["bound"] == 0.1 and rows[0]["dropped"] == "none"
+
+
+def test_f7_notes_a_defined_delta_whose_bound_is_undefined(ex, v):
+    h5 = dataclasses.replace(
+        v.h5, bound=MappingProxyType({**v.h5.bound, "C1": math.nan})
+    )  # every replicate discarded, Δρ̂ still defined: no whisker is not a tight bound
+    tex = figures._f7_tex(ex, figures.f7_controls(dataclasses.replace(v, h5=h5))).tex
+    assert "bound undefined (all replicates discarded)" in tex
+
+
+def test_f6_component_labels_are_bound_by_name():
+    assert dict(figures._COMPONENT_OF) == {
+        "backbone": "sigma2_b",
+        "dataset": "sigma2_d",
+        "interaction": "sigma2_bc",
+    }
+    assert set(figures._COMPONENT_OF.values()) == set(COMPONENTS)
+
+
+def test_f8_drops_an_anchor_without_a_slope_and_says_why(ex, v):
+    data = fx.export_bytes()
+    rows = list(csv.DictReader(io.StringIO(data["predictors.csv"].decode())))
+    for r in rows:
+        if r["cell_id"] == fx.ANCHORS[1]:
+            r["early_rank_slope"] = ""  # ladder item 1 dropped the b3 anchor's runs
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=scorecard.PREDICTOR_COLUMNS, lineterminator="\n")
+    w.writeheader()
+    w.writerows(rows)
+    dropped = figures.exports_from_bytes({**data, "predictors.csv": buf.getvalue().encode()})
+    assert [r["cell_id"] for r in records(figures.f8_anchor(dropped, None))] == [fx.ANCHORS[0]]
+    note = "cifar100__b3: rows, but not the 3 Arm P early-rank slopes"
+    figs = figures.build(
+        dropped,
+        predictions=fx.predictions(),
+        verdicts=dataclasses.replace(v, anchor=None, anchor_notes=(note,)),
+    )
+    tex = next(f for f in figs if f.stem == "f8_anchor_smoke").tex
+    assert "b3 anchor: no early-rank slope" in tex
+    assert r"cifar100\_\_b3: rows, but not the 3 Arm P early-rank slopes" in tex
+
+
+def _h2_order_from_the_code() -> list[str]:
+    """H2's order of checks, read off ``confirm._h2_verdict`` itself: for each adjacent pair of
+    outcomes, an input that meets both, and the one the code reports first."""
+    n_ok, n_low = frozen.H2_MIN_RESOLVABLE, frozen.H2_MIN_RESOLVABLE - 1
+    two = ("ts", "tab")
+    hi_ba, lo_ba = {"ts": frozen.H2_BA, "tab": frozen.H2_BA}, {"ts": frozen.H2_BA, "tab": 0.6}
+    lb_low = {d: (frozen.H2_FALSIFY_LB, 1.0) for d in two}
+    lb_ok = {d: (frozen.H2_FALSIFY_LB + 0.1, 1.0) for d in two}
+    verdict = confirm._h2_verdict
+    first = verdict(n_low, two, hi_ba, lb_low)  # underpowered and falsified both hold
+    second = verdict(n_ok, two, hi_ba, lb_low)  # falsified and pass both hold
+    third = verdict(n_ok, two, hi_ba, lb_ok)  # pass
+    last = verdict(n_ok, two, lo_ba, lb_ok)  # not supported
+    return [first, second, third, last]
+
+
+def test_f4_caption_states_h2_checks_in_the_codes_order():
+    order = _h2_order_from_the_code()
+    assert order == ["underpowered", "falsified", "pass", "not_supported"]
+    assert [v for v, _ in figures.H2_RULES] == order
+    text = figures.CAPTION_F4
+    where = [text.index(phrase) for _, phrase in figures.H2_RULES]
+    assert where == sorted(where)
+
+
+def test_captions_format_the_frozen_thresholds():
+    # every threshold a caption states comes from frozen (or the module that owns it), so an
+    # amendment to frozen.py cannot leave a caption behind
+    want = {
+        "CAPTION_F3": [f"{frozen.H1_RHO_DOM:g}"],
+        "CAPTION_F4": [
+            f"{frozen.H2_BA:g}",
+            f"{frozen.H2_FALSIFY_LB:g}",
+            f"fewer than {frozen.H2_MIN_RESOLVABLE} resolvable",
+            f"at least {frozen.H2_MIN_SCORED} resolvable",
+        ],
+        "CAPTION_F5": [f"{frozen.H4_HOLD:g}", f"{frozen.H4_FAIL:g}", f"{frozen.H4_MED_MARGIN:g}"],
+        "CAPTION_F6": [f"{frozen.H3_SHARE * 100:g}\\%", f"{frozen.B_H3:,}", "mismatch"],
+        "CAPTION_F7": [f"{frozen.H5_MARGIN:.2f}", f"{H5_BOUND_PCTL:g}th percentile"],
+    }
+    for name, parts in want.items():
+        for part in parts:
+            assert part in getattr(figures, name), (name, part)
+    assert "H1 passes" in figures.CAPTION_F6  # RD-B6's second falsifier needs H1 to pass
 
 
 def test_f8_anchor_and_smoke(ex, v):
@@ -608,6 +722,10 @@ def test_f4_types_in_exactly_the_threshold_and_note_values(ex, v):
     f4 = next(f for f in _figs(ex, v) if f.stem == "f4_sign_prediction")
     by_name = {t.name: t for t in f4.tables}
     th = records(by_name["f4_sign_threshold.csv"])
+    bare = next(f for f in figures.build(ex, predictions=fx.predictions()) if f.stem == f4.stem)
+    for r in th:  # the outline's "unresolvable cells ... counted", with or without verdicts
+        count = f"{r['n_resolvable']} of {r['n_cells']} resolvable"
+        assert count in f4.tex and count in bare.tex
     lines = re.findall(r"\\jfvline\{jf bar\}\{([0-9.]+)\}", f4.tex)
     assert [float(x) for x in lines] == [r["boundary"] for r in th]
     for r in th:

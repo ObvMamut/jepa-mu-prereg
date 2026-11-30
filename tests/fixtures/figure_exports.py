@@ -34,6 +34,7 @@ import numpy as np
 
 from jepa_mu.analysis import benefit, scorecard
 from jepa_mu.analysis.confirm import H1Result, H2Result
+from jepa_mu.analysis.frozen import THETA_STAR
 from jepa_mu.analysis.robustness import CONTROLS, FracEq, GlobalGate, H5Result
 from jepa_mu.analysis.secondary import COMPONENTS, AnchorResult, H3Result, H4Result
 from jepa_mu.eval.protocol import KNN_KS
@@ -52,8 +53,9 @@ UNRESOLVABLE = "adult__b2"
 INF_CI = "sc35__b1"
 INF_D = "helena__b2"  # constant arms: s_pooled = 0, d = +inf (G10), and it still ranks
 
-# frac_unstable per grid cell; the filed H2 class is ">= the domain median" (07 D13's rule),
-# and two ts cells tie at 1.0 to exercise the tie order.
+# frac_unstable per grid cell. The filed H2 class is "frac_unstable >= θ*_dom" (07 D13's
+# rule) with the frozen θ* (frozen.THETA_STAR: ts 0.98465, audio 0.99923, tab 0.87421), so these
+# values straddle it; two ts cells tie at 1.0 to exercise the tie order.
 FRAC = MappingProxyType(
     {
         "forda__b1": 0.80,
@@ -61,15 +63,15 @@ FRAC = MappingProxyType(
         "forda__b3": 1.0,
         "elecdev__b1": 0.85,
         "elecdev__b2": 1.0,
-        "elecdev__b3": 0.95,
+        "elecdev__b3": 0.99,
         "sc35__b1": 0.97,
-        "sc35__b2": 0.99,
+        "sc35__b2": 0.9995,
         "sc35__b3": 1.0,
         "adult__b1": 0.70,
         "adult__b2": 0.80,
         "adult__b3": 0.90,
         "helena__b1": 0.75,
-        "helena__b2": 0.85,
+        "helena__b2": 0.88,
         "helena__b3": 0.95,
     }
 )
@@ -285,18 +287,19 @@ def predictor_rows() -> list[dict]:
 
 
 def predictions() -> list[dict[str, str]]:
-    """The two filed columns F4 reads (``frac_unstable``, ``h2_predicted_positive``), made up
-    with 07 D13's rule over this fixture's cells (θ*_dom = the domain median)."""
+    """The filed columns F4 reads (``frac_unstable``, ``theta_star_domain``,
+    ``h2_predicted_positive``), made up with 07 D13's rule over this fixture's cells and the
+    frozen θ*_dom (``frozen.THETA_STAR``, written as predictions-v1.csv writes it)."""
     out = []
     for dom, dss in DOMAINS.items():
-        cells = [f"{ds}__{b}" for ds in dss for b in BACKBONES]
-        theta = float(np.median([FRAC[c] for c in cells]))
-        for c in cells:
+        theta = THETA_STAR[dom]
+        for c in (f"{ds}__{b}" for ds in dss for b in BACKBONES):
             out.append(
                 {
                     "cell_id": c,
                     "domain": dom,
                     "frac_unstable": repr(FRAC[c]),
+                    "theta_star_domain": repr(theta),
                     "h2_predicted_positive": "true" if FRAC[c] >= theta else "false",
                 }
             )
