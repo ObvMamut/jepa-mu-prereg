@@ -39,14 +39,14 @@ We sort the threats into the four classical families:
 
 The construct-validity labels C1–C7 name threats. They are unrelated to H5's controls C1–C6, which
 this section always writes as "control C1" … "control C6". Likewise, the external-validity
-labels E1–E4 are unrelated to the exploratory analyses E1–E4 of `exploratory-plan.md`, which
-this section always writes as "exploratory analysis E1" … "E4". The symbols $\lvert U\rvert$ (the
+labels E1–E4 are unrelated to the exploratory analyses E1–E5 of `exploratory-plan.md`, which
+this section always writes as "exploratory analysis E1" … "E5". The symbols $\lvert U\rvert$ (the
 unstable count, H1's statistic) and $f$ (the unstable fraction, H2's) are those of the notation
 table in Methods §3.
 
 | # | Threat | Main mitigation | Main residual |
 |---|---|---|---|
-| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine and regime; throughput checks; no mid-run pauses | GPU-seconds are not FLOPs, and the size of the effect is not estimated |
+| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine and regime; throughput checks; no mid-run pauses; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; the thermal effect is not estimated; Arm P's mask draw makes Arm S's cap up to 8.2 % too generous |
 | I2 | The primary checkpoint is selected by a pretext signal | a frozen rule; a recorded review; the fixed-horizon re-read | the re-read has one seed; the arms select asymmetrically; L2 and control C6 can be coupled to an early checkpoint |
 | I3 | The cosine runs to the cap, and the plateau rule truncates it | the same fixed curve for both arms; the fixed-horizon re-read | the primaries are un-annealed, and the re-read is asymmetric |
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
@@ -112,6 +112,18 @@ for the "same" compute. Two further effects add to this:
   P3: 0.903–1.040; Appendix D.6). That shows GPU time per unit of work is not a fixed constant
   of this machine, although part of the spread reflects the pilot references themselves.
 
+A further effect is systematic, and it has a known direction. Red-team ruling 20 chose CUDA-event
+timing partly because it would exclude host-side work that differs between the arms, JEPA's mask
+sampling among them. A later pre-registration pin (A20) put Arm P's per-step mask draw in the main
+process, and the code draws it inside the timed step. CUDA events count the time the GPU sits
+idle while the host works, and Arm S has no host-side mask work, so Arm P's GPU-seconds, and with
+them Arm S's cap, are inflated by the draw. A CPU micro-benchmark of the sampler against the
+pilot's step times (an engineering measurement) bounds the draw at 4.2–7.6 % of Arm P's step in
+time series and audio and at most 1.5 % in tabular, so the cap is up to 8.2 % too generous to Arm
+S with the trainer on a performance core, and up to about 27 % on an efficiency core. The trainer
+was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The bias favours Arm S, so in
+expectation it lowers Δ = P − S, pulling a positive Δ toward zero (Methods §4.3.3).
+
 **Mitigation.**
 
 - **One machine, one stack, one regime.** Every rate was measured in the same software-slowdown
@@ -123,13 +135,24 @@ for the "same" compute. Two further effects add to this:
 - **No pauses inside a run.** Cooldowns are allowed only between runs, precisely so that no
   pause enters the GPU-seconds measurement (06 §5.3).
 - **Averaging.** The cap averages three P seeds.
+- **An exact check of the mask-draw bias.** The cap is read only by Arm S's stop test, and a
+  smaller cap only stops the same trajectory earlier. Exploratory analysis E5, declared before
+  any final result, therefore re-applies the frozen stop rule to every Arm S final's training log
+  after P6, with the cap reduced by each cell's measured mask share on a performance core and on
+  an efficiency core, and reports per domain how many Arm S stop epochs or primary checkpoints
+  would change (`exploratory-plan.md` §6b). It needs no GPU.
 
 **Not covered.**
 
+- The mask-draw bias is bounded, not removed. The primary Δ keeps it, exploratory analysis E5
+  never changes a verdict, and where it finds an Arm S checkpoint that would change, the earlier
+  checkpoint may not have been retained, so its sensitivity read may be limited to validation
+  accuracy unless a GPU re-measurement is approved. The bias differs across cells, so it can also
+  touch within-domain ranks.
 - We do not estimate how much thermal variation moves an S stop epoch, and no run was repeated
   in a different thermal state to measure it.
 - A replication on other hardware, or on this laptop in another season, should expect different
-  S stop epochs even with identical code and seeds (§I5).
+  S stop epochs even with identical code and seeds (threat I5).
 - The matching is of *measured time on this GPU*. A reader who wants FLOP-matched comparisons
   must recompute from the logged steps.
 
@@ -158,7 +181,7 @@ into large differences in *what* the endpoint reads.
 Three consequences follow, and none depends on the sign of any result:
 
 - **Variance.** The rule can inflate Arm P's seed variance wherever the loss minimum falls on a
-  steep part of the representation's trajectory. That directly costs sign-resolvability (S2).
+  steep part of the representation's trajectory. That directly costs sign-resolvability (threat S2).
 - **Asymmetry between the arms.** Arm S selects its primary on validation top-1 accuracy (02
   §2.3), a criterion much closer to its own endpoint. The two arms are therefore read at
   checkpoints chosen by criteria that are not equally aligned with the endpoint. In any cell, and
@@ -196,7 +219,7 @@ Three consequences follow, and none depends on the sign of any result:
 **Not covered.**
 
 - Δ_fix rests on one seed per cell, so it carries no seed CI. It cannot by itself separate the
-  selection effect from seed noise (S4).
+  selection effect from seed noise (threat S4).
 - The coupling of L2 and control C6 to an early e\* is bounded only by exploratory analysis E2,
   which inherits Δ_fix's
   single seed and is exploratory. The frozen verdicts of H4 and H5 are computed on Δ as filed.
@@ -218,7 +241,7 @@ annealing. This is a data-free calculation from the pinned formula (02 A23):
 - a time-series run (cap 300, warm-up 15 epochs, patience 30) can stop no earlier than epoch 45;
 - at epoch 45 its learning rate is still **≈ 97 % of base**;
 - its EMA momentum is ≈ 0.9966;
-- its primary checkpoint can lie even earlier, inside the warm-up (I2).
+- its primary checkpoint can lie even earlier, inside the warm-up (threat I2).
 
 "Plateau" therefore means *the validation signal stopped improving under a nearly constant, high
 learning rate*. It does not mean *converged*. Annealing is known to change representations, and
@@ -243,7 +266,7 @@ flowchart LR
 - **Symmetry between the arms.** Arm S uses the same cosine length, the cell's Arm P cap, so
   both arms truncate the same fixed curve (02 §2.1).
 - **One fully annealed read per cell.** The fixed-horizon continuation gives one fully annealed
-  Arm P read per cell (I2).
+  Arm P read per cell (threat I2).
 - **Recorded censoring.** Runs that reach their cap without plateauing are recorded as censored.
   One P2 run did so (`pendigits__b2`, Arm P seed 0, Entry 15).
 
@@ -299,7 +322,7 @@ for every attention shape until a fix that lands before P5 (Entry 16; Appendix D
 
 If the warned-about kernel were non-deterministic at our shapes, three things would be wrong:
 
-- resumed runs would not reproduce uninterrupted ones (I4);
+- resumed runs would not reproduce uninterrupted ones (threat I4);
 - reruns would differ;
 - our same-machine reproducibility claim would be false.
 
@@ -338,7 +361,7 @@ If the warned-about kernel were non-deterministic at our shapes, three things wo
 - the GPU resume test compared a per-process memory counter (P1 smoke);
 - the smoke's log check misread the blank validation rows that sweep points write by design (P2
   smoke);
-- the determinism capture missed the attention warning (I5).
+- the determinism capture missed the attention warning (threat I5).
 
 Every such fix is a decision taken mid-study.
 
@@ -352,7 +375,7 @@ Every such fix is a decision taken mid-study.
   `[[TBD]]`
 
 **Not covered.** The classification of each fix, "evidence fix, not amendment", was made by the
-same people who had seen the read-only interims (S6).
+same people who had seen the read-only interims (threat S6).
 
 ---
 
@@ -385,7 +408,7 @@ A second problem is specific to our narrow predictors:
   roughly 12× (B3) to 65× (B2) the square of our initial top singular value s_max.
 
 A third problem is that the data side is one draw, and in audio the ranking rests on small
-residuals (Methods §4.2.2, §4.2.4):
+residuals (Methods §4.2.2, §4.2.4; the values in §4.7.3):
 
 - **One data-side estimate.** Each row's data side comes from one row subsample of
   n = min(n_train, 20,000) rows (SpeechCommands has 84,843 training clips) and one mask stream of
@@ -398,7 +421,7 @@ residuals (Methods §4.2.2, §4.2.4):
   102, 67 and 544; SpeechCommands 5, 0 and 346, for B1, B2 and B3).
 - **Time series is ordered mostly by input dimension.** There the dataset share of log |U| is
   0.926, and it mostly reflects the number of valid data modes, which there equals the input
-  dimension: 16, 96 and 496 for PenDigits, ElectricDevices and FordA (Methods §4.2.4).
+  dimension: 16, 96 and 496 for PenDigits, ElectricDevices and FordA (Methods §4.7.3).
 
 **Mitigation.**
 
@@ -488,8 +511,13 @@ specification says so (02 §2.1):
 - A cell where every S seed hits its compute cap before plateauing is flagged as
   budget-censored.
 
-**Not covered.** A stronger or longer-trained Arm S could change Δ's sign in any cell. Our
-claims are about benefit over *this* matched baseline.
+**Not covered.**
+
+- A stronger or longer-trained Arm S could change Δ's sign in any cell. Our claims are about
+  benefit over *this* matched baseline.
+- The tuning "parity" is in runs and rule, not in GPU-seconds: each arm gets the same number of
+  sweep runs, each read at a quarter of its own horizon, so a cell whose Arm P plateaus early
+  gives Arm S a small cap and short sweep runs (Methods §4.3.4).
 
 ### C4. Backbone and predictor are entangled (outline item 6)
 
@@ -546,7 +574,7 @@ training, say otherwise:
 - small only on the two all-numeric tabular rows, 0.031 (Jannis) and 0.043 (Helena);
 - 0.16–0.36 on the other primary rows, and 0.475 on the anchor.
 
-The values are in `prereg/predictions-v1.csv`, column `decoupling_residual`; see Methods §4.2.2.
+The values are in `prereg/predictions-v1.csv`, column `decoupling_residual`; see Methods §4.2.2 and, row by row, §4.7.3.
 So the counts we test are computed by the paper's formula on data that violates its assumption to
 a measured, row-dependent degree.
 
@@ -575,7 +603,7 @@ a measured, row-dependent degree.
 **Threat.** The two confirmatory hypotheses do not test the same number. H1 ranks cells by the
 unstable count |U| (`unstable_count`). H2 thresholds the unstable fraction
 f = |U| / (n_data · n_pred) (`frac_unstable`) at its domain median θ\*_dom (Methods §4.2.4,
-§4.2.6). Dividing by the valid-pair count removes the dimension effect that dominates |U| (C1), so
+§4.2.6). Dividing by the valid-pair count removes the dimension effect that dominates |U| (threat C1), so
 the two summaries need not order the cells alike, and on the filed primary cells they agree only
 loosely:
 
@@ -700,7 +728,8 @@ The mechanism is I2, not a bug (Entry 15). In P3, none did. `[[TBD: P4–P6]]`
 Larger-than-planned variance shrinks the set of sign-resolvable cells, which pushes H2 toward its
 "underpowered" verdict. Even at the planned variance the unresolvable band is wider than 1 pt:
 under the pre-registered hybrid interval, at a per-run SD of 1.5 pts, only about half of the
-cells with a true 3-pt benefit resolve (prereg §5, H2, the correction to RQ:446).
+cells with a true 3-pt benefit resolve, so H2's underpowered verdict is the honest outcome when
+benefits are small (prereg §5, H2, the correction to RQ:446; r2 F4; outline §7 item 4).
 
 **Mitigation.**
 
@@ -750,10 +779,13 @@ reader.
 fixed rules is also coarser than it looks. H2 passes if every scored domain's balanced accuracy is
 at least 0.75 as a *point* estimate; no interval is required for a pass, while falsification
 needs at least two scored domains whose interval's lower bound is ≤ 0.5 (prereg §5, H2; Methods
-§4.6). With 6–9 cells per domain and imbalanced resolvable classes, balanced accuracy moves in
-large steps. Take a hypothetical audio outcome in which benefit follows |U| exactly, only the
-lowest-|U| cell is negative and all six cells resolve. Against the filed predictions it scores
-(3/5 + 1/1)/2 = 0.80. So H2 can pass while a scored domain's interval still includes 0.5.
+§4.6.3). With 6–9 cells per domain and imbalanced resolvable classes, balanced accuracy moves in
+large steps, and its interval is wide. A data-free example: six resolvable cells, four positive
+and two negative, where the prediction gets two of the positives and both negatives right. The
+point balanced accuracy is (2/4 + 2/2)/2 = 0.75, which meets the pass threshold. The stratified
+bootstrap draws all four positives from the two missed ones in 1/16 of replicates, more than
+2.5 %, so the interval's lower bound is 0.5. So H2 can pass while a scored domain's interval still
+includes 0.5; that domain counts toward falsification, which needs two.
 
 **Mitigation.**
 
@@ -804,7 +836,7 @@ tunable.
 
 1. **The peeks were seen.** The investigator, and the AI agent that operated the study (the
    "controller"), read both interims. Several discretionary acts followed them:
-   - the P2 variance review (I2);
+   - the P2 variance review (threat I2);
    - the ruling that the determinism-capture fix is an evidence fix, not an amendment (I5, I6);
    - the disk-pruning decisions;
    - the writing of this paper's prose.

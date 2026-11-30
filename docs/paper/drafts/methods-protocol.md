@@ -1,5 +1,7 @@
 # Draft — Methods §4.3–§4.6 (arms and matching, endpoints, mediators, statistical plan)
 
+**Merged into `methods.md` §4.3–§4.6 on 2026-11-30 (pass M7); this file is kept for the record and is no longer edited.**
+
 **Status.** Drafted 2026-11-30 for referee review r2, item W5, which found that the paper stated
 none of the decision rules its verdicts depend on. This file continues `methods.md` §4.1–§4.2
 and follows its rules. **No benefit, probe or hypothesis outcome appears here**, and none will

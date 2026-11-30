@@ -4,7 +4,7 @@
 Run from the repository (or worktree) root:
 
     CUDA_VISIBLE_DEVICES= uv run --frozen --offline --no-sync python -I -B \
-        docs/paper/latex/build.py [--branch all|B1..B7|B1,B5] [--title T1..T5]
+        docs/paper/latex/build.py [--branch all|B0..B9|B1,B5] [--title T1..T5]
 
 Standard library only. Pandoc does the markdown -> LaTeX conversion; this script does
 the project-specific work around it, which pandoc cannot know about:
@@ -42,7 +42,7 @@ BUILD = HERE / "build"
 PAPER_BIB = ROOT / "docs" / "paper" / "references.bib"
 RESEARCH_BIB = ROOT / "research" / "literature" / "bibliography.bib"
 
-BRANCHES = [f"B{i}" for i in range(1, 8)]
+BRANCHES = [f"B{i}" for i in range(0, 10)]  # branch map v2: B0-B9
 TITLES = ["T1", "T2", "T3", "T4", "T5"]
 
 
@@ -111,6 +111,8 @@ FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
 # (all of them), or "UNCOVERED: U1" (a verdict combination no pre-registered branch
 # covers), followed by an optional note ("only: ...", "splice sentence (...)",
 # ", add only if H3 passed ...").
+# Branch map v2 (B0-B9) uses alternatives and conditional notes only; the splice and
+# UNCOVERED forms are still parsed, for older drafts, but the current drafts use neither.
 BRANCH_ID = r"[BU]\d"
 BRANCH_SPEC = re.compile(
     r"^\s*(?P<unc>UNCOVERED\s*:\s*)?"
@@ -1360,7 +1362,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--branch", default="all",
                     help="'all' (default: every alternative, boxed and labelled), or one "
-                         "branch B1..B7, or a comma list such as B1,B5 for co-occurring branches")
+                         "branch B0..B9, or a comma list such as B1,B5 for co-occurring branches")
     ap.add_argument("--title", default="T1", choices=TITLES,
                     help="title option from docs/paper/outline.md §1 (default T1)")
     args = ap.parse_args()
