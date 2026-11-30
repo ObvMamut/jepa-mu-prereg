@@ -278,7 +278,7 @@ def test_rd_b10_row4_names_the_deciding_controls(small):
     )
     assert robustness.deciding_controls(falsified) == ("C5",)
     md = scorecard.render(dataclasses.replace(v, h5=falsified), inputs, interim=None)
-    assert ROWS[3] in md and "H5 is falsified, decided by C5 (" in md
+    assert scorecard.row4_outcome(falsified) in md and "H5 is falsified, decided by C5 (" in md
     weak = dataclasses.replace(
         h5, delta_rho=MappingProxyType({**h5.delta_rho, "C4": 0.05}), verdict="not_supported"
     )
@@ -286,6 +286,81 @@ def test_rd_b10_row4_names_the_deciding_controls(small):
     md = scorecard.render(dataclasses.replace(v, h5=weak), inputs, interim=None)
     assert "H5 is not supported, decided by C4 (Δρ̂ 0.0500" in md
     assert robustness.deciding_controls(h5) == ()
+
+
+def _h5(h5, verdict, *, bound=None, delta=None):
+    """``h5`` with some controls' bounds or Δρ̂ replaced, and the verdict they imply."""
+    return dataclasses.replace(
+        h5,
+        bound=MappingProxyType({**h5.bound, **(bound or {})}),
+        delta_rho=MappingProxyType({**h5.delta_rho, **(delta or {})}),
+        verdict=verdict,
+    )
+
+
+C6_TIES = "1-epoch diagnostic ties μ"  # 05:1325's parenthetical
+
+
+def test_row4_label_names_what_decided_h5(small):
+    """Task X102, B3. Row 4 still holds for any H5 that does not pass (RD-B10's condition,
+    unchanged), but its printed label is true of the H5 at hand: it names the control(s) that
+    decided the non-pass, and says "1-epoch diagnostic ties μ" only when C6 is among the
+    controls that tie or beat μ (bound <= 0). A margin shortfall is no tie."""
+    inputs, v = small
+    h5 = v.h5
+    assert all(b > 0 for b in h5.bound.values())  # the constructed pass: no tie anywhere
+    nan = float("nan")
+    cases = [
+        # C6 alone ties or beats μ: 05's own label, word for word.
+        (
+            _h5(h5, "falsified", bound={"C6": -0.02}),
+            "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ)",
+        ),
+        # C1-C5 only: named, and no claim about the 1-epoch diagnostic.
+        (_h5(h5, "falsified", bound={"C1": -0.01}), "H1+H2 pass, H5 fails (C1 ties or beats μ)"),
+        (
+            _h5(h5, "falsified", bound={"C3": 0.0, "C1": -0.01}),
+            "H1+H2 pass, H5 fails (C1, C3 tie or beat μ)",
+        ),
+        # C6 with another control.
+        (
+            _h5(h5, "falsified", bound={"C6": -0.02, "C2": -0.03}),
+            "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ; C2 also ties or beats μ)",
+        ),
+        # A margin shortfall without a tie, on C6 and on C4: not supported, no "ties".
+        (
+            _h5(h5, "not_supported", delta={"C6": 0.05}),
+            (
+                "H1+H2 pass, H5 not supported (no control ties μ; Δρ̂ below the 0.10 margin "
+                "against C6)"
+            ),
+        ),
+        (
+            _h5(h5, "not_supported", delta={"C4": 0.05}),
+            (
+                "H1+H2 pass, H5 not supported (no control ties μ; Δρ̂ below the 0.10 margin "
+                "against C4)"
+            ),
+        ),
+        # An undefined comparison: named as such, and no "no control ties μ" claim for it.
+        (
+            _h5(h5, "not_supported", bound={"C5": nan}, delta={"C6": 0.05}),
+            (
+                "H1+H2 pass, H5 not supported (Δρ̂ below the 0.10 margin against C6; "
+                "comparison undefined for C5)"
+            ),
+        ),
+    ]
+    for new, label in cases:
+        nv = dataclasses.replace(v, h5=new)
+        assert scorecard.tree_paths(nv) == [ROWS[3]], label  # RD-B10: the row still holds
+        md = scorecard.render(nv, inputs, interim=None)
+        assert (C6_TIES in md) == ("C6" in robustness.deciding_controls(new) and "fails" in label)
+        assert f"| {label} | {scorecard.TREE_ROWS[3].framing} |" in md, label
+    for new, label in cases:
+        assert scorecard.row4_outcome(new) == label
+    with pytest.raises(ValueError, match="pass"):
+        scorecard.row4_outcome(h5)  # row 4 never holds on a pass
 
 
 def test_rd_b10_anchor_selection(small):

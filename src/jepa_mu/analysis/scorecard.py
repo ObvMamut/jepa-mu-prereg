@@ -58,9 +58,11 @@ the table's order. RD-B10 reads each row's condition off the owners' verdict fie
 3. *H1+H2 pass, H5 passes*.
 4. *H1+H2 pass, H5 fails*: H5's verdict is not ``pass``, falsified **or** not supported. 05's rows
    split H1+H2-pass on whether H5 passes, and a not-supported H5 means μ did not beat the
-   controls; so every H1+H2-pass outcome reaches exactly one of rows 3 and 4. The row's label
-   stays 05's; under it the scorecard names the control(s) that decided the non-pass
-   (``robustness.deciding_controls``).
+   controls; so every H1+H2-pass outcome reaches exactly one of rows 3 and 4. 05's label adds
+   "(1-epoch diagnostic ties μ)", which is true of only one way to get here, so the printed
+   label is :func:`row4_outcome`'s (Task X102, B3): it names the control(s) that decided the
+   non-pass (``robustness.deciding_controls``) and keeps 05's parenthetical only when C6 ties or
+   beats μ. Under the table a note gives those controls' Δρ̂ and bounds.
 5. *Mixed / tabular unresolvable*: not both H1 and H2 pass (pr:1944: the abstract claims a
    positive result only if both pass, and "everything else is reported as mixed").
 6. *H3 interaction-dominated*: ``H3Result.interaction_dominated`` (σ²_BC > σ²_B + σ²_D, H3's own
@@ -120,7 +122,7 @@ from jepa_mu.analysis import benefit, confirm, frozen, robustness, secondary, st
 from jepa_mu.analysis import results_io as rio
 from jepa_mu.analysis.benefit import AttentiveDelta, CellInput
 from jepa_mu.analysis.confirm import H1Result, H2Result
-from jepa_mu.analysis.frozen import DOMAIN_ORDER
+from jepa_mu.analysis.frozen import DOMAIN_ORDER, H5_MARGIN
 from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
 from jepa_mu.analysis.p1 import read_snapshots
 from jepa_mu.analysis.robustness import CONTROL_COLUMNS, CONTROLS, FracEq, GlobalGate, H5Result
@@ -200,7 +202,10 @@ TREE_ROWS: tuple[TreeRow, ...] = (
         "their first GPU run)",
     ),
     TreeRow(
-        "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ)",
+        # RD-B10's condition. 05's label, "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ)",
+        # is true only when C6 ties or beats μ, so the printed label is row4_outcome's
+        # (Task X102, B3).
+        "H1+H2 pass, H5 does not pass",
         "honest demotion: mediator chain is the headline",
         "no new runs",
     ),
@@ -562,6 +567,52 @@ def tree_paths(v: Verdicts) -> list[str]:
     return [row.outcome for row, ok in zip(TREE_ROWS, holds, strict=True) if ok]
 
 
+C6_TIES = "1-epoch diagnostic ties μ"  # 05:1325's parenthetical, kept where it is true
+
+
+def _tie(names: Sequence[str], *, also: bool) -> str:
+    verb = "ties or beats" if len(names) == 1 else "tie or beat"
+    return f"{', '.join(names)} {'also ' if also else ''}{verb} μ"
+
+
+def row4_outcome(h5: H5Result) -> str:
+    """Tree row 4's printed label, true of ``h5`` (Task X102, B3).
+
+    The row holds for any H5 that does not pass (RD-B10); 05's label, "H1+H2 pass, H5 fails
+    (1-epoch diagnostic ties μ)", says why only for one of the ways. So the label names the
+    control(s) that decided the non-pass (``robustness.deciding_controls``):
+
+    * **falsified**: the controls that tie or beat μ (one-sided bound <= 0, pr:1591). The
+      parenthetical "1-epoch diagnostic ties μ" is printed iff C6 is among them, alone as 05
+      words it, with any other such control after it;
+    * **not supported**: no control's bound is <= 0, so nothing ties μ; the label names the
+      controls whose Δρ̂ is below the margin (their bounds are > 0) and those whose comparison
+      is undefined (a NaN Δρ̂ or bound), and says "no control ties μ" only when every bound is
+      defined.
+
+    Raises ``ValueError`` on a pass: row 4 never holds then."""
+    if h5.verdict == "pass":
+        raise ValueError("row 4 holds only when H5 does not pass")
+    decided = robustness.deciding_controls(h5)
+    if h5.verdict == "falsified":
+        c6 = "C6" in decided
+        others = [n for n in decided if n != "C6"]
+        parts = [C6_TIES] if c6 else []
+        if others:
+            parts.append(_tie(others, also=c6))
+        return f"H1+H2 pass, H5 fails ({'; '.join(parts)})"
+    undefined = [n for n in decided if math.isnan(h5.delta_rho[n]) or math.isnan(h5.bound[n])]
+    short = [n for n in decided if n not in undefined]
+    parts = []
+    if not any(math.isnan(h5.bound[n]) for n in CONTROLS):
+        parts.append("no control ties μ")
+    if short:
+        parts.append(f"Δρ̂ below the {H5_MARGIN:.2f} margin against {', '.join(short)}")
+    if undefined:
+        parts.append(f"comparison undefined for {', '.join(undefined)}")
+    return f"H1+H2 pass, H5 not supported ({'; '.join(parts)})"
+
+
 # --------------------------------------------------------------------------- formatting
 
 
@@ -718,7 +769,14 @@ def _verdict_table(v: Verdicts) -> list[str]:
 
 def _tree(v: Verdicts) -> list[str]:
     paths = set(tree_paths(v))
-    rows = [[r.outcome, r.framing, r.consequence] for r in TREE_ROWS if r.outcome in paths]
+    row4 = TREE_ROWS[3].outcome
+    # Task X102, B3: row 4's printed label is row4_outcome's, true of the H5 at hand.
+    label = {row4: row4_outcome(v.h5)} if row4 in paths else {}
+    rows = [
+        [label.get(r.outcome, r.outcome), r.framing, r.consequence]
+        for r in TREE_ROWS
+        if r.outcome in paths
+    ]
     out = [
         "## Tree path",
         "",
@@ -734,11 +792,11 @@ def _tree(v: Verdicts) -> list[str]:
     if not rows:
         out.append("| (no row holds) | | |")
     notes = list(v.anchor_notes)
-    if TREE_ROWS[3].outcome in paths:  # RD-B10: name what decided H5's non-pass
+    if row4 in paths:  # RD-B10: name what decided H5's non-pass, with its numbers
         h5 = v.h5
         decided = robustness.deciding_controls(h5)
         notes.append(
-            f"Under “{TREE_ROWS[3].outcome}”: H5 is {_word(h5.verdict)}, decided by "
+            f"Under “{label[row4]}”: H5 is {_word(h5.verdict)}, decided by "
             + "; ".join(
                 f"{n} (Δρ̂ {fmt(h5.delta_rho[n])}, one-sided 90% bound {fmt(h5.bound[n])})"
                 for n in decided
