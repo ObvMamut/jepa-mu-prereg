@@ -12,7 +12,7 @@ does, ruling R1): never start it beside a live queue, whose next child's preflig
 find the GPU busy. ``--device cpu`` checks the plumbing only (torch runs a different attention
 kernel on the CPU). ``-B`` and the line below keep it from writing bytecode into ``src/``.
 
-The logic lives in ``jepa_mu.runner.sdpa_check``; this file only parses argv (06:302-304).
+The logic lives in ``jepa_mu.runner.sdpa_check``; this file only parses argv (06:304-306).
 Exit status: 0 every shape bitwise ok, 1 a shape differs, 2 usage or any error.
 """
 

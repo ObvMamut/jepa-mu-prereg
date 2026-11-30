@@ -751,6 +751,8 @@ review page and the environment baseline:
 uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device cuda --i-confirm-gpu
 ```
 
+(A dated record: P1's smoke ran this way on 2026-11-19. Since X100, a CUDA smoke of P1 is refused up front (§7.2), because the SDPA bitwise check measures only the grid phases' shapes, and only a measured record clears an attention-kernel message. A grid phase's smoke is the same command with `--phase p2` … `--phase p6`.)
+
 *Why it is built this carefully:* it is the code's **first contact with the GPU**. Every test
 so far ran on the CPU with the GPU hidden (§7.1), so the CUDA branches (bf16 autocast, CUDA-event
 metering, the sidecar, peak-VRAM measurement, cuBLAS determinism, a killed process releasing
