@@ -79,6 +79,24 @@ def test_exports_refuse_a_ragged_row():
         figures.exports_from_bytes({**data, "grid.csv": data["grid.csv"] + b"a,b\n"})
 
 
+@pytest.mark.parametrize("name", scorecard.EXPORTS)
+def test_exports_refuse_a_file_with_no_data_row(name):
+    data = fx.export_bytes()
+    header_only = data[name].split(b"\n", 1)[0] + b"\n"
+    with pytest.raises(ValueError, match=f"{name}: no data row"):
+        figures.exports_from_bytes({**data, name: header_only})
+
+
+def test_exports_keep_the_bytes_they_were_parsed_from(tmp_path):
+    # the --root check compares regenerated exports with these bytes, never a second read
+    data = fx.export_bytes()
+    ex = figures.read_exports(fx.write_exports(tmp_path))
+    assert dict(ex.raw) == data
+    for name in scorecard.EXPORTS:
+        (tmp_path / name).write_bytes(b"changed on disk after the read\n")
+    assert dict(ex.raw) == data
+
+
 # --------------------------------------------------------------------------- F2
 
 
@@ -434,32 +452,124 @@ def test_tool_writes_from_exports_and_refuses_bad_paths(tmp_path, monkeypatch, c
     assert tool.main(["--in", str(src), "--out", str(tmp_path / "other")]) == 1
 
 
+# Exports that differ from the fixture's in a value no figure reads, so ``build`` accepts them and
+# only the --root byte comparison can tell them apart from what the root regenerates.
+_UNREAD_EDIT = {
+    "grid.csv": (b",knn10,-1,0.001,0.33,", b",knn10,-1,0.001,0.34,"),
+    "benefit.csv": (b",0.1,0.2,0.05,", b",0.11,0.2,0.05,"),
+    "predictors.csv": (b",3.5,", b",3.6,"),
+}
+
+
+def _edited(name: str) -> dict[str, bytes]:
+    data = fx.export_bytes()
+    old, new = _UNREAD_EDIT[name]
+    assert old in data[name], name
+    return {**data, name: data[name].replace(old, new, 1)}
+
+
+class _Root:
+    """A fake ROOT for ``verdict_layers``: the scorecard's loader, exports, evaluation and render
+    replaced (no real result is read), ``results/scorecard.md`` written as given."""
+
+    def __init__(self, tmp_path, monkeypatch, *, regenerated=None, report="# scorecard\n"):
+        self.path = tmp_path / "root"
+        self.results = fx.write_exports(self.path / "results")
+        self.regenerated = regenerated or fx.export_bytes()
+        self.report = report
+        self.calls = {}
+        (self.results / scorecard.SCORECARD).write_bytes(report.encode("utf-8"))
+        monkeypatch.setattr(scorecard, "load_inputs", self._load)
+        monkeypatch.setattr(scorecard, "exports", self._exports)
+        monkeypatch.setattr(scorecard, "evaluate", lambda inputs: fx.verdicts())
+        monkeypatch.setattr(scorecard, "render", self._render)
+        monkeypatch.setattr(
+            figures.p1, "read_snapshots", lambda p: fx.smoke()[p.parent.name.rsplit("-", 1)[1]]
+        )
+
+    def _load(self, **kw):
+        self.calls["load"] = kw
+        return "inputs"
+
+    def _exports(self, inputs, out_dir):
+        self.calls["exports"] = Path(out_dir)
+        for name, data in self.regenerated.items():
+            (Path(out_dir) / name).write_bytes(data)
+        return [Path(out_dir) / n for n in scorecard.EXPORTS]
+
+    def _render(self, v, inputs, *, interim):
+        assert inputs == "inputs" and interim is None and isinstance(v, scorecard.Verdicts)
+        return self.report
+
+
+def test_verdict_layers_evaluate_the_root_that_regenerates_the_exports(tmp_path, monkeypatch):
+    root = _Root(tmp_path, monkeypatch)
+    ex = figures.read_exports(root.results)
+    v = figures.verdict_layers(root.path, ex)
+    assert isinstance(v, scorecard.Verdicts)
+    assert root.calls["load"]["results_csv"] == root.results / "results.csv"
+    assert root.calls["load"]["runs_root"] == root.path / "runs"
+    assert not root.calls["exports"].is_relative_to(root.path)  # regenerated aside
+
+
+@pytest.mark.parametrize("name", scorecard.EXPORTS)
+def test_verdict_layers_refuse_each_export_the_root_does_not_regenerate(
+    tmp_path, monkeypatch, name
+):
+    root = _Root(tmp_path, monkeypatch)
+    stale = figures.exports_from_bytes(_edited(name))
+    figures.build(stale, predictions=fx.predictions())  # the marks alone cannot tell
+    with pytest.raises(ValueError, match=f"is not the {name} that"):
+        figures.verdict_layers(root.path, stale)
+
+
+def test_verdict_layers_refuse_a_scorecard_md_that_is_not_the_render(tmp_path, monkeypatch):
+    root = _Root(tmp_path, monkeypatch, report="# scorecard, as the code renders it now\n")
+    ex = figures.read_exports(root.results)
+    (root.results / scorecard.SCORECARD).write_bytes(b"# scorecard, as committed\n")
+    with pytest.raises(ValueError, match="scorecard.md"):
+        figures.verdict_layers(root.path, ex)
+    (root.results / scorecard.SCORECARD).unlink()
+    with pytest.raises(ValueError, match="scorecard.md"):
+        figures.verdict_layers(root.path, ex)
+
+
 def test_tool_root_adds_the_verdict_layers_from_the_same_data(tmp_path, monkeypatch):
     monkeypatch.setattr(frozen, "load_predictions", lambda: fx.predictions())
-    tool = _tool()
-    src = fx.write_exports(tmp_path / "root" / "results")
-    seen = {}
-
-    def fake_exports(inputs, out_dir):
-        seen["exports"] = Path(out_dir)
-        return [Path(fx.write_exports(Path(out_dir))) / n for n in scorecard.EXPORTS]
-
-    monkeypatch.setattr(scorecard, "load_inputs", lambda **kw: seen.setdefault("load", kw))
-    monkeypatch.setattr(scorecard, "exports", fake_exports)
-    monkeypatch.setattr(scorecard, "evaluate", lambda inputs: fx.verdicts())
-    monkeypatch.setattr(
-        tool.p1, "read_snapshots", lambda path: fx.smoke()[path.parent.name.rsplit("-", 1)[1]]
-    )
+    root = _Root(tmp_path, monkeypatch)
     out = tmp_path / "figs"
-    root = tmp_path / "root"
-    assert tool.main(["--in", str(src), "--out", str(out), "--root", str(root)]) == 0
-    assert seen["load"]["results_csv"] == root / "results" / "results.csv"
-    assert not seen["exports"].is_relative_to(root)  # regenerated aside, never into results/
+    argv = ["--in", str(root.results), "--out", str(out), "--root", str(root.path)]
+    assert _tool().main(argv) == 0
     assert (out / "f6_variance.tex").is_file() and (out / "f8_smoke.csv").is_file()
-    # exports that are not what the root regenerates: refused, nothing mixed
-    stale = fx.export_bytes()["benefit.csv"].replace(b"forda", b"fordb")
-    (src / "benefit.csv").write_bytes(stale)
-    assert tool.main(["--in", str(src), "--out", str(tmp_path / "f2"), "--root", str(root)]) == 1
+
+
+@pytest.mark.parametrize("name", scorecard.EXPORTS)
+def test_tool_root_refuses_stale_exports_with_the_reason(tmp_path, monkeypatch, capsys, name):
+    monkeypatch.setattr(frozen, "load_predictions", lambda: fx.predictions())
+    root = _Root(tmp_path, monkeypatch)
+    (root.results / name).write_bytes(_edited(name)[name])
+    argv = ["--in", str(root.results), "--out", str(tmp_path / "figs"), "--root", str(root.path)]
+    assert _tool().main(argv) == 1
+    assert f"is not the {name} that" in capsys.readouterr().err
+    assert not (tmp_path / "figs").exists()  # nothing written, nothing mixed
+
+
+def test_tool_root_compares_the_bytes_it_plots_not_a_second_read(tmp_path, monkeypatch, capsys):
+    # the race: the scorecard rewrites results/ while the figures regenerate. The marks come
+    # from the first read, so the comparison must be against those bytes, not the new files.
+    monkeypatch.setattr(frozen, "load_predictions", lambda: fx.predictions())
+    new = _edited("benefit.csv")
+    root = _Root(tmp_path, monkeypatch, regenerated=new)
+    regenerate = root._exports
+
+    def exports_while_the_scorecard_writes(inputs, out_dir):
+        (root.results / "benefit.csv").write_bytes(new["benefit.csv"])
+        return regenerate(inputs, out_dir)
+
+    monkeypatch.setattr(scorecard, "exports", exports_while_the_scorecard_writes)
+    argv = ["--in", str(root.results), "--out", str(tmp_path / "figs"), "--root", str(root.path)]
+    assert _tool().main(argv) == 1
+    assert "is not the benefit.csv that" in capsys.readouterr().err
 
 
 def test_fixture_verdicts_are_the_real_type(v):

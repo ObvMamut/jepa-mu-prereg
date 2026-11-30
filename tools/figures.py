@@ -9,12 +9,12 @@
   ``figures-preview.tex`` (one page per figure). It must not be ``--in``, and it must hold no file
   this run would not write.
 * ``--root``: also draw the verdict layers (F3's summary panel, F4's notes, F5's strip, F6, F7,
-  F8's smoke panel and anchor CIs). The verdicts are evaluated from ``ROOT`` exactly as the
-  scorecard evaluates them (``scorecard.load_inputs`` + ``evaluate``, the frozen streams, so the
-  numbers are the scorecard's). Before that, the exports are regenerated from ``ROOT`` into a
-  temporary folder and must be byte-identical to ``--in``'s, so the marks and the verdicts come
-  from one grid. The smoke pair's snapshots are read from ``ROOT/runs``. This runs every
-  bootstrap again: minutes of CPU, no GPU.
+  F8's smoke panel and anchor CIs), via ``figures.verdict_layers``: the verdicts are evaluated
+  from ``ROOT`` exactly as the scorecard evaluates them, the exports ``ROOT`` regenerates must be
+  byte-identical to the ones read from ``--in`` (read once; the figures are drawn from those same
+  bytes), and the report the verdicts render must be byte-identical to the committed
+  ``ROOT/results/scorecard.md``. The smoke pair's snapshots are read from ``ROOT/runs``; a
+  missing smoke log refuses the whole ``--root`` run. This runs every bootstrap again: CPU only.
 
 The filed H2 classes F4 needs come from the frozen ``prereg/predictions-v1.csv`` (sha256-checked
 by ``frozen.load_predictions``).
@@ -25,41 +25,10 @@ Exit 1: an input is missing or refused, with the reason; 2: a usage error. Thin 
 
 import argparse
 import sys
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from jepa_mu.analysis import figures, frozen, p1, scorecard
-from jepa_mu.runner.p1 import SMOKE_RUN_IDS, SMOKE_SUFFIXES
-
-
-def _verdict_layers(root: Path, in_dir: Path):
-    """The scorecard's verdicts and the smoke pair's snapshots, from ``root``; refuses exports in
-    ``in_dir`` that are not the ones ``root`` regenerates."""
-    results = root / "results"
-    inputs = scorecard.load_inputs(
-        results_csv=results / "results.csv",
-        cells_csv=results / "cells.csv",
-        runs_root=root / "runs",
-        configs=root / "configs",
-    )
-    with tempfile.TemporaryDirectory(prefix="jepa-figures-") as tmp:
-        scorecard.exports(inputs, Path(tmp))
-        for name in scorecard.EXPORTS:
-            if (Path(tmp) / name).read_bytes() != (in_dir / name).read_bytes():
-                raise ValueError(
-                    f"{in_dir / name} is not the {name} that {root} regenerates: re-run the "
-                    "scorecard so the marks and the verdicts come from one grid"
-                )
-    verdicts = scorecard.evaluate(inputs)
-    smoke = {}
-    for suffix, run_id in zip(SMOKE_SUFFIXES, SMOKE_RUN_IDS, strict=True):
-        path = root / "runs" / run_id / scorecard.MEDIATORS
-        snaps = p1.read_snapshots(path)
-        if not snaps:
-            raise ValueError(f"{path}: no snapshots for the smoke pair's -{suffix} run")
-        smoke[suffix] = snaps
-    return verdicts, smoke
+from jepa_mu.analysis import figures, frozen
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -72,10 +41,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("figures: --out must not be --in (the exports' folder)", file=sys.stderr)
         return 2
     try:
-        ex = figures.read_exports(args.in_dir)
+        ex = figures.read_exports(args.in_dir)  # the one read: marks and checks use these bytes
         verdicts = smoke = None
         if args.root is not None:
-            verdicts, smoke = _verdict_layers(args.root, args.in_dir)
+            verdicts = figures.verdict_layers(args.root, ex)
+            smoke = figures.smoke_logs(args.root)
         figs = figures.build(
             ex, predictions=frozen.load_predictions(), verdicts=verdicts, smoke=smoke
         )

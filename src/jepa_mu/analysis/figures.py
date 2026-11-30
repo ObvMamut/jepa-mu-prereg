@@ -24,11 +24,11 @@ As in the scorecard, every statistic belongs to the module that computes it (X0.
 come from the scorecard's exports (``grid.csv``, ``benefit.csv``, ``predictors.csv``), read with
 their headers checked against the package's own column constants. The verdict layers (the H1
 summary, H2's balanced accuracies, H3, H4's links, H5, anchor OK) come from a
-``scorecard.Verdicts``, passed in (``tools/figures.py --root`` evaluates it from the same root
-that wrote the exports and refuses exports that are not what that root regenerates). Nothing here
-compares a statistic with a threshold or recomputes a CI. The one number computed here is the
-Arm P and Arm S mean accuracy of F2's floor panel, which the exports do not carry; it uses
-``stats.arm_mean`` (benefit's own mean) and is checked against the exported Δ to 1e-9.
+``scorecard.Verdicts``, passed in. ``verdict_layers`` evaluates it from a root and binds it twice:
+to the exact export bytes the marks are drawn from, and to the committed ``scorecard.md``.
+Nothing here compares a statistic with a threshold or recomputes a CI. The one number computed
+here is the Arm P and Arm S mean accuracy of F2's floor panel, which the exports do not carry; it
+uses ``stats.arm_mean`` (benefit's own mean) and is checked against the exported Δ to 1e-9.
 
 What each figure keeps
 ----------------------
@@ -52,6 +52,7 @@ import io
 import itertools
 import math
 import re
+import tempfile
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -60,7 +61,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from jepa_mu.analysis import benefit, scorecard, stats
+from jepa_mu.analysis import benefit, p1, scorecard, stats
 from jepa_mu.analysis.frozen import (
     DOMAIN_ORDER,
     H1_RHO_DOM,
@@ -72,6 +73,7 @@ from jepa_mu.analysis.frozen import (
 from jepa_mu.analysis.robustness import CONTROLS
 from jepa_mu.analysis.secondary import BACKBONES, COMPONENTS, T_B_ORDER, AnchorResult
 from jepa_mu.mediators.snapshots import Snapshot
+from jepa_mu.runner.p1 import SMOKE_RUN_IDS, SMOKE_SUFFIXES
 from jepa_mu.runner.plan import GRID_ANCHORS
 from jepa_mu.utils.log import atomic_write_bytes, encode_csv_line
 
@@ -183,12 +185,15 @@ class Figure:
 
 @dataclass(frozen=True)
 class Exports:
-    """The scorecard's three exports, rows as strings, headers checked; ``digests`` holds each
-    file's sha256 (12 hex) for the snippets' headers."""
+    """The scorecard's three exports, rows as strings, headers checked. ``raw`` holds the exact
+    bytes the rows were parsed from: ``verdict_layers`` compares those bytes, never a second read
+    of the folder, so the marks and the check are one read. ``digests`` holds each file's sha256
+    (12 hex) for the snippets' headers."""
 
     grid: tuple[Mapping[str, str], ...]
     benefit: tuple[Mapping[str, str], ...]
     predictors: tuple[Mapping[str, str], ...]
+    raw: Mapping[str, bytes]
     digests: Mapping[str, str]
 
 
@@ -206,11 +211,14 @@ def _parse(name: str, data: bytes) -> tuple[Mapping[str, str], ...]:
         if len(cells) != len(want):
             raise ValueError(f"{name}:{n}: {len(cells)} cells, {len(want)} columns")
         rows.append(MappingProxyType(dict(zip(want, cells, strict=True))))
+    if not rows:  # every export has a row per run or cell; an empty one is a failed write
+        raise ValueError(f"{name}: no data row (re-run the scorecard)")
     return tuple(rows)
 
 
 def exports_from_bytes(data: Mapping[str, bytes]) -> Exports:
-    """The exports from their bytes (``{file name: bytes}``), headers checked."""
+    """The exports from their bytes (``{file name: bytes}``), headers checked; refuses a file
+    with no data row."""
     missing = [n for n in EXPORT_COLUMNS if n not in data]
     if missing:
         raise ValueError(f"missing export(s): {missing}")
@@ -218,6 +226,7 @@ def exports_from_bytes(data: Mapping[str, bytes]) -> Exports:
         grid=_parse("grid.csv", data["grid.csv"]),
         benefit=_parse("benefit.csv", data["benefit.csv"]),
         predictors=_parse("predictors.csv", data["predictors.csv"]),
+        raw=MappingProxyType({n: bytes(data[n]) for n in EXPORT_COLUMNS}),
         digests=MappingProxyType(
             {n: hashlib.sha256(data[n]).hexdigest()[:_DIGEST] for n in EXPORT_COLUMNS}
         ),
@@ -226,7 +235,7 @@ def exports_from_bytes(data: Mapping[str, bytes]) -> Exports:
 
 def read_exports(in_dir: Path) -> Exports:
     """``grid.csv``, ``benefit.csv`` and ``predictors.csv`` from ``in_dir`` (the scorecard's
-    ``results/``), headers checked."""
+    ``results/``), headers checked. Each file is read once; every later step uses these bytes."""
     data = {}
     for name in EXPORT_COLUMNS:
         path = Path(in_dir) / name
@@ -236,6 +245,64 @@ def read_exports(in_dir: Path) -> Exports:
             )
         data[name] = path.read_bytes()
     return exports_from_bytes(data)
+
+
+# --------------------------------------------------------------------------- the verdict layers
+
+
+def verdict_layers(root: Path, ex: Exports) -> scorecard.Verdicts:
+    """The scorecard's verdicts for the exports ``ex``, evaluated from ``root`` exactly as the
+    final scorecard evaluates them (``scorecard.load_inputs`` + ``evaluate``), and bound twice:
+
+    1. the exports regenerated from ``root`` (into a temporary folder, never into ``results/``)
+       must be byte-identical to ``ex.raw``, the bytes the marks are drawn from. Comparing
+       against those bytes, not a second read of the folder, means a scorecard that rewrites
+       ``results/`` meanwhile cannot slip fresh verdicts beside stale marks;
+    2. the report those verdicts render must be byte-identical to the committed
+       ``root/results/scorecard.md``, so every verdict layer is the one the paper reports, not a
+       re-derivation by code changed since (the final render records no time).
+
+    Raises ``ValueError`` on either mismatch: re-run the scorecard, then the figures. Runs every
+    bootstrap the scorecard runs (CPU only)."""
+    root = Path(root)
+    results = root / "results"
+    inputs = scorecard.load_inputs(
+        results_csv=results / "results.csv",
+        cells_csv=results / "cells.csv",
+        runs_root=root / "runs",
+        configs=root / "configs",
+    )
+    with tempfile.TemporaryDirectory(prefix="jepa-figures-") as tmp:
+        scorecard.exports(inputs, Path(tmp))
+        for name in EXPORT_COLUMNS:
+            if (Path(tmp) / name).read_bytes() != ex.raw[name]:
+                raise ValueError(
+                    f"the {name} the figures read is not the {name} that {root} regenerates: "
+                    "re-run the scorecard so the marks and the verdicts come from one grid"
+                )
+    verdicts = scorecard.evaluate(inputs)
+    committed = results / scorecard.SCORECARD
+    if not committed.is_file():
+        raise ValueError(f"{committed}: missing; the verdict layers bind to the committed report")
+    if committed.read_bytes() != scorecard.render(verdicts, inputs, interim=None).encode("utf-8"):
+        raise ValueError(
+            f"{committed} is not the report these verdicts render: the code or the inputs changed "
+            "since it was written; re-run the scorecard, then the figures"
+        )
+    return verdicts
+
+
+def smoke_logs(root: Path) -> dict[str, list[Snapshot]]:
+    """The smoke pair's snapshots, ``{run suffix: snapshots}``, from ``root/runs/<run>/`` (F8's
+    left panel). Refuses a run with no snapshot."""
+    out = {}
+    for suffix, run_id in zip(SMOKE_SUFFIXES, SMOKE_RUN_IDS, strict=True):
+        path = Path(root) / "runs" / run_id / scorecard.MEDIATORS
+        snaps = p1.read_snapshots(path)
+        if not snaps:
+            raise ValueError(f"{path}: no snapshots for the smoke pair's -{suffix} run")
+        out[suffix] = list(snaps)
+    return out
 
 
 # --------------------------------------------------------------------------- reading cells
@@ -1688,8 +1755,9 @@ def build(
 
 
 def _preview(figs: Sequence[Figure]) -> str:
-    """A standalone document with one page per figure: ``pdflatex figures-preview.tex`` in the
-    output folder checks that every snippet compiles."""
+    """A standalone document with one page per figure, to check that every snippet compiles. Run
+    ``pdflatex -output-directory=<elsewhere> figures-preview.tex`` from the output folder: its
+    ``.aux``/``.log``/``.pdf`` left there would make the next ``write`` refuse the folder."""
     inputs = "".join(f"\\input{{{f.stem}.tex}}\n" for f in figs)
     return (
         "% figures-preview.tex: generated by tools/figures.py; one page per figure.\n"
