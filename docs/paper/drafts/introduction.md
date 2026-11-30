@@ -24,7 +24,7 @@ with neither key nor † is in the survey without one. Every ID below was re-fet
 Atom API on 2026-11-30, in one request at 08:46Z and, for 2103.06944, a second one at 08:57Z
 (UTC). Every fetched title matches its bib entry or the title recorded in `review-r1.md` §1,
 and 2610.02344 is still v1. Each use was checked against the fetched abstract. All but one ID are in `review-r1.md` §1. The exception is 2609.35473 (†),
-cited from its fetched abstract only; the full-text read that gate 4 left open has not been done.
+cited here from its fetched abstract. The full-text read that gate 4 left open was done on 2026-11-30 (`related-work-addendum-2026-11-30.md`). It confirms this use: the paper's statistic is read from trained encoders, it predicts CER rather than benefit over scratch, and its "benefit" means the choice of pretraining data.
 
 ---
 
