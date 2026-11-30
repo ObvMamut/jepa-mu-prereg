@@ -631,9 +631,15 @@ under two readings:
 - **E5-E:** the share on an efficiency core.
 
 **Reported:**
-- the number of Arm S runs whose stop epoch or primary checkpoint would change, per domain;
-- for cells where any changes, Δ recomputed with the earlier Arm S checkpoint, beside the
-  primary Δ.
+- the number of Arm S runs (finals and LR-sweep points) whose stop epoch or primary checkpoint
+  would change, per domain;
+- for cells where any changes:
+  - Δ recomputed with the earlier Arm S checkpoint, beside the primary Δ, where that checkpoint
+    was kept;
+  - where checkpoint GC (§9.6) did not keep it, the Arm S validation metric at the earlier stop
+    epoch, read from `train_log.csv`, as a labelled proxy. No probe is re-run. (Correction made
+    2026-11-30 before any result, after the Methods consolidation found that the earlier
+    checkpoint is not generally kept.)
 
 The core placement of Arm P's trainer thread is sampled during the grid (`ps -L -o psr`), as an
 engineering fact. It decides which reading is the realistic one.
@@ -647,8 +653,9 @@ threads were on P-core CPUs (0–11; `/sys/devices/cpu_core/cpus` = 0-11, `cpu_a
 **Reading rule, fixed now:**
 - If E5-P changes no Arm S checkpoint, the bias is reported as bounded and immaterial.
 - If it changes some, the affected cells' Δ under the earlier checkpoint is reported as a
-  labelled sensitivity. The text states the direction: the primary Δ understates P's advantage
-  in those cells.
+  labelled sensitivity, or the validation-metric proxy where that checkpoint was not kept. The
+  text states the direction: the primary Δ is biased downward, against Arm P, in those cells,
+  whatever Δ's sign.
 - E5 never changes a verdict and never replaces the primary Δ.
 - A GPU re-measurement (≤ 2 GPU-h, after P6) runs only if E5-P flags cells and the user
   approves it.
