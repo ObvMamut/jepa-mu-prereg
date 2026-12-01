@@ -50,6 +50,11 @@ a new key of the bib file's `<firstauthor><year><word>` form, which is not yet i
 (2611.04338). The "to our knowledge" claim of §2.5 and the pre-registration count of §2.6
 rest on arXiv searches run the same day; both are given in footnotes.
 
+*Addition of 2026-12-01.* arXiv:2611.02802 (v1, `sprangers2026synforecast`) was re-fetched from
+the arXiv Atom API on 2026-12-01 at 09:42Z (laptop clock) and its one sentence in §2.5 checked
+against the fetched abstract. It is marked † like the other additions. It came up in the
+2026-11-30 scoop triage as not a scoop.
+
 ---
 
 ## 2. Related work
@@ -437,7 +442,12 @@ sequences is another single-domain instance, with a different comparator. It com
 methods at three label budgets, with five seeds and paired bootstrap intervals. Frozen
 self-supervised embeddings from sequence models of about 0.4M parameters, pretrained per
 dataset, rarely improved on a gradient-boosting baseline [arXiv:2611.18914†, `relvas2026much`].
-Our benefit is measured against the same encoder trained from scratch, not against the
+A third single-domain instance comes from forecasting. A synthetic-data prior beat the same
+network trained from scratch at a fixed budget, by up to 34% with a few dozen observations, but
+lost to it at full history at every M4 frequency. None of three pre-specified rescalings of
+history predicted where the sign changed [arXiv:2611.02802†, `sprangers2026synforecast`]. That
+is our question in miniature: whether pretraining helps is a sign that changes across settings,
+and the question is what predicts the change. Our benefit is measured against the same encoder trained from scratch, not against the
 strongest available baseline. It therefore asks a narrower question: whether pretraining helps
 this network, not whether this network is the best tool for the task. Our subsidiary claim is
 scoped against these studies. To our knowledge, ours is the first controlled benefit grid that
