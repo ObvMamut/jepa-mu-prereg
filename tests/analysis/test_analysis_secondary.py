@@ -813,6 +813,11 @@ def test_rd_b9_h4_link_and_mediation_ties():
     assert link(0.8, -TINY) == "fails"
     assert med(0.1 - TINY, 0.0) == "holds"  # informative: < 0.1 excludes the tie
     assert med(0.1 - 0.01, 0.0) == "uninformative"
+    # RD-B7: undefined when rho(mu, d) is NaN, and also when rho(slope, d) is NaN, even where
+    # |rho(mu, d)| < 0.1 would otherwise read uninformative (audit #38).
+    assert med(0.05, math.nan) == "undefined"
+    assert med(math.nan, 0.5) == "undefined"
+    assert med(0.5, math.nan) == "undefined"
 
 
 def test_rd_b9_anchor_bound_tie_is_not_above():

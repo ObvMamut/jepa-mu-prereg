@@ -1326,6 +1326,24 @@ frozen at prereg-v1` to make misuse embarrassing. Branch → action:
 | Mixed / tabular unresolvable | scoped-validity map | no new runs |
 | H3 interaction-dominated | theory-native structural negative | no new runs |
 
+*Row 4's printed label, as built (`analysis/scorecard.py`, `row4_outcome`; Task X102, B3; Flag
+24).* RD-B10 makes row 4 hold whenever H1 and H2 pass and H5 does not pass, falsified **or** not
+supported. The table's parenthetical "(1-epoch diagnostic ties μ)" describes only one of those
+outcomes, so the scorecard prints the label with what actually decided H5:
+
+- **H5 falsified** (some control's one-sided bound ≤ 0, "ties or beats μ", pr:1591): the
+  falsifying controls are named. The parenthetical "1-epoch diagnostic ties μ" is printed iff C6
+  is among them, word for word as above when it is alone (other falsifiers follow it: "C2 also
+  ties or beats μ"). Without C6 the label reads, for example, "H1+H2 pass, H5 fails (C1 ties or
+  beats μ)".
+- **H5 not supported** (no bound ≤ 0, but some control is not beaten by the 0.10 margin, or its
+  comparison is undefined): "H1+H2 pass, H5 not supported (no control ties μ; Δρ̂ below the 0.10
+  margin against C6)". A margin shortfall is not a tie, so "ties" is never printed for it.
+
+*Why:* the prereg ties "one-epoch-diagnostic parity" to C6 alone (pr:1111-1114). A label that
+said the 1-epoch diagnostic tied μ when C1 decided would put a false sentence in the paper. The
+row's condition (RD-B10) and its framing and consequence columns are unchanged.
+
 "Anchor OK" means both anchor cells' early-rank-slope CIs lie above 0 (CI read as in the
 closure's Q2 reading). If the ladder drops `b3`, the one remaining cell decides (user
 decision, 2026-11-18, closure Q5).
@@ -1697,3 +1715,26 @@ rulings. No prereg file, threshold or μ byte changes. RD-D5 is filed in
       unchanged. Red-team: this is the figure that most needs checking against P1's
       measurements. Most of the change in (i), 2.81 of its 3.48 h, is launch overhead at an
       assumed 37.5 s per child, which P1 has not measured yet.
+
+**Added 2026-11-30 (Task X102: the analysis code aligned with the pre-registration).** Source:
+`analysis/scorecard.py` on `fix/analysis-prereg`, and the results-template report's §2 (item B3).
+No prereg file, threshold, filed prediction or frozen reading changes, and no tree row's
+condition changes.
+
+24. **§8.1, tree row 4's printed label (B3).** RD-B10 holds row 4 for any H5 that does not pass,
+    but the table's label says "(1-epoch diagnostic ties μ)", which prereg §5 H5
+    (pr:1111-1114) ties to C6 parity only. The scorecard now prints a label that names the
+    deciding control(s) and keeps the parenthetical only when C6's one-sided bound is ≤ 0
+    (§8.1's as-built note). Red-team: the framing column, "honest demotion: mediator chain is
+    the headline", is still printed when C1–C5 alone decide, or when a margin shortfall does.
+    The prereg's reframe is C6-specific, so no pre-registered framing exists for those cases;
+    that is a question for the paper's outcome map, not for the code. Cost if wrong: one label
+    string.
+
+    *Kept asymmetry (X102 review M1).* The label says C1–C5 "tie or beat μ", but C6 always
+    "ties μ", because it keeps §8.1's words for C6. Both say the same thing, a one-sided
+    bound ≤ 0, so C6 can beat μ outright (say a Δρ̂ of −0.25 with a bound of −0.4) and the
+    label still says "ties". This is the prereg's own reading: pr:1112 calls this branch
+    "one-epoch-diagnostic parity", which is why the code keeps it. Red-team: if the paper's
+    outcome map words this branch, it should say "ties or beats μ", and quote C6's Δρ̂ beside
+    it.

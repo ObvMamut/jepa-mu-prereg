@@ -249,6 +249,10 @@ def benefit_rows() -> list[dict]:
                 "delta_fix": None,
                 "delta_fix_status": "absent: no seed-0 continuation (ladder item 3)",
                 "arm_r_n": 3,
+                # Every Arm S seed plateaued, except on the incomplete cell: there a seed has no
+                # rows and the rest hit the cap, so its flag is undetermined and exports empty
+                # (fix round 1, I1); the figures read that empty value too.
+                **dict.fromkeys(scorecard.BUDGET_CENSORED, None if cell == INCOMPLETE else False),
             }
         )
     return rows
@@ -281,6 +285,8 @@ def predictor_rows() -> list[dict]:
                 "c6_one_epoch_slope": 0.1 * pos[cell] if in_grid or cell in ANCHORS else None,
                 # a cell without its 3 Arm P slopes exports an empty slope (secondary.seed_mean)
                 "early_rank_slope": None if cell == INCOMPLETE else 0.5 + 0.01 * mu,
+                # the realized counts (A2): like the slope, empty without the 3 Arm P logs
+                **dict.fromkeys(scorecard.REALIZED, None if cell == INCOMPLETE else 1.0),
             }
         )
     return rows

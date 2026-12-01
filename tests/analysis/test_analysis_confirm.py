@@ -631,6 +631,33 @@ def test_rd_b9_h1_verdict_at_exact_zero(monkeypatch):
     assert res.band == (lower, lower) and res.mc_fragile is False
 
 
+def test_h1_pass_needs_the_pooled_estimate_above_zero(monkeypatch):
+    """pr:732-734 and pr:756-758 (04 §7.6's H1 row): H1 passes only if the pooled estimate is
+    > 0 AND its CI's lower bound is > 0. A skewed bootstrap can put the percentile lower bound
+    above a point estimate that is <= 0; that is not a pass (Task X102, item A3).
+
+    Full data: ρ_TS = -1, ρ_AU = 19/35 (Σd² = 16), ρ_TAB = 0.6 (Σd² = 48), so two domains reach
+    0.5 and ρ_pooled = (-9 + 6·19/35 + 9·0.6)/24 = -0.0143 <= 0. Every replicate is fixed at
+    ρ* = 0.5 per domain, so the lower bound is 0.5 > 0. Only one domain is <= 0 and the bound is
+    above 0, so neither falsifier holds: not supported."""
+    _fixed_replicates(monkeypatch, lambda dom: 0.5)
+    audio = ranked(by_mu("audio"), [3, 4, 1, 2, 5, 6])
+    tab = ranked(by_mu("tab"), [3, 2, 1, 8, 7, 6, 5, 4, 9])
+    res = confirm.h1([*monotone("ts", -1), *audio, *tab], b=50)
+    assert res.rho_dom["ts"] == -1.0
+    assert abs(res.rho_dom["audio"] - 19 / 35) < 1e-12 and abs(res.rho_dom["tab"] - 0.6) < 1e-12
+    assert abs(res.rho_pooled - (-9 + 6 * 19 / 35 + 9 * 0.6) / 24) < 1e-12
+    assert res.rho_pooled < 0 and res.ci[0] == 0.5  # lower bound > 0 >= estimate
+    assert res.verdict == "not_supported"
+
+    # The verdict rule itself, ties by RD-B9: an estimate tying 0 is not "> 0" either.
+    high = {"ts": 1.0, "audio": 1.0, "tab": 1.0}
+    assert confirm._h1_verdict(high, 0.2, 0.1) == "pass"
+    assert confirm._h1_verdict(high, 1e-17, 0.1) == "not_supported"
+    assert confirm._h1_verdict(high, -0.05, 0.1) == "not_supported"
+    assert confirm._h1_verdict(high, -0.05, 0.0) == "falsified"  # the bound still falsifies
+
+
 def test_h1_band_holds_replicate_values(monkeypatch):
     """Task X10 (the Task 29 review's minor): ``band`` is the pair of sorted replicate values at
     ``order_band``'s two ranks, the MC band on the lower bound itself; ``mc_fragile`` compares
@@ -873,6 +900,32 @@ def test_h2_one_sided_exclusion_never_fires():
     )
     res = confirm.h2(cells, b=50)
     assert dict(res.excluded) == {"tab": "one_sided"} and res.n_resolvable == 8
+
+
+def test_h2_edge_rule_is_checked_before_one_sided():
+    """pr:972-983 numbers the edge rule 3 and the one-sided exclusion 4, and 04 §7.3 applies
+    "the existing rules first and unchanged" (the edge rule), then the one-sided check. When
+    both apply, the reason reported is "edge"; the domain is excluded either way, so only the
+    printed reason can differ, never the verdict (Task X102, item A4)."""
+    tab = dom_cells("tab")
+    rest = [*perfect("ts"), *perfect("audio")]
+    both = {
+        # every filed class positive AND every resolvable cell one true sign
+        "one_true_sign": [h2_cell(c, 1, True) for c in tab],
+        # every filed class positive AND no resolvable cell at all
+        "none_resolvable": [h2_cell(c, 0, True) for c in tab],
+    }
+    # Control: one-sided only (both true signs among the resolvable cells).
+    one_sided = [h2_cell(c, 1 if k % 2 else -1, True) for k, c in enumerate(tab)]
+    ref = confirm.h2([*rest, *one_sided], b=50)
+    assert dict(ref.excluded) == {"tab": "one_sided"}
+    for case, cells in both.items():
+        res = confirm.h2([*rest, *cells], b=50)
+        assert dict(res.excluded) == {"tab": "edge"}, case
+        assert "tab" not in res.ba and "tab" not in res.ci, case
+        # The verdict and what it rests on are those of the one-sided exclusion.
+        assert (res.verdict, res.scored, dict(res.ba)) == (ref.verdict, ref.scored, dict(ref.ba))
+        assert res.verdict == "pass" and res.scored == ("ts", "audio")
 
 
 # --------------------------------------------------------------------------- H2: verdict order

@@ -51,16 +51,21 @@ The tree (RD-B7, RD-B10)
 the table's order. RD-B10 reads each row's condition off the owners' verdict fields:
 
 1. *L1 fails in >= 1 domain (anchor OK)*: some domain's H4 localizing call is the scoping null
-   (its L1 fails) AND anchor OK is true (05:1321). Without anchor OK a failing L1 could be the
-   code's fault, which is exactly what the anchor cells exist to rule out, so the row does not
-   apply and a note says why (anchor OK false, or not evaluable).
+   (its L1 fails) AND anchor OK is true (05:1321). Anchor OK shows that the pipeline reproduces
+   the theory's home-regime behaviour: early-rank-slope CIs above 0 on the CIFAR-100 anchors,
+   the image setting of the source paper's I-JEPA experiments. That reduces, but does not rule out,
+   an implementation fault behind a failing L1 in another domain (the paper's reading: outline
+   B3, Methods §4.1.1; Task X102, C4). Without anchor OK even that is missing, so the row does
+   not apply and a note says why (anchor OK false, or not evaluable).
 2. *L1 holds, L2 fails*: some domain's localizing call is the mechanism null.
 3. *H1+H2 pass, H5 passes*.
 4. *H1+H2 pass, H5 fails*: H5's verdict is not ``pass``, falsified **or** not supported. 05's rows
    split H1+H2-pass on whether H5 passes, and a not-supported H5 means μ did not beat the
-   controls; so every H1+H2-pass outcome reaches exactly one of rows 3 and 4. The row's label
-   stays 05's; under it the scorecard names the control(s) that decided the non-pass
-   (``robustness.deciding_controls``).
+   controls; so every H1+H2-pass outcome reaches exactly one of rows 3 and 4. 05's label adds
+   "(1-epoch diagnostic ties μ)", which is true of only one way to get here, so the printed
+   label is :func:`row4_outcome`'s (Task X102, B3): it names the control(s) that decided the
+   non-pass (``robustness.deciding_controls``) and keeps 05's parenthetical only when C6 ties or
+   beats μ. Under the table a note gives those controls' Δρ̂ and bounds.
 5. *Mixed / tabular unresolvable*: not both H1 and H2 pass (pr:1944: the abstract claims a
    positive result only if both pass, and "everything else is reported as mixed").
 6. *H3 interaction-dominated*: ``H3Result.interaction_dominated`` (σ²_BC > σ²_B + σ²_D, H3's own
@@ -120,7 +125,7 @@ from jepa_mu.analysis import benefit, confirm, frozen, robustness, secondary, st
 from jepa_mu.analysis import results_io as rio
 from jepa_mu.analysis.benefit import AttentiveDelta, CellInput
 from jepa_mu.analysis.confirm import H1Result, H2Result
-from jepa_mu.analysis.frozen import DOMAIN_ORDER
+from jepa_mu.analysis.frozen import DOMAIN_ORDER, H5_MARGIN
 from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
 from jepa_mu.analysis.p1 import read_snapshots
 from jepa_mu.analysis.robustness import CONTROL_COLUMNS, CONTROLS, FracEq, GlobalGate, H5Result
@@ -155,8 +160,35 @@ DELTA_FIX_NO_SEED0 = "absent: no Arm P seed-0 run"
 DELTA_FIX_PARTIAL = "absent: Arm P seed 0's expected rows are incomplete"
 DELTA_FIX_NO_S = "absent: no Arm S run"
 
-BENEFIT_CSV_COLUMNS = (*benefit.BENEFIT_COLUMNS, "delta_fix_status", "arm_r_n")
+# Task X102, A1: "a cell where every S seed hits the cap is flagged as budget-censored"
+# (pr:2031-2032), "flagged in the analysis export" (02 §2.2). The text names cap_S's stop,
+# `compute_cap`; whether Arm S's runaway guard, `hard_ceiling`, also counts as "the cap" it does
+# not settle, so both readings are exported, never one chosen silently. Disclosure only.
+BUDGET_CENSORED: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "budget_censored_cap": frozenset({"compute_cap"}),
+        "budget_censored_cap_or_ceiling": frozenset({"compute_cap", "hard_ceiling"}),
+    }
+)
+BENEFIT_CSV_COLUMNS = (
+    *benefit.BENEFIT_COLUMNS,
+    "delta_fix_status",
+    "arm_r_n",
+    *BUDGET_CENSORED,
+)
 _FILED_PREDICTORS = (MU_COLUMN, "mu_max", "frac_unstable", "frac_unstable_eq")
+# Task X102, A2: prereg §10.5 (pr:1835-1839, 04 §5): the realized unstable-mode count
+# #{i : s_i(t) > κ·s_i(0)} on the centred spectrum, κ = 1 at t = the end of epoch 5, per cell the
+# mean over the 3 Arm P seeds (A48), and the pre-listed secondaries κ = 2 and t = epoch 2:
+# "reported and never promoted". The keys are trajectory_summary's; its fourth count (κ = 2 at
+# t = 2) is not pre-listed, so it is not reported.
+REALIZED: Mapping[str, str] = MappingProxyType(
+    {
+        "realized_unstable_count": "κ = 1, t = epoch 5 (primary)",
+        "realized_unstable_count_k2_t5": "κ = 2, t = epoch 5",
+        "realized_unstable_count_k1_t2": "κ = 1, t = epoch 2",
+    }
+)
 PREDICTOR_COLUMNS = (
     "position",
     "cell_id",
@@ -168,6 +200,7 @@ PREDICTOR_COLUMNS = (
     *CONTROL_COLUMNS.values(),  # C1-C5 as filed (C3 by m, pr:1603)
     "c6_one_epoch_slope",  # C6: the mean over the cell's Arm P seeds (mediators.jsonl)
     "early_rank_slope",  # H4's mediator: the same mean, epochs 0-5
+    *REALIZED,  # the realized counts: the same mean (A48), reported, never promoted (A2)
 )
 
 
@@ -200,7 +233,10 @@ TREE_ROWS: tuple[TreeRow, ...] = (
         "their first GPU run)",
     ),
     TreeRow(
-        "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ)",
+        # RD-B10's condition. 05's label, "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ)",
+        # is true only when C6 ties or beats μ, so the printed label is row4_outcome's
+        # (Task X102, B3).
+        "H1+H2 pass, H5 does not pass",
         "honest demotion: mediator chain is the headline",
         "no new runs",
     ),
@@ -226,6 +262,7 @@ class RunState:
     hfix_diverged: bool  # RD-C2: hfix configured, but train_summary records no hfix.pt
     attentive: bool  # the config's eval.attentive (RD-C6: False once ladder item 2 dropped it)
     missing: int  # expected rows (results_io.expected_rows) not in results.csv
+    stopped_by: str | None  # the primary rows' stop reason (05 §6.2 col 18); None: no such row
 
 
 @dataclass(frozen=True)
@@ -238,6 +275,8 @@ class Inputs:
     runs: Mapping[str, RunState]
     slopes: Mapping[str, tuple[float, ...]]  # early-rank slope per Arm P seed (H4, anchor OK)
     c6: Mapping[str, tuple[float, ...]]  # one-epoch slope per Arm P seed (H5's C6)
+    # REALIZED key -> per Arm P seed count (None: undefined), cells with all 3 seeds' logs
+    realized: Mapping[str, Mapping[str, tuple[int | None, ...]]]
     sidecars: Mapping[str, Mapping]  # run_id -> eval/primary.json, the attentive runs
     delta_fix_status: Mapping[str, str]  # in-grid cell -> one of the DELTA_FIX_* strings
     arm_r_n: Mapping[str, int]  # in-grid cell -> Arm R runs with linear primary rows
@@ -299,7 +338,7 @@ def _run_state(
     sources: list[Path],
 ) -> tuple[RunState, dict | None]:
     """The run's expected-row state and, for an Arm P run, its trajectory summary, with
-    ``rank_slope_e1`` checked against it (G-A16)."""
+    ``rank_slope_e1`` and ``realized_unstable_count`` checked against it (G-A16; X102 M2)."""
     run_dir = runs_root / run_id
     cfg = read_run_config(run_dir / CONFIG, root=configs, cells_csv=cells_csv)
     sources.append(run_dir / CONFIG)
@@ -328,6 +367,7 @@ def _run_state(
         hfix_diverged=diverged,
         attentive=cfg.attentive,
         missing=len(rio.missing_rows(rows, expected)),
+        stopped_by=_primary_stop(run_id, rows),
     )
     if summary is None:
         return state, None
@@ -336,15 +376,36 @@ def _run_state(
         raise ValueError(f"{run_id}: rows in results.csv but no {path} (B R3: the slopes' source)")
     traj = trajectory_summary(read_snapshots(path), int(summary["spe"]))
     sources.append(path)
-    want = format_cell(traj["one_epoch_slope"])
+    # The run-level mediators the rows carry, against the same call recomputed (the eval stage
+    # writes both from it): the slope, and the realized count the exports report (X102 M2).
+    want = {
+        "rank_slope_e1": (format_cell(traj["one_epoch_slope"]), "one_epoch_slope", "B R3"),
+        "realized_unstable_count": (
+            format_cell(traj["realized_unstable_count"]),
+            "realized_unstable_count",
+            "pr:1835-1839",
+        ),
+    }
     for r in rows:
         # R15's empty hfix rows carry no mediators (RD-C2); every other Arm P row does.
-        if r["note"] != "hfix_diverged" and r["rank_slope_e1"] != want:
-            raise ValueError(
-                f"{run_id}: rank_slope_e1 {r['rank_slope_e1']!r} on its {r['checkpoint']} rows, "
-                f"but one_epoch_slope recomputed from {path} is {want!r} (B R3, A G-A16)"
-            )
+        if r["note"] == "hfix_diverged":
+            continue
+        for col, (value, name, where) in want.items():
+            if r[col] != value:
+                raise ValueError(
+                    f"{run_id}: {col} {r[col]!r} on its {r['checkpoint']} rows, but {name} "
+                    f"recomputed from {path} is {value!r} ({where}, A G-A16)"
+                )
     return state, traj
+
+
+def _primary_stop(run_id: str, rows: Sequence[Mapping[str, str]]) -> str | None:
+    """The run's stop reason on its primary rows: one value per (run, checkpoint), as
+    ``results_io`` checks on the way in; None when the run has no primary row."""
+    stops = {r["stopped_by"] for r in rows if r["checkpoint"] == "primary"}
+    if len(stops) > 1:
+        raise ValueError(f"{run_id}: primary rows disagree on stopped_by: {sorted(stops)}")
+    return next(iter(stops), None)
 
 
 def _per_seed(by_seed: Mapping[int, float]) -> tuple[float, ...] | None:
@@ -392,6 +453,7 @@ def load_inputs(
     slot: dict[tuple[str, str, int], RunState] = {}
     early: dict[str, dict[int, float]] = defaultdict(dict)
     one_epoch: dict[str, dict[int, float]] = defaultdict(dict)
+    counts: dict[str, dict[int, Mapping]] = defaultdict(dict)
     for run_id in sorted(by_run):
         state, traj = _run_state(
             run_id,
@@ -408,6 +470,7 @@ def load_inputs(
         if traj is not None:
             early[state.cell_id][state.seed] = traj["early_rank_slope"]
             one_epoch[state.cell_id][state.seed] = traj["one_epoch_slope"]
+            counts[state.cell_id][state.seed] = traj
 
     cells: list[CellInput] = []
     for row in cells_rows:
@@ -459,6 +522,11 @@ def load_inputs(
         sources.append(path)
     slopes = {c: s for c, by in early.items() if (s := _per_seed(by)) is not None}
     c6 = {c: s for c, by in one_epoch.items() if (s := _per_seed(by)) is not None}
+    realized = {
+        c: MappingProxyType({k: tuple(by[s][k] for s in _ARM_SEEDS["jepa"]) for k in REALIZED})
+        for c, by in counts.items()
+        if set(by) == set(_ARM_SEEDS["jepa"])
+    }
     digests = {p.name: sha256_file(p)[:12] for p in (results_csv, cells_csv) if p.exists()}
     return Inputs(
         results=tuple(MappingProxyType(r) for r in results),
@@ -467,6 +535,7 @@ def load_inputs(
         runs=MappingProxyType(runs),
         slopes=MappingProxyType(slopes),
         c6=MappingProxyType(c6),
+        realized=MappingProxyType(realized),
         sidecars=MappingProxyType(sidecars),
         delta_fix_status=MappingProxyType(
             {c.cell_id: _delta_fix_status(c, slot.get((c.cell_id, "jepa", 0))) for c in cells}
@@ -562,6 +631,52 @@ def tree_paths(v: Verdicts) -> list[str]:
     return [row.outcome for row, ok in zip(TREE_ROWS, holds, strict=True) if ok]
 
 
+C6_TIES = "1-epoch diagnostic ties μ"  # 05:1325's parenthetical, kept where it is true
+
+
+def _tie(names: Sequence[str], *, also: bool) -> str:
+    verb = "ties or beats" if len(names) == 1 else "tie or beat"
+    return f"{', '.join(names)} {'also ' if also else ''}{verb} μ"
+
+
+def row4_outcome(h5: H5Result) -> str:
+    """Tree row 4's printed label, true of ``h5`` (Task X102, B3).
+
+    The row holds for any H5 that does not pass (RD-B10); 05's label, "H1+H2 pass, H5 fails
+    (1-epoch diagnostic ties μ)", says why only for one of the ways. So the label names the
+    control(s) that decided the non-pass (``robustness.deciding_controls``):
+
+    * **falsified**: the controls that tie or beat μ (one-sided bound <= 0, pr:1591). The
+      parenthetical "1-epoch diagnostic ties μ" is printed iff C6 is among them, alone as 05
+      words it, with any other such control after it;
+    * **not supported**: no control's bound is <= 0, so nothing ties μ; the label names the
+      controls whose Δρ̂ is below the margin (their bounds are > 0) and those whose comparison
+      is undefined (a NaN Δρ̂ or bound), and says "no control ties μ" only when every bound is
+      defined.
+
+    Raises ``ValueError`` on a pass: row 4 never holds then."""
+    if h5.verdict == "pass":
+        raise ValueError("row 4 holds only when H5 does not pass")
+    decided = robustness.deciding_controls(h5)
+    if h5.verdict == "falsified":
+        c6 = "C6" in decided
+        others = [n for n in decided if n != "C6"]
+        parts = [C6_TIES] if c6 else []
+        if others:
+            parts.append(_tie(others, also=c6))
+        return f"H1+H2 pass, H5 fails ({'; '.join(parts)})"
+    undefined = [n for n in decided if math.isnan(h5.delta_rho[n]) or math.isnan(h5.bound[n])]
+    short = [n for n in decided if n not in undefined]
+    parts = []
+    if not any(math.isnan(h5.bound[n]) for n in CONTROLS):
+        parts.append("no control ties μ")
+    if short:
+        parts.append(f"Δρ̂ below the {H5_MARGIN:.2f} margin against {', '.join(short)}")
+    if undefined:
+        parts.append(f"comparison undefined for {', '.join(undefined)}")
+    return f"H1+H2 pass, H5 not supported ({'; '.join(parts)})"
+
+
 # --------------------------------------------------------------------------- formatting
 
 
@@ -599,6 +714,35 @@ def _ids(ids: Sequence[str]) -> str:
     return ", ".join(ids) if ids else "none"
 
 
+AS_IMPLEMENTED = (
+    (
+        "**#29, H3b ties** (`secondary._backbone_order`): the descending order of the backbone "
+        "effects is compared with `stats.above`, so a gap <= 1e-9 between two backbone effects is a "
+        "tie, and a tie is a mismatch. That applies RD-B9 beyond its scope (a statistic against a "
+        "frozen threshold); the prereg says only that exact float ties are a mismatch."
+    ),
+    (
+        "**#33, H3 degenerate cells** (`secondary.h3`): a complete cell whose pooled SD is exactly 0 "
+        "has no d scale and is left out of the mean squares and of v-bar; a bootstrap replicate in "
+        "which a resampled layout cell has pooled SD 0 is discarded and counted. Both rest on the "
+        "controller ruling of Task 14, not on a frozen reading."
+    ),
+    (
+        "**#56, the mediator slope** (`snapshots.trajectory_summary`, its `window`): a snapshot whose "
+        "centred RankMe is not finite (a fully collapsed embedding) is skipped, and the slope uses "
+        "the remaining points; `early_rank_n_points` logs the count but this report does not "
+        "print it."
+    ),
+    (
+        "**N4, a fourth realized-count combination** (`snapshots.trajectory_summary`, "
+        "`realized_unstable_count_k2_t2`): kappa = 2 at t = 2 is computed beside the pre-listed "
+        "secondaries (kappa = 2 at t = 5, kappa = 1 at t = 2) but is not pre-listed, and this report "
+        "does not print it. If it is ever reported it is exploratory, never promoted; no verdict "
+        "reads it."
+    ),
+)
+
+
 def _header(inputs: Inputs) -> list[str]:
     aid = frozen.AID
     lo = stats.order_band(frozen.B_MAIN, 0.025)
@@ -624,6 +768,11 @@ def _header(inputs: Inputs) -> list[str]:
             "band's two ends is flagged MC-fragile; nothing is decided on the flag."
         ),
         f"- **RD-B9, ties at a threshold**: {frozen.READINGS['RD-B9'].reading}",
+        (
+            "- **As-implemented rules (disclosure only; no verdict changes)**: rules the code "
+            "applies that the prereg and RD-* readings do not state. No verdict reads this list."
+        ),
+        *(f"  - {line}" for line in AS_IMPLEMENTED),
         (
             f"- **Inputs**: {files}; `prereg/predictions-v1.csv` (μ and C1-C5, sha256-checked "
             "against the frozen manifest); `runs/*/mediators.jsonl` (the slopes and C6)."
@@ -718,7 +867,14 @@ def _verdict_table(v: Verdicts) -> list[str]:
 
 def _tree(v: Verdicts) -> list[str]:
     paths = set(tree_paths(v))
-    rows = [[r.outcome, r.framing, r.consequence] for r in TREE_ROWS if r.outcome in paths]
+    row4 = TREE_ROWS[3].outcome
+    # Task X102, B3: row 4's printed label is row4_outcome's, true of the H5 at hand.
+    label = {row4: row4_outcome(v.h5)} if row4 in paths else {}
+    rows = [
+        [label.get(r.outcome, r.outcome), r.framing, r.consequence]
+        for r in TREE_ROWS
+        if r.outcome in paths
+    ]
     out = [
         "## Tree path",
         "",
@@ -734,11 +890,11 @@ def _tree(v: Verdicts) -> list[str]:
     if not rows:
         out.append("| (no row holds) | | |")
     notes = list(v.anchor_notes)
-    if TREE_ROWS[3].outcome in paths:  # RD-B10: name what decided H5's non-pass
+    if row4 in paths:  # RD-B10: name what decided H5's non-pass, with its numbers
         h5 = v.h5
         decided = robustness.deciding_controls(h5)
         notes.append(
-            f"Under “{TREE_ROWS[3].outcome}”: H5 is {_word(h5.verdict)}, decided by "
+            f"Under “{label[row4]}”: H5 is {_word(h5.verdict)}, decided by "
             + "; ".join(
                 f"{n} (Δρ̂ {fmt(h5.delta_rho[n])}, one-sided 90% bound {fmt(h5.bound[n])})"
                 for n in decided
@@ -795,7 +951,12 @@ def _h_sections(v: Verdicts) -> list[str]:
     rows = []
     for d in doms:
         if d in h2.excluded:
-            status = f"excluded ({h2.excluded[d]})"
+            # pr:1234: a one-sided domain is "untestable after G3"; the edge rule keeps its reason.
+            status = (
+                "untestable after G3"
+                if h2.excluded[d] == "one_sided"
+                else f"excluded ({h2.excluded[d]})"
+            )
         elif d in h2.scored:
             status = "scored"
         elif d in h2.ba:
@@ -1073,6 +1234,100 @@ def _benefit_table(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
     ]
 
 
+def s_stops(inputs: Inputs) -> dict[str, dict[int, str | None]]:
+    """Per in-grid cell, ``{seed: primary stop reason}`` over its Arm S runs with rows; a
+    planned seed with no rows is absent (Task X102, A1)."""
+    by_cell: dict[str, dict[int, str | None]] = defaultdict(dict)
+    for r in inputs.runs.values():
+        if r.arm == "sup":
+            by_cell[r.cell_id][r.seed] = r.stopped_by
+    return {c.cell_id: dict(sorted(by_cell[c.cell_id].items())) for c in inputs.cells}
+
+
+def budget_censored(stops: Mapping[int, str | None]) -> dict[str, bool | None]:
+    """The budget-censored flag under each reading of :data:`BUDGET_CENSORED`, over a cell's
+    ``{seed: stop}`` (from :func:`s_stops`). pr:2031 asks whether *every* S seed hit the cap, and
+    the frozen design plans ``S_SEEDS`` (fix round 1, I1):
+
+    * False as soon as one seed stopped at a stop the reading does not count as the cap: that
+      decides it, whatever the missing seeds did;
+    * True only when every planned seed has a stop and each counts as the cap;
+    * otherwise None, undetermined: some planned seed has no rows (or no primary row, which
+      ``results_io`` makes unreachable for Arm S), and every stop present counts as the cap.
+      Exported empty and printed "—", never a silent False; a cell with no Arm S run is None.
+
+    Disclosure only: no verdict and no statistic reads it (pr:2031-2032; Task X102, A1)."""
+    known = {seed: s for seed, s in stops.items() if s is not None}
+    whole = set(_ARM_SEEDS["sup"]) <= set(known)
+    return {
+        col: (False if any(s not in caps for s in known.values()) else True if whole else None)
+        for col, caps in BUDGET_CENSORED.items()
+    }
+
+
+def _tally(stops: Mapping[int, str | None]) -> str:
+    """``stops`` counted, in ``results_io.STOPPED_BY``'s order, then the planned Arm S seeds
+    with no rows: "plateau 1, compute_cap 3, no rows 1"."""
+    counts = defaultdict(int)
+    for s in stops.values():
+        counts[s] += 1
+    order = [s for s in rio.STOPPED_BY if s in counts] + ([None] if None in counts else [])
+    parts = [f"{s or 'no primary row'} {counts[s]}" for s in order]
+    if missing := len(set(_ARM_SEEDS["sup"]) - set(stops)):
+        parts.append(f"no rows {missing}")
+    return ", ".join(parts)
+
+
+def _censoring(inputs: Inputs) -> list[str]:
+    stops = s_stops(inputs)
+    caps = {col: ", ".join(f"`{s}`" for s in sorted(c)) for col, c in BUDGET_CENSORED.items()}
+    rows = []
+    flags = {c.cell_id: budget_censored(stops[c.cell_id]) for c in inputs.cells}
+    for c in inputs.cells:
+        f = flags[c.cell_id]
+        rows.append([c.cell_id, c.domain, _tally(stops[c.cell_id]), *map(fmt, f.values())])
+
+    def cells_at(want: bool | None) -> str:
+        return "; ".join(
+            f"`{col}` {_ids([c.cell_id for c in inputs.cells if flags[c.cell_id][col] is want])}"
+            for col in BUDGET_CENSORED
+        )
+
+    n = len(_ARM_SEEDS["sup"])
+    return [
+        "## Arm S stops and budget censoring (disclosure; enters no verdict)",
+        "",
+        (
+            "A cell where every Arm S seed hits the cap is flagged as budget-censored "
+            "(pr:2031-2032; 02 §2.2): its benefit is measured against an Arm S that the compute "
+            "match stopped, not one that plateaued. The text names cap_S's stop; whether Arm S's "
+            "runaway guard, `hard_ceiling` (3 x the Arm P epoch cap), also counts as the cap it "
+            "does not settle, so both readings are reported (Task X102, A1): "
+            + "; ".join(f"`{col}` counts {caps[col]}" for col in BUDGET_CENSORED)
+            + f". A flag is yes only when all {n} planned Arm S seeds have a stop and each counts "
+            "as the cap, and no as soon as one seed stopped otherwise; while a planned seed has "
+            "no rows and every stop present counts, it is undetermined (—, empty in the export), "
+            "never yes and never no. Both are in `benefit.csv`. No statistic and no verdict "
+            "reads them."
+        ),
+        "",
+        *_table(
+            (
+                "Cell",
+                "Domain",
+                "Arm S stops",
+                *(f"Budget-censored ({' or '.join(sorted(c))})" for c in BUDGET_CENSORED.values()),
+            ),
+            rows,
+        ),
+        "",
+        f"Flagged: {cells_at(True)}.",
+        "",
+        f"Undetermined (an Arm S seed has no rows): {cells_at(None)}.",
+        "",
+    ]
+
+
 def _context(inputs: Inputs, cells: Sequence[CellInput]) -> list[str]:
     """B G9: point estimates, no draws; context only, never an input to H1-H5."""
     ids = {c.cell_id for c in cells}
@@ -1163,8 +1418,10 @@ def render(v: Verdicts | None, tables: Inputs, *, interim: str | None) -> str:
             *_verdict_table(v),
             *_tree(v),
             *_h_sections(v),
+            *_realized(inputs),
             *_sign_table(inputs.cells),
             *_benefit_table(inputs, inputs.cells),
+            *_censoring(inputs),
             *_context(inputs, inputs.cells),
         ]
         return "\n".join(out).rstrip("\n") + "\n"
@@ -1203,6 +1460,49 @@ def _csv(columns: Sequence[str], rows: Sequence[Mapping[str, object]]) -> bytes:
     )
 
 
+def realized_means(inputs: Inputs, cell_id: str) -> dict[str, float | None]:
+    """A cell's realized counts (:data:`REALIZED`), each the mean over its 3 Arm P seeds, a float
+    (A48); None when a seed's count is undefined (its run stopped before epoch t, or a spectrum is
+    non-finite: ``trajectory_summary``) or the cell lacks a seed's log. Reported, never promoted:
+    no verdict reads them (pr:1835-1839; Task X102, A2)."""
+    per = inputs.realized.get(cell_id)
+    out: dict[str, float | None] = {}
+    for k in REALIZED:
+        seeds = None if per is None else per[k]
+        ok = seeds is not None and all(n is not None for n in seeds)
+        out[k] = math.fsum(seeds) / len(seeds) if ok else None
+    return out
+
+
+def _realized(inputs: Inputs) -> list[str]:
+    rows = [
+        [
+            c.cell_id,
+            c.domain,
+            c.row[MU_COLUMN],
+            *map(fmt, realized_means(inputs, c.cell_id).values()),
+        ]
+        for c in inputs.cells
+    ]
+    return [
+        "## Realized unstable-mode count (pre-listed secondary; reported, never promoted)",
+        "",
+        (
+            "The count #{i : s_i(t) > κ·s_i(0)} on the centred medprobe spectrum, i over the "
+            "descending singular values, per cell the mean over its 3 Arm P seeds (prereg §10.5, "
+            "A48), "
+            "recomputed from `mediators.jsonl` by `trajectory_summary`. κ = 1 at the end of "
+            "epoch 5 is the count; κ = 2 and t = epoch 2 are its pre-listed secondaries. "
+            "Reported and never promoted (pr:1835-1839): no verdict reads them. The full "
+            "columns are in `predictors.csv`. — : a seed's count is undefined (its run stopped "
+            "before epoch t, or a spectrum is non-finite), so the cell's mean is not formed."
+        ),
+        "",
+        *_table(("Cell", "Domain", "μ (filed)", *REALIZED.values()), rows),
+        "",
+    ]
+
+
 def _seed_mean(by_cell: Mapping[str, Sequence[float]], cell_id: str) -> float | None:
     """H4's own mean of a cell's 3 Arm P slopes (``secondary.seed_mean``); None without them."""
     return secondary.seed_mean(by_cell[cell_id], cell_id) if cell_id in by_cell else None
@@ -1218,11 +1518,13 @@ def exports(inputs: Inputs, out_dir: Path) -> list[Path]:
     not a value to export as blank."""
     _require_complete_runs(inputs)  # parked ruling 1, before Δ_fix is exported
     out_dir = Path(out_dir)
+    stops = s_stops(inputs)
     ben = [
         {
             **row,
             "delta_fix_status": inputs.delta_fix_status[row["cell_id"]],
             "arm_r_n": inputs.arm_r_n[row["cell_id"]],
+            **budget_censored(stops[row["cell_id"]]),
         }
         for row in benefit.benefit_table(inputs.cells)
     ]
@@ -1234,6 +1536,7 @@ def exports(inputs: Inputs, out_dir: Path) -> list[Path]:
             **{k: filed[r["cell_id"]][k] for k in (*_FILED_PREDICTORS, *CONTROL_COLUMNS.values())},
             "c6_one_epoch_slope": _seed_mean(inputs.c6, r["cell_id"]),
             "early_rank_slope": _seed_mean(inputs.slopes, r["cell_id"]),
+            **realized_means(inputs, r["cell_id"]),
         }
         for r in inputs.cells_rows
     ]

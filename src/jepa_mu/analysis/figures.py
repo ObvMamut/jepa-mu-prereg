@@ -1387,8 +1387,9 @@ CAPTION_F3 = (
     r"leave-one-dataset-out range, report-only) and the size-weighted pooled $\rho$ with its "
     r"95\% nested cluster-bootstrap CI (black). Dashed line: the pre-registered bar "
     rf"$\rho_{{\mathrm{{dom}}}} \ge {H1_RHO_DOM:g}$. H1 passes if at least "
-    rf"{confirm._MIN_DOMAINS} of {len(DOMAIN_ORDER)} domains reach it and the pooled CI's lower "
-    rf"bound is above 0; it is falsified if that bound is at or below 0 or at least "
+    rf"{confirm._MIN_DOMAINS} of {len(DOMAIN_ORDER)} domains reach it and both the pooled "
+    rf"$\rho$ and its CI's lower bound are above 0; it is falsified if that bound is at or "
+    rf"below 0 or at least "
     rf"{confirm._MIN_DOMAINS} domains have $\rho_{{\mathrm{{dom}}}} \le 0$, and is not "
     r"supported otherwise. A flat or falling cloud is the evidence against H1, read the same way."
 )

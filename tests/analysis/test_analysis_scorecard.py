@@ -278,7 +278,7 @@ def test_rd_b10_row4_names_the_deciding_controls(small):
     )
     assert robustness.deciding_controls(falsified) == ("C5",)
     md = scorecard.render(dataclasses.replace(v, h5=falsified), inputs, interim=None)
-    assert ROWS[3] in md and "H5 is falsified, decided by C5 (" in md
+    assert scorecard.row4_outcome(falsified) in md and "H5 is falsified, decided by C5 (" in md
     weak = dataclasses.replace(
         h5, delta_rho=MappingProxyType({**h5.delta_rho, "C4": 0.05}), verdict="not_supported"
     )
@@ -286,6 +286,81 @@ def test_rd_b10_row4_names_the_deciding_controls(small):
     md = scorecard.render(dataclasses.replace(v, h5=weak), inputs, interim=None)
     assert "H5 is not supported, decided by C4 (Δρ̂ 0.0500" in md
     assert robustness.deciding_controls(h5) == ()
+
+
+def _h5(h5, verdict, *, bound=None, delta=None):
+    """``h5`` with some controls' bounds or Δρ̂ replaced, and the verdict they imply."""
+    return dataclasses.replace(
+        h5,
+        bound=MappingProxyType({**h5.bound, **(bound or {})}),
+        delta_rho=MappingProxyType({**h5.delta_rho, **(delta or {})}),
+        verdict=verdict,
+    )
+
+
+C6_TIES = "1-epoch diagnostic ties μ"  # 05:1325's parenthetical
+
+
+def test_row4_label_names_what_decided_h5(small):
+    """Task X102, B3. Row 4 still holds for any H5 that does not pass (RD-B10's condition,
+    unchanged), but its printed label is true of the H5 at hand: it names the control(s) that
+    decided the non-pass, and says "1-epoch diagnostic ties μ" only when C6 is among the
+    controls that tie or beat μ (bound <= 0). A margin shortfall is no tie."""
+    inputs, v = small
+    h5 = v.h5
+    assert all(b > 0 for b in h5.bound.values())  # the constructed pass: no tie anywhere
+    nan = float("nan")
+    cases = [
+        # C6 alone ties or beats μ: 05's own label, word for word.
+        (
+            _h5(h5, "falsified", bound={"C6": -0.02}),
+            "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ)",
+        ),
+        # C1-C5 only: named, and no claim about the 1-epoch diagnostic.
+        (_h5(h5, "falsified", bound={"C1": -0.01}), "H1+H2 pass, H5 fails (C1 ties or beats μ)"),
+        (
+            _h5(h5, "falsified", bound={"C3": 0.0, "C1": -0.01}),
+            "H1+H2 pass, H5 fails (C1, C3 tie or beat μ)",
+        ),
+        # C6 with another control.
+        (
+            _h5(h5, "falsified", bound={"C6": -0.02, "C2": -0.03}),
+            "H1+H2 pass, H5 fails (1-epoch diagnostic ties μ; C2 also ties or beats μ)",
+        ),
+        # A margin shortfall without a tie, on C6 and on C4: not supported, no "ties".
+        (
+            _h5(h5, "not_supported", delta={"C6": 0.05}),
+            (
+                "H1+H2 pass, H5 not supported (no control ties μ; Δρ̂ below the 0.10 margin "
+                "against C6)"
+            ),
+        ),
+        (
+            _h5(h5, "not_supported", delta={"C4": 0.05}),
+            (
+                "H1+H2 pass, H5 not supported (no control ties μ; Δρ̂ below the 0.10 margin "
+                "against C4)"
+            ),
+        ),
+        # An undefined comparison: named as such, and no "no control ties μ" claim for it.
+        (
+            _h5(h5, "not_supported", bound={"C5": nan}, delta={"C6": 0.05}),
+            (
+                "H1+H2 pass, H5 not supported (Δρ̂ below the 0.10 margin against C6; "
+                "comparison undefined for C5)"
+            ),
+        ),
+    ]
+    for new, label in cases:
+        nv = dataclasses.replace(v, h5=new)
+        assert scorecard.tree_paths(nv) == [ROWS[3]], label  # RD-B10: the row still holds
+        md = scorecard.render(nv, inputs, interim=None)
+        assert (C6_TIES in md) == ("C6" in robustness.deciding_controls(new) and "fails" in label)
+        assert f"| {label} | {scorecard.TREE_ROWS[3].framing} |" in md, label
+    for new, label in cases:
+        assert scorecard.row4_outcome(new) == label
+    with pytest.raises(ValueError, match="pass"):
+        scorecard.row4_outcome(h5)  # row 4 never holds on a pass
 
 
 def test_rd_b10_anchor_selection(small):
@@ -510,6 +585,111 @@ def test_exports_regenerated_not_read(small, tmp_path):
     assert {"var_d_boot", "var_delta_boot", "delta_fix_status", "arm_r_n"} <= set(head)
 
 
+# --------------------------------------------------------------------------- disclosures (X102)
+
+CAP, EITHER = "budget_censored_cap", "budget_censored_cap_or_ceiling"
+
+
+def _set_s_stops(paths: sg.GridPaths, stops: dict[str, tuple[str, ...]]) -> None:
+    """Rewrite ``stopped_by`` on every row of each listed cell's Arm S runs, seed by seed."""
+    rows = sg.read_csv(paths.results_csv)
+    for r in rows:
+        if r["arm"] == "sup" and r["cell_id"] in stops:
+            r["stopped_by"] = stops[r["cell_id"]][int(r["train_seed"])]
+    sg.write_csv(paths.results_csv, rows)
+
+
+def test_budget_censored_flag_is_exported_under_both_readings(grid, small, tmp_path):
+    """Task X102, A1. pr:2031-2032 and 02:483-486: a cell where every Arm S seed stopped at the
+    compute cap is flagged as budget-censored in the analysis export. The text does not settle
+    whether ``hard_ceiling`` counts as "the cap", so both readings are exported, in benefit.csv,
+    and printed. A disclosure only: the verdicts are those of the unedited grid."""
+    cap5, ceil5 = ("compute_cap",) * 5, ("hard_ceiling",) * 5
+    stops = {
+        "forda__b1": cap5,  # every S seed at the cap: flagged under both readings
+        "forda__b3": ceil5,  # every S seed at the ceiling: only the inclusive reading
+        "elecdev__b1": ("compute_cap",) * 3 + ("hard_ceiling",) * 2,  # a mix: inclusive only
+        "elecdev__b2": ("compute_cap",) * 4 + ("plateau",),  # one plateaued: neither
+    }
+    want = {
+        "forda__b1": (True, True),
+        "forda__b3": (False, True),
+        "elecdev__b1": (False, True),
+        "elecdev__b2": (False, False),
+    }
+    paths = copy_grid(grid, tmp_path / "root")
+    _set_s_stops(paths, stops)
+    inputs = load(paths)
+    out = tmp_path / "exports"
+    out.mkdir()
+    scorecard.exports(inputs, out)
+    ben = {r["cell_id"]: r for r in sg.read_csv(out / "benefit.csv")}
+    assert len(ben) == 24
+    for cell, row in ben.items():
+        cap, either = want.get(cell, (False, False))  # every other cell plateaued
+        assert (row[CAP], row[EITHER]) == (str(cap), str(either)), cell
+    # Printed too, with the readings named, as a disclosure.
+    md = scorecard.render(small[1], inputs, interim=None)
+    assert "## Arm S stops and budget censoring (disclosure; enters no verdict)" in md
+    assert "| forda__b1 | ts | compute_cap 5 | yes | yes |" in md
+    assert "| forda__b3 | ts | hard_ceiling 5 | no | yes |" in md
+    assert "| elecdev__b1 | ts | compute_cap 3, hard_ceiling 2 | no | yes |" in md
+    assert "| elecdev__b2 | ts | plateau 1, compute_cap 4 | no | no |" in md
+    assert "| pendigits__b1 | ts | plateau 5 | no | no |" in md
+    # No S run at all: neither reading is defined.
+    assert scorecard.budget_censored({}) == {CAP: None, EITHER: None}
+    # Never a verdict: the edited grid evaluates exactly as the unedited one.
+    assert repr(scorecard.evaluate(inputs, b=20)) == repr(scorecard.evaluate(small[0], b=20))
+
+
+def test_budget_censored_flag_needs_every_planned_s_seed(grid, small, tmp_path):
+    """Task X102 fix round 1, I1. pr:2031 quantifies over every S seed, and the frozen design
+    plans five (``g3_cost.S_SEEDS``). So the flag is True only when all five planned seeds have
+    a stop and each counts as the cap; False as soon as one present seed stopped otherwise,
+    whatever the missing seeds did; and undetermined (None: exported empty, printed "—"), never
+    True and never a silent False, while seeds are missing and every present one counts."""
+    planned = scorecard._ARM_SEEDS["sup"]
+    assert planned == (0, 1, 2, 3, 4)
+    bc = scorecard.budget_censored
+    at_cap = dict.fromkeys(planned, "compute_cap")
+    assert bc(at_cap) == {CAP: True, EITHER: True}  # all five at the cap
+    for present in ((0, 1, 2), (0,), (1, 2, 3, 4)):  # missing seeds, the rest at the cap
+        assert bc({s: "compute_cap" for s in present}) == {CAP: None, EITHER: None}, present
+    stops = {0: "compute_cap", 1: "compute_cap", 2: "compute_cap", 3: "plateau"}
+    assert bc(stops) == {CAP: False, EITHER: False}  # seed 4 missing, seed 3 plateaued
+    # Each reading decides on its own: a ceiling stop is "otherwise" for the cap reading only.
+    assert bc({0: "hard_ceiling", 1: "compute_cap"}) == {CAP: False, EITHER: None}
+    assert bc({**at_cap, 4: "hard_ceiling"}) == {CAP: False, EITHER: True}
+
+    # End to end: forda__b1 has all five at the cap; forda__b2 seeds 0-2 at the cap and 3-4
+    # never ran; elecdev__b3 seeds 0-2 at the cap, seed 3 plateaued and seed 4 never ran.
+    paths = copy_grid(grid, tmp_path / "root")
+    cap5 = ("compute_cap",) * 5
+    _set_s_stops(
+        paths,
+        {
+            "forda__b1": cap5,
+            "forda__b2": cap5,
+            "elecdev__b3": ("compute_cap",) * 3 + ("plateau",) * 2,
+        },
+    )
+    gone = {("forda__b2", "3"), ("forda__b2", "4"), ("elecdev__b3", "4")}
+    drop_rows(paths, lambda r: not (r["arm"] == "sup" and (r["cell_id"], r["train_seed"]) in gone))
+    inputs = load(paths)
+    out = tmp_path / "exports"
+    out.mkdir()
+    scorecard.exports(inputs, out)
+    ben = {r["cell_id"]: r for r in sg.read_csv(out / "benefit.csv")}
+    assert (ben["forda__b1"][CAP], ben["forda__b1"][EITHER]) == ("True", "True")
+    assert (ben["forda__b2"][CAP], ben["forda__b2"][EITHER]) == ("", "")
+    assert (ben["elecdev__b3"][CAP], ben["elecdev__b3"][EITHER]) == ("False", "False")
+    md = scorecard.render(small[1], inputs, interim=None)
+    assert "| forda__b1 | ts | compute_cap 5 | yes | yes |" in md
+    assert "| forda__b2 | ts | compute_cap 3, no rows 2 | — | — |" in md
+    assert "| elecdev__b3 | ts | plateau 1, compute_cap 3, no rows 1 | no | no |" in md
+    assert "Undetermined (an Arm S seed has no rows): `budget_censored_cap` forda__b2;" in md
+
+
 # --------------------------------------------------------------------------- parked rulings
 
 
@@ -608,6 +788,47 @@ def test_readings_disclosed_from_the_registry(small, monkeypatch, rid):
         assert real[rid].reading not in md
 
 
+def test_h2_one_sided_exclusion_is_worded_untestable_after_g3(small):
+    """Audit #24: pr:1234 words a one-sided exclusion "untestable after G3". The edge rule keeps
+    its own reason (it is outcome-based, so "after G3" would be wrong for it)."""
+    inputs, v = small
+    h2 = v.h2
+    one_sided = dataclasses.replace(
+        h2,
+        scored=tuple(d for d in h2.scored if d != "tab"),
+        excluded=MappingProxyType({"tab": "one_sided"}),
+    )
+    md = scorecard.render(dataclasses.replace(v, h2=one_sided), inputs, interim=None)
+    assert "untestable after G3" in md and "excluded (one_sided)" not in md
+    edge = dataclasses.replace(one_sided, excluded=MappingProxyType({"tab": "edge"}))
+    md = scorecard.render(dataclasses.replace(v, h2=edge), inputs, interim=None)
+    assert "excluded (edge)" in md and "untestable after G3" not in md
+
+
+DISCLOSED_RULES = (
+    ("#29", "secondary._backbone_order", "1e-9", "RD-B9"),
+    ("#33", "secondary.h3", "pooled SD", "bootstrap replicate"),
+    ("#56", "snapshots.trajectory_summary", "RankMe", "not finite"),
+    ("N4", "realized_unstable_count_k2_t2", "never promoted", "kappa = 2"),
+)
+
+
+def test_header_discloses_the_as_implemented_rules(small):
+    """X103: the scorecard header states #29, #33, #56 and N4 with their code anchors, in the
+    final report and in the interim peek (both print the header). Disclosure only."""
+    inputs, v = small
+    reports = [
+        scorecard.render(v, inputs, interim=None),
+        scorecard.render(None, inputs, interim="p2"),
+    ]
+    for md in reports:
+        head = md.split("## Frozen analysis keys", 1)[1].split("\n## ", 1)[0]
+        assert "As-implemented rules (disclosure only; no verdict changes)" in head
+        for tag, anchor, *phrases in DISCLOSED_RULES:
+            assert tag in head and anchor in head, tag
+            assert all(p in head for p in phrases), tag
+
+
 def test_tree_readings_cite_their_owner():
     """X0.2: RD-B7 and RD-B10 name this module as an owner, and their IDs are at its code."""
     text = Path(scorecard.__file__).read_text(encoding="utf-8")
@@ -615,3 +836,78 @@ def test_tree_readings_cite_their_owner():
         assert "analysis/scorecard.py" in READINGS[rid].owners, rid
         assert rid in text, rid
     assert "def tree_paths" in text
+
+
+REALIZED = (
+    "realized_unstable_count",
+    "realized_unstable_count_k2_t5",
+    "realized_unstable_count_k1_t2",
+)
+
+
+def _rewrite_snapshots(path: Path, snaps: list[dict]) -> None:
+    path.write_text("".join(sg.canonical_json(s) for s in snaps), encoding="utf-8")
+
+
+def test_realized_unstable_count_reported_never_promoted(grid, small, tmp_path):
+    """Task X102, A2. Prereg §10.5 (pr:1835-1839): the per-cell realized unstable-mode count
+    (κ = 1 at the end of epoch 5, the mean over the 3 Arm P seeds, A48) and the pre-listed
+    secondaries κ = 2 and t = epoch 2 "are reported and never promoted". All three come from
+    ``mediators.jsonl`` through ``trajectory_summary`` (the eval stage writes the primary's
+    ``results.csv`` column from the same call); they are exported in predictors.csv and printed,
+    and no verdict reads them.
+
+    The fixture's centred spectra are (4 + 0.1k, 2, 1, 0.5) at step k (4 steps per epoch): at
+    epochs 5 and 2 only the top value exceeds its step-0 value (count 1), and never twice it
+    (count 0)."""
+    inputs, v = small
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    scorecard.exports(inputs, plain)
+    pred = {r["cell_id"]: r for r in sg.read_csv(plain / "predictors.csv")}
+    for cell in (*sg.GRID, B1, B3):
+        assert [pred[cell][k] for k in REALIZED] == ["1.0", "0.0", "1.0"], cell
+
+    # sc35__b2: seed 1's epoch-5 spectrum grows (count 2 at κ = 1, 1 at κ = 2); seed 2 loses its
+    # epoch-2 snapshot, so its t = 2 count, and the cell's mean, are undefined. RankMe is
+    # untouched and epoch 2 lies outside the one-epoch window, so rank_slope_e1 still matches.
+    paths = copy_grid(grid, tmp_path / "root")
+    runs = {k: paths.runs_root / f"p4-sc35-b2-jepa-s{k}" / "mediators.jsonl" for k in (1, 2)}
+    snaps = sg.snapshot_lines(runs[1])
+    assert snaps[20]["step"] == 20
+    snaps[20]["sv_c"] = [9.0, 2.5, 1.0, 0.5]
+    _rewrite_snapshots(runs[1], snaps)
+    snaps = sg.snapshot_lines(runs[2])
+    assert snaps[8]["step"] == 8
+    _rewrite_snapshots(runs[2], snaps[:8] + snaps[9:])
+    rows = sg.read_csv(paths.results_csv)
+    for r in rows:  # the primary count's results.csv column, as the eval stage would write it
+        if r["run_id"] == "p4-sc35-b2-jepa-s1":
+            r["realized_unstable_count"] = "2"
+    sg.write_csv(paths.results_csv, rows)
+    edited = load(paths)
+    out = tmp_path / "edited"
+    out.mkdir()
+    scorecard.exports(edited, out)
+    row = {r["cell_id"]: r for r in sg.read_csv(out / "predictors.csv")}["sc35__b2"]
+    assert float(row["realized_unstable_count"]) == pytest.approx(4 / 3, abs=1e-15)
+    assert float(row["realized_unstable_count_k2_t5"]) == pytest.approx(1 / 3, abs=1e-15)
+    assert row["realized_unstable_count_k1_t2"] == ""
+    md = scorecard.render(v, edited, interim=None)
+    assert "## Realized unstable-mode count (pre-listed secondary; reported, never promoted)" in md
+    mu = sg.PRED["sc35__b2"]["unstable_count"]
+    assert f"| sc35__b2 | audio | {mu} | 1.3333 | 0.3333 | — |" in md
+    assert f"| elecdev__b1 | ts | {sg.PRED['elecdev__b1']['unstable_count']} | 1.0000 |" in md
+
+    # Never promoted: the verdicts never read the counts (an Inputs without them evaluates).
+    assert scorecard.evaluate(dataclasses.replace(inputs, realized=None), b=20).h1.verdict
+
+    # One record (fix round 1, M2): a results.csv count that disagrees with the count
+    # recomputed from mediators.jsonl (a stale eval stage, a hand-repaired row) is refused, as a
+    # disagreeing rank_slope_e1 is, so predictors.csv and results.csv cannot quote two counts.
+    for r in rows:
+        if r["run_id"] == "p4-sc35-b2-jepa-s1":
+            r["realized_unstable_count"] = "1"  # the count before the spectrum grew
+    sg.write_csv(paths.results_csv, rows)
+    with pytest.raises(ValueError, match=r"p4-sc35-b2-jepa-s1: realized_unstable_count '1'"):
+        load(paths)
