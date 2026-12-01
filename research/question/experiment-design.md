@@ -258,7 +258,7 @@ Arm P against "any features at all," cf. 2610.32067's random-init controls).
 
 **Primary endpoint:** frozen linear probe (+BN in the probe head — 2304.03456, 2407.12210)
 at a **fixed, pre-registered layer** (final encoder block output, mean-pooled over tokens),
-3 probe seeds, sub-minute per fit at our scale (2501.18452). Why fixed:
+3 probe seeds. A probe fit is cheap: a published CIFAR-10/100 protocol (500 epochs of linear classification on frozen ResNet-18 features) reports under one minute on one GPU (2501.18452, App. B.3), and ours run on CPU (04 §2). *[Wording corrected 2026-11-30 after a full-text check: the source gives no figure "at our scale".]* Why fixed:
 validation-selected probe layers reverse readings (2610.32067).
 **Secondary endpoints:** kNN (k ∈ {10, 20, 200}, cosine — no tunable training, 2407.12210);
 attentive-probe delta reported once per domain (linear probes understate patch-local models

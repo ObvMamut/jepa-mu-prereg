@@ -57,7 +57,7 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["third_party", "docs/audits/scripts", "docs/superpowers/phase2-prep/digests", "results/determinism"]  # verbatim audit evidence (docs/audits/scripts/README.md), the Phase-2 spec digests, and the verbatim determinism-measurement scripts (results/determinism/*/)
+extend-exclude = ["third_party", "docs/audits/scripts", "docs/superpowers/phase2-prep/digests", "results/determinism", "docs/paper"]  # verbatim audit evidence (docs/audits/scripts/README.md), the Phase-2 spec digests, the verbatim determinism-measurement scripts (results/determinism/*/), and the paper's evidence and build scripts (docs/paper: e3_redraw.py has a pre-run sha256 and must stay byte-identical)
 
 # tools/bench_gpu.py is the user's GPU benchmark, kept verbatim: ignore a style-only rule
 # (PLR0402, `import torch.nn as nn`) there instead of editing benchmark code.

@@ -98,7 +98,7 @@ higher document, it says so in a flag.
 | μ_kℓ | r_k · t_ℓ (D1) |
 | U | {(k, ℓ) : μ_kℓ > 1} — the unstable modes; \|U\| is the primary statistic |
 | g | predictor init gain: both D6 maps multiplied by g, so s scales by g² and t by 1/g². g = 1 everywhere except the smoke init-gain grid (D6, D13) |
-| s_eq, t_eq | the I.8 readout: s rescaled per draw so that s_max = 1, and t_eq = p_tgt/s_eq (report-only, D9) |
+| s_eq, t_eq | the I.8 readout: s rescaled per draw so that s_max = 1, and t_eq = p_tgt/s_eq (filed report-only; an exploratory secondary since the user's P0 decision, D9) |
 | C = Cov(x) | centred covariance of x, the input of the C2 control only (D2) |
 
 ---
@@ -774,6 +774,23 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
     unit-diagonal Σ it is exact (§6.1), the paper measures a data-side commutator of order
     1e-4 on real CIFAR-10 raw patches (Table 6), and δ_dec is filed per cell, so the
     approximation is checked, not assumed.
+  - **After P0 (note added 2026-11-30; Flag 41).** The bullet above is the expectation
+    written before P0, and the filed values bear it out on only two datasets. δ_dec
+    depends on the data and the mask only, so `prereg/predictions-v1.csv` (column
+    `decoupling_residual`) has one value per dataset:
+    - it is small only on the two all-numeric tabular rows, Jannis 0.031 and Helena 0.043;
+    - the other primaries have Adult 0.161, FordA 0.180, ElectricDevices 0.215,
+      SpeechCommands 0.265, AudioMNIST 0.306 and PenDigits 0.360;
+    - the CIFAR-100 anchor has 0.475.
+
+    The rule does not change. D4 is frozen at G1 (prereg §4.1), and the rule's own
+    justification is the pairing argument two bullets up, which holds for an approximate
+    basis as well. δ_dec stays a report-only diagnostic with no threshold. What changes is
+    how far the rationale reaches: on seven of the nine rows the diagonal is a
+    pairing-preserving estimate under a loose shared basis, not a near-exact one. The paper
+    discloses this as threat C6. 07 quotes the Table 6 figure as a commutator, while δ_dec
+    is an off-diagonal fraction in Σ₁₁'s eigenbasis, so the two numbers are different
+    measures and are not compared here.
   - Singular values of Σ_X1 (Eq. 31) would lose the pairing, as A.4's own counterexample
     shows.
   - The absolute value follows Eq. 51. Under structured masks Σ_X1 is non-symmetric, so a
@@ -782,9 +799,9 @@ side + 3 backbones × 1 predictor side compose into all 24 cells.
 - **Note: D4 and D5 extend Eq. 7 in opposite ways** (Flag 6). D4 keeps the decay
   operator's eigenbasis and takes the drive's Rayleigh quotient in it. D5 does **not** do
   the same on the predictor side; it takes singular values instead. The reason is the
-  size of the basis mismatch. On the data side it is small and measured (δ_dec). On the
-  predictor side at init it is total: W_pᵀW_p's eigenvectors y_ℓ and W_p's left singular
-  vectors u_ℓ are nearly unrelated (median |⟨u_ℓ, y_ℓ⟩| ≈ 0.04–0.06, Appendix A.1b), so a
+  size of the basis mismatch. On the data side it is partial and measured (δ_dec 0.03–0.48
+  at P0, above). On the predictor side at init it is total: W_pᵀW_p's eigenvectors y_ℓ
+  and W_p's left singular vectors u_ℓ are nearly unrelated (median |⟨u_ℓ, y_ℓ⟩| ≈ 0.04–0.06, Appendix A.1b), so a
   Rayleigh quotient there would measure a random overlap, not a drive. The asymmetry is
   deliberate, but it is a choice.
 - **Mirrors.**
@@ -1177,10 +1194,20 @@ the grid and selection are in D13).
     `frac_unstable_eq` is treated as an exploratory secondary, labelled exploratory
     wherever it is reported (04 §7.5 / §7.8). It does not enter `trigger_fires` or any
     pre-registered test.
-- **The I.8 readout (report-only; ruled by the user 2026-11-09, §8 item 2).** μ with the
+- **The I.8 readout (filed report-only, ruled by the user 2026-11-09, §8 item 2; an
+  exploratory secondary since the user's P0 decision of 2026-11-18, above).** μ with the
   predictor factor moved to the theory's equilibrium scale: I.8 reports that
   λ_max(W_pᵀW_p) re-equilibrates to 0.80–1.10 during training (§1.8), and the readout
   takes λ_max = 1, that is s_max = 1, in every draw.
+  - *Status, and how to read "report-only" in this document (Flag 42).* The readout was
+    filed at P0 as report-only. It never enters `trigger_fires`, the smoke pair, θ\* or any
+    H1–H5 test, and that is still true. Since the user's P0 decision it is also analysed as
+    an exploratory secondary: its within-domain Spearman with d and the pooled value, each
+    with a bootstrap CI (prereg §10.6 and §16.3; reading RD-B8 of amendment 1; 04 §7.5).
+    It has no threshold and no verdict, and it is never promoted. The older label stays
+    where it records the 2026-11-09 filing: the §3 diagram, D8's table, the degeneracy
+    report's table above, D15's table, §5.2, §8 item 2, Appendix A and Flag 24. There it
+    means "outside every test", not "never analysed".
   - *Formula.* Per draw i, with s_i the D5 singular values (descending) and the D7
     exclusion mask computed from s_i as usual:
     `s_eq = s / s[:, :1]` (float64 division by each draw's own s_max),
@@ -3417,3 +3444,39 @@ user's second checkpoint (§8 items 12–14); 99 §6.4 adjudicates them too.**
     - The report: `docs/audits/cleanroom-masks-2026-11-18.md` (§4 ambiguities, §6 the
       stream, §7 fixes). The fixes outside 07 are 01 Flag 27 and 03 Flag 40.
     Adjudication: `99-redteam-report.md` §6.5 line 31.
+41. **D4 — the data-side expectation, after P0 (2026-11-30, paper-drafts review).** D4's
+    "Why" said the shared basis "*is* nearly true" on the data side. The decoupling
+    residuals filed at P0 (`prereg/predictions-v1.csv`, `decoupling_residual`) are
+    0.161–0.475 on seven of the nine datasets the grid and the anchor use, and are small
+    (0.031, 0.043) only on Jannis and Helena.
+    - *What changed.* D4 now has a dated post-P0 bullet with the filed values. The "Note"
+      on D4 and D5 now calls the data-side mismatch "partial" instead of "small".
+    - *What did not change.* The rule, the code and every filed number stay as they are.
+      D4 is frozen at G1 (prereg §4.1), which pins the rule and files δ_dec with no
+      threshold. The rule rests on the pairing argument, which holds for an approximate
+      basis too. The expectation was a reason given for the rule, not part of it.
+    - *Disclosure.* The paper's threat C6 already reports the values. Methods §4.2.2
+      attributes "nearly" to the specification.
+
+    Adjudication: `99-redteam-report.md`, "Adjudications 2026-11-30 (paper-drafts review)",
+    ADJ-3.
+42. **D9 — the I.8 readout is report-only *and* an exploratory secondary (2026-11-30,
+    paper-drafts review).** This document labelled the readout "report-only" (the 2026-11-09
+    ruling) in its symbol table, the §3 diagram, D8, D9, D15, §5.2, §8, Appendix A and
+    Flag 24. The user's P0 decision (2026-11-18; prereg §10.6, §16.3 and §15 row C2), amendment
+    1's reading RD-B8 and 04 §7.5 also analyse `frac_unstable_eq` as an exploratory
+    secondary, with a Spearman with d and a bootstrap CI.
+    - *The two agree on what matters.* Neither lets the readout enter `trigger_fires`, the
+      smoke pair, θ\* or any H1–H5 verdict. The later decision added a reported statistic,
+      with no threshold.
+    - *What changed.* The symbol-table row and D9's heading now give both statuses. D9 has a
+      *Status* bullet that says how to read the remaining "report-only" labels.
+    - *What did not change.* No label elsewhere was rewritten, because each one records the
+      2026-11-09 filing. No code or number changes either. `analysis.robustness.frac_eq`
+      already implements RD-B8, and the trigger reads `frac_unstable`, not the `_eq`
+      fields.
+    - *The prereg.* Prereg §13 has the same split: its I.8 paragraph says "report-only",
+      and its closing paragraph records the user's decision. It stays as filed.
+
+    Adjudication: `99-redteam-report.md`, "Adjudications 2026-11-30 (paper-drafts review)",
+    ADJ-4.

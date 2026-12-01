@@ -388,8 +388,17 @@ and is never a replacement (the audio paragraph above).
 
 ### 1b.3 Published counts, classes and splits
 
-"Published" is what the source states; val is never published and is carved from the
-published train split by R7. Counts are verified from the sources named in §2.1–§2.3.
+"Published" is what the source states. The validation split follows what each source
+publishes (§4 gives every rule; prereg §10.7, "The validation split", is the binding
+statement; Flag 42):
+- *time series and the anchor* publish train and test, so val is a stratified 10% carved
+  from the published train split, sized by R7;
+- *tabular* sets publish no split, so R7 carves test and then val from all rows;
+- *AudioMNIST* publishes no split, so val is the 8-speaker block of §2.2;
+- *SpeechCommands* is the one source that publishes a validation list, and its official
+  `validation_list.txt` is the val split as is.
+
+Counts are verified from the sources named in §2.1–§2.3.
 
 | Slug | Published train / test | Series or rows | Classes | Our train / val / test | Split rule |
 |---|---|---|---|---|---|
@@ -1654,3 +1663,20 @@ line 35).**
     call". The user's answer to closure Q8 (2026-11-18) is that every fallback switch is the
     user's ruling. The trigger still fires on its own, and the selection rule is unchanged.
     Only the sentence about who switches changed. No rule or μ byte changes.
+
+**Added 2026-11-30 (paper-drafts review; adjudication in `99-redteam-report.md`,
+"Adjudications 2026-11-30 (paper-drafts review)", ADJ-2).**
+
+42. **§1b.3's preamble said every val split is carved from the published train split.** It
+    said "val is never published and is carved from the published train split by R7". Its
+    own table, §2.2 and §4 say otherwise for three groups:
+    - SpeechCommands uses the official `validation_list.txt` (9,981 clips), a published val;
+    - AudioMNIST publishes no split, and its val is the 8-speaker block (4,000 clips);
+    - the tabular sets publish no split, and R7 carves test and then val from all rows.
+
+    The binding statement is prereg §10.7, "The validation split" ("03 §4's"), which lists
+    exactly these per-domain rules, and the code and the data manifests follow it (`sc35`
+    val 9,981, `audiomnist` val 4,000, `forda` val 360, `adult` val 3,907). Only the
+    preamble was wrong. It now lists the rule by what each source publishes. No split, count,
+    index file or hash changes. The paper's Methods Table 1 caption already follows the
+    table.

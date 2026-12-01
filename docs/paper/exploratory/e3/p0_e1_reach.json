@@ -1,0 +1,24 @@
+{
+ "ts": {
+  "n": 9,
+  "n_orderings": 362880,
+  "max_gap": 0.0,
+  "min_gap": 0.0,
+  "max_rhoU_minus_abs_rhoN": 0.0
+ },
+ "audio": {
+  "n": 6,
+  "n_orderings": 720,
+  "max_gap": 0.2780914437337575,
+  "min_gap": -0.2780914437337575,
+  "max_rhoU_minus_abs_rhoN": 0.2571428571428571
+ },
+ "tab": {
+  "n": 9,
+  "n_orderings": 362880,
+  "max_gap": 0.06946192700457843,
+  "min_gap": -0.06946192700457843,
+  "max_rhoU_minus_abs_rhoN": 0.0666666666666667
+ },
+ "pooled_max_gap_upper_bound": 0.09557108356015627
+}

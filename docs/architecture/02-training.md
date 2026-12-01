@@ -648,7 +648,7 @@ it and must not drift from it.
 | Training | AdamW, wd 0, batch 1024, cosine to 0, **100 epochs, no early stopping**, no augmentation; LR selected from the pinned symmetric grid **{3e-4, 1e-3, 3e-3}** by validation accuracy, identically for every arm (04-evaluation §2) | a fixed, symmetric protocol with no per-cell adaptation beyond the pinned grid; probe hyperparameter sensitivity is a known fragility channel (slice 07), and a single global LR would bias arms asymmetrically (2501.18452) |
 | Data | train split (excl. the §1.5 val holdout) for fitting; val for the LR-grid pick; test split touched once, for the final number | `03-data.md` §0 leak rules |
 | Seeds | 3 probe seeds (head init + data order) per encoder checkpoint | experiment-design §4 |
-| Cost | sub-minute per fit at our scale (2501.18452) | why we can afford the eval phase: **2,664 linear fits** (296 probed checkpoints × 9) plus 216 attentive fits (the 296 checkpoints are 72 P primaries, 24 H_fix, 6 anchor primaries, 2 anchor H_fix, 120 S and 72 R) |
+| Cost | sub-minute per fit in a published CIFAR protocol (arXiv:2501.18452, App. B.3); our fits run on CPU (04 §2) | why we can afford the eval phase: **2,664 linear fits** (296 probed checkpoints × 9) plus 216 attentive fits (the 296 checkpoints are 72 P primaries, 24 H_fix, 6 anchor primaries, 2 anchor H_fix, 120 S and 72 R) |
 
 Features are extracted once per checkpoint (fp32, full unmasked sequence) and cached to
 disk; probes and kNN run off the cache, so eval never re-runs encoders.

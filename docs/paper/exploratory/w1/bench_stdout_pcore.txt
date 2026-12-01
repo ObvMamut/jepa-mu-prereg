@@ -1,0 +1,10 @@
+slug        kind          T  wall_med  wall_p90  cpu_med  idx_KB
+forda       ts_span      31     9.881    10.436    9.861    62.0
+elecdev     ts_span      12     4.403     9.106    4.395    24.0
+pendigits   ts_span      16     4.044     4.903    4.035    32.0
+audiomnist  spec_block   64    13.365    16.896   13.324   128.0
+sc35        spec_block   64    12.954    14.419   12.919   128.0
+adult       tab_subset   14     0.874     0.883    0.873    28.0
+helena      tab_subset   27     1.021     1.071    1.019    54.0
+jannis      tab_subset   54     1.303     1.312    1.301   108.0
+cifar100    multiblock   64     5.467     5.583    5.456   120.0
