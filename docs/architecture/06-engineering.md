@@ -632,6 +632,13 @@ use. Settings, applied identically to every run:
   per-run record of exactly which ops were in the nondeterministic residue instead of a
   hard crash at hour 3 — the pragmatic point on the determinism/robustness frontier for
   a 3-week unattended study.
+  *Where the record actually is (Flag 29; 99 ADJ-5, accepted by the user at the P4 gate,
+  gate ledger Entry 17).* For P1–P4 the capture matched only PyTorch's generic wording, so
+  the fused attention backward's message, the only warn-only determinism warning that
+  occurred, is in each run's `child.log` (one line per attempt) and `events.jsonl` holds no
+  `determinism_warning`. From P5 on (after `fix/det-capture`) it is an `events.jsonl` event
+  with `warning_kind: attention_kernel` and no longer appears in `child.log`. An audit of
+  P1–P4 therefore reads `child.log`.
 
 ### 6.3 Checkpoint/resume determinism
 
@@ -2027,3 +2034,18 @@ the P5 smoke.
       to the attention message, and cite the 2026-11-21 measurement and this check (not yet
       written: the paper's disclosure is the controller's). The gate-ledger entry for the fix
       belongs to the controller too: this task writes nothing under `results/`.
+29. **Where the record of warn-only determinism warnings is, before and after the capture fix
+    (§6.2; 99 ADJ-5, accepted by the user at the P4 gate, gate ledger Entry 17).** §6.2 said
+    each warn-only warning "is captured once into `events.jsonl`, so we have a per-run record".
+    For P1–P4 that held for no warning that actually occurred.
+    - *The facts* (read-only grep of every `runs/*/child.log` and `events.jsonl`, 2026-11-30;
+      99 ADJ-5).
+      - The fused attention backward's message is in the `child.log` of every Arm P run and
+        every B1 Arm S run: P1 43 of 61, P2 66 of 162, P3 22 of 54, and every P4 run with
+        attention. A resumed run has one line per attempt.
+      - No `child.log` holds any other determinism message, and no `events.jsonl` holds a
+        determinism event.
+    - *The edit.* §6.2 now states where the record is for each period: `child.log` for P1–P4,
+      `events.jsonl` (`warning_kind: attention_kernel`) from P5 on.
+    - *No computation changed* (Flag 28's CPU before/after check). The kernel itself was
+      measured bitwise reproducible at all 34 grid attention shapes (gate ledger Entry 16).
