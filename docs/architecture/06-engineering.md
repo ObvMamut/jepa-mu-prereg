@@ -269,6 +269,7 @@ are tested on the CPU only. Nothing ran on the GPU.
 | | `genset.py` | the shared config/queue/manifest writer |
 | | `grid.py` | the G3 grid, `cells.csv`, the amendment-1 draft |
 | | `throughput.py` | the reference table and the 75% verdict |
+| | `sdpa_check.py` | the SDPA bitwise check, added during P4 (Task X100; §7.2, Flag 28) |
 | `monitor/` | `weekly.py` | the weekly thermal, budget and disk report |
 
 `tools/` gains thin entrypoints over them:
@@ -276,7 +277,8 @@ are tested on the CPU only. Nothing ran on the GPU.
 - `g3.py` (gate 3);
 - `gate_block.py` (render a gate's ledger block);
 - `weekly.py` (the weekly report);
-- `scoop_sweep.py` (G4's arXiv sweep, run by hand, never scheduled).
+- `scoop_sweep.py` (G4's arXiv sweep, run by hand, never scheduled);
+- `sdpa_bitwise.py` (the SDPA bitwise check by hand, added during P4, Task X100).
 
 `gen_configs.py` gains the phases `grid`, `p1mb` (the micro-batch fallback, X6) and `p1c` (an
 alternate's P1 treatment, RD-D7), plus `--micro-batch-override` (RD-C5) and `--ladder-drop-hfix`
@@ -300,7 +302,7 @@ runs use `env -i` plus the pinned variables, because `OPENBLAS_CORETYPE` and
 `NPY_DISABLE_CPU_FEATURES` are not pinned by the frozen code.
 
 `tools/` keeps thin entrypoints (`gen_configs.py`, `runqueue.py`, `smoke.py`, `gc.py`,
-`bench_gpu.py`) that parse argv and call into the package — logic lives in `src/`, where
+`bench_gpu.py`, `sdpa_bitwise.py`) that parse argv and call into the package — logic lives in `src/`, where
 it is importable and testable.
 
 **Adding a dataset (Phase 1 Task 6).** A dataset is one `register(DatasetEntry(...))` call
@@ -749,6 +751,8 @@ review page and the environment baseline:
 uv run --frozen --offline --no-sync python -I tools/smoke.py --phase p1 --device cuda --i-confirm-gpu
 ```
 
+(A dated record: P1's smoke ran this way on 2026-11-19. Since X100, a CUDA smoke of P1 is refused up front (§7.2), because the SDPA bitwise check measures only the grid phases' shapes, and only a measured record clears an attention-kernel message. A grid phase's smoke is the same command with `--phase p2` … `--phase p6`.)
+
 *Why it is built this carefully:* it is the code's **first contact with the GPU**. Every test
 so far ran on the CPU with the GPU hidden (§7.1), so the CUDA branches (bf16 autocast, CUDA-event
 metering, the sidecar, peak-VRAM measurement, cuBLAS determinism, a killed process releasing
@@ -759,7 +763,7 @@ exists to close one way the smoke itself could pass while the real runs would fa
 ```mermaid
 flowchart TD
     accTitle: The phase smoke, one shape at a time
-    accDescr: The smoke first runs the real preflight once and stops, creating nothing, if it refuses (exit 3) or crashes or times out (exit 4). For each of the 50 shapes it launches child 1 through the real run entrypoint, kills its process group as soon as the first checkpoint file exists, waits until the group is empty, then launches child 2, which must resume and finish, and checks the result. After all shapes, one short-lived probe child fits one probe per shape, and on CUDA the GPU variant of the bitwise resume test runs. The result file is always written.
+    accDescr: The smoke first runs the real preflight once and stops, creating nothing, if it refuses (exit 3) or crashes or times out (exit 4). For each of the 50 shapes it launches child 1 through the real run entrypoint, kills its process group as soon as the first checkpoint file exists, waits until the group is empty, then launches child 2, which must resume and finish, and checks the result. After all shapes, one short-lived probe child fits one probe per shape, and on CUDA the GPU variant of the bitwise resume test runs, then the SDPA bitwise check of the phase's shapes, which decides whether the attention kernel's determinism warnings fail a shape. The result file is always written.
 
     pre["runner.run first base run --preflight-only<br/>the real PF01-PF11, writes nothing"]
     refused["exit 3, nothing created<br/>e.g. PF11 before the baseline"]
@@ -767,10 +771,11 @@ flowchart TD
     c1["child 1: real entrypoint, real preflight,<br/>committed config, --smoke-steps 50"]
     kill["ckpt/last.pt exists: SIGKILL the group,<br/>wait until no member is alive"]
     c2["child 2: same command to the end,<br/>must log resume with loaded_from"]
-    chk["checks: exit 0 and done, resumed,<br/>finite losses, its horizon, VRAM within 3.3 GiB,<br/>zero determinism warnings"]
+    chk["checks: exit 0 and done, resumed,<br/>finite losses, its horizon, VRAM within 3.3 GiB,<br/>no determinism warning but the attention kernel's"]
     more{"another shape?"}
     probe["one probe child: pooled features of<br/>medprobe and val, one linear probe per shape"]
     det["CUDA only: pytest -m gpu, the bitwise<br/>resume test on the GPU, one trainer at a time"]
+    sdpa["CUDA only: SDPA bitwise check, the phase's<br/>shapes x 10 repeats; judges the attention<br/>kernel's warnings"]
     out["results/smoke/p1.json, pass or fail<br/>budget rows, reserve/phase-smoke"]
 
     pre -->|refuses| refused
@@ -778,7 +783,7 @@ flowchart TD
     pre -->|passes| c1
     c1 --> kill --> c2 --> chk --> more
     more -->|yes| c1
-    more -->|no| probe --> det --> out
+    more -->|no| probe --> det --> sdpa --> out
 ```
 
 - **The shapes.** A shape is `(pool_slug, backbone, arm)`: the data's tokenizer and mask spec,
@@ -813,21 +818,58 @@ flowchart TD
   `hard_ceiling`); on CUDA, the run-wide `peak_vram_bytes` is ≤ 3.3 GiB. *Why 3.3 GiB for every
   shape:* the ruling was max(planning peak, 3.3 GiB), and every planning peak is below the
   envelope (the largest, B3 Arm P, is 1.82 GiB, 01 §7).
-- **No determinism warning on any shape (ledger ruling from the final whole-branch review,
-  I1).** With `warn_only=True` (§6.2) an op that has no deterministic CUDA kernel runs anyway,
-  and the loop writes each distinct warning, once per process, into the run's `events.jsonl` as
-  a `determinism_warning` event. The smoke counts those events in each shape's log
-  (`runner.smoke.shape_determinism`; children 1 and 2 append to the same file, so one op that
-  warns in both children counts 2) and records them per shape as `determinism_warnings`,
-  `{count, messages}` with the distinct messages in order of first appearance; the count is
-  also on the shape's `SMOKE` log line. **Any nonzero count is a shape error, so it fails the
-  smoke**, whether or not the GPU test covers the shape; the shape's probe still runs. *Why so strict:* the GPU bitwise test below covers only two Arm P configs
-  on FordA, so for B3, Arm S, the spectrogram tokenizer and the tabular tokenizer this count is
-  the only determinism evidence before real runs depend on bitwise resume. *What a failure
-  means:* a finding for the user to rule on, not a smoke bug. The two answers are to accept the
-  residue with a dated ledger entry (the op stays non-deterministic, and resumes of that shape
-  are then not bitwise) or to replace the op. *Cost if the rule is too strict:* the user rules
-  once on a benign warning.
+- **No unexamined determinism warning on any shape (ledger ruling from the final whole-branch
+  review, I1; refined on 2026-11-22 by Task X100, the user's ruling "Fix during P4, no
+  amendment", Flag 28).** With `warn_only=True` (§6.2) an op that has no deterministic CUDA
+  kernel runs anyway, and the loop writes each distinct warning, once per process, into the
+  run's `events.jsonl` as a `determinism_warning` event with a `warning_kind`: `attention_kernel`
+  for the fused attention backward's message ("Flash Attention / Memory Efficient attention /
+  cuDNN Attention defaults to a non-deterministic algorithm."), `generic` for PyTorch's usual
+  "… does not have a deterministic implementation". The smoke counts those events in each
+  shape's log (`runner.smoke.shape_determinism`; children 1 and 2 append to the same file, so
+  one op that warns in both children counts 2) and records them per shape as
+  `determinism_warnings`, `{count, messages, attention_kernel, other}`, with the distinct
+  messages in order of first appearance; `other` is every message that is not the attention
+  kernel's. The shape's `SMOKE` log line reads
+  `determinism_warnings={count} (attention_kernel {n}, other {m})`. The verdict depends on the
+  class:
+  - **Any `other` message is a shape error, so it fails the smoke**, whether or not the GPU test
+    covers the shape; the shape's probe still runs. *Why so strict:* the GPU bitwise test below
+    covers only two Arm P configs on FordA, so for B3, Arm S, the spectrogram tokenizer and the
+    tabular tokenizer this count is the only determinism evidence before real runs depend on
+    bitwise resume. *What a failure means:* a finding for the user to rule on, not a smoke bug.
+    The two answers are to accept the residue with a dated ledger entry (the op stays
+    non-deterministic, and resumes of that shape are then not bitwise) or to replace the op.
+    *Cost if the rule is too strict:* the user rules once on a benign warning.
+  - **An `attention_kernel` message is a shape error unless the phase's SDPA bitwise check (the
+    bullet after the GPU determinism test) found that shape reproducible.** *Why this message
+    is judged differently:* torch emits it whenever a fused attention backward runs under
+    `warn_only` (once per process: it is a `TORCH_WARN_ONCE`), whatever the shape, so it is a
+    statement about the kernel, not evidence about this shape. Whether a backward actually
+    varies depends on the shape. The fused kernels split
+    the keys into blocks and add each block's contribution to the query gradient with atomic adds,
+    whose order changes from run to run, and floating-point addition depends on order. The
+    longest sequence in the grid has 64 tokens, which fits one key block, so there is no sum
+    to reorder. The message cannot tell the two cases apart, so the smoke measures reproducibility
+    directly instead. *Why not just count it, as before:* it is emitted at every attention
+    shape, so counting it would fail every smoke on a message that is, here, harmless.
+    Ignoring it would leave the attention shapes with no determinism evidence beyond the two
+    GPU-test configs. A CPU smoke runs no SDPA check (the CPU kernel is a different one), so
+    there an attention-kernel message stays an error. A CUDA smoke of P1 is refused up front
+    (`SmokeRefused`, exit 2, nothing created), because the check measures the grid phases'
+    shapes only (P2–P6): P1 is complete (G3 passed) and its pilot shapes are not in the
+    SDPA-measured grid set, so nothing could clear their attention-kernel messages, and
+    recording the check as "not applicable" instead would clear them with no measurement, the
+    very hole this check closes; the CPU rehearsal of P1 still runs.
+  - *History, disclosed (gate ledger Entry 16, open items).* Until Task X100 the capture
+    matched the generic wording only, so the attention kernel's message was never recorded:
+    every smoke before the fix (P1–P4) reported 0 determinism warnings while being blind at
+    every attention shape. The 2026-11-21 CUDA measurement
+    (`results/determinism/2026-11-21-sdpa-cuda/`) found all 34 attention shapes of the grid
+    bitwise reproducible over 10 repeats. The fix changes what is recorded and judged, not what
+    any run computes: `train/loop.py` only routes warnings, and sets no torch flag and picks no
+    attention backend. So it is an evidence fix, not a §4.4 amendment, and a CPU before/after
+    bitwise check of one real training run shows the model state unchanged (Flag 28).
 - **The probes run last, in their own child.** After every shape child, one short-lived child
   (`python -I -m jepa_mu.runner.smoke probe`) loads each dataset once, extracts pooled features
   of the medprobe set and the validation split from each shape's `primary.pt`, and fits one
@@ -839,7 +881,9 @@ flowchart TD
   child refuse.
 - **The GPU determinism test.** On CUDA, the smoke then runs the `[cuda]` cases of the bitwise
   resume test (§7.1) through `pytest -m gpu`, with a JUnit report, and records it as
-  `determinism_gpu` with the number of `determinism_warning` events its trainers logged. Its
+  `determinism_gpu` with the number of `determinism_warning` events its trainers logged and
+  their classes (`determinism_warning_kinds: {attention_kernel, other}`; recorded, not judged:
+  the test's bitwise result is its verdict). Its
   two cases are the real B1 and B2 recipes of `p1-forda-b1-jepa-s0` and
   `p1-forda-b2-jepa-s0-shape` on a small fake FordA split: an uninterrupted run, and a run
   SIGKILLed after its epoch-2 checkpoint and resumed in a new process, must end bitwise equal,
@@ -850,19 +894,71 @@ flowchart TD
   test may legitimately fail; its log and warning count then name the op. As with the
   per-shape warnings above, that is a finding for the user, not a smoke bug. The smoke passes
   only if this test passes.
+- **The SDPA bitwise check (CUDA only; Task X100, Flag 28).** After the GPU determinism test, a
+  CUDA smoke runs the check once for the phase's shapes, in the children's environment:
+
+  ```text
+  uv run --frozen --offline --no-sync python -I -B -m jepa_mu.runner.sdpa_check \
+      --device cuda --phase pX --repeats 10 --out runs/smoke/pX-{commit12}/sdpa-bitwise/result.json
+  ```
+
+  The shapes are the phase's grid shapes, read from `configs/runs/pX-*.yaml` (the train arms
+  `jepa` and `sup`; Arm R trains no model), exactly the shapes the smoke trains. For each shape with attention it
+  builds the model with the training's own builders, flags, bf16 autocast and micro-batch, runs
+  one forward and backward on fixed inputs 10 times in one process, and hashes the loss, the
+  teacher targets (Arm P) and every gradient: one distinct hash is `bitwise_ok`. Each distinct attention
+  call shape is also repeated on its own (`isolated_sdpa`), and the record keeps the SDPA ops
+  the profiler saw and the warnings raised. A shape without attention (B2 and B3 Arm S) is
+  `skipped`. The smoke records `sdpa_bitwise: {passed, shapes, not_ok, wall_s, errors,
+  exit_code, result, log, environment, notes}` in `results/smoke/pX.json`, with one compact
+  record per shape; the full record stays in `result`, under `runs/`, which is not committed.
+  So the record also keeps the measurement's `environment` (torch and CUDA build, GPU, the
+  warn-only flag, the enabled SDPA backends, the commit) and the module's `notes` (among them
+  why per-shape warnings thin out after the first shape: `TORCH_WARN_ONCE`). It passes only
+  with exit 0, a readable result whose shapes are a list of records (a malformed one is an
+  error, not a crash), at least one shape, no errored shape, and `not_ok` (the shapes that ran
+  and are not reproducible) empty. On CUDA it also needs the conditions the clearance rests on,
+  read from what the check recorded rather than trusted from the command: device `cuda`, this
+  phase alone, at least 10 repeats, no `--batch` override, and every shape at its config's real
+  batch. *Why read them back:* a later edit to the command, or a debugging `--batch`, would
+  otherwise let a reduced run clear attention-kernel messages unnoticed.
+  The smoke passes only if it passes, and its wall time is one ledger row. `tools/sdpa_bitwise.py`
+  runs the same module by hand (`--i-confirm-gpu`, as the smoke tool requires).
+  - *Why repeats in one process:* the question is whether the kernel's reduction order varies,
+    and that shows within a process. The cross-process path (kill, resume) is the GPU resume
+    test's.
+  - *Why the isolated test and the profiled ops:* they tie a pass to the attention kernel
+    itself. The isolated test repeats the attention call alone, and the record names the
+    kernel that ran (on 2026-11-21, `_flash_attention_backward` at every shape, with
+    `_scaled_dot_product_flash_attention_backward` and `ScaledDotProductFlashAttentionBackward0`
+    in `sdpa_ops_profiled`; the log's table abbreviates it `flash_attn_backward`), for a reader to
+    check. The pass rule does not read the op names.
+  - *Why `-B`:* the child writes no bytecode into `src/`.
+  - *Why CUDA only:* torch's CPU attention is a different kernel
+    (`_scaled_dot_product_flash_attention_for_cpu`), so a CPU pass says nothing about the CUDA
+    claim. A CPU smoke records `null`. The module's `--device cpu` checks its own plumbing only,
+    in the tests.
+  - *Cost (measured, not estimated):* the 50-shape measurement of 2026-11-21 took 85 s on the
+    RTX 3050 (34 shapes ran) with a peak of 1778 MiB (1.74 GiB, inside the 3.3 GiB envelope). A
+    phase's check is a subset of it, so ≤ ~1.5 min ≈ 0.025 GPU-h, charged to
+    `reserve/phase-smoke`. The P5 and P6 smokes that follow the fix add ≤ 0.05 GPU-h, ≈ 0.02 %
+    of the 300 GPU-h budget.
 - **What it writes and charges.** Run directories under `runs/smoke/p1-{commit12}/` (an
   existing one is refused, never reused: a leftover checkpoint would turn child 1 into a
-  replay), and `results/smoke/p1.json`, written whether or not it passed: `{commit, utc, device,
-  steps, runs_root, shapes, determinism_gpu, aborted, pass}`, one entry per shape with its
-  errors and its `determinism_warnings`; a re-run at the same commit overwrites it. Ctrl-C
-  kills the running child's whole group and still writes the partial result, `pass` false. On CUDA every child attempt, the probe child and the determinism test are rows
+  replay; so are an existing `probe/` and, on CUDA, `determinism-gpu/` and `sdpa-bitwise/`), and
+  `results/smoke/p1.json`, written whether or not it passed: `{commit, utc, device, steps,
+  runs_root, shapes, determinism_gpu, sdpa_bitwise, aborted, pass}`, one entry per shape with
+  its errors and its `determinism_warnings`; a re-run at the same commit overwrites it. Ctrl-C
+  kills the running child's whole group and still writes the partial result, `pass` false. On
+  CUDA every child attempt, the probe child, the determinism test and the SDPA check are rows
   in `results/budget.csv` (run id `p1-smoke`, category `reserve/phase-smoke`, wall time); the
   CPU charges nothing.
 - **Refusals stop it; crashes do not.** A child that refuses (exit 2, 3, 4 or 6) stops the
   smoke, since every later shape would refuse the same way. A crash or a failed check fails only
   its shape, so one result names every broken shape. **Tool exit** (`tools/smoke.py`): 0
-  passed; 1 ran and failed (the JSON names every failed shape, a determinism warning
-  included); 2 usage, or a refusal before anything was launched (an existing run directory,
+  passed; 1 ran and failed (the JSON names every failed shape, a determinism warning the SDPA
+  check did not clear included); 2 usage, or a refusal before anything was launched (an
+  existing run directory,
   for one); 3 the preflight refused, nothing created; 4 the preflight crashed or timed out,
   nothing created. Only a `--preflight-only` child that exits 3 counts as a refusal; one that
   exits otherwise or times out raises `SmokePreflightCrashed`, its output is printed without
@@ -877,7 +973,9 @@ flowchart TD
   through real `runner.run` children on the CPU, on fake data, at 4 steps (with the test-only
   preflight skip),
   and the fast tests cover the refusals, the kill/group wait, the probe child, the determinism
-  record and the Ctrl-C path with stand-in processes.
+  record and its classes, the SDPA check's record and the attention verdicts, and the Ctrl-C
+  path with stand-in processes. The real `sdpa_check` child runs on one tiny shape on the CPU,
+  as plumbing (`test_sdpa_child_runs_the_real_module_on_the_cpu`).
 - **Not enforced by code (Flag 22).** No code reads `results/smoke/p1.json` yet: PF02's "the
   phase's smoke commit" exists only in the preflight's docstring, so "the exact commit that will
   run it" is a procedure. Run the smoke and the P1 queue on the same commit, and commit nothing
@@ -1823,3 +1921,109 @@ Nothing has run on the GPU.
         (`test_reeval_gc_refusal_is_a_refusal`; X96 review I1).
       - The feature arrays are deleted by `gc_cache`, not through this deleter. That predates
         X96.
+
+**Added 2026-11-22 (during P4, Task X100; adjudication in `99-redteam-report.md` §10.6).** P4
+holds the GPU. This was built and tested on the CPU beside it, to be merged after P4 and before
+the P5 smoke.
+
+28. **The attention kernel's determinism warning is judged by a measurement, not a count (§6.2,
+    §7.2; gate ledger Entry 16; the user's ruling "Fix during P4, no amendment").**
+    - *What was wrong.* `train/loop.py` turned a warn-only warning into a `determinism_warning`
+      event only when it matched PyTorch's generic wording, "does not have a deterministic
+      implementation". The fused attention backward says it differently: "Flash Attention
+      defaults to a non-deterministic algorithm.", and in this build also Memory Efficient and
+      cuDNN Attention variants. So that message was never recorded. Every smoke before the fix
+      (P1–P4) reported 0 determinism warnings while being blind at every attention shape,
+      against §7.2's own rule. The message is in the `child.log` of 43 of 61 P1 runs, 66 of 162
+      P2 runs and every P3 run with attention (Entry 16).
+    - *What changed.*
+      - **The capture.** The loop recognises all three attention messages, as `warning_kind:
+        attention_kernel`, and the generic one, as `generic`. The patterns are named
+        module-level constants (`train.loop.DETERMINISM_WARNING_KINDS`). Each distinct
+        message is still one event per process. From the fix on, the message is in the run's
+        `events.jsonl` (`warning_kind: attention_kernel`), not in its `child.log`: the loop
+        records it and does not pass it on. So a `child.log` grep like Entry 16's finds it in
+        no run after the fix. The kernel did not change; where the message goes did.
+      - **The verdict.** The smoke records each shape's messages by class (§7.2). An `other`
+        message fails the shape, as before. An attention-kernel message fails it unless the
+        phase's SDPA bitwise check passed for that shape.
+      - **The check.** Once per CUDA smoke, `runner.sdpa_check` runs on the phase's shapes and is
+        recorded as `sdpa_bitwise`. A shape that is not bitwise reproducible fails the smoke.
+        The module is the committed measurement script
+        (`results/determinism/2026-11-21-sdpa-cuda/sdpa_bitwise.py`), promoted with its logic and
+        evidence fields unchanged and a phase filter added. `tools/sdpa_bitwise.py` is its thin
+        entrypoint. On CUDA its pass also needs the conditions it recorded (device `cuda`, this
+        phase alone, at least 10 repeats, no batch override, every shape at its real batch),
+        and the smoke's record keeps the measurement's environment and notes (§7.2).
+      - **The P1 refusal.** A CUDA smoke of P1 is refused up front (`SmokeRefused`, exit 2,
+        nothing created). The check measures the grid phases' shapes only. P1 is complete (G3
+        passed), and its pilot shapes are not in the SDPA-measured grid set, so nothing could
+        clear their attention-kernel messages. Recording the check as "not applicable" would
+        clear them with no measurement, the very hole this check closes. The CPU rehearsal of
+        P1 still runs.
+    - *Why the warning is not simply counted.* torch emits it whenever a fused attention backward
+      runs under `warn_only` (once per process), so it describes the kernel, not the shape. The backward is
+      non-deterministic only when it accumulates the query gradient over several key blocks with
+      atomic adds. The longest sequence in the grid has 64 tokens, one key block. So the smoke
+      measures instead: 10 repeats of each shape's forward and backward, every output and
+      gradient hashed. The 2026-11-21 CUDA run found all 34 attention shapes bitwise identical,
+      and the negative control (injected noise) was detected.
+    - *Why it is not an amendment.* No run's computation changes. The loop only routes warnings;
+      it sets no torch flag, picks no attention backend and reads no new config field. A CPU
+      before/after check shows it for one real run: `p1-forda-b1-jepa-s0`, `--smoke-steps 20`, on
+      fake FordA data, at `fa5182f` (before) and at `a3bb7fb`, the commit that adds this flag
+      (after: the fix's training-path code; the review round after it changes only the smoke,
+      the check, their tests and docs, which no training run imports, and one docstring line of
+      `runner/queue.py`). Every tensor and array of `init.pt`, `primary.pt`, `ckpt/best.pt`,
+      `ckpt/last.pt` and `ckpt/prev.pt` is bitwise identical. That is 1445 in `last.pt`: the
+      weights and the best weights (378 each), the optimizer state (687) and the RNG states.
+      Its other leaves (counters, stopper, the Python RNG's state) are equal too, except two:
+      `gpu_s`, a timer, and `identity/code_commit`. `train_log.csv` is identical apart from its
+      timing columns. As a control, `init.pt` and `primary.pt` of the same run differ in
+      all 378 tensors, so the comparison does see a change. This measures the CPU path. That
+      the CUDA path is unchanged follows from the diff, which touches no computation, not from a
+      CUDA run: the live P4 queue rules that out.
+    - *Cost (measured).* The 50-shape CUDA run took 85 s, with a peak of 1778 MiB (1.74 GiB,
+      inside the 3.3 GiB envelope). A phase's check is a subset of it: ≤ ~1.5 min ≈ 0.025 GPU-h
+      per CUDA smoke, charged to `reserve/phase-smoke`. The P5 and P6 smokes add ≤ 0.05 GPU-h,
+      ≈ 0.02 % of the 300 GPU-h budget.
+    - *Red-team.*
+      - *Could the check pass vacuously?* No: the negative control, noise injected into the
+        loss and then into the attention output, is caught at the model level and in the
+        isolated attention test (`test_the_negative_control_is_detected`). A check that ran no
+        shape, errored on one, or could not start fails the smoke
+        (`test_sdpa_bitwise_record_and_charge`).
+      - *Could it check the wrong shapes?* The phase filter reads `configs/runs/{phase}-*.yaml`.
+        It is tested to equal the smoke's own shape list for every grid phase, P2-P6
+        (`test_the_phase_filter_selects_the_phase_shapes`). P1 and P7 have no grid shape: the
+        module refuses them, and the smoke refuses a CUDA smoke of P1 before anything starts
+        (`test_a_p1_attention_kernel_message_is_never_cleared_without_a_measured_record`).
+      - *Could a real non-deterministic op hide in the attention class?* Only a message that
+        contains one of the three attention sentences is classed `attention_kernel`. Any other
+        determinism message is `other` and fails the shape, as before. And an attention shape
+        passes only on a measured bitwise pass for that same shape. A shape the check skipped,
+        errored on or has no record of fails, and so does one cut short by an abort
+        (`test_each_determinism_message_becomes_one_event`,
+        `test_attention_kernel_warnings_need_the_phase_sdpa_check`).
+      - *What it does not cover.* The repeats run in one process; the cross-process path (kill,
+        resume) stays with the GPU resume test. The check runs at the smoke's commit, so a later
+        change to the models or the attention call is covered only by the next smoke. §7.2
+        already requires a smoke after any change to `train/`, `eval/` or `models/`. Two limits
+        the smoke cannot see (task review M5 and M6, kept as documented choices):
+        - *The clearance is not tied to the kernel that warned.* The pass rule does not read
+          the profiled op names, so a record clears a "Flash Attention …" message whatever
+          backward its `sdpa_ops_profiled` shows. Today the check and the trainer build the
+          same modules under the same flags and take the same kernel (flash at every shape on
+          2026-11-21). A divergence on one side only would go unseen, for example an
+          `sdpa_kernel(...)` context, or a dtype or profiler change that sends the check to
+          the math backend.
+        - *The check's copy of the train step is not guarded against drift.*
+          `sdpa_check.run_shape` re-implements `JepaArm.train_step` and `SupArm.train_step` up
+          to `backward` (autocast scope, micro-batch split, loss scaling), and nothing tests the
+          copy against them. It was exact when written. If `train_step` changes, the check
+          keeps measuring the old step and still passes, and the smoke after that `train/`
+          change does not notice. So a change to `train_step` must change `run_shape` with it.
+    - *Disclosure.* The paper must state that the P1–P4 smokes' determinism counts were blind
+      to the attention message, and cite the 2026-11-21 measurement and this check (not yet
+      written: the paper's disclosure is the controller's). The gate-ledger entry for the fix
+      belongs to the controller too: this task writes nothing under `results/`.

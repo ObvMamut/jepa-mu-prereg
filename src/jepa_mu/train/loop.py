@@ -205,8 +205,27 @@ TIMING_COLUMNS = (
 )  # fmt: skip
 """The columns that measure the machine, not the run; resume equivalence ignores them (D13)."""
 
-# torch's warn_only message for an op without a deterministic kernel (02 §1.10, 06:523-527).
+# The warn-only determinism messages this loop records (02 §1.10, 06:523-527, 06 §7.2), by class.
+# "generic": torch's message for an op that has no deterministic kernel at all.
 _DETERMINISM = re.compile(r"does not have a deterministic implementation")
+# "attention_kernel": the fused-attention backward's own message. It names no op and does not
+# contain the generic phrase, so until Task X100 it was never recorded. These are the three
+# strings of this torch build (2.15.0+cu132, libtorch_cuda.so); each is followed by "To
+# explicitly enable determinism call torch.use_deterministic_algorithms(True, warn_only=False)."
+# torch emits it whenever that backward runs under warn_only, so it says nothing about whether
+# a given shape's gradients are reproducible: the smoke measures that (runner.sdpa_check).
+_ATTENTION_KERNEL = re.compile(
+    r"(?:Flash Attention|Memory Efficient attention|cuDNN Attention) "
+    r"defaults to a non-deterministic algorithm\."
+)
+DETERMINISM_WARNING_KINDS = {"attention_kernel": _ATTENTION_KERNEL, "generic": _DETERMINISM}
+"""``warning_kind`` of a ``determinism_warning`` event -> the message pattern of that class."""
+
+
+def determinism_warning_kind(text: str) -> str | None:
+    """The class of a warning message (a ``DETERMINISM_WARNING_KINDS`` key), or None when it is
+    not a determinism warning."""
+    return next((k for k, pat in DETERMINISM_WARNING_KINDS.items() if pat.search(text)), None)
 
 
 # --------------------------------------------------------------------------- the arm contract
@@ -345,18 +364,23 @@ def make_identity(
 @contextlib.contextmanager
 def _determinism_warnings_to_events(run_dir: Path) -> Iterator[None]:
     """Record each distinct warn-only determinism warning once, as a ``determinism_warning``
-    event (06:523-527); every other warning goes on to whatever handled it before."""
+    event with its ``warning_kind`` (``DETERMINISM_WARNING_KINDS``; 06:523-527, 06 §7.2), so the
+    smoke can tell the attention kernel's message from every other; every other warning goes
+    on to whatever handled it before. Only warnings are routed: no torch flag or backend
+    changes, so the run computes exactly what it computed before the capture knew a class."""
     seen: set[str] = set()
     with warnings.catch_warnings():
-        warnings.filterwarnings("always", message=f".*{_DETERMINISM.pattern}", category=UserWarning)
+        for pat in DETERMINISM_WARNING_KINDS.values():
+            warnings.filterwarnings("always", message=f".*{pat.pattern}", category=UserWarning)
         show = warnings.showwarning
 
         def route(message, category, filename, lineno, file=None, line=None):
             text = str(message)
-            if issubclass(category, UserWarning) and _DETERMINISM.search(text):
+            kind = determinism_warning_kind(text) if issubclass(category, UserWarning) else None
+            if kind is not None:
                 if text not in seen:
                     seen.add(text)
-                    event(run_dir, "determinism_warning", SOURCE, message=text,
+                    event(run_dir, "determinism_warning", SOURCE, message=text, warning_kind=kind,
                           filename=str(filename), lineno=int(lineno))  # fmt: skip
                 return
             show(message, category, filename, lineno, file, line)

@@ -994,18 +994,39 @@ def test_resume_matches_uninterrupted_in_process(tiny, tmp_path):
     ]
 
 
+# torch's generic warn_only message (an op with no deterministic kernel at all).
+GENERIC_DET_MSG = (
+    "scatter_add_cuda_kernel does not have a deterministic implementation, but you set "
+    "'torch.use_deterministic_algorithms(True, warn_only=True)'."
+)
+# The fused-attention backward's own messages (Task X100). Flash's is verbatim from the CUDA
+# run (results/determinism/2026-11-21-sdpa-cuda/cuda_result.json); the other two are built from
+# the same strings in this torch's libtorch_cuda.so (their source line is illustrative).
+_ATTN_TAIL = (
+    " defaults to a non-deterministic algorithm. To explicitly enable determinism call "
+    "torch.use_deterministic_algorithms(True, warn_only=False). (Triggered internally at "
+    "/__w/pytorch/pytorch/aten/src/ATen/native/transformers/cuda/attention_backward.cu:{}.)"
+)
+ATTENTION_KERNEL_MSGS = (
+    "Flash Attention" + _ATTN_TAIL.format(157),
+    "Memory Efficient attention" + _ATTN_TAIL.format(391),
+    "cuDNN Attention" + _ATTN_TAIL.format(214),
+)
+
+
 def test_determinism_warnings_logged_once(tiny, tmp_path):
+    """Through the real loop: a generic warn-only message and an attention-kernel message, each
+    raised at every step, become one ``determinism_warning`` event each, with their class; an
+    unrelated warning passes through to whoever handled warnings before."""
     cfg, data = cfg_for(max_epochs=1), tiny_data()
-    msg = (
-        "scatter_add_cuda_kernel does not have a deterministic implementation, but you set "
-        "'torch.use_deterministic_algorithms(True, warn_only=True)'."
-    )
+    flash = ATTENTION_KERNEL_MSGS[0]
 
     def hook(arm):
         real = arm.train_step
 
         def noisy(values, y, k):
-            warnings.warn(msg, UserWarning, stacklevel=1)
+            warnings.warn(GENERIC_DET_MSG, UserWarning, stacklevel=1)
+            warnings.warn(flash, UserWarning, stacklevel=1)
             return real(values, y, k)
 
         arm.train_step = noisy
@@ -1014,10 +1035,33 @@ def test_determinism_warnings_logged_once(tiny, tmp_path):
         warnings.simplefilter("always")
         train(cfg, data, tmp_path, hook=hook)
         warnings.warn("an unrelated warning", UserWarning, stacklevel=1)
-    (ev,) = events(tmp_path, "determinism_warning")
-    assert ev["message"] == msg
+    got = [(ev["message"], ev["warning_kind"]) for ev in events(tmp_path, "determinism_warning")]
+    assert got == [(GENERIC_DET_MSG, "generic"), (flash, "attention_kernel")]
     assert [str(w.message) for w in other if "deterministic" in str(w.message)] == []
     assert any(str(w.message) == "an unrelated warning" for w in other)
+
+
+@pytest.mark.parametrize(
+    "msg, kind",
+    [*((m, "attention_kernel") for m in ATTENTION_KERNEL_MSGS), (GENERIC_DET_MSG, "generic")],
+    ids=["flash", "mem_efficient", "cudnn", "generic"],
+)
+def test_each_determinism_message_becomes_one_event(tmp_path, msg, kind):
+    """The capture itself (``train.loop``): each of torch's three fused-attention backward
+    messages, which name no op and do not say "does not have a deterministic implementation",
+    and the generic message become ONE ``determinism_warning`` event with ``warning_kind`` set,
+    however often they are raised; an unrelated ``UserWarning`` is passed on, not recorded."""
+    with warnings.catch_warnings(record=True) as other:
+        warnings.simplefilter("always")
+        with tl._determinism_warnings_to_events(tmp_path):
+            for _ in range(3):
+                warnings.warn(msg, UserWarning, stacklevel=1)
+            warnings.warn("an unrelated warning", UserWarning, stacklevel=1)
+    (ev,) = events(tmp_path, "determinism_warning")
+    assert (ev["message"], ev["warning_kind"]) == (msg, kind)
+    assert tl.determinism_warning_kind(msg) == kind
+    assert [str(w.message) for w in other] == ["an unrelated warning"]
+    assert tl.determinism_warning_kind("an unrelated warning") is None
 
 
 def test_workers_fork_before_cuda(tiny, monkeypatch, tmp_path):
