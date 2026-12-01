@@ -213,11 +213,14 @@ The CSV columns are in the file headers. This section covers what each figure sh
 that form, and where it differs from the outline. Each snippet's header carries a **caption
 draft**. Every draft is hedged: it states what the marks are and what the pre-registered reading
 would be, and it holds under every outcome branch of outline §4 (B1–B7). Under a null branch,
-the same figure is the evidence. Every threshold a caption states is formatted from `frozen`
-(or from the module that owns it: `confirm.MIN_DOMAINS`, `secondary.H3_MIN_ORDER_DOMAINS`,
-`robustness.H5_BOUND_PCTL`), never retyped, so an amendment cannot leave a caption behind. F6's
-"chance 1/6" is computed as 1/3! from the backbone count. A test checks each caption for its
-formatted constants as whole clauses, so a dropped clause fails it too.
+the same figure is the evidence. Every pre-registered threshold a caption states is formatted
+from `frozen` (or from the module that owns it: `confirm.MIN_DOMAINS`,
+`secondary.H3_MIN_ORDER_DOMAINS`, `robustness.H5_BOUND_PCTL`), never retyped, so an amendment
+cannot leave a caption behind. F6's "chance 1/6" is computed as 1/3! from the backbone count. A
+test checks each caption for its formatted constants as whole clauses, so a dropped clause fails
+it too. That test reads the same constants as the captions, so it cannot catch a wrong value;
+catching one is the job of the verdict tests. Design facts such as "epochs 0--5" are typed in
+the caption.
 
 ### F1: design schematic (not generated)
 

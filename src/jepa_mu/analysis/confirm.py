@@ -141,7 +141,11 @@ from jepa_mu.analysis.frozen import (
 H1Verdict = Literal["pass", "falsified", "not_supported"]
 H2Verdict = Literal["underpowered", "falsified", "pass", "not_supported"]
 
-MIN_DOMAINS = 2  # "at least 2 of the 3 domains" (H1, pr:756-760); "fewer than 2 scored" (H2)
+# One count, four pre-registered uses: H1 passes with rho_dom >= 0.5 in at least 2 of the 3
+# domains and is falsified by rho_dom <= 0 in at least 2 (pr:756-760); H2 is underpowered with
+# fewer than 2 scored domains and falsified by a CI lower bound <= 0.5 in at least 2 scored
+# domains (pr:898-902, 987-990). An amendment that changes one use must split the constant.
+MIN_DOMAINS = 2
 _Q_LO = 0.025  # the lower bound's quantile, as a fraction (order_band); pctl takes 2.5
 
 
