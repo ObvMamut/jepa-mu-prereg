@@ -214,9 +214,10 @@ that form, and where it differs from the outline. Each snippet's header carries 
 draft**. Every draft is hedged: it states what the marks are and what the pre-registered reading
 would be, and it holds under every outcome branch of outline §4 (B1–B7). Under a null branch,
 the same figure is the evidence. Every threshold a caption states is formatted from `frozen`
-(or from the module that owns it: `confirm._MIN_DOMAINS`, `robustness.H5_BOUND_PCTL`), never
-retyped, so an amendment to `frozen.py` cannot leave a caption behind; a test checks each
-caption for its formatted constants.
+(or from the module that owns it: `confirm.MIN_DOMAINS`, `secondary.H3_MIN_ORDER_DOMAINS`,
+`robustness.H5_BOUND_PCTL`), never retyped, so an amendment cannot leave a caption behind. F6's
+"chance 1/6" is computed as 1/3! from the backbone count. A test checks each caption for its
+formatted constants as whole clauses, so a dropped clause fails it too.
 
 ### F1: design schematic (not generated)
 

@@ -79,7 +79,13 @@ from jepa_mu.analysis.frozen import (
     THETA_STAR,
 )
 from jepa_mu.analysis.robustness import CONTROLS, H5_BOUND_PCTL
-from jepa_mu.analysis.secondary import BACKBONES, COMPONENTS, T_B_ORDER, AnchorResult
+from jepa_mu.analysis.secondary import (
+    BACKBONES,
+    COMPONENTS,
+    H3_MIN_ORDER_DOMAINS,
+    T_B_ORDER,
+    AnchorResult,
+)
 from jepa_mu.mediators.snapshots import Snapshot
 from jepa_mu.runner.p1 import SMOKE_RUN_IDS, SMOKE_SUFFIXES
 from jepa_mu.runner.plan import GRID_ANCHORS
@@ -1387,10 +1393,10 @@ CAPTION_F3 = (
     r"leave-one-dataset-out range, report-only) and the size-weighted pooled $\rho$ with its "
     r"95\% nested cluster-bootstrap CI (black). Dashed line: the pre-registered bar "
     rf"$\rho_{{\mathrm{{dom}}}} \ge {H1_RHO_DOM:g}$. H1 passes if at least "
-    rf"{confirm._MIN_DOMAINS} of {len(DOMAIN_ORDER)} domains reach it and both the pooled "
+    rf"{confirm.MIN_DOMAINS} of {len(DOMAIN_ORDER)} domains reach it and both the pooled "
     rf"$\rho$ and its CI's lower bound are above 0; it is falsified if that bound is at or "
     rf"below 0 or at least "
-    rf"{confirm._MIN_DOMAINS} domains have $\rho_{{\mathrm{{dom}}}} \le 0$, and is not "
+    rf"{confirm.MIN_DOMAINS} domains have $\rho_{{\mathrm{{dom}}}} \le 0$, and is not "
     r"supported otherwise. A flat or falling cloud is the evidence against H1, read the same way."
 )
 
@@ -1527,13 +1533,13 @@ H2_RULES = (
         "underpowered",
         (
             rf"H2 is underpowered with fewer than {H2_MIN_RESOLVABLE} resolvable cells or fewer "
-            rf"than {confirm._MIN_DOMAINS} scored domains"
+            rf"than {confirm.MIN_DOMAINS} scored domains"
         ),
     ),
     (
         "falsified",
         (
-            rf"otherwise falsified if at least {confirm._MIN_DOMAINS} scored domains have a CI "
+            rf"otherwise falsified if at least {confirm.MIN_DOMAINS} scored domains have a CI "
             rf"lower bound $\le {H2_FALSIFY_LB:g}$"
         ),
     ),
@@ -1776,10 +1782,11 @@ CAPTION_F6 = (
     rf"dashed line: the pre-registered {H3_SHARE * 100:g}\% bar for the main-effect share. "
     r"Right: per domain, the fitted backbone main effects $\hat\alpha_b$, with the backbones "
     r"placed in the descending order of $\mu$'s predictor-side factor $T_b$, so a strictly "
-    r"falling line is an exact rank match (chance 1/6 per domain). H3 passes with the "
-    rf"{H3_SHARE * 100:g}\% share and a match in at least 2 of {len(DOMAIN_ORDER)} domains; it is "
-    r"falsified by an interaction share above the combined main effects, or by a mismatch in at "
-    r"least 2 domains when H1 passes."
+    rf"falling line is an exact rank match (chance 1/{math.factorial(len(BACKBONES))} per domain). "
+    rf"H3 passes with the {H3_SHARE * 100:g}\% share and a match in at least "
+    rf"{H3_MIN_ORDER_DOMAINS} of {len(DOMAIN_ORDER)} domains; it is falsified by an interaction "
+    r"share above the combined main effects, or by a mismatch in at least "
+    rf"{H3_MIN_ORDER_DOMAINS} domains when H1 passes."
 )
 
 

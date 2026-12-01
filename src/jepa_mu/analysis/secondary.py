@@ -198,6 +198,9 @@ COMPONENTS = ("sigma2_b", "sigma2_d", "sigma2_bc")
 BACKBONES = tuple(sorted(T_B))
 # H3b's predictor-side order: the backbones by descending T_b (b2, b3, b1; pr §7).
 T_B_ORDER = tuple(sorted(T_B, key=T_B.__getitem__, reverse=True))
+# H3b: a match in at least 2 of the 3 domains passes (with the share); a mismatch in at least 2
+# domains while H1 holds falsifies (pr:1023-1032).
+H3_MIN_ORDER_DOMAINS = 2
 H4_STATS = ("l1", "l2", "mediation_gap")  # the bootstrapped H4 statistics, one CI each
 _NAN2 = (math.nan, math.nan)
 
@@ -491,12 +494,12 @@ def _h3_verdict(
     matches = sum(o == "match" for o in order.values())
     mismatches = sum(o == "mismatch" for o in order.values())
     # RD-B9: the real comparisons through the tie-aware helpers; the domain counts are exact.
-    if _interaction_dominated(components) or (mismatches >= 2 and h1_pass):
+    if _interaction_dominated(components) or (mismatches >= H3_MIN_ORDER_DOMAINS and h1_pass):
         return "falsified"
     shares = _shares(components)
     if shares is None:
         return "not_estimable"
-    if stats.at_least(shares["main"], H3_SHARE) and matches >= 2:
+    if stats.at_least(shares["main"], H3_SHARE) and matches >= H3_MIN_ORDER_DOMAINS:
         return "pass"
     return "not_supported"
 

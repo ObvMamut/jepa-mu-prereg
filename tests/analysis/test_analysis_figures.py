@@ -26,7 +26,7 @@ from types import MappingProxyType
 import pytest
 from fixtures import figure_exports as fx
 
-from jepa_mu.analysis import benefit, confirm, figures, frozen, scorecard
+from jepa_mu.analysis import benefit, confirm, figures, frozen, scorecard, secondary
 from jepa_mu.analysis.robustness import CONTROLS, H5_BOUND_PCTL
 from jepa_mu.analysis.secondary import COMPONENTS, T_B_ORDER
 
@@ -541,19 +541,45 @@ def test_f4_caption_states_h2_checks_in_the_codes_order():
 
 
 def test_captions_format_the_frozen_thresholds():
-    # every threshold a caption states comes from frozen (or the module that owns it), so an
-    # amendment to frozen.py cannot leave a caption behind
+    # Every threshold a caption states comes from frozen (or the module that owns it), so an
+    # amendment cannot leave a caption behind. The checks are whole clauses, not bare numbers:
+    # "0.5" alone also occurs elsewhere in a caption, so it would not catch a dropped clause
+    # (figures re-review N3).
+    n_dom = len(frozen.DOMAIN_ORDER)
     want = {
-        "CAPTION_F3": [f"{frozen.H1_RHO_DOM:g}"],
-        "CAPTION_F4": [
-            f"{frozen.H2_BA:g}",
-            f"{frozen.H2_FALSIFY_LB:g}",
-            f"fewer than {frozen.H2_MIN_RESOLVABLE} resolvable",
-            f"at least {frozen.H2_MIN_SCORED} resolvable",
+        "CAPTION_F3": [
+            rf"bar $\rho_{{\mathrm{{dom}}}} \ge {frozen.H1_RHO_DOM:g}$",
+            f"H1 passes if at least {confirm.MIN_DOMAINS} of {n_dom} domains reach it",
+            rf"at least {confirm.MIN_DOMAINS} domains have $\rho_{{\mathrm{{dom}}}} \le 0$",
         ],
-        "CAPTION_F5": [f"{frozen.H4_HOLD:g}", f"{frozen.H4_FAIL:g}", f"{frozen.H4_MED_MARGIN:g}"],
-        "CAPTION_F6": [f"{frozen.H3_SHARE * 100:g}\\%", f"{frozen.B_H3:,}", "mismatch"],
-        "CAPTION_F7": [f"{frozen.H5_MARGIN:.2f}", f"{H5_BOUND_PCTL:g}th percentile"],
+        "CAPTION_F4": [
+            f"(at least {frozen.H2_MIN_SCORED} resolvable cells)",
+            f"fewer than {frozen.H2_MIN_RESOLVABLE} resolvable cells",
+            f"or fewer than {confirm.MIN_DOMAINS} scored domains",
+            (
+                rf"at least {confirm.MIN_DOMAINS} scored domains have a CI lower bound $\le "
+                rf"{frozen.H2_FALSIFY_LB:g}$"
+            ),
+            rf"balanced accuracy $\ge {frozen.H2_BA:g}$",
+        ],
+        "CAPTION_F5": [
+            rf"a link fails at $\rho < {frozen.H4_FAIL:g}$",
+            rf"holds at $\rho \ge {frozen.H4_HOLD:g}$",
+            rf"\ge |\rho(\mu, d)| - {frozen.H4_MED_MARGIN:g}$",
+            rf"uninformative where $|\rho(\mu, d)| < {frozen.H4_MED_MARGIN:g}$",
+        ],
+        "CAPTION_F6": [
+            f"($B$ = {frozen.B_H3:,})",
+            f"the pre-registered {frozen.H3_SHARE * 100:g}\\% bar",
+            f"chance 1/{math.factorial(len(secondary.BACKBONES))} per domain",
+            f"a match in at least {secondary.H3_MIN_ORDER_DOMAINS} of {n_dom} domains",
+            f"a mismatch in at least {secondary.H3_MIN_ORDER_DOMAINS} domains when H1 passes",
+        ],
+        "CAPTION_F7": [
+            f"{H5_BOUND_PCTL:g}th percentile",
+            f"the pre-registered margin {frozen.H5_MARGIN:.2f}",
+            rf"$\Delta\hat\rho \ge {frozen.H5_MARGIN:.2f}$ with its bound above 0",
+        ],
     }
     for name, parts in want.items():
         for part in parts:
