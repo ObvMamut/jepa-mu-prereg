@@ -1,0 +1,28 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/YcD0r7S2IL3DCzwLKlU66xNDXIk</id>
+  <title>arXiv Query: search_query=abs:"JEPA" AND abs:"before training" AND submittedDate:"202601010000 TO 202612010352"&amp;id_list=&amp;start=0&amp;max_results=200</title>
+  <updated>2026-12-01T03:58:37Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=abs:%22JEPA%22+AND+(abs:%22before+training%22+AND+submittedDate:%22202601010000+TO+202612010352%22)&amp;start=0&amp;max_results=200&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>200</opensearch:itemsPerPage>
+  <opensearch:totalResults>1</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2609.32481v1</id>
+    <title>JEPA Learns What the Mask Leaves Unrecoverable</title>
+    <updated>2026-09-26T11:19:50Z</updated>
+    <link href="https://arxiv.org/abs/2609.32481v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2609.32481v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Joint-embedding predictive architectures are unusually sensitive to how the input is masked: block masks work, scattered masks do not, and the explanations are empirical. We give a measurement account. A mask is a linear measurement, and in a compactly supported wavelet basis every atom whose support lies inside the hidden region falls in the measurement's null space and leaves no trace in the data. The JEPA loss asks only that the encoded context suffice for the target, so a target that a low-level prior can recover admits a shortcut, one the moving-average target encoder can make self-consistent. What removes the shortcut is the coarse-scale content the mask leaves unrecoverable, provided enough context stays within reach of each target. We score that content before training and test the account's distinctive predictions in 151 pre-training runs. On ImageNet-100, strip masks match blocks in area and contiguity yet are recoverable, and they land at 40.3% linear top-1, beside random masks at 40.8%, against 64.3% for blocks; within one geometry family, the placements that leave the least unrecoverable content lose 6.5 points to those that leave the most, over five seed pairs; pixel targets span 7 points where latent targets span 25; and against a frozen target the gap between random and block masks, 19 points on the same kind of GPU, closes to 1.5, so the geometry acts through the target the encoder produces for itself. On UCF101 the masking ratio decides which condition, content or reach, binds; removing whole frames, unrecoverable in space but recoverable from neighbouring frames, is worst at both ratios; and on V-JEPA's own masks, batching them intact instead of truncated changes little (36.0% against 35.1%), whereas making 100 target tokens inside the blocks visible lifts them to 48.7% and hiding 100 context tokens outside the blocks does not (33.7%).</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-09-26T11:19:50Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Peng Xie</name>
+    </author>
+    <author>
+      <name>Amr Alanwar</name>
+    </author>
+  </entry>
+</feed>

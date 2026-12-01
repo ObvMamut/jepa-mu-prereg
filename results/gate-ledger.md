@@ -1704,4 +1704,702 @@ Ranks only (04 §3.1): the within-domain Spearman of each kNN d against the line
 - **Scoop** (the sweep of 2026-11-21, `results/scoop/2026-11-21/`): totalResults q1 1, q2 3, q3 105, q4 0, q5 1, q6 13, q7 33, q8 35; 2610.02344 v1; 0 new
   - Clean: 0 new hits, so there is no relevance paragraph to write (checklist item 6).
 
-<!-- Next: Entry 17 — P4 complete (or its first failure). -->
+## Entry 17 — Phase gate P4: 54 of 54 rows done; the `sc35__b1` variance review records the fact; four incidents; amendment 2 approved (2026-12-01)
+
+- **Event:** phase gate (P4)
+- **Date (UTC):** 2026-12-01 (the user's rulings at 08:41:57Z, 08:47:55Z and 08:48:22Z, laptop clock)
+  - **Clock.** Every "Z" time in this entry, as in the runs, the GPU logs, the earlier entries and the commit times, is a reading of the laptop clock, which was 347 s slow when measured on 2026-11-30 (see "Clock skew" below). Durations are not affected. GitHub's receipts are the authority for any ordering claim.
+- **Decided by:** the 05 §5.5 checklist, mechanical; the user for the ladder amendments and the variance and throughput reviews
+- **Evidence:**
+  - `configs/queues/p4a.csv`, `runs/*/status.json`, `results/results.csv`
+  - `results/budget.csv`, `results/cells.csv`, every grid queue (`runner.budget.phase_projection`)
+  - the gate's engineering checks: each run's `train_log.csv` (`gpu_s_epoch`), `events.jsonl` and `gpu_log.csv`; `results/cell_budgets.csv`; `results/throughput_ref.csv`; `runs/p4a-console.log`
+- **Outcome:** **pass: proceed to P5.**
+  - **The ruling.** The user chose "Pass, merge, start P5 (Recommended)" in Call B at 08:47:55Z on 2026-12-01. It means:
+    - commit this entry;
+    - file amendment 2 (approved below) as `prereg/amendment-2-heldout-confirmation.md`, with `prereg/MANIFEST-v1.2.sha256`, and tag `prereg-v1.2`;
+    - merge into `main`, in this order: `fix/det-capture` → `paper/figures` → `fix/analysis-prereg` → `paper/drafts-r2`. The `99-redteam-report.md` conflict is resolved by keeping both sections (§10.6 first, then "Adjudications 2026-11-30");
+    - run `make check` on the merged head, alone, at `nice -n 19`, with the GPU idle;
+    - run the P5 smoke once (a failed smoke cannot be re-run at the same commit). If it passes, launch P5 with `--lid inhibit` under the guard (`grid-guard.sh`, armed before the launch). Any failure stops P5 and is reported;
+    - prune the smoke's `.pt` checkpoints after the pass (the standing rule, Entry 15);
+    - push again (`main` with this entry, the merges and `prereg-v1.2`, and the branches), and archive the receipt in the next entry.
+    - **Two controller checks before the smoke (gate page D4):** whether the merged code changes the environment fingerprint (if it does, the baseline is re-recorded with its own ledger entry, as at Entry 13); and that 05 §4.4's clause on a new `code_commit` does not block the P5 launch (the appendix author judged that it "probably concerns re-runs only"; not verified).
+  - The same ruling rules the 2026-12-01 gate-day scoop sweep clean (item 6).
+  - **The checklist:**
+    - item 1: 45 of 45 runs complete;
+    - item 2: no flagged cell;
+    - item 3: `sc35__b1` jepa seed SD 14.48 pts, above 4: the review found no bug, and the user ruled "record the fact; disclose in the paper; nothing changes" (05 §4.4);
+    - item 4: projected 72.626 h ≤ 240 h, no action;
+    - item 5: one throughput stop (row 3, the EC power clamp, Incident 2), reviewed: an environmental cause, and the row's result is unaffected;
+    - item 6: clean (this gate's 2026-12-01 sweep, and the 2026-11-30 weekly sweep);
+    - item 7: not applicable at P4 (05:1162), so no interim was generated.
+  - **Every Arm P primary plateaued.** All 9 (3 cells × 3 seeds) have `primary_stopped_by` = `plateau` in `results/cell_budgets.csv`. cap_S was written at 2026-11-30T22:48Z: `sc35__b1` 976.525, `sc35__b2` 729.199, `sc35__b3` 1071.287 GPU-s. The gate's cap_S check of all 9 Arm P finals and all 15 Arm S finals is clean (below).
+- **Amendment approval (A07):** 2026-12-01, approved by the user (the investigator): amendment 2, the held-out confirmation, decisions D1–D7 as drafted.
+  - **What was approved.** `docs/paper/amendment-2-heldout-draft.md` as committed in `9b587db` on `paper/drafts-r2` (unchanged at the branch head `a8a5519`; sha256 `4803bcc58321282828e4f08551827e929fb5efab6f3fc99e483b5b5db1838abf`). Its decisions:
+    - D1, the pass criterion: in each held-out dataset, Spearman(|U|, d) over its three backbones; PASS iff the mean of the two is 1, FAIL iff it is ≤ 0, INCONCLUSIVE otherwise;
+    - D2, the datasets, by the draft's mechanical rule: `starlightcurves` and `wafer` (time series; spare `twopatterns`);
+    - D3, the narrowed gauge wording;
+    - D4, a budget overrun is finished and disclosed;
+    - D5, the interim disclosure and label;
+    - D6, the engineering identities (phase `p8`);
+    - D7, file at this gate, while no queue runs.
+  - **How.** Call B, 08:47:55Z laptop clock, "approve as drafted", the recommended option.
+  - **The D5 answer.** The investigator states "Yes, I read them": the P2 and P3 read-only interim tables. §3 of the filed text carries this answer. By pr:368-371 the check is therefore not confirmatory. The paper calls it "pre-registered, filed before any held-out data or final result existed".
+  - **Disclosed in the draft itself.** One agent exposure to a ledger interim line came after the draft's rule and criterion were fixed. The value is not quoted there or here.
+  - **Compute** (the draft's §6.4): about 4.1 GPU-h central, 4.5 conservative and 8.9 stress, within the 10 GPU-h reserve. It runs only if the draft's §4 trigger is true.
+  - **Filing** (draft §9.1): the controller files it, writes the manifest, tags `prereg-v1.2`, commits and pushes. All of this happens before P7's scorecard and before any `p8` GPU run. The tag, its object and the push receipt go in the next entry.
+- **Records:**
+  - 05 §5.5, §5.6
+  - the checklist below
+  - the sub-blocks below: the user's rulings; the engineering checks at the gate; Incidents 1–4; the correction to the relaunch ruling and the guard; the retrospective cap_S check; the determinism-capture scope; ADJ-1b; the errata; the clock skew; the push and its receipts; the weekly summary; the two G4 sweeps
+- **Commit / tag:** this entry's commit, `ledger: entry 17 — phase gate P4`. It relies on these earlier commits and tags:
+  - `be437b7`: the P4 records, "results: P4 complete — 54/54 rows, records, derived layer (no interim at P4, 05:1162)". It has 41 files: 5 results CSVs, 6 `results/sweeps/sc35__*.json` and 30 `configs/derived/p4-*.json`, insertions only;
+  - `5b64eab`: the P4 start commit, which records the P4 smoke's pass at `fa5182f` (`results/smoke/p4.json`). Every P4 row ran it;
+  - tag `prereg-v1.1` (object `ed2b2572…`, on `245cfd7`);
+  - on `paper/drafts-r2`:
+    - `22d70de`: the Call 1 rulings file and this gate's decision page, `docs/paper/drafts/reports/2026-11-30-p4-gate-decision-page.md`;
+    - `9b587db`: amendment 2, as approved;
+    - `af1311d` and `a8a5519`: the two G4 triages;
+  - the 2026-11-30 push receipt (below).
+  - **`derived.csv` mirror (ADJ-1b, ruling D17):** `derived.csv sha256 b86463a91421ec717abacda882d982a67bb8157a02cc9cbaa350055b5a7c0cb8, rows 150`.
+    - This is the file at `be437b7`; the working tree matches it.
+    - Rows exclude the header: 120 through P3 plus 30 written in P4.
+  - `results/scoop/2026-11-30/` and `results/scoop/2026-12-01/` were untracked at `be437b7`. This entry's commit adds them.
+- **Open items carried forward:**
+  - **The controller, at this gate:**
+    - file amendment 2 and tag `prereg-v1.2`;
+    - the merges, `make check`, the P5 smoke and the P5 launch (Outcome);
+    - the second push. Its receipt time and the receipt files' sha256 go in the next entry.
+  - **After the analysis merge (gate page D5).** `benefit.csv` gains 2 columns and `predictors.csv` gains 3, so the scorecard exports and the figures are regenerated and the results template is re-verified against the new code.
+    - `fix/analysis-prereg` now ends at `e50650b`: X103 at `456537e`, the head that was pushed, plus a docstring-only commit. X103 was verified red-green by the controller (`task-X103-redgreen.md`: green 3/3 at `456537e`, red 3/3 with the source at `5fbc797`). No separate reviewer pass is recorded for it.
+  - **`fix/det-capture`.** It is finished and reviewed, and it merges now. The P5 smoke is the first CUDA run of its attention bitwise check (06 §7.2). From the fix on, the record of non-deterministic ops goes to `events.jsonl` (`warning_kind`). For P1–P4 it is each run's `child.log` (ADJ-5, see "Determinism-capture scope").
+  - **The warn-only login check (D27): added before this entry's commit.**
+    - `~/.local/bin/jepa-queue-check` (outside the repository) is started from a marked 3-line block at the end of `~/.config/bspwm/bspwmrc`. The earlier file is kept as `bspwmrc.pre-queuecheck.20261201085043`.
+    - About 90 s after login it looks once:
+      - a grid queue running → silent;
+      - the newest `runs/p*a` queue ended with exit 0 and "every row done" → silent;
+      - otherwise → a critical desktop notice.
+    - It never relaunches anything.
+    - Tested on the real state (silent) and on three fake states: no exit marker → notice; rc 1 → notice; done → silent. It logs to `~/.cache/jepa-queue-check.log`.
+  - **The clock offset (D23), measured at this gate.** At 2026-12-01T09:00:21Z (laptop clock, midpoint of a 1 s request), GitHub's HTTP `Date` header read 09:06:01 GMT. So the laptop is **340 s slow**, ±1 s from the header's resolution. On 2026-11-30 it was 347 s slow. NTP or chrony is not installed (D23: "not done, disclosed").
+  - **No system package update until P6 ends** (D23). A rolling `xbps` update changes the PF11 fingerprint.
+  - **Exploratory work.** E5's conditional GPU re-measurement (at most 2 GPU-h) runs only if E5's log check flags cells; it is pre-approved (D26). The "◆" export lands before P7 (D11).
+  - **The paper discloses:**
+    - the `sc35__b1` variance fact;
+    - Incidents 1–4, in the reproducibility appendix's incident table;
+    - the determinism-capture scope (P1–P4);
+    - the AI operator (D14: "Claude (Anthropic), run through Claude Code", the controller);
+    - the delegated confirmations (D16);
+    - the derived-hash record (D17);
+    - the D19 deviations;
+    - the corrected Entry 8 thermal sentence (erratum 9).
+  - **Not due:** D13, whether to make the remote public and ship a supplement. It is decided at submission.
+  - **Disk.** The projection is 43.418 GB, within the 50 GB warn line. The P5 smoke's `.pt` are pruned after its pass.
+
+### 05 §5.5 checklist (P4)
+
+1. **Completeness** (item 1): 45 of 45 runs complete (status done and every expected row in `results.csv`).
+2. **Audit flags** (item 2, RD-A3; flagged cells stay in, flagged, never deleted): no flagged cell.
+3. **Variance sanity** (item 3: a seed SD above 4 pts is a review trigger, not a threshold change): above: `sc35__b1` jepa 14.48 pts.
+   - all, in pts: `sc35__b1` jepa 14.48, sup 0.27; `sc35__b2` jepa 2.70, sup 0.28; `sc35__b3` jepa 1.43, sup 0.33
+   - **The variance review** (by the controller, 2026-12-01; the user ruled on it in Call B).
+     - **The one cell above 4 pts** is `sc35__b1` Arm P: SD 14.48 pts over seeds 0–2. The other cells are at most 2.70 (jepa) and 0.33 (sup).
+       - The values are linear top-1 at the primary checkpoint, each the mean over 12 probe rows: s0 0.1501, s1 0.4016, s2 0.1457.
+       - RankMe at the primary: 25.07, 56.18 and 26.71.
+     - **The mechanism.** The primary checkpoint is the epoch of the lowest JEPA validation loss, e\*.
+       - Here e\* = 2, 5 and 2 (`primary_step` 662, 1655 and 662, at 331 steps per epoch).
+       - Warmup is W_ep = 4 epochs (lr 0.00025 → 0.001 at epoch 4). So the primaries of s0 and s2 are mid-warmup checkpoints, while s1's validation loss kept improving until epoch 5.
+       - The validation loss rises after its minimum in all three seeds, and so does the train loss.
+     - **The review looked for a bug (05 §4.4) and found none.**
+       - The configs are identical apart from `seed` and `hfix` (s0 continues to H_fix by design).
+       - All three used the same LR, 0.001 (lrsel), the same code commit `5b64eab` and the same environment fingerprint `b53193c155ca`. Each ran as one attempt, with no resume.
+       - Eval loaded the right checkpoint: `primary_step` matches e\*.
+       - The stop epochs, 12, 13 and 12, match the 02 §1.6 rule exactly:
+         - patience = max(8, ceil(0.1 × 80)) = 8;
+         - stop iff e − e\* ≥ 8 and e ≥ W_ep + 8 = 12;
+         - best is initialized at epoch 1, and the relative threshold is 1e-3 (checked by hand on s1's epoch 4 → 5 improvement);
+         - the spec allows e\* inside warmup.
+     - **Context (engineering).** Across P2–P4, sc35 has the earliest e\* (2–5). AudioMNIST has 3–9, and the time-series cells 11–295. In `sc35__b2` the seeds agree at e\* = 2, 2 and 3 (SD 2.70); in `sc35__b3`, at 4, 5 and 4 (SD 1.43).
+     - **The ruling** (the user, Call B, "record the fact, disclose"): record the fact; disclose it in the paper; nothing changes (05 §4.4). The thresholds, the seeds and the arms stay as they are.
+       - The paper discloses it as a property of the pre-registered stopping rule: on SC-35 the validation-loss minimum can fall inside warmup, and the primary is then an early checkpoint.
+       - The H_fix continuation exists for exactly this reading.
+4. **Budget** (item 4, RD-D8): spent 37.717 h; remaining planned P sweeps 6.105 h, P_s0 continuing finals 20.455 h, P_s12 other finals 40.911 h, S 13.664 h, eval 1.939 h, smoke 0.339 h; ratios P all finals (prices the P sweeps) 0.404, S 0.412, P_s0 continuing finals 0.878, P_s12 other finals 0.167, eval 0.867; projected total 72.626 h.
+   - ladder savings (05 §5.6): item 1 4.390 h, item 2 0.813 h, item 3 12.070 h, item 4 0.000 h
+   - 72.626 h <= 240 h: no action
+5. **Thermal/throughput** (item 5): the weekly blocks covering this phase (`tools/gate_block.py weekly`), appended under this entry; a run whose mean throughput is below 75% of its pilot rate stops the queue at the next run boundary (its `throughput_alert` and `stop` events).
+   - **One run stopped the queue.** It was row 3, `p4-sc35-b2-jepa-s0-lrA`: ratio 0.2455 at 10:26:53Z on 2026-11-30.
+     - Its trainer had already raised a `throughput_alert` (ratio 0.2348 at epoch 8, 09:37:17Z).
+     - The cause was the EC power clamp (Incident 2): the GPU's enforced limit fell from 35 W to 20 W. The environment was fixed, never the protocol: the limit came back to 35 W at 10:30:37Z, and the queue was restarted at 10:31:42Z after a human look. Row 3 was unblocked as done.
+     - The row's result is unaffected. It is an LR-sweep point (`max_epochs: 20`, `compute_cap_gpu_s: null`), so it trains the same 20 epochs at any speed. The cost is about 0.95 GPU-h and the calendar time.
+     - The user's gate ruling covers this review, as at Entries 15–16.
+   - **The other 35 throughput checks** in `runs/p4a-console.log` passed: min 0.871, median 0.907, max 1.033.
+   - Rows 4 and 6 ran partly on battery (Incident 3) and both passed, at 0.874.
+   - The gate's cap_S check and the Arm P-versus-Arm S speed check find no environmental effect on any final (below).
+   - The weekly summary is appended below. Its derate is lower than the P2 and P3 weeks', mostly from the workload mix plus the clamped row.
+6. **Scoop watch** (item 6): this gate's sweep, `tools/scoop_sweep.py` then `tools/gate_block.py g4`.
+   - **Clean** (the user, with the gate ruling, Call B).
+     - This gate's sweep is the 2026-12-01 gate-day sweep (`results/scoop/2026-12-01/`): 2 new hits, both not relevant, and 2610.02344 still v1. The triage is `docs/audits/g4/2026-12-01-gate-day-triage.md` (`a8a5519` on `paper/drafts-r2`).
+     - The weekly sweep of 2026-11-30 (`results/scoop/2026-11-30/`) was overdue since 2026-11-28 because of Incident 1's outage. It found 35 new hits, 0 of them relevant, and 2610.02344 still v1. The user ruled it clean in Call A (D22). Its triage is `docs/audits/g4/2026-11-30-weekly-triage.md` (`af1311d` on `paper/drafts-r2`).
+     - Both G4 blocks are appended below.
+     - The next weekly sweep is due by 2026-12-08, counted as Entry 16 did: seven days after the last sweep.
+7. **Read-only interim** (item 7): not applicable (P2 and P3 only).
+   - Per 05:1162 there is no read-only interim at P4, so none was generated (`be437b7`).
+
+**Disk** (06 §8.3, review I2; not one of 05 §5.5's items):
+  - disk projection: usage 33.523 GB now + 9.895 GB for 141 remaining runs = 43.418 GB projected; within the 50 GB warn (warn > 50 GB, halt > 58 GB, cap 60 GB of `data/` + `runs/` + `results/`)
+  - `b1` P final: 8 remaining, 0.760 GB (measured: median of 10 finished runs)
+  - `b1` P final continuing: 4 remaining, 0.564 GB (measured: median of 5 finished runs)
+  - `b1` P sweep: 6 remaining, 1.158 GB (measured: median of 10 finished runs)
+  - `b1` R eval-only: 9 remaining, 0.193 GB (measured: median of 15 finished runs)
+  - `b1` S final: 15 remaining, 0.645 GB (measured: median of 25 finished runs)
+  - `b1` S sweep: 6 remaining, 0.644 GB (measured: median of 10 finished runs)
+  - `b2` P final: 6 remaining, 0.387 GB (measured: median of 10 finished runs)
+  - `b2` P final continuing: 3 remaining, 0.287 GB (measured: median of 5 finished runs)
+  - `b2` P sweep: 6 remaining, 0.789 GB (measured: median of 10 finished runs)
+  - `b2` R eval-only: 9 remaining, 0.129 GB (measured: median of 15 finished runs)
+  - `b2` S final: 15 remaining, 0.429 GB (measured: median of 25 finished runs)
+  - `b2` S sweep: 6 remaining, 0.428 GB (measured: median of 10 finished runs)
+  - `b3` P final: 8 remaining, 0.698 GB (measured: median of 10 finished runs)
+  - `b3` P final continuing: 4 remaining, 0.516 GB (measured: median of 5 finished runs)
+  - `b3` P sweep: 6 remaining, 1.080 GB (measured: median of 10 finished runs)
+  - `b3` R eval-only: 9 remaining, 0.155 GB (measured: median of 15 finished runs)
+  - `b3` S final: 15 remaining, 0.517 GB (measured: median of 25 finished runs)
+  - `b3` S sweep: 6 remaining, 0.517 GB (measured: median of 10 finished runs)
+
+#### The user's rulings at the P4 gate (Calls A, B and C, 2026-12-01)
+
+- **How they were asked.** The questions were put in the Claude Code session as three calls of structured questions, built from the gate page `docs/paper/drafts/reports/2026-11-30-p4-gate-decision-page.md` (`22d70de` on `paper/drafts-r2`, §2, D1–D27), each with its recommended option first.
+  - The user chose the recommended option in every question asked.
+  - Times are laptop clock. The exact stamps are in the controller's SDD log (`progress.md`, "USER RULINGS, Call A/B/C"; outside git).
+- **Earlier, Call 1** (2026-11-30, about 12:15Z laptop clock). The user ruled on:
+  - D1, the pitch: the gauge only under B1 with the chain holding, with the dimension sentence; title T1;
+  - D2: branch map v2 approved;
+  - D3: the held-out confirmation committed;
+  - D12: push now, and again after the merges.
+
+  The rulings are filed in `docs/paper/pre-result-rulings-2026-11-30.md` (`22d70de`); see "The push and its receipts".
+- **Call A (08:41:57Z).**
+  - **"Accept all"** for the batch D6–D11 and D17–D26:
+    - D6 (A3): H1 passes only if the pooled estimate is also above zero;
+    - D7 (A1): the budget-censored flag, and what counts as "the cap" (the controller's rulings);
+    - D8 (A2): report the realized unstable-mode count, with a cross-check;
+    - D9: the A4, B3-label and C4-docstring wording fixes;
+    - D10 (N1): keep the code's kNN statistic, and disclose it;
+    - D11: export the hand-counted "◆" fields, export-only, before P7;
+    - D17 (ADJ-1b): the `derived.csv` row is the ledger record of each derived file's sha256, and every gate entry from this one mirrors sha256(`derived.csv`) and its row count;
+    - D18: ADJ-1 to ADJ-5 accepted, with their follow-up edits: pointers to RD-C4 in 05 §3 and 06 §7.3, and, after the `fix/det-capture` merge, a sentence and a flag in 06 §6.2;
+    - D19: disclose, do not amend, #9, #29, #33, #56, B1/B2, N2, N3 (declared as exploratory E5), N5, #24 and #38;
+    - D20: agree with Appendix A's account of why the det-capture fix is an evidence fix, not an amendment. The account states the literal reading of 05 §4.4 too;
+    - D21: the corrections below are recorded, append-only;
+    - D22: the 2026-11-30 weekly sweep is clean;
+    - D23: the kernel-log read and chrony are closed as "not done, disclosed"; the clock offset is measured at each gate instead; no system package update until P6 ends;
+    - D24: P0 values may appear in the paper's text;
+    - D25: no exploratory analysis beyond E1–E5, and threat I3 stays disclosed;
+    - D26: E5's conditional GPU re-measurement is pre-approved: at most 2 GPU-h, after P6, from the reserve, and only if E5's log check flags cells.
+  - **D14:** the paper names the AI operator, "Claude (Anthropic), run through Claude Code", and calls it "the controller".
+  - **D15:** the paper paraphrases Entry 7's delegation message and cites the ledger, which keeps the exact words.
+  - **D16:** "re-read the delegated confirmations" (Entries 7 and 8) is closed as "delegated, not re-read; disclosed in the paper".
+- **Call B (08:47:55Z).**
+  - Amendment 2 approved as drafted, D1–D7 (the A07 line above).
+  - The draft's D5: the investigator states "Yes, I read them".
+  - The `sc35__b1` variance review: record the fact, and disclose it.
+  - The P4 gate (D4, with D5's merges): "Pass, merge, start P5". This also rules the 2026-12-01 gate-day sweep clean.
+- **Call C (08:48:22Z).** D27: add a warn-only queue check at login.
+  - It is an explicit exception, by the user, to the rule against background services.
+  - It warns through a desktop notice when the queue is not running, and never relaunches anything, because a relaunch needs the AC, 35 W and HEAD checks.
+- **Not asked:** D13 (a public remote and a supplement), which is due at submission.
+
+#### Engineering checks at the gate (controller, 2026-12-01; no benefit metric read)
+
+- **P4 exit.** `runs/p4a.exit` = 0 at 03:48:38Z, "every row done", 54 of 54 rows. There was no guard stop after the 20:03Z relaunch of Incident 4, and the guard exited on the queue exit.
+- **cap_S check: clean.** It uses the retrospective method below, with the mains and clamp scan added.
+  - **Arm P finals (orders 9–17).** The max/median `gpu_s_epoch` per run is:
+    - b1: 1.039, 1.018 and 1.006;
+    - b2: 1.013, 1.013 and 1.022;
+    - b3: 1.040, 1.024 and 1.035.
+
+    No epoch is above 1.3× its median. Busy samples at ≤ 21 W number 0–1 per run, out of 98–1,079 (jitter). Only `p4-sc35-b3-jepa-s0` has an `ac_online=0` sample: 1 sample at 19:33:17.566Z, in attempt 1's discarded epoch 38 (Incident 4). Its resume event shows `dropped_train_log_epochs [37]` and `loaded_from=last` (epoch 36).
+  - **Arm S finals (15).** The max/median is ≤ 1.059, with no epoch above 1.3× its median, 0 `ac_online=0` samples and 0 busy samples at ≤ 21 W.
+  - **Sweep rows** show only the known incidents: `b2-jepa-lrA` was clamped (488 of 488 samples; Incident 2), and `b1-jepa-lrB`, `b2-jepa-lrB` and `b3-jepa-lrB` had AC losses (Incidents 1 and 3). Sweep rows do not feed cap_S.
+- **Arm S budget parity (the speed of P against S): no environmental bias found.**
+  - **The concern.** b1's Arm S finals all stopped on `compute_cap`, and their throughput ratio (0.879–0.895) is about 11 % below b1's Arm P finals (0.983–1.005). If the hardware had been slower during Arm S, Arm S would have had less compute inside cap_S, a bias toward Arm P.
+  - **The SM clocks.** The median busy SM clock is:
+    - b1: P 1080, 1132 and 1147 MHz; S 1042–1072 MHz;
+    - b2: P 1170–1185; S 1147–1177;
+    - b3: P 982–1027; S 1012–1035.
+
+    The temperature is 74.4–75.0 °C and the mean power 28–30 W for every run: the GPU sits at its thermal target.
+  - **The P1 pilots.** `p1-sc35-b1-jepa-s0` ran at a median SM clock of 1132 MHz, and `p1-sc35-b1-sup-s0` at 1057 MHz: the same gap as in P4. The supervised workload runs at a lower clock at the same thermal and power point. That is a property of the workload, the same in P1 and P4, not a change in the environment.
+  - **Why the ratios differ.** The references in `results/throughput_ref.csv` differ in kind.
+    - sc35 b1 jepa's is a timing run: 25 epochs, the median over epochs ≥ 6, at thermal equilibrium.
+    - sc35 b1 sup's, and every b2 and b3 entry, is a 1-epoch shape run, measured cold. Its rate is higher, so a long run's ratio against it comes out lower.
+  - **Verdict.** There is no evidence that Arm S got less compute because of the environment. cap_S parity holds in the pre-registered sense: equal GPU-seconds on the same hardware and workload.
+
+#### Incident 1: orderly shutdown during P4 row 2; the queue stayed dead 200.07 h (2026-11-22 to 2026-11-30)
+
+- **What stopped.** `p4-sc35-b1-jepa-s0-lrB` was a sweep point, row 2 of 54 (1-based ordinals here and in Incidents 2–3; row 1 is queue `order` 0).
+  - It launched at 2026-11-22T00:16:22.564Z (attempt 1) and gave its last heartbeat at 00:35:43Z, at epoch 14 by status.
+  - The GPU-log sidecar emitted `ac_lost` at 00:35:46.030Z (the event is in the run's `events.jsonl`): external power dropped.
+  - wtmp records an orderly `system down` at 00:35:53Z, 7 s after the AC loss and 10 s after the heartbeat.
+  - This is not Entry 14's signature: the 2026-11-20 power-off produced no `ac_lost` event in any run, so that machine was on AC when it shut down.
+  - **Who or what started the shutdown 7 s after the AC loss is not established:** the user, the power key, or a power policy. The facts are the AC loss and the orderly shutdown.
+  - There is no `runs/p4a.exit`, so the queue never reached its exit path.
+  - Row 1 (`…-lrA`) had finished at 00:16:05Z, `done`, `stopped_by=epoch_cap`.
+- **Why nobody relaunched it.** The queue is a detached user process (`setsid nohup`). It does not survive a shutdown, and by the user's standing rule no service or timer relaunches it. Seven boots followed before the relaunch:
+
+  | boot (UTC) | up | queue |
+  |---|---|---|
+  | 11-22 13:00:02 → 19:01:36 | 6:01:34 | dead |
+  | 11-23 10:34:28 → 14:21:19 | 3:46:51 | dead |
+  | 11-25 10:24:38 → 13:09:42 | 2:45:04 | dead |
+  | 11-26 09:43:16 → 11:29:11 | 1:45:55 | dead |
+  | 11-26 15:32:29 → 11-27 06:47:42 | 15:15:13 | dead |
+  | 11-27 07:33:52 → 09:27:33 | 1:53:41 | dead |
+  | 11-27 18:17:11 → 11-29 19:38:46 | 49:21:35 | dead |
+  | 11-30 08:30:24 → | 0:09:22 until relaunch | relaunched |
+
+  - From the stop to the relaunch: **200.07 h** of wall time.
+  - The machine was up for **80.83 h** of it, with an idle GPU.
+  - Every shutdown in the list is orderly. None was a crash or a power loss.
+- **Relaunch.** At 2026-11-30T08:39:46Z, with the same command as at launch, the console output appended. The pre-outage console is kept as `runs/p4a-console-session1.log`. The pre-relaunch checks:
+  - HEAD `5b64eab` equals the queue's start commit, so PF02 holds;
+  - the env fingerprint matches the baseline `b53193c155ca` (recorded 2026-11-20T19:26:25.312Z);
+  - kernel 6.18.63_1, driver 595.112.07;
+  - GPU idle at 49 °C;
+  - MemAvailable 26.5 GB;
+  - disk 338 GB free;
+  - `ckpt/last.pt` passes a zip integrity test.
+- **Reconciliation and resume.**
+  - The queue logged `attempt 1 ended exit None: reboot counted=True -> interrupted (no-progress streak 0/3, 1161 s, interrupted)`.
+  - It waited the 30 s backoff, then logged `launch attempt 2` at 08:40:21.335Z.
+  - The run's `events.jsonl` has a `resume` event: `loaded_from=last`, epoch 7, step 2317, code_commit `5b64eab`.
+  - The status heartbeat said epoch 14 while `last.pt` held epoch 7. That is by design: checkpoints follow the time interval (every 10 min). The only save in attempt 1 was `checkpoint` `reasons:["interval"]` at epoch 7, step 2317, 00:26:42Z, `gpu_s` 573.29.
+  - So the work from 00:26:42Z to 00:35:46Z was lost and re-executed: about 9 min, within one interval as specified. The resume event lists it: `dropped_train_log_epochs [8..13]`, `dropped_mediator_steps [3310]`, `snapshot_cursor 1655`.
+- **Cost.**
+  - No training state was lost.
+  - **Re-executed GPU time: 482.15 GPU-s (0.134 GPU-h).** `results/budget.csv` charges attempt 1 1055.443 GPU-s (`reserve/tuning`, the LR-sweep budget, wall 1160.9 s). The checkpoint held 573.29 GPU-s, and the difference is the re-executed span. This confirms the run-meter reading of about 482 s.
+  - The real cost is calendar time: 200 h of wall time, 81 h of it with the machine up.
+- **Process fix.**
+  - **The controller, not code.** Every session now checks queue liveness first: is the process alive, is there an exit marker, has the machine rebooted since the last console line. A dead queue is relaunched under the reconcile-and-resume path. This is recorded in the controller's memory, not in the repository.
+  - **At this gate (D27),** the user added a warn-only login check, as an explicit exception to the no-background-services rule. It never relaunches.
+- **Paper.** The reproducibility appendix gets an incident-table row: an AC loss and an orderly shutdown mid-row, then a resume from `last.pt` through the tested resume path.
+  - It must not say "bitwise-consistent". This resumed run was not checked bitwise; the bitwise resume test covers two FordA recipes, not this one (correction D21).
+
+#### Incident 2: GPU power clamp and throughput halt (2026-11-30, row 3 `p4-sc35-b2-jepa-s0-lrA`)
+
+- **Signal.** The engineering audit flagged the trainer's 60 % `throughput_alert` (ratio 0.2348 at epoch 8, 09:37:17Z). The row ran at a flat ≈ 368 img/s from epoch 1, against a reference of 1,495 (the sc35/b2/jepa P1 shape row).
+- **The reference is sound.** P3's AudioMNIST B2 JEPA rows, of the same shape, ran at 1,409–1,462 img/s mean, with throughput verdicts 0.956, 0.959 and 0.992.
+- **Cause, by evidence.**
+  - At 08:57:34Z, during row 2 (`…b1…lrB`, attempt 2), the GPU's enforced power limit fell from the 35 W default to 20 W (requested 35 W; event reasons 0x20 → 0x24, SW power cap). The power draw fell from 26–33 W to 19.9 W.
+  - The driver then held the GPU at P5, with the memory clock at 810 MHz (max 5,501). Row 2's epoch rate fell from ≈ 1,000 img/s to 340 img/s at its last epoch.
+    - The draft of this incident called that row "row 1". `…b1…lrB` is row 2 in this entry's 1-based numbering (Incident 1).
+  - Machine state at 10:18–10:23Z:
+    - a Dell XPS 15 9520, powered over USB-C PD at 20 V / 5 A (a 100 W contract);
+    - the battery Full, at 32 % of design capacity (2.378 / 7.394 Ah);
+    - the Dell EC sensors: CPU 90 °C, Video 72 °C, SKIN 55 °C, fans 5,904 / 5,609 rpm;
+    - platform_profile `balanced`.
+  - No 20 W episode appears anywhere in `results/gpu_log_all.csv` for P1–P3. Every power-cap-bit sample before 2026-11-30 was at a normal draw.
+- **Ruled out:**
+  - a bad reference (P3, above);
+  - other GPU processes: the trainer is the only compute app;
+  - fleet CPU load: the load average was ≈ 2.1, with the trainer itself the top CPU consumer.
+- **The cooling experiment** (10:23–10:30Z, the controller's `gpu-cooling.log`).
+  - After the halt (10:26:53Z) the enforced limit stayed at 20 W through 10:30:05Z. It returned to 35 W at 10:30:37Z, with P0 and the memory clock back to 5,501 MHz.
+  - At that point the EC CPU sensor read 54 °C (from 88–90 °C under load) and SKIN 51 °C (from 55–56 °C).
+  - **Conclusion:** an EC thermal clamp with hysteresis.
+    - The most likely trigger is the EC CPU sensor at about 90 °C, heated by the GPU through the shared heat pipes; the data cannot separate it from SKIN.
+    - The 100 W supply is not the trigger by itself, since the limit came back on the same supply.
+- **Effect on results: none for this row.** It is an LR-sweep point with `max_epochs: 20` and `compute_cap_gpu_s: null`, so it trains the same 20 epochs at any speed.
+- **Cost.**
+  - `results/budget.csv` charges 4617.229 GPU-s (1.283 GPU-h, `reserve/tuning`). At nominal speed it would be ≈ 0.33 h (the incident draft's estimate, not re-derived here), so the clamp cost ≈ 0.95 GPU-h extra.
+  - Plus calendar time.
+- **Protocol path** (05 §5 item 5). The queue blocks the row with cause `throughput` after exit 0, and halts. "The investigation may fix the environment (thermal, background load), never the protocol."
+- **The relaunch rule** (controller, 2026-11-30; corrected the same day, see "Correction to the relaunch ruling").
+  - Relaunch only after the enforced limit is back at 35 W (P0/P2 under load).
+  - "Rows 3–29 are bounded by epochs; a recurrence there costs time and budget charge, not results" (corrected below).
+  - "Row 30 (`p4-sc35-b1-sup-s0`) is the first Arm S row", so "the environment must run clean for at least one full row before any Arm S row launches" (corrected below).
+  - A second recurrence means no further relaunch until the user has fixed the physical environment: the 130 W Dell adapter, the airflow, the thermal profile.
+- **The user** was notified at about 10:25Z, by desktop notification.
+- **Relaunch at 10:31:42Z.** The pre-relaunch checks passed: HEAD `5b64eab`, clean scope 0 lines, MemAvailable 23.3 GB, disk 337 GB.
+  - The old exit marker is kept as `runs/p4a.exit.20261130T102653Z-throughput`.
+  - Row 3 was unblocked as done (re_eval in 16 s), and row 4, `…b2-jepa-s0-lrB`, launched at 10:32:01Z.
+  - A watcher logged to the controller's `gpu-p4-watch.log`, alerting on 3 consecutive minutes at ≤ 25 W.
+
+#### Incident 3: AC losses during P4 (2026-11-30, rows 4 and 6)
+
+Sources: `runs/p4a-console.log`; each run's `events.jsonl` and `gpu_log.csv`; the controller's `gpu-p4-watch.log` and SDD log of 2026-11-30.
+
+- **Episode A, row 4** (`p4-sc35-b2-jepa-s0-lrB`, a sweep point).
+  - The trainer's GPU-log sidecar emitted `ac_lost` at 10:44:04.858Z. Its `gpu_log.csv` has `ac_online=0` from 10:44:04.831Z to the last sample at 10:55:14.888Z: 68 samples.
+  - The watch log shows the GPU at P3, with the memory clock at 5,001 MHz instead of P0 and 5,501 MHz.
+  - The row kept training on battery, because PF09 ("not on AC power") is checked only at launch.
+    - It ended `exit 0`, `stopped_by=epoch_cap`, at 10:55:17.994Z, after 1,397 s, about 673 s of them (48 %) on battery.
+    - Throughput ratio 0.874, ok. Its re_eval finished at 10:55:40.167Z.
+  - **The PF09 wait.** At 10:55:43.464Z row 5's preflight failed with PF09 (`Mains supply AC online=0`), cause transient. The queue re-preflights every 300 s, and no training ran during the wait.
+    - It passed and launched row 5 (`…b3-jepa-s0-lrA`, attempt 1) at 11:15:55.159Z: a wait of 20 min 12 s.
+    - The watch log shows the battery at 49 % at 10:57:57Z and at 23 % at 11:16:21Z, with AC back by then.
+  - The user was notified at about 10:57Z. The controller's scratchpad was backed up in case of a shutdown.
+- **Episode B, row 6** (`p4-sc35-b3-jepa-s0-lrB`, a sweep point).
+  - `ac_lost` at 11:55:22.506Z, and the sidecar logged `ac_restored` at 11:59:12.522Z: 230 s (23 samples) without mains, out of a 1,916 s attempt.
+  - The row ran on and finished `exit 0`, `stopped_by=epoch_cap`, at 12:19:44.719Z. Throughput ratio 0.874, ok (row 5, on AC: 0.883).
+  - **Unresolved discrepancy.**
+    - The watch log has no sample between 11:55:43Z (battery 38 %) and 12:18:33Z (battery 10 %, `ac=1`). The SDD log says AC was back "by 12:18Z", after the battery fell from 38 % to 10 %.
+    - A fall of 28 points in about 23 minutes (1.2 points a minute) is close to the rate of Episode A (49 % to 23 % in 18 minutes, 1.4 a minute). Yet the sidecar read the mains supply as online from 11:59:12Z.
+    - The cause of the gap in the log, and of the drain after 11:59Z, is not recorded.
+    - The sidecar's 230 s is the minimum span on battery. The span could be as long as 11:55:22Z to about 12:18Z.
+  - The user was alternating the charger with another laptop (SDD log).
+- **Only sweep rows were affected.** Rows 4 and 6 are LR-sweep points, and row 5 launched on AC.
+  - The 2026-11-30 AC-loss events fell in these rows only. Row 3 was the clamp of Incident 2, not an AC loss.
+  - At that point, `grep -l ac_lost runs/*/events.jsonl` listed only `p4-sc35-b1-jepa-s0-lrB` (the 2026-11-22 shutdown), `p4-sc35-b2-jepa-s0-lrB` and `p4-sc35-b3-jepa-s0-lrB`. Incident 4 later added `p4-sc35-b3-jepa-s0`.
+- **Why sweep rows do not feed cap_S.**
+  - cap_S is the mean over the three seeds of Arm P's `primary_gpu_s` for the cell (`runner/sweep.py:666`, `_primary_gpu_s`; RD-C3 in `prereg/amendment-1-g3-grid-freeze.md`).
+  - `cap()` (`runner/sweep.py:735`) reads only the Arm P finals (`_final_ids(phase, cell_id, "jepa")`, seeds s0 to s2). The queue's `p4-cap-*` rows depend only on those finals (`configs/queues/p4a.csv`, orders 18 to 20).
+  - The Arm P sweep rows (orders 0 to 5) are inputs to the LR selection only. They train a fixed number of epochs (`max_epochs: 20`, `compute_cap_gpu_s: null`). So a slow or on-battery sweep row costs time and budget charge, and its results are unchanged, whatever clock the GPU ran at on battery.
+- **Protocol.** A mid-row AC loss is not a stop condition, so Episode B needed no action. The guard (below) was added so that no Arm P final or Arm S row is trained across such an episode.
+
+#### Correction to the relaunch ruling, and the guard (2026-11-30)
+
+This is an append-only correction of the controller's own Incident 2 ruling, made the same day, after the push (12:19:45 laptop clock; GitHub receipt 12:25:39Z).
+
+- **What the ruling said.** "Rows 3–29 are epoch-bounded: a clamp there costs time, not results."
+- **What is wrong with it.** It holds for the sweep rows (orders 0 to 5) and the lrsel rows, but not for the Arm P finals (orders 9 to 17).
+  - cap_S is the Arm P finals' own measured `primary_gpu_s` (`runner/sweep.py:666`, RD-C3).
+  - A final trained under a clamp or on battery has inflated GPU-s, so its cap_S is too generous. That favours Arm S: a bias against P, in the same direction as N3 (the mask-draw bias, E5).
+- **The backstop does not close it.** The throughput check blocks a row only when the run's mean throughput over its reference is below 0.75.
+  - Example: a run at nominal speed except 10 % of its epochs at one quarter speed. Its epoch times add to 0.9 + 0.1 × 4 = 1.3 times nominal, so its GPU-s is +30 %. Its mean ratio is 1 / 1.3 = 0.77, which passes the 0.75 check.
+  - **Arithmetic caveat.** The example assumes a nominal ratio of 1.0. The check admits an inflation of ratio / 0.75 − 1:
+    - about +38 % at row 1's 1.033;
+    - about +18 % at row 5's 0.883.
+
+    Rows 2, 4 and 6 (0.871, 0.874 and 0.874) each include a clamp tail or battery time, so they are not used as nominal.
+- **A second correction: the first exposed Arm S row.** Incident 2 called row 30 (`p4-sc35-b1-sup-s0`, queue `order` 30) "the first Arm S row".
+  - The Arm S sweep points (orders 21 to 26, `p4-sc35-b*-sup-s0-lr{A,B}`) are also capped in GPU-s. `cap()` writes `{compute_cap_gpu_s: cap_S}` into each S sweep point's derived file. The loop truncates at the first epoch boundary where cumulative GPU-s reaches cap_S / 4 (`runner/sweep.py:735-745`, rule R3).
+  - So the first GPU-s-capped rows come at order 21, and the "one clean row first" condition would have had to hold before order 21, not 30.
+  - Incident 2's "row 30" is a queue `order`, while its "row 3" and "rows 3–29" are 1-based ordinals. The sources do not settle which reading was intended (unverified). The question is moot for P4: the guard was armed before order 21, and the gate's check finds no clamp or AC loss in any Arm S row.
+- **Which rows were exposed.** The P4 queue order is:
+  - orders 0 to 5, the LR sweeps;
+  - 6 to 8, lrsel;
+  - 9 to 17, the Arm P finals (b1, b2, b3, each s0 to s2);
+  - 18 to 20, cap;
+  - then the sup sweeps, lrsel, the 15 Arm S finals and 9 rand.
+
+  The clamp and battery episodes of the morning fell in sweep rows only (rows 3, 4 and 6). The first Arm P final, `p4-sc35-b1-jepa-s0` (order 9), launched at 12:20:18.262Z, after both episodes.
+- **The guard (the ruling).** The controller armed `p4-guard.sh` around 12:30Z. The draft gives both "about 12:3xZ" and "running as pid 6299 at a 12:27Z reading", so the exact time is not recorded (unverified).
+  - Either way, it was armed a few minutes after order 9 launched. The gate's cap_S check covers those minutes: `b1` s0 max/median 1.039, with no `ac_online=0` sample.
+  - It was later generalised as `grid-guard.sh <queue> [hours=168]`, with the same logic plus a weak-supply stop. That version was armed on `p4a` for 168 h, and is armed on each P5 queue before launch. The scripts live in the controller's scratchpad, outside the repository; copies are in the SDD's `scratchpad-backup-20261130/`.
+  - **What it does, in plain words:**
+    - Every 10 s it reads the GPU's enforced power limit, whether the laptop is on mains power, and the battery level.
+    - It stops the queue on purpose if mains power is lost, or if the limit is at 25 W or below in two readings in a row (a clamp; the observed one was 20 W). First it sends SIGTERM to the queue process, then to the trainer's process group, waits up to 30 s, and force-kills it if it is still there. It logs what it did and exits, so that the controller is notified.
+    - It exits with no action when the queue writes `runs/p4a.exit`, or when the console shows a failure word (fail, block, halt, refus, crash, attempt 3 to 9, diverg, error, oom, disk, therm, warn, corrupt, killed, a nonzero exit), except "throughput ok".
+  - **After a guard stop.**
+    - The trainer resumes from its last epoch checkpoint, and the checkpoint restores `gpu_s` (`train/loop.py:669`). So the GPU-s of the clamped or on-battery partial epoch is discarded; the exposure is at most about 20 s inside one epoch.
+    - The controller relaunches only when mains power is back and the limit is 35 W.
+    - A relaunch counts as a "crash" attempt in the queue; checkpoint progress resets the no-progress streak.
+  - **Why.** It protects cap_S (the Arm P finals) and Arm S's GPU-s budget. The battery was at 11 % while the user was away, and UPower powers off at 2 % (`CriticalPowerAction=Auto`, no swap, so no hibernate).
+  - **Cost if wrong:** a partial epoch per event, and a manual relaunch.
+- **The process fix.** A new P4-gate check, blind and engineering-only: the retrospective cap_S check, run at this gate on all P4 finals (see "Engineering checks at the gate").
+
+#### Retrospective cap_S check of P2 and P3 (2026-11-30)
+
+- **Method.** Engineering only; no benefit metric was read.
+  - For each Arm P final of P2 and P3 (36 runs: 27 in P2, 9 in P3), take the `gpu_s_epoch` column of `runs/<run>/train_log.csv` (found by header name). Compute the run's median epoch GPU-s, and flag epochs above 1.3 times the median. A clamp is a sustained 4× slowdown, so it would show as a block of epochs far above 1.3.
+  - Also look in each run's `events.jsonl` for `ac_lost`, and in its `gpu_log.csv` for:
+    - `ac_online=0` samples;
+    - busy samples (`utilization_gpu` of 90 % or more) with `power_draw_w` of 21 W or less, the signature of the 20 W clamp.
+- **Result: no contamination.**
+  - 28 of the 36 runs have no epoch above 1.3 times the median. 8 P2 runs have isolated epochs above it:
+    - `p2-elecdev-b3-jepa-s0` (4 of 300 epochs);
+    - `p2-forda-b2-jepa-s0` (1);
+    - `p2-forda-b3-jepa-s0` (2), `-s1` (3), `-s2` (1);
+    - `p2-pendigits-b1-jepa-s0` (1), `-s1` (2);
+    - `p2-pendigits-b2-jepa-s1` (1).
+  - The flagged epochs come in runs of 1 to 4 epochs (one run has epochs 103, 105, 106 and 107), with ratios 1.31 to 1.45. In 7 of the 8 runs they sit in epochs 1 to 7; the exception is `p2-elecdev-b3-jepa-s0`, at epochs 103 to 107. None is near 4.
+  - **How much they add.** The added share of a run's GPU-s is the excess over the median divided by the run's summed `gpu_s_epoch`.
+    - The largest ratio is `p2-elecdev-b3-jepa-s0`'s 1.446. Its flagged epochs add 0.52 % to its total GPU-s.
+    - The largest added share is `p2-pendigits-b1-jepa-s1`'s, 1.56 % (2 of 45 epochs, max 1.374).
+    - The earlier "at most about 0.6 %" holds for the largest-ratio run only.
+    - A cell's cap_S is a mean over 3 seeds, so 1.56 % in one seed moves it by about 0.5 %.
+  - P2 epochs are 1.3 s to 2.5 s each, so this is timing jitter. The 9 P3 audio finals have a max/median of 1.010 to 1.144.
+  - **Mains and clamp.** The 36 runs have 0 `ac_lost` events and 0 `ac_online=0` samples. 10 of their 1,840 busy samples are at 21 W or less, against 484 of 484 busy samples in the clamped row 3 (`p4-sc35-b2-jepa-s0-lrA`).
+- **Command.** The per-run part is below. The P2 and P3 list is `ls runs | grep -E '^p[23]-.*-jepa-s[0-9]$'`.
+  ```
+  col=$(head -1 $r/train_log.csv | tr ',' '\n' | grep -n '^gpu_s_epoch$' | cut -d: -f1)
+  awk -F, -v c=$col 'NR>1{print $c}' $r/train_log.csv | sort -g | awk '{a[NR]=$1; s+=$1} END{n=NR; m=(n%2)?a[(n+1)/2]:(a[n/2]+a[n/2+1])/2; for(i=1;i<=n;i++) if(a[i]>1.3*m){k++; ex+=a[i]-m}; print n, m, a[n]/m, k+0, ex/s}'
+  ```
+  The full per-run output is in the controller's scratchpad (`fleet/E17-capS-check.txt`), outside the repository.
+- **At this gate.** The same check was run on P4's 9 Arm P finals and 15 Arm S finals, with the mains and clamp scan: clean (see "Engineering checks at the gate").
+
+#### Incident 4: guard stop on an AC loss during an Arm P final (2026-11-30, order 15)
+
+- **What happened.** At 19:33:15Z, with the battery at 96 %, mains power dropped.
+  - The guard (`grid-guard.sh p4a 168`) saw AC=0 within one 10 s sample. It sent SIGTERM to the queue's python (pid 12323) and to the trainer's process group (10978). Both exited without SIGKILL.
+  - The sidecar's `ac_lost` event is stamped 19:33:17.577Z. Nothing was left running, and `runs/p4a.exit` = 1.
+- **The row affected.** Order 15, `p4-sc35-b3-jepa-s0`, an Arm P final, launched at 18:24:52Z. Its last checkpoint was epoch 36, at 19:29:54Z (`gpu_s` 3053.17).
+  - On resume, `train_log.csv` is rewound to epoch 36 (`loop.py` R9/D21), and `gpu_s` is restored from the checkpoint (`loop.py:669`).
+  - So the on-AC epoch 37, the partial epoch 38 and the at most ~2 s on battery are not in the cap_S input.
+  - `results/budget.csv` still charges attempt 1 3137.716 GPU-s (`row8/sc-p`). So about 84.5 GPU-s is budget charge that is not in the run's `gpu_s`.
+- **Relaunch.** The user plugged in at about 20:02Z, on a 75 W USB-C contract (15 V × 5 A).
+  - A waiter saw AC for 60 s at a 35 W limit by 20:03:21Z (battery 55 %, charging).
+  - `runs/p4a.exit` was renamed to `p4a.exit.20261130T193315Z-acloss`, and the queue was relaunched at 20:03:25Z at commit `5b64eab`. The queue logged attempt 1 as "crash counted=True -> interrupted", streak 0/3, with a 30 s backoff.
+  - Attempt 2 launched at 20:03:58Z. Its `resume` event shows `loaded_from=last`, epoch 36, `gpu_s` 3053.17 and `dropped_train_log_epochs [37]`: the partial-epoch discard worked as designed. The guard was re-armed.
+- **This was the guard's first and only action in P4.** It worked as designed: the exposure was one partial epoch, not a row trained on battery.
+- **The gate check is now complete.** All 9 Arm P finals are clean. Order 15's only `ac_online=0` sample (19:33:17.566Z) lies in attempt 1's discarded epoch 38, and its resumed span has none.
+
+#### Determinism-capture scope (correction of Entry 16's scope)
+
+- **The P1 and P4 smokes were blind too, not only P2 and P3.** Every run and smoke before `fix/det-capture` used the same `_DETERMINISM` regex: P1, P2, P3, the P4 smoke at `fa5182f`, and all of P4 at `5b64eab`. Entry 16 named only P2 and P3. The evidence is erratum 10 below.
+- **06 §6.2 says every run keeps a record of its non-deterministic ops.** For P1–P4 that record exists only in each run's raw `child.log`. From the fix on, it goes to `events.jsonl` (`warning_kind`). This is ADJ-5, accepted under D18, and consistent with the user's Entry 16 ruling.
+- Entry 16's measurement still stands. All 34 attention shapes of the grid are bitwise identical over 10 CUDA repeats, so the uncaptured warning has caused no non-reproducibility at any shape the study uses.
+
+#### ADJ-1b: where derived-file hashes are recorded (ruled at this gate, D17)
+
+- **The conflict.** Prereg l.2086 says "each derived file's sha256 is recorded in the ledger when written", and l.83 defines "Ledger" as `results/gate-ledger.md`.
+- **What the code does.** It records each derived file's sha256 in `results/derived.csv`, and the preflight checks the file against that row. That covered 120 rows through P3.
+- **Effect on values:** none.
+- **The ruling** (Call A, accepting the controller's provisional ruling):
+  - the `derived.csv` row is the ledger record "when written": it is machine-checked, append-only, and committed with each phase's records;
+  - each phase-gate entry, from this one on, mirrors `sha256(results/derived.csv)` and its row count;
+  - this is disclosed in Appendix A.
+- **This gate's mirror line** is under Commit / tag above: `derived.csv sha256 b86463a91421ec717abacda882d982a67bb8157a02cc9cbaa350055b5a7c0cb8, rows 150`.
+
+#### Errata to earlier entries (append-only corrections; ruled under D21)
+
+The source is the pre-registration appendix audit (`docs/paper/drafts/reports/2026-11-30-appendix-preregistration-report.md` §2, on `paper/drafts-r2`), plus the engineering audit and E17's recomputations as noted. No recorded result changes; each item corrects precision or bookkeeping. The earlier entries are not edited.
+
+1. **Entry 9: when the readings were filed.** Entry 9 says the readings were "filed during Phase 3, before any P1 measurement existed". In fact `frozen.READINGS` changed after P1 rows had finished.
+   - Commit `bfa0d27` (22:28:01Z, 2026-11-19) updated line citations.
+   - Commit `d91aa7b` (23:02:38Z) changed RD-D8's wording, budget bookkeeping only.
+   - No benefit data existed at either time.
+2. **In-place edits.** Two committed placeholder lines were replaced in place, against the append-only rule:
+   - Entry 13's Outcome placeholder (`5fd93b2`);
+   - Entry 14's "Attempt 2: recorded below once it has run" (`193490a`).
+
+   No fact was changed. From now on, outcomes go into new lines or new entries.
+3. **An open item left unclosed.** "Re-read the delegated confirmations" (Entries 7 and 8) was dropped by Entry 9 without a closing line. It is closed at this gate by the user's ruling D16: "delegated, not re-read; disclosed in the paper".
+4. **Clock drift.** Entry 7's "about 1 s/day" does not match the later offsets: 329 → 327 → 324 → ≈ 320 s within about 24 h. Entry 14's "Entry 12's 324 s" is Entry 9's measurement. See also "Clock skew" below.
+5. **What "run" means.** Entry 15's "135 of 135 runs" counts P2 configs. Entry 16's "of 162 P2 runs" counts queue rows and run directories.
+6. **Entry 15's budget figures.** Its checklist says 13.903 h spent and 59.912 h projected. Its weekly block says 13.911 h and 59.920 h, a later snapshot. Both are far below 240 h.
+7. **Entry 10's file counts.** Entry 10 says "wrote 373 files" and "378 generated paths". `c88f9a7` holds 383 files: 366 yaml, 5 manifests, 6 queues, `cells.csv`, `throughput_ref.csv`, 2 drafts, `g3.json` and `inputs.sha256`.
+8. **Entry 15's P2 throughput median.** Entry 15 says 1.231. The median of the 108 ratios is **1.2331**; 1.231 is the lower median, 1.23096. The count, the min 0.979, the max 1.810 and "none below 0.75, no halt" all reproduce. Source: the engineering audit of 2026-11-30, check 7.
+9. **Entry 8's P1 thermal sentence** (recomputed 2026-11-30 by E17).
+   - **What Entry 8 says:** "Under sustained load the GPU sat in software thermal slowdown (NVML reason `0x20`) in 1821 of 2177 samples over the whole of P1. There was no hardware slowdown, the maximum was 82 °C, and AC was online throughout." Its evidence list names `results/p1/gpu_log.csv`.
+   - **What that file holds.** It is the log of the single run `p1-rebench`, the thermal re-bench: 361 samples at 10 s, from 2026-11-19T21:02:32Z to 22:02:32Z. It does not cover the whole of P1, which ran from 21:02:27Z to 04:24:10Z the next day. The columns were found by header name:
+     ```
+     awk -F, 'NR==1{for(i=1;i<=NF;i++)h[$i]=i;next}{n++; if($h["sw_thermal_slowdown"]==1)s++; if($h["hw_thermal_slowdown"]==1)w++; if($h["ac_online"]!=1)na++; if($h["temperature_gpu"]+0>m)m=$h["temperature_gpu"]+0; if(n==1)t0=$h["timestamp_utc"]; t1=$h["timestamp_utc"]} END{printf "samples=%d sw_slowdown=%d hw_slowdown=%d non_ac=%d max_temp=%d first=%s last=%s\n",n,s,w+0,na+0,m,t0,t1}' results/p1/gpu_log.csv
+     samples=361 sw_slowdown=347 hw_slowdown=0 non_ac=0 max_temp=76 first=2026-11-19T21:02:32.208Z last=2026-11-19T22:02:32.480Z
+     ```
+     Of the 347, 346 carry reason `0x20` and 1 carries `0x24` (thermal plus power cap). The other 14 samples are 1 idle (`0x01`) and 13 power-cap (`0x04`).
+   - **The quantity is ambiguous, so here are both readings:**
+
+     | reading | source | samples | software slowdown | share | hardware slowdown | non-AC samples | max |
+     |---|---|---|---|---|---|---|---|
+     | Entry 8 as written | its own text | 2,177 | 1,821 | 83.6 % | none | none | 82 °C |
+     | **A.** the file Entry 8 names (the re-bench hour) | `results/p1/gpu_log.csv` | 361 | 347 | 96.1 % | 0 | 0 | 76 °C |
+     | **B.** the whole P1 queue window | `results/gpu_log_all.csv`, `run_id` starting `p1-`, 2026-11-19T21:02:27Z to 2026-11-20T04:24:10Z | 2,556 | 2,417 | 94.6 % | 0 | 0 | 84 °C |
+
+     Reading B's command is the same awk, filtered with `$h["run_id"]~/^p1-/ && $h["timestamp_utc"]>="2026-11-19T21:02:27" && $h["timestamp_utc"]<="2026-11-20T04:24:10"`. Its output was `samples=2556 sw_slowdown=2417 hw_slowdown=0 non_ac=0 max_temp=84`. The 19 samples at 83–84 °C are all `p1-sc35-b1-sup-s0` attempt 1, 02:55–03:03Z.
+   - **Verdict.** The counts 1,821 of 2,177 and the maximum 82 °C do not reproduce under either reading.
+     - Also tried: the `p1-` run-id prefix without the time window (2,847 samples, 2,479 in slowdown, max 84 °C), and a few subsets (no shape runs, no re-bench, no cifar100, busy only).
+     - None gives 2,177 or 1,821. The origin of the two numbers is not recovered.
+   - **What stands.** The qualitative claims hold under both readings: software slowdown under load, no hardware slowdown, AC online in every sample. The slowdown share is higher than Entry 8 says, not lower.
+   - **The correction to quote.** "Software thermal slowdown (reason `0x20`) in 2,417 of 2,556 GPU samples (94.6 %) over the P1 queue window, none in hardware slowdown, AC online throughout, maximum 84 °C (`results/gpu_log_all.csv`, `p1-` runs); in the re-bench hour alone, 347 of 361 samples, maximum 76 °C (`results/p1/gpu_log.csv`)." The paper's appendix D.6 and threat I1 quote this, not Entry 8's figures.
+10. **Entry 16's "blind smokes"** (E17, 2026-11-30). Entry 16 calls only the P2 and P3 smokes blind; the P1 and P4 smokes were blind too.
+    - **The same capture in all four.** `_DETERMINISM = re.compile(r"does not have a deterministic implementation")` in `train/loop.py`: line 167 at the P1 smoke's commit `b3429ec`, and line 209 at `8578bfd`, `193490a`, `fa5182f` and the P4 grid commit `5b64eab`.
+    - **What the smokes report.** Every one reports 0 determinism warnings in every shape, and none has a message:
+      - P1 `results/smoke/p1.json`: 50 of 50 shapes;
+      - P2: 18;
+      - P3: 6;
+      - P4 `p4.json`: 6.
+    - **What the logs hold.** The shapes' own `child.log` files hold the SDPA message "Flash Attention defaults to a non-deterministic algorithm":
+      - P1 smoke: 34 of 50 child.logs;
+      - P2: 12 of 18;
+      - P3: 4 of 6;
+      - P4: 4 of 6.
+
+      None holds the regex's phrase, and none has a `determinism_warning` event.
+    - **Source:** `results/smoke/p{1,2,3,4}.json` and `runs/smoke/p{1-b3429ec3e026,2-8578bfd0b13d,3-193490a6e867,4-fa5182f4a702}/*/child.log`, counted by `jq` and `grep -rl`.
+11. **The resume wording (D21).** The P4 resume of Incident 1 used the tested resume path, but this resumed run was not checked bitwise. Nothing may call it "bitwise-consistent".
+12. **Entry 14's open item 3**, the full-text read of arXiv:2609.35473 (D21), is closed. The read is in the related-work addendum, `docs/paper/drafts/related-work-addendum-2026-11-30.md` (`af1311d` on `paper/drafts-r2`, "2609.35473 full read"). This entry's sources do not re-check the read itself (unverified).
+
+#### Clock skew (measured 2026-11-30)
+
+- **The fact.** The laptop clock was 347 s slow. At local 12:20:49Z, GitHub's HTTP `Date` header read 12:26:36 GMT. Every local timestamp (runs, GPU logs, this ledger, commit times) is therefore about 5 min 47 s behind true UTC.
+- **Cross-check.** The push finished at 12:19:45 local, which is 12:25:32 on the corrected clock. GitHub's receipt is 12:25:39Z, 7 s later.
+- **Earlier offsets** (Entries 7 and 8; erratum 4): 329 s, 327 s, 324 s, and about 320 s within 24 h of 2026-11-20. So the offset is not constant. The new reading is 27 s larger than the last one, nine days later, with several shutdowns between. There is no drift model, so an offset applies only at its measurement time.
+- **What it affects.**
+  - Durations measured on this clock are not affected, since the offset moves slowly.
+  - A comparison with an external timestamp is affected. To place a local time against a GitHub receipt, add about 347 s.
+  - The user's four Call 1 rulings (about 12:15Z local, so about 12:21Z true) come before the push receipt (12:25:39Z) on either clock.
+- **Not corrected during the grid.** A step change in the clock could distort the wall-clock durations that the queue and the monitors compute. Under D23, NTP/chrony is closed as "not done, disclosed", and the offset is measured at each gate instead.
+- **The rule from here.** External receipts (GitHub) are the authority for any ordering claim. "Z" times in this ledger are laptop-clock readings.
+
+#### The push and its receipts (Call 1 ruling 4, 2026-11-30)
+
+- **The four pre-result rulings.** The investigator gave them at about 12:15Z local, in the Claude Code session, as a structured question with a recommended option for each.
+  - They are filed in `docs/paper/pre-result-rulings-2026-11-30.md` on `paper/drafts-r2` (`22d70de`). The file states that at that time the grid was at row 6 of 54, P5 to P7 had not run, and no H1 to H5 verdict existed.
+
+  | # | Question | Ruling |
+  |---|---|---|
+  | 1 | The pitch | The "run μ on a CPU to screen backbones" corollary only if everything passes: under framing B1, with the mediator chain holding in every domain, and always with "here the gauge reads a dimension count". Title T1. |
+  | 2 | Branch map v2 | Approved with all its answers, including that a passing anchor "reduces, but does not rule out" an implementation fault, and that the H5-shortfall framing names the deciding control(s). |
+  | 3 | Held-out confirmation | Committed now: under the full positive with the chain holding, the pre-registered 2-dataset confirmation (at most about 10 GPU-h, filed as an amendment) runs before any gauge is claimed. If it fails, no gauge. |
+  | 4 | Timestamping | Push now, and again after the P4-gate merges, so that the file, the branch map and the exploratory plan reach the private remote before any P4 interim and before every final result. |
+
+- **The push.** `git push origin main fix/det-capture paper/figures fix/analysis-prereg paper/drafts-r2` ran from 12:19:42 to 12:19:45 on the local clock. The pre-push checks:
+  - 59 new commits, all `ObvMamut <obvmamut@proton.me>` as author and committer;
+  - 0 attribution trailers;
+  - the largest object `results/results.csv`, at 758 KB.
+- **The receipt.** GitHub's activity API records all five refs at **2026-11-30T12:25:39Z**:
+  - `main`, `8578bfd` to `5b64eab` (a push);
+  - `fix/det-capture` `195104c`, `paper/drafts-r2` `22d70de`, `paper/figures` `3e75bfc` and `fix/analysis-prereg` `456537e` (branch creations, from the zero id).
+- **The receipts on disk**, in `.superpowers/sdd/2026-11-19-phase3-grid-stack/push-receipts/` (re-hashed for this entry):
+  - `2026-11-30T1219Z-activity.json`, sha256 `a870cda6996cecaebafe3bdc7b146863d643554d2e9468dcaf5957ed94bc972f`, carries the five receipts above;
+  - `2026-11-30T1219Z-events.json`, sha256 `7ea372baef8a67a8328ce5b7ee220d3cd53a87ba28ac7716ae822c614e126e23`. Its newest event is 2026-11-20T19:50:31Z, so the events feed had not yet shown this push when it was fetched. Only the activity file is evidence of the push.
+  - `.superpowers/` is excluded from git (`.git/info/exclude`), so the receipts are not in the repository. This entry carries the receipt time and both sha256 values, as the rulings file promises ("archived in the gate ledger").
+- **Pending: the second push,** after this gate's merges (in the order `fix/det-capture`, `paper/figures`, `fix/analysis-prereg`, `paper/drafts-r2`) and the `prereg-v1.2` tag. Its receipt is archived the same way, in the next entry.
+  - Since this push, `paper/drafts-r2` has moved from `22d70de` to `a8a5519` (including `9b587db`, amendment 2), and `fix/analysis-prereg` from `456537e` to `e50650b`. `main` is at `be437b7`.
+
+#### Weekly summary — week ending 2026-12-01 (UTC)
+
+- **Window (UTC):** 2026-11-24T03:54Z to 2026-12-01T03:54Z
+- **Thermal** (06 §5.3; busy samples of `results/gpu_log_all.csv`): median 75.00 C, p95 75.00 C, throttled 1031.8333 min, derate 0.8895 (median busy SM clock / the re-bench's cold clock), over 6323 busy samples (17.56 h)
+  - CUDA-trained runs with empty thermal cells in `results.csv`: 0 run(s), 0 row(s)
+  - **The derate trend.** The derate is 0.8895, against 0.9697 in Entry 16's summary (the P3 week) and 0.9574 in Entry 15's (the P2 week). It is lower, for two reasons:
+    - mostly the workload mix: sc35 shapes run at lower SM clocks than the TS and AudioMNIST shapes at the same thermal and power point, as their P1 pilots already did (see "Arm S budget parity");
+    - plus the clamped sweep row's 488 samples at 20 W (Incident 2).
+
+    It is not a hardware slowdown eating the reserve: the projection is unaffected, 72.626 h ≤ 240 h.
+  - **Coverage note.** The window starts at 2026-11-24T03:54Z, and Entry 16's ended at 2026-11-21T21:54Z. P4 GPU work between the two is in no weekly block: the P4 smoke (2026-11-21, about 23:4xZ), row 1, and row 2's attempt 1 (2026-11-22, 00:16Z–00:35Z). Their GPU-h are in the cumulative budget below.
+- **Budget** (`runner.budget.spent_h` per category): 37.717 GPU-h spent in all
+  - `reserve/phase-smoke`: 1.186 h
+  - `reserve/tuning`: 6.504 h
+  - `row1/eval`: 0.036 h
+  - `row1/s-pilot`: 1.887 h
+  - `row1/shape`: 0.271 h
+  - `row1/timing`: 2.000 h
+  - `row13/eval`: 0.212 h
+  - `row2/smoke-pair`: 1.923 h
+  - `row3/rebench`: 1.002 h
+  - `row4/ts-p`: 3.485 h
+  - `row5/ts-s`: 1.078 h
+  - `row6/au-p`: 3.016 h
+  - `row7/au-s`: 1.159 h
+  - `row8/sc-p`: 9.805 h
+  - `row9/sc-s`: 4.152 h
+  - every other category (7): 0.000 h
+  - of which GPU eval stages: 2.154 h (R5: reported under row 13; charged to each final's and anchor's own row, `runner.budget.gpu_stage_h`)
+  - projection (G-8, RD-D8): 72.626 h <= 240 h: no action
+- **Disk** (`monitor.disk.check`): ok: free 357.9 GB, usage 33.5 GB of data+runs+results
+- **Scoop** (the sweep of 2026-12-01, `results/scoop/2026-12-01/`): totalResults q1 1, q2 3, q3 108, q4 0, q5 1, q6 13, q7 36, q8 20; 2610.02344 v1; 2 new
+  - arXiv:2611.38023v1 — When Do Composition Errors Change Decisions? Order Effects in Frozen Representations and World Models (q3)
+  - arXiv:2611.38780v1 — LeMémoire: Memory-Conditioned JEPA World Models for Planning in Changing Worlds (q8)
+  - **Clean** (the user, with the gate ruling, Call B). Neither hit is μ-bridge or transplant-benefit-prediction work, so there is no relevance paragraph to write. The triage is `docs/audits/g4/2026-12-01-gate-day-triage.md` (`a8a5519`), and the full G4 block follows.
+
+#### G4: scoop sweep of 2026-12-01, the gate-day sweep (checklist item 6; rendered by `tools/gate_block.py g4`)
+
+- **Event:** G4
+- **Date (UTC):** 2026-12-01 (the ruling, with the P4 gate: Call B, 08:47:55Z laptop clock)
+- **Decided by:** the user (scoop or clean, 05:934-938), on the executor's relevance paragraphs
+- **Evidence:**
+  - `results/scoop/2026-12-01/`: the raw XML of q1-q8 and the id_list check, and `sweep.json`
+  - the triage: `docs/audits/g4/2026-12-01-gate-day-triage.md` (`a8a5519` on `paper/drafts-r2`)
+- **Outcome:** **clean** (the user's ruling, 05:934-938: "Pass, merge, start P5", Call B). The grid continues to P5.
+  - the sweep of 2026-12-01 (UTC), q1-q8 sorted by submission date, newest first; the exact strings sent:
+
+    | id | search_query (exact) | max_results | totalResults | returned | XML sha256 |
+    |---|---|---|---|---|---|
+    | q1 | `all:"stability ratio" AND all:"JEPA"` | 200 | 1 | 1 | `7f1c2ca9d986a46478f344bfc65d46447f362ecf624ad54c85e1a197c12401d4` |
+    | q2 | `abs:"stability ratio" AND cat:cs.LG AND submittedDate:[202601010000 TO 202612010352]` | 200 | 3 | 3 | `6ede58359146bcda5903533a25a5183d0ad5a45c7b8c4ade5c83558488227797` |
+    | q3 | `abs:"JEPA" AND abs:"transferability"` | 20 | 108 | 20 | `634b756d00e81c5f3abfdc2e02bb4c6ed4857d87edb934651bebcff43750bfcf` |
+    | q4 | `abs:"joint-embedding" AND abs:"when pretraining helps"` | 200 | 0 | 0 | `d0e36dd5840ce07851b30e99deb3f7b7828006555c67b7468fb835659c5482ca` |
+    | q5 | `abs:"JEPA" AND abs:"before training" AND submittedDate:[202601010000 TO 202612010352]` | 200 | 1 | 1 | `803b84f323db29b344f70699f1c461d330da2ab0a189041a2ba962c8fa39b8b3` |
+    | q6 | `abs:"JEPA" AND (abs:"time series" OR abs:"tabular") AND submittedDate:[202609010000 TO 202611302359]` | 200 | 13 | 13 | `0d371c7c00cdc29b29d8cde711564b51f2e5ea5381bacef3458c93ba98f3c493` |
+    | q7 | `abs:"JEPA" AND abs:"predict" AND abs:"benefit"` | 30 | 36 | 30 | `ef63b4e5e56eabf7cc873e81604426374aa11f60f1293ecb7c1ec723b002b04b` |
+    | q8 | `all:"JEPA" AND submittedDate:[202611230000 TO 202612010352]` | 200 | 20 | 20 | `00622dabf889b893112c24c0dc194c12fc8662076a4d13bbead67f141101c948` |
+
+  - `id_list=2610.02344` sha256 `31b43baa798c831bb467a59411f8666e23af753ce4d28d0236f369238c4c5b46`; 2610.02344: v1 (review 1, 2026-11-09: v1)
+  - 2 new hits (arXiv ids no earlier sweep returned):
+    - arXiv:2611.38023v1 — When Do Composition Errors Change Decisions? Order Effects in Frozen Representations and World Models (submitted 2026-11-24; q3, q8)
+    - arXiv:2611.38780v1 — LeMémoire: Memory-Conditioned JEPA World Models for Planning in Changing Worlds (submitted 2026-11-28; q8)
+- **Records:**
+  - `analysis.scoop` (the transcription, D G-17)
+  - 05 G4 (05:934-938)
+- **Commit / tag:** this entry's commit, `ledger: entry 17 — phase gate P4`, which adds `results/scoop/2026-12-01/`. It relies on `a8a5519` (the triage, on `paper/drafts-r2`) and tag `prereg-v1.1` (object `ed2b2572…`, on `245cfd7`).
+- **Open items carried forward:**
+  - **Relevance** (the controller's triage, `docs/audits/g4/2026-12-01-gate-day-triage.md`, `a8a5519`): **0 relevant hits of 2.**
+    - There are 0 μ-bridge and 0 transplant-benefit-prediction hits, so no relevance paragraph is owed.
+    - arXiv:2611.38023v1 is world-model planning evaluation on frozen, already-trained models. arXiv:2611.38780v1, memory-conditioned JEPA world models for planning, is not relevant either.
+    - The narrow queries are unchanged, and 2610.02344 is still v1.
+
+#### G4: scoop sweep of 2026-11-30, the weekly sweep (checklist item 6; rendered by `tools/gate_block.py g4`)
+
+- **Event:** G4
+- **Date (UTC):** 2026-12-01 (the ruling: Call A, D22, 08:41:57Z laptop clock). The sweep itself ran on 2026-11-30.
+- **Decided by:** the user (scoop or clean, 05:934-938), on the executor's relevance paragraphs
+- **Evidence:**
+  - `results/scoop/2026-11-30/`: the raw XML of q1-q8 and the id_list check, and `sweep.json`
+  - the triage: `docs/audits/g4/2026-11-30-weekly-triage.md` (`af1311d` on `paper/drafts-r2`)
+- **Outcome:** **clean** (the user's ruling, 05:934-938: Call A, "Accept all", which includes D22). The grid continues.
+  - The sweep was overdue since 2026-11-28 because of the 200 h outage (Incident 1).
+  - the sweep of 2026-11-30 (UTC), q1-q8 sorted by submission date, newest first; the exact strings sent:
+
+    | id | search_query (exact) | max_results | totalResults | returned | XML sha256 |
+    |---|---|---|---|---|---|
+    | q1 | `all:"stability ratio" AND all:"JEPA"` | 200 | 1 | 1 | `c1ed24ad6e03859f77cbb60a4bb1b726d30fed15a3eb8fc1113ef87555a94b62` |
+    | q2 | `abs:"stability ratio" AND cat:cs.LG AND submittedDate:[202601010000 TO 202611300841]` | 200 | 3 | 3 | `3d46da06305154d1d704180033b123942484913a299241c7234f893e291645a3` |
+    | q3 | `abs:"JEPA" AND abs:"transferability"` | 20 | 107 | 20 | `05ba919e1906088058f1659d1f534f649c5e1df782bf505fe1747b37c471db98` |
+    | q4 | `abs:"joint-embedding" AND abs:"when pretraining helps"` | 200 | 0 | 0 | `88c897eee324fbba3106eb5cdfea7971bc2e396727d24ecf570c6ef6afcaa9cf` |
+    | q5 | `abs:"JEPA" AND abs:"before training" AND submittedDate:[202601010000 TO 202611300841]` | 200 | 1 | 1 | `9d9307de4468d4452861239e4571ee05187e2121f34d2046591a0cc4ae8247e9` |
+    | q6 | `abs:"JEPA" AND (abs:"time series" OR abs:"tabular") AND submittedDate:[202609010000 TO 202611302359]` | 200 | 13 | 13 | `6fbc6540b4d679aa0776780dff2ce94006a109398409362ae1216f27eddab58a` |
+    | q7 | `abs:"JEPA" AND abs:"predict" AND abs:"benefit"` | 30 | 36 | 30 | `07587cba53bde5ca068fde22487e13e7a7e6fd0a1edbfce0f8d767187501075d` |
+    | q8 | `all:"JEPA" AND submittedDate:[202611140000 TO 202611300841]` | 200 | 65 | 65 | `dfbafcb3d5e41a21c3acccc1777ff9a2bac6ee27fb693b5077cc12d05f5b0612` |
+
+  - `id_list=2610.02344` sha256 `b4493fc2df37caa3406488b0d3cd32f5d4752b7961f70c85f8f60e59430c6b38`; 2610.02344: v1 (review 1, 2026-11-09: v1)
+  - 35 new hits (arXiv ids no earlier sweep returned):
+    - arXiv:2611.32825v2 — EEG-World: Context-Conditioned Dynamics of the Watching Brain (submitted 2026-11-24; q3, q8)
+    - arXiv:2611.36798v1 — SReWAM: JEPA-Written TTT-Memory for One-Step World-Action Models (submitted 2026-11-27; q7, q8)
+    - arXiv:2611.29609v1 — JEPA-Shield: Safe Diffusion Planning with Latent World Models via Conformal Shielding (submitted 2026-11-22; q7, q8)
+    - arXiv:2611.27149v1 — Where Structure Enters a World Model: From Predictive Fit to Physical Rollout (submitted 2026-11-20; q7, q8)
+    - arXiv:2611.36561v1 — Fresh, Not Full: Closed-Loop Latent Prediction for Cooperative Perception over Real C-V2X Links (submitted 2026-11-26; q8)
+    - arXiv:2611.35168v1 — Learning Graph Representations via Predictive Language Supervision (submitted 2026-11-25; q8)
+    - arXiv:2611.35165v1 — J3PA: A Predictive Approach to Self-Supervised 3D Representation Learning on Point Clouds (submitted 2026-11-25; q8)
+    - arXiv:2611.35136v1 — Cross-Scale Latent Predictive Pretraining for Whole-Slide Images (submitted 2026-11-25; q8)
+    - arXiv:2611.34830v1 — Not all world models can doubt: how training objective and architecture shape epistemic uncertainty in JEPA and RSSM world models (submitted 2026-11-25; q8)
+    - arXiv:2611.35067v1 — BRepJEPA: Predictive Self-Supervised Learning on Heterogeneous B-Rep Graphs (submitted 2026-11-25; q8)
+    - arXiv:2611.34509v1 — Long-Horizon Planning with Latent World Models via Graph Anchors (submitted 2026-11-25; q8)
+    - arXiv:2611.32811v1 — Interactive Neural Computers (submitted 2026-11-24; q8)
+    - arXiv:2611.32113v1 — PhysRF-WorldJEPA: Transforming Heterogeneous Large Language Models into Manifold-Decoupled Millimeter-Wave Radar World Models (submitted 2026-11-24; q8)
+    - arXiv:2611.31910v1 — ReJEPA: Bounded Predictive Regulation for Latent World Models (submitted 2026-11-24; q8)
+    - arXiv:2611.31836v1 — Gaze World Model (submitted 2026-11-24; q8)
+    - arXiv:2611.30955v1 — LeCellModel: Interpretable Density Estimation over the Gene Expression Manifold (submitted 2026-11-23; q8)
+    - arXiv:2611.30659v1 — ActField: Learning Action Effects as Continuous-Time Latent Dynamics (submitted 2026-11-23; q8)
+    - arXiv:2611.30530v1 — Assembly-JEPA: Using World Models for Fine-Grained Industrial Image Verification (submitted 2026-11-23; q8)
+    - arXiv:2611.30516v2 — JEPA-ICL: Progress-Aligned Latent Plans for In-Context Robotic Manipulation (submitted 2026-11-23; q8)
+    - arXiv:2611.29856v1 — World Models Are the Right Foundation for Simulating Mars Terraforming (submitted 2026-11-23; q8)
+    - arXiv:2611.29453v1 — What Test-Time Training Corrects in Latent World Models? A Slow-Fast Approach (submitted 2026-11-22; q8)
+    - arXiv:2611.29167v1 — Decoupling Perception from Generation for Agentic 3D CT Report Generation (submitted 2026-11-22; q8)
+    - arXiv:2611.29096v1 — JEPA-Tuner: From Predictive Fine-Tuning to Asynchronous Execution of Vision-Language-Action Models (submitted 2026-11-21; q8)
+    - arXiv:2611.28978v1 — World Models for Ocean Engineering: A Critical Review of Maritime Autonomy, Adaptive Latent Prediction, Digital Twins, and Biodiversity Monitoring (submitted 2026-11-21; q8)
+    - arXiv:2611.28485v2 — VICA: Video Contextual Agreement for AIGC Video Detection and Localization (submitted 2026-11-21; q8)
+    - arXiv:2611.28350v1 — Two Actions from One State: Fork Futures Teach JEPA World Models to Compare (submitted 2026-11-20; q8)
+    - arXiv:2611.27871v1 — World Models for Learning Quantum Many-Body Dynamics (submitted 2026-11-20; q8)
+    - arXiv:2611.27638v1 — Seeing Is Not Steering: Where Verifiable Reasoning Can Enter an End-to-End Driving Planner (submitted 2026-11-20; q8)
+    - arXiv:2611.27516v1 — PhiJEPA: Denoising Latent Predictions for Visual Representation Learning (submitted 2026-11-20; q8)
+    - arXiv:2611.27515v1 — Beyond a Single Human Demonstration: Learning from Scored Trajectory Alternatives for End-to-End Driving (submitted 2026-11-20; q8)
+    - arXiv:2611.27299v1 — Re-JEPA: Coupling Representation Prediction and Signal Reconstruction for State-Conditioned EMG Tracking (submitted 2026-11-20; q8)
+    - arXiv:2611.27173v1 — PACE-WM: Parallel World Modeling with Action History for Visual Planning (submitted 2026-11-20; q8)
+    - arXiv:2611.27124v1 — A Plan or an Adversarial Example? A Round-Trip Check for Latent World Models (submitted 2026-11-20; q8)
+    - arXiv:2611.26825v1 — Skill-JEPA: Learning Planner-Aligned Action Spaces for World Models (submitted 2026-11-19; q8)
+    - arXiv:2611.35007v1 — The Content-Geometry Tradeoff in World Models: When JEPA Learns Latent Maps (submitted 2026-11-19; q8)
+- **Records:**
+  - `analysis.scoop` (the transcription, D G-17)
+  - 05 G4 (05:934-938)
+- **Commit / tag:** this entry's commit, `ledger: entry 17 — phase gate P4`, which adds `results/scoop/2026-11-30/`. It relies on `af1311d` (the triage and the related-work addendum, on `paper/drafts-r2`) and tag `prereg-v1.1` (object `ed2b2572…`, on `245cfd7`).
+- **Open items carried forward:**
+  - **Relevance** (fleet agent E's triage, `docs/audits/g4/2026-11-30-weekly-triage.md`, `af1311d`): **0 relevant hits of 35.**
+    - There are 0 μ-bridge and 0 transplant-benefit-prediction hits, and 0 candidates under the stricter rule of 2026-11-20, so no relevance paragraph is owed.
+    - 2610.02344 is still v1, and the four Entry 11 candidates are unrevised.
+    - Six earlier ids were revised since 2026-11-21, all previously ruled irrelevant or adjacent; none now touches μ or benefit prediction.
+  - **Related work.** Three adjacent papers go to related work: arXiv:2611.35007, arXiv:2611.27871 and arXiv:2611.30955 (D22).
+
+<!-- Next: Entry 18 — the post-gate filing (amendment 2, prereg-v1.2), the merges, make check, the P5 smoke and the second push's receipt; or P5's first failure. -->
