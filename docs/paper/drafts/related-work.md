@@ -51,9 +51,12 @@ a new key of the bib file's `<firstauthor><year><word>` form, which is not yet i
 rest on arXiv searches run the same day; both are given in footnotes.
 
 *Addition of 2026-12-01.* arXiv:2611.02802 (v1, `sprangers2026synforecast`) was re-fetched from
-the arXiv Atom API on 2026-12-01 at 09:42Z (laptop clock) and its one sentence in §2.5 checked
-against the fetched abstract. It is marked † like the other additions. It came up in the
-2026-11-30 scoop triage as not a scoop.
+the arXiv Atom API on 2026-12-01 at 09:42Z (laptop clock). The two §2.5 sentences that report
+its results were checked against the fetched abstract. The sentence after them, which contrasts
+it with this study's design, is ours. It is marked † like the other additions. It surfaced in
+the 2026-11-30 grid-claim search, and the integration report judged it close in kind to H2 and
+single-domain, a paper a reviewer may raise
+(`reports/2026-11-30-related-work-integration-report.md`, items at l. 96 and 115).
 
 ---
 
@@ -442,13 +445,15 @@ sequences is another single-domain instance, with a different comparator. It com
 methods at three label budgets, with five seeds and paired bootstrap intervals. Frozen
 self-supervised embeddings from sequence models of about 0.4M parameters, pretrained per
 dataset, rarely improved on a gradient-boosting baseline [arXiv:2611.18914†, `relvas2026much`].
-A third single-domain instance comes from forecasting. A synthetic-data prior beat the same
-network trained from scratch at a fixed budget, by up to 34% with a few dozen observations, but
-lost to it at full history at every M4 frequency. None of three pre-specified rescalings of
-history predicted where the sign changed [arXiv:2611.02802†, `sprangers2026synforecast`]. That
-is our question in miniature: whether pretraining helps is a sign that changes across settings,
-and the question is what predicts the change. Our benefit is measured against the same encoder trained from scratch, not against the
-strongest available baseline. It therefore asks a narrower question: whether pretraining helps
+A third single-domain instance, with synthetic rather than self-supervised pretraining, comes
+from M4 forecasting. A synthetic-data prior beat the same network trained from scratch at a
+fixed budget by up to 34% with a few dozen observations, lost to it at full history at each of
+the five frequencies evaluated, and failed at every history length at the hourly frequency.
+None of three pre-specified rescalings of history predicted where the sign changed
+[arXiv:2611.02802†, `sprangers2026synforecast`]. There the sign varies with history length
+within one domain. Ours varies across datasets and backbones in three domains, and our
+predictor of it is filed before any training. Our benefit is measured against the same encoder
+trained from scratch, not against the strongest available baseline. It therefore asks a narrower question: whether pretraining helps
 this network, not whether this network is the best tool for the task. Our subsidiary claim is
 scoped against these studies. To our knowledge, ours is the first controlled benefit grid that
 spans several domains and files its predictions before any training.[^grid-search] We do not
@@ -461,7 +466,9 @@ claim to be the first controlled benefit grid.
     abs:"untrained") AND (abs:"pretraining" OR abs:"pre-training" OR abs:"pretrained" OR
     abs:"self-supervised")`. It returned 8 papers. Judged by its abstract, none is a controlled
     pretrain-versus-scratch grid that spans several domains and files its predictions before
-    training. The search reads abstracts only and depends on wording, so it is evidence, not
+    training. The closest is arXiv:2611.02802, discussed above: by its abstract it works in one
+    domain (M4 forecasting) and tests three pre-specified rescalings of history as predictors
+    of the sign. The search reads abstracts only and depends on wording, so it is evidence, not
     proof. It must be re-run at submission.
 
 ### 2.6 Pre-registration in machine learning
