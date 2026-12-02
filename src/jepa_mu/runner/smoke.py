@@ -356,7 +356,18 @@ def _targets_from_rows(
     targets = []
     for shape, members in by_shape.items():
         shaped = [r for r in members if parse_run_id(r.run_id).suffix == "shape"]
-        base = (shaped or members)[0]
+        # C G-6: horizon.hfix (seed 0's continuing final) refuses a max_steps horizon, which the
+        # smoke's step cut is (run.smoke_config). P2-P5 list their sweeps first (no hfix); P6
+        # has no sweep, so its first row is the hfix seed 0 and the base is the next row.
+        pool = shaped or members
+        steppable = [r for r in pool if not configs[r.run_id].horizon.hfix]
+        if not steppable:
+            raise SmokeRefused(
+                f"{phase}: every candidate base row of shape {shape} "
+                f"({', '.join(r.run_id for r in pool)}) has horizon.hfix, which the smoke's "
+                "max_steps cut cannot train (C G-6)"
+            )
+        base = steppable[0]
         # R-T21b: the smoke reads the frozen layer only, which holds every value a base run of
         # derived kind {compute_cap_gpu_s} needs (the cap is optional); a null lr is not trainable
         if "lr" in (derived := required_derived(configs[base.run_id])):
