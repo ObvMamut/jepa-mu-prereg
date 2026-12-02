@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jepa_mu.analysis import frozen
+from jepa_mu.analysis import confirm, frozen, secondary
 from jepa_mu.eval import protocol
 
 REPO = Path(__file__).resolve().parents[2]
@@ -87,6 +87,20 @@ def test_thresholds_parse_from_prereg():
 
     # H5 (§5): beats each control by >= 0.10.
     assert frozen.H5_MARGIN == float(_one(r"by ≥ (\d\.\d+) \(paired bootstrap", h[5]))
+
+    # The domain counts the captions also print (review M1.1 of 88fc3ff). confirm.MIN_DOMAINS
+    # is H1's pass and falsification count, H2's falsification count and H2's scored-domain
+    # minimum; secondary.H3_MIN_ORDER_DOMAINS is H3(b)'s match and mismatch count.
+    assert confirm.MIN_DOMAINS == int(_one(r"≥ \+\d\.\d+ in ≥ (\d) of 3 domains", h[1]))
+    assert confirm.MIN_DOMAINS == int(_one(r"ρ_dom ≤ 0 in at least (\d) of the 3", h[1]))
+    assert confirm.MIN_DOMAINS == int(
+        _one(r"alanced accuracy's 95% CI includes \d\.\d+ in ≥ (\d) domains", h[2])
+    )
+    assert confirm.MIN_DOMAINS == int(_one(r"H2 needs at least (\d) scored domains", h[2]))
+    assert secondary.H3_MIN_ORDER_DOMAINS == int(_one(r"chance 1/6\) in ≥ (\d) of 3 domains", h[3]))
+    assert secondary.H3_MIN_ORDER_DOMAINS == int(
+        _one(r"mismatch in ≥ (\d) domains while H1 holds", h[3])
+    )
 
     # θ* (§6.1), in table order (which is DOMAIN_ORDER).
     s61 = _norm(_between(text, "### 6.1 ", "### 6.2 "))
