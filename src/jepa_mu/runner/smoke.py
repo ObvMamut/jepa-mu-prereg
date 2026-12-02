@@ -200,8 +200,12 @@ shape to smoke: R-T24e), plus, for P1, each slot's ``(slot, "b1", "sup")``, the 
 Arm S plateau pilots (generated mid-P1, so absent from p1a), when the queue does not already
 have it. For P1, once an alternate has been swapped in (D G-7b), the shapes of
 ``configs/queues/p1c.csv`` (``runner.p1.write_p1c``) follow, those not already listed. The base
-run of a shape is its ``-shape`` run when the queue has one, else its first train row (an added
-S-pilot shape: its p1b run id, whose config must exist by then).
+run of a shape is its ``-shape`` run when the queue has one, else its first train row without
+``horizon.hfix`` (an added S-pilot shape: its p1b run id, whose config must exist by then). Seed
+0's continuing final has ``hfix``, which refuses the smoke's ``max_steps`` cut (C G-6). P2-P5
+list their sweep points first, so this changes none of their base runs; P6 has no sweep rows, so
+its base runs are seed 1. No smoke therefore exercises the ``hfix`` continuation itself; the
+real seed-0 finals do.
 """
 
 from __future__ import annotations
