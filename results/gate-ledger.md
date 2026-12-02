@@ -2402,4 +2402,139 @@ The source is the pre-registration appendix audit (`docs/paper/drafts/reports/20
     - Six earlier ids were revised since 2026-11-21, all previously ruled irrelevant or adjacent; none now touches μ or benefit prediction.
   - **Related work.** Three adjacent papers go to related work: arXiv:2611.35007, arXiv:2611.27871 and arXiv:2611.30955 (D22).
 
-<!-- Next: Entry 18 — the post-gate filing (amendment 2, prereg-v1.2), the merges, make check, the P5 smoke and the second push's receipt; or P5's first failure. -->
+## Entry 18 — After the P4 gate: amendment 2 filed (prereg-v1.2), four merges, `make check`, the P5 smoke, P5 launched, second push; P5 ran to completion (2026-12-01 to 2026-12-02)
+
+- **Event:** carrying out the P4-gate ruling (Entry 17, Call B "Pass, merge, start P5"), and P5's run to its end
+- **Date (UTC):** 2026-12-01, about 09:01Z to 09:34Z on the laptop clock, plus GitHub's push receipt at 09:40:14Z (GitHub time). P5 ran from 2026-12-01 09:33:33Z to 2026-12-02 22:23:26Z (laptop clock).
+  - **Clock.** The laptop clock was 340 s slow at 09:00:21Z and **353 s slow** at 09:34:35Z, measured each time against the `Date` header of `api.github.com`. It drifts, so for each event this entry uses the measurement taken nearest to it. Every "Z" below is laptop time unless it says GitHub.
+- **Decided by:** the user (Entry 17, Calls A–C), for every step. During P5, the user also decided how to handle the second thermal halt (2026-12-02, item 9). The controller made four procedural rulings, listed under "Controller rulings".
+- **Evidence:**
+  - `prereg/amendment-2-heldout-confirmation.md`, `prereg/MANIFEST-v1.2.sha256`, tag `prereg-v1.2`
+  - `git log 677663a..3583f69`
+  - the two `make check` logs (kept in the controller's workspace; summarised below)
+  - `results/smoke/p5.json`, `runs/p5-smoke-console.log`, `runs/p5-smoke.exit`
+  - `runs/p5a-console.log`
+  - the push receipt: `gh api repos/<owner>/<repo>/activity`, `git/refs/tags/prereg-v1.2` and `git/tags/<object>`, archived in the controller's workspace. `sha256sum -c` was re-run on 2026-12-02 and passes:
+    - `activity.http` `54fcc1da88ebdc817a8eb9b1f8364ce1ee4d3c6e335a26e5fe2903465c423607`
+    - `tag-ref.json` `0e5c2bbdbfbb705257c438c40b5ccfd7e390d876aa15457b35419d689546de5c`
+    - `tag-object.json` `aa3bfff833d9ca106c1144ea646bb780e66ce0bec52dfcb2558ca455ecc16240`
+    - `activity-tag.json` `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945`
+  - the P5 end checks (row states, caps-check on all 72 finals, Arm S stop reasons against cap_S, parity, throughput), in the controller's workspace; summarised in item 9
+- **Outcome:** **done. P5 ran at `3583f69` to completion: 162/162 rows, exit 0, at 2026-12-02 22:23:26Z.**
+  1. **Amendment 2 was filed: commit `9edd1b3`.**
+     - **The file.** It is the approved draft (Call B, D1–D7) with only two filing edits:
+       - The status header now reads "FILED 2026-12-01 at the P4 gate".
+       - The D5 item now holds the investigator's answer ("Yes, I read them": the P2/P3 interims) and the controller's exposure at filing. P4 was complete at `be437b7` and there is no P4 interim (05:1162). For the variance check, the controller read the sc35 seed SDs and the per-seed `sc35__b1` values.
+     - **`MANIFEST-v1.2.sha256`** has 139 lines: MANIFEST-v1.1's 138 file list plus the amendment, built the same way. `LC_ALL=C sort | xargs sha256sum` was first checked to reproduce MANIFEST-v1.1 byte for byte. All 138 shared lines are identical to v1.1. `sha256sum -c` passes. sha256(MANIFEST-v1.2) = `f9cd7463d4254bf4660f2062addb0c6cbd078053549b235b6a91ae32fe5ea214`.
+     - **Annotated tag `prereg-v1.2`.** Tag object `c2a2aa0e715dbf4dd2cf56ea4f6a997b69090dbb` on `9edd1b3`, tagger ObvMamut, laptop time 09:01:26Z. The message follows prereg-v1.1's format: commit; date; sha256(MANIFEST-v1.2); the approval line citing Entry 17; then sha256 of MANIFEST-v1, MANIFEST-v1.1, `preregistration.md`, amendment 1 and amendment 2. The three hashes that earlier tags also name match those tags.
+  2. **The four merges**, in the ruled order, with `--no-ff`, under the user's identity:
+     - `7b8b244` fix/det-capture (clean)
+     - `18e7906` paper/figures (clean)
+     - `95151f7` fix/analysis-prereg (clean)
+     - `702a581` paper/drafts-r2, with the two conflicts the trial merge predicted, resolved as ruled:
+       - `99-redteam-report.md` keeps both sections, §10.6 first, then "Adjudications 2026-11-30". Only marker lines were removed.
+       - `pyproject.toml`: ruff `extend-exclude` takes the union, adding `"results/determinism"` and `"docs/paper"`, with a combined comment.
+  3. **ADJ-5 follow-up (`a2ad23f`).** 06 §6.2 now states where the warn-only determinism record is: `child.log` for P1–P4; `events.jsonl` (`warning_kind: attention_kernel`) from P5. New Flag 29 cites 99 ADJ-5 (accepted at the P4 gate, Entry 17). Docs only.
+  4. **Controller checks before the smoke (gate page D4):**
+     - **Manifests.** `sha256sum -c` passes for MANIFEST-v1, v1.1 and v1.2 on the merged head.
+     - **Environment.** `tools/env_baseline.py` (read-only) shows fingerprint `b53193c155ca`, which matches the baseline recorded 2026-11-20T19:26:25Z. `uv.lock` did not change since `5b64eab`; only `pyproject.toml`'s ruff table did. So there is no cohort boundary and no re-record.
+     - **05 §4.4's `code_commit` clause** (l. 418–423) is about a *training-code bug* fixed mid-grid and filed as an amendment. It does not apply here:
+       - The merged code changes no computation: det-capture is an evidence fix (Entry 16; Flag 28's CPU before/after check), and the other three branches touch analysis, figures and docs only.
+       - Every phase starts at its own launch commit with its own smoke (P2–P4 precedent).
+       - The P5 smoke's preflight and the queue's preflight both passed at the new commit.
+  5. **`make check`, two runs.** Both ran alone at `nice -n 19`, with the GPU idle.
+     - **Run 1, on `a2ad23f`: FAILED** at `ruff format --check`. `ruff check` passed and pytest was not reached. ruff formats the fenced Python block inside the new frozen file `prereg/amendment-2-heldout-confirmation.md` (line 135) and wanted to reformat it. See Controller ruling 1.
+     - **Run 2, on `de92d61`: PASSED.** `ruff check`: "All checks passed!". `ruff format --check`: 262 files already formatted. pytest: **2519 passed, 3 deselected** in 1206.98 s, rc 0. It ran 09:03–09:23Z.
+  6. **The P5 smoke ran once at `de92d61` and PASSED** (09:24:41Z → 09:32:57Z, rc 0).
+     - **Start conditions.** It began after the CPU sensor fell below 60 °C (it was 80 °C right after `make check`). AC was on (USB-C 15 V / 5 A, battery 100 % full) and the GPU's enforced limit was 35 W.
+     - **Shapes.** All 18 shapes were ok; the largest VRAM was 1.47 GiB (jannis b3 jepa).
+     - **The merged capture fix works on CUDA.** Every shape with attention recorded `determinism_warnings=1 (attention_kernel 1, other 0)`. The supervised B2/B3 shapes, which have no attention, recorded 0.
+     - `determinism_gpu`: passed (60.0 s; 6 attention_kernel warnings, 0 other).
+     - `sdpa_bitwise`: passed (32.1 s). 12 of 18 shapes ran (the attention shapes), and every one was bitwise ok.
+     - **Records commit `3583f69`** (insertions only): `results/smoke/p5.json`, `results/budget.csv` (+39 rows), `results/gpu_log_all.csv` (+45 rows).
+     - **Pruned** under the standing rule (Entry 15): the smoke's 74 `.pt` files, 3.5 GB; `runs/smoke/p5-de92d6141938` is now 21 MB.
+  7. **P5 launched** at 09:33:33Z at `3583f69`: `tools/runqueue.py --queue configs/queues/p5a.csv --lid inhibit`, 162 rows.
+     - **Conditions at launch.** AC on, GPU 35 W at 58 °C, CPU 62 °C, clean tree.
+     - **The guard.** `grid-guard.sh p5a 168` was armed right after the launch. Its stop selectors were dry-run against the live processes: queue python pid 12790, trainer process group 12936.
+  8. **Second push** (approved in Call B). GitHub receipt **09:40:14Z GitHub time** (the activity API, one `push` event per branch):
+     - `main` 5b64eab..3583f69;
+     - `fix/analysis-prereg` 456537e..e50650b;
+     - `paper/drafts-r2` 22d70de..a8a5519;
+     - new tag `prereg-v1.2` → `c2a2aa0e` (→ `9edd1b3`), confirmed by `git ls-remote` and `git/refs/tags/prereg-v1.2`. The activity API lists no tag events (the query by tag ref returns `[]`), so the tag's receipt is the time of the `git push` that carried it with `main`: 09:40:14Z GitHub time.
+     - `fix/det-capture` and `paper/figures` were already up to date.
+     - **Pre-push checks.** The repository is private. All 78 new commits have author and committer ObvMamut, and 0 attribution trailers. The tagger is ObvMamut. The largest new blob is 1.27 MB (`results/gpu_log_all.csv`).
+  9. **P5 in flight, to its end** (appended while P5 ran).
+     - **Guard stop 1: a power clamp at 11:35:22Z.** The EC cut the GPU's enforced limit to 20 W, and the guard saw it in 2 consecutive 10 s samples. It SIGTERMed the queue (pid 12790) and then the trainer's process group (30930). `runs/p5a.exit` read 1 and was kept as `p5a.exit.20261201T113522Z-clamp`.
+       - **Rows done before the stop:** 6/162, all LR-sweep rows. They are epoch-capped and `counted=False`, so the clamp affects their time only.
+       - **The killed row:** `p5-helena-b1-jepa-s0-lrA`, attempt 1, after 48 s and before any checkpoint. The queue logged it as "crash counted=True -> interrupted (no-progress streak 1/3, lost)".
+       - **When it hit:** at a row boundary, right after the previous row's CPU-stage re-evaluation and the next launch. An earlier CPU-sensor peak of 94 °C at 11:10Z also fell on a boundary. In steady training the sensor read 82–87 °C.
+     - **Relaunch 1 at 11:39:20Z, still at `3583f69`** (queue pid 9988).
+       - **Waiting first.** The relaunch waited until the GPU showed AC on and a 35 W limit for 60 s straight. That was 3.8 min after the stop, with the CPU sensor at 50 °C. AC never dropped: the battery stayed at 100 %, Full, on the 75 W USB-C supply.
+       - **The retry.** Attempt 2 of the killed row launched at 11:39:54Z and finished at 11:59:42Z. The streak reset to 0/3.
+       - **The guard was re-armed** only after the queue had logged the crash line, so its alert pattern ("crash") could not fire on that line. Selectors were dry-run: queue 9988, trainer group 11470.
+     - **Throughput ratios.** The 6 rows before the stop: 0.966, 0.957, 0.923, 0.886, 0.828, 0.812. The first 3 after it: 1.006, 0.983, 0.923. All were "ok" (the halt line is 0.75). The P5 gate reads them against the SM clocks.
+     - **Side branches while P5 ran.** This was documentation and analysis-comment work only; no GPU, no result read, and nothing merged.
+       - **`fix/figure-captions`** `88fc3ff` → `f54b978`. The captions take H1/H2's domain minimum and H3b's order count from named constants, and the caption test checks whole clauses. A sonnet review found 4 minors, and `f54b978` fixes M1.2 and M1.3.
+         - M1.1 (pin the constants in the prereg-parsing test) is optional. It is edited in the worktree but not committed. It commits only after the full `tests/analysis` suite passes, run alone at the gate.
+         - M1.4 is recorded here instead of edited: the dated audit `docs/audits/2026-11-30-analysis-prereg-fidelity.md:249` still names `_MIN_DOMAINS`, which is now `confirm.MIN_DOMAINS`. The audit is a dated record and stays as it is.
+         - The full `tests/analysis` suite has not yet run on this branch. It must run alone, never beside a GPU run.
+       - **`paper/drafts-r3`** `81963fc` → `bd88388`. §2.5 adds SynForecast (arXiv:2611.02802, verified through the Atom API on 2026-12-01) and its bib entry, and the amendment-2 draft points to the filed version. The review needed fixes, which `bd88388` makes:
+         - three Important: the note cited a not-yet-existing Entry 18; "every M4 frequency" overstated what was evaluated; "our question in miniature" went beyond the abstract;
+         - five Minor.
+         All the SynForecast sentences are now scoped to its abstract.
+     - **Through 2026-12-02 ~10:00Z: 52/162 rows done, 0 failed, no further guard stop.**
+       - The Arm P finals started at 15:41:47Z (2026-12-01); 25 of 27 are done. They took 18.01 h wall against 14.39 GPU-h planned for all 27.
+       - The early cap_S check is clean (`p5-gate-evidence.md` §1).
+       - In every final, e\* falls inside the LR warmup, so the plateau fires at its floor `W_ep + p`. This is the mechanism already recorded for SC (§1b there).
+     - **Planned stop for a ~2 h user shutdown, and relaunch 2.**
+       - **Before the stop:** all 27 Arm P finals were done (the last at 10:33:39Z), and the 9 cap rows ran.
+       - **The stop:** the controller stopped the guard, the queue and the trainer cleanly at 10:37:24Z. That was right after the first S sweep row (`p5-adult-b1-sup-s0-lrA`) finished; its sweep point was complete at 10:37:27Z.
+       - **The relaunch:** after the reboot, relaunch 2 ran at 13:06:12Z, still at `3583f69`, once AC and 35 W had held for 60 s. Reconcile carried on at `…-sup-s0-lrB` with no lost row and no counted attempt.
+       - **Time lost:** 2 h 29 min of queue time (64/162 rows done at the stop).
+     - **Throughput halt and relaunch 3 (2026-12-02).**
+       - **The halt.** `p5-helena-b1-sup-s1` ended exit 0 at 16:28:20Z (`compute_cap`, 30 epochs). Its verdict was `0.7368 < 0.75`, so the queue blocked the row (cause `throughput`) and halted. 103/162 rows were done.
+       - **The cause** was the driver's SW thermal slowdown (event reason 0x20; SM clock held at 712 MHz for most of the run), with the enforced limit at 35 W and AC on throughout. The CPU sensor peaked at 98 °C during the previous row's re_eval CPU stage. This is not the EC clamp of Incident 2 (Entry 17).
+       - **Effect on results.** The helena S finals are cap-bound (best epoch 17–18; the plateau would fire at 38–39), so the slower clock cut s1 to 30 epochs where s0 got 35. Per 05 §5 item 5, the row stands as run. It is recorded for the P vs S parity check (`p5-gate-evidence.md` §2).
+       - **The relaunch.** Relaunch 3 ran at 16:34:45Z, still at `3583f69` (queue pid 26928), after a cool-down (CPU < 60 °C and GPU < 55 °C for 60 s, reached 16:33:49Z) and AC at 35 W for 60 s (16:34:39Z). Reconcile finished the blocked row's post-run stages and carried on.
+       - **Time lost:** about 6.5 min of queue time. Controller ruling: a second thermal throughput halt in P5 holds the queue until the user improves the physical setup.
+     - **Second throughput halt (2026-12-02 17:00:57Z), queue held.**
+       - **The halt.** `p5-helena-b1-sup-s3` ran at `0.6814 < 0.75` (`compute_cap`, 28 epochs, best 18), from the same cause: SW thermal slowdown held the SM clock at 712 MHz in 64 of 71 busy samples, at 35 W enforced, with AC on.
+       - **The pattern.** s2, launched straight after the cool-down, ran at 0.866 with 36 epochs. So one row after a cool-down runs fine, and the next throttles once the CPU sensor is back at about 93 °C.
+       - **helena-b1 S epochs:** 35 / 30 / 36 / 28 (cap-bound; best epochs 17–20).
+       - **The hold.** Per the controller's ruling, the queue was held for the user's decision at 105/162 rows (s3's post-run stages are pending; reconcile runs them on restart).
+     - **The user's decision (~17:05Z): "Fix setup, then relaunch".** The user raised the laptop's rear for airflow; the supply stayed the 75 W USB-C (15 V / 5 A). The user also ruled that any further heat halt in P5 gets a cool-down and a relaunch, with no hold, and that the throttled runs are recorded for the gate.
+     - **Relaunch 4 at 18:08:36Z, still at `3583f69`** (queue pid 6005).
+       - **Waiting first.** It waited for the cool-down (CPU < 60 °C and GPU < 55 °C for 60 s, reached 18:07:45Z at CPU 52 °C, GPU 50 °C), then for AC at 35 W for 60 s (18:08:36Z). The exit was kept as `p5a.exit.20261202T170057Z-throughput`.
+       - **The blocked row's post-run stages.** Reconcile ran them for `p5-helena-b1-sup-s3`: re_eval 31 s, 15 rows staged, gc. The next row launched at 18:09:10Z.
+       - **The guard** was re-armed, and its selectors were dry-run against the live processes: queue 6005, trainer group 8228.
+     - **After the raise, 57 rows ran with no halt and no guard stop** (105 → 162).
+       - **Throughput.** All 26 trained rows after relaunch 4 had ratios of 1.023–1.054. The 36 trained rows of relaunches 2–3 had 0.681–1.012, both halts included. The Arm R, cap and LR-selection rows (54 of 162) have no throughput check.
+       - **Clock.** From `helena-b1-sup-s4` on, every Arm S final shows 0 % SW thermal slowdown in its `gpu_log.csv` busy samples. Their median busy SM clocks were 1248–1462 MHz.
+       - **Power.** The guard's 1-minute samples from 18:09:10Z to 22:23Z show the enforced limit at 35 W throughout, 0 samples with AC off, a GPU maximum of 74 °C, and a CPU-sensor maximum of 96 °C (99 °C between 13:07Z and 18:09Z).
+       - **`p5-helena-b1-sup-s4`** (1387 MHz) stopped by `plateau` at epoch 36 (best epoch 15), at 586.6 of 685.8 cap_S GPU-s. In the same cell, s0–s3 had run at 712–1113 MHz and stopped by `compute_cap` (`p5-gate-evidence.md` §1b, §2).
+     - **P5 complete: 162/162 rows at 22:23:26Z** (`- every row done`; `runs/p5a.exit` = 0). In status.json, 63 rows are `done` and 99 `gc`. 0 rows failed.
+       - Wall clock from launch: 36 h 50 min, with three gaps. The planned shutdown took 2 h 29 min, the two thermal halts took about 6.5 min and 1 h 7.6 min (the hold), and the clamp stop took 4 min.
+       - Over all of P5: 1 guard stop (the clamp), 1 planned stop, 2 throughput halts, and 4 relaunches. Throughput over the 108 trained rows: min 0.681, median 0.953, max 1.062.
+       - **Arm S stop reasons** (engineering read; no benefit metric):
+         - 8 of 45 Arm S finals stopped by `compute_cap`: helena-b1 s0–s3, and jannis-b1 s0, s1, s3, s4.
+         - In helena-b1 the cap bound because of the throttled clock; s4, at full clock, reached its plateau.
+         - jannis-b1 S ran at full clock (0 % SW thermal, 1327–1357 MHz, against Arm P's 1222 MHz) and still reached the cap after 18–19 epochs. So the cap binds there by design: equal compute.
+         - Details and the parity table are in `p5-gate-evidence.md` §1–§2, for the gate.
+     - **Merges** of both branches wait for the user's call at the P5 gate.
+- **Controller rulings:**
+  1. **`prereg/` is excluded from ruff (`de92d61`)**, not reformatted. The amendment is frozen, and MANIFEST-v1.2 and the tag pin it. A reformat would break `sha256sum -c` and PF04/PF05. `prereg/` holds no `.py` files, and `pyproject.toml` is in no manifest. Cost if wrong: ruff stops checking Markdown-embedded Python under `prereg/`, which is frozen text in any case.
+  2. **The smoke waited for the CPU to cool** below 60 °C (about 45 s after the test suite ended). The EC cuts the GPU from 35 W to 20 W near 90 °C (Entry 17, Incident 2), which would distort the smoke's timings. Cost if wrong: under a minute.
+  3. **After the first throughput halt, relaunch after a cool-down instead of holding.** The halted row's training was complete, and the protocol lets the investigation fix the environment but never the protocol (05 §5 item 5). So the row stands as run, and the relaunch only finishes its post-run stages. Cost if wrong: one more throttled row, which happened (s3).
+  4. **After the second throughput halt, hold the queue for the user** instead of relaunching again, mirroring P4 Incident 2 (one relaunch, then hold). The fix needed was physical (airflow), and only the user could make it. Cost: 1 h 8 min of queue time.
+- **Records:** `prereg/`, tag `prereg-v1.2`, `results/smoke/p5.json`, `runs/p5-smoke-console.log`, `runs/p5a-console.log` and the kept exits `runs/p5a.exit.*` (clamp, shutdown, two throughput halts); the controller's progress ledger, push receipt and P5 end checks.
+- **Commit / tag:** "ledger: entry 18 — after the P4 gate: amendment 2 filed, merges, P5 smoke, P5 launch, second push; P5 complete (162/162)". It relies on `677663a` (Entry 17), `9edd1b3` + `prereg-v1.2`, `7b8b244`, `18e7906`, `95151f7`, `702a581`, `a2ad23f`, `de92d61` and `3583f69`.
+- **Open items carried forward:**
+  - The P5 gate (05 §5.5), Entry 19. It is the first gate where the analysis-prereg code computes the derived layer (D6–D11). Its agenda includes:
+    - the S-arm epoch shortfall in helena-b1 (throttled clock under a cap in GPU-seconds);
+    - D28, the thermal margin from P6 on: over P5, 1 clamp, 2 throughput halts, and 1 h 18 min of queue time lost to heat (4 min + 6.5 min + 1 h 7.6 min).
+  - After the analysis merge: regenerate the scorecard exports and figures, and re-verify the results template.
+  - The "◆" export before P7 (D11).
+  - Parked: the re-count of the "133 papers". The SynForecast aside and figures N1–N3 are now on `paper/drafts-r3` and `fix/figure-captions` (item 9), waiting for the merge call.
+  - Done on `paper/drafts-r3` (`bd88388`), pending merge: a pointer from the amendment-2 draft (`docs/paper/amendment-2-heldout-draft.md`) to the filed version.
+
+<!-- Next: Entry 19 — Phase gate P5 (05 §5.5): records commit, gate block, scoop sweep, the derived layer's first computation (D6–D11), the Arm S cap/clock findings, D28, the merge calls for fix/figure-captions and paper/drafts-r3. -->
