@@ -1,5 +1,12 @@
 # Amendment 2 (DRAFT): the held-out confirmation
 
+> **Superseded: this draft was approved and filed on 2026-12-01.** The binding text is
+> `prereg/amendment-2-heldout-confirmation.md` (commit `9edd1b3`, pinned by
+> `prereg/MANIFEST-v1.2.sha256` and the tag `prereg-v1.2`; approved at the P4 gate, gate ledger
+> Entry 17). The filed version differs from this draft only in its title, its status header and
+> the D5 item, which now holds the investigator's answer and the controller's state at filing.
+> Read that file, not this one. This draft is kept as the record of what was proposed.
+
 **Status: draft for the investigator's approval at the P4 gate. Not filed.** Written on 2026-11-30
 by agent HO, while P4 was running at main `5b64eab` and before any H1–H5 verdict existed. Once
 approved, the controller files it as `prereg/amendment-2-heldout-confirmation.md`, with
