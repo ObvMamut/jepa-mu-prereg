@@ -200,14 +200,13 @@ def test_smoke_base_rows_take_no_derived_lr(tmp_path):
     """R-T21b: a smoke reads the frozen layer only, so a base row may take at most the derived
     ``compute_cap_gpu_s`` (an S sweep point: its cap is optional). A base row whose kind takes a
     derived ``lr`` (a final: null in its frozen layer) is refused when the targets are listed,
-    before anything trains. The final is seed 1: seed 0's has ``horizon.hfix``, which is refused
-    first (:func:`test_smoke_base_rows_skip_hfix`)."""
+    before anything trains."""
     from fixtures.grid_root import grid_config, make_root
 
     from jepa_mu.runner.resolve import required_derived
 
     root = make_root(tmp_path / "root")
-    sweep, final = "p2-forda-b1-sup-s0-lrA", "p2-forda-b1-jepa-s1"
+    sweep, final = "p2-forda-b1-sup-s0-lrA", "p2-forda-b1-jepa-s0"
     for rid in (sweep, final):
         grid_config(root, rid)
     queue = root / "configs" / "queues" / "p2a.csv"
@@ -237,7 +236,8 @@ def test_smoke_base_rows_skip_hfix(tmp_path):
     ``max_steps`` horizon, and the smoke's step cut (``run.smoke_config``) is one. A phase with no
     sweep rows (P6, the anchor) lists seed 0 first, so its shapes take their first row without
     ``hfix`` (the P6 smoke of 2026-12-02 at e9f3519 crashed on s0 in both shapes). A shape whose
-    every row has ``hfix`` is refused when the targets are listed, before anything trains."""
+    every row has ``hfix`` keeps its first row: the shape list also prices the projection's smoke
+    term (``analysis.g3.remaining_smoke_h``), so every shape is still listed."""
     from fixtures.grid_root import grid_config, make_root
 
     root = make_root(tmp_path / "root")
@@ -256,8 +256,9 @@ def test_smoke_base_rows_skip_hfix(tmp_path):
     [target] = smoke.smoke_targets("p6", root=root)
     assert target.row.run_id == s1 and not target.sweep
     write(s0)
-    with pytest.raises(smoke.SmokeRefused, match=f"{s0}.*horizon.hfix"):
-        smoke.smoke_targets("p6", root=root)
+    [target] = smoke.smoke_targets("p6", root=root)
+    assert target.row.run_id == s0
+    assert smoke.smoke_shapes("p6", root=root) == [("cifar100", "b1", "jepa")]
 
 
 def test_smoke_p6_targets_avoid_hfix():
