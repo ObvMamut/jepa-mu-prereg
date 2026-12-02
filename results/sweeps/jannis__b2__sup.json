@@ -1,0 +1,80 @@
+{
+  "arm": "sup",
+  "cell_id": "jannis__b2",
+  "compute_cap_gpu_s": 559.0207077786667,
+  "derived": [
+    {
+      "fields": {
+        "compute_cap_gpu_s": 559.0207077786667,
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-sup-s0",
+      "sha256": "72cefb2092ce66e9fff130c82c9118182045d6a188bc88fc8e3fc5570bddd382"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 559.0207077786667,
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-sup-s1",
+      "sha256": "72cefb2092ce66e9fff130c82c9118182045d6a188bc88fc8e3fc5570bddd382"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 559.0207077786667,
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-sup-s2",
+      "sha256": "72cefb2092ce66e9fff130c82c9118182045d6a188bc88fc8e3fc5570bddd382"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 559.0207077786667,
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-sup-s3",
+      "sha256": "72cefb2092ce66e9fff130c82c9118182045d6a188bc88fc8e3fc5570bddd382"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 559.0207077786667,
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-sup-s4",
+      "sha256": "72cefb2092ce66e9fff130c82c9118182045d6a188bc88fc8e3fc5570bddd382"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "5c86fbc61a8affebca2e1e287e0ddc4fe2068d4fba5089073c44c66471771b29",
+  "phase": "p5",
+  "points": [
+    {
+      "count": 4790,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 6699,
+      "run_id": "p5-jannis-b2-sup-s0-lrA",
+      "sha256": "d05e73b512f20f7213953feff872f5be39195d669801a248c1fe407c0d27a404",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    },
+    {
+      "count": 4797,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 6699,
+      "run_id": "p5-jannis-b2-sup-s0-lrB",
+      "sha256": "092a1fc71c8330facf4a0c47c0021c9544e3bf026197fa39f54204de1ee42d8d",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    }
+  ],
+  "row_id": "p5-lrsel-jannis-b2-sup",
+  "rule": "max_count",
+  "winner": 0.001
+}

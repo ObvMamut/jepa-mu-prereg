@@ -1,0 +1,80 @@
+{
+  "arm": "sup",
+  "cell_id": "adult__b3",
+  "compute_cap_gpu_s": 768.9369706646667,
+  "derived": [
+    {
+      "fields": {
+        "compute_cap_gpu_s": 768.9369706646667,
+        "lr": 0.0003
+      },
+      "run_id": "p5-adult-b3-sup-s0",
+      "sha256": "aeedc6d0225ca3010b5cb1e4002695cae58f43d92ba0a54a97296cdc8c7ffd3e"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 768.9369706646667,
+        "lr": 0.0003
+      },
+      "run_id": "p5-adult-b3-sup-s1",
+      "sha256": "aeedc6d0225ca3010b5cb1e4002695cae58f43d92ba0a54a97296cdc8c7ffd3e"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 768.9369706646667,
+        "lr": 0.0003
+      },
+      "run_id": "p5-adult-b3-sup-s2",
+      "sha256": "aeedc6d0225ca3010b5cb1e4002695cae58f43d92ba0a54a97296cdc8c7ffd3e"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 768.9369706646667,
+        "lr": 0.0003
+      },
+      "run_id": "p5-adult-b3-sup-s3",
+      "sha256": "aeedc6d0225ca3010b5cb1e4002695cae58f43d92ba0a54a97296cdc8c7ffd3e"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 768.9369706646667,
+        "lr": 0.0003
+      },
+      "run_id": "p5-adult-b3-sup-s4",
+      "sha256": "aeedc6d0225ca3010b5cb1e4002695cae58f43d92ba0a54a97296cdc8c7ffd3e"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "a51c2e4059c46ed29c8dc3e6bc25934856eaafba8017a68ea242908e1a5f3bb9",
+  "phase": "p5",
+  "points": [
+    {
+      "count": 3345,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 3907,
+      "run_id": "p5-adult-b3-sup-s0-lrA",
+      "sha256": "5200784c44ee24efea3e02aed2fb84c4ece2a34306e94edf0ab6104d2e50184b",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    },
+    {
+      "count": 3338,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 3907,
+      "run_id": "p5-adult-b3-sup-s0-lrB",
+      "sha256": "d3d6cda55cbcf8a44cef89ce78f50928309d22ed11e3fe02ba1d422fbad00ba7",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    }
+  ],
+  "row_id": "p5-lrsel-adult-b3-sup",
+  "rule": "max_count",
+  "winner": 0.0003
+}

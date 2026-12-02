@@ -1,0 +1,68 @@
+{
+  "arm": "jepa",
+  "cell_id": "jannis__b2",
+  "derived": [
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-jepa-s0",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    },
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-jepa-s1",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    },
+    {
+      "fields": {
+        "lr": 0.001
+      },
+      "run_id": "p5-jannis-b2-jepa-s2",
+      "sha256": "f8b3722cbb6390a93d022b4f88c28925f5f3f75cd8c5db3bac048abfef378a24"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "ef487d1a41fc0cc3b9e6a78dd5578ef2e4f7d92efe1804046dc232d23ca7d838",
+  "phase": "p5",
+  "points": [
+    {
+      "count": 4403,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 6699,
+      "run_id": "p5-jannis-b2-jepa-s0-lrA",
+      "sha256": "14b987938596161b81374e27de84ec0597de0a77921b35692aba4601d0c44c5e",
+      "stopped_by": "epoch_cap",
+      "val_correct": {
+        "0.0003": 4377,
+        "0.001": 4389,
+        "0.003": 4403
+      }
+    },
+    {
+      "count": 4420,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 6699,
+      "run_id": "p5-jannis-b2-jepa-s0-lrB",
+      "sha256": "6b4a14295c25d8cc43b95d53d41c25781753c75892984142dff925d3be83b2bd",
+      "stopped_by": "epoch_cap",
+      "val_correct": {
+        "0.0003": 4382,
+        "0.001": 4387,
+        "0.003": 4420
+      }
+    }
+  ],
+  "row_id": "p5-lrsel-jannis-b2-jepa",
+  "rule": "max_count",
+  "winner": 0.001
+}

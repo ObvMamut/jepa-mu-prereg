@@ -1,0 +1,80 @@
+{
+  "arm": "sup",
+  "cell_id": "helena__b1",
+  "compute_cap_gpu_s": 685.8449195836666,
+  "derived": [
+    {
+      "fields": {
+        "compute_cap_gpu_s": 685.8449195836666,
+        "lr": 0.0003
+      },
+      "run_id": "p5-helena-b1-sup-s0",
+      "sha256": "24e319df49ae7d9fb4089bbdbf459139ce0b4d9ccd39e66a7641e2153c7bf37f"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 685.8449195836666,
+        "lr": 0.0003
+      },
+      "run_id": "p5-helena-b1-sup-s1",
+      "sha256": "24e319df49ae7d9fb4089bbdbf459139ce0b4d9ccd39e66a7641e2153c7bf37f"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 685.8449195836666,
+        "lr": 0.0003
+      },
+      "run_id": "p5-helena-b1-sup-s2",
+      "sha256": "24e319df49ae7d9fb4089bbdbf459139ce0b4d9ccd39e66a7641e2153c7bf37f"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 685.8449195836666,
+        "lr": 0.0003
+      },
+      "run_id": "p5-helena-b1-sup-s3",
+      "sha256": "24e319df49ae7d9fb4089bbdbf459139ce0b4d9ccd39e66a7641e2153c7bf37f"
+    },
+    {
+      "fields": {
+        "compute_cap_gpu_s": 685.8449195836666,
+        "lr": 0.0003
+      },
+      "run_id": "p5-helena-b1-sup-s4",
+      "sha256": "24e319df49ae7d9fb4089bbdbf459139ce0b4d9ccd39e66a7641e2153c7bf37f"
+    }
+  ],
+  "grid": [
+    0.0003,
+    0.001
+  ],
+  "inputs_sha256": "af417f32e6ea1963cd1a1a62d63af0f1c0e8d5783872b2ae72958d5c305d136a",
+  "phase": "p5",
+  "points": [
+    {
+      "count": 1867,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.0003,
+      "n_val": 5216,
+      "run_id": "p5-helena-b1-sup-s0-lrA",
+      "sha256": "3a0c6d00399b75ec5fd20e99f7388cb16a19ba8d94e5b2bc196f604c7bf3e76a",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    },
+    {
+      "count": 1864,
+      "eligible": true,
+      "finite": true,
+      "lr": 0.001,
+      "n_val": 5216,
+      "run_id": "p5-helena-b1-sup-s0-lrB",
+      "sha256": "c5c2de7976f22adfc268fbcd4d20b8137f032c5c8b986ca97c0fc432a3b1acb7",
+      "stopped_by": "compute_cap",
+      "val_correct": null
+    }
+  ],
+  "row_id": "p5-lrsel-helena-b1-sup",
+  "rule": "max_count",
+  "winner": 0.0003
+}
