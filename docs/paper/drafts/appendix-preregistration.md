@@ -4,7 +4,9 @@
 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`, item
 CL2): §A.8 maps the paper's internal pointers to their sources. A third, on 2026-12-03 after the
 P6 gate, adds the P6 smoke defect to §A.4.4 (Entry 20). A fourth, the same day, brings §A.1.2's
-gate table, §A.4.5's status and §A.6's delegation record through Entry 21.
+gate table, §A.4.5's status and §A.6's delegation record through Entry 21. A fifth applies the
+investigator's rulings D14 and D15 (Entry 17): the controller's name, in "Who is who" and §A.6,
+and the paraphrase of Entry 7's message.
 This appendix is the paper's account of *when* each prediction, rule
 and choice was fixed, and of how a reader can check it. It holds no benefit, correlation or sign
 result, and none of the numbers from the two read-only interim reports (§A.5).
@@ -27,12 +29,11 @@ Times marked "(server)" are GitHub's own. The order of laptop times among themse
 their absolute values are not externally attested. The server times are the external evidence.
 
 **Who is who.** "The investigator" is the study's human author. The AI agent that operated the
-study (the "controller") ran the gates, the queues and the freeze steps, and ruled where a binding
-text needed a reading. "Executors" are the implementing or documenting agents whose pins and
-readings the controller accepted (prereg §0, "the status markers"). §A.6 sets out which decisions
-each of them made. <!-- USER DECISION: naming — how the paper names the operating
-agent (e.g. by product name, or only as "the controller") is the investigator's call. The ledger
-itself calls it "Claude". -->
+study was "Claude (Anthropic), run through Claude Code", which this paper calls "the controller"
+(the investigator's ruling D14, Entry 17). The controller ran the gates, the queues and the
+freeze steps, and ruled where a binding text needed a reading. "Executors" are the implementing
+or documenting agents whose pins and readings the controller accepted (prereg §0, "the status
+markers"). §A.6 sets out which decisions each of them made.
 
 ---
 
@@ -602,10 +603,11 @@ changed a threshold, seed, arm, rule or computation, but none was blind.
 
 ## A.6 Delegation disclosure
 
-The study was operated by an AI agent, the controller, under the investigator's direction. Three
-ledger entries record delegation to it: Entries 7 and 9 each record a delegation, and Entry 12
-records that amendment 1 files readings confirmed under the second. Each says the paper must
-disclose it, and this section does. <!-- USER DECISION: naming -->
+The study was operated by an AI agent, "Claude (Anthropic), run through Claude Code", which this
+paper calls "the controller" (D14, Entry 17), under the investigator's direction. Three ledger
+entries record delegation to it: Entries 7 and 9 each record a delegation, and Entry 12 records
+that amendment 1 files readings confirmed under the second. Each says the paper must disclose
+it, and this section does.
 
 **What was delegated.**
 
@@ -616,12 +618,12 @@ disclose it, and this section does. <!-- USER DECISION: naming -->
    investigator had reviewed them; Entry 6 records this, and the prereg required the review before
    any GPU run. On 2026-11-19, just before the first GPU run, the controller explained why a GPU
    stop existed, and the investigator replied with a one-line message lifting the rule and allowing
-   the GPU and CPU to be used as the controller wished; Entry 7 quotes it verbatim and records it as
-   an explicit delegation. The controller then took each recommendation of the review page
-   unchanged: the 18 confirmations, three readings and the pilot additions were confirmed, so no
-   amendment-0 was filed. The other items on that page were operational. Entry 7 states: "The user
-   did not review prereg §16.4 items 1–18 … item by item." <!-- USER DECISION: whether the paper
-   quotes the investigator's message verbatim, as Entry 7 does, or only paraphrases it. -->
+   the GPU and CPU to be used as the controller wished. Entry 7 keeps the message's exact words
+   and records it as an explicit delegation; the paper paraphrases it and cites the ledger, as
+   the investigator ruled (D15, Entry 17). The controller then took each recommendation of the
+   review page unchanged: the 18 confirmations, three readings and the pilot additions were
+   confirmed, so no amendment-0 was filed. The other items on that page were operational. Entry 7
+   states: "The user did not review prereg §16.4 items 1–18 … item by item."
 2. **The 30 Phase-3 readings (Entry 9).** Before G3 the investigator chose, from a multiple-choice
    prompt, the option to delegate the readings to the controller. The option's own text said that
    each recommendation would be taken unchanged and that the paper must disclose the delegation.

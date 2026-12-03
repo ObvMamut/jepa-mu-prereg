@@ -339,3 +339,47 @@ E17 l. 1920–1922 and 2145; E19 l. 2646–2648.
 2. **The I1 overview residual now says parity was "left unchecked in four more" cells.** That
    follows from I-2. The investigator's P5-gate ruling ("record + limitations") covers it, but
    the residual now reads wider than the ruling's two cells.
+
+---
+
+## Round 4 (2026-12-03): rulings D14 and D15 applied
+
+The controller's rulings on round 3's concerns:
+
+- **Accepted:** concern 2 (my I-1 wording), concerns 5 and 7.
+- **Leave:** concern 4's placeholders.
+- **Apply:** concern 6, the three `USER DECISION` markers.
+
+This round is one new commit on top of `3610b73`, with nothing amended. Line numbers are this
+commit's.
+
+| Marker | Change (`appendix-preregistration.md`) | Source |
+|---|---|---|
+| "Who is who", naming (was l. 33–35) | l. 29–34. The operator is "Claude (Anthropic), run through Claude Code", which this paper calls "the controller" (D14, Entry 17). The marker is removed. | E17 l. 1899, D14, quoted exactly |
+| §A.6 opening, naming (was l. 608) | l. 604–608, the same naming and citation; marker removed | E17 l. 1899 |
+| §A.6 item 1, verbatim or paraphrase (was l. 623) | l. 618–624. The existing paraphrase stays: "a one-line message lifting the rule and allowing the GPU and CPU to be used as the controller wished". "Entry 7 quotes it verbatim" becomes: Entry 7 keeps the exact words; the paper paraphrases and cites the ledger (D15, Entry 17). The marker is removed. The message itself is not quoted. | E17 l. 1900, D15; the paraphrase checked against E7 l. 636 |
+| status | l. 6–9: a fifth revision | — |
+
+**Left alone, as outside the ruling:** the marker at l. 57 asks whether the paper names the
+private remote. That is D13, which Entry 17 records as "Not asked" and due at submission
+(E17 l. 1910).
+
+**Build note.** `build.py` drops a draft's preamble, the part before its first section, so the
+"Who is who" naming does not reach the LaTeX. The §A.6 naming does: it is at
+`build/appendix-preregistration.tex` l. 631.
+
+### Guard check (round 4)
+
+- Draft lines added since `3610b73`: 19.
+- `grep -c -F -f interim-nums.txt`: **0** signed and **0** unsigned.
+- The re-run that also covers this section gave the count in the last line below.
+
+### Build (round 4)
+
+1. `build.py --branch all --title T1` under the project venv: rc 0, 10 of 10 drafts, with the
+   one pre-existing warning.
+2. `latexmk -pdf`: rc 0, two pdflatex runs, **154 pages**.
+3. `main.log` has 0 `undefined` and 0 `Overfull \hbox`.
+
+Re-run over every line added since `3610b73`, drafts and this section: 63 lines, 0 matches signed
+and 0 unsigned.
