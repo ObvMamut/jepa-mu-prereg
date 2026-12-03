@@ -622,6 +622,15 @@ assume the trainer's main thread runs on a performance core. On an efficiency co
 is 3.3–3.6× slower, and the share could reach about 27 % (FordA b2). Evidence:
 `docs/paper/exploratory/w1/`.
 
+*Erratum, 2026-12-03, before any result (the E5 review, M11).* The figures above come from the
+benchmark run with no core pinned (`bench_fractions.csv`). The two pinned runs, which E5 reads,
+give slightly different figures. On a performance core (`bench_fractions_pcore.csv`) the draw is
+at most 7.7 % of Arm P's step (AudioMNIST b2), 4.5–7.7 % in time series and audio (the worst
+backbone per dataset), and about 1.5 % (1.53 %) in tabular, so `cap_S` is up to 8.3 % too
+generous. On an efficiency core (`bench_fractions_ecore.csv`) the share reaches 27.1 % (FordA
+b2), which is a cap inflation of 37 %. All three files were committed together on 2026-11-30
+(aa28be0). E5 uses each cell's own share, so its statistic does not change.
+
 **Statistic, fixed now.** `cap_S` is read only by Arm S's stop test (`loop.py:874`), and a smaller
 cap only stops the same trajectory earlier. So the check is exact on the existing logs, with no
 GPU time. After P6, for every Arm S final, re-apply the frozen stop rule (A15 and the compute cap)
