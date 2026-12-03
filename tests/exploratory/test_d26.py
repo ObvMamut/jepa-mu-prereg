@@ -34,12 +34,16 @@ What the tests pin, and the production change each one catches:
 """
 
 import csv
+import dataclasses
 import importlib.util
 import json
 import math
 import os
+import signal
 import statistics
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -358,9 +362,13 @@ def test_instruments_change_nothing_the_trainer_computes(tmp_path):
 
 
 def test_the_budget_guard_refuses_a_cell_past_the_cap():
-    assert d26.budget_refusal(charged_s=100.0, estimate_s=50.0, cap_s=150.0) is None
-    why = d26.budget_refusal(charged_s=100.0, estimate_s=50.1, cap_s=150.0)
-    assert why is not None and "150" in why
+    """The estimate plus the kill's reserve (SIGTERM grace and one poll) must fit, so a cell
+    killed at its limit still ends inside the cap (review M2)."""
+    reserve = d26.KILL_GRACE_S + d26.POLL_S
+    assert d26.budget_refusal(charged_s=100.0, estimate_s=50.0, cap_s=150.0 + reserve) is None
+    why = d26.budget_refusal(charged_s=100.0, estimate_s=50.1, cap_s=150.0 + reserve)
+    assert why is not None and f"{150.0 + reserve:g}" in why
+    assert d26.budget_refusal(charged_s=100.0, estimate_s=50.0, cap_s=150.0) is not None
     assert d26.estimate_cell_s(step_ref_ms=100.0, warmup=20, steps=200) == pytest.approx(
         d26.SETUP_ALLOWANCE_S + 220 * 0.1 * d26.STEP_MARGIN
     )
@@ -408,14 +416,22 @@ def test_cuda_hidden_without_dry_run_is_exit_2(tmp_path, capsys):
     assert "CUDA" in capsys.readouterr().err and not out.exists()
 
 
-@pytest.mark.parametrize("where", ["results/d26", "runs/d26", "configs/d26", "", "configs"])
-def test_an_out_in_the_repositorys_inputs_is_exit_2(where, capsys):
-    out = REPO / where if where else REPO
+@pytest.mark.parametrize(
+    "where",
+    ["results/d26", "runs/d26", "configs/d26", "", "configs", "src/d26", "prereg/d26", "data/d26"],
+)
+def test_an_out_in_the_repositorys_inputs_is_exit_2(where, tmp_path, capsys):
+    """Run against a --root in a temp directory, so that a broken guard writes there and never
+    into the repository; the code tree's own inputs are checked through the pure function."""
+    root = _root_with_final(tmp_path, "p2-forda-b1-jepa-s0", "absent")
+    out = root / where if where else root
     existed = out.exists()
-    argv = ["--root", str(REPO), "--out", str(out), "--cpu-dry-run", "--cells", "forda__b1"]
+    argv = ["--root", str(root), "--out", str(out), "--cpu-dry-run", "--cells", "forda__b1"]
     assert d26.main(argv) == d26.EXIT_USAGE
     assert "--out" in capsys.readouterr().err
     assert out.exists() == existed
+    code_tree = d26.REPO_ROOT / where if where else d26.REPO_ROOT
+    assert d26.out_refusal(code_tree, root) is not None
 
 
 def test_an_out_that_is_a_file_is_exit_2(tmp_path, capsys):
@@ -489,10 +505,25 @@ def test_a_cpu_dry_run_of_two_cells_writes_its_tables(tmp_path):
 
     assert not (out / d26.FRACTIONS).exists()
     assert e5.read_fractions(out / d26.FRACTIONS_DRY) == {}
-    assert (out / d26.DIGEST).read_text().count("\n") >= 4
+    assert (out / d26.DIGEST).read_text().count("\n") >= 5
+    assert any(n.startswith("gpu_start and gpu_end are idle readings") for n in env["notes"])
+
+    summary = read_csv(out / d26.SUMMARY)  # the pre-declared conditions, one row per cell
+    assert list(summary[0]) == list(d26.SUMMARY_COLUMNS)
+    assert [r["cell_id"] for r in summary] == cells and [r["order"] for r in summary] == ["1", "2"]
+    for r in summary:
+        medians = env["cells"][r["cell_id"]]["medians"]  # env.json keeps 12 significant digits
+        assert float(r["share_median_pct"]) == pytest.approx(medians["share_pct"], rel=1e-11)
+        assert r["step_ratio"] == "" and r["clock_ratio"] == ""  # no real final under this root
 
     starts = [r for r in d26.Ledger(out / d26.LEDGER).rows() if r["event"] == "start"]
     assert len(starts) == 2
+    assert [r["cell_id"] for r in starts] == cells
+    for r in starts:
+        assert r["launch_checks"] is None  # a dry run makes no nvidia-smi call
+        assert len(r["host"]["loadavg"]) == 3 and r["host"]["mem_available_kib"] > 0
+    ends = [r for r in d26.Ledger(out / d26.LEDGER).rows() if r["event"] == "end"]
+    assert [r["accepted"] for r in ends] == [True, True] and all("host" in r for r in ends)
     assert d26.main(argv) == d26.EXIT_OK  # resumed: both cells are done, nothing re-measured
     assert len([r for r in d26.Ledger(out / d26.LEDGER).rows() if r["event"] == "start"]) == 2
     assert read_csv(out / d26.STEPS_RAW) == raw
@@ -504,6 +535,7 @@ def test_a_cpu_dry_run_of_two_cells_writes_its_tables(tmp_path):
 def test_a_cell_measured_with_other_settings_is_refused(tmp_path, capsys):
     out = tmp_path / "out"
     (out / d26.CELLS_DIR).mkdir(parents=True)
+    (out / d26.LEDGER).touch()  # an earlier D26 output
     old = {"cell_id": "forda__b1", "warmup": 1, "steps": 5, "dry_run": True,
            "root": str(REPO), "data_root": str(tmp_path / "data")}  # fmt: skip
     (out / d26.CELLS_DIR / "forda__b1.json").write_text(json.dumps(old))
@@ -511,3 +543,393 @@ def test_a_cell_measured_with_other_settings_is_refused(tmp_path, capsys):
             "--cells", "forda__b1", "--steps", "2", "--warmup", "1", "--cpu-dry-run"]  # fmt: skip
     assert d26.main(argv) == d26.EXIT_USAGE
     assert "other settings" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- the child's checks
+
+
+@pytest.mark.usefixtures("tiny", "one_thread")
+def test_the_child_refuses_records_that_do_not_partition_the_charge(tmp_path):
+    """The real loop's records pass; a bracket off by 1 ms, a lost record, a stop other than
+    max_steps, or a draw as long as its bracket is refused (review M6)."""
+    data = tiny_data()
+    n = 2 * data.spe
+    with d26.Instruments(CPU) as ins:
+        out, _ = train(cfg_for(max_epochs=3, max_steps=n), data, tmp_path / "w")
+    recs = ins.records()
+    d26.check_run("tiny", out, recs, n)
+    off = [dict(r) for r in recs]
+    off[0]["step_ms"] += 1.0
+    with pytest.raises(RuntimeError, match="sum to"):
+        d26.check_run("tiny", out, off, n)
+    with pytest.raises(RuntimeError, match="records"):
+        d26.check_run("tiny", out, recs[:-1], n)
+    with pytest.raises(RuntimeError, match="max_steps"):
+        d26.check_run("tiny", dataclasses.replace(out, stopped_by="epoch_cap"), recs, n)
+    long = [dict(r) for r in recs]
+    long[1]["mask_ms"] = long[1]["step_ms"]
+    with pytest.raises(ValueError, match="no share"):
+        d26.check_run("tiny", out, long, n)
+
+
+# --------------------------------------------------------------------------- what env.json sizes
+
+
+def test_the_bias_diagnostics_are_summarised_per_cell():
+    """Review M5: the exposed share (the bound's slack), the ratio of sums (what scales cap_S)
+    and the draw's CPU/wall ratio (preemption), over the measured steps only."""
+    d = doc("forda__b1", [9.0, 1.0, 2.0, 4.0], [10.0, 10.0, 20.0, 40.0], warmup=1)
+    for r, exposed, cpu in zip(d["records"], [0.5, 1.0, 1.0, 4.0], [9.0, 1.0, 1.0, 4.0]):
+        r.update(mask_exposed_ms=exposed, mask_cpu_ms=cpu)
+    got = d26.bias_diagnostics(d)
+    assert got["share_ratio_of_sums_pct"] == pytest.approx(100.0 * 7.0 / 70.0)
+    assert got["exposed_share_median_pct"] == pytest.approx(10.0)  # 10 %, 5 %, 10 %
+    assert got["mask_cpu_over_wall_median"] == pytest.approx(1.0)  # 1, 0.5, 1
+    for r in d["records"]:
+        r["mask_exposed_ms"] = None  # the CPU twin has no exposed draw
+    assert d26.bias_diagnostics(d)["exposed_share_median_pct"] is None
+
+
+def _gpu_rows(path: Path, rows: list[tuple]) -> None:
+    from jepa_mu.monitor.gpu_log import GPU_COLUMNS
+
+    lines = [",".join(GPU_COLUMNS)]
+    for ts, util, clock, temp, sw in rows:
+        lines.append(f"{ts},{temp},{util},30.0,{clock},0x0,{sw},0,100,1")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_the_conditions_compare_each_cell_with_its_real_final(tmp_path):
+    """I1 (pre-declared): per cell, the mean bracket against the final's gpu_s/steps, the busy
+    SM clock against the final's (its gpu_log.csv up to its training's end_utc), and the GPU
+    temperature; the final's code commit and driver from its meta.json."""
+    run_id = "p2-forda-b1-jepa-s0"
+    run = tmp_path / "runs" / run_id
+    run.mkdir(parents=True)
+    end = "2026-11-30T10:00:30.000Z"
+    summary = {"gpu_s": 12.0, "steps": 100, "end_utc": end, "thermal": {"n_busy": 2}}
+    (run / "train_summary.json").write_text(json.dumps(summary))
+    meta = {"code_commit": "8578bfd" + "0" * 33, "driver": "580.95", "env_fingerprint": "f" * 64}
+    (run / "meta.json").write_text(json.dumps(meta))
+    _gpu_rows(run / "gpu_log.csv", [
+        ("2026-11-30T10:00:00.000Z", 0, 210, 40, 0),  # idle: not read
+        ("2026-11-30T10:00:10.000Z", 99, 1400, 70, 0),
+        ("2026-11-30T10:00:20.000Z", 98, 1200, 80, 1),
+        ("2026-11-30T10:00:40.000Z", 100, 712, 90, 1),  # after training: the GPU stage
+    ])  # fmt: skip
+    final = d26.final_facts(tmp_path, run_id)
+    assert final["mean_bracket_ms"] == 120.0
+    assert final["busy"] == {"n_busy": 2, "median_sm_clock_mhz": 1300, "throttle_pct": 50.0,
+                             "median_temperature_c": 75.0}  # fmt: skip
+    assert (final["code_commit"], final["driver"]) == (meta["code_commit"], "580.95")
+    assert final["summary_thermal"] == {"n_busy": 2}
+    assert "gpu_log.csv" in final["sources"]["busy"]
+    assert d26.final_facts(tmp_path, "p2-forda-b2-jepa-s0") is None
+
+    busy = {"n_busy": 3, "median_sm_clock_mhz": 1625, "throttle_pct": 0.0,
+            "median_temperature_c": 61.0}  # fmt: skip
+    got = d26.conditions(150.0, busy, final, {"temperature_gpu": 45}, {"temperature_gpu": 66})
+    assert got["step_mean_ms"] == 150.0 and got["final_step_mean_ms"] == 120.0
+    assert got["step_ratio"] == pytest.approx(1.25) and got["clock_ratio"] == pytest.approx(1.25)
+    assert (got["busy_temperature_c"], got["final_busy_temperature_c"]) == (61.0, 75.0)
+    assert (got["gpu_temperature_start_c"], got["gpu_temperature_end_c"]) == (45, 66)
+    none = d26.conditions(150.0, None, None, None, None)
+    assert none["step_ratio"] is None and none["clock_ratio"] is None
+
+
+# --------------------------------------------------------------------------- the final's copies
+
+
+def _root_with_final(tmp_path: Path, run_id: str, copies: str) -> Path:
+    """A --root with the grid's tables, the real configs (linked, read only) and, for
+    ``copies`` "same" or "differ", the final's run-directory copies."""
+    root = tmp_path / "root"
+    (root / "results").mkdir(parents=True)
+    for name in ("cells.csv", "throughput_ref.csv"):
+        (root / "results" / name).write_bytes((REPO / "results" / name).read_bytes())
+    (root / "configs").symlink_to(REPO / "configs", target_is_directory=True)
+    if copies != "absent":
+        run = root / "runs" / run_id
+        run.mkdir(parents=True)
+        cfg = (REPO / "configs" / "runs" / f"{run_id}.yaml").read_bytes()
+        (run / "config.yaml").write_bytes(cfg + (b"# edited\n" if copies == "differ" else b""))
+        (run / "derived.json").write_bytes(
+            (REPO / "configs" / "derived" / f"{run_id}.json").read_bytes()
+        )
+    return root
+
+
+@pytest.mark.parametrize("copies", ["same", "absent"])
+def test_the_finals_run_copies_are_compared_before_anything_runs(copies, tmp_path):
+    """Review M7: the committed config and derived file must be byte-identical to the final's
+    run-directory copies (E5's check_run_copies); an absent run directory is recorded."""
+    root = _root_with_final(tmp_path, "p2-forda-b1-jepa-s0", copies)
+    out = tmp_path / "out"
+    argv = ["--root", str(root), "--out", str(out), "--cells", "forda__b1", "--cpu-dry-run",
+            "--max-gpu-h", "1e-6"]  # fmt: skip
+    assert d26.main(argv) == d26.EXIT_BUDGET  # planned, then stopped before any launch
+    plan = json.loads((out / d26.ENV_JSON).read_text())["plan"]["forda__b1"]
+    assert plan["run_copies"] == {"same": "identical", "absent": "absent"}[copies]
+
+
+def test_a_final_whose_run_copy_differs_is_refused(tmp_path, capsys):
+    root = _root_with_final(tmp_path, "p2-forda-b1-jepa-s0", "differ")
+    out = tmp_path / "out"
+    argv = ["--root", str(root), "--out", str(out), "--cells", "forda__b1", "--cpu-dry-run"]
+    assert d26.main(argv) == d26.EXIT_USAGE
+    assert "differs" in capsys.readouterr().err and not out.exists()
+
+
+# --------------------------------------------------------------------------- the --out guard
+
+
+def test_a_non_empty_out_that_is_not_a_d26_output_is_refused(tmp_path, capsys):
+    """Review M4: an existing directory with files but no D26 ledger (E5's out, say)."""
+    out = tmp_path / "e5out"
+    out.mkdir()
+    (out / "digest.txt").write_text("not D26's\n")
+    argv = ["--root", str(REPO), "--out", str(out), "--cells", "forda__b1", "--cpu-dry-run"]
+    assert d26.main(argv) == d26.EXIT_USAGE
+    assert "not an earlier D26 output" in capsys.readouterr().err
+    assert sorted(os.listdir(out)) == ["digest.txt"]
+
+
+def test_a_cell_already_measured_is_never_measured_again(tmp_path, capsys):
+    """The pre-declared rule: a cell is re-run only after a mechanical failure. An accepted
+    attempt in the ledger whose record has gone is refused, not re-measured."""
+    out = tmp_path / "out"
+    out.mkdir()
+    led = d26.Ledger(out / d26.LEDGER)
+    a = led.start("forda__b1", estimate_s=60.0)
+    led.end(a, charged_s=20.0, rc=0, cause="exit", accepted=True)
+    argv = ["--root", str(REPO), "--out", str(out), "--cells", "forda__b1", "--cpu-dry-run"]
+    assert d26.main(argv) == d26.EXIT_USAGE
+    assert "already measured" in capsys.readouterr().err
+    assert len([r for r in led.rows() if r["event"] == "start"]) == 1
+
+
+# --------------------------------------------------------------------------- exclusivity (I2)
+
+
+def test_a_second_run_into_the_same_out_is_refused(tmp_path, capsys):
+    """I2.1: the parent holds ``<out>/.lock`` for its whole life; a second parent refuses."""
+    from jepa_mu.runner.run import try_exclusive_lock
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / d26.LEDGER).touch()
+    fd = try_exclusive_lock(out / d26.LOCK)
+    assert fd is not None
+    try:
+        argv = ["--root", str(REPO), "--out", str(out), "--cells", "forda__b1", "--cpu-dry-run"]
+        assert d26.main(argv) == d26.EXIT_USAGE
+        err = capsys.readouterr().err
+        assert "lock" in err and str(os.getpid()) in err
+        assert d26.Ledger(out / d26.LEDGER).rows() == []
+    finally:
+        os.close(fd)
+
+
+def test_the_child_holds_the_out_lock_too(tmp_path):
+    """The lock's open file is passed to each cell's process, so an orphaned child (its parent
+    killed) still holds it and a new parent refuses."""
+    from jepa_mu.runner.run import try_exclusive_lock
+
+    fd = try_exclusive_lock(tmp_path / ".lock")
+    probe = [sys.executable, "-I", "-c", "import os, sys; os.fstat(int(sys.argv[1]))", str(fd)]
+    try:
+        rc, _, _ = d26.run_limited(probe, dict(os.environ), tmp_path / "log", limit_s=60.0,
+                                   keep_fds=(fd,))  # fmt: skip
+        assert rc == 0
+        rc, _, _ = d26.run_limited(probe, dict(os.environ), tmp_path / "log", limit_s=60.0)
+        assert rc != 0  # without it, the fd is closed in the child
+    finally:
+        os.close(fd)
+
+
+def _launcher(result: tuple, calls: list):
+    def run(argv, env, log_path, *, limit_s, keep_fds=()):
+        calls.append({"argv": list(argv), "limit_s": limit_s, "keep_fds": tuple(keep_fds)})
+        return result
+
+    return run
+
+
+def _baseline_gpu() -> tuple[str, str]:
+    fields = json.loads((REPO / "results" / "env_baseline.json").read_text())["fields"]
+    return fields["gpu_name"], fields["driver"]
+
+
+def _fake_power(base: Path, online: str) -> Path:
+    supply = base / "power_supply" / "AC"
+    supply.mkdir(parents=True)
+    (supply / "type").write_text("Mains\n")
+    (supply / "online").write_text(f"{online}\n")
+    return supply.parent
+
+
+def _fake_smi(*, pids: str = "", driver: str | None = None):
+    """``nvidia-smi`` as PF10 and PF11 call it: the compute apps, and the GPU's name and driver
+    (the baseline's unless ``driver`` is given)."""
+    name, base_driver = _baseline_gpu()
+
+    def run(argv, **kwargs):
+        query = next(a for a in argv if a.startswith("--query-"))
+        if query == "--query-compute-apps=pid":
+            out = pids
+        else:
+            assert query == "--query-gpu=name,driver_version", query
+            out = f"{name}, {driver or base_driver}\n"
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    return run
+
+
+@pytest.fixture
+def gpu_mode(monkeypatch, tmp_path):
+    """The parent's GPU path with every GPU contact faked: CUDA reported visible, the launch
+    checks' sysfs and nvidia-smi injected through PreflightContext, the readings stubbed. Each
+    test installs its own child launcher."""
+    monkeypatch.setattr(d26, "cuda_available", lambda: True)
+    monkeypatch.setattr(d26, "gpu_sample", lambda: {"temperature_gpu": 50})
+    monkeypatch.setattr(d26, "gpu_identity", lambda: {"name": "fake"})
+    fakes = {"power": _fake_power(tmp_path / "ok", "1"), "smi": _fake_smi()}
+    real = d26.launch_context
+
+    def context(run_id):
+        return dataclasses.replace(real(run_id), sysfs_power=fakes["power"],
+                                   nvidia_smi=fakes["smi"])  # fmt: skip
+
+    monkeypatch.setattr(d26, "launch_context", context)
+    return fakes
+
+
+@pytest.mark.parametrize(
+    ("pf", "online", "smi"),
+    [("PF09", "0", {}), ("PF10", "1", {"pids": "4242\n"}), ("PF11", "1", {"driver": "1.0"})],
+)
+def test_a_failed_launch_check_stops_the_run_before_the_cell(
+    pf, online, smi, gpu_mode, tmp_path, monkeypatch, capsys
+):
+    """I2.2: the runner's own PF09 (AC power), PF10 (no compute process on the GPU: another
+    job, or an orphaned trainer) and PF11 (the env fingerprint, driver and torch included)
+    run before each cell; a failure launches nothing, is logged, and stops the run."""
+    gpu_mode["power"] = _fake_power(tmp_path / pf, online)
+    gpu_mode["smi"] = _fake_smi(**smi)
+    calls: list = []
+    monkeypatch.setattr(d26, "run_limited", _launcher((0, 1.0, "exit"), calls))
+    out = tmp_path / "out"
+    argv = ["--root", str(REPO), "--out", str(out), "--cells", "forda__b1", "adult__b1"]
+    assert d26.main(argv) == d26.EXIT_LAUNCH
+    err = capsys.readouterr().err
+    assert f"PREFLIGHT-FAIL {pf}" in err and calls == []
+    rows = d26.Ledger(out / d26.LEDGER).rows()
+    assert [r["event"] for r in rows] == ["launch_refused"] and rows[0]["cell_id"] == "forda__b1"
+    assert [ln.split()[1] for ln in rows[0]["lines"]] == [pf]
+    env = json.loads((out / d26.ENV_JSON).read_text())
+    assert env["launch_check_failed"]["cell_id"] == "forda__b1" and env["complete"] is False
+    assert env["not_started"] == ["forda__b1", "adult__b1"]
+
+
+def test_launch_checks_that_pass_are_recorded_and_the_cell_starts(gpu_mode, tmp_path, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(d26, "run_limited", _launcher((1, 2.0, "exit"), calls))
+    out = tmp_path / "out"
+    argv = ["--root", str(REPO), "--out", str(out), "--cells", "forda__b1"]
+    assert d26.main(argv) == d26.EXIT_CELL_FAILED  # the fake child wrote no record
+    assert len(calls) == 1 and "--cpu-dry-run" not in calls[0]["argv"]
+    assert len(calls[0]["keep_fds"]) == 1  # the out lock goes with the child
+    (start,) = [r for r in d26.Ledger(out / d26.LEDGER).rows() if r["event"] == "start"]
+    assert start["launch_checks"] == {"checks": ["PF09", "PF10", "PF11"], "lines": []}
+    (end,) = [r for r in d26.Ledger(out / d26.LEDGER).rows() if r["event"] == "end"]
+    assert end["accepted"] is False and end["gpu_start"] == {"temperature_gpu": 50}
+
+
+# --------------------------------------------------------------------------- signals and the cap
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
+def test_a_hangup_or_terminate_stops_the_parent_cleanly(sig, tmp_path, monkeypatch):
+    """I2.3: SIGHUP (a closed terminal or agent shell) is handled like SIGTERM: the running
+    cell's attempt is closed in the ledger, the handlers are restored and the lock released."""
+    before = signal.getsignal(sig)
+
+    def run(argv, env, log_path, *, limit_s, keep_fds=()):
+        assert signal.getsignal(sig) not in (signal.SIG_DFL, signal.SIG_IGN, None), sig
+        os.kill(os.getpid(), sig)
+        time.sleep(10)
+        raise AssertionError("the handler did not stop the parent")
+
+    monkeypatch.setattr(d26, "run_limited", run)
+    out = tmp_path / "out"
+    argv = ["--root", str(REPO), "--out", str(out), "--cells", "forda__b1", "--cpu-dry-run"]
+    with pytest.raises(SystemExit) as e:
+        d26.main(argv)
+    assert e.value.code == 128 + sig
+    (end,) = [r for r in d26.Ledger(out / d26.LEDGER).rows() if r["event"] == "end"]
+    assert end["cause"] == "interrupted" and end["rc"] is None
+    assert signal.getsignal(sig) == before
+    from jepa_mu.runner.run import try_exclusive_lock
+
+    fd = try_exclusive_lock(out / d26.LOCK)
+    assert fd is not None  # released
+    os.close(fd)
+
+
+def test_a_hangup_ignored_by_the_launcher_stays_ignored(tmp_path, monkeypatch):
+    """Under ``nohup`` the launcher asked to survive a hangup; the parent keeps that."""
+    seen: list = []
+
+    def run(argv, env, log_path, *, limit_s, keep_fds=()):
+        seen.append(signal.getsignal(signal.SIGHUP))
+        return (1, 0.1, "exit")
+
+    monkeypatch.setattr(d26, "run_limited", run)
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        argv = ["--root", str(REPO), "--out", str(tmp_path / "out"), "--cells", "forda__b1",
+                "--cpu-dry-run"]  # fmt: skip
+        assert d26.main(argv) == d26.EXIT_CELL_FAILED
+        assert seen == [signal.SIG_IGN] and signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+
+
+def test_a_signal_while_a_cell_runs_kills_its_process_group(tmp_path):
+    """The real launcher: the handler's SystemExit, raised while it waits, kills the child's
+    group before it propagates, so no trainer is left orphaned."""
+    pidfile = tmp_path / "pid"
+    code = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(120)"
+    argv = [sys.executable, "-I", "-c", code, str(pidfile)]
+    previous = signal.signal(signal.SIGHUP, d26.stop_on_signal)
+    timer = threading.Timer(3.0, os.kill, (os.getpid(), signal.SIGHUP))
+    timer.start()
+    try:
+        with pytest.raises(SystemExit) as e:
+            d26.run_limited(argv, dict(os.environ), tmp_path / "log", limit_s=60.0)
+    finally:
+        timer.cancel()
+        signal.signal(signal.SIGHUP, previous)
+    assert e.value.code == 128 + signal.SIGHUP
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)
+
+
+def test_a_cell_killed_at_the_cap_is_a_budget_stop(tmp_path, monkeypatch, capsys):
+    """Review M2 and M6: the kill starts early enough for its grace to end inside the cap, and
+    a cell killed there stops the run with exit 4, not 3."""
+    calls: list = []
+
+    def run(argv, env, log_path, *, limit_s, keep_fds=()):
+        calls.append(limit_s)
+        return (-15, limit_s, "limit")
+
+    monkeypatch.setattr(d26, "run_limited", run)
+    out = tmp_path / "out"
+    argv = ["--root", str(REPO), "--out", str(out), "--cells", "forda__b1", "adult__b1",
+            "--cpu-dry-run", "--max-gpu-h", "0.05"]  # fmt: skip
+    assert d26.main(argv) == d26.EXIT_BUDGET
+    assert calls == [pytest.approx(0.05 * 3600 - d26.KILL_GRACE_S - d26.POLL_S)]
+    assert "killed at the cap" in capsys.readouterr().err
+    env = json.loads((out / d26.ENV_JSON).read_text())
+    assert env["refused"] == ["forda__b1", "adult__b1"] and env["complete"] is False
