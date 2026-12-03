@@ -166,3 +166,118 @@ one warning, which predates this change (a `results-template` heading number). `
 6. **One process slip.** One one-line text replacement in `methods.md` was made with the system
    `python3` instead of an edit tool or the project venv. It touched no project code. The build
    ran under the project venv.
+
+---
+
+## Round 2 (2026-12-03): the engineering placeholders Entries 17–21 can fill
+
+The coordinator's round-2 brief: fill §D.0, §D.1.4, §D.2.3's totals, §D.3.5, §D.5, §D.6, I5 and
+§A.6 from Entries 17–21 only, and leave I2's `[[TBD: P4–P6]]` alone. One new commit on top of
+`813881d`; that commit is not amended. The ledger is the `p6-run` copy
+(`git show p6-run:results/gate-ledger.md`, 3,074 lines; lines 1–2,800 equal `main`'s). "E*n*
+l. *k*" is Entry *n*, ledger line *k*. Line numbers on the left are this commit's.
+
+### What changed, and where each fact comes from
+
+**`appendix-reproducibility.md`**
+
+| Line(s) | Change | Source |
+|---|---|---|
+| 7–10 | status: the fourth revision | — |
+| 40 | mermaid `accDescr`: P2–P6 done | E21 l. 2893 |
+| 52–55 | §D.0 gate dates: P4 2026-12-01, P5 2026-12-02, P6 2026-12-03; P7 runs from `main` after the merges; `[[TBD: P7's date]]` | E17 l. 1710; E19 l. 2543; E21 l. 2896, 2905–2908 |
+| 144 | driver 595.112.07 and kernel 6.18.63_1 at the P4 relaunch | E17 l. 1964–1967 |
+| 145–147 | the fingerprint matched before the P5 and P6 smokes | E18 l. 2440; E20 l. 2821 |
+| 148–150 | no package update until P6 ends (D23); the kernel at P6's end stays `[[TBD]]`, since no later entry reads it | E17 l. 1785, 1895 |
+| 153–159 | clock offsets 347, 340, 353, 354, 355, 363 s; D23 closes the time-sync daemon | E17 l. 1711, 2227–2231; E18 l. 2409; E19 l. 2544; E20 l. 2805; E21 l. 2896; E17 l. 1895 |
+| 282–286 | phase rows P4 18.577, P5 32.261, P6 7.084 h; smoke 0.135, 0.070 h; P7 is one uncharged CPU row; grid total through P6 77.062 h of 300 (25.7 %) | spend 37.717 / 69.978 / 77.062 h at E17 l. 1826, E19 l. 2605, E21 l. 2936; `reserve/phase-smoke` 1.186 / 1.321 / 1.391 h at E17 l. 2274, E19 l. 2720, E21 l. 2996; P7 at E21 l. 2908. Arithmetic: differences of the gate totals |
+| 288–294 | how the rows are computed; the rounding note (7.015 + 0.070 = 7.085 against a 7.084 difference); `reserve/lost` 0.002 h first appears at the P5 gate | E21 l. 2995–3004; E19 l. 2719; E17 l. 2273–2282 (no `reserve/lost` line) |
+| 296–299 | P6 trainers 20,134 GPU-s = 5.59 GPU-h against about 30 h planned; seeds 1–2 plateau at epoch 30, seed 0 to the 200-epoch horizon | E21 l. 2947; E20 l. 2869, 2876 |
+| 301–302 | TBD for anything charged after P6: E5 (≤ 2 GPU-h, conditional) and amendment 2 (only if its trigger holds) | E17 l. 1898, 1749; E21 l. 2923 |
+| 309–312 | projections 72.626, 77.380, 77.062 h | E17 l. 1826; E19 l. 2608; E21 l. 2944 |
+| 316–319 | no ladder activation; 32.1 % of 240 h, 25.7 % of 300 h | E17 l. 1828; E19 l. 2610; E21 l. 2946 |
+| 486–487, 490–508 | §D.3.5: the scope correction; merge `7b8b244` (first of four), docs follow-up `a2ad23f`; P5 smoke at `de92d61` (1 warning per attention shape, `determinism_gpu` 6 warnings, 12 of 18 shapes bitwise ok); P6 smoke #1 checks passed, smoke #2 2 of 2 | E17 l. 2150–2152; E18 l. 2431–2437, 2448–2453; E20 l. 2825, 2848–2849; merge order E17 l. 2259 |
+| 758–766 | prunes: P5 74 `.pt` 3.5 GB; P6 passing smoke 28 `.pt` 1.9 GB; failed smoke 20 `.pt` 1.4 GB, at the gate. P4 smoke bytes stay `[[TBD]]`: Entries 17–21 do not record them | E18 l. 2455; E20 l. 2851, 2888; E21 l. 2968–2970 |
+| 774–776 | disk rows: P4 33.523 → 43.418 GB; P5 44.975 → 45.610 GB; P6 47.025 → 47.025 GB with the failed smoke's 1.4 GB | E17 l. 1849; E19 l. 2624; E21 l. 2957–2959 |
+| 803–811 | §D.6 item 2: Entry 8's P1 thermal figures replaced by the correction (see "Beyond the brief" below) | E17 l. 2184–2205 |
+| 823–838 | derate rows 0.8895, 0.9509, 0.9755 with windows and temperatures; the overlap; the reasons | E17 l. 2264–2272; E19 l. 2709–2716; E21 l. 2990–2992 |
+| 848–866 | throughput rows: P2 median 1.233; P4 36 checks, 0.2455 halted, other 35 at 0.871 / 0.907 / 1.033; P5 108 rows 0.681 / 0.953 / 1.062, 2 halts; P6 6 checks 1.028 / 1.030 / 1.119, 0 halts; the 60 % alert counts stay `[[TBD]]` | E17 l. 2183 (erratum 8), 1830–1836; E19 l. 2612–2619; E18 l. 2511, 2517; E20 l. 2870; E21 l. 2949 |
+| 871–876 | the cooldown rule: P6 0 % hardware slowdown; P5 stays `[[TBD]]`; the P5 cool-downs are the investigator's heat-halt rule | E21 l. 2950; E18 l. 2498, 2505, 2507; E19 l. 2635; E20 l. 2847, 2853 |
+| 918–919 | §D.7: 77.062 h through P6, final total `[[TBD]]` | as for line 286 |
+
+**`threats-to-validity.md`**
+
+| Line(s) | Change | Source |
+|---|---|---|
+| 14–16 | status | — |
+| 137–139 | I1: the P1 slowdown count corrected | E17 l. 2205 |
+| 421–428 | I5: the P5 and P6 smoke results | E18 l. 2451–2453; E20 l. 2823–2825, 2848–2849 |
+
+I2's `[[TBD: P4–P6]]` is untouched, as ruled.
+
+**`appendix-preregistration.md`**
+
+| Line(s) | Change | Source |
+|---|---|---|
+| 6–7 | status | — |
+| 84–92 | §A.1.2: the P2 and P3 receipts (first pushed 2026-11-30, 12:25:39Z); rows for the P4 gate, amendment 2 (`9edd1b3`, `prereg-v1.2`, object `c2a2aa0e…`, tagger 09:01:26Z), the P5 smoke and launch, the P5 gate, the P6 smokes and launch, the P6 gate | E17 l. 2248–2253, 1710, 1737, 1746; E18 l. 2408, 2424, 2448–2449, 2456, 2459–2464; E19 l. 2543; E20 l. 2823, 2846, 2852, 2856–2866; E21 l. 2896 |
+| 329–334 | §A.2's push limitation: three later pushes, each a batch; Entries 20–21 unpushed | E17 l. 2252; E18 l. 2459; E20 l. 2856, 2866 |
+| 532–537 | §A.4.5's status: merged as `7b8b244`, docs follow-up, scope correction, P5 and P6 bitwise results | E18 l. 2431, 2437, 2452–2453; E17 l. 2150; E20 l. 2849 |
+| 651–658 | §A.6 table: eight rows for Entries 17–21 | E17 l. 1709–1712, 1869–1910; E18 l. 2410, 2505, 2524–2528; E19 l. 2545, 2630–2639; E20 l. 2806, 2878–2882; E21 l. 2897, 2961–2970 |
+| 662–668 | the "Recommended" record extended; what the controller's rulings are | E17 l. 1872; E19 l. 2545; E21 l. 2963–2968; E18 l. 2524–2528 (each with "Cost if wrong"); E20 l. 2880–2882 |
+| 679–682 | the "re-read" open item: closed by D16; the LEDGER NOTE comment removed | E17 l. 1901 |
+| 686–689 | the root-only items: closed by D23 | E17 l. 1895 |
+
+Commit times in §A.1.2 come from `git log` (`677663a`, `9edd1b3`, `3583f69`, `aa89cd8`,
+`aa37131`, `417348c`, `6ffce70`, `dc974bb`), as the table's earlier rows do. "An ancestor of" was
+checked with `git merge-base --is-ancestor` (`75e3b2e`, `fa5182f` → `5b64eab`; `677663a`,
+`9edd1b3` → `3583f69`; `aa89cd8`, `aa37131` → `e9f3519`). Neither reads any result.
+
+### Beyond the brief, and why
+
+- **Entry 8's P1 thermal figures (§D.6 item 2, I1).** Entry 17's erratum 9 says the counts
+  1,821 of 2,177 and the 82 °C peak do not reproduce, and that "the paper's appendix D.6 and
+  threat I1 quote this", meaning the correction. Round 1 had carried the old figures into I1's
+  rewritten bullet. Both places now quote the correction.
+- **P2's throughput median, 1.231 → 1.233.** This is Entry 17's erratum 8; the row sits in the
+  table the brief asked me to fill.
+- **§A.1.2, §A.2 and §A.4.5.** They are the same facts as §D.0 and §D.3.5 (gate dates, merge,
+  smoke results), and their old text had become wrong. It said "not pushed", "not yet merged", and
+  "no ledger entry records it".
+- **The two §A.6 paragraphs after the table.** Their old text, that nothing closed the "re-read"
+  item and that the root-only items "remain open", was contradicted by D16 and D23 (Entry 17).
+
+### Guard check
+
+- All lines added since `813881d`, from `git diff -U0 813881d | grep '^+' | grep -v '^+++'`: 306
+  lines. That is 191 in the drafts and 115 in this report, the section you are reading included;
+  the count was re-run after the section was written.
+- `grep -c -F -f interim-nums.txt` (the 25 listed numbers, signed): **0**.
+- The same check with the signs stripped (`guard-unsigned.txt`, 25 lines, no empty line):
+  **0**.
+- A word check for `benefit|correlat|spearman|sign|accuracy|Δ`: 0 hits.
+- In this round I read no interim block (l. 1351–1480, 1589–1706) and not Entry 16. The ledger
+  reads were all in E17–E21 (l. 1707–3074).
+
+### Build
+
+1. `build.py --branch all --title T1` under the project venv: rc 0, "built 10 of 10 drafts". It
+   gave one warning, the pre-existing results-template heading number.
+2. `latexmk -pdf`: rc 0, with two pdflatex runs and bibtex. The output is
+   `build/main.pdf`, **154 pages**; it was 150 in round 1.
+3. `main.log` has 0 `undefined` and 0 `Overfull \hbox`.
+
+### Concerns (round 2)
+
+1. **Placeholders that stay, because Entries 17–21 do not have the fact:**
+   - the P4 smoke's prune bytes;
+   - the kernel version at the end of P6;
+   - the 60 % alert counts for P4–P6;
+   - whether the hardware-slowdown cooldown rule fired in P5;
+   - P7's date, the final total and the next push's receipt.
+2. **D14 and D15 are decided** (Entry 17): the paper names the controller "Claude (Anthropic),
+   run through Claude Code" and paraphrases Entry 7's message. The `USER DECISION` markers at
+   `appendix-preregistration.md` l. 33–35, l. 608 and l. 623 can now be resolved, but this
+   would change the paper's wording beyond the brief, so I left them.
+3. **Round 1's I1 bullet carried the retracted P1 figures.** This round corrects it, so a fact
+   check of `813881d` alone would flag it.

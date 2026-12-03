@@ -11,7 +11,9 @@ finished grid can supply. Revised the same day (task A4), before any result: I1 
 exploratory analysis E5 as reconciled in `exploratory-plan.md` §6b, and the gauge sentences in
 the decoupling threat and E1 follow the investigator's pre-result rulings 1 and 3. Revised again on
 2026-12-03, after the P6 gate and still before any result: I1 records the Arm S cap/clock finding
-(Entry 19), and I1, I4 and I6 count the incidents through P6 (Entries 17–21).
+(Entry 19), and I1, I4 and I6 count the incidents through P6 (Entries 17–21). A further
+revision the same day gives I5 the P5 and P6 smoke results (Entries 18, 20) and replaces I1's
+P1 slowdown count with Entry 17's correction (erratum 9).
 
 **How to read each threat.** Every threat has three parts:
 
@@ -133,7 +135,8 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
 
 - **One machine, one stack, and one regime until late in P5.** Every rate was measured in the
   software-slowdown regime most of the grid ran in: the GPU sat in software thermal slowdown in
-  1821 of 2177 pilot samples, with no hardware slowdown. The regime changed once, on purpose,
+  2,417 of 2,556 samples (94.6 %) over the P1 queue window, with no hardware slowdown (Entry 17,
+  erratum 9, which corrects Entry 8's count). The regime changed once, on purpose,
   late in P5, when the investigator raised the laptop's rear for airflow (Appendix D.4.4,
   incident 9). The last 26 trained P5 rows and all of P6 then ran with no software slowdown
   (Entries 18, 19, 21). So the two arms of a cell did not always run in the same regime (see "Not
@@ -416,7 +419,13 @@ If the warned-about kernel were non-deterministic at our shapes, three things wo
 - **The cross-process resume test.** It passed in every smoke, on two FordA Arm P recipes (B1 and
   B2), both of which contain attention through their transformer predictors.
 - **A strengthened smoke.** From P5 on, the smoke runs the bitwise test on each phase's own
-  shapes. `[[TBD: the P5 and P6 smoke results]]`
+  shapes, and the fixed capture records the warning.
+  - *P5* (Entry 18). The bitwise test ran the 12 attention shapes of the phase's 18, and all 12
+    were bitwise identical. Each attention shape recorded exactly one attention-kernel warning,
+    and the shapes without attention recorded none.
+  - *P6* (Entry 20). Smoke #1 failed on a harness defect unrelated to determinism (Appendix
+    D.4.4, incident 10), and its bitwise check passed. Smoke #2 found both anchor shapes bitwise
+    identical, with one attention-kernel warning each.
 - **A narrow claim.** Our reproducibility claim is deliberately narrow: same machine, within
   torch's deterministic-algorithms coverage. Cross-GPU-type reproducibility is not claimed
   (Appendix D.3.1).

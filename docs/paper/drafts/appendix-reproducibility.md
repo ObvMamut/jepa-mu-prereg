@@ -4,7 +4,10 @@
 P7 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`,
 items X6, X7, X9–X11 and O13). A third revision, on 2026-12-03 after the P6 gate, fills the
 incident record through P6 (§D.4.4, and every count that depends on it) from ledger Entries
-17–21. Every number below is one of three kinds, and each says which:
+17–21. A fourth, the same day, fills from the same entries the engineering placeholders they can
+supply: the gate dates (§D.0), the driver, kernel and clock (§D.1.4), the spend and projections
+(§D.2.3), the capture fix's merge and smokes (§D.3.5), the disk (§D.5) and the thermal and
+throughput tables (§D.6). Every number below is one of three kinds, and each says which:
 
 1. **Measured.** Read from the gate ledger (`results/gate-ledger.md`, cited as "Entry N"), from
    the committed budget ledger `results/budget.csv` at commit `5b64eab`, from the queue
@@ -34,7 +37,7 @@ budget, throughput and the literature before the next phase may start.
 ```mermaid
 flowchart LR
     accTitle: The gate sequence of the study
-    accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 and P3 are done, P4 has started, and P5, P6 and the P7 evaluation sweep follow.
+    accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 to P6 are done, and the P7 evaluation sweep follows.
 
     P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
     G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal re-bench"]
@@ -46,8 +49,10 @@ flowchart LR
     P7 --> SC["scorecard, computed once"]
 ```
 
-At the time of writing, P2 and P3 have passed their gates (Entries 15 and 16), and P4 has
-started. `[[TBD: the gate dates for P4–P6 and P7]]`
+At the time of writing (2026-12-03), P2 to P6 have passed their gates: P2 and P3 at Entries 15
+and 16, P4 on 2026-12-01 (Entry 17), P5 on 2026-12-02 (Entry 19) and P6 on 2026-12-03 (Entry
+21). The investigator ruled at each gate. P7 runs next, from `main`, once the P6 gate's merges
+have landed (Entry 21). `[[TBD: P7's date]]`
 
 ---
 
@@ -135,11 +140,24 @@ incidents 2 and 3), and it still matched `b53193c155ca` both times.
 - **The driver and the kernel.** Void Linux is a rolling release. The package hold that would
   freeze the driver and kernel needs root, and it was not set (Entry 7, item 5). The fingerprint
   is the guard instead: a driver change would block the queue at the next launch (PF11). A
-  kernel change would not change the fingerprint, by design. Both stayed at 595.112.07 and
-  6.18.63_1 through P4's relaunch `[[TBD: confirm at the end of P6]]`.
+  kernel change would not change the fingerprint, by design.
+  - Both read 595.112.07 and 6.18.63_1 at P4's relaunch after incident 3 (§D.4.4; Entry 17).
+  - *The driver through P6.* The fingerprint, which includes the driver version, still matched
+    the baseline before the P5 and P6 smokes (Entries 18, 20). After that, each queue launch
+    and relaunch would have refused a changed driver (PF11), and all of them went ahead.
+  - *The kernel through P6.* No later entry reads the kernel. At the P4 gate the investigator
+    ruled out any system package update until P6 ended (D23, Entry 17).
+    `[[TBD: the kernel version at the end of P6]]`
 - **The wall clock.** No NTP daemon runs on this laptop. We measured the clock offset against
   GitHub's `Date` header at the gates instead. The local clock read **320–329 s behind**
-  between 2026-11-18 and 2026-11-20 (Entries 6–9, 14).
+  between 2026-11-18 and 2026-11-20 (Entries 6–9, 14). The later readings show it drifting:
+  - 347 s on 2026-11-30, and 340 s and then 353 s on 2026-12-01 (Entries 17, 18);
+  - 354 s on 2026-12-02 (Entry 19);
+  - 355 s and then 363 s on 2026-12-03 (Entries 20, 21).
+
+  At the P4 gate the investigator closed the time-sync daemon as "not done, disclosed" and kept
+  the measurement at each gate instead (D23, Entry 17).
+
   - Supervision does not depend on the wall clock. Heartbeats, hang detection and suspend
     detection use `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME` (06 §8.1).
   - The external timestamps of the freeze come from GitHub's server, not the laptop:
@@ -261,24 +279,44 @@ matrix (experiment-design §6), plus named reserves.
 | P1, the pilot (G2 inputs) | 7.968 | 0.848 (two attempts, §D.3.4) |
 | P2, time series | 5.935 | 0.196 (two attempts, §D.3.4) |
 | P3, AudioMNIST | 5.237 | 0.062 |
-| P4, SpeechCommands | `[[TBD]]` | 0.080 |
-| P5, tabular | `[[TBD]]` | `[[TBD]]` |
-| P6, the CIFAR-100 anchor | `[[TBD]]` | `[[TBD]]` |
-| P7, the final evaluation sweep | `[[TBD]]` | — |
-| **Grid total** | **`[[TBD: total GPU-h at the end of P7]]`** | |
+| P4, SpeechCommands | 18.577 | 0.080 |
+| P5, tabular | 32.261 | 0.135 |
+| P6, the CIFAR-100 anchor | 7.084 | 0.070 (both smokes, the failed one included, §D.3.4) |
+| P7, the final evaluation sweep | not yet run; its queue is one uncharged CPU row (Entry 21) | — |
+| **Grid total through P6** | **77.062 h of 300 (25.7 %)** | |
+
+**How the P4–P6 rows are computed.** The ledger reports the cumulative spend at each phase gate:
+37.717 h at P4, 69.978 h at P5 and 77.062 h at P6 (Entries 17, 19, 21). Each phase's hours are
+the difference from the previous total, so they include that phase's smoke; the smoke column is
+the same difference taken on `reserve/phase-smoke` (1.186, 1.321 and 1.391 h). The ledger rounds
+each category to 0.001 h, so P6's categories, `row12/anchor` 7.015 h (its GPU evaluation stages
+included) plus 0.070 h of smoke, sum to 0.001 h more than the difference. P5's hours include the
+0.002 h of `reserve/lost` (§D.2.2).
+
+**P6 against its plan.** The six anchor trainers' own GPU-seconds totalled 20,134
+(5.59 GPU-h), against about 30 h planned (05 §5, "P6 — anchor"). Seeds 1 and 2 of each shape
+stopped on the plateau rule at epoch 30, and only seed 0 ran to the 200-epoch horizon (Entries
+20, 21).
+
+`[[TBD: the final total, if a later GPU run is charged: E5's re-measurement (at most 2 GPU-h,
+only if its log check flags cells) or amendment 2's held-out runs (only if its trigger holds)]]`
 
 **Projection against the plan.** G3 priced every run at its epoch cap, so its projection was
 deliberately conservative (the investigator's decision, closure Q7):
 
 - G3 projected 131.441 h for the matrix and 153.911 h all-in, at level L0-A, the undegraded
   grid (Entry 10).
-- The phase gates re-project with measured rates. They projected 59.912 h after P2 and
-  67.140 h after P3 (Entries 15 and 16).
+- The phase gates re-project with measured rates. They projected 59.912 h after P2,
+  67.140 h after P3 (Entries 15 and 16), 72.626 h after P4, 77.380 h after P5 and 77.062 h after
+  P6 (Entries 17, 19, 21). At the P6 gate nothing planned remained, so the projection equals the
+  spend (Entry 21).
 - The difference arises because most runs stop at a plateau well before their caps. The
   measured-to-planned rate ratios at the P3 gate ranged from 0.178 to 0.737 across the
   remaining-work classes.
-- The degradation ladder has not been activated. `[[TBD: whether any later gate activates it;
-  the final projection against 240 h and 300 h]]`
+- No gate through P6 activated the degradation ladder: every projection was below 240 h, so the
+  budget item read "no action" each time (Entries 17, 19, 21). The 77.062 h spent by the P6
+  gate is 32.1 % of the 240 h working cap and 25.7 % of the 300 h budget.
+  `[[TBD: the final projection, if anything is charged after P6]]`
 
 ---
 
@@ -447,9 +485,27 @@ validation, a negative control, and the CUDA result and log.
   - any other determinism message still fails the smoke.
 - The fix is merged after P4 and before the P5 smoke. It is recorded as an evidence fix, not a
   pre-registration amendment, because no run's computation changes. A CPU before-and-after
-  bitwise check is part of the fix.
-- `[[TBD: the merge commit; the CPU before/after check; the P5 and P6 smokes' per-shape bitwise
-  results]]`
+  bitwise check is part of the fix; Appendix A.4.5 describes it.
+
+**What happened next** (Entries 17, 18 and 20):
+
+- *The scope, corrected.* The P4 gate extended the blind spot to the P1 and P4 smokes, which ran
+  the same capture code. For P1–P4 the per-run record of the warning exists only in each run's
+  raw `child.log`; from the fix on, it goes to `events.jsonl` (Entry 17).
+- *The merge.* `fix/det-capture` was merged into `main` as `7b8b244` on 2026-12-01, the first of
+  the four merges after the P4 gate and before the P5 smoke. A docs commit (`a2ad23f`) then
+  wrote into 06 §6.2 where the record lives: `child.log` for P1–P4, and `events.jsonl`, with
+  `warning_kind: attention_kernel`, from P5 on (Entry 18).
+- *The P5 smoke* (`de92d61`), the fixed capture's first CUDA run. Every shape with attention
+  recorded exactly one determinism warning, of the attention-kernel kind. The supervised B2 and
+  B3 shapes, which have no attention, recorded none. The GPU determinism check
+  (`determinism_gpu`) passed, with 6 attention-kernel warnings and 0 others. The new bitwise
+  test ran the phase's 12 attention shapes, of 18, and every one was bitwise identical
+  (Entry 18).
+- *The P6 smokes.* Smoke #1 (`e9f3519`) failed on the harness defect of §D.3.4, but its GPU
+  resume-determinism and bitwise checks passed. Smoke #2 (`dd07d05`) recorded one
+  attention-kernel warning per shape; `determinism_gpu` passed, and the bitwise test found 2 of
+  2 shapes identical (Entry 20).
 
 **What this evidence does and does not establish.** It establishes that the warned-about kernel
 produced identical bits, repeat after repeat, at every attention shape the study trains. It does
@@ -699,9 +755,15 @@ projected the grid to ≈ 62 GB, which is above the halt line (06 §8.3, Flag 25
 - 13 `prev.pt` files, 1.66 GB (Entry 9);
 - the 184 checkpoints of the two P2 smoke attempts, **9.73 GB** (Entry 15);
 - the P3 smoke's 38 checkpoints, 2.16 GB (Entry 15);
-- the P4 smoke's checkpoints (`[[TBD: bytes]]`).
+- the P4 smoke's checkpoints (`[[TBD: bytes; Entries 17–21 do not record them]]`);
+- the P5 smoke's 74 checkpoints, 3.5 GB (Entry 18);
+- the passing P6 smoke's 28 checkpoints, 1.9 GB (Entry 20);
+- the failed P6 smoke's 20 checkpoints, 1.4 GB, at the P6 gate (Entry 21). The standing rule
+  covers only passing smokes, so these waited for the investigator's ruling, which was to
+  prune them (Entries 20, 21).
 
-As of 2026-11-30 no `.pt` file remains under `runs/smoke/`.
+As of 2026-11-30 no `.pt` file remained under `runs/smoke/`, and each later smoke's checkpoints
+were pruned as listed.
 
 **The projections at the gates:**
 
@@ -709,7 +771,9 @@ As of 2026-11-30 no `.pt` file remains under `runs/smoke/`.
 |---|---|---|---|
 | P2 (Entry 15) | 36.0 GB | 52.050 GB, then ≈ 42.3 GB after the smoke prunes | above the 50 GB warn line before the prunes, below it after |
 | P3 (Entry 16) | 29.5 GB | 42.461 GB | within the warn line |
-| P4–P6 | `[[TBD]]` | `[[TBD]]` | |
+| P4 (Entry 17) | 33.523 GB | 43.418 GB | within the warn line |
+| P5 (Entry 19) | 44.975 GB | 45.610 GB | within the warn line |
+| P6 (Entry 21) | 47.025 GB | 47.025 GB, nothing remaining; it includes the failed P6 smoke's 1.4 GB, pruned at the gate | within the warn line |
 
 **What the pruning costs a reader:**
 
@@ -736,10 +800,15 @@ four instruments:
    - late: 1227.91 img/s, over 349 windows of 10 s;
    - D ≥ 0.85, so the rule that would hand a low D to the investigator did not fire.
 2. **A GPU-log sidecar on every CUDA run.** It samples temperature, clocks, power, the throttle
-   reasons and mains power every 10 s (06 §5.2). Across all of P1:
-   - the GPU sat in *software* thermal slowdown in 1821 of 2177 samples;
+   reasons and mains power every 10 s (06 §5.2). Over the P1 queue window, 2026-11-19T21:02:27Z
+   to 2026-11-20T04:24:10Z:
+   - the GPU sat in *software* thermal slowdown (reason `0x20`) in 2,417 of 2,556 samples
+     (94.6 %), and in 347 of 361 during the re-bench hour alone;
    - it never entered *hardware* slowdown;
-   - it peaked at 82 °C, on mains throughout.
+   - it peaked at 84 °C (76 °C in the re-bench hour), on mains throughout.
+
+   These figures correct Entry 8's, whose counts and peak do not reproduce from any log. The
+   correction raises the slowdown share and leaves the reading unchanged (Entry 17, erratum 9).
 
    Every pilot rate, and so every planning number, was therefore measured in the same throttled
    regime the grid runs in.
@@ -751,10 +820,22 @@ four instruments:
    |---|---|---|---|
    | at the P2 gate (Entry 15) | 2026-11-14T14:51Z to 2026-11-21T14:51Z | 75 / 75 °C | 0.9574 |
    | at the P3 gate (Entry 16) | 2026-11-14T21:54Z to 2026-11-21T21:54Z | 75 / 75 °C | 0.9697 |
-   | later summaries | `[[TBD]]` | | |
+   | at the P4 gate (Entry 17) | 2026-11-24T03:54Z to 2026-12-01T03:54Z | 75 / 75 °C | 0.8895 |
+   | at the P5 gate (Entry 19) | 2026-11-25T22:28Z to 2026-12-02T22:28Z | 74 / 75 °C | 0.9509 |
+   | at the P6 gate (Entry 21) | 2026-11-26T07:15Z to 2026-12-03T07:15Z | 74 / 75 °C | 0.9755 |
 
-   The two windows overlap, so they do not yet form an independent weekly trend. Neither shows
-   slowdown eating into the reserve.
+   The windows are the seven days before each gate's summary, so consecutive windows overlap
+   (P2 with P3, and P4 with P5 and P6), and P4 work between the P3 and P4 windows falls in none
+   of them (Entry 17). They are not an independent weekly series. Why the derate moved:
+   - *P4, lower.* Mostly the workload mix: the SpeechCommands shapes run at lower SM clocks than
+     the time-series and AudioMNIST shapes at the same thermal and power point, as their P1
+     pilots already did. Partly the sweep row clamped to 20 W (§D.4.4, incident 4; Entry 17).
+   - *P5, back up.* The tabular shapes run at higher clocks, and after the laptop's rear was
+     raised the last Arm S finals ran with no software slowdown (Entry 19).
+   - *P6, higher still.* All six anchor runs ran with no software or hardware slowdown (Entry 21).
+
+   None of them shows slowdown eating into the reserve: every gate's projection stayed within
+   240 h (§D.2.3).
 4. **Throughput checks.** There are two, and they act differently:
    - *The 60 % alert.* An in-loop alert logs an event if a run's img/s stays below 60 % of its
      pilot rate for more than 30 min. It never stops anything.
@@ -764,18 +845,35 @@ four instruments:
 
    | Phase | Checks | Minimum ratio | Median | Maximum | Halts / alerts |
    |---|---|---|---|---|---|
-   | P2 | 108 | **0.979** | 1.231 | 1.810 | 0 / 0 |
+   | P2 | 108 | **0.979** | 1.233 | 1.810 | 0 / 0 |
    | P3 | 36 | **0.903** | 0.996 | 1.040 | 0 / 0 |
-   | P4 | `[[TBD]]` | `[[TBD]]` | `[[TBD]]` | `[[TBD]]` | `[[TBD]]` |
-   | P5, P6 | `[[TBD]]` | | | | |
+   | P4 | 36 | **0.2455** (the halted row); 0.871 over the other 35 | 0.907 (the other 35) | 1.033 | 1 / `[[TBD]]` |
+   | P5 | 108 | **0.681** | 0.953 | 1.062 | 2 / `[[TBD]]` |
+   | P6 | 6 | **1.028** | 1.030 | 1.119 | 0 / `[[TBD]]` |
 
    A ratio above 1 means the run trained faster than its pilot reference. The halt is
    one-sided, so only the minimum matters for it.
+   - *P2.* Entry 15 printed the median as 1.231, the lower of the two middle values. The median
+     of the 108 ratios is 1.233 (Entry 17, erratum 8).
+   - *P4.* The halted row was an LR-sweep point under the EC power clamp (§D.4.4, incident 4).
+     Its trainer had already raised the 60 % alert. The two rows that ran partly on battery
+     (incident 5) passed at 0.874 (Entry 17).
+   - *P5.* Both halts were helena-b1 Arm S finals under the driver's software slowdown, at 0.7368
+     and 0.6814 (incidents 8 and 9). The 26 trained rows after the laptop's rear was raised ran
+     at 1.023–1.054 (Entries 18, 19).
+   - *P6.* All six checks passed, with no thermal event (Entries 20, 21).
+   - Entries 17–21 do not count the 60 % alerts of P4–P6, hence the placeholders; the one alert
+     they record is the halted P4 row's. Arm R, cap and LR-selection rows have no throughput
+     check, so the counts are of trained rows.
 
 **The cooldown rule.** If hardware slowdown persists for more than 10 min, the queue inserts a
 15-min idle gap between runs, never inside one. A pause inside a run would distort the GPU-seconds
-the compute matching reads. As of 2026-11-30 the rule has never fired, in agreement with the
-absence of hardware slowdown.
+the compute matching reads. As of 2026-11-30 the rule had never fired, in agreement with the
+absence of hardware slowdown. P6 also ran with 0 % hardware slowdown (Entry 21).
+`[[TBD: P5; Entries 18 and 19 name only software slowdown]]` The cool-downs in P5 are a
+different mechanism: the investigator's ruling that each heat halt gets a cool-down (CPU below
+60 °C and GPU below 55 °C for 60 s) and then a relaunch, with no hold (Entries 18, 19; §D.4.4).
+The P6 smokes and launch likewise started only after a cool-down (Entries 19, 20).
 
 **The P4 relaunch.** The GPU read 49 °C idle at the relaunch.
 
@@ -817,7 +915,8 @@ expect Arm S to stop at different epochs, because its cap is measured GPU time (
 7. **Watch and gate.** `tools/status.py` prints one line per row. `tools/gate_block.py` renders
    each phase gate's checklist from the records.
 
-**The expected cost.** `[[TBD: total GPU-h]]` of charged wall time, in which no single run
+**The expected cost.** 77.062 h of charged wall time through P6 (§D.2.3;
+`[[TBD: the final total]]`), in which no single run
 exceeds `[[TBD: longest run]]`. The calendar time at our rate was `[[TBD: grid start to P7
 end]]`, including the outages in §D.4.4.
 
