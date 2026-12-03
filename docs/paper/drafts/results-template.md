@@ -106,7 +106,7 @@ is an incident: stop and log it.
 | `{{h1.rho_dom[ts]}}` | a per-domain value. Domain keys are `ts`, `audio`, `tab`, in that order (`frozen.DOMAIN_ORDER`). In prose: `ts` → "time series", `audio` → "audio", `tab` → "tabular" |
 | `{{h1.ci.lo}}`, `{{h1.ci.hi}}` | element 0 and element 1 of a `(lo, hi)` tuple |
 | `{{benefit.csv: rule}}` | a value from the export, by the stated rule, for example a count of rows with `label = ok`. Booleans are spelled `True`/`False`, missing values are empty (`utils.log.format_cell`) |
-| `{{◆name}}` | **not printed and not exported.** The code computes it internally, or it follows from printed values. Its derivation rule is in §1. Listed in the report's §3 |
+| `{{◆name}}` | **not printed.** The code computes it internally, or it follows from printed values. Since D11 (2026-12-01) the scorecard also **exports** it, in `results/diamond_fields.json` under the key `name` (the same name without the ◆, for example `h1.n_high`); the fill is a lookup there. Its derivation rule is in §1.2, the spec of that export. Listed in the report's §3 |
 | `{{◇name}}` | **not computed by any code, and outside the grid.** The template cannot be filled there until the gap is closed. Since `456537e` the only such fields are the held-out confirmation's (`{{◇ho.…}}`, T-HO-1 and T-HO-2): its amendment, filed before the two datasets' first GPU run, fixes its criterion and its code. (The exploratory analyses' fields, `{{e1.…}}` and `{{e5.…}}`, come from their own scripts, which must exist before the fill; §8) |
 | `*[if …]* —` | a conditional clause. It is appended, in the order listed, exactly when its trigger holds. Triggers read field values only. (Written `*[if …]* —`, not `[if …]:`, because a bracket followed by a colon at the start of a list item is a Markdown link-reference definition and disappears from the build.) |
 | `{{Ck}}`, `{{◆deciding_controls}}` in a sentence | printed as "control C1" … "control C6", never a bare Cn: §7 uses C1–C7 for its threats (label hygiene, coordinator 2026-11-30). §7's items are written "threat C1", and the pre-declared exploratory analyses "exploratory analysis E1" … "E4" |
@@ -247,6 +247,17 @@ C1–C3, was approved by the investigator on 2026-11-30 (`pre-result-rulings-202
 | `kNN ρ[d, k]`, attentive Δ per domain with `n_params` | `benefit.knn_rho`, `benefit.attentive_delta` | "## Context (never an input to H1–H5)" (scorecard.py:1331-1378); not exported |
 
 ### 1.2 The ◆ derivations (computed internally, or derived from printed values)
+
+Since D11 (2026-12-01) every field below is exported by the scorecard's final run in
+`results/diamond_fields.json` (canonical JSON, a fourth derived file beside the three CSVs; an
+`--interim` run does not write it), under the key shown here without the ◆: `h1.n_high`,
+`h1.n_low`, `h1.low_domains`, `h2.n_scored`, `h2.res` and `h2.as_filed` (objects keyed by `ts`,
+`audio`, `tab`), `h2.fals_domains`, `h2.below_domains`, `h3.n_match`, `h3.n_mismatch`,
+`h4.not_holding`, `h4.med_failing`, `deciding_controls` and `n_sd_above`. Domain lists are in
+domain order. The export applies each rule below to the full-precision values with the verdict's
+own tie helpers, so the §0.4 re-read for a value that sits on a threshold is no longer needed for
+these fields. `deciding_controls` is an object, `{"h5": <H5's verdict>, "controls": [...]}`, so
+that the list says which of the two rules below produced it; `controls` is empty when H5 passes.
 
 | Field | Rule (with the tie helper the verdict uses) | Code that computes it internally |
 |---|---|---|

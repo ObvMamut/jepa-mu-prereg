@@ -14,6 +14,7 @@ the ``slow`` test runs ``main`` itself at the frozen B and checks the constructe
 """
 
 import dataclasses
+import json
 import shutil
 from pathlib import Path
 from types import MappingProxyType
@@ -25,6 +26,7 @@ from fixtures import synthetic_grid as sg
 from jepa_mu.analysis import benefit, confirm, frozen, robustness, scorecard, secondary, stats
 from jepa_mu.analysis.frozen import READINGS
 from jepa_mu.runner.resolve import dump_yaml
+from jepa_mu.utils.hashing import canonical_json
 
 SMALL_B = 200
 ROWS = [r.outcome for r in scorecard.TREE_ROWS]
@@ -911,3 +913,270 @@ def test_realized_unstable_count_reported_never_promoted(grid, small, tmp_path):
     sg.write_csv(paths.results_csv, rows)
     with pytest.raises(ValueError, match=r"p4-sc35-b2-jepa-s1: realized_unstable_count '1'"):
         load(paths)
+
+
+# --------------------------------------------------------------------------- the ◆ fields (D11)
+# results/diamond_fields.json: the results template's §1.2 fields, exported and nothing else. The
+# tests build each field's answer by hand on edited Verdicts or Inputs, boundary values included.
+
+NAN = float("nan")
+DOMS = ("ts", "audio", "tab")
+
+
+def _fields(v, inputs):
+    return scorecard.diamond_fields(v, inputs)
+
+
+def _edit_cells(inputs, change):
+    """``inputs`` with ``change(cell)`` -> (benefit overrides, row overrides) applied per cell."""
+    cells = []
+    for c in inputs.cells:
+        b_over, r_over = change(c)
+        cells.append(
+            dataclasses.replace(
+                c, benefit=dataclasses.replace(c.benefit, **b_over), row={**c.row, **r_over}
+            )
+        )
+    return dataclasses.replace(inputs, cells=tuple(cells))
+
+
+def test_diamond_h1_counts_and_low_domains(small):
+    """◆h1.n_high: rho_dom >= 0.5 through at_least (exactly 0.5 counts, undefined does not);
+    ◆h1.n_low and ◆h1.low_domains: rho_dom <= 0 through at_most (exactly 0 counts, in domain
+    order, undefined does not)."""
+    inputs, v = small
+    for rho, n_high, n_low, low in [
+        ({"ts": 0.5, "audio": 0.4999, "tab": NAN}, 1, 0, []),
+        ({"ts": 0.5, "audio": 0.5001, "tab": 0.7}, 3, 0, []),
+        ({"ts": 0.0, "audio": 0.3, "tab": 0.0}, 0, 2, ["ts", "tab"]),
+        ({"ts": -0.2, "audio": NAN, "tab": 0.2}, 0, 1, ["ts"]),
+        ({"ts": NAN, "audio": NAN, "tab": NAN}, 0, 0, []),
+        ({"ts": 0.5, "audio": -0.3, "tab": 0.0001}, 1, 1, ["audio"]),
+    ]:
+        nv = dataclasses.replace(v, h1=dataclasses.replace(v.h1, rho_dom=rho))
+        out = _fields(nv, inputs)
+        assert out["h1.n_high"] == n_high, rho
+        assert out["h1.n_low"] == n_low, rho
+        assert out["h1.low_domains"] == low, rho
+
+
+def test_diamond_h2_n_scored_and_domain_lists(small):
+    """◆h2.n_scored = len(h2.scored); ◆h2.fals_domains: scored domains whose ci lower bound
+    <= 0.5 (a tie counts); ◆h2.below_domains: scored domains whose ba < 0.75 (0.75 is not
+    below); a domain that is not scored is in neither list."""
+    inputs, v = small
+    h2 = dataclasses.replace(
+        v.h2,
+        scored=("ts", "tab"),
+        ba={"ts": 0.75, "audio": 0.4, "tab": 0.7499},
+        ci={"ts": (0.5, 0.9), "audio": (0.1, 0.2), "tab": (0.5001, 0.9)},
+    )
+    out = _fields(dataclasses.replace(v, h2=h2), inputs)
+    assert out["h2.n_scored"] == 2
+    assert out["h2.fals_domains"] == ["ts"]  # 0.5 ties; audio is not scored; 0.5001 is above
+    assert out["h2.below_domains"] == ["tab"]  # ba 0.75 is not below; audio is not scored
+    none = dataclasses.replace(v.h2, scored=())
+    out = _fields(dataclasses.replace(v, h2=none), inputs)
+    assert (out["h2.n_scored"], out["h2.fals_domains"], out["h2.below_domains"]) == (0, [], [])
+
+
+def test_diamond_h2_res_is_the_resolvable_line(small):
+    """◆h2.res[d]: the "Resolvable: ts k of n" counts, per domain, over every grid cell."""
+    inputs, v = small
+    seen = {d: 0 for d in DOMS}
+    want = {d: 0 for d in DOMS}
+
+    def change(c):
+        keep = want[c.domain] % 2 == 0  # alternate resolvable / not within each domain
+        want[c.domain] += 1
+        seen[c.domain] += keep
+        return {"resolvable": keep}, {}
+
+    edited = _edit_cells(inputs, change)
+    out = _fields(v, edited)
+    assert out["h2.res"] == seen and list(out["h2.res"]) == list(DOMS)
+    assert sum(seen.values()) > 0 and seen != {d: want[d] for d in DOMS}
+    md = scorecard.render(v, edited, interim=None)  # the printed line says the same numbers
+    line = "Resolvable: " + "; ".join(f"{d} {seen[d]} of {want[d]}" for d in DOMS) + "."
+    assert line in md
+
+
+def test_diamond_h2_as_filed(small):
+    """◆h2.as_filed[d]: true iff d is scored and every resolvable cell of d has one filed class;
+    false when two classes occur among the resolvable cells, and false for an unscored domain."""
+    inputs, v = small
+    ts = [c for c in inputs.cells if c.domain == "ts"]
+    assert len(ts) >= 3
+
+    def one_class(c):  # ts: every cell resolvable, every filed class true
+        return {"resolvable": True}, ({"h2_predicted_positive": "true"} if c.domain == "ts" else {})
+
+    out = _fields(v, _edit_cells(inputs, one_class))
+    assert out["h2.as_filed"]["ts"] is True
+    assert list(out["h2.as_filed"]) == list(DOMS)
+
+    def two_classes(c):
+        cls = "true" if c.cell_id != ts[0].cell_id else "false"
+        return {"resolvable": True}, ({"h2_predicted_positive": cls} if c.domain == "ts" else {})
+
+    assert _fields(v, _edit_cells(inputs, two_classes))["h2.as_filed"]["ts"] is False
+
+    def odd_one_unresolvable(c):  # the odd class sits on an unresolvable cell: it does not count
+        res = c.cell_id != ts[0].cell_id or c.domain != "ts"
+        cls = "false" if c.cell_id == ts[0].cell_id else "true"
+        return {"resolvable": res}, ({"h2_predicted_positive": cls} if c.domain == "ts" else {})
+
+    edited = _edit_cells(inputs, odd_one_unresolvable)
+    assert _fields(v, edited)["h2.as_filed"]["ts"] is True
+    unscored = dataclasses.replace(v, h2=dataclasses.replace(v.h2, scored=("audio", "tab")))
+    assert _fields(unscored, edited)["h2.as_filed"]["ts"] is False  # not scored
+
+
+def test_diamond_h3_match_and_mismatch(small):
+    """◆h3.n_match, ◆h3.n_mismatch: the H3b table's "match" and "mismatch" rows; an undefined
+    order counts as neither."""
+    inputs, v = small
+    for match, undefined, n_match, n_mismatch in [
+        ({"ts": True, "audio": True, "tab": False}, (), 2, 1),
+        ({"ts": False, "audio": False, "tab": False}, (), 0, 3),
+        ({"ts": False, "audio": False, "tab": False}, ("tab",), 0, 2),
+        ({"ts": True, "audio": False, "tab": False}, ("audio", "tab"), 1, 0),
+        ({"ts": True, "audio": True, "tab": True}, (), 3, 0),
+    ]:
+        h3 = dataclasses.replace(v.h3, order_match=match, order_undefined=undefined)
+        out = _fields(dataclasses.replace(v, h3=h3), inputs)
+        assert (out["h3.n_match"], out["h3.n_mismatch"]) == (n_match, n_mismatch), match
+    # the same rows the scorecard prints in its H3b table
+    md = scorecard.render(dataclasses.replace(v, h3=h3), inputs, interim=None)
+    assert "| ts | match |" in md
+
+
+def test_diamond_h4_not_holding_and_med_failing(small):
+    """◆h4.not_holding: domains whose L1 is indeterminate or undefined (a fails or holds L1 is
+    not); ◆h4.med_failing: domains whose mediation is fails or undefined (uninformative or holds
+    is not). Both in domain order."""
+    inputs, v = small
+    h4 = dataclasses.replace(
+        v.h4,
+        l1={"ts": "holds", "audio": "indeterminate", "tab": "undefined"},
+        mediation={"ts": "undefined", "audio": "uninformative", "tab": "fails"},
+    )
+    out = _fields(dataclasses.replace(v, h4=h4), inputs)
+    assert out["h4.not_holding"] == ["audio", "tab"]
+    assert out["h4.med_failing"] == ["ts", "tab"]
+    h4 = dataclasses.replace(
+        v.h4,
+        l1={"ts": "fails", "audio": "holds", "tab": "holds"},
+        mediation={"ts": "holds", "audio": "uninformative", "tab": "holds"},
+    )
+    out = _fields(dataclasses.replace(v, h4=h4), inputs)
+    assert out["h4.not_holding"] == [] and out["h4.med_failing"] == []
+
+
+def test_diamond_deciding_controls_under_each_h5_verdict(small):
+    """◆deciding_controls: robustness.deciding_controls's own value, filed with H5's verdict so a
+    reader never has to guess which rule produced the list."""
+    inputs, v = small
+    fals = _h5(v.h5, "falsified", bound={"C3": 0.0, "C1": -0.01})
+    out = _fields(dataclasses.replace(v, h5=fals), inputs)
+    assert out["deciding_controls"] == {"h5": "falsified", "controls": ["C1", "C3"]}
+    weak = _h5(v.h5, "not_supported", delta={"C6": 0.05}, bound={"C5": NAN})
+    out = _fields(dataclasses.replace(v, h5=weak), inputs)
+    assert out["deciding_controls"] == {"h5": "not_supported", "controls": ["C5", "C6"]}
+    assert out["deciding_controls"]["controls"] == list(robustness.deciding_controls(weak))
+    out = _fields(v, inputs)  # the constructed pass: nothing decided
+    assert out["deciding_controls"] == {"h5": "pass", "controls": []}
+
+
+def test_diamond_n_sd_above_is_strict_and_per_cell(small):
+    """◆n_sd_above: cells with s_p > 4.0 or s_s > 4.0, strictly (4.0 is not above), a cell
+    counted once when both are above, an undefined SD never."""
+    inputs, v = small
+    from jepa_mu.analysis import gate_blocks
+
+    assert gate_blocks.SD_REVIEW_PTS == 4.0
+    sds = [
+        (4.0, 4.0),  # on the line: no
+        (4.0000001, 1.0),  # s_p above
+        (1.0, 4.5),  # s_s above
+        (9.0, 9.0),  # both above: one cell
+        (NAN, 4.0001),  # s_s above, s_p undefined
+        (NAN, NAN),  # undefined: no
+    ]
+    it = iter(sds)
+
+    def change(c):
+        s_p, s_s = next(it, (0.5, 0.5))
+        return {"s_p": s_p, "s_s": s_s}, {}
+
+    assert len(inputs.cells) > len(sds)
+    assert _fields(v, _edit_cells(inputs, change))["n_sd_above"] == 4
+    assert (
+        _fields(v, _edit_cells(inputs, lambda c: ({"s_p": 4.0, "s_s": 4.0}, {})))["n_sd_above"] == 0
+    )
+
+
+def test_diamond_keys_are_the_template_names(small):
+    inputs, v = small
+    assert list(_fields(v, inputs)) == [
+        "h1.n_high",
+        "h1.n_low",
+        "h1.low_domains",
+        "h2.n_scored",
+        "h2.res",
+        "h2.fals_domains",
+        "h2.below_domains",
+        "h2.as_filed",
+        "h3.n_match",
+        "h3.n_mismatch",
+        "h4.not_holding",
+        "h4.med_failing",
+        "deciding_controls",
+        "n_sd_above",
+    ]
+    assert scorecard.DIAMOND == "diamond_fields.json"
+    assert scorecard.DIAMOND not in scorecard.EXPORTS  # figures.py asserts EXPORTS stays three
+
+
+def test_diamond_final_run_writes_canonical_json_and_changes_no_export(final, tmp_path):
+    """main writes diamond_fields.json beside the exports, canonically; the scorecard and the
+    three exports are the bytes the code computes without it (the new write only adds a file)."""
+    rc, inputs, verdicts, root = final
+    assert rc == 0
+    results = root / "results"
+    raw = (results / scorecard.DIAMOND).read_bytes()
+    obj = json.loads(raw)
+    assert canonical_json(obj).encode("utf-8") == raw  # canonical: re-encoding is the same bytes
+    assert obj == json.loads(canonical_json(_fields(verdicts, inputs)))
+    again = scorecard.exports(inputs, tmp_path)
+    assert [p.name for p in again] == list(scorecard.EXPORTS)
+    for p in again:
+        assert (results / p.name).read_bytes() == p.read_bytes(), p.name
+    md = scorecard.render(verdicts, inputs, interim=None)
+    assert (results / scorecard.SCORECARD).read_bytes() == md.encode("utf-8")
+    assert {q.name for q in results.glob("*.json")} == {scorecard.DIAMOND}  # one new file
+
+
+def test_diamond_main_prints_its_path(grid, tmp_path, capsys):
+    paths = copy_grid(grid, tmp_path / "root")
+    assert scorecard.main(["--root", str(paths.root)]) == 0
+    printed = capsys.readouterr().out.split()
+    assert str(paths.root / "results" / scorecard.DIAMOND) in printed
+
+
+def test_diamond_interim_writes_none(grid, tmp_path):
+    paths = copy_grid(grid, tmp_path / "root")
+    assert scorecard.main(["--interim", "p2", "--root", str(paths.root)]) == 0
+    assert not (paths.root / "results" / scorecard.DIAMOND).exists()
+    assert not list((paths.root / "results" / "interim").glob("*.json"))
+
+
+def test_diamond_out_may_not_overwrite_it(small, tmp_path):
+    """--out takes a .md only, so the file is safe by suffix; _refuse_out still lists it as
+    taken, as it does the exports."""
+    inputs = small[0]
+    results = tmp_path / "results"
+    assert scorecard._refuse_out(results / "diamond_fields.md", inputs, results) is None
+    planted = dataclasses.replace(inputs, sources=())
+    taken = {p.name for p in scorecard._taken(planted, results)}
+    assert {*scorecard.EXPORTS, scorecard.DIAMOND} <= taken
