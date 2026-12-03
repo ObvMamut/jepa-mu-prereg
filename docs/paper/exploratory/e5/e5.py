@@ -700,12 +700,14 @@ def _template_fields(readings: dict) -> dict:
     return {
         "T-E5-1 or T-E5-2": p["template"],
         "e5.p.n_changed": p["n_changed"],
+        "e5.p.n_stop_only": p["n_stop_only"],  # re-review T1: T-E5-1 states the stop-only runs
         "e5.p.domains": domains(p),
         "e5.p.cells": p["affected_cells"],
         "e5.val_earlier": {c: p["cells"][c]["val_earlier"] for c in not_kept},
         "e5.val_primary": {c: p["cells"][c]["val_primary"] for c in not_kept},
         "e5.delta_earlier": None,
         "e5.e.n_changed": e["n_changed"],
+        "e5.e.n_stop_only": e["n_stop_only"],
         "e5.e.domains": domains(e),
         "e5.remeasured": remeasured,
         "e5.gpu_h": None,

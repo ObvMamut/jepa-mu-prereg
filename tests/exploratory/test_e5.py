@@ -785,6 +785,9 @@ def test_counts_cells_and_the_trainer_agree(tiny, monkeypatch, tmp_path, capsys)
     tf = s["template_fields"]
     assert tf["T-E5-1 or T-E5-2"] == "T-E5-2" and tf["e5.p.cells"] == p["affected_cells"]
     assert (tf["e5.p.n_changed"], tf["e5.e.n_changed"]) == (10, 17)
+    # T1: the stop-only counts (stop epoch moved, checkpoint not), for T-E5-1/-3's wording
+    assert (tf["e5.p.n_stop_only"], tf["e5.e.n_stop_only"]) == (
+        p["n_stop_only"], e["n_stop_only"]) == (6, 8)  # fmt: skip
     assert tf["e5.p.domains"] == by_domain(p, "n_changed")
     assert tf["e5.e.domains"] == by_domain(e, "n_changed")
     assert tf["e5.val_earlier"] == {"adult__b1": proxy["val_earlier"]}
