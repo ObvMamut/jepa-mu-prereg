@@ -251,6 +251,49 @@ facts about the predictor, not about benefit).
 - The reading holds in every domain, not only in saturated cells. Tabular has no saturated cell
   and ρ(|U|, `n_modes`) = 0.996 there (r2 W1).
 
+**Clarification, 2026-12-03, before any result.** It was filed before the branch was pushed and
+before the final scorecard ran, and no benefit, no d and no result was read for it. Its source is
+the independent review of E1's script (2026-12-03, item I1), which worked from the P0 facts above
+and H5's random stream alone. It changes no statistic and no rule. It corrects two reachability
+claims above, which are kept as written.
+
+- **The structural fact.** Which cells an H5 replicate holds depends only on the stream
+  (`analysis_rng(6)`) and on which cells are complete, never on d. By the P0 facts above (no
+  discordant pair; the only `n_modes` ties are audio's three and `helena__b3` = `jannis__b2`),
+  |U| and `n_modes` give identical average ranks in every domain of a replicate whose audio pick
+  is one dataset twice and whose tabular pick lacks helena or jannis. There the two Spearman
+  correlations are the same double in every domain, so Δρ*_E1 = ρ − |ρ| ≤ 0 exactly, whatever d
+  is.
+- **The review's numbers.** The expected share of such replicates is ½ · 15/27 = 15/54 ≈ 0.278.
+  On H5's stream, with B = 10,000 on the complete grid, it is **2,712 of 10,000**: the pre-result
+  measurement, on which the review's data-free replay and the script's own count agree. The 10th
+  percentile of 10,000 kept values is ≤ 0 as soon as 1,001 of them are ≤ 0. So E1's one-sided
+  90% lower bound is ≤ 0 for every benefit outcome. In every incomplete-cell layout checked, the
+  count stays at about a quarter or more (2,435 to 5,542 of 10,000), so incomplete cells do not
+  change this.
+- **The consequence.** On this grid, *beats* and *not separated* are unreachable. This is a
+  property of the P0 facts and of H5's resampling layout, not of the data. E1 reads *ties or is
+  beaten*, or *undefined* when no domain is defined on the full data. *Not separated* would need
+  a defined Δρ̂_E1 with all 10,000 replicates discarded, that is, d\* constant in every domain of
+  every replicate.
+- **Corrections to this section's text.**
+  - "It can read only *ties or is beaten* or *not separated*" (under "The consequence, fixed
+    now") is wrong about *not separated*: on H5's replicates the bound is ≤ 0 first.
+  - The two corner cases (exact ties in d; a grid that lost time-series weight) lift only the
+    ceiling on Δρ̂_E1 (0.096 → 0.107 or 0.172), never the lower bound. So they do not make
+    *beats* reachable, as the **Beats** row of the reading rule implies they could.
+  - "The size of Δρ̂_E1 and its bound are still worth stating" now holds for Δρ̂_E1 only: the
+    bound's sign is fixed in advance.
+- **Unchanged.** E1's statistic, its interval, H5's replicates and the reading rule stay exactly as
+  declared above: D25 forbids new analyses, and E1 is exploratory. E1's script reports the run's
+  own count as `e1.structural_concordant_replicates`, a diagnostic of the declared statistic that
+  is computed without d.
+- **How the paper reports E1.** As structurally uninformative about separation. The paper states
+  Δρ̂_E1, with its P0 ceiling of 0.096, and the bound, and says that the reading was fixed by the
+  grid before any benefit existed (the results template's T-E1-2 carries a mandatory clause that
+  says so). H5's own comparisons are not decided this way: the share of such replicates is 0 % for
+  controls C1–C4 and 0.71 % for C5, and C6 is not a P0 fact.
+
 ## 4. E2: where e\* sits, and whether L2 and C6 ride on it (r2 W3)
 
 **Motivation.** Arm P's primary checkpoint is the epoch e\* of the lowest validation JEPA loss
@@ -622,6 +665,20 @@ assume the trainer's main thread runs on a performance core. On an efficiency co
 is 3.3–3.6× slower, and the share could reach about 27 % (FordA b2). Evidence:
 `docs/paper/exploratory/w1/`.
 
+*Erratum, 2026-12-03, before any result (the E5 review, M11).* The figures above come from the
+benchmark run with no core pinned (`bench_fractions.csv`). The two pinned runs, which E5 reads,
+give slightly different figures. On a performance core (`bench_fractions_pcore.csv`) the draw is
+at most 7.7 % of Arm P's step (AudioMNIST b2), 4.5–7.7 % in time series and audio (the worst
+backbone per dataset), and at most about 1.5 % (1.53 %, Adult b2) in tabular, so `cap_S` is up
+to 8.3 % too generous. On an efficiency core (`bench_fractions_ecore.csv`) the share reaches
+27.1 % (FordA b2), which is a cap inflation of 37 %. All three files were committed together on
+2026-11-30 (aa28be0). E5 uses each cell's own share, so its statistic does not change. Against
+the "3.3–3.6× slower" above, the pinned files' E-core/P-core ratios of the sampler's median wall
+time (`bench_masks_ecore.csv` / `bench_masks_pcore.csv`) are 3.26–3.67× in time series, audio,
+Adult and Helena, and 2.85–2.89× for Jannis and CIFAR-100.
+(Additions of 2026-12-03, before any result, from the re-review of E5, N3 and N4: "at most" and
+"Adult b2", since Helena b2 is 1.16 % and Jannis b2 0.80 %; and the ratios.)
+
 **Statistic, fixed now.** `cap_S` is read only by Arm S's stop test (`loop.py:874`), and a smaller
 cap only stops the same trajectory earlier. So the check is exact on the existing logs, with no
 GPU time. After P6, for every Arm S final, re-apply the frozen stop rule (A15 and the compute cap)
@@ -641,6 +698,15 @@ under two readings:
     2026-11-30 before any result, after the Methods consolidation found that the earlier
     checkpoint is not generally kept.)
 
+*Clarification of the proxy, 2026-12-03, before any result (controller ruling I2 on the E5
+review).* The proxy is Arm S's validation top-1 at the checkpoint it would have selected had it
+stopped at the earlier epoch, read from its training log: E5's `val_earlier`, the mean over the
+cell's Arm S finals with a logged top-1 at both checkpoints, in points, beside the same mean at
+the recorded primary (`val_primary`). It is not the value at the earlier stop epoch itself. A
+plateau stop comes `patience` epochs after its best epoch, so that value would show a drop even
+in finals whose checkpoint did not move. E5 keeps the literal per-run value, as
+`val_at_cf_stop_epoch` in `e5_runs.csv`.
+
 The core placement of Arm P's trainer thread is sampled during the grid (`ps -L -o psr`), as an
 engineering fact. It decides which reading is the realistic one.
 
@@ -659,6 +725,39 @@ threads were on P-core CPUs (0–11; `/sys/devices/cpu_core/cpus` = 0-11, `cpu_a
 - E5 never changes a verdict and never replaces the primary Δ.
 - A GPU re-measurement (≤ 2 GPU-h, after P6) runs only if E5-P flags cells and the user
   approves it.
+
+*Definition of a flagged cell, 2026-12-03, before any result (controller ruling I4 on the E5
+review).*
+- A cell is flagged under a reading iff that reading moves at least one Arm S **primary
+  checkpoint** in it, of a final or of an LR-sweep point.
+- A run whose stop epoch (its `epochs_trained`) moves while its checkpoint does not flags
+  nothing, but is counted (E5's `n_stop_only`).
+- Under E5-P, the results template's T-E5-1 holds iff no cell is flagged, and T-E5-2 otherwise
+  (`readings.P.flags_cells`). D26's GPU re-measurement is triggered by the same condition
+  (`readings.P.d26_flags_cells`).
+- This reconciles four wordings: this reading rule ("changes no Arm S checkpoint"), the template's
+  T-E5-1 ("changes no Arm S run", as worded before this note), D26's question ("flags Arm S checkpoints that would move") and
+  D26's ruling and the ledger ("flags cells").
+- A flagged cell always has a moved checkpoint that was never kept. So "Δ recomputed with the
+  earlier Arm S checkpoint … where that checkpoint was kept" (under **Reported**) cannot occur, and
+  E5 reports no Δ.
+
+*Template-review ruling I5, 2026-12-03, before any result.* The direction "the
+primary Δ is biased downward, against Arm P, whatever Δ's sign" is stated only for the flagged
+cells in which an Arm S final's checkpoint moves (E5's `readings.P.clauses.not_kept`). In a cell
+flagged only through an LR-sweep point (`readings.P.clauses.sweep_only`), no final's checkpoint
+moves; there the bias could act only through the learning-rate choice, and its direction is
+reported as not established. If every flagged cell is sweep-only, no direction is stated. *Why:*
+E5 establishes the direction only through a moved final checkpoint: a cap that is too generous
+lets a final train longer and select a later checkpoint.
+
+*The D26 re-measurement, 2026-12-03, before any result (the E5 re-review, T2 and N2).* If it runs,
+it writes W1's schema (`slug, backbone, stat, share_of_P_step_pct`, with `median` rows) for **all
+24 Arm S cells**, tabular included, not only the flagged ones; otherwise E5 refuses the file
+(exit 2). The file is committed inside the repository, under `docs/paper/exploratory/`, before
+E5 reads it with `--fractions-remeasured`, so that E5's recorded inputs do not depend on where it
+sat. E5 reports it as reading G, in a second run whose readings P and E must equal the first
+run's (the results template, §8 and §0.6; fix round 1 of the template review, I4). Its GPU-hours come from the ledger, not from E5.
 
 ## 7. Boundaries
 

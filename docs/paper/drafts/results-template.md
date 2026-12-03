@@ -11,8 +11,10 @@ final scorecard runs: `src/jepa_mu/analysis/scorecard.py`, `confirm.py` (H1, H2)
 (H3, H4, anchor OK), `robustness.py` (H5, global gate, `frac_unstable_eq`), `benefit.py`
 (per-cell benefit, the exports) and `frozen.py` (thresholds, `READINGS`). The template was first
 written against `main` `5b64eab`. Of these files, `robustness.py`, `benefit.py` and `frozen.py`
-are unchanged since then. Every `file:line` below is that of `456537e`, except the few that §0.8
-marks "at `5b64eab`", which record what the code did when a discrepancy was found. The binding texts are
+are unchanged since then. Every `file:line` below is that of `456537e` (§0.9 maps each moved one
+to `02175a0`), except the few that §0.8 marks "at `5b64eab`", which record what the code did when
+a discrepancy was found, and those marked "at `02175a0`" (in §0.2 and §0.9), which cite code that
+D11 added after `456537e`. The binding texts are
 `prereg/preregistration.md` §5, §8, §10 and `prereg/amendment-1-g3-grid-freeze.md` (whose 30
 frozen readings are byte-identical to `frozen.READINGS`; checked 2026-11-30). The figure IDs are
 those of `docs/paper/figures.md` on branch `paper/figures` (commit `08a14b2`), and the section
@@ -66,6 +68,85 @@ report and no result value. The changes:
   sentences, T-E5-1 to T-E5-3.
 - **Cross-references** follow the consolidated Methods: the anchor reading is in Methods §4.1.1.
 
+**Re-verified 2026-12-03 against `main` `02175a0`, before any result.** After the pin `456537e`,
+three commits on `main` (`e50650b`, `88fc3ff`, `f54b978`) and the D11 export (`b41b83c`,
+`c219f93`; merged as `8e96935`) changed the analysis files named above. §0.6's stop condition
+therefore applied: the verdict inventory in §1 had to be re-verified before any filling. The
+reviser read no result: not `results/results.csv`, not `results/interim/`, not
+`results/scorecard.md`, no export and no `diamond_fields.json` under `results/`. No analysis
+command was run on real data. What was checked:
+
+- **Every hunk** of `git diff 456537e 02175a0` over the six files, each classified in §0.9: 12
+  hunks. Three change a docstring only. Five put a named constant where the same value stood. Four
+  are export-only, the D11 export. **None could change a verdict, a string printed in
+  `scorecard.md` or a byte of the three CSV exports.** `robustness.py`, `benefit.py` and
+  `frozen.py` are byte-identical.
+- **Every verdict state in §1 and §3–§9**, with its decision order, thresholds, tie helpers and
+  printed labels, against the code at `02175a0`. **No verdict logic changed.** A mechanical check
+  agrees. Drop the docstrings and replace the two domain-count constants by their value, 2: then
+  `confirm.py`, `secondary.py` and the three unchanged files parse to the same syntax tree at
+  `456537e` and at `02175a0`. In `scorecard.py`, 66 of its 69 top-level definitions are unchanged,
+  among them `evaluate`, `render`, `exports` and the tree. The other three, and the four
+  definitions D11 added, are the export's wiring (§0.9).
+- **The ◆ fields against the export** `results/diamond_fields.json`. All 14 keys, the
+  `deciding_controls` object and every `{{◆…}}` use were checked against `scorecard.diamond_fields`.
+  §0.4, §0.6 and §1.2 now say how a filler reads the export; §0.9 lists the four edits this took.
+- **Every `file:line` this template cites in a changed file.** Four lines were added near the top
+  of `confirm.py` and of `secondary.py`, so 42 citations moved. In `scorecard.py`, D11 added lines
+  only after line 1554, below every `456537e` line cited here. §0.9 maps each moved citation; the
+  body keeps its `456537e` numbers. *Why not rewrite them:* 42 numbers rewritten by hand invite
+  copy errors, and a map is checked once.
+
+§0.6's diff check is re-pinned to `02175a0`, so that any later change to the six files trips the
+stop condition again. §11's fill-record row that names the pin is re-pinned with it.
+
+**Revised 2026-12-03 (task TV, phase C), still before any result.** The reviser read no result
+and ran no script on data. The changes:
+
+- **Exploratory analysis E2** (`exploratory-plan.md` §4; its script
+  `docs/paper/exploratory/e2/e2.py`, approved at `39e5c92`, first written against `c75c778`) gets
+  fixed sentences, T-E2-1 to T-E2-6 and T-E2-d1 to T-E2-d4.
+- **§0.5** reads `_` in a template's state as a space, as §0.6 and §1.2 do, so that the code's
+  `not_supported` matches the printed "not supported".
+
+**Revised 2026-12-03 (task TV, phase D), still before any result.** The reviser read no result.
+
+- **Exploratory analysis E1** gets a dated clarification (`exploratory-plan.md` §3,
+  "Clarification, 2026-12-03, before any result"). On H5's replicates its one-sided bound is ≤ 0
+  whatever the benefits, so T-E1-1 and T-E1-3 are marked unreachable, and T-E1-2 gets a mandatory
+  clause with the run's count, `{{e1.structural_concordant_replicates}}`. The statistic and the
+  reading rule are unchanged.
+
+**Revised 2026-12-03 (task TV, phase E), still before any result.** The reviser read no result.
+E5's script (`explore/e5`, approved at `d2583f0`) was merged into this branch first.
+
+- **Exploratory analysis E5** follows the controller's rulings on E5's review (I1–I4, T1, T2,
+  N1, N2, N5), with dated notes in `exploratory-plan.md` §6b:
+  - a cell is affected iff a reading moves an Arm S primary checkpoint in it, and T-E5-1 and
+    T-E5-2 are chosen by that flag;
+  - T-E5-1 states the runs that only stop earlier, and T-E5-2 also counts the moved checkpoints;
+  - the proxy is the validation top-1 at the checkpoint Arm S would have selected;
+  - the kept-checkpoint clause is marked unreachable, and a sweep clause is new;
+  - `{{e5.remeasured}}` is reading G;
+  - every `{{e5.…}}` field names its key in `e5_summary.json`.
+
+**Revised 2026-12-03 (task TV, fix round 1 of the template review), still before any result.**
+The reviser read no result. `integrate/pre-push` (disclosures r4, E1 at `18fe632`, E2 at
+`39e5c92`) was merged into this branch first. The changes:
+
+- **One printing rule for the exploratory numbers** (§0.4): `scorecard.fmt`'s 4 decimals,
+  `undefined` for null, counts as integers. A state is read from the script's code field, never
+  from a printed number.
+- **Exploratory analysis E1:** the template is chosen by `e1.template`; the script is cited at
+  `18fe632`; the unreachable markers say "on this grid"; T-E1-2's mandatory clause has a stop.
+- **Exploratory analysis E2:** pinned to `39e5c92`, and any other version is a stop (§0.6); a
+  clause for `domain_sets_differ`; a clause, not a stop, for runs with no e\*; two wording fixes.
+- **Exploratory analysis E5:** a second run when D26's re-measurement runs, and §11 records both;
+  T-E5-2 states the bias's direction only where a final's checkpoint moves, and sweep-only cells
+  get "not established" (template-review ruling I5); label and list fixes.
+- **§10** recounts the unlabelled clauses by a stated rule; **§11** gains the scripts' commits
+  and `inputs` maps.
+
 ---
 
 ## 0. How to fill this
@@ -75,8 +156,8 @@ report and no result value. The changes:
 ```mermaid
 flowchart LR
   accTitle: How the results template is filled
-  accDescr: After P7 the final scorecard runs once and writes scorecard.md and three CSV exports. The figures tool reads the exports and re-evaluates the verdicts. The filler copies values from scorecard.md and the exports into the fixed sentences below, picking each sentence by the verdict string. Any change of wording goes to the deviation log and the gate ledger.
-  P7["P7 complete<br/>(gate ledger entry)"] --> SC["scorecard (once)<br/>results/scorecard.md<br/>grid.csv · benefit.csv · predictors.csv"]
+  accDescr: After P7 the final scorecard runs once and writes scorecard.md, three CSV exports and diamond_fields.json, which holds the ◆ fields. The figures tool reads the CSV exports and re-evaluates the verdicts. The filler copies values from scorecard.md and the exports into the fixed sentences below, picking each sentence by the verdict string. Any change of wording goes to the deviation log and the gate ledger.
+  P7["P7 complete<br/>(gate ledger entry)"] --> SC["scorecard (once)<br/>results/scorecard.md<br/>grid.csv · benefit.csv · predictors.csv<br/>diamond_fields.json (the ◆ fields)"]
   SC --> FIG["tools/figures.py --root .<br/>F2–F8 (re-checks the exports)"]
   SC --> PICK["pick the sentence<br/>by the verdict string"]
   PICK --> FILL["copy the fields<br/>(4-dp strings as printed)"]
@@ -89,7 +170,7 @@ flowchart LR
 
 | Step | Command (repository root, after P7) | Produces | Fields it supplies |
 |---|---|---|---|
-| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv`, `results/diamond_fields.json` (scorecard.py:1676-1687) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field; every `{{◆…}}` field, from `diamond_fields.json` (§1.2) |
+| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv`, `results/diamond_fields.json` (scorecard.py:1676-1687 at `02175a0`) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field; every `{{◆…}}` field, from `diamond_fields.json` (§1.2) |
 | 2 | `sha256sum results/scorecard.md results/{grid,benefit,predictors}.csv results/diamond_fields.json` | five digests | written into the §11 fill record before anything is copied |
 | 3 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I tools/figures.py --in results --out <DIR> --root .` (branch `paper/figures`, once merged) | F2–F8: CSVs plus pgfplots snippets | the figures. It refuses unless the exports regenerate byte-identically, so the figures and the sentences come from one grid |
 | 4 | only for a field marked ◆ whose printed value cannot settle it (§0.4); superseded for the ◆ fields by `results/diamond_fields.json` (§1.2) | the full-precision `Verdicts` object | see §0.4 |
@@ -107,7 +188,7 @@ is an incident: stop and log it.
 | `{{h1.ci.lo}}`, `{{h1.ci.hi}}` | element 0 and element 1 of a `(lo, hi)` tuple |
 | `{{benefit.csv: rule}}` | a value from the export, by the stated rule, for example a count of rows with `label = ok`. Booleans are spelled `True`/`False`, missing values are empty (`utils.log.format_cell`) |
 | `{{◆name}}` | **not printed.** The code computes it internally, or it follows from printed values. Since D11 (2026-12-01) the scorecard also **exports** it, in `results/diamond_fields.json` under the key `name` (the same name without the ◆, for example `h1.n_high`); the fill is a lookup there. Its derivation rule is in §1.2, the spec of that export. Listed in the report's §3 |
-| `{{◇name}}` | **not computed by any code, and outside the grid.** The template cannot be filled there until the gap is closed. Since `456537e` the only such fields are the held-out confirmation's (`{{◇ho.…}}`, T-HO-1 and T-HO-2): its amendment, filed before the two datasets' first GPU run, fixes its criterion and its code. (The exploratory analyses' fields, `{{e1.…}}` and `{{e5.…}}`, come from their own scripts, which must exist before the fill; §8) |
+| `{{◇name}}` | **not computed by any code, and outside the grid.** The template cannot be filled there until the gap is closed. Since `456537e` the only such fields are the held-out confirmation's (`{{◇ho.…}}`, T-HO-1 and T-HO-2): its amendment, filed before the two datasets' first GPU run, fixes its criterion and its code. (The exploratory analyses' fields, `{{e1.…}}`, `{{e2.…}}` and `{{e5.…}}`, come from their own scripts, which must exist before the fill; §8) |
 | `*[if …]* —` | a conditional clause. It is appended, in the order listed, exactly when its trigger holds. Triggers read field values only. (Written `*[if …]* —`, not `[if …]:`, because a bracket followed by a colon at the start of a list item is a Markdown link-reference definition and disappears from the build.) |
 | `{{Ck}}`, `{{◆deciding_controls}}` in a sentence | printed as "control C1" … "control C6", never a bare Cn: §7 uses C1–C7 for its threats (label hygiene, coordinator 2026-11-30). §7's items are written "threat C1", and the pre-declared exploratory analyses "exploratory analysis E1" … "E4" |
 | \|U\|, f, T_b | the three statistics, named apart (r2 W2): \|U\| = `unstable_count` (H1, H4, H5, the global gate); f = `frac_unstable` (H2); T_b = μ's predictor-side scalar (H3b). "μ" alone names the theory's quantity, never a tested statistic |
@@ -122,7 +203,12 @@ is an incident: stop and log it.
   threshold. For example, a ρ of 0.49996 is printed as 0.5000 but counts as below 0.5. Copying the
   printed string adds no new rounding, and the scorecard's tie rule (RD-B9) has already decided
   the comparison.
-- **A ◆ derivation** (a count such as "in 2 of 3 domains") applies the threshold to the printed
+- **A ◆ field is read from `results/diamond_fields.json`** (§1.2 gives each key and the JSON
+  shape): the key is the field's name without the ◆, and `{{◆deciding_controls}}` is the list
+  `deciding_controls.controls`, not the whole object. The export decides every threshold at full
+  precision through the verdict's own tie helper, so the filler counts nothing by hand. The hand
+  derivation below is the rule the export implements, kept as a cross-check.
+  **A ◆ derivation** (a count such as "in 2 of 3 domains") applies the threshold to the printed
   4-dp value. Only when the printed value *equals* the threshold to 4 dp (for example "0.5000"
   against 0.5) does the filler read the full-precision value. This read-only call re-runs the same
   frozen streams, so it returns the same numbers. It was written 2026-11-30 and has **not** been
@@ -147,13 +233,27 @@ is an incident: stop and log it.
 - **Per-cell values** are copied from the scorecard's "Per-cell benefit" and "Signs and
   resolvability" tables (also 4 dp). They come from `benefit.csv` only when the scorecard does not
   print them.
+- **The exploratory analyses' numbers** (`{{e1.…}}`, `{{e2.…}}`, `{{e5.…}}`, §8) are printed by
+  one fixed rule, `scorecard.fmt`'s (scorecard.py:683-696 at `02175a0`): 4 decimals; `undefined`
+  for an undefined value, which E2's and E5's JSON write as null (`scorecard.fmt` would print a
+  null as "—"; here it is `undefined`); counts as integers, with a comma between thousands
+  ("10,000"). E1 writes its non-integer numbers already printed by `scorecard.fmt`
+  (`fmt = scorecard.fmt`, e1.py:130 at `18fe632`), so they are copied unchanged; its counts are
+  raw integers, printed by the count rule above. E2 and E5 write full-precision floats
+  (canonical JSON, 12 significant digits), and the filler prints them by this rule. A state, and so
+  the template it selects, comes from the script's code field (`e1.template`;
+  `e2.e2b.per_domain[d].reading_l2.code` and `e2.e2b.pooled.reading_c6.code`;
+  `template_fields["T-E5-1 or T-E5-2"]`), never from a printed number. *Why:* a δ of 0.09996
+  reads `within`, but prints as 0.1000; the code field has already settled the comparison at full
+  precision (RD-B9).
 - **LaTeX conversion is not rewording.** ρ → `$\rho$`, σ² → `$\sigma^2$`, figure and citation
   keys, and en-dashes are typography.
 
 ### 0.5 Selecting sentences
 
 1. For each hypothesis, read its verdict string from the "Verdicts" table of `scorecard.md`.
-2. Use **the one template whose state equals that string**. Templates are listed in the code's
+2. Use **the one template whose state equals that string**, reading `_` in a state as a space
+   (the code's `not_supported` is printed "not supported"). Templates are listed in the code's
    decision order, so the first match is the code's own answer.
 3. Append every conditional clause whose trigger holds, in the listed order. A clause marked
    **mandatory** is always appended.
@@ -164,17 +264,27 @@ is an incident: stop and log it.
 
 - The scorecard refuses (exit ≠ 0): a partial run, no b1-anchor rows, a cells.csv copy that
   differs from the filed μ, and so on. No sentence is written. The refusal goes to the ledger.
-- Any file cited in the header was changed after `456537e`, checked with
-  `git diff 456537e -- src/jepa_mu/analysis/{scorecard,confirm,secondary,robustness,benefit,frozen}.py`.
-  A clean merge of `fix/analysis-prereg` into `main` leaves these files as they are at `456537e`,
-  so the diff is then empty.
+- Any file cited in the header was changed after `02175a0`, the re-verified pin (§0.9; the
+  original pin was `456537e`), checked with
+  `git diff 02175a0 -- src/jepa_mu/analysis/{scorecard,confirm,secondary,robustness,benefit,frozen}.py`.
+  A later merge that leaves these six files alone keeps the diff empty.
   The verdict inventory in §1 must then be re-verified against the new code before filling, and
   the re-verification logged.
 - A guard in a template fails (for example `G-H1-1`).
 - The fill reaches an UNRESOLVED marker that has no ledger ruling.
 - The fill reaches T-HO-1 or T-HO-2 while the held-out confirmation's amendment does not exist.
 - Under tree row 4, the controls that the row's printed label and its note name differ from
-  `◆deciding_controls` (§9, T-TR-4).
+  `◆deciding_controls`, which is the list `deciding_controls.controls` in
+  `results/diamond_fields.json` (§1.2; §9, T-TR-4).
+- The export's `deciding_controls.h5` is not H5's verdict as `scorecard.md` prints it, read with
+  `_` as a space (the code's `not_supported` is printed "not supported"). Then the export and the
+  scorecard come from different runs.
+- Exploratory analysis E2 was run from a version of `e2.py` other than `39e5c92`, the commit whose
+  keys and states §8 was checked against on 2026-12-03 (§11 records the commit).
+- Exploratory analysis E5 was run a second time, with `--fractions-remeasured` (§8), and that run's
+  `readings.P` or `readings.E` differs from the first run's.
+- `e1.structural_concordant_replicates` − `e1.discarded_replicates` < 1,001, so the inference in
+  T-E1-2's mandatory clause does not follow (§8).
 
 ### 0.7 The no-rewording rule
 
@@ -224,6 +334,167 @@ C1–C3, was approved by the investigator on 2026-11-30 (`pre-result-rulings-202
 | **C3** "H1 holds, H5 fails" | row 4 needs H1 **and** H2 to pass (scorecard.py:626); with H2 failing, only row 5 (mixed) holds (627) | RQ §5 table (research-question.md:413): "H1 holds, H5 fails (1-epoch ties μ)" is the demotion branch | **Resolved (branch-map-v2 B6, §8 Q5, approved 2026-11-30).** "H1 holds, H5 fails" with H2 not passing is B6 "if H1 passed and H2 did not", which names H5's deciding controls; "one-epoch ties" only if control C6 falsified H5 |
 | **C4** what anchor OK shows | the scorecard's docstring (scorecard.py:53-56 at `5b64eab`): the anchor rules out "the code's fault". At `456537e` the docstring takes the narrower reading (scorecard.py:53-59) | agree with the code: ED §9 (experiment-design.md:574), RQ §5 (research-question.md:414). Disagree: outline B3 (outline:193-200), Methods §4.1.1, `figures.md` F5/F8 | **Resolved (ruling C4, provisional; the docstring now agrees).** Anchor OK "makes an implementation fault less likely but does not rule it out"; never "proves the code sound". C-A-c carries the sentence |
 
+### 0.9 Re-verification log (2026-12-03, before any result)
+
+§0.6 asks for this log when the six analysis files change after the pin. They changed after
+`456537e` in three commits on `main` (`e50650b`, `88fc3ff`, `f54b978`) and in the D11 export
+(`b41b83c`, `c219f93`; merged as `8e96935`). They were re-verified against `main` `02175a0`. The
+reviser read no result. At the fill, §11's row "re-verification of §1 against the code" cites
+this log.
+
+**Classes.** (a) docstring or comment only; (b) a named constant in place of a literal of the
+same value; (c) export-only: it writes a new file and changes no verdict and no existing output
+byte; (d) anything that could change a verdict, a printed string or an export byte. A (d) hunk
+would have stopped the fill.
+
+**The hunks** of `git diff 456537e 02175a0` over the six files (default context):
+
+| # | File | Lines at `456537e` | Lines at `02175a0` | Commit | What changed | Class |
+|---|---|---|---|---|---|---|
+| 1 | `confirm.py` | 144 | 144–148 | `88fc3ff`, `f54b978` | `_MIN_DOMAINS = 2` becomes `MIN_DOMAINS = 2`, public so that the figure captions can read it, under a comment that lists its four pre-registered uses | (b) |
+| 2 | `confirm.py` | 309, 312 | 313, 316 | `88fc3ff` | `_h1_verdict`'s two domain counts compare with `MIN_DOMAINS` | (b) |
+| 3 | `confirm.py` | 413, 415 | 417, 419 | `88fc3ff` | `_h2_verdict`'s scored-domain minimum and falsifying count compare with `MIN_DOMAINS` | (b) |
+| 4 | `scorecard.py` | 16 | 16 | `c219f93` | module docstring: only the ◆ export compares a statistic with a threshold | (a) |
+| 5 | `scorecard.py` | 58 | 58 | `e50650b` | module docstring: "Methods §4.2.7" becomes "Methods §4.1.1", where the anchor reading now is (C4) | (a) |
+| 6 | `scorecard.py` | 95–100 | 95–100 | `c219f93` | module docstring, "Exports": names `diamond_fields.json` | (a) |
+| 7 | `scorecard.py` | 128 | 128 | `b41b83c`, `c219f93` | imports `H1_RHO_DOM`, `H2_BA`, `H2_FALSIFY_LB` from `frozen`, read only by `diamond_fields` | (c) |
+| 8 | `scorecard.py` | 137 | 137 | `b41b83c` | imports `canonical_json`, used only to write the new file | (c) |
+| 9 | `scorecard.py` | after 1554; 1563–1564 | 1555–1624; 1630 | `b41b83c`, `c219f93` | new `DIAMOND`, `_H1_FALSIFY_RHO` (0.0, the literal `_h1_verdict` uses) and `diamond_fields` (1564–1613); new `_taken`, which `_refuse_out` now calls; the refused set gains `diamond_fields.json` | (c) |
+| 10 | `scorecard.py` | 1610–1622 | 1676–1693 | `b41b83c`, `c219f93` | `main` computes the ◆ bytes before any write (1679), writes `diamond_fields.json` after the three CSVs (1681–1682) and prints its path (1685); the `__main__` guard registers the running module under its import name (1692) | (c) |
+| 11 | `secondary.py` | after 200 | 201–204 | `88fc3ff`, `f54b978` | new `H3_MIN_ORDER_DOMAINS = 2`, with a comment that names its two uses | (b) |
+| 12 | `secondary.py` | 494, 499 | 498, 503 | `88fc3ff` | `_h3_verdict`'s `mismatches >= 2` and `matches >= 2` compare with `H3_MIN_ORDER_DOMAINS` | (b) |
+
+**Counts:** 12 hunks: (a) 3, (b) 5, (c) 4, (d) 0. `robustness.py`, `benefit.py` and `frozen.py`
+are byte-identical.
+
+*Why hunks 1–3 count as (b):* the constant already existed, as `_MIN_DOMAINS = 2`. It was
+renamed and kept its value, so every comparison reads the same 2, and no code reads the old name
+any more (`figures.py` changed with it). Hunks 11 and 12 replace the literal `2` with a constant
+whose value is 2.
+
+*Why hunks 7–10 count as (c):*
+
+- **Unchanged code.** In `scorecard.py`, 66 of the 69 top-level definitions are unchanged once
+  docstrings are dropped. Among them are `evaluate`, `render`, `exports`, `tree_paths`,
+  `row4_outcome`, `fmt` and every table writer. The three that changed are `_refuse_out`, `main`
+  and the `__main__` guard. D11 added four: `DIAMOND`, `_H1_FALSIFY_RHO`, `diamond_fields` and
+  `_taken`.
+- **`diamond_fields` reads and never writes.** It reads the verdicts and the inputs. It runs after
+  `render`. Its one lazy import, of `gate_blocks` for `SD_REVIEW_PTS`, loads seven modules whose
+  top levels define constants only. `exports` formats through `repr` and `csv`, so no global state
+  reaches its bytes.
+- **The refusal is unchanged.** `--out` must end in `.md`, so adding `diamond_fields.json` to the
+  refused set cannot refuse anything it did not refuse before. The refusal message is the same.
+- **One new printed line, outside `scorecard.md` and the exports.** The command's own output
+  lists one more written path. No step of §0.2 reads that output.
+- **One new way to fail, and it is a stop.** If `diamond_fields` raised, the run would stop before
+  writing anything, and §0.6 treats that as a refusal. Its helpers return False on NaN, and the
+  inputs it indexes have every domain, so it was not found to raise.
+- **D11's own test agrees.** It checks that `scorecard.md` and the three CSVs are the bytes the
+  code computes without the new file
+  (`test_diamond_final_run_writes_canonical_json_and_changes_no_export`).
+
+*Why none of hunks 1–6, 11 and 12 can reach an output:* the scorecard prints no docstring and no
+digest of its own source, and every changed comparison reads the same integer. This was also
+checked mechanically. Drop the docstrings and replace `_MIN_DOMAINS`, `MIN_DOMAINS` and
+`H3_MIN_ORDER_DOMAINS` by 2: `confirm.py`, `secondary.py`, `robustness.py`, `benefit.py` and
+`frozen.py` then parse to the same syntax tree at `456537e` and at `02175a0` (Python `ast`). A
+control copy with `MIN_DOMAINS = 3` was caught.
+
+**The ◆ fields against the export.** `scorecard.diamond_fields` (scorecard.py:1564-1613 at
+`02175a0`) computes all 14 fields of §1.2 under §1.2's names. Each rule applies the threshold and
+the tie helper that the verdict itself uses: `stats.at_least`, `stats.at_most`, the strict `>` of
+`SD_REVIEW_PTS`, and `robustness.deciding_controls`. For `h2.below_domains` the export uses
+`stats.below`, the exact complement of the pass's `stats.at_least`. Every `{{◆…}}` in this template
+names one of the 14 keys. Four template edits were needed so that the text reads the export as it
+is:
+
+1. §0.4 now leads with the lookup.
+2. §0.6 names `deciding_controls.controls`, and stops on an `h5` mismatch.
+3. §1.2 says that `deciding_controls.h5` is the code's name for the verdict (`not_supported`,
+   printed "not supported"), what `|count` means, and that the file holds no float.
+4. §1.2's `◆h1.n_high` rule no longer says "printed", because the export applies it at full
+   precision.
+
+**Moved-line map** (`456537e` → `02175a0`). The body's citations are those of `456537e`; this
+rule translates them:
+
+- `confirm.py`: lines 1–143 unchanged; 144 → 144–148; every line from 145 on, +4.
+- `secondary.py`: lines 1–200 unchanged; four lines inserted after 200; every line from 201 on,
+  +4.
+- `scorecard.py`: lines 1–1554 unchanged (16, 58, 95–100, 128 and 137 changed in place, none of
+  them cited). After 1554, D11 inserted code:
+
+  | Lines at `456537e` | Shift |
+  |---|---|
+  | 1555–1557 | +61 |
+  | 1558–1562 | +67 |
+  | 1563–1564 | become 1630 |
+  | 1565–1612 | +66 |
+  | 1613 | +67 |
+  | 1614–1621 | +69 |
+  | 1622 | +71 |
+
+  Only §0.2 cites a line after 1554. It cites the code D11 added, at `02175a0`'s numbers.
+- `robustness.py`, `benefit.py`, `frozen.py`: unchanged.
+
+Every citation of a moved line:
+
+| Where | At `456537e` | At `02175a0` |
+|---|---|---|
+| §0.8 A3 | confirm.py:309 | 313 |
+| §0.8 A4 | confirm.py:444-453 | 448-457 |
+| §0.8 B1 | secondary.py:494-498 | 498-502 |
+| §0.8 B2 | secondary.py:787-790 | 791-794 |
+| §1.1 H1 | confirm.py:151-165 | 155-169 |
+| §1.1 `h1_leverage` | confirm.py:364-381 | 368-385 |
+| §1.1 H2 | confirm.py:168-185 | 172-189 |
+| §1.1 H3 | secondary.py:210-238 | 214-242 |
+| §1.1 H4 | secondary.py:241-262 | 245-266 |
+| §1.1 anchor | secondary.py:265-271, 830-860 | 269-275, 834-864 |
+| §1.2 `◆h1.n_high` | confirm.py:308 | 312 |
+| §1.2 `◆h1.n_low` | confirm.py:311 | 315 |
+| §1.2 `◆h2.n_scored` | confirm.py:464 | 468 |
+| §1.2 `◆h2.res[d]` | confirm.py:443 | 447 |
+| §1.2 `◆h2.fals_domains` | confirm.py:415 | 419 |
+| §1.2 `◆h2.below_domains` | confirm.py:417 | 421 |
+| §1.2 `◆h3.n_match`, `◆h3.n_mismatch` | secondary.py:491-492 | 495-496 |
+| §3 `_h1_verdict` | confirm.py:292-314 | 296-318 |
+| §3 steps 1–4 | 305-306; 308-310; 311-313; 314 | 309-310; 312-314; 315-317; 318 |
+| §4 `_h2_verdict` | confirm.py:408-419 | 412-423 |
+| §4 steps 1–4 | 413-414; 415-416; 417-418; 419 | 417-418; 419-420; 421-422; 423 |
+| §4 domain status | confirm.py:437-464 | 441-468 |
+| §4 edge rule | confirm.py:447-450 | 451-454 |
+| §4 one-sided exclusion | confirm.py:451-453 | 455-457 |
+| §5 `_link` | secondary.py:707-721 | 711-725 |
+| §5 `_mediation` | secondary.py:724-734 | 728-738 |
+| §5 localizing calls | secondary.py:769-776 | 773-780 |
+| §5 the verdict | secondary.py:787-796 | 791-800 |
+| §5 C-H4-a | secondary.py:777-778 | 781-782 |
+| §5.1 anchor states | secondary.py:830-860 | 834-864 |
+| §6 `_h3_verdict` | secondary.py:482-501 | 486-505 |
+| §6 steps 1–4 | 494-495; 496-498; 499-500; 501 | 498-499; 500-502; 503-504; 505 |
+
+That is 42 citations: 41 ranges, with secondary.py:830-860 cited twice. A script checked that each
+range starts and ends on the same code at both commits; only the (b) lines differ, by the
+constant's name. Citations that did not move:
+
+- confirm.py:141 and 142;
+- secondary.py:48-57, 190 and 191;
+- every `scorecard.py` citation up to line 1554.
+
+Citations marked "at `5b64eab`" are a historical record and are not mapped.
+
+**Four citations were already one line off at `456537e`.** The code they describe is as the text
+says; only the numbers are off. They are corrected here rather than in the body:
+
+| Where | Cited | The line meant |
+|---|---|---|
+| §0.3, `scorecard.Verdicts` | scorecard.py:287-298 | 288-299 |
+| §0.8 C1, tree row 3 | scorecard.py:625 | 626 |
+| §0.8 C2, tree row 2 | scorecard.py:624 | 625 |
+| §0.8 C3, tree rows 4 and 5 | scorecard.py:626; 627 | 627; 628 |
+
 ---
 
 ## 1. Field dictionary and the verdict inventory
@@ -262,20 +533,24 @@ own tie helpers, so the §0.4 re-read for a value that sits on a threshold is no
 these fields. `deciding_controls` is an object, `{"h5": <H5's verdict>, "controls": [...]}`, so
 that the list says which of the two rules below produced it; `controls` is empty when H5 passes.
 Every `{{◆deciding_controls}}` placeholder, every `∈ ◆deciding_controls` trigger and the §0.6 and
-T-TR-4 comparison read `deciding_controls.controls`; `deciding_controls.h5` must equal the printed H5
-verdict (a cross-check). The keys are flat top-level names that contain a dot (read
+T-TR-4 comparison read `deciding_controls.controls`. `deciding_controls.h5` is H5's verdict as the
+code names it. It must equal the printed H5 verdict once `_` is read as a space (`scorecard._word`
+prints `not_supported` as "not supported"); if it does not, §0.6 stops the fill (a cross-check).
+The keys are flat top-level names that contain a dot (read
 `obj["h1.n_high"]`, not a nested `obj["h1"]["n_high"]`), and `h2.res[d]` and `h2.as_filed[d]` read
-`obj["h2.res"][d]` and `obj["h2.as_filed"][d]`.
+`obj["h2.res"][d]` and `obj["h2.as_filed"][d]`. `{{◆h2.fals_domains|count}}` is the length of the
+list `h2.fals_domains`. The export holds no float, only counts, booleans, domain and control names
+and H5's verdict, so canonical JSON's 12-digit rounding of floats never touches it.
 
 | Field | Rule (with the tie helper the verdict uses) | Code that computes it internally |
 |---|---|---|
-| `◆h1.n_high` | number of domains with printed `h1.rho_dom[d]` ≥ 0.5 (`stats.at_least`; `undefined` does not count) | confirm.py:308 |
+| `◆h1.n_high` | number of domains with `h1.rho_dom[d]` ≥ 0.5 (`stats.at_least`; `undefined` does not count) | confirm.py:308 |
 | `◆h1.n_low` | number of domains with `h1.rho_dom[d]` ≤ 0 (`stats.at_most`; `undefined` does not count) | confirm.py:311 |
 | `◆h1.low_domains` | those domains, in domain order | — |
 | `◆h2.n_scored` | number of entries in `h2.scored` | confirm.py:464 |
 | `◆h2.res[d]` | resolvable cells in domain d: the scorecard's line "Resolvable: ts k of n; …" (scorecard.py:1157-1175) | confirm.py:443 |
 | `◆h2.fals_domains` | the scored domains whose `h2.ci[d].lo` ≤ 0.5 (`stats.at_most`) | confirm.py:415 |
-| `◆h2.below_domains` | the scored domains whose `h2.ba[d]` < 0.75 | confirm.py:417 |
+| `◆h2.below_domains` | the scored domains whose `h2.ba[d]` < 0.75 (`stats.below`, the exact complement of the pass's `stats.at_least`) | confirm.py:417 |
 | `◆h2.as_filed[d]` | True iff d is scored and, in the scorecard's "Signs and resolvability" table, every row of d with Resolvable = yes has the same "Filed class" (+ or −). Then `h2.ba[d]` = 0.5000 and `h2.ci[d]` = [0.5000, 0.5000] (prereg §5 H2, computed-list item 4: "scored as filed") | not flagged anywhere |
 | `◆h3.n_match`, `◆h3.n_mismatch` | domains with H3b "match", and with "mismatch", from the H3b table (`undefined` counts as neither) | secondary.py:491-492 |
 | `◆h4.not_holding` | domains whose `h4.l1[d]` is `indeterminate` or `undefined` | — |
@@ -956,60 +1231,243 @@ reading rule is V4's, copied here so that the sentence is fixed before the data.
 fields come from E1's script (owner V4), which must first reproduce H5's Δρ̂ and bounds bit for
 bit. It prints Δρ̂_E1, its one-sided 90% lower bound and ρ_pooled(n_modes) with its 95% CI;
 none of these is in `scorecard.md`.
-- **T-E1-1** [Δρ̂_E1 ≥ 0.10 and lower bound > 0]: "Exploratory analysis E1: Δρ̂_E1 =
+**Clarification, 2026-12-03, before any result** (`exploratory-plan.md` §3, the note of that
+date after the reading rule). Which cells an H5 replicate holds does not depend on d. In a
+replicate whose audio pick is one dataset twice and whose tabular pick lacks helena or jannis,
+|U| and `n_modes` rank the cells identically in every domain, so Δρ*_E1 ≤ 0 there whatever d
+is. That is about a quarter of H5's replicates: 15/54 expected, and 2,712 of 10,000 measured on
+the complete grid before any result. It stays about a quarter or more in every incomplete-cell
+layout checked. So the one-sided lower bound is ≤ 0 for every benefit outcome. T-E1-1 and T-E1-3
+cannot be reached on this grid, by the P0 facts and H5's resampling layout, not by the data:
+T-E1-3 would need all 10,000 replicates discarded. The reading is T-E1-2, or T-E1-4. The statistic
+and the reading rule are unchanged, and the paper reports Exploratory analysis E1 as structurally
+uninformative about separation. The run's own count is `{{e1.structural_concordant_replicates}}`
+(E1's script, `docs/paper/exploratory/e1/e1.py`, approved at `18fe632` on branch `explore/e1`).
+The template used is the one the field `e1.template` names (`T-E1-1` … `T-E1-4`; e1.py:121-126
+and 319 at `18fe632`); the bracketed conditions below are the rule that field encodes. The
+numbers are printed by §0.4's rule for the exploratory analyses.
+- **T-E1-1** [`e1.template` = `T-E1-1`: Δρ̂_E1 ≥ 0.10 and lower bound > 0] (structurally
+  unreachable on this grid; see the clarification): "Exploratory analysis E1: Δρ̂_E1 =
   {{e1.delta}}, one-sided 90% lower bound {{e1.bound}}. On this grid the filed count ranked
   benefit beyond what n_data · n_pred explains. On the complete grid this outcome needs exact
   ties in d, or a grid that lost time-series weight (`exploratory-plan.md` §3). It is
   exploratory, is never promoted and changes no verdict."
-- **T-E1-2** [lower bound ≤ 0]: "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
+- **T-E1-2** [`e1.template` = `T-E1-2`: lower bound ≤ 0]: "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
   lower bound {{e1.bound}}. The count's ranking of benefit is not separable from the dimension
   product, so any H1 or H5 success is equally explained by dimension."
-- **T-E1-3** [otherwise, defined]: "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
+  - **Mandatory with T-E1-2** (the clarification of 2026-12-03): "This reading was fixed before
+    any benefit existed: in {{e1.structural_concordant_replicates}} of H5's 10,000 replicates,
+    |U| and the mode dimension order the cells identically within every domain, so the lower
+    bound cannot exceed 0 whatever the benefits. Exploratory analysis E1 therefore cannot show
+    separation on this grid; it is reported, and it decides nothing." The count is printed with a
+    comma between thousands, like "10,000". If `e1.structural_concordant_replicates` −
+    `e1.discarded_replicates` < 1,001, the inference does not follow: stop (§0.6).
+- **T-E1-3** [`e1.template` = `T-E1-3`: otherwise, defined] (structurally unreachable on this
+  grid; see the clarification): "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
   lower bound {{e1.bound}}. The count is not separated from the dimension product, which gives no
   support for content beyond dimension. This is not a partial pass."
-- **T-E1-4** [no defined domain]: "Exploratory analysis E1 is undefined: {{e1.reason}}."
+- **T-E1-4** [`e1.template` = `T-E1-4`: no defined domain]: "Exploratory analysis E1 is undefined: {{e1.reason}}."
 - Mandatory with each: "ρ_pooled(n_modes) = {{e1.rho_modes}} (95% CI [{{e1.ci.lo}},
   {{e1.ci.hi}}]). Before any result, the filed predictions fixed that on the complete grid, without
   exact ties in d, Δρ̂_E1 cannot exceed 0.096 (`exploratory-plan.md` §3)."
 
+**Exploratory analysis E2: where e\* sits, and whether L2 and control C6 ride on it
+(`exploratory-plan.md` §4).** The reading rule is §4.2's, copied here with its 0.10 margin so
+that the sentences are fixed before the data. The `{{e2.…}}` fields come from its script,
+`docs/paper/exploratory/e2/e2.py` (approved at `39e5c92` on branch `explore/e2`; its README says
+how to run it). It is run once, on the CPU, after the final scorecard has written `benefit.csv`
+and `predictors.csv`, and the sha256 of its `digest.txt` goes in §11, with its `inputs` map. Before it reads any
+Δ_fix, it must reproduce the scorecard's H4 L2 and ρ(|U|, d) per domain, and H5's Δρ̂ for
+control C6 with its paired drop, bit for bit. If that check or an input check fails, it exits
+non-zero and writes nothing: no Exploratory analysis E2 sentence is then filled, and the exit
+code goes in §11.
+- **Fields.** `{{e2.path}}` is the key path `path` in the script's `e2_summary.json`, for
+  example `{{e2.e2b.pooled.delta_c6}}`; `[d]` is a domain key, as in §0.3. The keys and states
+  below are those of `e2.py` at `39e5c92`, checked on 2026-12-03 before any result. A run from any
+  other version of `e2.py` is a stop (§0.6), and §11 records the commit. Each number is printed by
+  §0.4's rule for the exploratory analyses (4 dp, `undefined` for null, counts as integers), and
+  each state is read from its `code` field, never from a printed number.
+- **States.** Exploratory analysis E2b's states are the script's reading codes: `ge_margin`
+  (δ ≥ 0.10), `within` (strictly between −0.10 and 0.10), `le_minus_margin` (δ ≤ −0.10) and
+  `undefined`. Ties within 10⁻⁹ are settled by `stats.at_least` and `stats.at_most` (RD-B9). The
+  script also writes each reading's sentence, as `text`. The sentences below are the plan's; they
+  differ from `text` only in typography, in naming control C6 (§0.3) and, for `undefined`, in the
+  opening.
+- **Tables.** The e\* table (`e2a_runs.csv`, `e2a_cells.csv`), Exploratory analysis E2b's
+  per-cell values (`e2b_cells.csv`), and its per-domain Spearman of |U| and of control C6 on both
+  endpoints, with n per domain (`e2.e2b.per_domain[d]`), go in Appendix C.
+  None of these is in `scorecard.md`.
+- **Placement.** When tree row 2 or row 4 fires (§9), the Exploratory analysis E2b sentences are
+  also reported beside that row, labelled exploratory. H4's and H5's verdicts stand as computed
+  (`exploratory-plan.md` §4.2).
+- **T-E2-1** (mandatory, first): "Exploratory analysis E2a: Arm P's primary checkpoint e\* is
+  inside or at the end of warm-up (e\* ≤ W_ep) in {{e2.e2a.jepa.n_early}} of
+  {{e2.e2a.jepa.n_runs}} Arm P runs. {{e2.e2a.jepa.n_cells_any_early}} of the
+  {{e2.e2a.jepa.n_cells}} cells have at least one such seed, and
+  {{e2.e2a.jepa.n_cells_all_early}} have all three. For Arm S, whose e\* is the epoch of the best
+  validation accuracy, the counts are {{e2.e2a.sup.n_early}} of {{e2.e2a.sup.n_runs}} runs,
+  {{e2.e2a.sup.n_cells_any_early}} cells with at least one such seed and
+  {{e2.e2a.sup.n_cells_all_early}} with all five. The e\* table (Appendix C) contains no benefit
+  and no μ. It is an engineering fact about the stopping rule, so it has no reading rule."
+  - *[if `e2.e2a.jepa.n_e_star_undefined` or `e2.e2a.sup.n_e_star_undefined` > 0]* — append
+    "{{e2.e2a.jepa.n_e_star_undefined}} Arm P and {{e2.e2a.sup.n_e_star_undefined}} Arm S run(s)
+    diverged before any validation improvement and have no e\*; they count among the runs but
+    never as early."
+- **T-E2-2** [`e2.e2b.status` = `not_computable`]: "Exploratory analysis E2b is not computable:
+  {{e2.e2b.reason}}." No other Exploratory analysis E2b sentence follows.
+
+**Per-domain sentences of Exploratory analysis E2b** (when `e2.e2b.status` = `computed`; one per
+domain, in domain order). The state is `e2.e2b.per_domain[d].reading_l2.code`. T-E2-d1 to d3
+open with "Exploratory analysis E2b, {{domain}}: on its {{e2.e2b.per_domain[d].n}} cells in
+Exploratory analysis E2b, L2 is {{e2.e2b.per_domain[d].l2_fix}} at the fixed horizon and
+{{e2.e2b.per_domain[d].l2_0}} at Arm P seed 0's primary checkpoint, so δ_L2 =
+{{e2.e2b.per_domain[d].delta_l2}}." and continue:
+- **T-E2-d1** `ge_margin`: "Consistent with the e\* coupling inflating L2 in that domain."
+- **T-E2-d2** `within`: "No sign, at this resolution, that the coupling drives L2 there."
+- **T-E2-d3** `le_minus_margin`: "The fixed horizon reads a *stronger* link. The coupling does not
+  explain L2 there."
+- **T-E2-d4** `undefined`, alone: "Exploratory analysis E2b, {{domain}}: on its
+  {{e2.e2b.per_domain[d].n}} cells in Exploratory analysis E2b, L2 is undefined on Δ_fix or on Δ_0 in that
+  domain."
+- Mandatory with each: "In {{e2.e2b.per_domain[d].n_cells_early_any}} of these cells some Arm P
+  seed's e\* is inside or at the end of warm-up, and in
+  {{e2.e2b.per_domain[d].n_cells_early_s0}} seed 0's is."
+
+**Pooled sentence of Exploratory analysis E2b** (when `e2.e2b.status` = `computed`, after the
+per-domain ones). The state is `e2.e2b.pooled.reading_c6.code`. T-E2-3 to T-E2-5 open with
+"Exploratory analysis E2b, pooled: H5's statistic Δρ(|U|, control C6), recomputed on Exploratory
+analysis E2b's cells, is {{e2.e2b.pooled.delta_rho_fix}} at the fixed horizon and {{e2.e2b.pooled.delta_rho_0}} at Arm P seed 0's primary checkpoint, so
+δ_C6 = {{e2.e2b.pooled.delta_c6}}." and continue:
+- **T-E2-3** `ge_margin`: "Consistent with the coupling biasing H5's control C6 comparison
+  against |U|. This is W3's predicted direction: control C6 looks stronger at the early endpoint."
+- **T-E2-4** `within`: "No sign of that bias at this resolution."
+- **T-E2-5** `le_minus_margin`: "The opposite: control C6 looks stronger at the fixed horizon."
+- **T-E2-6** `undefined`, alone: "Exploratory analysis E2b, pooled: H5's statistic Δρ(|U|, control
+  C6), recomputed on Exploratory analysis E2b's cells, has no defined domain on Δ_fix or on Δ_0."
+- *[if `e2.e2b.pooled.dropped_fix` or `e2.e2b.pooled.dropped_0` is not empty, with T-E2-3 to
+  T-E2-5]* — append "On Δ_fix, {{list: e2.e2b.pooled.dropped_fix}} is dropped from both sides of
+  the comparison, and on Δ_0, {{list: e2.e2b.pooled.dropped_0}}."
+- *[if `e2.e2b.pooled.domain_sets_differ` is true, with T-E2-3 to T-E2-5]* — append "Δ_fix and
+  Δ_0 therefore pool different domains, so δ_C6 mixes the change of checkpoint with a change of
+  domain set, and its reading is not the checkpoint's effect alone."
+- Mandatory with each of T-E2-3 to T-E2-6: "These are single-seed, descriptive reads. Among 6
+  cells, a Spearman change of 0.10 is about two adjacent swaps; among 9 cells, it is about six.
+  W3's mechanism predicts the largest δ_L2 where exploratory analysis E2a flags early e\*. That
+  pattern is reported, not tested. H4's and H5's verdicts stand as computed."
+
 **Exploratory analysis E5: is Arm S's compute cap too generous? (`exploratory-plan.md` §6b, as
-reconciled at `4cd2b77`.)** The reading rule is §6b's, copied here so that the sentences are fixed
-before the data. The `{{e5.…}}` fields come from E5's script, run once after P6 on the training
-logs, with no GPU. It must exist before the fill, and its output digest goes in §11. It prints,
-for each reading (E5-P, the performance-core share, the realistic one; E5-E, the efficiency-core
-share, the upper bound) and each domain, how many Arm S runs, finals and LR-sweep points, would
-change their stop epoch or primary checkpoint. For each affected cell it prints Δ recomputed with
-the earlier Arm S checkpoint where that checkpoint was kept, and otherwise the Arm S validation
-metric at the earlier stop epoch, from `train_log.csv`.
-- **T-E5-1** [E5-P changes no Arm S run]: "Exploratory analysis E5 re-applied the frozen Arm S
-  stop rule to the training logs of every Arm S run, finals and LR-sweep points, with cap_S
-  reduced by each cell's mask-draw share on a performance core (E5-P, the realistic reading). No
-  stop epoch or primary checkpoint changes, so the bias that Arm P's mask draw puts into the
-  compute match is bounded and immaterial on this grid."
-- **T-E5-2** [E5-P changes some]: "Exploratory analysis E5 re-applied the frozen Arm S stop rule
-  to the training logs of every Arm S run, finals and LR-sweep points, with cap_S reduced by each
-  cell's mask-draw share on a performance core (E5-P, the realistic reading). It changes the stop
-  epoch or primary checkpoint of {{e5.p.n_changed}} Arm S run(s) ({{list: "domain n"}}). In the
-  affected cells, {{e5.p.cells}}, the primary Δ is biased downward, against Arm P, whatever Δ's
+reconciled at `4cd2b77`, with its dated notes of 2026-12-03.)** The reading rule is §6b's, copied
+here so that the sentences are fixed before the data. The `{{e5.…}}` fields come from E5's script,
+`docs/paper/exploratory/e5/e5.py` (approved at `d2583f0`), which reads the training logs, with no
+GPU. Run E5 once without `--fractions-remeasured`, after the final scorecard. If that run's
+`readings.P.d26_flags_cells` is true and the GPU re-measurement is approved and runs, run E5 a
+second time with `--fractions-remeasured`. Every `{{e5.…}}` field is then read from the second
+run, whose `readings.P` and `readings.E` must equal the first run's, or stop (§0.6). (E5 hashes
+each run's `events.jsonl` whole, and checkpoint GC appends to that file, so E5 runs after the
+last GC.) It must exist before the fill, and §11 records each run's commit, `inputs` map and
+output digest. It writes, in `e5_summary.json`, for each reading (E5-P, the
+performance-core share, the realistic one; E5-E, the efficiency-core share, the upper bound) and
+each domain, how many Arm S runs, finals and LR-sweep points, would change their stop epoch or
+primary checkpoint. **A cell is affected (flagged) under a reading iff that reading moves at least
+one Arm S primary checkpoint in it, of a final or of an LR-sweep point** (E5-review ruling I4,
+2026-12-03, before any result). A run whose stop epoch moves while its checkpoint does not affects
+no cell, but is counted. D26's GPU re-measurement is triggered by the same condition under E5-P
+(`readings.P.d26_flags_cells`). For each affected cell in which a final's checkpoint moves, it
+writes, as a proxy, Arm S's validation top-1 at the checkpoint it would have selected had it
+stopped at the earlier epoch, read from `train_log.csv` (E5-review ruling I2). It writes no Δ: an
+affected cell's earlier checkpoint was never kept.
+- **Fields.** The fill reads `e5_summary.json`, never E5's stdout, whose per-domain numbers count
+  moved checkpoints, not changed runs. Each number is printed by §0.4's rule for the exploratory
+  analyses (4 dp, `undefined` for null, counts as integers), and the template is chosen by its
+  code field, never from a printed number. Each field is the key named here:
+  - the choice between T-E5-1 and T-E5-2: `template_fields["T-E5-1 or T-E5-2"]`, which is
+    `readings.P.template`: T-E5-2 iff `readings.P.flags_cells`;
+  - `{{e5.p.n_changed}}`, `{{e5.e.n_changed}}`: `template_fields["e5.p.n_changed"]`,
+    `["e5.e.n_changed"]`, the runs whose stop epoch or primary checkpoint moves, stop-only runs
+    included; a run's stop epoch is its `epochs_trained` (E5-review ruling I1);
+  - `{{e5.p.n_stop_only}}`, `{{e5.e.n_stop_only}}`: `template_fields["e5.p.n_stop_only"]`,
+    `["e5.e.n_stop_only"]`, the runs whose stop epoch moves while their checkpoint does not;
+  - `{{e5.p.n_checkpoint_changed}}`: `readings.P.n_checkpoint_changed` (no `template_fields` key),
+    the runs whose primary checkpoint moves, finals and sweep points;
+  - `{{list: "domain n"}}`: `template_fields["e5.p.domains"]` in T-E5-2 and `["e5.e.domains"]` in
+    T-E5-3, every domain in domain order, zeros included. Each counts `n_changed` per domain, so it
+    goes with `{{e5.p.n_changed}}` or `{{e5.e.n_changed}}`;
+  - `{{e5.p.not_kept}}`: `readings.P.clauses.not_kept`, the affected cells in which an Arm S
+    final's checkpoint moves (e5.py:671 at `d2583f0`);
+  - `{{e5.p.sweep_only}}`: `readings.P.clauses.sweep_only`, the affected cells in which no final's
+    checkpoint moves and an LR-sweep point's truncation does (e5.py:672). The two lists together
+    are the affected cells, `template_fields["e5.p.cells"]` (= `readings.P.affected_cells`);
+  - `{{e5.p.sweep_changed}}`: `readings.P.clauses.sweep_changed`, the affected cells where an
+    LR-sweep point's truncation moves;
+  - `{{e5.val_earlier}}`, `{{e5.val_primary}}`: `template_fields["e5.val_earlier"][c]` and
+    `["e5.val_primary"][c]`, for each cell c of `readings.P.clauses.not_kept`. Each is the mean,
+    over the cell's Arm S finals with a logged top-1 at both checkpoints, of the validation top-1 at
+    the checkpoint Arm S would have selected had it stopped at the earlier epoch, or at the recorded
+    primary, in points;
+  - `{{e5.delta_earlier}}`: `template_fields["e5.delta_earlier"]`, always null;
+  - `{{e5.remeasured}}`: reading G, `template_fields["e5.remeasured"]`, with keys `n_changed`,
+    `n_checkpoint_changed`, `n_stop_only`, `affected_cells` and `domains`. It is written
+    "{{n_checkpoint_changed}} Arm S primary checkpoint(s) move, in {{list: affected_cells}};
+    {{n_changed}} run(s) change their stop epoch or primary checkpoint ({{list: "domain n"}}, from
+    its `domains`)". G exists only when E5 is run with `--fractions-remeasured`. That file has W1's
+    schema (`slug, backbone, stat, share_of_P_step_pct`, with `median` rows) and a row for every one
+    of the 24 Arm S cells, tabular included, or E5 refuses it. It is committed inside the
+    repository, under `docs/paper/exploratory/`, before E5 runs;
+  - `{{e5.gpu_h}}`: from the ledger, not from E5 (`template_fields["e5.gpu_h"]` is always null).
+- **T-E5-1** [E5-P moves no Arm S primary checkpoint: `readings.P.flags_cells` = false]:
+  "Exploratory analysis E5 re-applied the frozen Arm S stop rule to the training logs of every Arm S
+  run, finals and LR-sweep points, with cap_S reduced by each cell's mask-draw share on a
+  performance core (E5-P, the realistic reading). No stop epoch or primary checkpoint changes, so
+  the bias that Arm P's mask draw puts into the compute match is bounded and immaterial on this
+  grid."
+  - *[if `e5.p.n_stop_only` > 0]* — replace "No stop epoch or primary checkpoint changes" with "No
+    primary checkpoint changes; {{e5.p.n_stop_only}} Arm S run(s) would stop earlier on the same
+    checkpoint".
+- **T-E5-2** [E5-P moves some Arm S primary checkpoint: `readings.P.flags_cells` = true]:
+  "Exploratory analysis E5 re-applied the frozen Arm S stop rule to the training logs of every Arm S
+  run, finals and LR-sweep points, with cap_S reduced by each cell's mask-draw share on a
+  performance core (E5-P, the realistic reading). It changes the stop epoch or primary checkpoint of
+  {{e5.p.n_changed}} Arm S run(s) ({{list: "domain n"}}), and moves the primary checkpoint of
+  {{e5.p.n_checkpoint_changed}} of them. In the affected cells where an Arm S final's checkpoint
+  moves, {{list: e5.p.not_kept}}, the primary Δ is biased downward, against Arm P, whatever Δ's
   sign. This is a labelled sensitivity reading: it changes no verdict and does not replace the
   primary Δ."
-  - *[if some affected cell's earlier Arm S checkpoint was kept]* — append "With the earlier Arm S
+  - *[if `readings.P.clauses.not_kept` is empty: every affected cell is sweep-only]* — omit the
+    sentence "In the affected cells where an Arm S final's checkpoint moves, …, whatever Δ's
+    sign."; no direction is stated, and the sweep-only clause below stands alone (E5-review ruling
+    I5 of the template review).
+  - *[if `readings.P.clauses.sweep_only` is not empty]* — append "In {{list: e5.p.sweep_only}},
+    no Arm S final's checkpoint moves; there the bias could act only through the learning-rate
+    choice, and its direction is not established."
+  - *[if some affected cell's earlier Arm S checkpoint was kept]* (unreachable under the 2026-12-03
+    definition; see the dated note in `exploratory-plan.md` §6b) — append "With the earlier Arm S
     checkpoint, Δ is {{list: "cell_id {{e5.delta_earlier}} (primary {{delta}})"}}."
-  - *[if some affected cell's earlier Arm S checkpoint was not kept]* — append "Where the earlier
-    checkpoint was not kept, the proxy is Arm S's validation metric at the earlier stop epoch,
-    read from its training log, with no probe re-run: {{list: "cell_id {{e5.val_earlier}} (at
-    the primary checkpoint {{e5.val_primary}})"}}. A proxy is not a Δ."
-  - *[if a GPU re-measurement was approved and ran]* — append "The mask-draw share was then
-    re-measured on the GPU ({{e5.gpu_h}} GPU-h; {{ledger entry}}): {{e5.remeasured}}. It is
-    reported beside E5-P and changes no verdict."
-- **T-E5-3** (mandatory, with either): "On an efficiency core, the stated upper bound (E5-E),
-  {{e5.e.n_changed}} Arm S run(s) would change ({{list: "domain n"}}). The trainer's threads
-  were observed on performance cores during the grid, so E5-P is the realistic reading
-  (`exploratory-plan.md` §6b)."
+  - *[if some affected cell's earlier Arm S checkpoint was not kept: `readings.P.clauses.not_kept`
+    is not empty]* — append "Where the earlier checkpoint was not kept, the proxy is Arm S's
+    validation top-1 at the checkpoint it would have selected had it stopped at the earlier epoch,
+    read from its training log, with no probe re-run: {{list: "cell_id {{e5.val_earlier}} (at the
+    primary checkpoint {{e5.val_primary}})"}}. A proxy is not a Δ."
+  - *[if some affected cell has `sweep_changed`: `readings.P.clauses.sweep_changed` is not empty]* —
+    append "In {{list: e5.p.sweep_changed}}, the truncation of an LR-sweep point moves earlier. A
+    sweep validates only where it stops, so the value the learning-rate selection would have read
+    there was never computed, and Exploratory analysis E5 cannot say whether the selected rate
+    would change."
+  - *[if a GPU re-measurement was approved and ran: `remeasured.given` is true]* — append "The
+    mask-draw share was then re-measured on the GPU ({{e5.gpu_h}} GPU-h; {{ledger entry}}):
+    {{e5.remeasured}}. It is reported beside E5-P and changes no verdict."
+- **T-E5-3** (mandatory, with either; filled from `template_fields`, reading E): "On an efficiency
+  core, the stated upper bound (E5-E), {{e5.e.n_changed}} Arm S run(s) would change their stop epoch
+  or primary checkpoint ({{list: "domain n"}}). The trainer's threads were observed on performance
+  cores during the grid, so E5-P is the realistic reading (`exploratory-plan.md` §6b)."
+  - *[if `e5.e.n_stop_only` > 0]* — append "Of the {{e5.e.n_changed}} run(s) under E5-E,
+    {{e5.e.n_stop_only}} would stop earlier on the same checkpoint."
 - *Why the direction is stated whatever Δ's sign:* a cap that is too generous lets Arm S train
   longer and select a later checkpoint, which can only help Arm S in expectation. That pushes
   Δ = P − S down, whether Δ is positive (Arm P's advantage looks smaller) or negative (its deficit
-  looks larger). Saying "toward zero" would be true only for a positive Δ.
+  looks larger). Saying "toward zero" would be true only for a positive Δ. The argument needs a
+  final whose checkpoint moves, so the direction is stated only for those cells: in a sweep-only
+  cell the bias could act only through the learning-rate choice (template-review ruling I5,
+  2026-12-03, before any result).
 
 **The as-implemented rules (disclosure; Appendix A).** The scorecard's header lists four rules
 the code applies that neither the pre-registration nor the frozen readings state
@@ -1191,13 +1649,13 @@ supported"; underpowered → "is underpowered"; not_estimable → "is not estima
 | H3 | 4 (T-H3-1 … T-H3-4) | — |
 | H5 | 3 (T-H5-1 … T-H5-3) | 1 per-control template (T-H5-c) |
 | Global gate | 3 (T-GG-1 … T-GG-3) | — |
-| Secondary, exploratory, context | 6 (T-E1-1 … T-E1-4, T-E5-1, T-E5-2) | 7 (T-FE-1, T-RC-1, T-E5-3, T-AI-1, T-CX-1 … 3) |
+| Secondary, exploratory, context | 11 (T-E1-1 … T-E1-4, T-E2-2 … T-E2-6, T-E5-1, T-E5-2) | 12 (T-FE-1, T-RC-1, T-E2-1, 4 per-domain templates (T-E2-d1 … d4), T-E5-3, T-AI-1, T-CX-1 … 3) |
 | Tree | 7 (T-TR-1, 1n, 2 … 6) | — |
 | Held-out confirmation | 2 (T-HO-1, T-HO-2) | — |
 | Abstract | 2 (T-AB-1, T-AB-2) | — |
-| **Total** | **42** | **23** |
+| **Total** | **47** | **28** |
 
-In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 28 unlabelled `*[if …]*` clauses attached to single templates. Task A4 added seven of the latter: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states.
+In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 30 unlabelled ones. *Counting rule:* an unlabelled clause is a list item that begins with `*[if …]*` or `*[otherwise …]*`. The five items whose condition has another form (the global gate's four, on `r_hat`, `flagged` and `discarded_splits`, and §9's `*[else]*`) and the stops are not counted. By this rule there were 22 at `02175a0`; the figures stated earlier (28, then 29 and 32) were never recounted and are withdrawn (fix round 1 of the template review, M4). Task A4 added seven of the 22: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states. Task TV added eight: in phase C, Exploratory analysis E2's dropped-domain clause, which goes with T-E2-3 to T-E2-5; in phase E, T-E5-1's stop-only replacement, T-E5-2's sweep clause and T-E5-3's stop-only clause; in fix round 1, T-E2-1's no-e\* clause, Exploratory analysis E2's domain-set clause, and T-E5-2's sweep-only omission and sweep-only clause.
 
 ---
 
@@ -1212,11 +1670,12 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 | `grid.csv` / `benefit.csv` / `predictors.csv` sha256 | |
 | `diamond_fields.json` sha256 | |
 | re-verification of §1 against the code (if needed, §0.6) | |
-| the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 456537e` over the six analysis files empty (§0.6) | |
+| the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 02175a0` over the six analysis files empty (§0.6; the original pin was `456537e`, re-pinned in §0.9) | |
 | ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | |
 | the framing the tree resolves to: headline (B1, B2 or B6) with its conditionals; B7 if any; chain clauses per domain (B3, B4, B0); H3 framing (B9, B5 or B8) | |
-| E1's script output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
-| E5's script commit and output digest, and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
+| E1's script commit (approved at `18fe632`) and output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
+| Exploratory analysis E2's script commit (approved at `39e5c92`; any other is a stop, §0.6), its `inputs` map (`e2_summary.json`) and the sha256 of its `digest.txt`, or its exit code if it wrote nothing (`exploratory-plan.md` §4) | |
+| E5's script commit; for each E5 run (the first, without `--fractions-remeasured`, after the final scorecard; and, if D26's re-measurement ran, the second, with it) its commit, its `inputs` map (`e5_summary.json`) and its output digest (the sha256 of `digest.txt`, which E5 prints); and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
 | under B1 with the chain held only: the held-out confirmation's amendment (file, commit, filed before the two datasets' first GPU run), its result, its GPU-hours, and the template used (T-HO-1, T-HO-2 (a) or (b)) | |
 
 **Deviations** (one row per reworded sentence; each also gets a gate-ledger line):

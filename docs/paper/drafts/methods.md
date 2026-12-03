@@ -791,29 +791,32 @@ inside the timed step. CUDA events count the time the GPU sits idle while the ho
 P's step waits for the GPU twice before its optimizer step, so the draw barely overlaps GPU work;
 Arm S has no host-side mask work. Arm P's GPU-seconds, and with them cap_S, are therefore inflated
 by the time of the mask draw. A CPU micro-benchmark of the sampler against the pilot's measured
-step times (an engineering measurement that reads no training outcome) bounds the draw at 4.2–7.6 %
-of Arm P's step in the time-series and audio datasets and at most 1.5 % in tabular, so **cap_S is
-up to 8.2 % too generous to Arm S**. That bound assumes the trainer's main thread on a performance
+step times (an engineering measurement that reads no training outcome) bounds the draw at 4.5–7.7 %
+of Arm P's step in the time-series and audio datasets and at most about 1.5 % (1.53 %, Adult b2)
+in tabular, so **cap_S is
+up to 8.3 % too generous to Arm S**. That bound assumes the trainer's main thread on a performance
 core; on an efficiency core the share could reach about 27 %. A placement sample during one Arm P
 run found the trainer's two busiest threads on performance cores in all 30 samples, so the
 performance-core bound is the realistic one and the efficiency-core figure a stated upper bound.
 
 *Which way it pushes.* Extra compute can only add later candidate checkpoints for Arm S, so the
-bias favours Arm S and in expectation lowers Δ = P − S, whatever Δ's sign: in an affected cell the
-primary Δ understates Arm P's advantage, or overstates its deficit. Its size differs across cells,
+bias favours Arm S and in expectation lowers Δ = P − S, whatever Δ's sign: in a cell where a
+final's checkpoint moves, the primary Δ understates Arm P's advantage, or overstates its deficit.
+Where only an LR-sweep point's checkpoint moves, the bias can act only through the learning-rate
+choice, and its direction in that cell is not established. Its size differs across cells,
 so it can also touch H1's within-domain ranks. It needs no GPU to check, because cap_S is read
 only by Arm S's stop test and a smaller cap only stops the same trajectory earlier. Exploratory
 analysis E5, declared before any final result (`exploratory-plan.md` §6b), therefore re-applies
 the frozen stop rule exactly to the training log of every Arm S run, finals and LR-sweep points,
 after P6, with cap_S reduced by each cell's measured mask share under both readings (E5-P, the
 realistic one, and E5-E, the upper bound). It reports per domain how many Arm S runs would change
-their stop epoch or primary checkpoint. For any affected cell it reports Δ recomputed with the
-earlier Arm S checkpoint where that checkpoint was kept; where checkpoint garbage collection did
-not keep it, it reports instead the Arm S validation metric at the earlier stop epoch, read from
-`train_log.csv`, as a labelled proxy, with no probe re-run. *Why a proxy, not a Δ:* a Δ needs the
-earlier checkpoint's probe accuracy, and re-creating that checkpoint would mean re-training. The
-proxy shows how Arm S's validation metric differs at the earlier stop: evidence on the bias's
-direction and rough size, on validation data, not a measured change in the test-set Δ. E5 never changes a verdict and never replaces the primary Δ.
+their stop epoch or primary checkpoint. For each affected cell (one in which the reading moves an
+Arm S primary checkpoint, of a final or of an LR-sweep point) in which a final's checkpoint moves,
+it reports, as a labelled proxy with no probe re-run, Arm S's validation top-1 at the checkpoint it
+would have selected had it stopped at the earlier epoch, beside the same at the recorded primary,
+both from `train_log.csv`. It reports no Δ: a moved checkpoint was never kept, and re-creating it
+would mean re-training. The proxy is evidence on the bias's direction and rough size, on
+validation data, not a measured change in the test-set Δ. E5 never changes a verdict and never replaces the primary Δ.
 The other host work inside the bracket, two synchronisations and the input copy, is shared by
 both arms.
 

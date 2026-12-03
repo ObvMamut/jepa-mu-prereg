@@ -57,7 +57,7 @@ table in Methods §3.
 
 | # | Threat | Main mitigation | Main residual |
 |---|---|---|---|
-| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine; throughput checks and a power guard; no pause inside the GPU-seconds; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; parity needs equal clocks, and laptop thermals broke it in two tabular cells, and it was not checked in four more; Arm P's mask draw makes Arm S's cap up to 8.2 % too generous |
+| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine; throughput checks and a power guard; no pause inside the GPU-seconds; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; parity needs equal clocks, and laptop thermals broke it in two tabular cells, and it was not checked in four more; Arm P's mask draw makes Arm S's cap up to 8.3 % too generous |
 | I2 | The primary checkpoint is selected by a pretext signal | a frozen rule; a recorded review; the fixed-horizon re-read | the re-read has one seed; the arms select asymmetrically; L2 and control C6 can be coupled to an early checkpoint |
 | I3 | The cosine runs to the cap, and the plateau rule truncates it | the same fixed curve for both arms; the fixed-horizon re-read | the primaries are un-annealed, and the re-read is asymmetric |
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
@@ -129,12 +129,16 @@ sampling among them. A later pre-registration pin (A20) put Arm P's per-step mas
 process, and the code draws it inside the timed step. CUDA events count the time the GPU sits
 idle while the host works, and Arm S has no host-side mask work, so Arm P's GPU-seconds, and with
 them Arm S's cap, are inflated by the draw. A CPU micro-benchmark of the sampler against the
-pilot's step times (an engineering measurement) bounds the draw at 4.2–7.6 % of Arm P's step in
-time series and audio and at most 1.5 % in tabular, so the cap is up to 8.2 % too generous to Arm
-S with the trainer on a performance core, and up to about 27 % on an efficiency core. The trainer
+pilot's step times (an engineering measurement) bounds the draw at 4.5–7.7 % of Arm P's step in
+time series and audio and at most about 1.5 % (1.53 %, Adult b2) in tabular, so the cap is up to
+8.3 % too generous to Arm
+S with the trainer on a performance core, and up to about 37 % on an efficiency core (where the
+draw's share reaches about 27 %). The trainer
 was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The
-bias favours Arm S, so in expectation it lowers Δ = P − S whatever Δ's sign: in an affected cell
-the primary Δ understates Arm P's advantage, or overstates its deficit (Methods §4.3.3).
+bias favours Arm S, so in expectation it lowers Δ = P − S whatever Δ's sign: in a cell where a
+final's checkpoint moves, the primary Δ understates Arm P's advantage, or overstates its deficit;
+where only an LR-sweep point's checkpoint moves, the bias can act only through the learning-rate
+choice, and its direction in that cell is not established (Methods §4.3.3).
 
 **Mitigation.**
 
@@ -177,18 +181,21 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
   run, finals and LR-sweep points, after P6, with the cap reduced by each cell's measured mask
   share on a performance core (E5-P, the realistic reading) and on an efficiency core (E5-E, the
   upper bound). It reports per domain how many Arm S runs would change their stop epoch or
-  primary checkpoint. For a cell where any would, it reports Δ recomputed with the earlier Arm S
-  checkpoint where that checkpoint was kept, and otherwise the Arm S validation metric at the
-  earlier stop epoch, read from the training log as a labelled proxy, with no probe re-run
-  (`exploratory-plan.md` §6b). It needs no GPU.
+  primary checkpoint. For each affected cell (one in which the reading moves an Arm S primary
+  checkpoint, of a final or of an LR-sweep point) in which a final's checkpoint moves, it reports,
+  as a labelled proxy with no probe re-run, Arm S's validation top-1 at the checkpoint it would
+  have selected had it stopped at the earlier epoch, beside the same at the recorded primary, both
+  from the training log. It reports no Δ: a moved checkpoint was never kept, and re-creating it
+  would mean re-training (`exploratory-plan.md` §6b). It needs no GPU.
 
 **Not covered.**
 
 - The mask-draw bias is bounded, not removed. The primary Δ keeps it, and exploratory analysis E5
   never changes a verdict. Where E5 finds an Arm S checkpoint that would change, the earlier
-  checkpoint is often not kept (checkpoints are garbage-collected), so its sensitivity read is
-  then the validation-metric proxy, not a Δ, unless a GPU re-measurement is approved. In those
-  cells the text states the direction, fixed in advance: the primary Δ is biased downward,
+  checkpoint is never kept (checkpoints are garbage-collected), so its sensitivity read is the
+  validation-metric proxy, not a Δ; an approved GPU re-measurement re-measures the share, not the
+  Δ. In the cells where a final's checkpoint moves, the text states the direction, fixed in
+  advance: the primary Δ is biased downward,
   against Arm P, whatever Δ's sign. The bias differs across cells, so it can also touch
   within-domain ranks.
 - **Parity under a GPU-second cap needs equal clocks, and laptop thermals broke it in two tabular
