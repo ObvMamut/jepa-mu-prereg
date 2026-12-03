@@ -800,8 +800,10 @@ run found the trainer's two busiest threads on performance cores in all 30 sampl
 performance-core bound is the realistic one and the efficiency-core figure a stated upper bound.
 
 *Which way it pushes.* Extra compute can only add later candidate checkpoints for Arm S, so the
-bias favours Arm S and in expectation lowers Δ = P − S, whatever Δ's sign: in an affected cell the
-primary Δ understates Arm P's advantage, or overstates its deficit. Its size differs across cells,
+bias favours Arm S and in expectation lowers Δ = P − S, whatever Δ's sign: in a cell where a
+final's checkpoint moves, the primary Δ understates Arm P's advantage, or overstates its deficit.
+Where only an LR-sweep point's checkpoint moves, the bias can act only through the learning-rate
+choice, and its direction in that cell is not established. Its size differs across cells,
 so it can also touch H1's within-domain ranks. It needs no GPU to check, because cap_S is read
 only by Arm S's stop test and a smaller cap only stops the same trajectory earlier. Exploratory
 analysis E5, declared before any final result (`exploratory-plan.md` §6b), therefore re-applies
