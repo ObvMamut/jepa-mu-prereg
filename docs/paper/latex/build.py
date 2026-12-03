@@ -83,13 +83,17 @@ class Draft:
 # material by the draft's own headings. They are typeset as the last subsections of
 # Appendix A, the pre-registration appendix they document; §4 ends at §4.6.
 METHODS_APPENDIX = r"^###\s+4\.7\s"
+# The filled results (results.md) end with the template's §8 outputs, which belong to
+# Appendix C. Appendix C has no draft yet, so §5 is typeset up to that heading. The part
+# keeps the name "results-template" because main.tex inputs build/results-template.tex.
+RESULTS_APPENDIX = r"^##\s+Appendix C\b"
 
 PAPER = [
     Draft("abstract", "Abstract", "", kind="abstract"),
     Draft("introduction", "Introduction", "1"),
     Draft("related-work", "Related work", "2"),
     Draft("methods", "Background and pre-registered design", "3", upto=METHODS_APPENDIX),
-    Draft("results-template", "Results", "5", kind="template"),
+    Draft("results-template", "Results", "5", source="results", upto=RESULTS_APPENDIX),
     Draft("discussion", "Discussion", "6"),
     Draft("threats-to-validity", "Threats to validity", "7"),
     Draft("conclusion", "Conclusion", "8"),
@@ -432,7 +436,7 @@ def take_part(draft: Draft, lines: list[str], report: Report | None) -> tuple[li
                 if not c and re.match(pattern, ln)), None)
     if cut is None:
         raise SystemExit(f"{draft.name}: no heading in {draft.file}.md matches /{pattern}/; "
-                         "update METHODS_APPENDIX in build.py")
+                         "update its split pattern in build.py's PAPER table")
     if report is not None:
         where = "before" if draft.upto else "from"
         report.note(draft.name, f"kept the part of {draft.file}.md {where} the heading "
