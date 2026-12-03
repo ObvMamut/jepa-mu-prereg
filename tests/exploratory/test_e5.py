@@ -666,6 +666,9 @@ def test_f0_reproduces_every_fixture_run(tiny, monkeypatch, tmp_path, capsys):
         assert (r["cf_stopped_by"], int(r["cf_stop_epoch"]), _int(r["cf_best_epoch"]),
                 int(r["cf_primary_epoch"])) == want  # fmt: skip
         assert r["changed"] == "False" and float(r["cap_reduced"]) == float(r["cap_s"])
+        # kept from round 0: the stop epoch is epochs_trained, so the two columns now agree
+        assert (r["rec_epochs_trained"], r["cf_epochs_trained"]) == (
+            r["rec_stop_epoch"], r["cf_stop_epoch"])  # fmt: skip
     s = summary_of(out)
     assert s["label"] == "Exploratory (pre-declared 2026-11-30); never a verdict"
     assert s["n_runs"] == s["f0"]["n_reproduced"] == len(truth) == 28
@@ -677,6 +680,7 @@ def test_f0_reproduces_every_fixture_run(tiny, monkeypatch, tmp_path, capsys):
         assert rd["flags_cells"] is False and rd["affected_cells"] == []
         assert rd["template"] == "T-E5-1"
         assert by_domain(rd, "n_runs") == {"ts": 14, "audio": 7, "tab": 7}
+        assert rd["fractions"].startswith(f"docs/paper/exploratory/w1/{e5.READINGS[reading]}: ")
     assert s["readings"]["P"]["d26_flags_cells"] is False
     assert s["template_fields"]["T-E5-1 or T-E5-2"] == "T-E5-1"
     assert "G" not in s["readings"] and s["remeasured"]["given"] is False

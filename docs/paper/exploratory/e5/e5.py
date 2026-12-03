@@ -174,8 +174,10 @@ EXIT_OK, EXIT_MISSING, EXIT_INCONSISTENT = 0, 2, 3
 RUN_COLUMNS = (
     "reading", "run_id", "cell_id", "domain", "kind", "seed", "lr_point", "f_cell", "cap_s",
     "cap_reduced", "spe",
-    "rec_stopped_by", "rec_stop_epoch", "rec_best_epoch", "rec_primary_epoch",
-    "cf_stopped_by", "cf_stop_epoch", "cf_best_epoch", "cf_primary_epoch", "cf_val_known",
+    "rec_stopped_by", "rec_stop_epoch", "rec_epochs_trained", "rec_best_epoch",
+    "rec_primary_epoch",
+    "cf_stopped_by", "cf_stop_epoch", "cf_epochs_trained", "cf_best_epoch", "cf_primary_epoch",
+    "cf_val_known",
     "stop_changed", "primary_changed", "stop_only", "changed", "earlier_ckpt_kept",
     "val_primary", "val_earlier", "val_at_cf_stop_epoch",
 )  # fmt: skip
@@ -649,7 +651,7 @@ def _cell(results: Sequence[RunResult], r: str) -> dict:
     }
 
 
-def _reading(results: Sequence[RunResult], r: str) -> dict:
+def _reading(results: Sequence[RunResult], r: str, source: str) -> dict:
     by_cell: dict[str, list[RunResult]] = {}
     for x in results:
         by_cell.setdefault(x.run.cell_id, []).append(x)
@@ -657,6 +659,7 @@ def _reading(results: Sequence[RunResult], r: str) -> dict:
     cells = {c: _cell(by_cell[c], r) for c in flagged}
     out = {
         "name": READING_NAMES[r],
+        "fractions": f"{source}: {FRACTION_COLUMN} / 100, stat {FRACTION_STAT}",
         **_counts(results, r),
         "by_domain": {d: _counts([x for x in results if x.domain == d], r) for d in DOMAIN_ORDER},
         "flags_cells": bool(flagged),
@@ -716,8 +719,10 @@ def _run_row(x: RunResult, r: str) -> list[str]:
         for v in (
             r, str(x.run), x.run.cell_id, x.domain, x.kind, x.run.seed, x.run.suffix or "",
             x.f[r], x.cap, x.cap * (1.0 - x.f[r]), x.spe,
-            x.f0.stopped_by, x.f0.stop_epoch, x.f0.best_epoch, x.f0.primary_epoch,
-            cf.stopped_by, cf.stop_epoch, cf.best_epoch, cf.primary_epoch, cf.val_known,
+            x.f0.stopped_by, x.f0.stop_epoch, x.f0.epochs_trained, x.f0.best_epoch,
+            x.f0.primary_epoch,
+            cf.stopped_by, cf.stop_epoch, cf.epochs_trained, cf.best_epoch, cf.primary_epoch,
+            cf.val_known,
             x.stop_changed(r), x.primary_changed(r), x.stop_only(r), changed,
             # the earlier stop's primary is a kept, evaluated checkpoint iff it is primary.pt
             (not x.primary_changed(r)) if changed else None,
@@ -756,7 +761,7 @@ def analyse(root: Path, remeasured: Path | None = None) -> tuple[dict, bytes]:
         read += [root / "runs" / rid / n for n in (TRAIN_LOG, SUMMARY_FILE, EVENTS, RUN_CONFIG,
                                                    DERIVED_COPY)]  # fmt: skip
     inputs = {_label(p, root): sha256_file(p) for p in read}
-    readings = {r: _reading(results, r) for r in fractions}
+    readings = {r: _reading(results, r, _label(share_files[r], root)) for r in fractions}
     summary = {
         "analysis": "E5",
         "label": LABEL,
