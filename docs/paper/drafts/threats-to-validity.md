@@ -135,8 +135,10 @@ time series and audio and at most about 1.5 % (1.53 %, Adult b2) in tabular, so 
 S with the trainer on a performance core, and up to about 37 % on an efficiency core (where the
 draw's share reaches about 27 %). The trainer
 was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The
-bias favours Arm S, so in expectation it lowers Δ = P − S whatever Δ's sign: in an affected cell
-the primary Δ understates Arm P's advantage, or overstates its deficit (Methods §4.3.3).
+bias favours Arm S, so in expectation it lowers Δ = P − S whatever Δ's sign: in a cell where a
+final's checkpoint moves, the primary Δ understates Arm P's advantage, or overstates its deficit;
+where only an LR-sweep point's checkpoint moves, the bias can act only through the learning-rate
+choice, and its direction in that cell is not established (Methods §4.3.3).
 
 **Mitigation.**
 

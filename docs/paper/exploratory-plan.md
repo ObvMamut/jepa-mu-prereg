@@ -742,7 +742,7 @@ review).*
   earlier Arm S checkpoint … where that checkpoint was kept" (under **Reported**) cannot occur, and
   E5 reports no Δ.
 
-*E5-review ruling I5 of the template review, 2026-12-03, before any result.* The direction "the
+*Template-review ruling I5, 2026-12-03, before any result.* The direction "the
 primary Δ is biased downward, against Arm P, whatever Δ's sign" is stated only for the flagged
 cells in which an Arm S final's checkpoint moves (E5's `readings.P.clauses.not_kept`). In a cell
 flagged only through an LR-sweep point (`readings.P.clauses.sweep_only`), no final's checkpoint

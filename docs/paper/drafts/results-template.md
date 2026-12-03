@@ -143,7 +143,7 @@ The reviser read no result. `integrate/pre-push` (disclosures r4, E1 at `18fe632
   clause for `domain_sets_differ`; a clause, not a stop, for runs with no e\*; two wording fixes.
 - **Exploratory analysis E5:** a second run when D26's re-measurement runs, and §11 records both;
   T-E5-2 states the bias's direction only where a final's checkpoint moves, and sweep-only cells
-  get "not established" (the E5-review ruling I5 of the template review); label and list fixes.
+  get "not established" (template-review ruling I5); label and list fixes.
 - **§10** recounts the unlabelled clauses by a stated rule; **§11** gains the scripts' commits
   and `inputs` maps.
 
@@ -237,8 +237,9 @@ is an incident: stop and log it.
   one fixed rule, `scorecard.fmt`'s (scorecard.py:683-696 at `02175a0`): 4 decimals; `undefined`
   for an undefined value, which E2's and E5's JSON write as null (`scorecard.fmt` would print a
   null as "—"; here it is `undefined`); counts as integers, with a comma between thousands
-  ("10,000"). E1 writes its numbers already printed by `scorecard.fmt` (`fmt = scorecard.fmt`,
-  e1.py:130 at `18fe632`), so they are copied unchanged. E2 and E5 write full-precision floats
+  ("10,000"). E1 writes its non-integer numbers already printed by `scorecard.fmt`
+  (`fmt = scorecard.fmt`, e1.py:130 at `18fe632`), so they are copied unchanged; its counts are
+  raw integers, printed by the count rule above. E2 and E5 write full-precision floats
   (canonical JSON, 12 significant digits), and the filler prints them by this rule. A state, and so
   the template it selects, comes from the script's code field (`e1.template`;
   `e2.e2b.per_domain[d].reading_l2.code` and `e2.e2b.pooled.reading_c6.code`;
@@ -1465,8 +1466,8 @@ affected cell's earlier checkpoint was never kept.
   Δ = P − S down, whether Δ is positive (Arm P's advantage looks smaller) or negative (its deficit
   looks larger). Saying "toward zero" would be true only for a positive Δ. The argument needs a
   final whose checkpoint moves, so the direction is stated only for those cells: in a sweep-only
-  cell the bias could act only through the learning-rate choice (E5-review ruling I5 of the
-  template review, 2026-12-03, before any result).
+  cell the bias could act only through the learning-rate choice (template-review ruling I5,
+  2026-12-03, before any result).
 
 **The as-implemented rules (disclosure; Appendix A).** The scorecard's header lists four rules
 the code applies that neither the pre-registration nor the frozen readings state
