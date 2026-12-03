@@ -100,6 +100,15 @@ command was run on real data. What was checked:
 §0.6's diff check is re-pinned to `02175a0`, so that any later change to the six files trips the
 stop condition again. §11's fill-record row that names the pin is re-pinned with it.
 
+**Revised 2026-12-03 (task TV, phase C), still before any result.** The reviser read no result
+and ran no script on data. The changes:
+
+- **Exploratory analysis E2** (`exploratory-plan.md` §4; its script
+  `docs/paper/exploratory/e2/e2.py` at `c75c778`) gets fixed sentences, T-E2-1 to T-E2-6 and
+  T-E2-d1 to T-E2-d4.
+- **§0.5** reads `_` in a template's state as a space, as §0.6 and §1.2 do, so that the code's
+  `not_supported` matches the printed "not supported".
+
 ---
 
 ## 0. How to fill this
@@ -141,7 +150,7 @@ is an incident: stop and log it.
 | `{{h1.ci.lo}}`, `{{h1.ci.hi}}` | element 0 and element 1 of a `(lo, hi)` tuple |
 | `{{benefit.csv: rule}}` | a value from the export, by the stated rule, for example a count of rows with `label = ok`. Booleans are spelled `True`/`False`, missing values are empty (`utils.log.format_cell`) |
 | `{{◆name}}` | **not printed.** The code computes it internally, or it follows from printed values. Since D11 (2026-12-01) the scorecard also **exports** it, in `results/diamond_fields.json` under the key `name` (the same name without the ◆, for example `h1.n_high`); the fill is a lookup there. Its derivation rule is in §1.2, the spec of that export. Listed in the report's §3 |
-| `{{◇name}}` | **not computed by any code, and outside the grid.** The template cannot be filled there until the gap is closed. Since `456537e` the only such fields are the held-out confirmation's (`{{◇ho.…}}`, T-HO-1 and T-HO-2): its amendment, filed before the two datasets' first GPU run, fixes its criterion and its code. (The exploratory analyses' fields, `{{e1.…}}` and `{{e5.…}}`, come from their own scripts, which must exist before the fill; §8) |
+| `{{◇name}}` | **not computed by any code, and outside the grid.** The template cannot be filled there until the gap is closed. Since `456537e` the only such fields are the held-out confirmation's (`{{◇ho.…}}`, T-HO-1 and T-HO-2): its amendment, filed before the two datasets' first GPU run, fixes its criterion and its code. (The exploratory analyses' fields, `{{e1.…}}`, `{{e2.…}}` and `{{e5.…}}`, come from their own scripts, which must exist before the fill; §8) |
 | `*[if …]* —` | a conditional clause. It is appended, in the order listed, exactly when its trigger holds. Triggers read field values only. (Written `*[if …]* —`, not `[if …]:`, because a bracket followed by a colon at the start of a list item is a Markdown link-reference definition and disappears from the build.) |
 | `{{Ck}}`, `{{◆deciding_controls}}` in a sentence | printed as "control C1" … "control C6", never a bare Cn: §7 uses C1–C7 for its threats (label hygiene, coordinator 2026-11-30). §7's items are written "threat C1", and the pre-declared exploratory analyses "exploratory analysis E1" … "E4" |
 | \|U\|, f, T_b | the three statistics, named apart (r2 W2): \|U\| = `unstable_count` (H1, H4, H5, the global gate); f = `frac_unstable` (H2); T_b = μ's predictor-side scalar (H3b). "μ" alone names the theory's quantity, never a tested statistic |
@@ -192,7 +201,8 @@ is an incident: stop and log it.
 ### 0.5 Selecting sentences
 
 1. For each hypothesis, read its verdict string from the "Verdicts" table of `scorecard.md`.
-2. Use **the one template whose state equals that string**. Templates are listed in the code's
+2. Use **the one template whose state equals that string**, reading `_` in a state as a space
+   (the code's `not_supported` is printed "not supported"). Templates are listed in the code's
    decision order, so the first match is the code's own answer.
 3. Append every conditional clause whose trigger holds, in the listed order. A clause marked
    **mandatory** is always appended.
@@ -1180,6 +1190,83 @@ none of these is in `scorecard.md`.
   {{e1.ci.hi}}]). Before any result, the filed predictions fixed that on the complete grid, without
   exact ties in d, Δρ̂_E1 cannot exceed 0.096 (`exploratory-plan.md` §3)."
 
+**Exploratory analysis E2: where e\* sits, and whether L2 and control C6 ride on it
+(`exploratory-plan.md` §4).** The reading rule is §4.2's, copied here with its 0.10 margin so
+that the sentences are fixed before the data. The `{{e2.…}}` fields come from its script,
+`docs/paper/exploratory/e2/e2.py` (written at `c75c778` on branch `explore/e2`; its README says
+how to run it). It is run once, on the CPU, after the final scorecard has written `benefit.csv`
+and `predictors.csv`, and its output digest (`digest.txt`) goes in §11. Before it reads any
+Δ_fix, it must reproduce the scorecard's H4 L2 and ρ(|U|, d) per domain, and H5's Δρ̂ for
+control C6 with its paired drop, bit for bit. If that check or an input check fails, it exits
+non-zero and writes nothing: no Exploratory analysis E2 sentence is then filled, and the exit
+code goes in §11.
+- **Fields.** `{{e2.path}}` is the key path `path` in the script's `e2_summary.json`, for
+  example `{{e2.e2b.pooled.delta_c6}}`; `[d]` is a domain key, as in §0.3. The keys and states
+  below are those of `c75c778`; a later version of the script is checked against them before the
+  fill.
+- **States.** Exploratory analysis E2b's states are the script's reading codes: `ge_margin`
+  (δ ≥ 0.10), `within` (strictly between −0.10 and 0.10), `le_minus_margin` (δ ≤ −0.10) and
+  `undefined`. Ties within 10⁻⁹ are settled by `stats.at_least` and `stats.at_most` (RD-B9). The
+  script also writes each reading's sentence, as `text`. The sentences below are the plan's; they
+  differ from `text` only in typography, in naming control C6 (§0.3) and, for `undefined`, in the
+  opening.
+- **Tables.** The e\* table (`e2a_runs.csv`, `e2a_cells.csv`), Exploratory analysis E2b's
+  per-cell values (`e2b_cells.csv`), and its per-domain Spearman of |U| and of control C6 on both
+  endpoints, with n per domain (`e2.e2b.per_domain[d]`), go in Appendix C.
+  None of these is in `scorecard.md`.
+- **Placement.** When tree row 2 or row 4 fires (§9), the Exploratory analysis E2b sentences are
+  also reported beside that row, labelled exploratory. H4's and H5's verdicts stand as computed
+  (`exploratory-plan.md` §4.2).
+- **T-E2-1** (mandatory, first): "Exploratory analysis E2a: Arm P's primary checkpoint e\* is
+  inside or at the end of warm-up (e\* ≤ W_ep) in {{e2.e2a.jepa.n_early}} of
+  {{e2.e2a.jepa.n_runs}} Arm P runs. {{e2.e2a.jepa.n_cells_any_early}} of the
+  {{e2.e2a.jepa.n_cells}} cells have at least one such seed, and
+  {{e2.e2a.jepa.n_cells_all_early}} have all three. For Arm S, whose e\* is the epoch of the best
+  validation accuracy, the counts are {{e2.e2a.sup.n_early}} of {{e2.e2a.sup.n_runs}} runs,
+  {{e2.e2a.sup.n_cells_any_early}} cells with at least one such seed and
+  {{e2.e2a.sup.n_cells_all_early}} with all five. The e\* table (Appendix C) contains no benefit
+  and no μ. It is an engineering fact about the stopping rule, so it has no reading rule."
+  A non-zero `e2.e2a.jepa.n_e_star_undefined` or `e2.e2a.sup.n_e_star_undefined` (a run with no
+  e\*) has no sentence: stop (§0.5, item 4).
+- **T-E2-2** [`e2.e2b.status` = `not_computable`]: "Exploratory analysis E2b is not computable:
+  {{e2.e2b.reason}}." No other Exploratory analysis E2b sentence follows.
+
+**Per-domain sentences of Exploratory analysis E2b** (when `e2.e2b.status` = `computed`; one per
+domain, in domain order). The state is `e2.e2b.per_domain[d].reading_l2.code`. T-E2-d1 to d3
+open with "Exploratory analysis E2b, {{domain}}: on its {{e2.e2b.per_domain[d].n}} cells with
+Δ_fix, L2 is {{e2.e2b.per_domain[d].l2_fix}} at the fixed horizon and
+{{e2.e2b.per_domain[d].l2_0}} at Arm P seed 0's primary checkpoint, so δ_L2 =
+{{e2.e2b.per_domain[d].delta_l2}}." and continue:
+- **T-E2-d1** `ge_margin`: "Consistent with the e\* coupling inflating L2 in that domain."
+- **T-E2-d2** `within`: "No sign, at this resolution, that the coupling drives L2 there."
+- **T-E2-d3** `le_minus_margin`: "The fixed horizon reads a *stronger* link. The coupling does not
+  explain L2 there."
+- **T-E2-d4** `undefined`, alone: "Exploratory analysis E2b, {{domain}}: on its
+  {{e2.e2b.per_domain[d].n}} cells with Δ_fix, L2 is undefined on Δ_fix or on Δ_0 in that
+  domain."
+- Mandatory with each: "In {{e2.e2b.per_domain[d].n_cells_early_any}} of these cells some Arm P
+  seed's e\* is inside or at the end of warm-up, and in
+  {{e2.e2b.per_domain[d].n_cells_early_s0}} seed 0's is."
+
+**Pooled sentence of Exploratory analysis E2b** (when `e2.e2b.status` = `computed`, after the
+per-domain ones). The state is `e2.e2b.pooled.reading_c6.code`. T-E2-3 to T-E2-5 open with
+"Exploratory analysis E2b, pooled: H5's Δρ for control C6 is {{e2.e2b.pooled.delta_rho_fix}} at
+the fixed horizon and {{e2.e2b.pooled.delta_rho_0}} at Arm P seed 0's primary checkpoint, so
+δ_C6 = {{e2.e2b.pooled.delta_c6}}." and continue:
+- **T-E2-3** `ge_margin`: "Consistent with the coupling biasing H5's control C6 comparison
+  against |U|. This is W3's predicted direction: control C6 looks stronger at the early endpoint."
+- **T-E2-4** `within`: "No sign of that bias at this resolution."
+- **T-E2-5** `le_minus_margin`: "The opposite: control C6 looks stronger at the fixed horizon."
+- **T-E2-6** `undefined`, alone: "Exploratory analysis E2b, pooled: H5's Δρ for control C6 has no
+  defined domain on Δ_fix or on Δ_0."
+- *[if `e2.e2b.pooled.dropped_fix` or `e2.e2b.pooled.dropped_0` is not empty, with T-E2-3 to
+  T-E2-5]* — append "On Δ_fix, {{list: e2.e2b.pooled.dropped_fix}} is dropped from both sides of
+  the comparison, and on Δ_0, {{list: e2.e2b.pooled.dropped_0}}."
+- Mandatory with each of T-E2-3 to T-E2-6: "These are single-seed, descriptive reads. Among 6
+  cells, a Spearman change of 0.10 is about two adjacent swaps; among 9 cells, it is about six.
+  W3's mechanism predicts the largest δ_L2 where exploratory analysis E2a flags early e\*. That
+  pattern is reported, not tested. H4's and H5's verdicts stand as computed."
+
 **Exploratory analysis E5: is Arm S's compute cap too generous? (`exploratory-plan.md` §6b, as
 reconciled at `4cd2b77`.)** The reading rule is §6b's, copied here so that the sentences are fixed
 before the data. The `{{e5.…}}` fields come from E5's script, run once after P6 on the training
@@ -1399,13 +1486,13 @@ supported"; underpowered → "is underpowered"; not_estimable → "is not estima
 | H3 | 4 (T-H3-1 … T-H3-4) | — |
 | H5 | 3 (T-H5-1 … T-H5-3) | 1 per-control template (T-H5-c) |
 | Global gate | 3 (T-GG-1 … T-GG-3) | — |
-| Secondary, exploratory, context | 6 (T-E1-1 … T-E1-4, T-E5-1, T-E5-2) | 7 (T-FE-1, T-RC-1, T-E5-3, T-AI-1, T-CX-1 … 3) |
+| Secondary, exploratory, context | 11 (T-E1-1 … T-E1-4, T-E2-2 … T-E2-6, T-E5-1, T-E5-2) | 12 (T-FE-1, T-RC-1, T-E2-1, 4 per-domain templates (T-E2-d1 … d4), T-E5-3, T-AI-1, T-CX-1 … 3) |
 | Tree | 7 (T-TR-1, 1n, 2 … 6) | — |
 | Held-out confirmation | 2 (T-HO-1, T-HO-2) | — |
 | Abstract | 2 (T-AB-1, T-AB-2) | — |
-| **Total** | **42** | **23** |
+| **Total** | **47** | **28** |
 
-In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 28 unlabelled `*[if …]*` clauses attached to single templates. Task A4 added seven of the latter: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states.
+In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 29 unlabelled `*[if …]*` clauses attached to single templates. Task A4 added seven of the latter: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states. Task TV (phase C) added one more, Exploratory analysis E2's dropped-domain clause, which goes with T-E2-3 to T-E2-5.
 
 ---
 
@@ -1424,6 +1511,7 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 | ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | |
 | the framing the tree resolves to: headline (B1, B2 or B6) with its conditionals; B7 if any; chain clauses per domain (B3, B4, B0); H3 framing (B9, B5 or B8) | |
 | E1's script output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
+| Exploratory analysis E2's script commit and output digest (`digest.txt`), or its exit code if it wrote nothing (`exploratory-plan.md` §4) | |
 | E5's script commit and output digest, and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
 | under B1 with the chain held only: the held-out confirmation's amendment (file, commit, filed before the two datasets' first GPU run), its result, its GPU-hours, and the template used (T-HO-1, T-HO-2 (a) or (b)) | |
 
