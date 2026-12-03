@@ -78,14 +78,17 @@ Writes (into ``--out``, never inside ``--root``'s inputs)
 ``e2a_runs.csv``, ``e2a_cells.csv``, ``e2b_cells.csv``, ``e2_summary.json`` (canonical JSON,
 ``utils.hashing.canonical_json``: floats at 12 significant digits, an undefined value is null; the
 CSVs keep every float exactly, ``utils.log.format_cell``) and ``digest.txt`` (the sha256 of each,
-``sha256sum`` format). The summary's ``inputs`` pins every file E2 read: ``results.csv``,
+``sha256sum`` format). The summary's ``inputs`` pins every input file E2 read (the prereg
+manifest that checks ``predictions-v1.csv`` aside): ``results.csv``,
 ``cells.csv``, ``benefit.csv``, ``predictors.csv`` and ``predictions-v1.csv`` by their sha256,
-and three families of per-run files by ``n_files`` and the sha256 of their ``sha256sum``-format
+and four families of files by ``n_files`` and the sha256 of their ``sha256sum``-format
 manifest (``utils.hashing.write_sha256_manifest``'s lines and digest, computed in memory):
 ``train_summaries`` and ``run_configs`` (E2a's ``runs/{run_id}/train_summary.json`` and
-``configs/runs/{run_id}.yaml``) and ``loader_run_files`` (every file the scorecard's loader read
-under ``runs/``). No timestamp and no absolute path enters an output, so the same inputs give
-the same bytes.
+``configs/runs/{run_id}.yaml``), ``loader_run_files`` (every file the scorecard's loader read
+under ``runs/``) and ``backbone_recipes`` (``configs/backbones/{bb}.yaml``, against which
+``read_run_config`` checks every run config). Files are named by their path under
+``--root``, even behind a symlink. No timestamp and no absolute path enters an output, so
+the same inputs give the same bytes.
 
 Exit codes: 0 written; 2 a required input is missing or ``--out`` points into the inputs; 3 the
 faithfulness check failed (nothing written); an inconsistent input raises (exit 1, traceback).
@@ -114,6 +117,7 @@ from jepa_mu.analysis import benefit, frozen, robustness, scorecard, secondary, 
 from jepa_mu.analysis.benefit import CellInput
 from jepa_mu.analysis.frozen import DOMAIN_ORDER
 from jepa_mu.analysis.g3_cost import P_SEEDS, S_SEEDS
+from jepa_mu.runner.plan import parse_run_id
 from jepa_mu.runner.resolve import read_run_config
 from jepa_mu.train.optim import warmup_epochs
 from jepa_mu.train.stopping import patience_for
@@ -727,10 +731,10 @@ def e2b(inputs: scorecard.Inputs, runs: Sequence[Mapping]) -> tuple[dict, list[d
 def _manifest(paths: Iterable[Path], root: Path) -> dict:
     """One fingerprint for a family of files: ``n_files`` and the sha256 of their
     ``sha256sum``-format manifest (``<sha256>  <path relative to root>`` lines sorted by path,
-    duplicates collapsed), byte for byte what ``utils.hashing.write_sha256_manifest`` writes and
-    returns, computed in memory."""
-    root = Path(root).resolve()
-    rel = {Path(p).resolve().relative_to(root).as_posix(): Path(p) for p in paths}
+    duplicates collapsed), the lines and digest ``utils.hashing.write_sha256_manifest`` gives,
+    computed in memory. Names are lexical paths under ``root`` (every path is built from it):
+    a symlinked ``runs/`` or file is named where E2 read it, never where it resolves to."""
+    rel = {Path(p).relative_to(root).as_posix(): Path(p) for p in paths}
     text = "".join(f"{sha256_file(rel[name])}  {name}\n" for name in sorted(rel))
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     return {"n_files": len(rel), "manifest_sha256": digest}
@@ -780,7 +784,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     named = ("results.csv", "cells.csv", "benefit.csv", "predictors.csv")
     sources = [*(root / "results" / n for n in named), frozen.PREDICTIONS]
-    runs_dir, ids = (root / "runs").resolve(), [r["run_id"] for r in runs]
+    runs_dir, ids = root / "runs", [r["run_id"] for r in runs]
+    # every run config read (the loader's and E2a's) is checked against its frozen recipe
+    recipes = sorted({parse_run_id(i).backbone for i in (*inputs.runs, *ids)})
     summary = {
         "analysis": "E2",
         "label": LABEL,
@@ -791,7 +797,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             "train_summaries": _manifest((runs_dir / i / "train_summary.json" for i in ids), root),
             "run_configs": _manifest((root / "configs" / "runs" / f"{i}.yaml" for i in ids), root),
             "loader_run_files": _manifest(
-                (q for q in inputs.sources if runs_dir in Path(q).resolve().parents), root
+                (q for q in inputs.sources if runs_dir in Path(q).parents), root
+            ),
+            "backbone_recipes": _manifest(
+                (root / "configs" / "backbones" / f"{b}.yaml" for b in recipes), root
             ),
         },
         "faithfulness": check,

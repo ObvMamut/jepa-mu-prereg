@@ -877,6 +877,22 @@ def test_the_early_flag_compares_through_rd_b9(grid, monkeypatch):
 
 
 @pytest.mark.slow
+def test_runs_behind_a_symlink_give_the_same_outputs(run, grid, tmp_path):
+    """``runs/`` a symlink to another disk: every file is named by its path under ``--root``, so
+    E2 writes the same bytes as from the plain root (the manifests never resolve out of it)."""
+    root, _ = grid
+    copy = tmp_path / "root"
+    shutil.copytree(root, copy)
+    shutil.move(copy / "runs", tmp_path / "disk2")
+    (copy / "runs").symlink_to(tmp_path / "disk2", target_is_directory=True)
+    out = tmp_path / "out"
+    assert e2.main(["--root", str(copy), "--out", str(out)]) == 0
+    _, plain = run
+    for n in (*e2.OUTPUTS, e2.DIGEST):
+        assert (out / n).read_bytes() == (plain / n).read_bytes(), n
+
+
+@pytest.mark.slow
 def test_outputs_digest_and_determinism(run, grid, tmp_path, monkeypatch):
     rc, out = run
     assert rc == 0
@@ -897,6 +913,7 @@ def test_outputs_digest_and_determinism(run, grid, tmp_path, monkeypatch):
         "train_summaries",
         "run_configs",
         "loader_run_files",
+        "backbone_recipes",
     }
     root, inputs = grid
     for name in ("results.csv", "cells.csv", "benefit.csv", "predictors.csv"):
@@ -908,6 +925,10 @@ def test_outputs_digest_and_determinism(run, grid, tmp_path, monkeypatch):
         "train_summaries": [root / "runs" / i / "train_summary.json" for i in run_ids],
         "run_configs": [root / "configs" / "runs" / f"{i}.yaml" for i in run_ids],
         "loader_run_files": [p for p in inputs.sources if (root / "runs") in p.parents],
+        # read_run_config checks every run config against its frozen recipe (_backbone_block)
+        "backbone_recipes": [
+            root / "configs" / "backbones" / f"{b}.yaml" for b in ("b1", "b2", "b3")
+        ],
     }
     for key, paths in families.items():
         digest = write_sha256_manifest(paths, root, tmp_path / f"{key}.sha256")

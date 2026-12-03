@@ -84,20 +84,29 @@ CUDA_VISIBLE_DEVICES= uv run --frozen --offline --no-sync python -I \
 | `e2_summary.json` | canonical JSON: `inputs` (below), the faithfulness check, the E2a counts, and E2b per domain and pooled, with each reading's code and the plan's sentence |
 | `digest.txt` | the sha256 of each file above, in `sha256sum` format |
 
-The summary's `inputs` pins every file E2 read:
+The summary's `inputs` pins every input file E2 read:
 
 - `results.csv`, `cells.csv`, `benefit.csv`, `predictors.csv` and `predictions-v1.csv`, each by
   its sha256;
-- three families of per-run files, each by `n_files` and `manifest_sha256`, the sha256 of their
-  `sha256sum`-format manifest (`<sha256>  <path under --root>` lines sorted by path, exactly what
+- four families of files, each by `n_files` and `manifest_sha256`, the sha256 of their
+  `sha256sum`-format manifest (`<sha256>  <path under --root>` lines sorted by path, the format
   `utils.hashing.write_sha256_manifest` writes; computed in memory, not written):
   - `train_summaries`: E2a's `runs/{run_id}/train_summary.json`, one per final;
   - `run_configs`: E2a's `configs/runs/{run_id}.yaml`, one per final;
   - `loader_run_files`: every file the scorecard's loader read under `runs/` (`config.yaml`,
-    Arm P's `train_summary.json` and `mediators.jsonl`, the attentive `eval/primary.json`).
+    Arm P's `train_summary.json` and `mediators.jsonl`, the attentive `eval/primary.json`);
+  - `backbone_recipes`: `configs/backbones/{bb}.yaml`, the frozen recipes `read_run_config`
+    checks every run config against.
 
-To check a fill record against a root, recompute the manifests with
-`write_sha256_manifest(paths, root, out)` and compare the digests.
+The names are the paths E2 read under `--root`, never resolved: if `runs/` (or a file in it)
+is a symlink to another disk, the manifest still says `runs/...`, and the digest is the same as
+from a plain copy. One file read is not pinned here: the prereg manifest that
+`frozen.load_predictions` checks `predictions-v1.csv` against (`predictions-v1.csv` itself is).
+
+To check a fill record against a root, recompute a manifest's digest with
+`write_sha256_manifest(paths, root, out)`. That function resolves each path, so it needs the
+files physically under `root`. Behind a symlink, hash the sorted lines
+`<sha256>  <path under --root>` instead, which is what E2's `_manifest` does.
 
 No timestamp and no absolute path enters an output, so the same inputs give the same bytes.
 
