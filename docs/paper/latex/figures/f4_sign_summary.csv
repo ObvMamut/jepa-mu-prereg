@@ -1,0 +1,4 @@
+domain,panel,status,ba,ba_ci_lo,ba_ci_hi,note
+ts,0,excluded edge,nan,nan,nan,excluded: resolvable cells: none; or all one true sign (edge rule; no score)
+audio,1,excluded edge,nan,nan,nan,excluded: resolvable cells: none; or all one true sign (edge rule; no score)
+tab,2,excluded edge,nan,nan,nan,excluded: resolvable cells: none; or all one true sign (edge rule; no score)
