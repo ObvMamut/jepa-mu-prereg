@@ -3071,4 +3071,152 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
 - **Open items carried forward:**
   - Relevance paragraphs: none required. Of the 3 new hits (all q8; world-model planning or control methods), 0 are μ-bridge and 0 are transplant-benefit-prediction hits (the executor's read of the abstracts). q1–q7 return the same ids at the same versions as on 2026-12-02, and 2610.02344 is still v1.
 
-<!-- Next: Entry 22 — after the P6 gate: the D11 export (review, make check), the merges of p6-run and fix/diamond-export, P7, the push and its receipt, the results-template re-verification and its push, and the final scorecard; or the first failure. -->
+## Entry 22 — After the P6 gate: D11, the merges, P7, the exploratory scripts E1/E2/E5, the results template re-verified, the fourth push, then the final scorecard (2026-12-03)
+
+
+- **Event:** carrying out the P6-gate rulings (Entry 21: "Pass: D11, merge, P7, push"; "Verify, push, then run")
+- **Date (UTC):** 2026-12-03, about 09:30Z to 17:15Z on the laptop clock, plus GitHub's push receipt at 17:00:37Z (GitHub time).
+  - **Clock.** The laptop clock was 363 s slow at 09:20:48Z and 357 s slow at 15:35:52Z, against the `Date` header of `api.github.com`, and 358 s slow at 16:54:28Z, just before the push. Every "Z" below is laptop time unless it says GitHub.
+- **Decided by:**
+  - **The user**, in Entry 21: D11, the merges, P7, the template re-verification, the push before the scorecard, and the scorecard itself.
+  - **Me (the controller), from about 11:30Z,** under the user's instruction "im going away so for the next 5 hours do not ask me any questions". My rulings are listed below.
+- **Evidence:**
+  - `git log 02175a0^..main`, and the branches pushed (listed under the push)
+  - the `make check` logs and the review files, kept in the controller's workspace
+  - `runs/p7a-console.log`, `runs/p7a.exit`
+  - the push receipt, archived with sha256s
+  - `results/scorecard.md` and the four exports, with their sha256s below
+- **Outcome:**
+  1. **D11 (the ◆ export), on `fix/diamond-export`.**
+     - **Commits:** `b41b83c`, then fix round `c219f93`.
+     - **Review** (independent): approve with fixes, 0 Critical / 4 Important / 8 Minor. All fixes applied; re-review: approve.
+     - **The controller's red-green check** (`-k diamond`, using the test file from `c219f93`): 15 failed on the code at `e9f3519`, 15 passed at `c219f93`.
+     - **Export-only:** it writes `results/diamond_fields.json` (14 keys) on the final path only. No verdict, no byte of `scorecard.md` and no byte of the other exports changes.
+  2. **Merges into `main`,** all `--no-ff` under the user's identity, all clean:
+     - `728799e`: `p6-run`;
+     - `8e96935`: `fix/diamond-export`;
+     - `02175a0`: `paper/related-work-r4`, which puts arXiv:2611.39709 and 2611.40608 in related work (Entry 19) and re-counts R9 at 152. Review: approve with fixes, all applied in `dac10b9`.
+     - **Checks at `02175a0`:** MANIFEST-v1, v1.1 and v1.2 show 0 failures. **`make check` PASSED** (10:06–10:35Z): ruff clean, 264 files formatted, 2,536 passed, 3 deselected, rc 0.
+  3. **P7** (`configs/queues/p7a.csv`, one uncharged CPU row) **ran at `02175a0` on `main`.**
+     - **The GPU was busy.** At about 10:43Z another project's process (a text-to-speech job) held the GPU, with the EC clamp at 20 W. It was left untouched.
+     - **The launch.** P7's row is CPU-only: the queue hides the GPU (`queue.py:885-900`). So the controller skipped the launcher's GPU cool-down and 35 W AC waits and started `runqueue` directly at 10:49:52Z.
+     - **The queue's own preflight PF10 refused** while the other process held the GPU ("GPU busy", transient; it re-checks every 300 s). The frozen preflight was not bypassed.
+     - **The run.** The re-check at 10:54:59Z passed. Attempt 1 ended with exit 0 at 10:55:07Z (8 s; "ok counted=False → done"; "every row done"); `runs/p7a.exit` = 0.
+     - **No tracked file changed,** so there is no records commit.
+  4. **The exploratory scripts, written and tested on synthetic fixtures before any result** (exploratory-plan §3, §4, §6b; D25). Each was written by an implementer in its own worktree and reviewed independently. None was run on the real repository.
+     - **E1** (`explore/e1`: `e9947d5`, `435dc53`, `0792f9e`, `18fe632`; 31 tests).
+       - **Finding (confirmed by the review):** on the complete grid, 2,712 of H5's 10,000 bootstrap replicates have |U| and n_modes concordant in every domain. E1's one-sided bound is therefore ≤ 0 for any benefit data, and its reading can only be T-E1-2.
+       - **H5's confirmatory controls are not structurally decided:** C1–C4 0 %, C5 0.71 %. C6 is not a P0 fact.
+       - **Ruling:** see 1 below.
+     - **E2** (`explore/e2`: `c75c778`, `68e9fa3`, `39e5c92`; 59 tests). It reproduces H4's L2/ρ and H5's Δρ for control C6 bit for bit on a fixture.
+     - **E5** (`explore/e5`: `b1ca174`, `0b7259f`, `b3d392e`, `a00ac24`, `8b0f11a`, `d2583f0`; 49 tests). It mirrors the trainer's stop rule, checked against real trainer re-runs in 8 scenarios.
+       - `b3d392e` also corrects the pinned W1 figures in Methods and Threats: up to 8.3 % (was 8.2 %), with a dated erratum under plan §6b.
+       - **Rulings:** I1–I4, T1, T2; see 2 below.
+  5. **The paper branches.**
+     - **`paper/disclosures-r4`** (`813881d` … `e6c77b8`, five rounds) adds:
+       - the incident table through P6;
+       - threat I1's Arm S cap and clock finding;
+       - Methods §4.3.3 "How the stop rules fired, as run";
+       - Appendix A.4.4's smoke defects.
+
+       The fact-check review found 0 Critical and 2 Important, all fixed. Interim-number guard: 0 hits. The LaTeX build gives 155 pages, rc 0.
+  6. **The results template, re-verified before any result** (`paper/template-reverify`: `25f64bc`, `2219053`, `04c352e`, `95a37f6`, `d9f016b`, `f70d4de`, `86a84d8`, `db09ffb`, `2dde9ad`).
+     - **Phase B.**
+       - All 12 hunks to the six analysis files between `456537e` and `02175a0` were classified: 3 docstring-only, 5 named-constant, 4 export-only (D11), and **0 that could change a verdict**.
+       - §1's verdict inventory was re-checked entry by entry.
+       - §0.6's stop condition was re-pinned to `02175a0`, keeping the original pin in a parenthetical, and §0.9 logs the re-verification.
+     - **Phases C–E.**
+       - Fixed sentences for E2.
+       - E1's dated clarification in exploratory-plan §3 and the template.
+       - E5's rulings in the template and in plan §6b.
+       - A single number-printing rule for E1, E2 and E5.
+     - **Independent review:** needs fixes, 1 Critical / 6 Important / 9 Minor.
+       - The Critical: Methods and Threats still described E5's superseded proxy.
+       - All were fixed. The re-review left 1 Important (threats' direction sentence), which was fixed in `2dde9ad`.
+  7. **Integration** (`integrate/pre-push`, built while `main`'s HEAD was frozen during P7):
+     - `cc73cd5`: disclosures r4;
+     - `83b0a2f`: E2;
+     - `fe01f00`: E1;
+     - `6c99ac8`: the template branch, which carries E5 and the one conflict, the threats I1 row, resolved as the disclosures wording with 8.2 → 8.3 %.
+
+     Manifests: 0 failures. **`make check` at `6c99ac8` PASSED** (16:13–16:54Z): ruff clean, 267 files formatted, 2,675 passed, 3 deselected, rc 0, no warning lines.
+  8. **`main` fast-forwarded** from `02175a0` to `6c99ac8` in the main checkout, with no queue running.
+     - MANIFEST-v1, v1.1 and v1.2: 0 failures.
+     - The six analysis files are unchanged since `02175a0`, so the template's §0.6 diff is empty. `src/`, `configs/` and `prereg/` are also unchanged since `02175a0`.
+  9. **Fourth push.** GitHub receipt **17:00:37Z GitHub time** (the activity API):
+     - `main` e9f3519..6c99ac8;
+     - the new branches `p6-run` → `dc974bb`, `fix/diamond-export` → `c219f93`, `paper/related-work-r4` → `dac10b9`, `paper/disclosures-r4` → `e6c77b8`, `explore/e1` → `18fe632`, `explore/e2` → `39e5c92`, `explore/e5` → `d2583f0`, and `paper/template-reverify` → `2dde9ad`.
+     - **Pre-push checks.**
+       - The repository is private.
+       - The 46 new commits all have author and committer ObvMamut, with 0 attribution trailers.
+       - Every pushed branch is an ancestor of `main`, and `main` fast-forwards `origin/main`.
+       - The largest new blob is 2.5 MB (`results/gpu_log_all.csv`).
+     - **The receipt files' sha256** (`sha256sum -c`: 10/10 OK). The activity log is `activity.http` `bafc56e2e43e31bd648462d9150f18c53a4f7b26eb2b0ae99de4ac831c622d6c`, and `ref-main.json` is `837f52a1a9bb6195f35f7719729c0cf5e3db15880d692a1b3540a757055d660a`. Nine `ref-*.json` files are archived, one per branch.
+     - **So GitHub dates the results template, its re-verification and the scripts E1, E2 and E5 before any final result.**
+  10. **The final scorecard,** run once in the main checkout at `6c99ac8`. The command was `CUDA_VISIBLE_DEVICES= nice -n 10 uv run --frozen --offline --no-sync python -I -m jepa_mu.analysis.scorecard` (template §0.2 step 1, plus `--offline --no-sync`).
+      - **Timing.** It ran 16:55:01–16:58:43Z laptop, which is about 17:00:59Z GitHub, 22 s after the push receipt. Exit 0.
+      - **It wrote five files.** No tracked file changed. Their sha256 (template §0.2 step 2):
+        - `results/scorecard.md` `83d3f94a1ab8e342b202ebefa32139787eb7e7f036c1bc1fbfef25d4356701f0`
+        - `results/grid.csv` `9a204dcd70f9785e94c6dd3b801533d1303f80a4c475625ce59d70b66456167c`
+        - `results/benefit.csv` `06f57f1d064309e473127c813dd263c176527ca20592a28e8fb37bf1de892737`
+        - `results/predictors.csv` `14b3329ddbda9b11a8cc82152ae43729d9df8c261c682f967c8309a55166688a`
+        - `results/diamond_fields.json` `089c7944a72d0c7ff7f9c5bcb259c352cba573fc31f099f6b0f1e2ba5a2e8d5b`
+      - **Inputs** (as the scorecard prints them): `results.csv` sha256 `bbdbe6b17de1…`, `cells.csv` `b7e6e0027102…`.
+      - **Template §0.6 stop conditions at this run:**
+        - the scorecard did not refuse;
+        - the six analysis files are unchanged since `02175a0`;
+        - `deciding_controls.h5` is `falsified`, which equals H5's printed verdict;
+        - tree row 4 does not hold, so its controls check does not arise.
+        - Guards, UNRESOLVED markers and the E1, E2 and E5 conditions are checked at the fill.
+      - **The verdicts, as printed:**
+        - **H1 (confirmatory): falsified.** ρ_pooled 0.2089, 95 % CI [−0.0107, 0.6233]. ρ_dom: ts 0.4667, audio −0.7143, tab 0.5667.
+        - **H2 (confirmatory): underpowered.** 19 sign-resolvable cells (12 needed). No domain was scored: all three are "excluded (edge)", because every resolvable cell has the same true sign, Δ < 0.
+        - **H3: falsified.** The main-effect share is 0.2203, 95 % CI [0.0000, 0.6735]. The interaction (σ²_bc) has a share of 0.7797. H3b mismatches in all three domains.
+        - **H4: scoping null.** L1 and L2 fail in all three domains.
+        - **H5: falsified.** The closest control is C5: one-sided 90 % bound −0.2188, Δρ̂ −0.0567. The deciding controls are C1, C2, C3, C5 and C6.
+        - **Global gate:** below 0.7 (ρ_global −0.0930).
+        - **Anchor OK:** no.
+        - **frac_unstable_eq:** no verdict (pooled ρ 0.2446).
+      - **Decision tree** (05 §8.1):
+        - "Mixed / tabular unresolvable" → a scoped-validity map, with no new runs;
+        - "H3 interaction-dominated" → a theory-native structural negative, with no new runs.
+        - The scoping-null row does not apply: anchor OK is false.
+      - **The confirmatory family {H1, H2} does not pass,** so the abstract claims no positive result (pr:1933-1944).
+      - **Benefit, as a fact of the grid:** 23 of 24 cells have Δ = P − S < 0. The one positive cell, forda b3 at +1.44 points, is not resolvable. Three cells are budget-censored, Arm S at the cap in every seed: audiomnist b1, pendigits b1 and sc35 b1.
+      - **Records commit:** the five files, as written.
+- **Controller rulings** (my calls, each with its reason and the cost if it is wrong):
+  1. **E1 is kept and disclosed, not redesigned.** It gets a dated pre-result clarification, and the template's T-E1-2 gets a mandatory clause.
+     - *Why:* D25 binds us to the declared analyses. E1 is exploratory, and disclosing before the data is the honest minimum.
+     - *Cost if wrong:* a redesigned E1 would now be post hoc, and would be labelled so.
+  2. **E5's readings, all dated 2026-12-03 before any result:**
+     - **I1:** the stop epoch is `epochs_trained`.
+     - **I4:** a cell is flagged iff the realistic reading moves an Arm S primary checkpoint (a final or a sweep point). This selects T-E5-1 or T-E5-2 and is D26's trigger.
+     - **I2:** the proxy is the validation top-1 at the checkpoint Arm S would have selected.
+     - **I3:** reading G, a re-measured share.
+     - **T1, T2:** the template clauses (T1) and the re-measurement schema (T2).
+     - **Template-review I5:** the direction sentence covers only the cells where a final's checkpoint moves.
+     - *Why:* only a moved checkpoint can move Δ, and E5 shows a direction only through a moved final.
+     - *Cost if wrong:* D26 fires less often, and the sentences are weaker than they might have been. Neither is wrong.
+  3. **E2 gets fixed sentences** from plan §4 before the push. Its undeclared column `delta_fix_minus_delta_0` was dropped (D25).
+  4. **P7 skipped the launcher's GPU waits.**
+     - *Why:* its only row is CPU-only, and the queue's frozen PF10 still guarded the GPU.
+     - *Cost if wrong:* none observed. PF10 waited for the GPU anyway.
+  5. **Merges went through an integration branch** while P7 froze `main`'s HEAD. `main` then fast-forwarded to it after `make check` passed there.
+  6. **Three two-decimal values in threat I1's clock table match the interim-number guard list by coincidence.** They are S/P SM-clock ratios computed from the MHz values in the same rows. The reviewer confirmed this, and they were kept.
+- **Commit / tag:** this entry's commit. It relies on the commits named above.
+- **Open items carried forward:**
+  - **The user:** push the records commit and this entry (not pushed; the approved push was the pre-result one).
+  - E1, E2 and E5 on the real root (E5 once; a second time only under D26);
+  - the figures;
+  - the template fill (§11);
+  - D26's GPU re-measurement, only if `readings.P.d26_flags_cells` is true (≤ 2 GPU-h, user-approved);
+  - amendment 2 (held-out confirmation), only under B1 with the chain held;
+  - the weekly scoop by 2026-12-10;
+  - the paper pass:
+    - the 7.6 % leftovers in Methods and Threats;
+    - the threat label "E2" colliding with exploratory E2;
+    - the D11 R3 docstring nit;
+    - the "Who is who" naming that build.py drops;
+    - D13 at submission.
+
+<!-- Next: Entry 23 — the exploratory analyses E1, E2 and E5 on the real root, the figures and the template fill; or the first failure. -->
