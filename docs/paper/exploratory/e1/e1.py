@@ -104,6 +104,7 @@ from jepa_mu.analysis.benefit import CellInput
 from jepa_mu.analysis.frozen import AID, B_MAIN, DOMAIN_ORDER
 from jepa_mu.analysis.robustness import CI_PCTL, CONTROLS, H5_BOUND_PCTL
 from jepa_mu.analysis.stats import N_P
+from jepa_mu.runner.resolve import ConfigError
 from jepa_mu.utils.hashing import canonical_json, sha256_file, write_sha256_manifest
 from jepa_mu.utils.log import atomic_write_bytes
 
@@ -512,8 +513,17 @@ def main(argv: Sequence[str] | None = None, *, b: int | None = None) -> int:
             runs_root=root / "runs",
             configs=root / "configs",
         )
-    except FileNotFoundError as e:  # M1: a per-run file (config.yaml, train_summary.json, ...)
+    except FileNotFoundError as e:  # M1: a per-run train_summary.json or eval/primary.json
         print(f"e1: refusing: required input missing: {e.filename}", file=sys.stderr)
+        return 2
+    except ConfigError as e:
+        # M1 (fix round 2): a missing per-run config.yaml reaches here as resolve._load's
+        # ConfigError("no config file …"), raised from None over the FileNotFoundError, which stays
+        # its __context__. Any other ConfigError (a malformed config) is the scorecard's own
+        # refusal and propagates.
+        if not isinstance(e.__context__, FileNotFoundError):
+            raise
+        print(f"e1: refusing: required input missing: {e.__context__.filename}", file=sys.stderr)
         return 2
     scorecard._require_complete_runs(inputs)  # the final scorecard refuses partial runs; so does E1
     md_bytes = md_path.read_bytes()

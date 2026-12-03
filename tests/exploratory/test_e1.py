@@ -440,11 +440,13 @@ def test_main_refuses_a_scorecard_that_is_a_directory(grid, tmp_path):
     assert not (tmp_path / "o").exists()
 
 
-def test_main_refuses_a_missing_run_file(grid, rendered_md, tmp_path):
-    """Fix round 1 (M1): a missing per-run file is a missing input: exit 2, nothing written."""
+@pytest.mark.parametrize("name", ["train_summary.json", "config.yaml", "eval/primary.json"])
+def test_main_refuses_a_missing_run_file(grid, rendered_md, tmp_path, name):
+    """Fix rounds 1 and 2 (M1): a missing per-run file is a missing input: exit 2, naming it,
+    nothing written. ``config.yaml`` reaches E1 as ``resolve.ConfigError`` (fix round 2)."""
     root = _root_copy(grid, tmp_path / "root", rendered_md)
-    gone = next(p for p in sorted((root / "runs").glob("*-jepa-s0")) if p.is_dir())
-    gone = gone / "train_summary.json"
+    run = next(p for p in sorted((root / "runs").glob("*-jepa-s0")) if p.is_dir())
+    gone = run / name  # a grid seed-0 primary: it has all three files
     gone.unlink()
     rc, _, err = _main("--root", root, "--out", tmp_path / "o")
     assert rc == 2 and str(gone) in err

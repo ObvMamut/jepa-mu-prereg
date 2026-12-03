@@ -66,7 +66,8 @@ Exit codes:
 - `ROOT/results/results.csv`, `ROOT/results/cells.csv`, `ROOT/runs/*/` and `ROOT/configs/`. These
   are read by `scorecard.load_inputs`, exactly as the final scorecard reads them. Partial runs are
   refused, as the final scorecard refuses them. A missing per-run file (`config.yaml`,
-  `train_summary.json`, `eval/primary.json`) exits 2.
+  `train_summary.json`, `eval/primary.json`) exits 2 and names the file. A missing
+  `mediators.jsonl` is the scorecard's own refusal: exit 1, no `e1.json`.
 - `prereg/predictions-v1.csv`: `unstable_count` (|U|) and `n_modes`, as filed, sha256-checked by
   `frozen.load_predictions`.
 - The final scorecard's `scorecard.md` (see `--scorecard`), required.
