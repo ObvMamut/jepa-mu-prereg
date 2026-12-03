@@ -790,6 +790,9 @@ def test_counts_cells_and_the_trainer_agree(tiny, monkeypatch, tmp_path, capsys)
     assert tf["e5.val_earlier"] == {"adult__b1": proxy["val_earlier"]}
     assert tf["e5.val_primary"] == {"adult__b1": proxy["val_primary"]}
     assert tf["e5.remeasured"]["n_checkpoint_changed"] == 0 and tf["e5.gpu_h"] is None
+    # G's domains count the runs that change, like e5.p.domains and e5.e.domains
+    assert tf["e5.remeasured"]["domains"] == by_domain(g, "n_changed") == {
+        "ts": 3, "audio": 0, "tab": 0}  # fmt: skip
     # every input under the root is pinned by sha256
     for rel in ("results/cell_budgets.csv", "configs/runs/p2-adult-b1-sup-s0.yaml",
                 "configs/derived/p2-adult-b1-sup-s0.json", "configs/backbones/b1.yaml",

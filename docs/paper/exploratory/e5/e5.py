@@ -694,7 +694,7 @@ def _template_fields(readings: dict) -> dict:
         keys = ("n_changed", "n_checkpoint_changed", "n_stop_only", "affected_cells")
         remeasured = {
             **{k: g[k] for k in keys},
-            "domains": {d: g["by_domain"][d]["n_checkpoint_changed"] for d in DOMAIN_ORDER},
+            "domains": domains(g),
         }
     not_kept = p["clauses"]["not_kept"]
     return {
