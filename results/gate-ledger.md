@@ -2798,4 +2798,96 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
     - Two hits go to related work: arXiv:2611.39709 and arXiv:2611.40608.
     - The narrow queries (q1, q2, q4, q5, q6, q7) are unchanged from 2026-12-01, and 2610.02344 is still v1.
 
-<!-- Next: Entry 20 — after the P5 gate: the merges (fix/figure-captions 2720def, paper/drafts-r3 bd88388), make check, the P6 smoke, the P6 launch and the third push's receipt; or P6's first failure. -->
+## Entry 20 — After the P5 gate: two merges, `make check`, the P6 smoke (failed once on a harness defect, fixed on `p6-run`, passed), P6 run to completion (6 of 6 rows), third push (2026-12-02 to 2026-12-03)
+
+- **Event:** carrying out the P5-gate ruling (Entry 19, "Pass, merge, P6, push")
+- **Date (UTC):** 2026-12-02 22:45Z to 2026-12-03 07:12Z on the laptop clock, plus GitHub's push receipt at 00:14:34Z (GitHub time)
+  - **Clock.** The laptop clock was 354 s slow at 2026-12-02T22:43:08Z and **355 s slow** at 2026-12-03T00:08:40Z, measured against the `Date` header of `api.github.com`. Every "Z" below is laptop time unless it says GitHub.
+- **Decided by:** the user (Entry 19), for the merges, the smoke, the launch and the push. The controller made one ruling, on the failed smoke: see "Controller rulings".
+- **Evidence:**
+  - `git log aa37131..417348c` (main and `p6-run`)
+  - the `make check` logs, kept in the controller's workspace
+  - `results/smoke/p6.json` (pass), `results/smoke/p6-e9f351943b90-FAILED.json`
+  - `runs/p6-smoke-console.log`, `runs/p6-smoke-console.e9f3519-FAILED.log`, `runs/p6-smoke.exit.e9f3519-FAILED`
+  - `runs/p6a-console.log`
+  - the push receipt, archived with sha256s in the controller's workspace
+- **Outcome:** **done. P6 ran at `417348c` on branch `p6-run` and finished: 6/6 rows, queue exit 0, 2026-12-03 07:12:38Z.**
+  1. **The merges**, in the ruled order, with `--no-ff`, under the user's identity:
+     - `ef20847`: `fix/figure-captions` at `2720def`;
+     - `e9f3519`: `paper/drafts-r3` at `bd88388`.
+     Both merged cleanly, as the trial merges had predicted.
+  2. **Checks on the merged head** `e9f3519`, before the smoke:
+     - **Manifests.** MANIFEST-v1, v1.1 and v1.2 have 0 `sha256sum -c` failures.
+     - **Environment.** `tools/env_baseline.py` shows fingerprint `b53193c155ca`, which matches the baseline of 2026-11-20T19:26:25Z. `uv.lock` and `pyproject.toml` were unchanged by the merges.
+     - **`make check` PASSED** (22:45–23:05Z): ruff clean, 263 files formatted, pytest 2519 passed, 3 deselected, rc 0.
+  3. **P6 smoke #1 at `e9f3519`: FAILED** (23:08Z, after a cool-down to CPU 47 °C and GPU 46 °C, on AC at 35 W).
+     - **Both shapes failed.** cifar100 b1 and b3 jepa crashed in child 2 with `ValueError: horizon.hfix continues an Arm P run past its plateau rule to the epoch cap: it needs Arm P, plateau_stop and no max_steps (C G-6)`.
+     - **The GPU resume-determinism and SDPA bitwise checks passed.**
+     - **Root cause: a smoke-harness defect, not a P6 defect.**
+       - `runner.smoke` based each shape on its first train row, and the smoke cuts that run's horizon with `max_steps` (`runner.run.smoke_config`).
+       - `train/loop.py` (C G-6) refuses `horizon.hfix` together with `max_steps`.
+       - P2–P5 list their sweep points first (no `hfix`), so their smokes never met this. P6 has no sweep rows, so its first row is seed 0's continuing final, which has `hfix: true`.
+       - The real P6 rows carry no `max_steps`, and P5's seed-0 finals ran the same `hfix` path to completion.
+       - No test covered a phase without sweep rows.
+     - **The failed record** is kept as `results/smoke/p6-e9f351943b90-FAILED.json`. Its 6 budget rows are kept in `results/budget.csv`.
+  4. **The fix, on the new branch `p6-run`** (= `main` `e9f3519` + 3), following Entry 7's precedent (P1 smoke #1 failed on a test defect; the fix went on `p1-run` with `main` untouched).
+     - **The commits:**
+       - `7c3e732`: a shape's base run is its first row without `horizon.hfix`, with regression tests. The tests were red at `e9f3519` and green after.
+       - `584cf34`: docstring only, from the review's nits.
+       - `dd07d05`: the skip is a preference, not a refusal. Explained below.
+     - **The independent review of `7c3e732`** (a sonnet reviewer): approve with nits. It verified:
+       - the diagnosis;
+       - that `base_run_id` is read only for printing (`g3.phase_smoked` reads only `pass` and `device`);
+       - that the p6 s0 and s1 configs differ only in `hfix`, `run_id` and `seed`;
+       - that P1–P5's base runs are unchanged.
+     - **`make check` at `584cf34` FAILED:** 3 tests in `tests/monitor/test_monitor_weekly.py`. The cause was the controller's extra refusal for a shape whose every row has `hfix`. `smoke_shapes` also prices the projection's smoke term (`analysis.g3.remaining_smoke_h`), and those tests' scratch P6 queue holds seed 0 only. `dd07d05` drops the refusal and restores the edited test byte for byte. No smoke ran at `7c3e732` or `584cf34`.
+     - **`make check` at `dd07d05` PASSED** (23:39Z–23:59Z): ruff clean, 263 files formatted, 2521 passed (+2 new tests), 3 deselected, rc 0.
+     - **What the smoke proves now.** P1–P5's base runs are identical to their recorded smokes (50/18/6/6/18 shapes). P6's base runs are seed 1. No smoke exercises the `hfix` continuation itself; the real seed-0 finals do. The smoke's docstring says so.
+  5. **P6 smoke #2 at `dd07d05`: PASSED** (00:01:57Z → 00:04:39Z, rc 0).
+     - **Start conditions.** It began after a cool-down to CPU 47 °C and GPU 46 °C, on AC at 35 W.
+     - **Shapes.** cifar100 b1 jepa s1 trained 31.7 s, peak VRAM 1.02 GiB. cifar100 b3 jepa s1 trained 41.0 s, peak VRAM 1.82 GiB. Each was killed mid-run and resumed, with 1 attention_kernel determinism warning each, and its probe was finite.
+     - `determinism_gpu` passed (59.1 s); `sdpa_bitwise` passed (12.9 s, 2 of 2 shapes bitwise ok).
+     - **Records commit `417348c`** (insertions only): `results/smoke/p6.json`, the FAILED record, `results/budget.csv` (+13 rows over both smokes) and `results/gpu_log_all.csv` (+12 rows).
+     - **Pruned** under the standing rule (Entry 15): the passing smoke's 28 `.pt` files, 1.9 GB; `runs/smoke/p6-dd07d05d2d14` is now 2.9 MB. The failed smoke's directory `runs/smoke/p6-e9f351943b90` (1.4 GB, 20 `.pt`) is kept: the standing rule covers passing smokes, and pruning P1's failed smoke directory was the user's call.
+  6. **P6 launched** at 00:07:07Z at `417348c` on `p6-run`: `tools/runqueue.py --queue configs/queues/p6a.csv --lid inhibit`, 6 rows (CIFAR-100 anchor, b1 and b3 × seeds 0–2).
+     - **Conditions at launch.** A cool-down to CPU 47 °C and GPU 47 °C, AC on at 35 W, a clean tree, and the laptop's rear raised (D28 A).
+     - **The guard.** `grid-guard.sh p6a 168` was armed right after the launch. Its selectors were dry-run against the live processes: queue python pid 29689, trainer process group 29882.
+     - The first row, `p6-cifar100-b1-jepa-s0`, launched at 00:07:10Z: 34.7 W of 35, 1522 MHz, 100 % utilisation.
+  7. **Third push** (approved in Entry 19). GitHub receipt **00:14:34Z GitHub time** (the activity API):
+     - `main` 3583f69..e9f3519;
+     - new branches `fix/figure-captions` → `2720def` and `paper/drafts-r3` → `bd88388`.
+     - **Pre-push checks.** The repository is private. All 11 new commits on `main` have author and committer ObvMamut, with 0 attribution trailers. The largest new blob is 2.3 MB (`results/gpu_log_all.csv`).
+     - **The receipt files' sha256:**
+       - `activity.http` `e0eba43ef0ffb84aff1f65d1002ed9a6c2219c16984b3fb86a68bcf7ec4a1d29`
+       - `ref-main.json` `2eac81ec9932481db460df67ed16e62475e5c90492ae4680586f0d0bce8812c9`
+       - `ref-fix_figure-captions.json` `989fa8daa9ab42df8fa1441c0777e7c22eedc1cadabad1b5aec9764a7d4d83ae`
+       - `ref-paper_drafts-r3.json` `27c3ec2bc634db07ad73fbccc3d37a6d7b1b4b3f0bbeb4d9dc84b2e7b08ff5a3`
+       `sha256sum -c` was re-run at P6's end (07:13Z): 4/4 OK.
+     - **`p6-run` was not pushed.** It was not part of the approved push, and merging it into `main` is the user's call.
+  8. **P6 ran to completion without incident.** The queue started at 00:07:07Z and printed "every row done" at 07:12:38Z (7 h 05 min); `runs/p6a.exit` = 0, and the guard exited when the queue did.
+     - **All 6 rows finished on attempt 1.** There were 0 relaunches, 0 throughput halts and 0 guard stops.
+     - **Stop reasons as designed.** Seed 0 of each shape ran to the epoch cap under `horizon.hfix` (200 epochs; b1 8,104 s, b3 11,176 s). Seeds 1–2 stopped on the plateau rule at epoch 30 (1,261–1,727 s each).
+     - **Throughput:** 6 checks, ratio 1.028–1.119 (median 1.030); none below the 0.75 halt line.
+     - **Thermal** (`gpu_log.csv`, busy = utilisation ≥ 50 %):
+       - 0 busy samples at ≤ 21 W (no EC clamp) and 0 samples off AC;
+       - 0 % SW and 0 % HW thermal slowdown in every run;
+       - GPU max 75 °C, median 73 °C, median 34.8 W.
+       The raised rear (D28 A) held for the whole phase.
+     - **GPU time:** 20,134 GPU-s (5.59 GPU-h) over the 6 rows, against about 30 h planned (05 §5, "P6 — anchor"). The plateau stop of seeds 1–2 accounts for the difference.
+     - The P6 gate (Entry 21) follows.
+- **Controller rulings:**
+  1. **Fix the smoke harness on a branch and smoke again at the fix commit, instead of holding P6 for the user.** This follows Entry 7 (P1 smoke #1 failed on a test defect, was fixed on `p1-run`, and smoke #2 passed at the fix).
+     - The defect sat in the smoke's choice of a base run. The training code and every P6 config are untouched, so the frozen set is unaffected; `runner/smoke.py` is in no manifest.
+     - The fix was reviewed, and `make check` passed at the smoke commit.
+     - Cost if wrong: P6 ran overnight at a commit the user had not seen. The merge of `p6-run` stays the user's call, and the 3 commits are small and reviewed.
+- **Records:** `results/smoke/p6.json`, `results/smoke/p6-e9f351943b90-FAILED.json`, `runs/p6-smoke-console*.log`, `runs/p6a-console.log`; the controller's progress ledger and push receipt.
+- **Commit / tag:** "ledger: entry 20 — after the P5 gate: merges, P6 smoke (harness fix on p6-run), P6 launch and end, third push". It relies on `aa37131` (Entry 19), `ef20847`, `e9f3519`, `7c3e732`, `584cf34`, `dd07d05` and `417348c`.
+- **Open items carried forward:**
+  - **The user:**
+    - merge `p6-run` into `main` (3 commits: the smoke fix, its docstring, the preference correction);
+    - prune the failed smoke directory `runs/smoke/p6-e9f351943b90` (1.4 GB).
+  - P6 to its gate (05 §5.5).
+  - After the analysis merge (open since Entry 17): regenerate the scorecard exports and the figures, and re-verify the results template.
+  - Before P7: the "◆" export (D11).
+
+<!-- Next: Entry 21 — the P6 gate (05 §5.5): completeness, audit flags, variance, budget, thermal, the gate-day scoop sweep; the user's call on P7, the p6-run merge and the push. -->
