@@ -1,0 +1,1 @@
+{"deciding_controls":{"controls":["C1","C2","C3","C5","C6"],"h5":"falsified"},"h1.low_domains":["audio"],"h1.n_high":1,"h1.n_low":1,"h2.as_filed":{"audio":false,"tab":false,"ts":false},"h2.below_domains":[],"h2.fals_domains":[],"h2.n_scored":0,"h2.res":{"audio":6,"tab":8,"ts":5},"h3.n_match":0,"h3.n_mismatch":3,"h4.med_failing":["audio","tab"],"h4.not_holding":[],"n_sd_above":2}
