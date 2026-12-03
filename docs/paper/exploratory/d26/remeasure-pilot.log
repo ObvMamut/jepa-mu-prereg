@@ -1,0 +1,7 @@
+d26: sc35__b3 (p4-sc35-b3-jepa-s0): starting; estimate 138 s, charged so far 0 s of 7200 s
+d26: sc35__b3: median share 5.288 % (mask 12.229 ms of a 228.87 ms bracket); 81 s charged
+d26: cell             share%  step/final  clock/final  T start/busy/end C
+d26: sc35__b3          5.288       0.888        1.213  54/69/68
+d26: warning: 1 measured steps drew their masks on an E-core
+d26: 1 of 24 grid cells measured into /home/mamut/all/programming/JEPA-RESEARCH/docs/paper/exploratory/d26/out; charged 81.4 GPU-s (0.023 GPU-h) of the 2 GPU-h cap; the trainer's own bracketed seconds inside it: 50.7 s
+d26: wrote fractions_remeasured.csv, steps_raw.csv, summary.csv, env.json; digest.txt sha256 509399202dd07e1de3e2178c0d3530025d6ff9f0cdddf3bde75f4226b29a11ff

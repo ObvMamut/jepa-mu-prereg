@@ -1,0 +1,74 @@
+d26: adult__b1 (p5-adult-b1-jepa-s0): starting; estimate 88 s, charged so far 81 s of 7200 s
+d26: adult__b1: median share 1.352 % (mask 1.035 ms of a 76.12 ms bracket); 28 s charged
+d26: adult__b2 (p5-adult-b2-jepa-s0): starting; estimate 79 s, charged so far 109 s of 7200 s
+d26: adult__b2: median share 2.063 % (mask 1.111 ms of a 53.73 ms bracket); 22 s charged
+d26: adult__b3 (p5-adult-b3-jepa-s0): starting; estimate 88 s, charged so far 131 s of 7200 s
+d26: adult__b3: median share 0.923 % (mask 0.755 ms of a 81.86 ms bracket); 30 s charged
+d26: audiomnist__b1 (p3-audiomnist-b1-jepa-s0): starting; estimate 137 s, charged so far 161 s of 7200 s
+d26: audiomnist__b1: median share 5.429 % (mask 11.753 ms of a 215.63 ms bracket); 74 s charged
+d26: audiomnist__b2 (p3-audiomnist-b2-jepa-s0): starting; estimate 117 s, charged so far 236 s of 7200 s
+d26: audiomnist__b2: median share 5.679 % (mask 9.433 ms of a 166.28 ms bracket); 64 s charged
+d26: audiomnist__b3 (p3-audiomnist-b3-jepa-s0): starting; estimate 138 s, charged so far 299 s of 7200 s
+d26: audiomnist__b3: median share 4.379 % (mask 10.079 ms of a 230.67 ms bracket); 84 s charged
+d26: elecdev__b1 (p2-elecdev-b1-jepa-s0): starting; estimate 89 s, charged so far 383 s of 7200 s
+d26: elecdev__b1: median share 6.112 % (mask 4.420 ms of a 72.31 ms bracket); 26 s charged
+d26: elecdev__b2 (p2-elecdev-b2-jepa-s0): starting; estimate 82 s, charged so far 409 s of 7200 s
+d26: elecdev__b2: median share 6.435 % (mask 3.198 ms of a 50.06 ms bracket); 22 s charged
+d26: elecdev__b3 (p2-elecdev-b3-jepa-s0): starting; estimate 88 s, charged so far 431 s of 7200 s
+d26: elecdev__b3: median share 5.534 % (mask 4.302 ms of a 77.00 ms bracket); 30 s charged
+d26: forda__b1 (p2-forda-b1-jepa-s0): starting; estimate 113 s, charged so far 460 s of 7200 s
+d26: forda__b1: median share 7.699 % (mask 9.957 ms of a 128.25 ms bracket); 44 s charged
+d26: forda__b2 (p2-forda-b2-jepa-s0): starting; estimate 104 s, charged so far 504 s of 7200 s
+d26: forda__b2: median share 7.682 % (mask 7.467 ms of a 98.30 ms bracket); 35 s charged
+d26: forda__b3 (p2-forda-b3-jepa-s0): starting; estimate 122 s, charged so far 539 s of 7200 s
+d26: forda__b3: median share 7.047 % (mask 9.736 ms of a 137.38 ms bracket); 47 s charged
+d26: helena__b1 (p5-helena-b1-jepa-s0): starting; estimate 100 s, charged so far 586 s of 7200 s
+d26: helena__b1: median share 1.077 % (mask 1.203 ms of a 110.74 ms bracket); 40 s charged
+d26: helena__b2 (p5-helena-b2-jepa-s0): starting; estimate 89 s, charged so far 626 s of 7200 s
+d26: helena__b2: median share 1.034 % (mask 0.880 ms of a 85.25 ms bracket); 33 s charged
+d26: helena__b3 (p5-helena-b3-jepa-s0): starting; estimate 100 s, charged so far 659 s of 7200 s
+d26: helena__b3: median share 0.975 % (mask 1.178 ms of a 119.99 ms bracket); 45 s charged
+d26: jannis__b1 (p5-jannis-b1-jepa-s0): starting; estimate 127 s, charged so far 704 s of 7200 s
+d26: jannis__b1: median share 0.671 % (mask 1.380 ms of a 204.55 ms bracket); 61 s charged
+d26: jannis__b2 (p5-jannis-b2-jepa-s0): starting; estimate 114 s, charged so far 764 s of 7200 s
+d26: jannis__b2: median share 0.766 % (mask 1.178 ms of a 153.45 ms bracket); 50 s charged
+d26: jannis__b3 (p5-jannis-b3-jepa-s0): starting; estimate 131 s, charged so far 814 s of 7200 s
+d26: jannis__b3: median share 0.726 % (mask 1.482 ms of a 203.86 ms bracket); 65 s charged
+d26: pendigits__b1 (p2-pendigits-b1-jepa-s0): starting; estimate 108 s, charged so far 879 s of 7200 s
+d26: pendigits__b1: median share 4.846 % (mask 3.993 ms of a 82.19 ms bracket); 28 s charged
+d26: pendigits__b2 (p2-pendigits-b2-jepa-s0): starting; estimate 90 s, charged so far 907 s of 7200 s
+d26: pendigits__b2: median share 4.160 % (mask 2.379 ms of a 57.13 ms bracket); 23 s charged
+d26: pendigits__b3 (p2-pendigits-b3-jepa-s0): starting; estimate 92 s, charged so far 930 s of 7200 s
+d26: pendigits__b3: median share 2.900 % (mask 2.396 ms of a 84.01 ms bracket); 30 s charged
+d26: sc35__b1 (p4-sc35-b1-jepa-s0): starting; estimate 139 s, charged so far 960 s of 7200 s
+d26: sc35__b1: median share 5.927 % (mask 12.888 ms of a 216.66 ms bracket); 73 s charged
+d26: sc35__b2 (p4-sc35-b2-jepa-s0): starting; estimate 117 s, charged so far 1033 s of 7200 s
+d26: sc35__b2: median share 5.238 % (mask 8.579 ms of a 164.08 ms bracket); 61 s charged
+d26: cell             share%  step/final  clock/final  T start/busy/end C
+d26: sc35__b3          5.288       0.888        1.213  54/69/68
+d26: adult__b1         1.352       0.904        1.187  59/68.5/64
+d26: adult__b2         2.063       0.893        1.228  64/69/65
+d26: adult__b3         0.923       0.884        1.260  65/69.5/67
+d26: audiomnist__b1    5.429       0.936        1.140  67/72/67
+d26: audiomnist__b2    5.679       0.956        1.086  67/72/69
+d26: audiomnist__b3    4.379       0.956        1.051  69/73/69
+d26: elecdev__b1       6.112       0.956        1.097  69/73.5/69
+d26: elecdev__b2       6.435       0.945        1.070  69/73/69
+d26: elecdev__b3       5.534       0.967        1.110  69/73/68
+d26: forda__b1         7.699       0.948        1.089  68/73/69
+d26: forda__b2         7.682       0.943        1.133  69/74/69
+d26: forda__b3         7.047       0.920        1.198  69/74/70
+d26: helena__b1        1.077       0.936        1.089  69/74/69
+d26: helena__b2        1.034       0.951        1.095  68/74/69
+d26: helena__b3        0.975       0.945        1.067  69/74/70
+d26: jannis__b1        0.671       1.040        0.911  70/75/70
+d26: jannis__b2        0.766       0.981        1.070  70/74/72
+d26: jannis__b3        0.726       0.962        1.063  71/74/69
+d26: pendigits__b1     4.846       0.918        1.138  68/72/69
+d26: pendigits__b2     4.160       0.895        1.148  69/72/67
+d26: pendigits__b3     2.900       0.887        1.190  67/72/68
+d26: sc35__b1          5.927       0.885        1.226  68/71.5/67
+d26: sc35__b2          5.238       0.904        1.183  67/72/69
+d26: warning: 14 measured steps drew their masks on an E-core
+d26: 24 of 24 grid cells measured into /home/mamut/all/programming/JEPA-RESEARCH/docs/paper/exploratory/d26/out; charged 1094.3 GPU-s (0.304 GPU-h) of the 2 GPU-h cap; the trainer's own bracketed seconds inside it: 693.2 s
+d26: wrote fractions_remeasured.csv, steps_raw.csv, summary.csv, env.json; digest.txt sha256 773787c82f19d46ca614e3a42904e6b0392413dd3b4f42500b2dbe3696cc9f9a
