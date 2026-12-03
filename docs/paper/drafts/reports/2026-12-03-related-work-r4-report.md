@@ -56,3 +56,19 @@ Titles, authors, versions and dates come from the verify XML: both papers are v1
 - Full texts were not read; each sentence rests on the fetched abstract.
 - The addendum (`related-work-addendum-2026-11-30.md`) still says 133 as the historical record; not edited.
 - The grid-claim search footnote (2026-11-30) was not re-run; out of scope.
+
+## Fix round 1
+
+Review: `.superpowers/sdd/2026-11-19-phase3-grid-stack/review-rw-r4.md` (APPROVE WITH FIXES, 0
+Critical, 2 Important, 4 Minor). All six applied. The Entry 19 ruling the reviewer could not check
+is confirmed by the coordinator ("Two hits go to related work: arXiv:2611.39709 and
+arXiv:2611.40608", gate ledger ~l. 2798); the draft text already says so.
+
+| Finding | Change |
+|---|---|
+| I1 | §2.2 (`related-work.md`, SupplyChain-JEPA sentence): "a measured benefit" replaced by "a measured gain over a conventional baseline in one domain. Its abstract does not say the baseline is an un-pretrained (scratch) arm, and it states no prediction of the gain." |
+| I2 | §2.6 footnote: "on the same keywords" removed. The footnote now gives today's regex and case setting (title and abstract, case-sensitive: `\bLLMs?\b\|language model\|agent\|\bVLMs?\b\|vision[- ]language\|\bGPT`) and says the 2026-11-30 count of 80 used an unrecorded regex, so 80 and 88 are not comparable. "Most" in the body still holds: 88 of 152 is 58% (92 case-insensitive). |
+| M1 | §2.5: the invariance claim is scoped to "across three models on one encoder family". |
+| M2 | §2.5: "a reference of the same kind" became "plays a similar role", and Arm R is glossed ("the random-initialisation arm of Methods §4.3.1 (the encoders at step 0, never trained)"). |
+| M3 | The string sent was the bracketed `submittedDate:[… TO …]` form (the shell variable held brackets, sent through `--data-urlencode`). arXiv echoes it with quotes in the feed title and link, so this is its normalisation. A fresh call today (max_results=1, scratch only, not saved) with the bracketed string echoed the quoted form again and returned totalResults 152. The footnote's bracketed string stands. |
+| M4 | The §2.6 body line (was 106 characters) is re-wrapped, and the `references.bib:3` header comment is split to two lines. |
