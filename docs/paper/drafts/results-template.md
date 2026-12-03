@@ -89,10 +89,10 @@ flowchart LR
 
 | Step | Command (repository root, after P7) | Produces | Fields it supplies |
 |---|---|---|---|
-| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv` (scorecard.py:1610-1618) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field |
-| 2 | `sha256sum results/scorecard.md results/{grid,benefit,predictors}.csv` | four digests | written into the §11 fill record before anything is copied |
+| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv`, `results/diamond_fields.json` (scorecard.py:1676-1687) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field; every `{{◆…}}` field, from `diamond_fields.json` (§1.2) |
+| 2 | `sha256sum results/scorecard.md results/{grid,benefit,predictors}.csv results/diamond_fields.json` | five digests | written into the §11 fill record before anything is copied |
 | 3 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I tools/figures.py --in results --out <DIR> --root .` (branch `paper/figures`, once merged) | F2–F8: CSVs plus pgfplots snippets | the figures. It refuses unless the exports regenerate byte-identically, so the figures and the sentences come from one grid |
-| 4 | only for a field marked ◆ whose printed value cannot settle it (§0.4) | the full-precision `Verdicts` object | see §0.4 |
+| 4 | only for a field marked ◆ whose printed value cannot settle it (§0.4); superseded for the ◆ fields by `results/diamond_fields.json` (§1.2) | the full-precision `Verdicts` object | see §0.4 |
 
 The scorecard is run **once** on the final grid (05 §8.1: "evaluated once, after P7"). If it is
 run again, the digests in step 2 must match. A different digest means the inputs changed. That
@@ -141,6 +141,9 @@ is an incident: stop and log it.
 
   A comparison is never re-implemented by hand: it always goes through the `stats` tie-aware
   helper that the verdict itself used (named in §1).
+  Superseded for the ◆ fields by `results/diamond_fields.json` (§1.2). If a hand count ever differs
+  from it, the export is authoritative and the difference means a hand error or files from
+  different runs: check the step-2 digests.
 - **Per-cell values** are copied from the scorecard's "Per-cell benefit" and "Signs and
   resolvability" tables (also 4 dp). They come from `benefit.csv` only when the scorecard does not
   print them.
@@ -258,6 +261,11 @@ domain order. The export applies each rule below to the full-precision values wi
 own tie helpers, so the §0.4 re-read for a value that sits on a threshold is no longer needed for
 these fields. `deciding_controls` is an object, `{"h5": <H5's verdict>, "controls": [...]}`, so
 that the list says which of the two rules below produced it; `controls` is empty when H5 passes.
+Every `{{◆deciding_controls}}` placeholder, every `∈ ◆deciding_controls` trigger and the §0.6 and
+T-TR-4 comparison read `deciding_controls.controls`; `deciding_controls.h5` must equal the printed H5
+verdict (a cross-check). The keys are flat top-level names that contain a dot (read
+`obj["h1.n_high"]`, not a nested `obj["h1"]["n_high"]`), and `h2.res[d]` and `h2.as_filed[d]` read
+`obj["h2.res"][d]` and `obj["h2.as_filed"][d]`.
 
 | Field | Rule (with the tie helper the verdict uses) | Code that computes it internally |
 |---|---|---|
@@ -1202,6 +1210,7 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 | scorecard commit | |
 | `scorecard.md` sha256 | |
 | `grid.csv` / `benefit.csv` / `predictors.csv` sha256 | |
+| `diamond_fields.json` sha256 | |
 | re-verification of §1 against the code (if needed, §0.6) | |
 | the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 456537e` over the six analysis files empty (§0.6) | |
 | ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | |
