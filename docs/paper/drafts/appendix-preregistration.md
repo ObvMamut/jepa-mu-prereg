@@ -6,7 +6,11 @@ CL2): §A.8 maps the paper's internal pointers to their sources. A third, on 202
 P6 gate, adds the P6 smoke defect to §A.4.4 (Entry 20). A fourth, the same day, brings §A.1.2's
 gate table, §A.4.5's status and §A.6's delegation record through Entry 21. A fifth applies the
 investigator's rulings D14 and D15 (Entry 17): the controller's name, in "Who is who" and §A.6,
-and the paraphrase of Entry 7's message.
+and the paraphrase of Entry 7's message. A sixth applies an independent fact-check, which is
+kept outside the repository and listed in
+`docs/paper/drafts/reports/2026-12-03-disclosures-r4-report.md` ("Round 5"). It dates the push
+statements of §A.1.2, §A.2 and §A.4.5 to `main` at `02175a0`, and adds Entry 17's controller
+rulings to §A.6.
 This appendix is the paper's account of *when* each prediction, rule
 and choice was fixed, and of how a reader can check it. It holds no benefit, correlation or sign
 result, and none of the numbers from the two read-only interim reports (§A.5).
@@ -89,8 +93,8 @@ cannot contain the hash of the commit that adds it (ledger header, "Hashes").
 | **Amendment 2 approved and filed** | **Entries 17, 18** | **2026-12-01**, approval 08:47:55Z | **`9edd1b3`** (09:01:26Z) | **`prereg-v1.2`**, tag object `c2a2aa0e…`, tagger date 09:01:26Z | **pushed with `main` at `3583f69`; received 09:40:14Z (Entry 18)** |
 | P5 smoke; P5 starts | Entry 18 | 2026-12-01, smoke 09:24:41Z–09:32:57Z at `de92d61`; queue launch 09:33:33Z | `3583f69` (09:33:15Z) | — | `main`'s head in that push, received 09:40:14Z (Entry 18) |
 | **Phase gate P5** | **Entry 19** | **2026-12-02**, ruling ≈ 22:42Z | `aa37131` (22:44:55Z); Entry 18 is `aa89cd8` (22:27:07Z) | — | both ancestors of `e9f3519`, received 2026-12-03T00:14:34Z (Entry 20) |
-| P6 smoke, two attempts; P6 starts | Entry 20 | 2026-12-02 23:08Z, smoke #1 at `e9f3519`, failed; 2026-12-03 00:01:57Z–00:04:39Z, smoke #2 at `dd07d05`; queue launch 00:07:07Z | `417348c` (00:04:52Z), on `p6-run`; entry `6ffce70` (07:14:50Z) | — | none recorded: `p6-run` was not pushed (Entry 20) |
-| **Phase gate P6** | **Entry 21** | **2026-12-03**, ruling ≈ 09:20Z | `dc974bb` (09:22:12Z), on `p6-run` | — | `[[TBD: the next push's receipt]]` |
+| P6 smoke, two attempts; P6 starts | Entry 20 | 2026-12-02 23:08Z, smoke #1 at `e9f3519`, failed; 2026-12-03 00:01:57Z–00:04:39Z, smoke #2 at `dd07d05`; queue launch 00:07:07Z | `417348c` (00:04:52Z), on `p6-run`; entry `6ffce70` (07:14:50Z); both merged into `main` as `728799e` on 2026-12-03 | — | none as of `main` at `02175a0` (2026-12-03): `p6-run` was not pushed (Entry 20), and the last push of `main` had carried `e9f3519` (Entry 20) |
+| **Phase gate P6** | **Entry 21** | **2026-12-03**, ruling ≈ 09:20Z | `dc974bb` (09:22:12Z), on `p6-run`; merged into `main` as `728799e` on 2026-12-03 | — | none as of `main` at `02175a0` (2026-12-03). `[[TBD: the next push's receipt]]` |
 
 The tag messages, verbatim in their first lines (`git show --no-patch prereg-v1 prereg-v1.1`):
 
@@ -330,9 +334,10 @@ the investigator may want a short correction entry that names these two completi
 - **External timestamps arrive in batches, at the pushes.** After the amendment push (`8578bfd`)
   the next three pushes were received on 2026-11-30 at 12:25:39Z, on 2026-12-01 at 09:40:14Z and
   on 2026-12-03 at 00:14:34Z (Entries 17, 18, 20; §A.1.2). Between pushes, an entry is attested
-  by local git only: the P2 and P3 gate entries had no external timestamp for more than eight
-  days, and Entries 20 and 21, on the unpushed `p6-run`, have none yet.
-  `[[TBD: the last push and its receipt before submission]]`
+  by local git only. The P2 and P3 gate entries had no external timestamp for more than eight
+  days. As of `main` at `02175a0` (2026-12-03), Entries 20 and 21, made on `p6-run` and merged
+  into `main` as `728799e`, had none either, since the last push of `main` had carried
+  `e9f3519` (Entry 20). `[[TBD: the last push and its receipt before submission]]`
 
 ---
 
@@ -464,7 +469,7 @@ the third by regression tests that failed before the fix and passed after. None 
 run computes: the P6 fix touched the smoke harness, which no manifest certifies, and left the
 training code and every P6 config as they were. Like P1's fix (Entry 7), it went on a run branch,
 `p6-run`, so P6 ran at `417348c` on that branch; the merge into `main` was approved at the P6 gate
-(Entries 20, 21). Appendix D.3.4 gives the detail.
+(Entries 20, 21) and made on 2026-12-03 as `728799e`. Appendix D.3.4 gives the detail.
 
 ### A.4.5 The determinism-capture defect: an evidence fix, not an amendment
 
@@ -530,12 +535,12 @@ judges it.
 - *Timing.* The ruling came after both read-only interims existed (§A.5). The classification
   selects no run by its outcome, but it is a discretionary act made after the peeks.
 
-**Status at the time of writing.** The fix was merged into `main` as `7b8b244` on 2026-12-01,
-after the P4 gate and before the P5 smoke, as ruled. Entry 18 records the merge, with a docs
-follow-up (`a2ad23f`) that names where the record lives for P1–P4 and from P5 on; Entry 17
-records the corrected scope (the P1 and P4 smokes were blind too). The P5 smoke, the new check's
-first CUDA run, found all 12 of its attention shapes bitwise identical, and the P6 smoke found
-both of its shapes so (Entries 18, 20; Appendix D.3.5).
+**Status as of `main` at `02175a0` (2026-12-03).** The fix was merged into `main` as `7b8b244`
+on 2026-12-01, after the P4 gate and before the P5 smoke, as ruled. Entry 18 records the merge,
+with a docs follow-up (`a2ad23f`) that names where the record lives for P1–P4 and from P5 on;
+Entry 17 records the corrected scope (the P1 and P4 smokes were blind too). The P5 smoke, the new
+check's first CUDA run, found all 12 of its attention shapes bitwise identical, and the P6 smoke
+found both of its shapes so (Entries 18, 20; Appendix D.3.5).
 
 ### A.4.6 The P2 variance review, as a mechanism
 
@@ -650,10 +655,11 @@ it, and this section does.
 | Fixing the P2 smoke's check and re-running it | the controller, under the investigator's standing approval to start P2 after a passing smoke | Entry 14 |
 | The P2 and P3 phase gates | the mechanical checklist, and the investigator for each ruling | Entries 15, 16 |
 | Evidence fix rather than amendment | the investigator | Entry 16 |
+| Two procedural rulings during P4, on 2026-11-30: a rule for relaunching after the EC power clamp (incident 4), which the controller corrected the same day because it did not protect the Arm P finals, whose own GPU-seconds set cap_S, so a final trained under a clamp would have made cap_S too generous to Arm S; and arming the power guard | the controller | Entry 17 |
 | The P4 phase gate, in Calls A–C: the variance and throughput reviews, the analysis and disclosure rulings D6–D11 and D17–D26, how the paper names the controller and treats the delegation (D14–D16), and a warn-only queue check at login (D27) | the mechanical checklist, and the investigator for each ruling | Entry 17 |
 | Approving amendment 2 | the investigator | Entry 17 |
 | Filing amendment 2; the four merges, the P5 smoke and launch, the push | the investigator's P4-gate ruling, carried out by the controller | Entry 18 |
-| Four procedural rulings during P5: excluding the frozen `prereg/` from the formatter; letting the CPU cool before the smoke; relaunching after the first heat halt; holding the queue after the second | the controller | Entry 18 |
+| Four procedural rulings around P5: excluding the frozen `prereg/` from the formatter; letting the CPU cool before the smoke; relaunching after the first heat halt; holding the queue after the second | the controller | Entry 18 |
 | The physical fix for P5's heat halts, and the rule that any later heat halt gets a cool-down and a relaunch | the investigator | Entry 18 |
 | The P5 phase gate, with D28 (the thermal margin for P6) and the Arm S cap/clock finding | the mechanical checklist, and the investigator for each ruling | Entry 19 |
 | Fixing the P6 smoke's harness on a branch and smoking again, instead of holding P6 | the controller | Entry 20 |
@@ -666,8 +672,10 @@ it in every question asked at the P4, P5 and P6 gates, amendment 2's approval in
 (Entries 17, 19, 21).
 
 The controller's own rulings are of a different kind: procedural calls made while a phase ran.
-Each entry lists them with the cost if the ruling was wrong. By the entries' own account, none
-touched the frozen files or a run's configuration (Entries 18, 20).
+Entries 18 and 20 list them with the cost if the ruling was wrong. Entry 17 also records one that
+was wrong, the relaunch rule, and corrects it the same day in an append-only block. By the
+entries' own account, none touched the frozen files or a run's configuration (Entries 17, 18,
+20).
 
 **Why this matters, and what limits it.** A delegated confirmation is a weaker check than a human
 reading each item, and the paper says so (§7, S6). The delegation is not confined to bookkeeping:

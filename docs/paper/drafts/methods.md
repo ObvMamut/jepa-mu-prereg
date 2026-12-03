@@ -16,7 +16,9 @@ before any result: §4.3.3 follows exploratory analysis E5 as reconciled in `exp
 notes of §4.8.2 describe the analysis code at `456537e`. The LaTeX build now typesets §4.7–§4.8
 as Appendix A.9–A.10 (`latex/build.py`). Revised on 2026-12-03, after the P6 gate and before
 any result: §4.3.3 records how the stop rules fired through P5 (Entries 17–19), with the floor
-sentence corrected the same day at the boundary $e^* = W_{\mathrm{ep}}$ (`review-disc-r4.md`, M7).
+sentence corrected the same day at the boundary $e^* = W_{\mathrm{ep}}$, after an independent
+fact-check kept outside the repository
+(`docs/paper/drafts/reports/2026-12-03-disclosures-r4-report.md`, "Round 3", M7).
 
 **No benefit, probe or hypothesis outcome appears in this draft**, and none will until the
 hypotheses are evaluated, once, after P7. Every number below is one of five kinds, and the kind

@@ -13,10 +13,12 @@ the decoupling threat and E1 follow the investigator's pre-result rulings 1 and 
 2026-12-03, after the P6 gate and still before any result: I1 records the Arm S cap/clock finding
 (Entry 19), and I1, I4 and I6 count the incidents through P6 (Entries 17–21). A further
 revision the same day gives I5 the P5 and P6 smoke results (Entries 18, 20) and replaces I1's
-P1 slowdown count with Entry 17's correction (erratum 9). A last revision that day applies the
-fact-check of these changes (`review-disc-r4.md`): I1's regime claim is scoped, I1 now says that a
-plateau stop does not show parity where Arm S ran faster, and three smaller statements are
-tightened.
+P1 slowdown count with Entry 17's correction (erratum 9). Two last revisions that day apply an
+independent fact-check of these changes. The review itself is kept outside the repository; its
+findings and the changes they led to are listed in
+`docs/paper/drafts/reports/2026-12-03-disclosures-r4-report.md` ("Round 3" and "Round 5"). I1's
+regime claim is scoped, I1 now says that a plateau stop does not show parity where Arm S ran
+faster, with the margin worked out for one run, and three smaller statements are tightened.
 
 **How to read each threat.** Every threat has three parts:
 
@@ -55,7 +57,7 @@ table in Methods §3.
 
 | # | Threat | Main mitigation | Main residual |
 |---|---|---|---|
-| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine; throughput checks and a power guard; no pause inside the GPU-seconds; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; parity needs equal clocks, and laptop thermals broke it in two tabular cells and left it unchecked in four more; Arm P's mask draw makes Arm S's cap up to 8.2 % too generous |
+| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine; throughput checks and a power guard; no pause inside the GPU-seconds; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; parity needs equal clocks, and laptop thermals broke it in two tabular cells, and it was not checked in four more; Arm P's mask draw makes Arm S's cap up to 8.2 % too generous |
 | I2 | The primary checkpoint is selected by a pretext signal | a frozen rule; a recorded review; the fixed-horizon re-read | the re-read has one seed; the arms select asymmetrically; L2 and control C6 can be coupled to an early checkpoint |
 | I3 | The cosine runs to the cap, and the plateau rule truncates it | the same fixed curve for both arms; the fixed-horizon re-read | the primaries are un-annealed, and the re-read is asymmetric |
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
@@ -235,9 +237,15 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
       jannis-b3, at S/P 1.08–1.11. There the faster clock left S more room under the cap, and a
       plateau stop does not show that parity held. At P's clock the same epochs would have cost
       more GPU-seconds, so a stop that came close to cap_S could have been a cap stop instead.
-    - The margin can be small. jannis-b1 s2, in the table above, stopped on its plateau at
-      657.9 of 677.3 GPU-s, at 1.11× P's clock. If its work had cost even 3 % more at P's clock,
-      the cap would have bound first.
+    - The margin need not be large. jannis-b1 s2, in the table above, stopped on its plateau
+      at epoch 18, at 657.9 of 677.3 GPU-s, at 1.11× P's clock. If its epochs had cost about
+      6 % more at P's clock (assuming equal epoch costs; less than its 11 % clock lead), the cap
+      would have fired at epoch 17, one epoch before its plateau.
+    - The arithmetic, under Arm S's stop rule (Methods §4.3.3). The cap test at epoch $e$ adds
+      half an epoch's predicted cost, $G_S(e) + G_S(e)/(2e)$, and the plateau wins a tie at the
+      same boundary. At 3 % more cost, epoch 18 would still end on the plateau. The cap fires
+      first, at epoch 17, only if the cost rises by $677.3 / (621.4 \times 35/34) - 1 \approx$
+      5.9 %, where 621.4 GPU-s is epoch 17's share of 657.9 at equal epoch costs.
     - Entries 17–21 do not check whether any Arm S final in those four cells came within that
       margin.
   - *Equal clocks are not guaranteed even in one thermal state.* At the P4 gate, sc35-b1's Arm S

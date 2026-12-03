@@ -383,3 +383,54 @@ private remote. That is D13, which Entry 17 records as "Not asked" and due at su
 
 Re-run over every line added since `3610b73`, drafts and this section: 63 lines, 0 matches signed
 and 0 unsigned.
+
+---
+
+## Round 5 (2026-12-03): the re-review of rounds 2–3
+
+The re-review is the "Re-review (3610b73)" section of the same file,
+`.superpowers/sdd/2026-11-19-phase3-grid-stack/review-disc-r4.md`, which is outside the
+repository.
+
+- **Verdict:** APPROVE WITH FIXES.
+- **Round-1 findings:** all addressed. The reviewer judged my I-1 replacement clause right and
+  their own suggestion wrong.
+- **New findings:** 1 Important and 6 Minor. All are applied in one new commit on top of
+  `76e15d5`; nothing was amended. Line numbers are this commit's.
+
+| Finding | Change (file:line) | Source |
+|---|---|---|
+| **R-I1** jannis-b1 s2's margin is about 6 %, not 3 % | `threats-to-validity.md:240–248`. The reviewer's wording is used: about 6 % more cost, assuming equal epoch costs, is less than the 11 % clock lead, and the cap would have fired at epoch 17, one epoch before the plateau. A second bullet gives the arithmetic. The cap test adds half an epoch's predicted cost and the plateau wins a tie (Methods §4.3.3), so at 3 % epoch 18 still ends on the plateau. The cap fires first only above 677.3 / (621.4 × 35/34) − 1 ≈ 5.9 %. Here 621.4 = 657.9 × 17/18. I re-computed the result as 0.0589, along with 677.6 and 658.8 at 3 %. The next bullet ("Entries 17–21 do not check…") is unchanged. | review R-I1; `methods.md:820–823`; E19 l. 2687 (epoch 18, best 8, 657.9 / 677.3, 1.11×) |
+| R-M1 "from any log" | `appendix-reproducibility.md:829–831`: "from the logs Entry 17 checked" | E17 l. 2201–2203 |
+| **R-M2** push status dated | Every changed statement is now dated "as of `main` at `02175a0` (2026-12-03)", so it stays true after the next push. The controller adds the receipt later. Changes:<ul><li>`appendix-reproducibility.md:59–61` (§D.0): both P6-gate merges have landed, `728799e` and `8e96935`.</li><li>`appendix-preregistration.md:96–97` (§A.1.2): `p6-run` and Entries 20–21 were merged into `main` as `728799e`, with no receipt as of `02175a0`; the last push of `main` had carried `e9f3519`. The P6 receipt stays `[[TBD]]`.</li><li>`:337–340` (§A.2): Entries 20–21 had no external timestamp as of `02175a0`.</li><li>`:472` (§A.4.4): the merge was made as `728799e`.</li><li>`:538` (§A.4.5): the status heading is dated.</li></ul> | `git log` on `main` (`02175a0`, `8e96935`, `728799e`, all 2026-12-03T10:06:20Z); `git merge-base --is-ancestor dc974bb 02175a0`; `origin/main` = `e9f3519` from the local refs, without contacting GitHub; E20 l. 2856–2857 |
+| R-M3 Entry 17's controller rulings | `appendix-preregistration.md:658`: a new §A.6 row with the post-clamp relaunch rule, corrected the same day because a clamped Arm P final would have made cap_S too generous to Arm S, and the arming of the power guard. `:662`: "around P5". `:675–678`: Entry 17's wrong-then-corrected ruling is named, and Entry 17 is added to the citation. | E17 l. 2017–2021, 2060–2068, 2087–2088 |
+| R-M4 the scope of `5b64eab` | `appendix-reproducibility.md:17–18` (the status sources): one row quoted at `e9f3519`. `:252–253`: that row's commit. `:269–273` (§D.2.3): `5b64eab` is scoped to the category table and the phase table's P1–P3 rows and P4 smoke cell; P4–P6 come from Entries 17, 19 and 21. | review R-M4 |
+| R-M5 status lines cite an untracked file | The status lines now cite this report instead, and say the review is kept outside the repository: `appendix-reproducibility.md:10–14`, `threats-to-validity.md:16–21`, `methods.md:19–21`. `appendix-preregistration.md:9–13` notes this round the same way. | — |
+| R-M6 the overview's cause | `threats-to-validity.md:60`: "…broke it in two tabular cells, and it was not checked in four more" | — |
+
+### Guard check (round 5)
+
+- Lines added since `76e15d5`, in the drafts: 59. They had 0 matches against `interim-nums.txt`,
+  signed and unsigned.
+- The word check (`benefit|correlat|spearman|sign|accuracy|Δ`) had no hit.
+- The last line of this section gives the re-run that also covers the report.
+
+### Build (round 5)
+
+1. `build.py --branch all --title T1` under the project venv (`UV_PROJECT_ENVIRONMENT` pointing
+   at the main checkout's `.venv`): rc 0, 10 of 10 drafts, with the one pre-existing warning.
+2. `latexmk -pdf`: rc 0, two pdflatex runs, **155 pages**. It was 154; R-I1's arithmetic bullet
+   adds the page.
+3. `main.log` has 0 `undefined` and 0 `Overfull \hbox`.
+
+### Process note
+
+For the R-I1 arithmetic I ran one `uv run --frozen --offline --no-sync python -I -c` from the
+worktree root without `UV_PROJECT_ENVIRONMENT`.
+- **What happened:** uv created an empty `.venv` in the worktree, which is git-ignored. Its base
+  is uv's managed CPython 3.12, not the system Python, and the run evaluated only arithmetic.
+- **What I did:** I removed that `.venv` straight away. The build ran under the main checkout's
+  venv, as in every round.
+
+Re-run over every line added since `76e15d5`, drafts and this section: 114 lines, 0 matches signed
+and 0 unsigned.

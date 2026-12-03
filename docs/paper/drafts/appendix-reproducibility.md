@@ -7,11 +7,15 @@ incident record through P6 (§D.4.4, and every incident count that depends on it
 Entries 17–21. A fourth, the same day, fills from the same entries the engineering placeholders
 they can supply: the gate dates (§D.0), the driver, kernel and clock (§D.1.4), the spend and projections
 (§D.2.3), the capture fix's merge and smokes (§D.3.5), the disk (§D.5) and the thermal and
-throughput tables (§D.6). A fifth applies the fact-check of the third (`review-disc-r4.md`), in
-§D.2.2, §D.4.4 and §D.6. Every number below is one of three kinds, and each says which:
+throughput tables (§D.6). A fifth and a sixth apply an independent fact-check of the third and
+fourth, in §D.0, §D.2 and §D.4–§D.6. The review itself is kept outside the repository; its
+findings and the changes are listed in
+`docs/paper/drafts/reports/2026-12-03-disclosures-r4-report.md` ("Round 3" and "Round 5"). Every
+number below is one of three kinds, and each says which:
 
 1. **Measured.** Read from the gate ledger (`results/gate-ledger.md`, cited as "Entry N"), from
-   the committed budget ledger `results/budget.csv` at commit `5b64eab`, from the queue
+   the committed budget ledger `results/budget.csv` at commit `5b64eab` (one row quoted in
+   §D.2.2 at `e9f3519`), from the queue
    consoles, or from the determinism record `results/determinism/2026-11-21-sdpa-cuda/`.
 2. **A design constant** of the frozen specification. These are cited by spec section: 02 is
    training, 05 experiments and 06 engineering.
@@ -52,8 +56,9 @@ flowchart LR
 
 At the time of writing (2026-12-03), P2 to P6 have passed their gates: P2 and P3 at Entries 15
 and 16, P4 on 2026-12-01 (Entry 17), P5 on 2026-12-02 (Entry 19) and P6 on 2026-12-03 (Entry
-21). The investigator ruled at each gate. P7 runs next, from `main`, once the P6 gate's merges
-have landed (Entry 21). `[[TBD: P7's date]]`
+21). The investigator ruled at each gate. P7 runs next, from `main` (Entry 21). As of `main` at
+`02175a0` (2026-12-03), both of the P6 gate's merges have landed: `p6-run` as `728799e` and
+`fix/diamond-export` as `8e96935`. `[[TBD: P7's date]]`
 
 ---
 
@@ -244,8 +249,8 @@ snapshots, checkpoint I/O, process start-up and the GPU evaluation stage.
   guard stop of §D.4.4, incident 7, killed an LR-sweep attempt before its first checkpoint, and
   the queue logged it as `lost` (Entry 18). The P5 gate's budget shows 0.002 h under
   `reserve/lost` (Entry 19). That is this attempt, charged 7.1 s of wall time, up to its last
-  write, so the rest of its 48 s is uncharged. Its row in `results/budget.csv` notes "found dead
-  at queue start; wall_s up to its last write".
+  write, so the rest of its 48 s is uncharged. Its row in `results/budget.csv` (at `e9f3519`)
+  notes "found dead at queue start; wall_s up to its last write".
 
 **What is not charged, and why:**
 
@@ -261,9 +266,11 @@ snapshots, checkpoint I/O, process start-up and the GPU evaluation stage.
 
 ### D.2.3 Measured spend by category and phase
 
-Below are the charged wall hours at `5b64eab`, the commit that recorded the P4 smoke, computed
-read-only from `results/budget.csv`. The categories are the rows of the pre-registered compute
-matrix (experiment-design §6), plus named reserves.
+The category table below, and the phase table's P1–P3 rows and P4 smoke cell, give the charged
+wall hours at `5b64eab`, the commit that recorded the P4 smoke, computed read-only from
+`results/budget.csv`. The phase table's P4–P6 rows come from the gate entries (Entries 17, 19,
+21), as explained under it. The categories are the rows of the pre-registered compute matrix
+(experiment-design §6), plus named reserves.
 
 | Category | What it holds | Hours |
 |---|---|---|
@@ -819,8 +826,9 @@ four instruments:
    - it never entered *hardware* slowdown;
    - it peaked at 84 °C (76 °C in the re-bench hour), on mains throughout.
 
-   These figures correct Entry 8's, whose counts and peak do not reproduce from any log. The
-   correction raises the slowdown share and leaves the reading unchanged (Entry 17, erratum 9).
+   These figures correct Entry 8's, whose counts and peak do not reproduce from the logs Entry 17
+   checked. The correction raises the slowdown share and leaves the reading unchanged (Entry 17,
+   erratum 9).
 
    Every timing-run reference, and so every planning number, was therefore measured in the
    throttled regime most of the grid ran in. The 1-epoch shape-run references were measured
