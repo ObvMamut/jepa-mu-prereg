@@ -58,6 +58,14 @@ the 2026-11-30 grid-claim search, and the integration report judged it close in 
 single-domain, a paper a reviewer may raise
 (`reports/2026-11-30-related-work-integration-report.md`, items at l. 96 and 115).
 
+*Additions of 2026-12-03.* Two adjacent papers from the 2026-12-02 gate-day scoop sweep, which the
+user ruled go to related work (gate ledger Entry 19), are added: arXiv:2611.39709 (§2.5) and
+arXiv:2611.40608 (§2.2). Both were fetched from the arXiv Atom API on 2026-12-03 at 09:49Z, in
+one `id_list` request (`reports/2026-12-03-rw-r4-verify.xml`), and each sentence about them was
+checked against the fetched abstract. Both are marked † on first use and have entries in
+`references.bib` (`surazhsky2026persistence`, `zhang2026supplychain`). The §2.6 count was
+re-taken the same day (see its footnote).
+
 ---
 
 ## 2. Related work
@@ -129,7 +137,12 @@ patch-mask-predict JEPA gives competitive classification and forecasting
 [arXiv:2509.25449, `ennadir2025joint`]. A causal next-latent objective with SIGReg transfers
 across signal families [arXiv:2607.00958, `chemeris2026lenepa`]. One encoder pretrained across
 heterogeneous industrial domains improves on random initialisation under leave-one-domain-out
-transfer [arXiv:2611.02489, `rico2026cross`]. In tabular data, T-JEPA predicts the latent of
+transfer [arXiv:2611.02489, `rico2026cross`]. A JEPA-style predictive world model pretrained on
+operational supply-chain datasets and simulators, with the data of its three downstream decisions
+excluded from pretraining, is reported to beat a conventional baseline on each decision
+[arXiv:2611.40608†, `zhang2026supplychain`]. That is a measured gain over a conventional baseline
+in one domain. Its abstract does not say the baseline is an un-pretrained (scratch) arm, and it
+states no prediction of the gain. In tabular data, T-JEPA predicts the latent of
 one feature subset from another and so needs no augmentations, which tabular data famously
 lacks [arXiv:2410.05016, `thimonier2024t`]. Our tabular mask follows it.
 
@@ -428,7 +441,16 @@ Without that matching, a benefit difference could be a tuning difference. Probe 
 themselves sensitive to hyperparameters [arXiv:2304.03456, `lee2023rethinking`]. In-domain
 linear probing ranks methods well but does not predict absolute numbers
 [arXiv:2407.12210, `marks2024closer`]. Our H1 is therefore a rank statistic, and our probe
-layer and protocol are frozen.
+layer and protocol are frozen. In world-model evaluation, one paper makes a related point about
+references. It measures a persistence floor, the score of copying the most recent observation
+forward, on four released world models, and reports lift, (score − floor)/(ceiling − floor). It
+reports that, across three models on one encoder family, the floor is fixed by the encoder, the
+data and the read-out before any predictor is trained
+[arXiv:2611.39709†, `surazhsky2026persistence`]. Our Arm R, the random-initialisation arm of Methods §4.3.1
+(the encoders at step 0, never trained), plays a similar role: the untrained encoders are read as
+the trained ones are, so that a reader sees how much of a trained arm's accuracy features at
+initialisation already give. The two differ in object. Its floor is for
+scoring trained predictors of visual-latent dynamics, and it predicts no pretraining benefit.
 
 The closest precedent for our grid is a controlled evaluation of EEG foundation models
 [arXiv:2610.32067, `jeon2026controlled`]. It evaluated five released EEG foundation models and
@@ -474,8 +496,8 @@ claim to be the first controlled benefit grid.
 ### 2.6 Pre-registration in machine learning
 
 Pre-registration is established in medicine and psychology, and in machine learning it is
-no longer rare. An arXiv search returned 133 papers in cs.LG, stat.ML, cs.AI or cs.CV,
-submitted in November 2026 alone, whose abstracts mention it. Most of them mention language
+no longer rare. An arXiv search, run on 2026-12-03, returned 152 papers in cs.LG, stat.ML, cs.AI
+or cs.CV, submitted in November 2026 alone, whose abstracts mention it. Most of them mention language
 models or agents, and one is a JEPA study.[^prereg-count] Its case for ML has been made in
 general terms. Ideas from psychology's reproducibility reform have been translated for an ML
 audience [arXiv:2104.08878†]. Pre-registration has been argued
@@ -493,14 +515,20 @@ not organise its latents around fluid quantities better than an untrained networ
 a micro-pretraining study, run on A100 and L40S hosts, froze its promotion rules before its
 expensive continuations [arXiv:2606.11387, `polania2026small`].
 
-[^prereg-count]: The query, run on 2026-11-30 against the arXiv API, was
+[^prereg-count]: The query, run on 2026-12-03 against the arXiv API, was
     `(abs:"pre-registered" OR abs:"preregistered" OR abs:"preregistration" OR
     abs:"pre-registration") AND (cat:cs.LG OR cat:stat.ML OR cat:cs.AI OR cat:cs.CV) AND
-    submittedDate:[202611010000 TO 202611302359]`. It returned 133 entries, and every one has
-    "pre-regist…" or "preregist…" in its title or abstract. A keyword match finds language
-    models, vision-language models or agents mentioned in 80 of them, and JEPA in one
-    (arXiv:2611.05577, discussed in this subsection). The count depends on the search date and
+    submittedDate:[202611010000 TO 202611302359]`. It returned 152 entries, and every one has
+    "pre-regist…" or "preregist…" in its abstract. A keyword match (title and
+    abstract, case-sensitive: `\bLLMs?\b|language model|agent|\bVLMs?\b|vision[- ]language|\bGPT`)
+    finds language models, vision-language models or agents mentioned in 88 of them, and JEPA
+    in one (arXiv:2611.05577, discussed in this subsection). The count depends on the search date and
     on arXiv's phrase matching. It shows that the practice is no longer rare; it is not a census.
+    The same query, run on 2026-11-30 at 09:57Z, before that day's submissions had closed,
+    returned 133, with JEPA in one. It also reported 80 keyword hits, but the regex behind that
+    figure was not recorded, so 80 and today's 88 are not comparable. Seven of the 152 were
+    submitted after that time on 30 November; we did not trace the rest of the difference, which
+    later indexing may explain.
 
 Our use of pre-registration differs in one respect that we think matters for a theory test.
 What we register is a computed object as well as a plan: the full set of μ predictions,
