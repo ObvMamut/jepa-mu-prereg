@@ -2890,4 +2890,185 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
   - After the analysis merge (open since Entry 17): regenerate the scorecard exports and the figures, and re-verify the results template.
   - Before P7: the "◆" export (D11).
 
-<!-- Next: Entry 21 — the P6 gate (05 §5.5): completeness, audit flags, variance, budget, thermal, the gate-day scoop sweep; the user's call on P7, the p6-run merge and the push. -->
+## Entry 21 — Phase gate P6: 6 of 6 anchor runs done; checklist clean; no thermal event (2026-12-03)
+
+- **Event:** phase gate (P6, the CIFAR-100 anchor; `in_grid = false`, no Arm S)
+- **Date (UTC):** 2026-12-03, the user's rulings at about 09:20Z (laptop clock). The laptop was 363 s slow at 09:20:48Z against the `Date` header of `api.github.com` (355 s at 00:08:40Z).
+- **Decided by:** the 05 §5.5 checklist, mechanical; the user for the scoop ruling, P7, the merges and the push
+- **Evidence:**
+  - `configs/queues/p6a.csv`, `runs/*/status.json`, `results/results.csv`
+  - `results/budget.csv`, `results/cells.csv`, every grid queue (`runner.budget.phase_projection`)
+  - `runs/p6a-console.log`, `runs/p6-*/{train_log.csv,gpu_log.csv,train_summary.json}`
+  - `results/scoop/2026-12-03/` and `docs/audits/g4/2026-12-03-gate-day-triage.md`
+  - the controller's P6 gate evidence (end checks verbatim), in its workspace
+- **Outcome:** **pass: proceed to P7.**
+  - **Before P7:**
+    1. The D11 "◆" export (approved at the P4 gate, Call A) lands on `fix/diamond-export` after an independent review and a full `make check`.
+    2. `p6-run`, then `fix/diamond-export`, merge into `main` (`--no-ff`, the user's identity).
+  - **P7** (`configs/queues/p7a.csv`, the one uncharged CPU row `p7-reeval`) runs from `main`.
+  - **The push:** `main`, with an archived receipt.
+  - **Before the final scorecard:**
+    1. The results template is re-verified against the merged analysis code.
+    2. It is committed and pushed, so that GitHub's receipt dates it before any final verdict.
+    3. The scorecard then runs once P7 ends, and its verdicts go to the user.
+- **Records:**
+  - 05 §5.5, §5.6
+  - the checklist below
+- **Commit / tag:** this entry's commit, `ledger: entry 21 — phase gate P6`. It relies on:
+  - `6ffce70` (Entry 20) and `f93c177` (the P6 records: `results.csv` +132 rows, `budget.csv` +6, `gpu_log_all.csv` +2,526);
+  - `f9b07b7` (the gate-day sweep and its triage);
+  - `417348c` (the P6 smoke record) and `dd07d05` (the smoke fix the queue ran on).
+- **Open items carried forward:**
+  - The steps listed under Outcome, recorded in the next entry: D11's review and merge, the merges, P7, the push, the template re-verification and its push, and the final scorecard.
+  - **After P7, with the final analysis:** exploratory E5 (exploratory-plan §6b). It re-applies the frozen stop rule to every Arm S log with cap_S reduced by the mask share. E5's GPU re-measurement is pre-approved (D26: ≤ 2 GPU-h) only if E5's log check flags cells.
+  - **After the analysis merges:** regenerate the scorecard exports and the figures, and re-verify the results template (open since Entry 17; the D11 export adds a fourth derived file).
+  - The "133 papers" re-count.
+  - Related work: 2611.39709 and 2611.40608 (Entry 19).
+  - The weekly scoop is next due by 2026-12-10.
+
+### 05 §5.5 checklist (P6)
+
+1. **Completeness** (item 1): 6 of 6 runs complete (status done and every expected row in `results.csv`).
+   - Each row finished on attempt 1: 0 relaunches, 0 `failed`.
+2. **Audit flags** (item 2, RD-A3; flagged cells stay in, flagged, never deleted): no flagged cell.
+3. **Variance sanity** (item 3: a seed SD above 4 pts is a review trigger, not a threshold change): none above 4 pts.
+   - All, in pts: `cifar100__b1` jepa 0.33; `cifar100__b3` jepa 0.42.
+4. **Budget** (item 4, RD-D8): spent 77.062 h.
+   - **Remaining planned:** 0.000 h in every category: P sweeps, P_s0 continuing finals, P_s12 other finals, S, eval and smoke.
+   - **Ratios:**
+     - P all finals (prices the P sweeps) 0.397;
+     - S 0.551;
+     - P_s0 continuing finals 0.888;
+     - P_s12 other finals 0.151;
+     - eval 0.906.
+   - **Projected total:** 77.062 h.
+   - **Ladder savings** (05 §5.6): items 1–4 each 0.000 h.
+   - 77.062 h ≤ 240 h: no action.
+   - **P6's own charge:** `row12/anchor` is 7.015 h, which includes the GPU eval stages. The trainer's own GPU-seconds are 20,134 s (5.59 h), against about 30 h planned (05 §5, "P6 — anchor"). Seeds 1–2 stop on the plateau rule at epoch 30.
+5. **Thermal/throughput** (item 5): the weekly block below. No run stopped the queue.
+   - **Throughput:** 6 checks, ratio 1.028–1.119 (median 1.030), none below 0.75.
+   - **Thermal:** 0 EC clamps (busy samples at ≤ 21 W), 0 samples off AC, and 0 % SW and HW thermal slowdown in all 6 runs. GPU max 75 °C, median 73 °C, median 34.8 W.
+   - **D28 A held:** with the raised rear, the guard and the no-hold relaunch rule, P6 needed no relaunch.
+6. **Scoop watch** (item 6): this gate's sweep, `tools/scoop_sweep.py`, then `tools/gate_block.py g4`.
+   - **clean** (the user's ruling, with the gate call). The 3 new hits are q8-only planning and control method papers. The triage is `docs/audits/g4/2026-12-03-gate-day-triage.md`.
+7. **Read-only interim** (item 7): not applicable (P2 and P3 only).
+
+**Disk** (06 §8.3, review I2; not one of 05 §5.5's items):
+  - **Disk projection:** usage 47.025 GB now + 0.000 GB for 0 remaining runs = 47.025 GB projected.
+  - That is within the 50 GB warn (warn > 50 GB, halt > 58 GB, cap 60 GB of `data/` + `runs/` + `results/`).
+  - It includes the failed P6 smoke's directory, `runs/smoke/p6-e9f351943b90` (1.4 GB, 20 `.pt`), kept pending the user's call (Entry 20).
+
+#### The user's rulings at the P6 gate (one call, four questions, ~09:20Z 2026-12-03 laptop clock)
+
+1. **P6 gate:** "Pass: D11, merge, P7, push (Recommended)". See Outcome.
+2. **Scoop (2026-12-03 sweep):** "Clean (Recommended)".
+3. **The final scorecard:** "Verify, push, then run (Recommended)".
+   - Re-check the results template against the merged code first, then commit and push it so that GitHub timestamps it before any final result exists.
+   - Then run the scorecard once P7 ends, and report the verdicts.
+4. **The failed P6 smoke's checkpoints:** "Prune the .pt files (Recommended)".
+   - Done at 09:20Z: the 20 `.pt` files under `runs/smoke/p6-e9f351943b90` were deleted, taking it from 1.4 GB to 2.8 MB.
+   - Its 49 logs and JSON files stay, and so does the failure record `results/smoke/p6-e9f351943b90-FAILED.json`.
+
+#### Engineering checks at the gate (controller, 2026-12-03; no benefit metric read)
+
+- **Per-epoch GPU-s, all 6 runs:** max/median 1.003–1.015, 0 epochs above 1.3 × the median.
+  - b1 median 33.31–33.34 s per epoch; b3 median 44.08–44.14 s.
+  - Median busy SM clock 1,395–1,402 MHz (b1) and 1,282–1,305 MHz (b3).
+- **Stop reasons as designed:**
+  - Seed 0 of each shape: `stopped_by` = `epoch_cap` at 200 epochs under `horizon.hfix`, with `primary_stopped_by` = `plateau` (b1 best 4, plateau 30; b3 best 11, plateau 31).
+  - Seeds 1–2: `plateau` at epoch 30 (best epochs 3, 4, 8 and 9).
+- **Best epochs** (the training-time validation loss; not a benefit metric): the P6 s1/s2 median is 4, in line with P3 (4), P4 (3) and P5 (4).
+- **Wall time:** b1 s0 8,104 s; b3 s0 11,176 s; s1/s2 1,261–1,727 s each. The queue ran 00:07:07Z to 07:12:38Z (7 h 05 min).
+
+#### ADJ-1b: the derived-file hash (ruling D17)
+
+`derived.csv sha256 81e23f1317ff95d094f642ca04bcce09edd1ee3653bfe61f7d987f3a03d0c66b, rows 240`.
+- Unchanged since the P5 gate (`ebb6b29`): P6 has no sweeps, so it wrote no derived file. The working tree matches the file at `f93c177`.
+
+#### Weekly summary — week ending 2026-12-03 (UTC)
+
+- **Window (UTC):** 2026-11-26T07:15Z to 2026-12-03T07:15Z
+- **Thermal** (06 §5.3; busy samples of `results/gpu_log_all.csv`): median 74.00 C, p95 75.00 C, throttled 2612.8333 min, derate 0.9755 (median busy SM clock / the re-bench's cold clock), over 20200 busy samples (56.11 h)
+  - CUDA-trained runs with empty thermal cells in `results.csv`: 0 run(s), 0 row(s)
+  - **The derate trend.** The derate is 0.9755, against 0.9509 in Entry 19's summary (the P5 week), 0.8895 in Entry 17's (P4), 0.9697 in Entry 16's (P3) and 0.9574 in Entry 15's (P2). It improved because P6 ran with no thermal slowdown: all 15,691 slowed samples in this window are from P5, between 2026-11-30T08:41Z and 2026-12-02T17:00Z, before the rear was raised. P6 has 0 of its 2,538 samples slowed. The "throttled" minutes are therefore the same as in Entry 19's window.
+- **Budget** (`runner.budget.spent_h` per category): 77.062 GPU-h spent in all
+  - `reserve/lost`: 0.002 h
+  - `reserve/phase-smoke`: 1.391 h
+  - `reserve/tuning`: 13.389 h
+  - `row1/eval`: 0.036 h
+  - `row1/s-pilot`: 1.887 h
+  - `row1/shape`: 0.271 h
+  - `row1/timing`: 2.000 h
+  - `row10/tab-p`: 18.603 h
+  - `row11/tab-s`: 6.493 h
+  - `row12/anchor`: 7.015 h
+  - `row13/eval`: 0.355 h
+  - `row2/smoke-pair`: 1.923 h
+  - `row3/rebench`: 1.002 h
+  - `row4/ts-p`: 3.485 h
+  - `row5/ts-s`: 1.078 h
+  - `row6/au-p`: 3.016 h
+  - `row7/au-s`: 1.159 h
+  - `row8/sc-p`: 9.805 h
+  - `row9/sc-s`: 4.152 h
+  - every other category (3): 0.000 h
+  - of which GPU eval stages: 3.873 h (R5: reported under row 13; charged to each final's and anchor's own row, `runner.budget.gpu_stage_h`)
+  - projection (G-8, RD-D8): 77.062 h <= 240 h: no action
+- **Disk** (`monitor.disk.check`): ok: free 342.2 GB, usage 47.0 GB of data+runs+results
+- **Scoop** (the sweep of 2026-12-02, `results/scoop/2026-12-02/`): totalResults q1 1, q2 3, q3 113, q4 0, q5 1, q6 13, q7 36, q8 35; 2610.02344 v1; 20 new
+  - arXiv:2612.01209v1 — CardiacJEPA: Structure-Aware Joint Embedding Prediction for Cardiac Representation Learning (q3)
+  - arXiv:2611.41299v1 — Sparse Autoencoders Reveal Interpretable Egocentric State-Change Features in Frozen V-JEPA Representations (q3)
+  - arXiv:2611.41048v1 — U-JEPA: A Predictive Framework for Multimodal Alignment and Pretraining (q3)
+  - arXiv:2611.40377v1 — StepJEPA: Step-Level Joint-Embedding Prediction as a Paradigm for Latent Reasoning in Language Models (q3)
+  - arXiv:2611.40012v1 — Heart-JEPA:Learning Cross-View Representations for Cardiac MRI with Joint-Embedding Predictive Architectures (q3)
+  - arXiv:2612.01242v1 — Imagine, Don't Narrate: The Generative Bottleneck in World Models of Interaction Dynamics (q8)
+  - arXiv:2611.41696v1 — Platonic Reasoning: Open-World Multimodal Reasoning Without Training on Paired Data (q8)
+  - arXiv:2611.41561v1 — Blur2Dynamics: Adapting Video Encoders to Infer Latent-Video Features from a Single Blurred Image (q8)
+  - arXiv:2611.41536v1 — GOLeWM: Learning Object-Centric World Models with Joint Global and Slot Prediction (q8)
+  - arXiv:2611.41319v2 — Masking by Design: Component-Conditioned Pretraining for User Interfaces (q8)
+  - arXiv:2611.41220v1 — EO-JEPA: Learning Long-Horizon Dynamics of Earth Observation (q8)
+  - arXiv:2611.41120v1 — ForeSay: Reading World-Model Predictions with Language (q8)
+  - arXiv:2611.41017v1 — Four Logged Interactions for Control of New Shapes: A Frozen Vision-Language Model Meets Latent World Models (q8)
+  - arXiv:2611.41001v1 — Measuring the Planner in Latent World Model Evaluation (q8)
+  - arXiv:2611.40608v1 — SupplyChain-JEPA: Pretraining a Predictive World Model for Supply Chain Operations (q8)
+  - arXiv:2611.40543v1 — LiND-JEPA: Structured Linear-Nonlinear Dynamics for Latent World Models (q8)
+  - arXiv:2611.39990v1 — Planning as Likelihood Evaluation: A Score-Based Theory of Joint-Embedding World Models (q8)
+  - arXiv:2611.39709v1 — Persistence Floors: What Copying the Last Frame Already Scores in World-Model Evaluation (q8)
+  - arXiv:2611.39434v1 — SE-JEPA: Self-Evolving Latent World Models (q8)
+  - arXiv:2611.39342v1 — Recursive Self-Models for Efficient and Long-Horizon JEPA Planning (q8)
+  - The sweep above is 2026-12-02's (Entry 19). This gate's own sweep follows.
+
+#### G4: scoop sweep of 2026-12-03, the gate-day sweep (checklist item 6; rendered by `tools/gate_block.py g4`)
+
+- **Event:** G4
+- **Date (UTC):** 2026-12-03 (the ruling, with the P6 gate, ~09:20Z laptop clock)
+- **Decided by:** the user (scoop or clean, 05:934-938), on the executor's relevance paragraphs
+- **Evidence:**
+  - `results/scoop/2026-12-03/`: the raw XML of q1-q8 and the id_list check, and `sweep.json`
+- **Outcome:** **clean** (the user's ruling, 05:934-938, with "Pass: D11, merge, P7, push"). The study continues to P7.
+  - the sweep of 2026-12-03 (UTC), q1-q8 sorted by submission date, newest first; the exact strings sent:
+
+    | id | search_query (exact) | max_results | totalResults | returned | XML sha256 |
+    |---|---|---|---|---|---|
+    | q1 | `all:"stability ratio" AND all:"JEPA"` | 200 | 1 | 1 | `c6df2980ae05ba3caf614703ea1e5d6114bb6894259f1616b08895c261b0b0e9` |
+    | q2 | `abs:"stability ratio" AND cat:cs.LG AND submittedDate:[202601010000 TO 202612030715]` | 200 | 3 | 3 | `3357cdbca63cd56929b3e85fd7ba30e78783dce8b6e05169742919608c365563` |
+    | q3 | `abs:"JEPA" AND abs:"transferability"` | 20 | 113 | 20 | `7ba0bae0c2c1d542b4494ed27cf1d25d8aa8b9c909028b669fbc3ebb7df63b6b` |
+    | q4 | `abs:"joint-embedding" AND abs:"when pretraining helps"` | 200 | 0 | 0 | `92735ef120cc5367a6b7eb50d97f1e5386f8921e961a04231012303049fca84b` |
+    | q5 | `abs:"JEPA" AND abs:"before training" AND submittedDate:[202601010000 TO 202612030715]` | 200 | 1 | 1 | `b568ef9437268acd4a4eee47f52ba5bd05ce88584a39acf15015a6bb287c8a8f` |
+    | q6 | `abs:"JEPA" AND (abs:"time series" OR abs:"tabular") AND submittedDate:[202609010000 TO 202611302359]` | 200 | 13 | 13 | `7f2c095d938e55f85892a1b0997180b8fee7798447d7476dccf876c243b18120` |
+    | q7 | `abs:"JEPA" AND abs:"predict" AND abs:"benefit"` | 30 | 36 | 30 | `36a0aed9df894cef8f0105bd45701b7ccda2d43419858ed546583399a5a7cacd` |
+    | q8 | `all:"JEPA" AND submittedDate:[202611250000 TO 202612030715]` | 200 | 32 | 32 | `c5ba563a237f9f160bcd57ecf0501727bf06d825327b57a1b31970d7d918d7bb` |
+
+  - `id_list=2610.02344` sha256 `ee2f3cdaddab0410a1de55c4b97957b776aa93dbe8d29e8a338bd79417f0db07`; 2610.02344: v1 (review 1, 2026-11-09: v1)
+  - 3 new hits (arXiv ids no earlier sweep returned):
+    - arXiv:2612.04158v1 — Plan Where You Land: Closed-Loop Adaptation for Hierarchical World Models (submitted 2026-12-02; q8)
+    - arXiv:2612.04116v1 — JudgeJEPA: Outcome-Aware Latent World Modeling via Group-Relative Feedback (submitted 2026-12-02; q8)
+    - arXiv:2612.03235v1 — Mid-JEPA: Learning Representations and Control through Multiscale Goal Decomposition (submitted 2026-12-02; q8)
+- **Records:**
+  - `analysis.scoop` (the transcription, D G-17)
+  - 05 G4 (05:934-938)
+- **Commit / tag:** this entry's commit, `ledger: entry 21 — phase gate P6`. It relies on `f9b07b7` (the sweep and the triage).
+- **Open items carried forward:**
+  - Relevance paragraphs: none required. Of the 3 new hits (all q8; world-model planning or control methods), 0 are μ-bridge and 0 are transplant-benefit-prediction hits (the executor's read of the abstracts). q1–q7 return the same ids at the same versions as on 2026-12-02, and 2610.02344 is still v1.
+
+<!-- Next: Entry 22 — after the P6 gate: the D11 export (review, make check), the merges of p6-run and fix/diamond-export, P7, the push and its receipt, the results-template re-verification and its push, and the final scorecard; or the first failure. -->
