@@ -514,7 +514,14 @@ def test_a_cpu_dry_run_of_two_cells_writes_its_tables(tmp_path):
     for r in summary:
         medians = env["cells"][r["cell_id"]]["medians"]  # env.json keeps 12 significant digits
         assert float(r["share_median_pct"]) == pytest.approx(medians["share_pct"], rel=1e-11)
-        assert r["step_ratio"] == "" and r["clock_ratio"] == ""  # no real final under this root
+        # A step ratio exists only where the root holds the real final (the main checkout does,
+        # a fresh worktree does not); a dry run never measures a busy clock.
+        final = REPO / "runs" / env["cells"][r["cell_id"]]["run_id"] / "train_summary.json"
+        if final.is_file():
+            assert float(r["step_ratio"]) > 0.0
+        else:
+            assert r["step_ratio"] == ""
+        assert r["clock_ratio"] == ""
 
     starts = [r for r in d26.Ledger(out / d26.LEDGER).rows() if r["event"] == "start"]
     assert len(starts) == 2
