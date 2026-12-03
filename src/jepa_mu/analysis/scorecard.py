@@ -13,7 +13,7 @@ once (X0.2): the per-cell benefit, Δ_fix, the kNN and attentive context to ``be
 H2 to ``confirm``; H3, H4 and anchor OK to ``secondary``; H5, the global gate and
 ``frac_unstable_eq`` to ``robustness``. This module reads the inputs, checks that they are what
 those functions assume, calls them, resolves the tree from their results and writes the report.
-It compares no statistic with a threshold: even the tree rows read verdict fields (RD-B10).
+Its verdicts and the tree compare no statistic with a threshold (RD-B10); only the ◆ export does.
 
 What it reads, and the checks on the way in
 -------------------------------------------
@@ -92,12 +92,12 @@ nor an export.
 Exports (B C9)
 --------------
 ``results/grid.csv``, ``benefit.csv`` and ``predictors.csv`` (04 §7.8) are derived: regenerated
-atomically on every final run and never read back as input (no input path names them).
-``benefit.csv`` is ``benefit.BENEFIT_COLUMNS`` (both bootstrap variances included, RD-B5) plus
-``delta_fix_status`` (why Δ_fix is missing) and ``arm_r_n`` (how many Arm R runs the floor
-averages, parked ruling 2). ``predictors.csv`` is per cell: μ, the pre-listed secondaries
-(``mu_max``, ``frac_unstable``, ``frac_unstable_eq``) and C1-C5 as filed, then C6 and H4's
-early-rank slope as the means over the Arm P seeds (``secondary.seed_mean``, H4's own mean).
+atomically on every final run, never read back (no input path names them); so is
+``diamond_fields.json`` (final run only): the template's ◆ fields, the owners' thresholds re-applied
+through the RD-B9 helpers, export only. ``benefit.csv`` is ``benefit.BENEFIT_COLUMNS`` (both
+bootstrap variances, RD-B5) plus ``delta_fix_status`` and ``arm_r_n`` (the Arm R runs the floor
+averages, parked ruling 2). ``predictors.csv`` is per cell: μ, the secondaries (``mu_max``,
+``frac_unstable``, ``frac_unstable_eq``), C1-C5 as filed, C6 and H4's slope as Arm P seed means.
 
 The header pins what makes the numbers reproducible: the stream keys, B, RD-B2's draw order and
 the MC bands, and RD-B9's tie rule, the last two quoted from ``frozen.READINGS`` (never copied);
@@ -125,7 +125,7 @@ from jepa_mu.analysis import benefit, confirm, frozen, robustness, secondary, st
 from jepa_mu.analysis import results_io as rio
 from jepa_mu.analysis.benefit import AttentiveDelta, CellInput
 from jepa_mu.analysis.confirm import H1Result, H2Result
-from jepa_mu.analysis.frozen import DOMAIN_ORDER, H5_MARGIN
+from jepa_mu.analysis.frozen import DOMAIN_ORDER, H1_RHO_DOM, H2_BA, H2_FALSIFY_LB, H5_MARGIN
 from jepa_mu.analysis.g3_cost import P_SEEDS, R_SEEDS, S_SEEDS
 from jepa_mu.analysis.p1 import read_snapshots
 from jepa_mu.analysis.robustness import CONTROL_COLUMNS, CONTROLS, FracEq, GlobalGate, H5Result
@@ -134,7 +134,7 @@ from jepa_mu.eval.protocol import ANALYSIS_NS, KNN_KS
 from jepa_mu.mediators.snapshots import trajectory_summary
 from jepa_mu.runner.plan import GRID_ANCHORS, REPO_ROOT, parse_run_id, read_cell_positions
 from jepa_mu.runner.resolve import CONFIGS, read_run_config
-from jepa_mu.utils.hashing import sha256_file
+from jepa_mu.utils.hashing import canonical_json, sha256_file
 from jepa_mu.utils.log import atomic_write_bytes, encode_csv_line, format_cell
 
 SCORECARD = "scorecard.md"
@@ -1552,7 +1552,74 @@ def exports(inputs: Inputs, out_dir: Path) -> list[Path]:
     return paths
 
 
+# The fourth derived file (D11): the results template's ◆ fields, which the verdicts compute
+# internally or which follow from the printed tables. It is not in EXPORTS: figures.py asserts
+# that its EXPORT_COLUMNS name exactly the three CSVs, and no figure reads this file.
+DIAMOND = "diamond_fields.json"
+# H1's falsifier "rho_dom <= 0" (pr:756-760). confirm._h1_verdict writes the literal 0.0 and has no
+# constant to import; a test pins this copy to that function's behaviour.
+_H1_FALSIFY_RHO = 0.0
+
+
+def diamond_fields(v: Verdicts, inputs: Inputs) -> dict:
+    """The results template's ◆ fields (§1.2), keyed by the template's names without the ◆.
+
+    Export only: every value is read from the objects the scorecard already holds, and none feeds
+    a verdict or a printed byte. Each rule is the template's §1.2 rule, through the same tie
+    helpers and thresholds the verdict uses (RD-B9), applied to the full-precision values. An
+    undefined (NaN) value meets no threshold, so it counts nowhere. Domain lists keep
+    ``DOMAIN_ORDER``. ``deciding_controls`` is filed with H5's verdict, since the list means "the
+    controls that falsify it" under a falsified H5 and "the controls not beaten" under a not
+    supported one."""
+    h1, h2, h3, h4, h5 = v.h1, v.h2, v.h3, v.h4, v.h5
+    doms = DOMAIN_ORDER
+    # H1 (confirm._h1_verdict): rho_dom >= H1_RHO_DOM, and rho_dom <= 0 (the prereg's falsifier).
+    low = [d for d in doms if stats.at_most(h1.rho_dom[d], _H1_FALSIFY_RHO)]
+    # H2: a scored domain's sign-resolvable cells (the "Signs and resolvability" table's rows
+    # with Resolvable = yes), and whether the filed class is one and the same on all of them.
+    resolvable = {
+        d: [c for c in inputs.cells if c.domain == d and c.benefit.resolvable] for d in doms
+    }
+    as_filed = {
+        d: d in h2.scored and len({confirm.predicted(c) for c in resolvable[d]}) == 1 for d in doms
+    }
+    # H3b (secondary.h3): "undefined" is neither a match nor a mismatch.
+    mismatch = [d for d in doms if d not in h3.order_undefined and not h3.order_match[d]]
+    # The review trigger's own strict ">" (gate_blocks.phase_block: `sd > SD_REVIEW_PTS`); imported
+    # here because gate_blocks imports this module. NaN is never above.
+    from jepa_mu.analysis.gate_blocks import SD_REVIEW_PTS
+
+    n_sd_above = sum(
+        c.benefit.s_p > SD_REVIEW_PTS or c.benefit.s_s > SD_REVIEW_PTS for c in inputs.cells
+    )
+    return {
+        "h1.n_high": sum(stats.at_least(h1.rho_dom[d], H1_RHO_DOM) for d in doms),
+        "h1.n_low": len(low),
+        "h1.low_domains": low,
+        "h2.n_scored": len(h2.scored),
+        "h2.res": {d: len(resolvable[d]) for d in doms},
+        "h2.fals_domains": [d for d in h2.scored if stats.at_most(h2.ci[d][0], H2_FALSIFY_LB)],
+        "h2.below_domains": [d for d in h2.scored if stats.below(h2.ba[d], H2_BA)],
+        "h2.as_filed": as_filed,
+        "h3.n_match": sum(h3.order_match[d] for d in doms),
+        "h3.n_mismatch": len(mismatch),
+        "h4.not_holding": [d for d in doms if h4.l1[d] in ("indeterminate", "undefined")],
+        "h4.med_failing": [d for d in doms if h4.mediation[d] in ("fails", "undefined")],
+        "deciding_controls": {
+            "h5": h5.verdict,
+            "controls": list(robustness.deciding_controls(h5)),
+        },
+        "n_sd_above": int(n_sd_above),
+    }
+
+
 # --------------------------------------------------------------------------- CLI
+
+
+def _taken(inputs: Inputs, results: Path) -> set[Path]:
+    """The paths ``--out`` may not take: every input the scorecard read and every file it
+    derives (the three exports and the ◆ fields)."""
+    return {p.resolve() for p in (*inputs.sources, *(results / n for n in (*EXPORTS, DIAMOND)))}
 
 
 def _refuse_out(out: Path, inputs: Inputs, results: Path) -> str | None:
@@ -1560,8 +1627,7 @@ def _refuse_out(out: Path, inputs: Inputs, results: Path) -> str | None:
     input the scorecard read nor one of its exports."""
     if out.suffix != ".md":
         return f"--out {out} is not a .md file"
-    taken = {p.resolve() for p in (*inputs.sources, *(results / n for n in EXPORTS))}
-    if out.resolve() in taken:
+    if out.resolve() in _taken(inputs, results):
         return f"--out {out} is an input or an export of the scorecard"
     return None
 
@@ -1610,13 +1676,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     _require_complete_runs(inputs)
     verdicts = evaluate(inputs)
     report = render(verdicts, inputs, interim=None)
+    fields = canonical_json(diamond_fields(verdicts, inputs)).encode("utf-8")  # before any write
     written = exports(inputs, results)
+    diamond = results / DIAMOND  # final only: an interim peek is powerless (B G14)
+    atomic_write_bytes(diamond, fields)
     out = args.out if args.out is not None else results / SCORECARD
     atomic_write_bytes(out, report.encode("utf-8"))
-    for p in (*written, out):
+    for p in (*written, diamond, out):
         print(p)
     return 0
 
 
 if __name__ == "__main__":
+    # diamond_fields' lazy gate_blocks import re-imports this module by name; alias the running one
+    sys.modules.setdefault("jepa_mu.analysis.scorecard", sys.modules[__name__])
     raise SystemExit(main())

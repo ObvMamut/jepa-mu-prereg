@@ -89,10 +89,10 @@ flowchart LR
 
 | Step | Command (repository root, after P7) | Produces | Fields it supplies |
 |---|---|---|---|
-| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv` (scorecard.py:1610-1618) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field |
-| 2 | `sha256sum results/scorecard.md results/{grid,benefit,predictors}.csv` | four digests | written into the §11 fill record before anything is copied |
+| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv`, `results/diamond_fields.json` (scorecard.py:1676-1687) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field; every `{{◆…}}` field, from `diamond_fields.json` (§1.2) |
+| 2 | `sha256sum results/scorecard.md results/{grid,benefit,predictors}.csv results/diamond_fields.json` | five digests | written into the §11 fill record before anything is copied |
 | 3 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I tools/figures.py --in results --out <DIR> --root .` (branch `paper/figures`, once merged) | F2–F8: CSVs plus pgfplots snippets | the figures. It refuses unless the exports regenerate byte-identically, so the figures and the sentences come from one grid |
-| 4 | only for a field marked ◆ whose printed value cannot settle it (§0.4) | the full-precision `Verdicts` object | see §0.4 |
+| 4 | only for a field marked ◆ whose printed value cannot settle it (§0.4); superseded for the ◆ fields by `results/diamond_fields.json` (§1.2) | the full-precision `Verdicts` object | see §0.4 |
 
 The scorecard is run **once** on the final grid (05 §8.1: "evaluated once, after P7"). If it is
 run again, the digests in step 2 must match. A different digest means the inputs changed. That
@@ -106,7 +106,7 @@ is an incident: stop and log it.
 | `{{h1.rho_dom[ts]}}` | a per-domain value. Domain keys are `ts`, `audio`, `tab`, in that order (`frozen.DOMAIN_ORDER`). In prose: `ts` → "time series", `audio` → "audio", `tab` → "tabular" |
 | `{{h1.ci.lo}}`, `{{h1.ci.hi}}` | element 0 and element 1 of a `(lo, hi)` tuple |
 | `{{benefit.csv: rule}}` | a value from the export, by the stated rule, for example a count of rows with `label = ok`. Booleans are spelled `True`/`False`, missing values are empty (`utils.log.format_cell`) |
-| `{{◆name}}` | **not printed and not exported.** The code computes it internally, or it follows from printed values. Its derivation rule is in §1. Listed in the report's §3 |
+| `{{◆name}}` | **not printed.** The code computes it internally, or it follows from printed values. Since D11 (2026-12-01) the scorecard also **exports** it, in `results/diamond_fields.json` under the key `name` (the same name without the ◆, for example `h1.n_high`); the fill is a lookup there. Its derivation rule is in §1.2, the spec of that export. Listed in the report's §3 |
 | `{{◇name}}` | **not computed by any code, and outside the grid.** The template cannot be filled there until the gap is closed. Since `456537e` the only such fields are the held-out confirmation's (`{{◇ho.…}}`, T-HO-1 and T-HO-2): its amendment, filed before the two datasets' first GPU run, fixes its criterion and its code. (The exploratory analyses' fields, `{{e1.…}}` and `{{e5.…}}`, come from their own scripts, which must exist before the fill; §8) |
 | `*[if …]* —` | a conditional clause. It is appended, in the order listed, exactly when its trigger holds. Triggers read field values only. (Written `*[if …]* —`, not `[if …]:`, because a bracket followed by a colon at the start of a list item is a Markdown link-reference definition and disappears from the build.) |
 | `{{Ck}}`, `{{◆deciding_controls}}` in a sentence | printed as "control C1" … "control C6", never a bare Cn: §7 uses C1–C7 for its threats (label hygiene, coordinator 2026-11-30). §7's items are written "threat C1", and the pre-declared exploratory analyses "exploratory analysis E1" … "E4" |
@@ -141,6 +141,9 @@ is an incident: stop and log it.
 
   A comparison is never re-implemented by hand: it always goes through the `stats` tie-aware
   helper that the verdict itself used (named in §1).
+  Superseded for the ◆ fields by `results/diamond_fields.json` (§1.2). If a hand count ever differs
+  from it, the export is authoritative and the difference means a hand error or files from
+  different runs: check the step-2 digests.
 - **Per-cell values** are copied from the scorecard's "Per-cell benefit" and "Signs and
   resolvability" tables (also 4 dp). They come from `benefit.csv` only when the scorecard does not
   print them.
@@ -247,6 +250,22 @@ C1–C3, was approved by the investigator on 2026-11-30 (`pre-result-rulings-202
 | `kNN ρ[d, k]`, attentive Δ per domain with `n_params` | `benefit.knn_rho`, `benefit.attentive_delta` | "## Context (never an input to H1–H5)" (scorecard.py:1331-1378); not exported |
 
 ### 1.2 The ◆ derivations (computed internally, or derived from printed values)
+
+Since D11 (2026-12-01) every field below is exported by the scorecard's final run in
+`results/diamond_fields.json` (canonical JSON, a fourth derived file beside the three CSVs; an
+`--interim` run does not write it), under the key shown here without the ◆: `h1.n_high`,
+`h1.n_low`, `h1.low_domains`, `h2.n_scored`, `h2.res` and `h2.as_filed` (objects keyed by `ts`,
+`audio`, `tab`), `h2.fals_domains`, `h2.below_domains`, `h3.n_match`, `h3.n_mismatch`,
+`h4.not_holding`, `h4.med_failing`, `deciding_controls` and `n_sd_above`. Domain lists are in
+domain order. The export applies each rule below to the full-precision values with the verdict's
+own tie helpers, so the §0.4 re-read for a value that sits on a threshold is no longer needed for
+these fields. `deciding_controls` is an object, `{"h5": <H5's verdict>, "controls": [...]}`, so
+that the list says which of the two rules below produced it; `controls` is empty when H5 passes.
+Every `{{◆deciding_controls}}` placeholder, every `∈ ◆deciding_controls` trigger and the §0.6 and
+T-TR-4 comparison read `deciding_controls.controls`; `deciding_controls.h5` must equal the printed H5
+verdict (a cross-check). The keys are flat top-level names that contain a dot (read
+`obj["h1.n_high"]`, not a nested `obj["h1"]["n_high"]`), and `h2.res[d]` and `h2.as_filed[d]` read
+`obj["h2.res"][d]` and `obj["h2.as_filed"][d]`.
 
 | Field | Rule (with the tie helper the verdict uses) | Code that computes it internally |
 |---|---|---|
@@ -1191,6 +1210,7 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 | scorecard commit | |
 | `scorecard.md` sha256 | |
 | `grid.csv` / `benefit.csv` / `predictors.csv` sha256 | |
+| `diamond_fields.json` sha256 | |
 | re-verification of §1 against the code (if needed, §0.6) | |
 | the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 456537e` over the six analysis files empty (§0.6) | |
 | ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | |
