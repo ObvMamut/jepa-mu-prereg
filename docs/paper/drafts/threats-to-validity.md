@@ -121,7 +121,8 @@ process, and the code draws it inside the timed step. CUDA events count the time
 idle while the host works, and Arm S has no host-side mask work, so Arm P's GPU-seconds, and with
 them Arm S's cap, are inflated by the draw. A CPU micro-benchmark of the sampler against the
 pilot's step times (an engineering measurement) bounds the draw at 4.5–7.7 % of Arm P's step in
-time series and audio and at about 1.5 % in tabular, so the cap is up to 8.3 % too generous to Arm
+time series and audio and at most about 1.5 % (1.53 %, Adult b2) in tabular, so the cap is up to
+8.3 % too generous to Arm
 S with the trainer on a performance core, and up to about 37 % on an efficiency core (where the
 draw's share reaches about 27 %). The trainer
 was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The

@@ -117,6 +117,19 @@ and ran no script on data. The changes:
   clause with the run's count, `{{e1.structural_concordant_replicates}}`. The statistic and the
   reading rule are unchanged.
 
+**Revised 2026-12-03 (task TV, phase E), still before any result.** The reviser read no result.
+E5's script (`explore/e5`, approved at `d2583f0`) was merged into this branch first.
+
+- **Exploratory analysis E5** follows the controller's rulings on E5's review (I2–I4, T1, N1,
+  N5), with dated notes in `exploratory-plan.md` §6b:
+  - a cell is affected iff a reading moves an Arm S primary checkpoint in it, and T-E5-1 and
+    T-E5-2 are chosen by that flag;
+  - T-E5-1 states the runs that only stop earlier, and T-E5-2 also counts the moved checkpoints;
+  - the proxy is the validation top-1 at the checkpoint Arm S would have selected;
+  - the kept-checkpoint clause is marked unreachable, and a sweep clause is new;
+  - `{{e5.remeasured}}` is reading G;
+  - every `{{e5.…}}` field names its key in `e5_summary.json`.
+
 ---
 
 ## 0. How to fill this
@@ -1295,39 +1308,91 @@ the fixed horizon and {{e2.e2b.pooled.delta_rho_0}} at Arm P seed 0's primary ch
   pattern is reported, not tested. H4's and H5's verdicts stand as computed."
 
 **Exploratory analysis E5: is Arm S's compute cap too generous? (`exploratory-plan.md` §6b, as
-reconciled at `4cd2b77`.)** The reading rule is §6b's, copied here so that the sentences are fixed
-before the data. The `{{e5.…}}` fields come from E5's script, run once after P6 on the training
-logs, with no GPU. It must exist before the fill, and its output digest goes in §11. It prints,
-for each reading (E5-P, the performance-core share, the realistic one; E5-E, the efficiency-core
-share, the upper bound) and each domain, how many Arm S runs, finals and LR-sweep points, would
-change their stop epoch or primary checkpoint. For each affected cell it prints Δ recomputed with
-the earlier Arm S checkpoint where that checkpoint was kept, and otherwise the Arm S validation
-metric at the earlier stop epoch, from `train_log.csv`.
-- **T-E5-1** [E5-P changes no Arm S run]: "Exploratory analysis E5 re-applied the frozen Arm S
-  stop rule to the training logs of every Arm S run, finals and LR-sweep points, with cap_S
-  reduced by each cell's mask-draw share on a performance core (E5-P, the realistic reading). No
-  stop epoch or primary checkpoint changes, so the bias that Arm P's mask draw puts into the
-  compute match is bounded and immaterial on this grid."
-- **T-E5-2** [E5-P changes some]: "Exploratory analysis E5 re-applied the frozen Arm S stop rule
-  to the training logs of every Arm S run, finals and LR-sweep points, with cap_S reduced by each
-  cell's mask-draw share on a performance core (E5-P, the realistic reading). It changes the stop
-  epoch or primary checkpoint of {{e5.p.n_changed}} Arm S run(s) ({{list: "domain n"}}). In the
-  affected cells, {{e5.p.cells}}, the primary Δ is biased downward, against Arm P, whatever Δ's
-  sign. This is a labelled sensitivity reading: it changes no verdict and does not replace the
-  primary Δ."
-  - *[if some affected cell's earlier Arm S checkpoint was kept]* — append "With the earlier Arm S
+reconciled at `4cd2b77`, with its dated notes of 2026-12-03.)** The reading rule is §6b's, copied
+here so that the sentences are fixed before the data. The `{{e5.…}}` fields come from E5's script,
+`docs/paper/exploratory/e5/e5.py` (approved at `d2583f0`), which reads the training logs, with no
+GPU. Run E5 once, after the final scorecard; record its inputs digest. (E5 hashes each run's
+`events.jsonl` whole, and checkpoint GC appends to that file, so E5 runs after the last GC.) It must
+exist before the fill, and its output digest goes in §11. It prints, for each reading (E5-P, the
+performance-core share, the realistic one; E5-E, the efficiency-core share, the upper bound) and
+each domain, how many Arm S runs, finals and LR-sweep points, would change their stop epoch or
+primary checkpoint. **A cell is affected (flagged) under a reading iff that reading moves at least
+one Arm S primary checkpoint in it, of a final or of an LR-sweep point** (controller ruling I4,
+2026-12-03, before any result). A run whose stop epoch moves while its checkpoint does not affects
+no cell, but is counted. D26's GPU re-measurement is triggered by the same condition under E5-P
+(`readings.P.d26_flags_cells`). For each affected cell it prints, as a proxy, Arm S's validation
+top-1 at the checkpoint it would have selected had it stopped at the earlier epoch, read from
+`train_log.csv` (ruling I2). It prints no Δ: an affected cell's earlier checkpoint was never kept.
+- **Fields.** The fill reads `e5_summary.json`, never E5's stdout, whose per-domain numbers count
+  moved checkpoints, not changed runs. Each field is the key named here:
+  - the choice between T-E5-1 and T-E5-2: `template_fields["T-E5-1 or T-E5-2"]`, which is
+    `readings.P.template`: T-E5-2 iff `readings.P.flags_cells`;
+  - `{{e5.p.n_changed}}`, `{{e5.e.n_changed}}`: `template_fields["e5.p.n_changed"]`,
+    `["e5.e.n_changed"]`, the runs whose stop epoch or primary checkpoint moves, stop-only runs
+    included;
+  - `{{e5.p.n_stop_only}}`, `{{e5.e.n_stop_only}}`: `template_fields["e5.p.n_stop_only"]`,
+    `["e5.e.n_stop_only"]`, the runs whose stop epoch moves while their checkpoint does not;
+  - `{{e5.p.n_checkpoint_changed}}`: `readings.P.n_checkpoint_changed` (no `template_fields` key),
+    the runs whose primary checkpoint moves, finals and sweep points;
+  - `{{list: "domain n"}}`: `template_fields["e5.p.domains"]` in T-E5-2 and `["e5.e.domains"]` in
+    T-E5-3, every domain in domain order, zeros included. Each counts `n_changed` per domain, so it
+    goes with `{{e5.p.n_changed}}` or `{{e5.e.n_changed}}`;
+  - `{{e5.p.cells}}`: `template_fields["e5.p.cells"]`, which is `readings.P.affected_cells`;
+  - `{{e5.p.sweep_changed}}`: `readings.P.clauses.sweep_changed`, the affected cells where an
+    LR-sweep point's truncation moves;
+  - `{{e5.val_earlier}}`, `{{e5.val_primary}}`: `template_fields["e5.val_earlier"][c]` and
+    `["e5.val_primary"][c]`, for each cell c of `readings.P.clauses.not_kept`. Each is the mean,
+    over the cell's Arm S finals with a logged top-1 at both checkpoints, of the validation top-1 at
+    the checkpoint Arm S would have selected had it stopped at the earlier epoch, or at the recorded
+    primary, in points;
+  - `{{e5.delta_earlier}}`: `template_fields["e5.delta_earlier"]`, always null;
+  - `{{e5.remeasured}}`: reading G, `template_fields["e5.remeasured"]`, with keys `n_changed`,
+    `n_checkpoint_changed`, `n_stop_only`, `affected_cells` and `domains`. It is written
+    "{{n_checkpoint_changed}} Arm S primary checkpoint(s) move, in {{list: affected_cells}};
+    {{n_changed}} run(s) change their stop epoch or primary checkpoint ({{list: "domain n"}}, from
+    its `domains`)". G exists only when E5 is run with `--fractions-remeasured`. That file has W1's
+    schema (`slug, backbone, stat, share_of_P_step_pct`, with `median` rows) and a row for every one
+    of the 24 Arm S cells, tabular included, or E5 refuses it. It is committed inside the
+    repository, under `docs/paper/exploratory/`, before E5 runs;
+  - `{{e5.gpu_h}}`: from the ledger, not from E5 (`template_fields["e5.gpu_h"]` is always null).
+- **T-E5-1** [E5-P moves no Arm S primary checkpoint: `readings.P.flags_cells` = false]:
+  "Exploratory analysis E5 re-applied the frozen Arm S stop rule to the training logs of every Arm S
+  run, finals and LR-sweep points, with cap_S reduced by each cell's mask-draw share on a
+  performance core (E5-P, the realistic reading). No stop epoch or primary checkpoint changes, so
+  the bias that Arm P's mask draw puts into the compute match is bounded and immaterial on this
+  grid."
+  - *[if `e5.p.n_stop_only` > 0]* — replace "No stop epoch or primary checkpoint changes" with "No
+    primary checkpoint changes; {{e5.p.n_stop_only}} Arm S run(s) would stop earlier on the same
+    checkpoint".
+- **T-E5-2** [E5-P moves some Arm S primary checkpoint: `readings.P.flags_cells` = true]:
+  "Exploratory analysis E5 re-applied the frozen Arm S stop rule to the training logs of every Arm S
+  run, finals and LR-sweep points, with cap_S reduced by each cell's mask-draw share on a
+  performance core (E5-P, the realistic reading). It changes the stop epoch or primary checkpoint of
+  {{e5.p.n_changed}} Arm S run(s) ({{list: "domain n"}}), and moves the primary checkpoint of
+  {{e5.p.n_checkpoint_changed}} of them. In the affected cells, {{e5.p.cells}}, the primary Δ is
+  biased downward, against Arm P, whatever Δ's sign. This is a labelled sensitivity reading: it
+  changes no verdict and does not replace the primary Δ."
+  - *[if some affected cell's earlier Arm S checkpoint was kept]* (unreachable under the 2026-12-03
+    definition; see the dated note in `exploratory-plan.md` §6b) — append "With the earlier Arm S
     checkpoint, Δ is {{list: "cell_id {{e5.delta_earlier}} (primary {{delta}})"}}."
-  - *[if some affected cell's earlier Arm S checkpoint was not kept]* — append "Where the earlier
-    checkpoint was not kept, the proxy is Arm S's validation metric at the earlier stop epoch,
-    read from its training log, with no probe re-run: {{list: "cell_id {{e5.val_earlier}} (at
-    the primary checkpoint {{e5.val_primary}})"}}. A proxy is not a Δ."
-  - *[if a GPU re-measurement was approved and ran]* — append "The mask-draw share was then
-    re-measured on the GPU ({{e5.gpu_h}} GPU-h; {{ledger entry}}): {{e5.remeasured}}. It is
-    reported beside E5-P and changes no verdict."
-- **T-E5-3** (mandatory, with either): "On an efficiency core, the stated upper bound (E5-E),
-  {{e5.e.n_changed}} Arm S run(s) would change ({{list: "domain n"}}). The trainer's threads
-  were observed on performance cores during the grid, so E5-P is the realistic reading
-  (`exploratory-plan.md` §6b)."
+  - *[if some affected cell's earlier Arm S checkpoint was not kept: `readings.P.clauses.not_kept`
+    is not empty]* — append "Where the earlier checkpoint was not kept, the proxy is Arm S's
+    validation top-1 at the checkpoint it would have selected had it stopped at the earlier epoch,
+    read from its training log, with no probe re-run: {{list: "cell_id {{e5.val_earlier}} (at the
+    primary checkpoint {{e5.val_primary}})"}}. A proxy is not a Δ."
+  - *[if some affected cell has `sweep_changed`: `readings.P.clauses.sweep_changed` is not empty]* —
+    append "In {{list: e5.p.sweep_changed}}, the truncation of an LR-sweep point moves earlier. A
+    sweep validates only where it stops, so the value the learning-rate selection would have read
+    there was never computed, and E5 cannot say whether the selected rate would change."
+  - *[if a GPU re-measurement was approved and ran: `remeasured.given` is true]* — append "The
+    mask-draw share was then re-measured on the GPU ({{e5.gpu_h}} GPU-h; {{ledger entry}}):
+    {{e5.remeasured}}. It is reported beside E5-P and changes no verdict."
+- **T-E5-3** (mandatory, with either; filled from `template_fields`, reading E): "On an efficiency
+  core, the stated upper bound (E5-E), {{e5.e.n_changed}} Arm S run(s) would change their stop epoch
+  or primary checkpoint ({{list: "domain n"}}). The trainer's threads were observed on performance
+  cores during the grid, so E5-P is the realistic reading (`exploratory-plan.md` §6b)."
+  - *[if `e5.e.n_stop_only` > 0]* — append "Of the {{e5.e.n_changed}} run(s) under E5-E,
+    {{e5.e.n_stop_only}} would stop earlier on the same checkpoint."
 - *Why the direction is stated whatever Δ's sign:* a cap that is too generous lets Arm S train
   longer and select a later checkpoint, which can only help Arm S in expectation. That pushes
   Δ = P − S down, whether Δ is positive (Arm P's advantage looks smaller) or negative (its deficit
@@ -1519,7 +1584,7 @@ supported"; underpowered → "is underpowered"; not_estimable → "is not estima
 | Abstract | 2 (T-AB-1, T-AB-2) | — |
 | **Total** | **47** | **28** |
 
-In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 29 unlabelled `*[if …]*` clauses attached to single templates. Task A4 added seven of the latter: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states. Task TV (phase C) added one more, Exploratory analysis E2's dropped-domain clause, which goes with T-E2-3 to T-E2-5.
+In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 32 unlabelled `*[if …]*` clauses attached to single templates. Task A4 added seven of the latter: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states. Task TV (phase C) added one more, Exploratory analysis E2's dropped-domain clause, which goes with T-E2-3 to T-E2-5. Task TV (phase E) added three: T-E5-1's stop-only replacement, T-E5-2's sweep clause and T-E5-3's stop-only clause.
 
 ---
 
@@ -1539,7 +1604,7 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 | the framing the tree resolves to: headline (B1, B2 or B6) with its conditionals; B7 if any; chain clauses per domain (B3, B4, B0); H3 framing (B9, B5 or B8) | |
 | E1's script output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
 | Exploratory analysis E2's script commit and output digest (`digest.txt`), or its exit code if it wrote nothing (`exploratory-plan.md` §4) | |
-| E5's script commit and output digest, and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
+| E5's script commit, its inputs digest (the `inputs` map of `e5_summary.json`; E5 run once, after the final scorecard) and its output digest (the sha256 of `digest.txt`, which E5 prints), and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
 | under B1 with the chain held only: the held-out confirmation's amendment (file, commit, filed before the two datasets' first GPU run), its result, its GPU-hours, and the template used (T-HO-1, T-HO-2 (a) or (b)) | |
 
 **Deviations** (one row per reworded sentence; each also gets a gate-ledger line):
