@@ -15,7 +15,8 @@ before any result: §4.3.3 follows exploratory analysis E5 as reconciled in `exp
 §6b (`4cd2b77`), the budget ladder's held-out step notes the investigator's ruling 3, and the code
 notes of §4.8.2 describe the analysis code at `456537e`. The LaTeX build now typesets §4.7–§4.8
 as Appendix A.9–A.10 (`latex/build.py`). Revised on 2026-12-03, after the P6 gate and before
-any result: §4.3.3 records how the stop rules fired through P5 (Entries 17–19).
+any result: §4.3.3 records how the stop rules fired through P5 (Entries 17–19), with the floor
+sentence corrected the same day at the boundary $e^* = W_{\mathrm{ep}}$ (`review-disc-r4.md`, M7).
 
 **No benefit, probe or hypothesis outcome appears in this draft**, and none will until the
 hypotheses are evaluated, once, after P7. Every number below is one of five kinds, and the kind
@@ -825,9 +826,9 @@ rate holds at $\eta_{\min}$. <!-- OPEN ITEM: N2, the prereg's copy of the rule o
 
 **How the stop rules fired, as run** (an engineering record from the phase gates: stop epochs and
 stop reasons only, no probe and no benefit). The floor $W_{\mathrm{ep}} + p$ of Eq. 14 turned out
-to be no corner case. When the validation loss is lowest inside the warmup, $e^* + p$ comes
-before the floor, so the rule fires exactly at the floor, and the primary checkpoint is a warmup
-checkpoint, read before the learning rate has peaked.
+to be no corner case. When the best validation epoch $e^*$ falls no later than the warmup's last
+epoch ($e^* \le W_{\mathrm{ep}}$), $e^* + p$ comes no later than the floor, so the rule fires
+exactly at the floor. The primary checkpoint is then read at or before the learning rate's peak.
 
 - *SpeechCommands (P4), Arm P.* $e^*$ fell at epochs 2–5, against a 4-epoch warmup: the earliest
   of P2–P4. All nine primaries were plateau stops. In `sc35__b1` the three seeds stopped at epochs

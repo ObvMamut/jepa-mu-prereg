@@ -281,3 +281,61 @@ checked with `git merge-base --is-ancestor` (`75e3b2e`, `fa5182f` → `5b64eab`;
    would change the paper's wording beyond the brief, so I left them.
 3. **Round 1's I1 bullet carried the retracted P1 figures.** This round corrects it, so a fact
    check of `813881d` alone would flag it.
+
+---
+
+## Round 3 (2026-12-03): the fact-check of `813881d`
+
+The review is `.superpowers/sdd/2026-11-19-phase3-grid-stack/review-disc-r4.md`. Its verdict was
+APPROVE WITH FIXES, with 0 Critical, 2 Important, 11 Minor and one style nit. I read it in full
+and applied every finding in one new commit on top of round 2's `b6b8e4d`. Neither earlier
+commit was amended. Line numbers on the left are this commit's.
+
+| Finding | Change (file:line) | Source |
+|---|---|---|
+| **I-1** retracted P1 figures; "every rate" warm | `threats-to-validity.md:139–153`: the corrected erratum-9 figures, including AC and the 84 °C peak. "Every rate" is scoped to the timing-run references, and the 1-epoch shape-run references are said to be measured cold. "The thermal regime changed on purpose once". New: the power episodes (incidents 4–7) left no final's GPU-seconds under a clamp or off mains, and the clock varied even inside the regime. `appendix-reproducibility.md:825–830` (D.6 item 2): the same scoping and the regime change, so the two places agree. The figures themselves were already corrected in both places in round 2 (`b6b8e4d`) | E17 l. 2184–2205, 1933–1935; E17 l. 1913–1922; E19 l. 2645–2648 |
+| **I-2** plateau stop overclaims | `threats-to-validity.md:200–203`: "at any clock at which the cap does not bind first", plus why. `:231–242`: "no observed stop epoch was set by the clock". New: in the four S-faster cells (helena-b2, helena-b3, jannis-b2, jannis-b3; S/P 1.08–1.11), a plateau stop does not show parity, with jannis-b1 s2 (657.9 of 677.3 GPU-s at 1.11×) as the margin example and the plain statement that Entries 17–21 do not check it. Overview `:58`: "left it unchecked in four more" | E19 l. 2660–2670, 2698 |
+| M1 `reserve/lost` | `appendix-reproducibility.md:220–222` (D.2.2's exception for an attempt found dead), `:246–248` (7.1 s charged, up to its last write; the rest of the 48 s uncharged), and the incident 7 row `:667` | `results/budget.csv`, the attempt's row (at `e9f3519`, row 644, per the review §M1 and the coordinator). **I did not open `budget.csv`**; the fact and the quoted note are the review's reading. This closes round 1's concern 4 |
+| M2 incident 10's idle cell | row 10 `:670`: "no queue was idle, but P6's launch slipped by about an hour". Bill `:736–738`: the sum leaves it out; with it, about 216 h | E20 l. 2823, 2852 |
+| M3 the failed `make check` | row 10 `:670`: the review covered `7c3e732`; `make check` failed once at `584cf34` (3 tests, `test_monitor_weekly.py`) and `dd07d05` fixed it | E20 l. 2838, 2843–2844 |
+| M4 "ran fine" | row 9 `:669`: "had passed the throughput check at 0.866" | E18 l. 2502 |
+| M5 the guard | `:690–698`: `grid-guard.sh`'s weak-supply stop, armed on the P4–P6 queues. The partial epoch "does not enter the run's `gpu_s`". A one-reading clamp or a 26–34 W limit does not trigger the guard; finals showed 0–3 busy samples at ≤ 21 W. `:700–702`: "reads the power limit, mains and the battery, not the clock", with "only" dropped | E17 l. 2089–2096, 1921; E18 l. 2458; E19 l. 2647; E20 l. 2854 |
+| M6 the offset range | `:675–677`: "measured at 340–363 s slow between 2026-11-30 and 2026-12-03"; an offset applies only at its measurement time | E17 l. 2228; E21 l. 2896 |
+| M7 the floor sentence | `methods.md:829–831`: "no later than the warmup's last epoch ($e^* \le W_{\mathrm{ep}}$)", "no later than the floor", "at or before the learning rate's peak", "the best validation epoch". Status `:18–19` | E17 l. 1822; Table 3 |
+| M8 "first phase with no sweep rows" | `threats-to-validity.md:478–480`: "in P6, which has no sweep rows, so its first row is a seed-0 `hfix` final" | E20 l. 2829 |
+| M9 "in proportion" | `threats-to-validity.md:195`: "buys more work at a higher clock" | the review's arithmetic on the I1 table |
+| M10 "no mid-run pauses" | overview `:58`: "no pause inside the GPU-seconds". Bullet `:167–170`: incident 6's mid-epoch stop and 30 min resume; the partial epoch was discarded, so the pause did not enter the GPU-seconds | E17 l. 2134–2145 |
+| M11 the status line | `appendix-reproducibility.md:6`: "every incident count". The halts in D.6's table were already filled in round 2; only the 60 % alert counts stay `[[TBD]]` | — |
+| Style nit | `:412`: "(§D.3.5; Entry 18)" | — |
+
+The status lines say what this round changed: `appendix-reproducibility.md:10–11`,
+`threats-to-validity.md:16–19` and `methods.md:18–19`.
+
+**Not taken literally.** I-1's suggested clause says that incidents 4–7 "touched no final".
+Incident 6 did touch an Arm P final (`p4-sc35-b3-jepa-s0`), so the text says instead that they
+left no final's GPU-seconds measured under a clamp or off mains. That is the gates' finding:
+E17 l. 1920–1922 and 2145; E19 l. 2646–2648.
+
+### Guard check (round 3)
+
+- Lines added since `b6b8e4d`, in the drafts: 85. `grep -c -F -f interim-nums.txt` found **0**;
+  the same check with the signs stripped found **0**.
+- The word check for `benefit|correlat|spearman|sign|accuracy|Δ` found no hit.
+- This round's ledger reads were all inside E17–E21. The re-run that also covers this report
+  section: 145 lines added since `b6b8e4d`, drafts and report together, with 0 matches
+  signed and 0 unsigned.
+
+### Build (round 3)
+
+1. `build.py --branch all --title T1` under the project venv: rc 0, 10 of 10 drafts. It gave
+   the same one pre-existing warning.
+2. `latexmk -pdf`: rc 0, two pdflatex runs, **154 pages**.
+3. `main.log` has 0 `undefined` and 0 `Overfull \hbox`.
+
+### Concerns (round 3)
+
+1. **M1's fact is second-hand.** The 7.1 s and the quoted note come from the review's reading
+   of `results/budget.csv`, which the coordinator confirmed. I did not open the file.
+2. **The I1 overview residual now says parity was "left unchecked in four more" cells.** That
+   follows from I-2. The investigator's P5-gate ruling ("record + limitations") covers it, but
+   the residual now reads wider than the ruling's two cells.

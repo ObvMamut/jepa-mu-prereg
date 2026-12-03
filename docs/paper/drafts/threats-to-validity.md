@@ -13,7 +13,10 @@ the decoupling threat and E1 follow the investigator's pre-result rulings 1 and 
 2026-12-03, after the P6 gate and still before any result: I1 records the Arm S cap/clock finding
 (Entry 19), and I1, I4 and I6 count the incidents through P6 (Entries 17–21). A further
 revision the same day gives I5 the P5 and P6 smoke results (Entries 18, 20) and replaces I1's
-P1 slowdown count with Entry 17's correction (erratum 9).
+P1 slowdown count with Entry 17's correction (erratum 9). A last revision that day applies the
+fact-check of these changes (`review-disc-r4.md`): I1's regime claim is scoped, I1 now says that a
+plateau stop does not show parity where Arm S ran faster, and three smaller statements are
+tightened.
 
 **How to read each threat.** Every threat has three parts:
 
@@ -52,7 +55,7 @@ table in Methods §3.
 
 | # | Threat | Main mitigation | Main residual |
 |---|---|---|---|
-| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine; throughput checks and a power guard; no mid-run pauses; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; parity needs equal clocks, and laptop thermals broke it in two tabular cells; Arm P's mask draw makes Arm S's cap up to 8.2 % too generous |
+| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine; throughput checks and a power guard; no pause inside the GPU-seconds; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; parity needs equal clocks, and laptop thermals broke it in two tabular cells and left it unchecked in four more; Arm P's mask draw makes Arm S's cap up to 8.2 % too generous |
 | I2 | The primary checkpoint is selected by a pretext signal | a frozen rule; a recorded review; the fixed-horizon re-read | the re-read has one seed; the arms select asymmetrically; L2 and control C6 can be coupled to an early checkpoint |
 | I3 | The cosine runs to the cap, and the plateau rule truncates it | the same fixed curve for both arms; the fixed-horizon re-read | the primaries are un-annealed, and the re-read is asymmetric |
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
@@ -133,14 +136,21 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
 
 **Mitigation.**
 
-- **One machine, one stack, and one regime until late in P5.** Every rate was measured in the
-  software-slowdown regime most of the grid ran in: the GPU sat in software thermal slowdown in
-  2,417 of 2,556 samples (94.6 %) over the P1 queue window, with no hardware slowdown (Entry 17,
-  erratum 9, which corrects Entry 8's count). The regime changed once, on purpose,
-  late in P5, when the investigator raised the laptop's rear for airflow (Appendix D.4.4,
-  incident 9). The last 26 trained P5 rows and all of P6 then ran with no software slowdown
-  (Entries 18, 19, 21). So the two arms of a cell did not always run in the same regime (see "Not
-  covered").
+- **One machine, one stack, and one thermal regime until late in P5.** The timing-run references,
+  and so the planning numbers, were measured in the software-slowdown regime most of the grid ran
+  in.
+  - Over the P1 queue window the GPU sat in software thermal slowdown (reason `0x20`) in 2,417 of
+    2,556 samples (94.6 %). It had no hardware slowdown, stayed on mains throughout and peaked at
+    84 °C. These are Entry 17's corrected figures (erratum 9), which replace Entry 8's.
+  - The 1-epoch shape-run references were measured cold instead, so a long run's throughput
+    ratio against them comes out lower (Entry 17).
+  - The thermal regime changed on purpose once, late in P5, when the investigator raised the
+    laptop's rear for airflow (Appendix D.4.4, incident 9). The last 26 trained P5 rows and all
+    of P6 then ran with no software slowdown (Entries 18, 19, 21).
+  - The power episodes of Appendix D.4.4 (incidents 4–7) were departures of another kind. They
+    left no final's GPU-seconds measured under a clamp or off mains (Entries 17, 19).
+  - Even inside the slowdown regime the clock still varied. So the two arms of a cell did not
+    always run at the same clock (see "Not covered").
 - **A tracked derate.** The weekly clock derate read 0.9574 and 0.9697 at the P2 and P3 gates,
   0.8895 at P4 (mostly the workload mix, plus one clamped sweep row), and 0.9509 and 0.9755 at P5
   and P6 (Entries 15–17, 19, 21). It is a median over a week, so it shows whether slowdown eats
@@ -154,8 +164,10 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
   power, and the trainer resumes from its last checkpoint with the partial epoch's GPU-seconds
   discarded (Appendix D.4.4). At the P4, P5 and P6 gates, the checks found every final's recorded
   GPU-seconds clean of clamps and of time off mains power (Entries 17, 19, 21).
-- **No pauses inside a run.** Cooldowns are allowed only between runs, precisely so that no
-  pause enters the GPU-seconds measurement (06 §5.3).
+- **No pause inside the GPU-seconds.** Cooldowns are allowed only between runs, precisely so that
+  no pause enters the GPU-seconds measurement (06 §5.3). The guard stopped a final mid-epoch once
+  (Appendix D.4.4, incident 6), and the run resumed about 30 min later. Its partial epoch was
+  discarded on resume, so that pause did not enter the GPU-seconds either (Entry 17).
 - **Averaging.** The cap averages three P seeds.
 - **An exact check of the mask-draw bias.** The cap is read only by Arm S's stop test, and a
   smaller cap only stops the same trajectory earlier. Exploratory analysis E5, declared before
@@ -180,12 +192,14 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
 - **Parity under a GPU-second cap needs equal clocks, and laptop thermals broke it in two tabular
   cells.** The investigator ruled at the P5 gate that both cells are recorded as facts and
   disclosed here, with no re-run (Entry 19).
-  - *Why the clock matters.* A GPU-second buys work in proportion to the GPU's clock. cap_S is
-    measured on a cell's Arm P finals, so an Arm S run at a lower clock than those finals gets
-    fewer epochs for the same GPU-seconds, and one at a higher clock gets more.
-  - *Why it matters only where the cap binds.* The clock changes the time per epoch, not the
+  - *Why the clock matters.* A GPU-second buys more work at a higher clock. cap_S is measured on
+    a cell's Arm P finals, so an Arm S run at a lower clock than those finals gets fewer epochs
+    for the same GPU-seconds, and one at a higher clock gets more.
+  - *Why a plateau stop does not settle it.* The clock changes the time per epoch, not the
     training trajectory. An Arm S run that stops on its own plateau stops at the same epoch at
-    any clock, because the plateau reads the validation trajectory.
+    any clock at which the cap does not bind first, because the plateau reads the validation
+    trajectory. At a lower clock each epoch costs more GPU-seconds, so the cap can bind before
+    the plateau fires.
   - *Where the cap bound.* In P5 it bound in 8 of the 45 Arm S finals, all in two cells:
 
     | Arm S final | stopped by | epochs | GPU-s / cap_S | median SM clock (MHz) | clock, S / P |
@@ -214,8 +228,18 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
     seeds still reached the cap, after 18–19 epochs. The same GPU-seconds therefore bought Arm S
     about 10 % more work than Arm P received. This tilt adds to the mask-draw bias above; in
     helena-b1 the clock works against it.
-  - *The other seven tabular cells.* Every Arm S final stopped on its own plateau, so the clock
-    did not move a stop epoch, although the cells' S/P clock ratios ranged from 0.88 to 1.11.
+  - *The other seven tabular cells.* Every Arm S final stopped on its own plateau, so no observed
+    stop epoch was set by the clock, although the cells' S/P clock ratios ranged from 0.88 to
+    1.11 (Entry 19).
+    - Four of these cells ran Arm S faster than Arm P: helena-b2, helena-b3, jannis-b2 and
+      jannis-b3, at S/P 1.08–1.11. There the faster clock left S more room under the cap, and a
+      plateau stop does not show that parity held. At P's clock the same epochs would have cost
+      more GPU-seconds, so a stop that came close to cap_S could have been a cap stop instead.
+    - The margin can be small. jannis-b1 s2, in the table above, stopped on its plateau at
+      657.9 of 677.3 GPU-s, at 1.11× P's clock. If its work had cost even 3 % more at P's clock,
+      the cap would have bound first.
+    - Entries 17–21 do not check whether any Arm S final in those four cells came within that
+      margin.
   - *Equal clocks are not guaranteed even in one thermal state.* At the P4 gate, sc35-b1's Arm S
     finals had all stopped at the cap, at 1042–1072 MHz against Arm P's 1080–1147 MHz at the same
     temperature and power. The P1 pilots showed the same gap, so the gate judged it a property of
@@ -451,7 +475,8 @@ grid:
   smoke);
 - the determinism capture missed the attention warning (threat I5);
 - the smoke's choice of base run met the fixed-horizon continuation with a `max_steps` cut in P6,
-  the first phase with no sweep rows (P6 smoke; Appendix D.4.4, incident 10).
+  which has no sweep rows, so its first row is a seed-0 `hfix` final (P6 smoke; Appendix D.4.4,
+  incident 10).
 
 Every such fix is a decision taken mid-study.
 
