@@ -136,6 +136,22 @@ def test_faithfulness_is_recorded_before_e1(doc, h5):
     assert doc["e1"] is not None and doc["e1_exact"] is not None
 
 
+def test_faithful_when_cells_are_incomplete(inputs):
+    """RD-B4: an incomplete cell, and a wholly incomplete dataset, leave the layout and so H5's
+    draws; the mirror walks the same layout, so it still reproduces H5 bit for bit."""
+    gone = {"helena__b1", "sc35__b1", "sc35__b2", "sc35__b3"}
+    cells = tuple(
+        dataclasses.replace(c, benefit=dataclasses.replace(c.benefit, complete=False))
+        if c.cell_id in gone
+        else c
+        for c in inputs.cells
+    )
+    out = _e1().evaluate(dataclasses.replace(inputs, cells=cells), b=SMALL_B)
+    assert out["faithfulness"]["reproduced"] is True
+    assert all(row["bit_equal"] for row in out["faithfulness"]["controls"].values())
+    assert out["e1"]["weights"] == {"ts": 9, "audio": 3, "tab": 8}
+
+
 def test_another_stream_withholds_e1(inputs, monkeypatch):
     """A mirror off H5's stream (id 7 instead of 6) cannot reproduce the bounds: E1 is withheld."""
     e1 = _e1()
