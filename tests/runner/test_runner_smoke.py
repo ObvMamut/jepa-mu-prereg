@@ -231,6 +231,46 @@ def test_smoke_base_rows_take_no_derived_lr(tmp_path):
         smoke.smoke_targets("p2", root=root)
 
 
+def test_smoke_base_rows_skip_hfix(tmp_path):
+    """C G-6: ``horizon.hfix`` (seed 0's final, continued past its plateau to the cap) refuses a
+    ``max_steps`` horizon, and the smoke's step cut (``run.smoke_config``) is one. A phase with no
+    sweep rows (P6, the anchor) lists seed 0 first, so its shapes take their first row without
+    ``hfix`` (the P6 smoke of 2026-12-02 at e9f3519 crashed on s0 in both shapes). A shape whose
+    every row has ``hfix`` keeps its first row: the shape list also prices the projection's smoke
+    term (``analysis.g3.remaining_smoke_h``), so every shape is still listed."""
+    from fixtures.grid_root import grid_config, make_root
+
+    root = make_root(tmp_path / "root")
+    s0, s1, s2 = (f"p6-cifar100-b1-jepa-s{s}" for s in range(3))
+    for rid in (s0, s1, s2):
+        grid_config(root, rid)
+    queue = root / "configs" / "queues" / "p6a.csv"
+    queue.parent.mkdir(parents=True)
+
+    def write(*rids: str) -> None:
+        lines = [",".join(q.QUEUE_COLUMNS)]
+        lines += [f"{i},{rid},train,,3,row12/anchor" for i, rid in enumerate(rids)]
+        queue.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    write(s0, s1, s2)
+    [target] = smoke.smoke_targets("p6", root=root)
+    assert target.row.run_id == s1 and not target.sweep
+    write(s0)
+    [target] = smoke.smoke_targets("p6", root=root)
+    assert target.row.run_id == s0
+    assert smoke.smoke_shapes("p6", root=root) == [("cifar100", "b1", "jepa")]
+
+
+def test_smoke_p6_targets_avoid_hfix():
+    """The repository's P6 queue: both anchor shapes are based on seed 1, a row the smoke's
+    ``max_steps`` cut can train, and P2-P5 keep their ``lrA`` sweep base runs."""
+    p6 = smoke.smoke_targets("p6")
+    assert [t.row.run_id for t in p6] == ["p6-cifar100-b1-jepa-s1", "p6-cifar100-b3-jepa-s1"]
+    assert not any(read_run_config(RUNS / f"{t.row.run_id}.yaml").horizon.hfix for t in p6)
+    for phase in ("p2", "p3", "p4", "p5"):
+        assert all(parse_run_id(t.row.run_id).suffix == "lrA" for t in smoke.smoke_targets(phase))
+
+
 def test_smoke_p1_reads_p1c(tmp_path):
     """D G-7b: a swapped-in alternate's P1 treatment (``runner.p1.write_p1c``: ``p1c.csv``) adds
     its shapes after p1a's; without the file the list is p1a's alone. ``run_smoke`` still refuses

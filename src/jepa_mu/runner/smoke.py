@@ -200,8 +200,12 @@ shape to smoke: R-T24e), plus, for P1, each slot's ``(slot, "b1", "sup")``, the 
 Arm S plateau pilots (generated mid-P1, so absent from p1a), when the queue does not already
 have it. For P1, once an alternate has been swapped in (D G-7b), the shapes of
 ``configs/queues/p1c.csv`` (``runner.p1.write_p1c``) follow, those not already listed. The base
-run of a shape is its ``-shape`` run when the queue has one, else its first train row (an added
-S-pilot shape: its p1b run id, whose config must exist by then).
+run of a shape is its ``-shape`` run when the queue has one, else its first train row without
+``horizon.hfix``, else its first train row (an added S-pilot shape: its p1b run id, whose config
+must exist by then). Seed 0's continuing final has ``hfix``, which refuses the smoke's
+``max_steps`` cut (C G-6). P2-P5 list their sweep points first, so this changes none of their
+base runs; P6 has no sweep rows, so its base runs are seed 1. No smoke therefore exercises the
+``hfix`` continuation itself; the real seed-0 finals do.
 """
 
 from __future__ import annotations
@@ -356,7 +360,13 @@ def _targets_from_rows(
     targets = []
     for shape, members in by_shape.items():
         shaped = [r for r in members if parse_run_id(r.run_id).suffix == "shape"]
-        base = (shaped or members)[0]
+        # C G-6: horizon.hfix (seed 0's continuing final) refuses a max_steps horizon, which the
+        # smoke's step cut is (run.smoke_config). P2-P5 list their sweeps first (no hfix); P6
+        # has no sweep, so its first row is the hfix seed 0 and the base is the next row. A
+        # preference, not a refusal: the shape list (smoke_shapes) also prices the projection's
+        # smoke term (analysis.g3.remaining_smoke_h), which needs every shape counted.
+        pool = shaped or members
+        base = next((r for r in pool if not configs[r.run_id].horizon.hfix), pool[0])
         # R-T21b: the smoke reads the frozen layer only, which holds every value a base run of
         # derived kind {compute_cap_gpu_s} needs (the cap is optional); a null lr is not trainable
         if "lr" in (derived := required_derived(configs[base.run_id])):
