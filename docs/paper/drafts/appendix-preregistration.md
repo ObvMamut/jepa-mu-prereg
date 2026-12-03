@@ -2,7 +2,9 @@
 
 **Status.** Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and P7
 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`, item
-CL2): §A.8 maps the paper's internal pointers to their sources. This appendix is the paper's account of *when* each prediction, rule
+CL2): §A.8 maps the paper's internal pointers to their sources. A third, on 2026-12-03 after the
+P6 gate, adds the P6 smoke defect to §A.4.4 (Entry 20).
+This appendix is the paper's account of *when* each prediction, rule
 and choice was fixed, and of how a reader can check it. It holds no benefit, correlation or sign
 result, and none of the numbers from the two read-only interim reports (§A.5).
 
@@ -438,14 +440,20 @@ resolvable cells to grid cells, which prereg §16.4 item 14 calls "outcome-blind
 header's stale section references. §A.2.3 lists the only
 in-place edits.
 
-### A.4.4 Two smoke-check defects
+### A.4.4 Three smoke defects
 
-Twice a phase smoke failed on a defect in the smoke's own check, not in training: P1's first smoke
-compared a per-process allocator counter that legitimately differs across processes (Entry 7), and
+Three times a phase smoke failed on a defect in the smoke itself, not in training: P1's first smoke
+compared a per-process allocator counter that legitimately differs across processes (Entry 7);
 P2's first attempt read a learning-rate sweep's by-design blank validation cells as non-finite
-(Entry 14). Each was fixed in test or check code, proven on the failed attempt's own artifacts, and
-followed by a passing smoke before the phase started. Neither changed what any run computes.
-Appendix D.3.4 gives the detail.
+(Entry 14); and P6's first smoke built its shapes from a base run that combined the fixed-horizon
+continuation (`horizon.hfix`) with the smoke's own `max_steps` cut, which the trainer refuses
+(Entry 20). Each was fixed in test, check or smoke-harness code and followed by a passing smoke
+before the phase started. The first two fixes were proven on the failed attempt's own artifacts,
+the third by regression tests that failed before the fix and passed after. None changed what any
+run computes: the P6 fix touched the smoke harness, which no manifest certifies, and left the
+training code and every P6 config as they were. Like P1's fix (Entry 7), it went on a run branch,
+`p6-run`, so P6 ran at `417348c` on that branch; the merge into `main` was approved at the P6 gate
+(Entries 20, 21). Appendix D.3.4 gives the detail.
 
 ### A.4.5 The determinism-capture defect: an evidence fix, not an amendment
 

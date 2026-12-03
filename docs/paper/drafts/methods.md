@@ -14,7 +14,8 @@ P0 number was re-derived from `prereg/predictions-v1.csv`. Revised again the sam
 before any result: §4.3.3 follows exploratory analysis E5 as reconciled in `exploratory-plan.md`
 §6b (`4cd2b77`), the budget ladder's held-out step notes the investigator's ruling 3, and the code
 notes of §4.8.2 describe the analysis code at `456537e`. The LaTeX build now typesets §4.7–§4.8
-as Appendix A.9–A.10 (`latex/build.py`).
+as Appendix A.9–A.10 (`latex/build.py`). Revised on 2026-12-03, after the P6 gate and before
+any result: §4.3.3 records how the stop rules fired through P5 (Entries 17–19).
 
 **No benefit, probe or hypothesis outcome appears in this draft**, and none will until the
 hypotheses are evaluated, once, after P7. Every number below is one of five kinds, and the kind
@@ -821,6 +822,27 @@ plateau (the mirror rule), the compute cap, or a hard ceiling of 3 × the Arm P 
 a guard against runaway that should never bind. When two fire at the same boundary the priority is
 plateau > compute cap > hard ceiling, and the reason is logged. Past the Arm P cap, Arm S's learning
 rate holds at $\eta_{\min}$. <!-- OPEN ITEM: N2, the prereg's copy of the rule omits "predicted from the running mean epoch time"; see §4.8.2 -->
+
+**How the stop rules fired, as run** (an engineering record from the phase gates: stop epochs and
+stop reasons only, no probe and no benefit). The floor $W_{\mathrm{ep}} + p$ of Eq. 14 turned out
+to be no corner case. When the validation loss is lowest inside the warmup, $e^* + p$ comes
+before the floor, so the rule fires exactly at the floor, and the primary checkpoint is a warmup
+checkpoint, read before the learning rate has peaked.
+
+- *SpeechCommands (P4), Arm P.* $e^*$ fell at epochs 2–5, against a 4-epoch warmup: the earliest
+  of P2–P4. All nine primaries were plateau stops. In `sc35__b1` the three seeds stopped at epochs
+  12, 13 and 12: the floor, or one epoch past it where $e^* = 5$. The rule was re-traced there by
+  hand and had run as written; the specification allows $e^*$ inside the warmup (Entry 17).
+- *Tabular (P5), Arm P.* In all 27 finals $e^*$ fell inside the warmup, so every plateau fired at
+  its floor: Adult 60, Helena 32, Jannis 15 (Table 3). Seed 0 then continued to $H_{\mathrm{fix}}$
+  (Entry 19).
+- *Tabular (P5), Arm S.* Of the 45 finals, 37 stopped on their own plateau: Adult at its floor of
+  60, Helena at epochs 32–40 and Jannis at 17–23. The other 8 stopped at the compute cap:
+  Helena B1 seeds 0–3 and Jannis B1 seeds 0, 1, 3 and 4. In those two cells the GPU's clock set
+  how many epochs the cap bought, which threat I1 records (Entries 18, 19).
+
+In every case the rules ran as written, and nothing changed (prereg §10.7). An early primary is
+the case the fixed-horizon read Δ_fix exists for (§4.4.4; threats I2, I3).
 
 **The budget-censored flag.** A cell in which every Arm S seed hits the cap is flagged as
 budget-censored: its Arm S stopped because the budget ran out, not because it plateaued, so its
@@ -1892,7 +1914,7 @@ HTML comment at the place it concerns.
 | §4.3 arms | — | — | `runner/plan.py` `ARMS` (`jepa`, `sup`, `rand`) |
 | §4.3.1 | pr:1959–2032; pr:1762–1766; matching pr:2016–2021; augmentation pr:2021–2023; pr:2075–2076; anchor pr:1741, 1765, 1966 | 02 §2.1 | `eval/stage.py` `build_rand_primary`; `analysis/benefit.py` `cell_arm_r_floor` |
 | §4.3.2 | schedule pr:1967; validation pr:1977–1994; plateau A15 pr:1995–2002; $W_{\mathrm{ep}}$ pr:1998; caps pr:1970, am1:11; $H_{\mathrm{fix}}$ pr:2003–2008; divergence pr:2009–2012, RD-C2 (am1:248–254) | 02 §1.6, plan ruling R5 | `train/optim.py` `lr_at`, `warmup_steps`, `warmup_epochs`; `train/stopping.py` `PlateauStopper`, `patience_for`; `train/loop.py` docstring l. 85–96; `stopped_by=diverged`; validation draw $j$ uses `rng(2000 + j)` |
-| §4.3.3 | pr:1948–1950; pr:2024–2032 (A26); pr:2026–2028; RD-C3 (am1:256–262); A20 pr:1971 | 02 §2.2; red-team ruling 20; N3 report; exploratory analysis E5 | `runner/sweep.py` `_primary_gpu_s`; `train/stopping.py` `cap_s`, `plateau_decision_epoch`, `compute_cap_stop`, `s_stop_reason`; `train/loop.py` `_stop_reason`; `train/checkpoint.py` `GpuSecondsMeter` |
+| §4.3.3 | pr:1948–1950; pr:2024–2032 (A26); pr:2026–2028; RD-C3 (am1:256–262); A20 pr:1971 | 02 §2.2; red-team ruling 20; N3 report; exploratory analysis E5; the stops as run: Entries 17–19, threat I1 | `runner/sweep.py` `_primary_gpu_s`; `train/stopping.py` `cap_s`, `plateau_decision_epoch`, `compute_cap_stop`, `s_stop_reason`; `train/loop.py` `_stop_reason`; `train/checkpoint.py` `GpuSecondsMeter` |
 | §4.3.4 | pr:2034–2054; Q4 pr:2047–2054; "by construction" pr:2043; order pr:2042, 2083–2089; pr:2322–2325; am1:8, 16; RD-C4 (am1:264–270) | ADJ-1b; Q4 gloss | `runner/sweep.py` `select_sweep_lr`; `train/stopping.py` `p_sweep_epochs`, `s_sweep_truncated`; `configs/runs/*.yaml`; the derived layer, `configs/derived/` and `results/derived.csv` |
 | §4.4.1 | §10.1, pr:1707–1720; Q4 pr:1720–1725 | — | — |
 | §4.4.2 | §10.2, pr:1729–1742 | — | `eval/linear_probe.py`; `eval/lr_select.py` `select_lr` |

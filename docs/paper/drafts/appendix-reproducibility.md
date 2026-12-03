@@ -2,7 +2,9 @@
 
 **Status.** Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and
 P7 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`,
-items X6, X7, X9–X11 and O13). Every number below is one of three kinds, and each says which:
+items X6, X7, X9–X11 and O13). A third revision, on 2026-12-03 after the P6 gate, fills the
+incident record through P6 (§D.4.4, and every count that depends on it) from ledger Entries
+17–21. Every number below is one of three kinds, and each says which:
 
 1. **Measured.** Read from the gate ledger (`results/gate-ledger.md`, cited as "Entry N"), from
    the committed budget ledger `results/budget.csv` at commit `5b64eab`, from the queue
@@ -17,7 +19,7 @@ result. Those live in the scorecard (§5), which is computed once, after P7.
 
 **Sources.** 06 §1, §4–§8 (engineering); 02 §1.2, §1.6, §2.2, §7, §8 (training); 05 §5.5–§5.6
 (the phase gate and the degradation ladder); `research/constraints.md` (hardware); and ledger
-Entries 6–16.
+Entries 6–21.
 
 ---
 
@@ -125,8 +127,8 @@ The only field that differs is `cpu_probe_threads`, which was `None` in cohort 1
 cohort 2. The GPU training environment is identical in both cohorts. P1's runs are pilots, so no
 grid result spans the boundary.
 
-The fingerprint was re-checked by hand before each relaunch after an outage (§D.4.4), and it
-still matched `b53193c155ca` both times.
+The fingerprint was re-checked by hand before each relaunch after an unplanned shutdown (§D.4.4,
+incidents 2 and 3), and it still matched `b53193c155ca` both times.
 
 ### D.1.4 What is not pinned, and how we compensate
 
@@ -217,9 +219,11 @@ snapshots, checkpoint I/O, process start-up and the GPU evaluation stage.
 - the thermal re-bench, which charges itself;
 - each final's GPU evaluation stage (feature extraction, audit views, attentive probes), which
   goes to the final's own budget row;
-- an attempt that ends without a new checkpoint, under `reserve/lost`. No attempt has done so
-  yet: each of the three interrupted grid or pilot attempts had written a checkpoint first
-  (§D.4.4).
+- an attempt that ends without a new checkpoint, under `reserve/lost`. Through P4 no attempt
+  did: each interrupted grid or pilot attempt had written a checkpoint first. In P5 one did: the
+  guard stop of §D.4.4, incident 7, killed an LR-sweep attempt before its first checkpoint, and
+  the queue logged it as `lost` (Entry 18). The P5 gate's budget shows 0.002 h under
+  `reserve/lost` (Entry 19).
 
 **What is not charged, and why:**
 
@@ -363,9 +367,12 @@ the log columns and the mediators (06 §7.1).
 | P2 #2 | `8578bfd` | pass (59.2 s) | 18 shapes |
 | P3 | `193490a` | pass (54.5 s) | 6 shapes |
 | P4 | `fa5182f` | pass (54.0 s) | 6 shapes |
-| P5, P6 | `[[TBD]]` | `[[TBD]]` | the first smokes on the fixed capture (§D.3.5) |
+| P5 | `de92d61` | pass (60.0 s) | 18 shapes; the first smoke on the fixed capture (§D.3.5) (Entry 18) |
+| P6 #1 | `e9f3519` | pass | the smoke failed on a different defect, below (Entry 20) |
+| P6 #2 | `dd07d05` | pass (59.1 s) | 2 shapes (Entry 20) |
 
-Two smoke failures were defects in the smoke's own checks, not in training. Both are disclosed:
+Three smoke failures were defects in the smoke itself, not in training. All three are
+disclosed:
 
 - **The P1 counter.** Described in the table above.
 - **The P2 sweep blanks (Entry 14).** A sweep point validates only at its stopping epoch, by
@@ -375,6 +382,11 @@ Two smoke failures were defects in the smoke's own checks, not in training. Both
   - On attempt 1's own run directories, the corrected check finds no error, and the old check
     finds exactly this one error in each of the 18 shapes.
   - Attempt 1 cost 345.4 s of charged wall time and 43.6 CUDA-seconds.
+- **The P6 base run (Entry 20).** The smoke builds each shape from a "base run" and cuts that
+  run short with `max_steps`. It took the phase's first training row as the base run. P6 has no
+  sweep rows, so its first row was seed 0's continuing final, which carries `horizon.hfix`, and
+  the trainer refuses `hfix` together with `max_steps`. §D.4.4, incident 10, gives the detail
+  and the fix.
 
 ### D.3.5 The attention-kernel warning: a blind check, found and resolved
 
@@ -539,7 +551,7 @@ one run at a time. Its rules (06 §8.1):
 ```mermaid
 stateDiagram-v2
     accTitle: A queue row's lifecycle, with the study's real interruptions
-    accDescr: A queued row is preflighted and launched. A failed check blocks it. An integrity failure waits for a human, while a disk, power or busy-GPU failure is re-checked every 300 seconds. A running row checkpoints at epoch boundaries. A crash, an out-of-memory kill, a hang or a reboot makes it interrupted, and after a backoff it resumes from last.pt. In this study that happened three times so far: one out-of-memory kill and two shutdowns. Each time the run resumed. A finished training run passes through evaluating to done, then has its rows committed and its checkpoints collected.
+    accDescr: A queued row is preflighted and launched. A failed check blocks it. An integrity failure waits for a human, while a disk, power or busy-GPU failure is re-checked every 300 seconds. A running row checkpoints at epoch boundaries. A crash, an out-of-memory kill, a hang or a reboot makes it interrupted, and after a backoff it resumes from last.pt. In this study that happened five times through P6: one out-of-memory kill, two shutdowns and two stops by the power guard. Four runs resumed from their checkpoint, and one, stopped before its first checkpoint, trained again from step 0. A finished training run passes through evaluating to done, then has its rows committed and its checkpoints collected.
 
     [*] --> queued
     queued --> preflight
@@ -559,6 +571,8 @@ stateDiagram-v2
         P1: OOM kill, 2026-11-20 03:03Z
         P2: power-off, 2026-11-20 21:29Z
         P4: AC lost + shutdown, 2026-11-22 00:35Z
+        P4: guard stop (AC lost), 2026-11-30 19:33Z
+        P5: guard stop (power clamp), 2026-12-01 11:35Z
     end note
 ```
 
@@ -571,22 +585,55 @@ leaves the GPU idle until someone notices and relaunches the queue.
 
 The reconciliation then makes the outage almost free in GPU terms. The checkpoint caps the lost
 work at one interval, and the reboot is detected and absorbed, so a run is never failed by it.
-What the outage does cost is calendar time. Since the P4 incident, the operator checks the
-queue's liveness at the start of every working session: whether the process is alive, whether
-an exit marker exists, and whether the machine has rebooted since the last console line. This is
-a procedure, not code.
+What the outage does cost is calendar time. Since the P4 outage (§D.4.4, incident 3), the
+operator checks the queue's liveness at the start of every working session: whether the process
+is alive, whether an exit marker exists, and whether the machine has rebooted since the last
+console line. This is a procedure, not code.
 
 ### D.4.4 The interruptions, measured
+
+The table lists every incident through P6: each interruption of a running row, and each event
+that stopped, slowed or delayed the queue without interrupting a row. The last row records that
+P6 had none.
 
 | # | Phase and row | When (UTC) | Cause | Last checkpoint | Re-executed work | Idle time |
 |---|---|---|---|---|---|---|
 | 1 | P1, `p1-sc35-b1-sup-s0` (an Arm S plateau pilot) | 2026-11-20 03:03:11Z | the kernel OOM killer (exit 137). The operator had run four parallel CPU test loops beside the queue, which took available memory from ≈ 17 GB to 5.8 GB on a machine with no swap (Entry 8) | epoch 17 | about one epoch, ≈ 1 GPU-min. The partial epoch-18 log row was dropped | 30 s backoff |
 | 2 | P2, `p2-elecdev-b3-jepa-s0` (row 39, a seed-0 final at epoch 216 of 300) | 2026-11-20 21:29:34Z | an orderly power-off, which the investigator confirmed as theirs (Entries 14 and 15). No `ac_lost` event, so the machine was on mains | epoch 60, step 1860, its only checkpoint because the 600 s interval had not come round again | epochs 61–216 and 31 mediator snapshots, ≈ 9 min | ≈ 13.0 h: back at 10:25:34Z on 2026-11-21, relaunched at 10:27:24Z |
-| 3 | P4, `p4-sc35-b1-jepa-s0-lrB` (row 2 of 54, a sweep point) | 2026-11-22: `ac_lost` at 00:35:46.030Z, an orderly `system down` at 00:35:53Z | external power dropped, then an orderly shutdown 7 s later. **What initiated the shutdown is not established** | epoch 7, step 2317, the interval save at 00:26:42Z | epochs 8–13 and one mediator snapshot, ≈ 9 min of wall time (≈ 8 min of CUDA-event time by the run's meters) `[[TBD: Entry 17's figure]]` | **200.07 h**: relaunched 2026-11-30 08:39:46Z. Seven boots came in between, with 80.83 h of machine-up time and the GPU idle |
-| — | P4–P6 | `[[TBD: further incidents]]` | | | | |
+| 3 | P4, `p4-sc35-b1-jepa-s0-lrB` (row 2 of 54, a sweep point) | 2026-11-22: `ac_lost` at 00:35:46.030Z, an orderly `system down` at 00:35:53Z | external power dropped, then an orderly shutdown 7 s later. **What initiated the shutdown is not established** | epoch 7, step 2317, the interval save at 00:26:42Z | epochs 8–13 and one mediator snapshot, ≈ 9 min of wall time (≈ 8 min of CUDA-event time by the run's meters: 482.15 GPU-s, 0.134 GPU-h, Entry 17) | **200.07 h**: relaunched 2026-11-30 08:39:46Z. Seven boots came in between, with 80.83 h of machine-up time and the GPU idle |
+| 4 | P4, `p4-sc35-b2-jepa-s0-lrA` (row 3 of 54, a sweep point; the ledger's P4 Incident 2) | 2026-11-30: the power limit fell at 08:57:34Z, during row 2; the queue halted at 10:26:53Z | an **EC thermal clamp**: the laptop's embedded controller cut the GPU's enforced power limit from 35 W to 20 W, most likely triggered by its CPU sensor at about 90 °C (the data cannot separate it from the skin sensor). The row trained at about a quarter of its reference throughput (ratio 0.2455), so the 75 % check halted the queue once the row ended (§D.6) | none needed: the row had finished | none. A sweep point trains a fixed 20 epochs at any speed, so its result is unaffected. The slow running cost ≈ 0.95 GPU-h of extra charge | 4 min 49 s: the limit returned to 35 W at 10:30:37Z, and the queue was relaunched at 10:31:42Z |
+| 5 | P4, `p4-sc35-b2-jepa-s0-lrB` and `p4-sc35-b3-jepa-s0-lrB` (rows 4 and 6, sweep points; P4 Incident 3) | 2026-11-30: `ac_lost` at 10:44:04Z and at 11:55:22Z | **mains power lost twice**, mid-row. Both rows trained on, on battery, because PF09 is checked only at launch: row 4 for ≈ 673 s of its 1,397 s, row 6 for at least 230 s and possibly until about 12:18Z (the record does not settle it) | — (neither row stopped) | none. Both finished (`epoch_cap`) at throughput ratio 0.874. Sweep points never feed the compute cap | 20 min 12 s: row 5's preflight failed PF09 and re-checked every 300 s until mains power returned |
+| 6 | P4, `p4-sc35-b3-jepa-s0` (queue order 15, an **Arm P final**; P4 Incident 4) | 2026-11-30 19:33:15Z | **mains power lost**, with the battery at 96 %. The power guard (below) saw it within one 10 s sample and stopped the queue and the trainer, and both exited cleanly. This was the guard's only action in P4 | epoch 36, at 19:29:54Z | the on-mains epoch 37 and the partial epoch 38, discarded on resume, so neither is in the cap_S input. About 84.5 GPU-s stay charged to the run's budget row without being in its `gpu_s` | 30 min 10 s: relaunched at 20:03:25Z, once mains power and a 35 W limit had held for 60 s |
+| 7 | P5, `p5-helena-b1-jepa-s0-lrA` (an LR-sweep point) | 2026-12-01 11:35:22Z | an **EC clamp** to 20 W again, at a row boundary, just after the previous row's CPU stage. The guard saw it in two consecutive samples and stopped the queue | none: killed after 48 s, before its first checkpoint | the 48 s. The queue logged the attempt as `lost`, and attempt 2 trained the row again from step 0 (11:39:54Z to 11:59:42Z) | ≈ 4 min: relaunched at 11:39:20Z, once mains power and a 35 W limit had held for 60 s |
+| 8 | P5, `p5-helena-b1-sup-s1` (an **Arm S final**) | 2026-12-02, halt at 16:28:20Z | the **driver's software thermal slowdown**, a different mechanism from the EC clamp: the limit stayed at 35 W and mains power stayed on, but the SM clock was held at 712 MHz for most of the run. The row finished (`compute_cap`, 30 epochs) at ratio 0.7368, so the 75 % check halted the queue | none needed: the row had finished | none. The row stands as run (05 §5 item 5). Under the GPU-second cap, the slower clock bought it fewer epochs (§7, threat I1) | ≈ 6.5 min: a cool-down (CPU sensor below 60 °C and GPU below 55 °C for 60 s), then a relaunch at 16:34:45Z |
+| 9 | P5, `p5-helena-b1-sup-s3` (an Arm S final) | 2026-12-02, halt at 17:00:57Z | the same software slowdown: 712 MHz in 64 of 71 busy samples, at 35 W and on mains; ratio 0.6814 (`compute_cap`, 28 epochs). Seed 2, launched straight after the cool-down, had run at 0.866: one row after a cool-down ran fine, and the next throttled once the CPU sensor was back near 93 °C | none needed: the row had finished | none. The row stands as run, as in incident 8 | 1 h 7.6 min: the queue was **held** for the investigator, who **raised the laptop's rear** for airflow, on the same 75 W supply. Relaunched at 18:08:36Z after a cool-down |
+| 10 | the P6 smoke #1, at `e9f3519` (no grid row) | 2026-12-02 23:08Z | a **smoke-harness defect**: the smoke's choice of base run met `horizon.hfix` with a `max_steps` cut (§D.3.4). Both shapes crashed with the trainer's `ValueError`, while the GPU resume and attention bitwise checks passed. The real P6 rows carry no `max_steps`, and no test had covered a phase without sweep rows | — | none. A failed smoke cannot be re-run at the same commit, so the fix went on a new branch, `p6-run`: `7c3e732` (regression tests, red before the fix and green after), `584cf34` and `dd07d05`. It was reviewed, `make check` passed, and smoke #2 passed at `dd07d05`. The training code and every P6 config were untouched. The failed record is kept | none: no queue was running. P6 launched at 00:07:07Z, about an hour after smoke #1 |
+| — | P6, all 6 rows (the CIFAR-100 anchor) | 2026-12-03, 00:07:07Z to 07:12:38Z | **none.** All 6 rows finished on attempt 1, with 0 relaunches, 0 throughput halts and 0 guard stops. No thermal event: 0 busy samples at ≤ 21 W (no clamp), 0 samples off mains, 0 % software and hardware slowdown, and the GPU at most 75 °C | — | none | none |
 
-All three interrupted attempts had written a checkpoint first, so each was charged to its own
-row and none to `reserve/lost`.
+Sources: incident 1, Entry 8; incident 2, Entries 14–15; incidents 3–6, Entry 17 (its P4
+Incidents 1–4); incidents 7–9, Entries 18–19; incident 10 and the P6 row, Entries 20–21. As in
+the ledger, every time is a laptop-clock reading; over P4–P6 the laptop ran 340–363 s slow
+(Entries 17–21; §D.1.4).
+
+Incidents 1–3 and 6 interrupted attempts that had written a checkpoint first, so each was
+charged to its own row and none to `reserve/lost`. Incident 7's attempt had not, and the queue
+logged it as `lost` (§D.2.2). Incidents 4, 5, 8 and 9 interrupted no attempt: each row ran to
+its end, slowly or on battery, and the queue stopped or waited only at a row boundary.
+
+**The power guard (from P4).** After incidents 4 and 5, the operator armed a watchdog beside
+every grid queue. It is a script in the operator's workspace, outside the repository.
+
+- Every 10 s it reads the GPU's enforced power limit, whether the laptop is on mains power, and
+  the battery level.
+- It stops the queue on purpose if mains power is lost, or if the limit reads 25 W or less in
+  two readings in a row. It sends SIGTERM to the queue, then to the trainer's process group, and
+  force-kills whatever is still alive after 30 s.
+- The trainer then resumes from its last epoch checkpoint, which restores the GPU-seconds meter.
+  So the GPU-seconds of a clamped or on-battery partial epoch never reach a compute cap.
+- *Why:* cap_S is set by the Arm P finals' own GPU-seconds, and Arm S trains against it, so both
+  must be measured on an unclamped GPU on mains power (Entry 17).
+- *What it cannot see:* it reads only the power limit and mains. The software slowdown of
+  incidents 8 and 9 left the limit at 35 W, so the throughput check caught it instead.
 
 **How the recoveries went.** In incidents 2 and 3:
 
@@ -599,12 +646,31 @@ row and none to `reserve/lost`.
   logged a `resume` event with `loaded_from: last` and the dropped log epochs.
 - No finished row was touched.
 
-**What is not verified.** None of the three resumed runs was re-run uninterrupted for
-comparison. That they equal an uninterrupted run rests on the resume test (§D.3.4), which
-certifies the path they took, not these runs themselves.
+In incidents 6–9, the relaunch waited until mains power and a 35 W limit had held for 60 s, and
+after a heat halt also for a cool-down (CPU sensor below 60 °C and GPU below 55 °C, for 60 s).
+Each relaunch ran on the phase's own commit: `5b64eab` for P4 and `3583f69` for P5. After
+incident 9 the investigator ruled that any further heat halt in P5 gets a cool-down and a
+relaunch, with no hold (Entry 18). The P5 gate kept that rule, the raised rear and the guard for
+P6 (Entry 19, D28).
 
-**The ledger's bill.** The GPU cost of all interruptions so far is minutes. The calendar cost is
-about 213 h, almost all of it from incident 3.
+**The physical fix, and what followed.** Over P5, heat cost 1 h 18 min of queue time: one EC
+clamp (incident 7) and two software-slowdown halts (incidents 8 and 9), all before the rear was
+raised (Entry 19, D28). After the raise, the remaining 57 P5 rows ran with no halt and no guard
+stop. The 26 trained rows among them ran at 1.023–1.054 of their references, and every Arm S
+final from `helena-b1-sup-s4` on showed 0 % software slowdown in its busy samples (Entry 18).
+P6 then ran for 7 h 05 min with no thermal event (Entries 20–21).
+
+**What is not verified.** None of the four resumed runs (incidents 1–3 and 6) was re-run
+uninterrupted for comparison. That they equal an uninterrupted run rests on the resume test
+(§D.3.4), which certifies the path they took, not these runs themselves.
+
+**The ledger's bill.** The re-executed GPU work of all incidents is minutes. The one larger GPU
+cost came from running slowly, not from re-running: P4's clamped sweep row was charged
+≈ 0.95 GPU-h more than it would have been at nominal speed (incident 4). Summed over the idle
+column, the calendar cost is about 215 h, almost all of it from incident 3. P5 also stopped once
+on purpose, for a planned shutdown of about two hours by the investigator: 2 h 29 min of queue
+time, with no lost row and no counted attempt (Entry 18). That stop is not an incident, so it is
+in neither the table nor the sum.
 
 ---
 
@@ -773,8 +839,8 @@ end]]`, including the outages in §D.4.4.
   reader being able to check that nothing moved after the data that could have moved it. So
   every engineering number here points to the ledger entry or file it came from. Every number
   the grid has not produced yet is a visible `[[TBD]]`, never a guess.
-- **Failures are listed beside successes, on purpose.** The blind determinism check, the two
-  smoke-check defects, the OOM kill the operator caused, and the 200-hour idle outage all
+- **Failures are listed beside successes, on purpose.** The blind determinism check, the three
+  smoke defects, the OOM kill the operator caused, and the 200-hour idle outage all
   appear. A reproducibility appendix that lists only what went right reads as advertising.
   Disclosing the failures shows what the safeguards caught, and it is how we earn trust at
   this scale.
