@@ -1665,24 +1665,25 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 
 | Item | Value |
 |---|---|
-| scorecard commit | |
-| `scorecard.md` sha256 | |
-| `grid.csv` / `benefit.csv` / `predictors.csv` sha256 | |
-| `diamond_fields.json` sha256 | |
-| re-verification of §1 against the code (if needed, §0.6) | |
-| the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 02175a0` over the six analysis files empty (§0.6; the original pin was `456537e`, re-pinned in §0.9) | |
-| ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | |
-| the framing the tree resolves to: headline (B1, B2 or B6) with its conditionals; B7 if any; chain clauses per domain (B3, B4, B0); H3 framing (B9, B5 or B8) | |
-| E1's script commit (approved at `18fe632`) and output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
-| Exploratory analysis E2's script commit (approved at `39e5c92`; any other is a stop, §0.6), its `inputs` map (`e2_summary.json`) and the sha256 of its `digest.txt`, or its exit code if it wrote nothing (`exploratory-plan.md` §4) | |
-| E5's script commit; for each E5 run (the first, without `--fractions-remeasured`, after the final scorecard; and, if D26's re-measurement ran, the second, with it) its commit, its `inputs` map (`e5_summary.json`) and its output digest (the sha256 of `digest.txt`, which E5 prints); and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
-| under B1 with the chain held only: the held-out confirmation's amendment (file, commit, filed before the two datasets' first GPU run), its result, its GPU-hours, and the template used (T-HO-1, T-HO-2 (a) or (b)) | |
+| scorecard commit | `6c99ac8` on `main`. Run once on 2026-12-03, after the fourth push's GitHub receipt (17:00:37Z), exit 0. Its five files are committed in `ad19af7` (gate ledger Entry 22, item 10) |
+| `scorecard.md` sha256 | `83d3f94a1ab8e342b202ebefa32139787eb7e7f036c1bc1fbfef25d4356701f0`. Re-hashed at the fill on 2026-12-03, before anything was copied (§0.2 step 2): equal to Entry 22 |
+| `grid.csv` / `benefit.csv` / `predictors.csv` sha256 | `9a204dcd70f9785e94c6dd3b801533d1303f80a4c475625ce59d70b66456167c` / `06f57f1d064309e473127c813dd263c176527ca20592a28e8fb37bf1de892737` / `14b3329ddbda9b11a8cc82152ae43729d9df8c261c682f967c8309a55166688a`. Re-hashed at the fill: equal to Entry 22 |
+| `diamond_fields.json` sha256 | `089c7944a72d0c7ff7f9c5bcb259c352cba573fc31f099f6b0f1e2ba5a2e8d5b`. Re-hashed at the fill: equal to Entry 22. `deciding_controls.h5` = `falsified`, equal to H5's printed verdict (§0.6) |
+| re-verification of §1 against the code (if needed, §0.6) | Not needed. `git diff 02175a0` over the six analysis files is empty at the scorecard commit `6c99ac8` and at the fill's base `6729769` (both re-checked at the fill: 0 bytes). §1 was last re-verified against `02175a0`, before any result (§0.9) |
+| the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 02175a0` over the six analysis files empty (§0.6; the original pin was `456537e`, re-pinned in §0.9) | Merge commit `95151f7`, an ancestor of `02175a0` and of `6c99ac8`. The diff is empty at `6c99ac8` (Entry 22, item 8; re-checked at the fill) |
+| ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | Entry 17 (2026-12-01; P7 ran in Entry 22, 2026-12-03). In Call A the user accepted D6 (A3), D7 (A1) and D9 (the A4, B3-label and C4-docstring fixes). Entry 17 also records the Call 1 rulings of 2026-11-30 (`pre-result-rulings-2026-11-30.md`, `22d70de`). Ruling 2 approves branch map v2 (C1–C3), including C4's anchor reading and B3's naming of the deciding controls |
+| the framing the tree resolves to: headline (B1, B2 or B6) with its conditionals; B7 if any; chain clauses per domain (B3, B4, B0); H3 framing (B9, B5 or B8) | **Headline:** B6, "if neither" (H1 falsified, H2 underpowered; tree row 5). **B7:** "if scoring only" (19 ≥ 12 sign-resolvable cells, 0 scored domains; all three excluded by the edge rule). **Chain clauses:** B3, "if anchor not OK", in time series, audio and tabular (L1 fails in each and anchor OK is no, so row 1 does not hold; the scorecard's note, T-TR-1n). **H3 framing:** B5 (interaction-dominated; tree row 6). **Abstract:** T-AB-2 |
+| E1's script commit (approved at `18fe632`) and output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | **Script:** `18fe632`. `e1.py` is the same blob at `ae04205`, where it ran, and at `6729769`; its sha256 equals `e1.json`'s `code["e1.py"]`. **Outputs:** committed in `6729769`. `digest.txt` sha256 `9f07b22894cea70e6fe16d8188e1a2d655f865135f170689c1eb72f84903d9a5` (`sha256sum -c` OK). **Reproduction:** `faithfulness.reproduced` = true, all six controls bit-equal, and the `scorecard.md` check passed. **Reading:** T-E1-2. 2,712 structural replicates − 0 discarded ≥ 1,001 (§0.6) |
+| Exploratory analysis E2's script commit (approved at `39e5c92`; any other is a stop, §0.6), its `inputs` map (`e2_summary.json`) and the sha256 of its `digest.txt`, or its exit code if it wrote nothing (`exploratory-plan.md` §4) | **Script:** `39e5c92`. `e2.py` is the same blob at `ae04205`, where it ran, and at `6729769`. **`inputs`:** `benefit.csv` `06f57f1d…` and `predictors.csv` `14b3329d…` (both equal to the scorecard's), `results.csv` `bbdbe6b1…`, `cells.csv` `b7e6e002…`, `predictions-v1.csv` `527a2e59…`, and four manifests (`backbone_recipes`, 3 files; `loader_run_files`, 450; `run_configs`, 192; `train_summaries`, 192). **Digest:** `digest.txt` sha256 `b9f11d8d37dea7516141d0cd2d3888c3fdf4358313dd30878373fa1cbd1350a1` (`sha256sum -c`: 4 of 4 OK). It wrote its outputs, and its faithfulness check passed |
+| E5's script commit; for each E5 run (the first, without `--fractions-remeasured`, after the final scorecard; and, if D26's re-measurement ran, the second, with it) its commit, its `inputs` map (`e5_summary.json`) and its output digest (the sha256 of `digest.txt`, which E5 prints); and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | pending D26 (second run). **First run** (without `--fractions-remeasured`), recorded for §0.6's comparison: script `d2583f0`, run at `ae04205`, outputs committed in `6729769`. Its `inputs` map is in `e5_summary.json` (1,183 entries). `digest.txt` sha256 `c54a614b92d71b9a49dbb495a8426e1cfce47529b0269fc4c27b1c3dd5559586`. `readings.P.d26_flags_cells` = true |
+| under B1 with the chain held only: the held-out confirmation's amendment (file, commit, filed before the two datasets' first GPU run), its result, its GPU-hours, and the template used (T-HO-1, T-HO-2 (a) or (b)) | n/a (not B1) |
+| the fill | `docs/paper/drafts/results.md`, filled on 2026-12-03 on `paper/results-fill` from `main` `6729769`. The E5 block is one marker line until E5's second run |
 
 **Deviations** (one row per reworded sentence; each also gets a gate-ledger line):
 
 | # | Date | Template ID | Original text | New text | Reason | Ledger entry |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| — | 2026-12-03 | — | — | — | None: every sentence in `results.md` is a template sentence, filled and not reworded | — |
 
 ---
 
