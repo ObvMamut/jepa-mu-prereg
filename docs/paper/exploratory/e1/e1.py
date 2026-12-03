@@ -34,6 +34,16 @@ percentile 95% CI (2.5th and 97.5th, ``robustness.CI_PCTL``) over the same repli
 whose pooled value is undefined being left out and counted; and, beside them, H1's ρ_dom(|U|, d)
 and ρ_pooled(|U|, d) on the same cells.
 
+A diagnostic of the declared statistic (fix round 1, not a new analysis):
+``structural_concordant_replicates``, the number of H5's replicates in which |U| and ``n_modes``
+give identical average ranks in every domain. It is computed from the cells a replicate holds and
+the filed values, never from d. In such a replicate the two Spearman correlations are the same
+double in every domain, so Δρ*_E1 = ρ − |ρ| <= 0 whatever d is. By plan §3's P0 facts (no
+discordant pair; the only cross-dataset ``n_modes`` ties are audio's and helena__b3 = jannis__b2)
+that is a replicate whose audio pick is one dataset twice and whose tabular pick lacks helena or
+jannis: about ½ · 15/27 of them on the complete grid. Above a tenth of the kept replicates, it
+forces the bound to <= 0, and so the reading to T-E1-2, before any benefit is known.
+
 Faithfulness, before anything about ``n_modes`` is reported (plan §3)
 --------------------------------------------------------------------
 The script calls H5 exactly as ``scorecard.evaluate`` does (``robustness.h5`` on
@@ -41,9 +51,10 @@ The script calls H5 exactly as ``scorecard.evaluate`` does (``robustness.h5`` on
 rebuilds H5's replicates in :func:`rebuild`, a mirror of ``robustness.h5``'s loop that adds
 ``n_modes`` beside C1-C6. E1 is reported only if the mirror gives H5's Δρ̂_c and bound for every
 control C1-C6 **bit for bit** (``repr`` equality, the shortest string that round-trips a double),
-and, when a ``scorecard.md`` is present, only if its printed H5 table shows those same values
-(``scorecard.fmt``'s 4-dp strings). Otherwise ``e1.json`` says why, holds no E1 number, and the
-exit code is 1.
+and only if the final scorecard's ``scorecard.md`` prints those same values in its H5 table
+(``scorecard.fmt``'s 4-dp strings): that ties E1 to the H5 run that was reported, so the
+``scorecard.md`` is required and no ``reproduced: true`` is ever written without that comparison.
+Otherwise ``e1.json`` says why, holds no E1 number, and the exit code is 1.
 
 What it reads
 -------------
@@ -52,8 +63,8 @@ them: ``ROOT/results/results.csv``, ``ROOT/results/cells.csv``, ``ROOT/runs/*/``
 ``train_summary.json``, ``mediators.jsonl``, ``eval/primary.json``) and ``ROOT/configs/``; μ and
 ``n_modes`` from ``prereg/predictions-v1.csv`` as filed (sha256-checked by
 ``frozen.load_predictions``). It refuses partial runs as the final scorecard does
-(``scorecard._require_complete_runs``). Optionally ``scorecard.md`` (``--scorecard``, default
-``ROOT/results/scorecard.md``; skipped and recorded when that default is absent).
+(``scorecard._require_complete_runs``). And the final scorecard's ``scorecard.md``, required
+(``--scorecard``, default ``ROOT/results/scorecard.md``).
 
 What it writes
 --------------
@@ -61,15 +72,18 @@ Into ``--out``: ``e1.json`` (``jepa_mu.utils.hashing.canonical_json``; numbers a
 printed 4-dp string the results template copies, and the exact ``repr`` beside it) and
 ``digest.txt`` (``sha256sum`` format, the sha256 of ``e1.json``). ``e1.json``'s ``e1`` block holds
 the template's ``{{e1.…}}`` fields: ``delta``, ``bound``, ``rho_modes``, ``ci.lo``, ``ci.hi``,
-``reason``, and the ``reading`` and ``template`` it selects.
+``reason``, and the ``reading`` and ``template`` it selects. Give E1 its own ``--out``: E2 and E5
+write a ``digest.txt`` too, so an ``--out`` whose ``digest.txt`` lists another file is refused.
 
 Run it as::
 
     uv run --frozen --offline --no-sync python -I docs/paper/exploratory/e1/e1.py \\
         --root <repo-root> --out <dir>
 
-Exit codes: 0 reported; 1 not reported (faithfulness failed, ``e1.json`` says why); 2 a required
-input is missing.
+Exit codes: 0 reported; 1 with an ``e1.json``: not reported (faithfulness failed, it says why);
+1 without one: the scorecard's own refusal of partial or inconsistent inputs (its ``ValueError``);
+2: a required input is missing (a top-level input, a per-run file, ``scorecard.md``) or ``--out``
+holds another script's digest. Nothing is written on 2.
 """
 
 from __future__ import annotations
@@ -133,6 +147,8 @@ class Rebuilt:
     weights: Mapping[str, int]  # full data: the complete cells per domain
     pooled_modes: tuple[float, ...]  # ρ_pooled(n_modes, d)* of each replicate where it is defined
     ci_modes: tuple[float, float]  # its percentile 95% CI; NaN when no replicate defines it
+    # replicates where |U| and n_modes give identical average ranks in every domain (never d)
+    concordant: int
 
 
 def rebuild(
@@ -188,8 +204,18 @@ def rebuild(
     rng = stats.analysis_rng(H5_AID)
     kept: dict[str, list[float]] = {n: [] for n in STATS}
     pooled_modes: list[float] = []
+    concordant = 0
     for _ in range(b):
-        rmu, rc, rw = rhos(robustness._replicate(rng, layout))
+        rep = robustness._replicate(rng, layout)
+        rmu, rc, rw = rhos(rep)
+        # Diagnostic (fix round 1): the same weak order under |U| and n_modes in every domain,
+        # read off the replicate's cells and the filed values only; Δρ*_E1 <= 0 there for any d.
+        concordant += all(
+            np.array_equal(
+                stats.rank_avg([x.cell.mu for x in copies]), stats.rank_avg(values(MODES, copies))
+            )
+            for copies in rep.values()
+        )
         for n in STATS:
             dl, _ = robustness._paired(rmu, rc[n], rw)
             if dl is not None:  # else: no defined domain, discarded and counted (ruling R-a)
@@ -219,6 +245,7 @@ def rebuild(
         weights=MappingProxyType(w),
         pooled_modes=tuple(pooled_modes),
         ci_modes=ci,
+        concordant=concordant,
     )
 
 
@@ -294,6 +321,7 @@ def _e1_fields(m: Rebuilt) -> tuple[dict, dict]:
         discarded_replicates=m.discarded[MODES],
         ci_discarded_replicates=m.b - len(m.pooled_modes),
         weights=dict(m.weights),
+        structural_concordant_replicates=m.concordant,
     )
     return printed, exact
 
@@ -329,9 +357,15 @@ def _h5_table(md: str) -> dict[str, tuple[str, str]] | None:
 
 
 def _printed_check(md: str | None, h5: robustness.H5Result) -> dict:
-    """Does scorecard.md print H5's Δρ̂_c and bound for every control? Not run without one."""
+    """Does scorecard.md print H5's Δρ̂_c and bound for every control? Without one the comparison
+    is not made, and so it has not passed: E1 is never reported without it (fix round 1, I2)."""
     if md is None:
-        return {"checked": False, "passed": None, "detail": "no scorecard.md"}
+        return {
+            "checked": False,
+            "passed": False,
+            "detail": "no scorecard.md: the printed-value comparison is required before E1 is "
+            "reported (plan §3)",
+        }
     table = _h5_table(md)
     if table is None:
         return {
@@ -361,14 +395,13 @@ def _printed_check(md: str | None, h5: robustness.H5Result) -> dict:
     }
 
 
-def evaluate(
-    inputs: scorecard.Inputs, *, b: int | None = None, scorecard_md: str | None = None
-) -> dict:
+def evaluate(inputs: scorecard.Inputs, *, scorecard_md: str | None, b: int | None = None) -> dict:
     """The faithfulness check, then E1 if it passed (``e1``/``e1_exact`` None otherwise).
 
     ``inputs`` is ``scorecard.load_inputs``' object. H5 is called exactly as
     ``scorecard.evaluate`` calls it; ``b`` overrides B as there (its frozen B when None, the only
-    value ``main``'s CLI uses). ``scorecard_md`` is the text of a scorecard.md to cross-check.
+    value ``main``'s CLI uses). ``scorecard_md`` is the text of the final scorecard.md to
+    cross-check; None withholds E1, because the printed-value comparison is part of the check.
     """
     cells = list(inputs.cells)
     kw = {} if b is None else {"b": b}
@@ -417,6 +450,22 @@ def evaluate(
 # --------------------------------------------------------------------------- CLI
 
 
+def _shared_out(out: Path) -> str | None:
+    """Why ``out`` belongs to another script, or None: its ``digest.txt`` lists a file other than
+    ``e1.json`` (E2 and E5 write a ``digest.txt`` too; review M3). E1's own re-run is allowed."""
+    digest = out / DIGEST
+    if not digest.is_file():
+        return None
+    listed = [ln.split("  ", 1)[-1] for ln in digest.read_text(encoding="utf-8").splitlines() if ln]
+    others = [name for name in listed if name != OUT_JSON]
+    if not others:
+        return None
+    return (
+        f"--out {out} holds another script's {DIGEST} (it lists {', '.join(others)}); give E1 its "
+        "own --out"
+    )
+
+
 def main(argv: Sequence[str] | None = None, *, b: int | None = None) -> int:
     """The CLI. ``b`` is for tests only (a small B); the command line always runs the frozen B."""
     parser = argparse.ArgumentParser(
@@ -431,36 +480,49 @@ def main(argv: Sequence[str] | None = None, *, b: int | None = None) -> int:
         "--scorecard",
         type=Path,
         default=None,
-        help="the scorecard.md whose H5 table is cross-checked (default ROOT/results/scorecard.md, "
-        "skipped if absent; a path given here must exist)",
+        help="the final scorecard.md whose H5 table is cross-checked (default "
+        "ROOT/results/scorecard.md); required: E1 runs after the final scorecard",
     )
     args = parser.parse_args(argv)
     root, results = args.root, args.root / "results"
+    md_path = args.scorecard if args.scorecard is not None else results / scorecard.SCORECARD
     required = [results / "results.csv", results / "cells.csv", root / "runs", root / "configs"]
     required.append(frozen.PREDICTIONS)
-    if args.scorecard is not None:
-        required.append(args.scorecard)
     missing = [p for p in required if not p.exists()]
+    if not md_path.is_file():  # I2, M2: the reported scorecard, a file, before anything is read
+        missing.append(md_path)
     if missing:
         listed = ", ".join(str(p) for p in missing)
         print(f"e1: refusing: required input missing: {listed}", file=sys.stderr)
+        if not md_path.is_file():
+            print(
+                "e1: the final scorecard's report is required (plan §3: E1 reproduces the reported "
+                "H5); run the scorecard first, or name its report with --scorecard",
+                file=sys.stderr,
+            )
+        return 2
+    if why := _shared_out(args.out):  # M3: E2 and E5 write a digest.txt too
+        print(f"e1: refusing: {why}", file=sys.stderr)
         return 2
 
-    inputs = scorecard.load_inputs(
-        results_csv=results / "results.csv",
-        cells_csv=results / "cells.csv",
-        runs_root=root / "runs",
-        configs=root / "configs",
-    )
+    try:
+        inputs = scorecard.load_inputs(
+            results_csv=results / "results.csv",
+            cells_csv=results / "cells.csv",
+            runs_root=root / "runs",
+            configs=root / "configs",
+        )
+    except FileNotFoundError as e:  # M1: a per-run file (config.yaml, train_summary.json, ...)
+        print(f"e1: refusing: required input missing: {e.filename}", file=sys.stderr)
+        return 2
     scorecard._require_complete_runs(inputs)  # the final scorecard refuses partial runs; so does E1
-    md_path = args.scorecard if args.scorecard is not None else results / scorecard.SCORECARD
-    md_bytes = md_path.read_bytes() if md_path.is_file() else None
-    doc = evaluate(inputs, b=b, scorecard_md=None if md_bytes is None else md_bytes.decode("utf-8"))
+    md_bytes = md_path.read_bytes()
+    doc = evaluate(inputs, b=b, scorecard_md=md_bytes.decode("utf-8"))
     doc["inputs"] = {
         "results.csv": sha256_file(results / "results.csv"),
         "cells.csv": sha256_file(results / "cells.csv"),
         "predictions-v1.csv": sha256_file(frozen.PREDICTIONS),
-        "scorecard.md": None if md_bytes is None else hashlib.sha256(md_bytes).hexdigest(),
+        "scorecard.md": hashlib.sha256(md_bytes).hexdigest(),
     }
     doc["code"] = {
         Path(__file__).name: sha256_file(Path(__file__)),

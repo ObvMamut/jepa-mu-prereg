@@ -91,19 +91,42 @@ def h5(inputs):
 
 
 @pytest.fixture(scope="module")
-def doc(inputs):
-    return _e1().evaluate(inputs, b=SMALL_B)
+def verdicts(inputs):
+    """The scorecard's verdicts on the grid at ``SMALL_B``."""
+    return scorecard.evaluate(inputs, b=SMALL_B)
 
 
 @pytest.fixture(scope="module")
-def rendered_md(inputs) -> str:
+def rendered_md(inputs, verdicts) -> str:
     """The scorecard's own report on the grid at ``SMALL_B`` (its H5 table is the printed one)."""
-    return scorecard.render(scorecard.evaluate(inputs, b=SMALL_B), inputs, interim=None)
+    return scorecard.render(verdicts, inputs, interim=None)
+
+
+@pytest.fixture(scope="module")
+def doc(inputs, rendered_md):
+    return _e1().evaluate(inputs, b=SMALL_B, scorecard_md=rendered_md)
 
 
 def _rebuild(inputs, **kw):
     cells = list(inputs.cells)
     return _e1().rebuild(cells, robustness.filed_controls(cells), inputs.c6, b=SMALL_B, **kw)
+
+
+def _evaluate_edited(inputs, verdicts, cells):
+    """E1 on edited cells, cross-checked against the scorecard's own render of H5 on those cells
+    (the other sections are the unedited grid's; only the H5 table is read)."""
+    edited = dataclasses.replace(inputs, cells=cells)
+    h5 = robustness.h5(list(cells), robustness.filed_controls(list(cells)), inputs.c6, b=SMALL_B)
+    md = scorecard.render(dataclasses.replace(verdicts, h5=h5), edited, interim=None)
+    return _e1().evaluate(edited, b=SMALL_B, scorecard_md=md)
+
+
+def _root_copy(grid: sg.GridPaths, dst: Path, md: str | None) -> Path:
+    """A copy of the grid's root, with ``md`` as its ``results/scorecard.md`` when given."""
+    shutil.copytree(grid.root, dst)
+    if md is not None:
+        (dst / "results" / scorecard.SCORECARD).write_text(md, encoding="utf-8")
+    return dst
 
 
 # --------------------------------------------------------------------------- faithfulness
@@ -124,7 +147,11 @@ def test_rebuilt_replicates_reproduce_h5_bit_for_bit(inputs, h5):
 def test_faithfulness_is_recorded_before_e1(doc, h5):
     f = doc["faithfulness"]
     assert f["reproduced"] is True and f["not_reported_because"] is None
-    assert f["scorecard_md"] == {"checked": False, "passed": None, "detail": "no scorecard.md"}
+    assert f["scorecard_md"] == {
+        "checked": True,
+        "passed": True,
+        "detail": "every control's printed Δρ̂ and 90% bound match",
+    }
     assert list(f["controls"]) == sorted(robustness.CONTROLS)
     for n in robustness.CONTROLS:
         row = f["controls"][n]
@@ -136,7 +163,7 @@ def test_faithfulness_is_recorded_before_e1(doc, h5):
     assert doc["e1"] is not None and doc["e1_exact"] is not None
 
 
-def test_faithful_when_cells_are_incomplete(inputs):
+def test_faithful_when_cells_are_incomplete(inputs, verdicts):
     """RD-B4: an incomplete cell, and a wholly incomplete dataset, leave the layout and so H5's
     draws; the mirror walks the same layout, so it still reproduces H5 bit for bit."""
     gone = {"helena__b1", "sc35__b1", "sc35__b2", "sc35__b3"}
@@ -146,17 +173,27 @@ def test_faithful_when_cells_are_incomplete(inputs):
         else c
         for c in inputs.cells
     )
-    out = _e1().evaluate(dataclasses.replace(inputs, cells=cells), b=SMALL_B)
+    out = _evaluate_edited(inputs, verdicts, cells)
     assert out["faithfulness"]["reproduced"] is True
     assert all(row["bit_equal"] for row in out["faithfulness"]["controls"].values())
     assert out["e1"]["weights"] == {"ts": 9, "audio": 3, "tab": 8}
 
 
-def test_another_stream_withholds_e1(inputs, monkeypatch):
+def test_without_a_scorecard_md_e1_is_withheld(inputs):
+    """Fix round 1 (I2): never ``reproduced: true`` without the printed-value comparison."""
+    out = _e1().evaluate(inputs, b=SMALL_B, scorecard_md=None)
+    f = out["faithfulness"]
+    assert all(row["bit_equal"] for row in f["controls"].values())  # the bits alone agree
+    assert f["scorecard_md"]["checked"] is False and f["scorecard_md"]["passed"] is False
+    assert f["reproduced"] is False and out["e1"] is None and out["e1_exact"] is None
+    assert "scorecard.md" in f["not_reported_because"]
+
+
+def test_another_stream_withholds_e1(inputs, rendered_md, monkeypatch):
     """A mirror off H5's stream (id 7 instead of 6) cannot reproduce the bounds: E1 is withheld."""
     e1 = _e1()
     monkeypatch.setattr(e1, "H5_AID", frozen.AID["frac_eq"])
-    out = e1.evaluate(inputs, b=SMALL_B)
+    out = e1.evaluate(inputs, b=SMALL_B, scorecard_md=rendered_md)
     f = out["faithfulness"]
     assert f["reproduced"] is False
     assert out["e1"] is None and out["e1_exact"] is None
@@ -245,12 +282,40 @@ def test_e1_is_computed_on_h5s_replicates(inputs, monkeypatch):
     )
 
 
-def test_undefined_when_no_domain_is_defined_on_the_full_data(inputs):
+def test_structural_concordant_replicates(inputs, doc, monkeypatch):
+    """Fix round 1: the replicates where |U| and n_modes rank the cells identically in every
+    domain, counted from the cells each replicate holds. By plan §3's P0 facts (no discordant
+    pair; the only cross-dataset n_modes ties are audio's, between its two datasets, and
+    helena__b3 = jannis__b2), that is exactly: audio drew one dataset twice, and tabular's pick
+    lacks helena or jannis. Counted here from the picks alone, never from d."""
+    seen = []
+    real = robustness._replicate
+
+    def spy(rng, layout):
+        rep = real(rng, layout)
+        seen.append(rep)
+        return rep
+
+    monkeypatch.setattr(robustness, "_replicate", spy)
+    rebuilt = _rebuild(inputs)
+    expected = sum(
+        len({x.cell.dataset for x in rep["audio"]}) == 1
+        and not {"helena", "jannis"} <= {x.cell.dataset for x in rep["tab"]}
+        for rep in seen
+    )
+    assert 0 < expected < SMALL_B
+    assert rebuilt.concordant == expected
+    assert doc["e1"]["structural_concordant_replicates"] == expected  # same stream, same picks
+    # In each such replicate Δρ*_E1 = ρ − |ρ| <= 0, whatever d is (here: the fixture's d).
+    assert sum(dl <= 0 for dl in rebuilt.kept["n_modes"]) >= expected
+
+
+def test_undefined_when_no_domain_is_defined_on_the_full_data(inputs, verdicts):
     """A constant d in every domain leaves no defined domain on the full data: T-E1-4."""
     flat = tuple(
         dataclasses.replace(c, benefit=dataclasses.replace(c.benefit, d=1.0)) for c in inputs.cells
     )
-    out = _e1().evaluate(dataclasses.replace(inputs, cells=flat), b=SMALL_B)
+    out = _evaluate_edited(inputs, verdicts, flat)
     assert out["faithfulness"]["reproduced"] is True  # H5's NaN Δρ̂ reproduced as NaN
     e1 = out["e1"]
     assert (e1["reading"], e1["template"]) == ("undefined", "T-E1-4")
@@ -324,8 +389,11 @@ def test_main_withholds_e1_on_a_printed_mismatch(grid, rendered_md, h5, tmp_path
 # --------------------------------------------------------------------------- the CLI
 
 
-def test_main_writes_canonical_json_and_digest(grid, tmp_path):
-    rc, stdout, _ = _main("--root", grid.root, "--out", tmp_path / "a")
+def test_main_writes_canonical_json_and_digest(grid, rendered_md, tmp_path):
+    """The default ``ROOT/results/scorecard.md``; canonical JSON; the digest; byte-stable output,
+    and a re-run into its own ``--out`` is allowed (its digest lists only e1.json)."""
+    root = _root_copy(grid, tmp_path / "root", rendered_md)
+    rc, stdout, _ = _main("--root", root, "--out", tmp_path / "a")
     assert rc == 0
     raw = (tmp_path / "a" / "e1.json").read_bytes()
     out = json.loads(raw)
@@ -334,18 +402,27 @@ def test_main_writes_canonical_json_and_digest(grid, tmp_path):
     assert out["plan"] == "docs/paper/exploratory-plan.md §3"
     assert (out["b"], out["analysis_id"]) == (SMALL_B, frozen.AID["h5"])
     assert out["faithfulness"]["reproduced"] is True
-    assert out["faithfulness"]["scorecard_md"]["checked"] is False
+    assert out["faithfulness"]["scorecard_md"]["passed"] is True
     assert out["inputs"]["results.csv"] == sha256_file(grid.results_csv)
     assert out["inputs"]["cells.csv"] == sha256_file(grid.cells_csv)
     assert out["inputs"]["predictions-v1.csv"] == sha256_file(frozen.PREDICTIONS)
-    assert out["inputs"]["scorecard.md"] is None
+    assert out["inputs"]["scorecard.md"] == sha256_file(root / "results" / scorecard.SCORECARD)
     assert out["code"]["e1.py"] == sha256_file(SCRIPT)
     digest = (tmp_path / "a" / "digest.txt").read_text(encoding="utf-8")
     assert digest == f"{sha256_file(tmp_path / 'a' / 'e1.json')}  e1.json\n"
     assert out["e1"]["template"] in stdout
-    # byte-stable: a second run writes the same bytes
-    rc2, _, _ = _main("--root", grid.root, "--out", tmp_path / "b")
-    assert rc2 == 0 and (tmp_path / "b" / "e1.json").read_bytes() == raw
+    # byte-stable: a second run into the same --out writes the same bytes
+    rc2, _, _ = _main("--root", root, "--out", tmp_path / "a")
+    assert rc2 == 0 and (tmp_path / "a" / "e1.json").read_bytes() == raw
+
+
+def test_main_refuses_without_a_scorecard_md(grid, tmp_path):
+    """Fix round 1 (I2): with ``ROOT/results/scorecard.md`` absent, exit 2 and write nothing."""
+    assert not (grid.root / "results" / scorecard.SCORECARD).exists()
+    rc, _, err = _main("--root", grid.root, "--out", tmp_path / "o")
+    assert rc == 2
+    assert str(grid.root / "results" / scorecard.SCORECARD) in err
+    assert not (tmp_path / "o").exists()
 
 
 def test_main_refuses_a_named_scorecard_that_is_missing(grid, tmp_path):
@@ -353,6 +430,39 @@ def test_main_refuses_a_named_scorecard_that_is_missing(grid, tmp_path):
     rc, _, err = _main("--root", grid.root, "--out", tmp_path / "o", "--scorecard", missing)
     assert rc == 2 and str(missing) in err
     assert not (tmp_path / "o").exists()
+
+
+def test_main_refuses_a_scorecard_that_is_a_directory(grid, tmp_path):
+    """Fix round 1 (M2): a directory is not a scorecard.md."""
+    (tmp_path / "md").mkdir()
+    rc, _, err = _main("--root", grid.root, "--out", tmp_path / "o", "--scorecard", tmp_path / "md")
+    assert rc == 2 and str(tmp_path / "md") in err
+    assert not (tmp_path / "o").exists()
+
+
+def test_main_refuses_a_missing_run_file(grid, rendered_md, tmp_path):
+    """Fix round 1 (M1): a missing per-run file is a missing input: exit 2, nothing written."""
+    root = _root_copy(grid, tmp_path / "root", rendered_md)
+    gone = next(p for p in sorted((root / "runs").glob("*-jepa-s0")) if p.is_dir())
+    gone = gone / "train_summary.json"
+    gone.unlink()
+    rc, _, err = _main("--root", root, "--out", tmp_path / "o")
+    assert rc == 2 and str(gone) in err
+    assert not (tmp_path / "o").exists()
+
+
+def test_main_refuses_an_out_shared_with_another_script(grid, rendered_md, tmp_path):
+    """Fix round 1 (M3): an --out whose digest.txt lists another script's output is refused."""
+    path = tmp_path / "scorecard.md"
+    path.write_text(rendered_md, encoding="utf-8")
+    out = tmp_path / "o"
+    out.mkdir()
+    other = f"{'0' * 64}  e2.json\n"
+    (out / "digest.txt").write_text(other, encoding="utf-8")
+    rc, _, err = _main("--root", grid.root, "--out", out, "--scorecard", path)
+    assert rc == 2 and "e2.json" in err
+    assert (out / "digest.txt").read_text(encoding="utf-8") == other
+    assert not (out / "e1.json").exists()
 
 
 def test_cli_refuses_a_missing_input(grid, tmp_path):
