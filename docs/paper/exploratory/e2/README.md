@@ -32,6 +32,11 @@ was never run on the repository's own data.
   reports δ_L2 = L2_0 − L2_fix and δ_C6 = Δρ_fix − Δρ_0, each read at the plan's 0.10 margin.
   These are point estimates only: no interval, and no random stream.
 
+  Each endpoint gets H5's paired drop of its own. If the two drops differ (a domain whose
+  Spearman is undefined on one endpoint only), Δρ_fix and Δρ_0 pool different domains, and the
+  summary's `e2b.pooled.domain_sets_differ` is `true`. The values and the reading code are
+  unchanged; the flag is there so nobody reads δ_C6 without seeing it.
+
 ## Why the numbers can be trusted to be the scorecard's
 
 - **Same loader, same helpers.** The script reads its inputs through the scorecard's own loader
@@ -55,7 +60,8 @@ CUDA_VISIBLE_DEVICES= uv run --frozen --offline --no-sync python -I \
   docs/paper/exploratory/e2/e2.py --root <repo-root> --out <output-dir>
 ```
 
-`--out` may not lie inside `--root`'s `results/`, `runs/` or `configs/`.
+`--out` may not be `--root` itself, and may not lie inside its `results/`, `runs/` or
+`configs/`. Both are refused (exit 2) before anything is read or created.
 
 ## What it reads (read-only, under `--root`)
 
@@ -75,16 +81,31 @@ CUDA_VISIBLE_DEVICES= uv run --frozen --offline --no-sync python -I \
 | `e2a_runs.csv` | the e\* table, one row per final Arm P and Arm S run |
 | `e2a_cells.csv` | per cell and arm: each seed's values, the medians and the early-e\* flags |
 | `e2b_cells.csv` | per grid cell: Δ_fix and its status, Δ_0, the two predictors, whether the cell is in E2b (and why not), and seed 0's e\* position |
-| `e2_summary.json` | canonical JSON: the input sha256s, the faithfulness check, the E2a counts, and E2b per domain and pooled, with each reading's code and the plan's sentence |
+| `e2_summary.json` | canonical JSON: `inputs` (below), the faithfulness check, the E2a counts, and E2b per domain and pooled, with each reading's code and the plan's sentence |
 | `digest.txt` | the sha256 of each file above, in `sha256sum` format |
 
-No timestamp and no path enters an output, so the same inputs give the same bytes.
+The summary's `inputs` pins every file E2 read:
+
+- `results.csv`, `cells.csv`, `benefit.csv`, `predictors.csv` and `predictions-v1.csv`, each by
+  its sha256;
+- three families of per-run files, each by `n_files` and `manifest_sha256`, the sha256 of their
+  `sha256sum`-format manifest (`<sha256>  <path under --root>` lines sorted by path, exactly what
+  `utils.hashing.write_sha256_manifest` writes; computed in memory, not written):
+  - `train_summaries`: E2a's `runs/{run_id}/train_summary.json`, one per final;
+  - `run_configs`: E2a's `configs/runs/{run_id}.yaml`, one per final;
+  - `loader_run_files`: every file the scorecard's loader read under `runs/` (`config.yaml`,
+    Arm P's `train_summary.json` and `mediators.jsonl`, the attentive `eval/primary.json`).
+
+To check a fill record against a root, recompute the manifests with
+`write_sha256_manifest(paths, root, out)` and compare the digests.
+
+No timestamp and no absolute path enters an output, so the same inputs give the same bytes.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | the outputs were written |
-| 2 | a required input is missing, or `--out` points into the inputs |
+| 2 | a required input is missing, or `--out` is `--root` itself or lies in its `results/`, `runs/` or `configs/` |
 | 3 | the faithfulness check failed; nothing is written |
 | 1 | an inconsistent input (traceback): for example, exports that are not the scorecard's, or a `train_summary.json` whose stop epoch disagrees with its own rows |

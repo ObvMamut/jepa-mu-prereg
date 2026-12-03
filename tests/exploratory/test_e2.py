@@ -35,8 +35,10 @@ from fixtures import synthetic_grid as sg
 
 from jepa_mu.analysis import robustness, scorecard, stats
 from jepa_mu.analysis.frozen import DOMAIN_ORDER, H4_MED_MARGIN, H5_MARGIN
+from jepa_mu.eval import rows as rows_py
 from jepa_mu.runner.plan import GRID_ANCHORS, parse_run_id
-from jepa_mu.utils.hashing import canonical_json, sha256_file
+from jepa_mu.train.stopping import plateau_decision_epoch
+from jepa_mu.utils.hashing import canonical_json, sha256_file, write_sha256_manifest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "docs" / "paper" / "exploratory" / "e2" / "e2.py"
@@ -219,10 +221,16 @@ def test_refuses_a_missing_required_input_with_exit_2(tmp_path, capsys, missing)
     assert not out.exists()
 
 
-def test_refuses_to_write_into_the_inputs(tmp_path, capsys):
+@pytest.mark.parametrize("sub", ["", "results", "results/sub", "runs", "runs/x", "configs"])
+def test_refuses_to_write_into_the_inputs(tmp_path, capsys, sub):
+    """``--out`` may be neither ``--root`` itself nor anything under its ``results/``, ``runs/``
+    or ``configs/``; the refusal comes before anything is read or created."""
     root = _placeholder_root(tmp_path)
-    assert e2.main(["--root", str(root), "--out", str(root / "results")]) == 2
+    before = sorted(p.relative_to(root) for p in root.rglob("*"))
+    out = root / sub if sub else root
+    assert e2.main(["--root", str(root), "--out", str(out)]) == 2
     assert "--out" in capsys.readouterr().err
+    assert sorted(p.relative_to(root) for p in root.rglob("*")) == before
 
 
 def test_runs_as_an_isolated_script(tmp_path):
@@ -345,6 +353,27 @@ def test_per_cell_table_carries_the_exported_delta_fix(run, grid):
     root, inputs = grid
     exported = {r["cell_id"]: r for r in _csv_rows(root / "results" / "benefit.csv")}
     predictors = {r["cell_id"]: r for r in _csv_rows(root / "results" / "predictors.csv")}
+    with (out / "e2b_cells.csv").open(newline="", encoding="utf-8") as f:
+        header = next(csv.reader(f))
+    # §4.2's per-cell quantities and their inputs; no derived number the plan does not declare.
+    assert header == [
+        "position",
+        "cell_id",
+        "domain",
+        "label",
+        "unstable_count",
+        "early_rank_slope",
+        "c6_one_epoch_slope",
+        "delta_fix",
+        "delta_fix_status",
+        "delta_0",
+        "in_e2b",
+        "excluded_reason",
+        "p_s0_e_star",
+        "p_s0_e_star_minus_w_ep",
+        "p_s0_early",
+        "p_n_early",
+    ]
     rows = _csv_rows(out / "e2b_cells.csv")
     assert [r["cell_id"] for r in rows] == [c.cell_id for c in inputs.cells]
     for r in rows:
@@ -455,6 +484,7 @@ def test_e2b_reads_on_the_designed_grid(summary):
     assert pooled["delta_c6"] == pytest.approx(delta_c6, abs=1e-11)
     assert pooled["reading_c6"]["code"] == e2.reading(delta_c6)
     assert pooled["dropped_fix"] == pooled["dropped_0"] == []
+    assert pooled["domain_sets_differ"] is False
     assert pooled["weights_fix"] == pooled["weights_0"] == {"ts": 9, "audio": 6, "tab": 8}
     # W3's pattern, reported and not tested: where the early-e* cells sit among E2b's cells.
     assert per["ts"]["n_cells_early_any"] == 2 and per["ts"]["n_cells_early_s0"] == 2
@@ -477,6 +507,26 @@ def test_e2b_is_not_computable_without_any_delta_fix(grid, tmp_path):
     assert part["status"] == "not_computable"
     assert "every" in part["reason"] and part["per_domain"] is None and part["pooled"] is None
     assert len(rows) == 24 and all(r["in_e2b"] is False for r in rows)
+
+
+@pytest.mark.slow
+def test_delta_c6_says_when_its_two_reads_pool_different_domains(grid):
+    """Δ_fix constant over audio: Δρ_fix drops audio and Δρ_0 does not, so δ_C6 compares pools
+    over different domains. The values stay as computed, and the summary says so."""
+    _, inputs = grid
+    cells = tuple(
+        dataclasses.replace(c, benefit=dataclasses.replace(c.benefit, delta_fix=1.0))
+        if c.domain == "audio" and c.benefit.delta_fix is not None
+        else c
+        for c in inputs.cells
+    )
+    part, _ = e2.e2b(dataclasses.replace(inputs, cells=cells), [])
+    pooled = part["pooled"]
+    assert pooled["dropped_fix"] == ["audio"] and pooled["dropped_0"] == []
+    assert pooled["domain_sets_differ"] is True
+    assert pooled["weights_fix"] == {"ts": 9, "tab": 8}
+    assert pooled["weights_0"] == {"ts": 9, "audio": 6, "tab": 8}
+    assert part["per_domain"]["audio"]["reading_l2"]["code"] == "undefined"
 
 
 def test_endpoint_reads_drop_an_undefined_domain_and_renormalize():
@@ -525,11 +575,15 @@ def _toy_cells():
     [
         (0.10, "ge_margin"),
         (0.10 - 5e-10, "ge_margin"),  # RD-B9: within 1e-9 of 0.10 is a tie, and ">=" includes it
+        (0.10 + 2e-9, "ge_margin"),
+        (0.10 - 2e-9, "within"),  # just outside the tie band: strictly between
         (0.0999, "within"),
         (0.0, "within"),
         (-0.0999, "within"),
         (-0.10, "le_minus_margin"),
         (-0.10 + 5e-10, "le_minus_margin"),
+        (-0.10 + 2e-9, "within"),  # just outside the tie band: strictly between
+        (-0.10 - 2e-9, "le_minus_margin"),
         (-0.5, "le_minus_margin"),
         (math.nan, "undefined"),
     ],
@@ -642,6 +696,183 @@ def test_e2a_refuses_a_stop_epoch_the_rows_do_not_carry(grid, tmp_path):
         e2.e2a(inputs, copy)
 
 
+# Every stop the trainer can write, for one cell (forda__b2: W_ep 15, patience 30, E 300). The
+# summary's stop fields are built as train/loop.py writes them at the stop (``decided`` is
+# ``hfix and plateau_fired``; then ``plateau_epoch = plateau_decision_epoch(...)``), with Arm S's
+# ``plateau_epoch`` from ``train/supervised.sup_summary_fields``; the primary rows' fields are
+# eval/rows.py's own ``_training`` on that summary.
+STOP_CELL = "forda__b2"
+STOPS = [
+    pytest.param("jepa", 0, "epoch_cap", 300, True, 20, id="p-s0-plateau-then-cap"),
+    pytest.param("jepa", 0, "diverged", 120, True, 20, id="p-s0-plateau-then-diverged"),
+    pytest.param("jepa", 0, "epoch_cap", 300, False, 280, id="p-s0-cap-without-plateau"),
+    pytest.param("jepa", 0, "diverged", 20, False, 12, id="p-s0-diverged-before-plateau"),
+    pytest.param("jepa", 1, "plateau", 50, True, 20, id="p-s1-plateau"),
+    pytest.param("jepa", 1, "epoch_cap", 300, False, 280, id="p-s1-epoch-cap"),
+    pytest.param("jepa", 2, "diverged", 3, False, None, id="p-s2-diverged-never-validated"),
+    pytest.param("jepa", 2, "manual", 33, False, 25, id="p-s2-manual"),
+    pytest.param("sup", 0, "plateau", 60, True, 30, id="s-plateau"),
+    pytest.param("sup", 1, "compute_cap", 77, False, 70, id="s-compute-cap"),
+    pytest.param("sup", 2, "hard_ceiling", 900, False, 850, id="s-hard-ceiling"),
+    pytest.param("sup", 3, "diverged", 5, False, 4, id="s-diverged"),
+    pytest.param("sup", 4, "manual", 12, False, 8, id="s-manual"),
+]
+
+
+def _trainer_summary(arm, seed, reason, epochs, *, fired, best) -> dict:
+    """The stop fields of ``train_summary.json`` as the trainer writes them."""
+    if arm == "jepa" and seed == 0 and fired:  # hfix: the plateau decided e_p, training went on
+        primary_by = "plateau"
+        plateau_epoch = plateau_decision_epoch(best, W_EP["forda"], PATIENCE["ts"])
+    else:  # the primary is the stop (Arm S has no hfix; sup_summary_fields agrees)
+        primary_by, plateau_epoch = reason, epochs if reason == "plateau" else None
+    return {
+        "stopped_by": reason,
+        "epochs_trained": epochs,
+        "best_epoch": best,
+        "plateau_epoch": plateau_epoch,
+        "primary_stopped_by": primary_by,
+        "gpu_s": 1.0,
+        "primary_gpu_s": 1.0,
+    }
+
+
+def _stop_case(grid, tmp_path, arm, seed, fields):
+    """A root holding only what ``_run_row`` reads for one run of STOP_CELL, the run's summary
+    given ``fields``: ``(state, cell, cells_row, root, summary)``."""
+    root, inputs = grid
+    state = next(
+        s
+        for s in inputs.runs.values()
+        if s.kind == "final" and (s.cell_id, s.arm, s.seed) == (STOP_CELL, arm, seed)
+    )
+    copy = tmp_path / "root"
+    (copy / "runs" / state.run_id).mkdir(parents=True)
+    (copy / "results").mkdir()
+    shutil.copytree(root / "configs", copy / "configs")
+    shutil.copyfile(root / "results" / "cells.csv", copy / "results" / "cells.csv")
+    path = root / "runs" / state.run_id / "train_summary.json"
+    summary = {**json.loads(path.read_text(encoding="utf-8")), **fields}
+    (copy / "runs" / state.run_id / "train_summary.json").write_text(
+        canonical_json(summary), encoding="utf-8"
+    )
+    cell = next(c for c in inputs.cells if c.cell_id == STOP_CELL)
+    cells_row = next(r for r in inputs.cells_rows if r["cell_id"] == STOP_CELL)
+    return state, cell, cells_row, copy, summary
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("arm", "seed", "reason", "epochs", "fired", "best"), STOPS)
+def test_e2a_reads_every_stop_as_rows_py_files_it(
+    grid, tmp_path, arm, seed, reason, epochs, fired, best
+):
+    """For every stop reason, e_stop and the stop reason E2a reads from the summary are what
+    eval/rows.py files on the run's primary rows, so the check accepts every real run."""
+    fields = _trainer_summary(arm, seed, reason, epochs, fired=fired, best=best)
+    state, cell, cells_row, copy, summary = _stop_case(grid, tmp_path, arm, seed, fields)
+    filed = rows_py._training(parse_run_id(state.run_id), summary, "primary", "test")
+    state = dataclasses.replace(state, stopped_by=filed["stopped_by"])  # the loader's rows' value
+    row = e2._run_row(
+        state, cell, cells_row, [{"epochs_trained": filed["epochs_trained"]}], root=copy
+    )
+    assert str(row["e_stop"]) == filed["epochs_trained"]
+    assert row["primary_stopped_by"] == filed["stopped_by"]
+    # Seed 0 after a plateau: the primary's own epoch e_p, not the continuation's last epoch.
+    assert row["e_stop"] == (
+        summary["plateau_epoch"] if seed == 0 and fired and arm == "jepa" else epochs
+    )
+    undefined = (
+        "e_star",
+        "e_star_over_e_stop",
+        "e_star_over_e_cap",
+        "e_star_minus_w_ep",
+        "early_e_star",
+    )
+    if best is None:
+        assert all(row[k] is None for k in undefined)
+    else:
+        assert row["e_star_minus_w_ep"] == best - W_EP["forda"]
+        assert row["early_e_star"] is (best <= W_EP["forda"])
+
+
+@pytest.mark.slow
+def test_e2a_refuses_rows_that_carry_seed_0s_continuation(grid, tmp_path):
+    """Seed 0 trained on to the cap after its plateau; its primary rows describe the primary (e_p,
+    "plateau"). Rows carrying the continuation's epoch or stop reason, or two different epochs,
+    are refused."""
+    fields = _trainer_summary("jepa", 0, "epoch_cap", 300, fired=True, best=20)
+    state, cell, cells_row, copy, summary = _stop_case(grid, tmp_path, "jepa", 0, fields)
+    e_p = str(summary["plateau_epoch"])
+    ok = dataclasses.replace(state, stopped_by="plateau")
+    assert e2._run_row(ok, cell, cells_row, [{"epochs_trained": e_p}], root=copy)["e_stop"] == 50
+    with pytest.raises(ValueError, match="epochs_trained"):
+        e2._run_row(ok, cell, cells_row, [{"epochs_trained": "300"}], root=copy)
+    with pytest.raises(ValueError, match="epochs_trained"):
+        e2._run_row(
+            ok, cell, cells_row, [{"epochs_trained": e_p}, {"epochs_trained": "300"}], root=copy
+        )
+    cont = dataclasses.replace(state, stopped_by="epoch_cap")
+    with pytest.raises(ValueError, match="primary_stopped_by"):
+        e2._run_row(cont, cell, cells_row, [{"epochs_trained": e_p}], root=copy)
+
+
+@pytest.mark.slow
+def test_a_run_that_never_validated_has_no_e_star(grid, tmp_path):
+    """``best_epoch`` null (a run that never validated): E2 still writes everything. The run's e*
+    columns and flag are empty, the cell's median is over the seeds that have an e*, and the run
+    counts in ``n_runs`` and ``n_e_star_undefined``, never as early."""
+    root, inputs = grid
+    copy = tmp_path / "root"
+    shutil.copytree(root, copy)
+    run_id = next(
+        s.run_id
+        for s in inputs.runs.values()
+        if s.kind == "final" and (s.cell_id, s.arm, s.seed) == (STOP_CELL, "sup", 3)
+    )
+    path = copy / "runs" / run_id / "train_summary.json"
+    s = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(canonical_json({**s, "best_epoch": None}), encoding="utf-8")
+    out = tmp_path / "out"
+    assert e2.main(["--root", str(copy), "--out", str(out)]) == 0
+    r = next(r for r in _csv_rows(out / "e2a_runs.csv") if r["run_id"] == run_id)
+    undefined = (
+        "e_star",
+        "e_star_over_e_stop",
+        "e_star_over_e_cap",
+        "e_star_minus_w_ep",
+        "early_e_star",
+    )
+    assert [r[k] for k in undefined] == [""] * len(undefined)
+    assert (r["e_stop"], r["w_ep"], r["e_cap"]) == (str(S_STOP), "15", "300")
+    c = next(
+        c
+        for c in _csv_rows(out / "e2a_cells.csv")
+        if (c["cell_id"], c["arm"]) == (STOP_CELL, "sup")
+    )
+    e = [_e_star(STOP_CELL, "sup", k) for k in range(5)]  # 18, 19, 20, (21), 22
+    assert c["n_runs"] == "5" and c["seeds"] == "0;1;2;3;4"
+    assert c["e_star_by_seed"] == f"{e[0]};{e[1]};{e[2]};;{e[4]}"
+    assert float(c["median_e_star"]) == 19.5  # over the four defined seeds
+    assert float(c["median_e_stop"]) == float(S_STOP)  # over all five
+    assert c["e_star_minus_w_ep_by_seed"].split(";")[3] == ""
+    assert (c["n_early"], c["early_any"], c["early_all"]) == ("0", "False", "False")
+    a = json.loads((out / "e2_summary.json").read_text(encoding="utf-8"))["e2a"]
+    assert (a["sup"]["n_runs"], a["sup"]["n_e_star_undefined"], a["sup"]["n_early"]) == (120, 1, 1)
+    assert a["jepa"]["n_e_star_undefined"] == 0
+
+
+@pytest.mark.slow
+def test_the_early_flag_compares_through_rd_b9(grid, monkeypatch):
+    """Plan §2: every comparison with a threshold goes through the RD-B9 helpers. The flag is
+    ``stats.at_most(e*, W_ep)``, which on integer epochs is exactly e* <= W_ep."""
+    root, inputs = grid
+    calls = []
+    real = stats.at_most
+    monkeypatch.setattr(stats, "at_most", lambda x, t: calls.append((x, t)) or real(x, t))
+    runs = e2.e2a(inputs, root)
+    assert calls == [(r["e_star"], r["w_ep"]) for r in runs]
+
+
 # --------------------------------------------------------------------------- outputs
 
 
@@ -663,8 +894,27 @@ def test_outputs_digest_and_determinism(run, grid, tmp_path, monkeypatch):
         "benefit.csv",
         "predictors.csv",
         "predictions-v1.csv",
+        "train_summaries",
+        "run_configs",
+        "loader_run_files",
     }
     root, inputs = grid
+    for name in ("results.csv", "cells.csv", "benefit.csv", "predictors.csv"):
+        assert s["inputs"][name] == sha256_file(root / "results" / name)
+    # The per-run files, one fingerprint per family: the sha256 of the repository's own
+    # sha256sum-format manifest of them (utils.hashing.write_sha256_manifest).
+    run_ids = [r["run_id"] for r in _csv_rows(out / "e2a_runs.csv")]
+    families = {
+        "train_summaries": [root / "runs" / i / "train_summary.json" for i in run_ids],
+        "run_configs": [root / "configs" / "runs" / f"{i}.yaml" for i in run_ids],
+        "loader_run_files": [p for p in inputs.sources if (root / "runs") in p.parents],
+    }
+    for key, paths in families.items():
+        digest = write_sha256_manifest(paths, root, tmp_path / f"{key}.sha256")
+        n = len({q.resolve() for q in paths})  # duplicates collapse, as in the manifest
+        assert s["inputs"][key] == {"n_files": n, "manifest_sha256": digest}, key
+    assert s["inputs"]["train_summaries"]["n_files"] == 192
+    assert s["inputs"]["loader_run_files"]["n_files"] > 192
     monkeypatch.setattr(e2, "load", lambda _root: inputs)
     again = tmp_path / "again"
     assert e2.main(["--root", str(root), "--out", str(again)]) == 0

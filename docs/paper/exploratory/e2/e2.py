@@ -25,7 +25,8 @@ table the plan asks for, Arm S (``sup``, seeds 0-4; its e* is its best validatio
   for tabular, the gate-3 time-cap (adult 399, helena 206, jannis 91). Where the run config carries
   a dataset ``epoch_cap`` (every non-tabular dataset) it must agree;
 * ``e_star_over_e_stop``, ``e_star_over_e_cap``, ``e_star_minus_w_ep`` (<= 0: inside or at the
-  end of warm-up), and ``early_e_star`` iff e* <= W_ep (integers, compared exactly).
+  end of warm-up), and ``early_e_star`` iff e* <= W_ep, compared through ``stats.at_most``
+  (plan §2, RD-B9; on integer epochs the 1e-9 tie band changes nothing).
 
 Per cell and arm: each seed's values and their median; a cell is counted with >= 1 flagged seed
 and with every planned seed flagged (3 of 3 for Arm P, 5 of 5 for Arm S).
@@ -44,7 +45,10 @@ E2b, L2 and Δρ(|U|, C6) re-read at the fixed horizon (§4.2)
   ``secondary._h4_stats``, and ρ(C6, ·) = ``stats.spearman``; δ_L2 = L2_0 − L2_fix. Pooled:
   Δρ = ρ_pooled(|U|, ·) − |ρ_pooled(C6, ·)| through H5's own ``robustness._paired`` (a domain
   whose |U| or C6 Spearman is undefined is dropped for both, the weights, its cells, renormalized
-  by ``stats.pooled``); δ_C6 = Δρ_fix − Δρ_0. Point estimates only: no interval, no stream.
+  by ``stats.pooled``); δ_C6 = Δρ_fix − Δρ_0. Each endpoint gets its own paired drop, so if
+  the two drops differ, Δρ_fix and Δρ_0 pool different domains and ``domain_sets_differ`` is
+  true (the values and the reading code are unchanged; the flag is for whoever reads them).
+  Point estimates only: no interval, no stream.
 * Reading rule (fixed by the plan): margin 0.10 (``frozen.H5_MARGIN``, also H4's mediation
   margin); δ >= 0.10, strictly between, or <= −0.10, ties within 1e-9 settled by
   ``stats.at_least`` / ``at_most`` (RD-B9). If no cell has Δ_fix, E2b is "not computable" and
@@ -74,8 +78,14 @@ Writes (into ``--out``, never inside ``--root``'s inputs)
 ``e2a_runs.csv``, ``e2a_cells.csv``, ``e2b_cells.csv``, ``e2_summary.json`` (canonical JSON,
 ``utils.hashing.canonical_json``: floats at 12 significant digits, an undefined value is null; the
 CSVs keep every float exactly, ``utils.log.format_cell``) and ``digest.txt`` (the sha256 of each,
-``sha256sum`` format). No timestamp and no path enters an output, so the same inputs give the same
-bytes.
+``sha256sum`` format). The summary's ``inputs`` pins every file E2 read: ``results.csv``,
+``cells.csv``, ``benefit.csv``, ``predictors.csv`` and ``predictions-v1.csv`` by their sha256,
+and three families of per-run files by ``n_files`` and the sha256 of their ``sha256sum``-format
+manifest (``utils.hashing.write_sha256_manifest``'s lines and digest, computed in memory):
+``train_summaries`` and ``run_configs`` (E2a's ``runs/{run_id}/train_summary.json`` and
+``configs/runs/{run_id}.yaml``) and ``loader_run_files`` (every file the scorecard's loader read
+under ``runs/``). No timestamp and no absolute path enters an output, so the same inputs give
+the same bytes.
 
 Exit codes: 0 written; 2 a required input is missing or ``--out`` points into the inputs; 3 the
 faithfulness check failed (nothing written); an inconsistent input raises (exit 1, traceback).
@@ -88,6 +98,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import sys
@@ -203,7 +214,6 @@ E2B_CELL_COLUMNS = (
     "delta_fix",
     "delta_fix_status",
     "delta_0",
-    "delta_fix_minus_delta_0",
     "in_e2b",
     "excluded_reason",
     "p_s0_e_star",
@@ -417,7 +427,7 @@ def _run_row(
         "e_star_over_e_stop": e_star / e_stop if known and e_stop > 0 else None,
         "e_star_over_e_cap": e_star / e_cap if known else None,
         "e_star_minus_w_ep": e_star - w_ep if known else None,
-        "early_e_star": e_star <= w_ep if known else None,
+        "early_e_star": stats.at_most(e_star, w_ep) if known else None,  # RD-B9 (plan §2)
     }
 
 
@@ -662,7 +672,6 @@ def e2b(inputs: scorecard.Inputs, runs: Sequence[Mapping]) -> tuple[dict, list[d
                 "delta_fix": f,
                 "delta_fix_status": status,
                 "delta_0": z,
-                "delta_fix_minus_delta_0": f - z if f is not None and z is not None else None,
                 "in_e2b": reason is None,
                 "excluded_reason": reason,
                 "p_s0_e_star": None if first is None else first["e_star"],
@@ -705,6 +714,7 @@ def e2b(inputs: scorecard.Inputs, runs: Sequence[Mapping]) -> tuple[dict, list[d
         "reading_c6": {"code": code, "text": READING_C6[code]},
         "dropped_fix": list(r_fix.dropped),
         "dropped_0": list(r_0.dropped),
+        "domain_sets_differ": list(r_fix.dropped) != list(r_0.dropped),
         "weights_fix": {d: k for d, k in r_fix.n.items() if d not in r_fix.dropped},
         "weights_0": {d: k for d, k in r_0.n.items() if d not in r_0.dropped},
     }
@@ -712,6 +722,18 @@ def e2b(inputs: scorecard.Inputs, runs: Sequence[Mapping]) -> tuple[dict, list[d
 
 
 # --------------------------------------------------------------------------- CLI
+
+
+def _manifest(paths: Iterable[Path], root: Path) -> dict:
+    """One fingerprint for a family of files: ``n_files`` and the sha256 of their
+    ``sha256sum``-format manifest (``<sha256>  <path relative to root>`` lines sorted by path,
+    duplicates collapsed), byte for byte what ``utils.hashing.write_sha256_manifest`` writes and
+    returns, computed in memory."""
+    root = Path(root).resolve()
+    rel = {Path(p).resolve().relative_to(root).as_posix(): Path(p) for p in paths}
+    text = "".join(f"{sha256_file(rel[name])}  {name}\n" for name in sorted(rel))
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return {"n_files": len(rel), "manifest_sha256": digest}
 
 
 def _inside_inputs(out: Path, root: Path) -> bool:
@@ -758,12 +780,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     named = ("results.csv", "cells.csv", "benefit.csv", "predictors.csv")
     sources = [*(root / "results" / n for n in named), frozen.PREDICTIONS]
+    runs_dir, ids = (root / "runs").resolve(), [r["run_id"] for r in runs]
     summary = {
         "analysis": "E2",
         "label": LABEL,
         "plan": PLAN,
         "margin": MARGIN,
-        "inputs": {p.name: sha256_file(p) for p in sources},
+        "inputs": {
+            **{p.name: sha256_file(p) for p in sources},
+            "train_summaries": _manifest((runs_dir / i / "train_summary.json" for i in ids), root),
+            "run_configs": _manifest((root / "configs" / "runs" / f"{i}.yaml" for i in ids), root),
+            "loader_run_files": _manifest(
+                (q for q in inputs.sources if runs_dir in Path(q).resolve().parents), root
+            ),
+        },
         "faithfulness": check,
         "e2a": e2a_summary(runs, cells_a),
         "e2b": part_b,
