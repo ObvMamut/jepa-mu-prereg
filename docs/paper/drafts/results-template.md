@@ -109,6 +109,14 @@ and ran no script on data. The changes:
 - **§0.5** reads `_` in a template's state as a space, as §0.6 and §1.2 do, so that the code's
   `not_supported` matches the printed "not supported".
 
+**Revised 2026-12-03 (task TV, phase D), still before any result.** The reviser read no result.
+
+- **Exploratory analysis E1** gets a dated clarification (`exploratory-plan.md` §3,
+  "Clarification, 2026-12-03, before any result"). On H5's replicates its one-sided bound is ≤ 0
+  whatever the benefits, so T-E1-1 and T-E1-3 are marked unreachable, and T-E1-2 gets a mandatory
+  clause with the run's count, `{{e1.structural_concordant_replicates}}`. The statistic and the
+  reading rule are unchanged.
+
 ---
 
 ## 0. How to fill this
@@ -1174,7 +1182,20 @@ reading rule is V4's, copied here so that the sentence is fixed before the data.
 fields come from E1's script (owner V4), which must first reproduce H5's Δρ̂ and bounds bit for
 bit. It prints Δρ̂_E1, its one-sided 90% lower bound and ρ_pooled(n_modes) with its 95% CI;
 none of these is in `scorecard.md`.
-- **T-E1-1** [Δρ̂_E1 ≥ 0.10 and lower bound > 0]: "Exploratory analysis E1: Δρ̂_E1 =
+**Clarification, 2026-12-03, before any result** (`exploratory-plan.md` §3, the note of that
+date after the reading rule). Which cells an H5 replicate holds does not depend on d. In a
+replicate whose audio pick is one dataset twice and whose tabular pick lacks helena or jannis,
+|U| and `n_modes` rank the cells identically in every domain, so Δρ*_E1 ≤ 0 there whatever d
+is. That is about a quarter of H5's replicates: 15/54 expected, and 2,712 of 10,000 measured on
+the complete grid before any result. It stays about a quarter or more in every incomplete-cell
+layout checked. So the one-sided lower bound is ≤ 0 for every benefit outcome. T-E1-1 and T-E1-3
+cannot be reached on this grid, by the P0 facts and H5's resampling layout, not by the data:
+T-E1-3 would need all 10,000 replicates discarded. The reading is T-E1-2, or T-E1-4. The statistic
+and the reading rule are unchanged, and the paper reports Exploratory analysis E1 as structurally
+uninformative about separation. The run's own count is `{{e1.structural_concordant_replicates}}`
+(E1's script, `explore/e1` from `0792f9e`).
+- **T-E1-1** [Δρ̂_E1 ≥ 0.10 and lower bound > 0] (structurally unreachable on the complete grid;
+  see the clarification): "Exploratory analysis E1: Δρ̂_E1 =
   {{e1.delta}}, one-sided 90% lower bound {{e1.bound}}. On this grid the filed count ranked
   benefit beyond what n_data · n_pred explains. On the complete grid this outcome needs exact
   ties in d, or a grid that lost time-series weight (`exploratory-plan.md` §3). It is
@@ -1182,7 +1203,13 @@ none of these is in `scorecard.md`.
 - **T-E1-2** [lower bound ≤ 0]: "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
   lower bound {{e1.bound}}. The count's ranking of benefit is not separable from the dimension
   product, so any H1 or H5 success is equally explained by dimension."
-- **T-E1-3** [otherwise, defined]: "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
+  - **Mandatory with T-E1-2** (the clarification of 2026-12-03): "This reading was fixed before
+    any benefit existed: in {{e1.structural_concordant_replicates}} of H5's 10,000 replicates,
+    |U| and the mode dimension order the cells identically within every domain, so the lower
+    bound cannot exceed 0 whatever the benefits. Exploratory analysis E1 therefore cannot show
+    separation on this grid; it is reported, and it decides nothing."
+- **T-E1-3** [otherwise, defined] (structurally unreachable on the complete grid; see the
+  clarification): "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
   lower bound {{e1.bound}}. The count is not separated from the dimension product, which gives no
   support for content beyond dimension. This is not a partial pass."
 - **T-E1-4** [no defined domain]: "Exploratory analysis E1 is undefined: {{e1.reason}}."

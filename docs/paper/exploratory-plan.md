@@ -251,6 +251,49 @@ facts about the predictor, not about benefit).
 - The reading holds in every domain, not only in saturated cells. Tabular has no saturated cell
   and ρ(|U|, `n_modes`) = 0.996 there (r2 W1).
 
+**Clarification, 2026-12-03, before any result.** It was filed before the branch was pushed and
+before the final scorecard ran, and no benefit, no d and no result was read for it. Its source is
+the independent review of E1's script (2026-12-03, item I1), which worked from the P0 facts above
+and H5's random stream alone. It changes no statistic and no rule. It corrects two reachability
+claims above, which are kept as written.
+
+- **The structural fact.** Which cells an H5 replicate holds depends only on the stream
+  (`analysis_rng(6)`) and on which cells are complete, never on d. By the P0 facts above (no
+  discordant pair; the only `n_modes` ties are audio's three and `helena__b3` = `jannis__b2`),
+  |U| and `n_modes` give identical average ranks in every domain of a replicate whose audio pick
+  is one dataset twice and whose tabular pick lacks helena or jannis. There the two Spearman
+  correlations are the same double in every domain, so Δρ*_E1 = ρ − |ρ| ≤ 0 exactly, whatever d
+  is.
+- **The review's numbers.** The expected share of such replicates is ½ · 15/27 = 15/54 ≈ 0.278.
+  On H5's stream, with B = 10,000 on the complete grid, it is **2,712 of 10,000**: the pre-result
+  measurement, on which the review's data-free replay and the script's own count agree. The 10th
+  percentile of 10,000 kept values is ≤ 0 as soon as 1,001 of them are ≤ 0. So E1's one-sided
+  90% lower bound is ≤ 0 for every benefit outcome. In every incomplete-cell layout checked, the
+  count stays at about a quarter or more (2,435 to 5,542 of 10,000), so incomplete cells do not
+  change this.
+- **The consequence.** On this grid, *beats* and *not separated* are unreachable. This is a
+  property of the P0 facts and of H5's resampling layout, not of the data. E1 reads *ties or is
+  beaten*, or *undefined* when no domain is defined on the full data. *Not separated* would need
+  a defined Δρ̂_E1 with all 10,000 replicates discarded, that is, d\* constant in every domain of
+  every replicate.
+- **Corrections to this section's text.**
+  - "It can read only *ties or is beaten* or *not separated*" (under "The consequence, fixed
+    now") is wrong about *not separated*: on H5's replicates the bound is ≤ 0 first.
+  - The two corner cases (exact ties in d; a grid that lost time-series weight) lift only the
+    ceiling on Δρ̂_E1 (0.096 → 0.107 or 0.172), never the lower bound. So they do not make
+    *beats* reachable, as the **Beats** row of the reading rule implies they could.
+  - "The size of Δρ̂_E1 and its bound are still worth stating" now holds for Δρ̂_E1 only: the
+    bound's sign is fixed in advance.
+- **Unchanged.** E1's statistic, its interval, H5's replicates and the reading rule stay exactly as
+  declared above: D25 forbids new analyses, and E1 is exploratory. E1's script reports the run's
+  own count as `e1.structural_concordant_replicates`, a diagnostic of the declared statistic that
+  is computed without d.
+- **How the paper reports E1.** As structurally uninformative about separation. The paper states
+  Δρ̂_E1, with its P0 ceiling of 0.096, and the bound, and says that the reading was fixed by the
+  grid before any benefit existed (the results template's T-E1-2 carries a mandatory clause that
+  says so). H5's own comparisons are not decided this way: the share of such replicates is 0 % for
+  controls C1–C4 and 0.71 % for C5, and C6 is not a P0 fact.
+
 ## 4. E2: where e\* sits, and whether L2 and C6 ride on it (r2 W3)
 
 **Motivation.** Arm P's primary checkpoint is the epoch e\* of the lowest validation JEPA loss
