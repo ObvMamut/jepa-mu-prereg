@@ -736,18 +736,28 @@ review).*
   (`readings.P.flags_cells`). D26's GPU re-measurement is triggered by the same condition
   (`readings.P.d26_flags_cells`).
 - This reconciles four wordings: this reading rule ("changes no Arm S checkpoint"), the template's
-  T-E5-1 ("changes no Arm S run"), D26's question ("flags Arm S checkpoints that would move") and
+  T-E5-1 ("changes no Arm S run", as worded before this note), D26's question ("flags Arm S checkpoints that would move") and
   D26's ruling and the ledger ("flags cells").
 - A flagged cell always has a moved checkpoint that was never kept. So "Δ recomputed with the
   earlier Arm S checkpoint … where that checkpoint was kept" (under **Reported**) cannot occur, and
   E5 reports no Δ.
+
+*E5-review ruling I5 of the template review, 2026-12-03, before any result.* The direction "the
+primary Δ is biased downward, against Arm P, whatever Δ's sign" is stated only for the flagged
+cells in which an Arm S final's checkpoint moves (E5's `readings.P.clauses.not_kept`). In a cell
+flagged only through an LR-sweep point (`readings.P.clauses.sweep_only`), no final's checkpoint
+moves; there the bias could act only through the learning-rate choice, and its direction is
+reported as not established. If every flagged cell is sweep-only, no direction is stated. *Why:*
+E5 establishes the direction only through a moved final checkpoint: a cap that is too generous
+lets a final train longer and select a later checkpoint.
 
 *The D26 re-measurement, 2026-12-03, before any result (the E5 re-review, T2 and N2).* If it runs,
 it writes W1's schema (`slug, backbone, stat, share_of_P_step_pct`, with `median` rows) for **all
 24 Arm S cells**, tabular included, not only the flagged ones; otherwise E5 refuses the file
 (exit 2). The file is committed inside the repository, under `docs/paper/exploratory/`, before
 E5 reads it with `--fractions-remeasured`, so that E5's recorded inputs do not depend on where it
-sat. E5 reports it as reading G. Its GPU-hours come from the ledger, not from E5.
+sat. E5 reports it as reading G, in a second run whose readings P and E must equal the first
+run's (the results template, §8 and §0.6; fix round 1 of the template review, I4). Its GPU-hours come from the ledger, not from E5.
 
 ## 7. Boundaries
 

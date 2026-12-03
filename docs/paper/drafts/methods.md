@@ -808,13 +808,13 @@ analysis E5, declared before any final result (`exploratory-plan.md` §6b), ther
 the frozen stop rule exactly to the training log of every Arm S run, finals and LR-sweep points,
 after P6, with cap_S reduced by each cell's measured mask share under both readings (E5-P, the
 realistic one, and E5-E, the upper bound). It reports per domain how many Arm S runs would change
-their stop epoch or primary checkpoint. For any affected cell it reports Δ recomputed with the
-earlier Arm S checkpoint where that checkpoint was kept; where checkpoint garbage collection did
-not keep it, it reports instead the Arm S validation metric at the earlier stop epoch, read from
-`train_log.csv`, as a labelled proxy, with no probe re-run. *Why a proxy, not a Δ:* a Δ needs the
-earlier checkpoint's probe accuracy, and re-creating that checkpoint would mean re-training. The
-proxy shows how Arm S's validation metric differs at the earlier stop: evidence on the bias's
-direction and rough size, on validation data, not a measured change in the test-set Δ. E5 never changes a verdict and never replaces the primary Δ.
+their stop epoch or primary checkpoint. For each affected cell (one in which the reading moves an
+Arm S primary checkpoint, of a final or of an LR-sweep point) in which a final's checkpoint moves,
+it reports, as a labelled proxy with no probe re-run, Arm S's validation top-1 at the checkpoint it
+would have selected had it stopped at the earlier epoch, beside the same at the recorded primary,
+both from `train_log.csv`. It reports no Δ: a moved checkpoint was never kept, and re-creating it
+would mean re-training. The proxy is evidence on the bias's direction and rough size, on
+validation data, not a measured change in the test-set Δ. E5 never changes a verdict and never replaces the primary Δ.
 The other host work inside the bracket, two synchronisations and the input copy, is shared by
 both arms.
 

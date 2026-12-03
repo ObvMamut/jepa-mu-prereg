@@ -179,18 +179,21 @@ the primary Δ understates Arm P's advantage, or overstates its deficit (Methods
   run, finals and LR-sweep points, after P6, with the cap reduced by each cell's measured mask
   share on a performance core (E5-P, the realistic reading) and on an efficiency core (E5-E, the
   upper bound). It reports per domain how many Arm S runs would change their stop epoch or
-  primary checkpoint. For a cell where any would, it reports Δ recomputed with the earlier Arm S
-  checkpoint where that checkpoint was kept, and otherwise the Arm S validation metric at the
-  earlier stop epoch, read from the training log as a labelled proxy, with no probe re-run
-  (`exploratory-plan.md` §6b). It needs no GPU.
+  primary checkpoint. For each affected cell (one in which the reading moves an Arm S primary
+  checkpoint, of a final or of an LR-sweep point) in which a final's checkpoint moves, it reports,
+  as a labelled proxy with no probe re-run, Arm S's validation top-1 at the checkpoint it would
+  have selected had it stopped at the earlier epoch, beside the same at the recorded primary, both
+  from the training log. It reports no Δ: a moved checkpoint was never kept, and re-creating it
+  would mean re-training (`exploratory-plan.md` §6b). It needs no GPU.
 
 **Not covered.**
 
 - The mask-draw bias is bounded, not removed. The primary Δ keeps it, and exploratory analysis E5
   never changes a verdict. Where E5 finds an Arm S checkpoint that would change, the earlier
-  checkpoint is often not kept (checkpoints are garbage-collected), so its sensitivity read is
-  then the validation-metric proxy, not a Δ, unless a GPU re-measurement is approved. In those
-  cells the text states the direction, fixed in advance: the primary Δ is biased downward,
+  checkpoint is never kept (checkpoints are garbage-collected), so its sensitivity read is the
+  validation-metric proxy, not a Δ; an approved GPU re-measurement re-measures the share, not the
+  Δ. In the cells where a final's checkpoint moves, the text states the direction, fixed in
+  advance: the primary Δ is biased downward,
   against Arm P, whatever Δ's sign. The bias differs across cells, so it can also touch
   within-domain ranks.
 - **Parity under a GPU-second cap needs equal clocks, and laptop thermals broke it in two tabular

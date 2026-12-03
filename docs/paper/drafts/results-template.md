@@ -104,8 +104,8 @@ stop condition again. §11's fill-record row that names the pin is re-pinned wit
 and ran no script on data. The changes:
 
 - **Exploratory analysis E2** (`exploratory-plan.md` §4; its script
-  `docs/paper/exploratory/e2/e2.py` at `c75c778`) gets fixed sentences, T-E2-1 to T-E2-6 and
-  T-E2-d1 to T-E2-d4.
+  `docs/paper/exploratory/e2/e2.py`, approved at `39e5c92`, first written against `c75c778`) gets
+  fixed sentences, T-E2-1 to T-E2-6 and T-E2-d1 to T-E2-d4.
 - **§0.5** reads `_` in a template's state as a space, as §0.6 and §1.2 do, so that the code's
   `not_supported` matches the printed "not supported".
 
@@ -120,8 +120,8 @@ and ran no script on data. The changes:
 **Revised 2026-12-03 (task TV, phase E), still before any result.** The reviser read no result.
 E5's script (`explore/e5`, approved at `d2583f0`) was merged into this branch first.
 
-- **Exploratory analysis E5** follows the controller's rulings on E5's review (I2–I4, T1, N1,
-  N5), with dated notes in `exploratory-plan.md` §6b:
+- **Exploratory analysis E5** follows the controller's rulings on E5's review (I1–I4, T1, T2,
+  N1, N2, N5), with dated notes in `exploratory-plan.md` §6b:
   - a cell is affected iff a reading moves an Arm S primary checkpoint in it, and T-E5-1 and
     T-E5-2 are chosen by that flag;
   - T-E5-1 states the runs that only stop earlier, and T-E5-2 also counts the moved checkpoints;
@@ -129,6 +129,23 @@ E5's script (`explore/e5`, approved at `d2583f0`) was merged into this branch fi
   - the kept-checkpoint clause is marked unreachable, and a sweep clause is new;
   - `{{e5.remeasured}}` is reading G;
   - every `{{e5.…}}` field names its key in `e5_summary.json`.
+
+**Revised 2026-12-03 (task TV, fix round 1 of the template review), still before any result.**
+The reviser read no result. `integrate/pre-push` (disclosures r4, E1 at `18fe632`, E2 at
+`39e5c92`) was merged into this branch first. The changes:
+
+- **One printing rule for the exploratory numbers** (§0.4): `scorecard.fmt`'s 4 decimals,
+  `undefined` for null, counts as integers. A state is read from the script's code field, never
+  from a printed number.
+- **Exploratory analysis E1:** the template is chosen by `e1.template`; the script is cited at
+  `18fe632`; the unreachable markers say "on this grid"; T-E1-2's mandatory clause has a stop.
+- **Exploratory analysis E2:** pinned to `39e5c92`, and any other version is a stop (§0.6); a
+  clause for `domain_sets_differ`; a clause, not a stop, for runs with no e\*; two wording fixes.
+- **Exploratory analysis E5:** a second run when D26's re-measurement runs, and §11 records both;
+  T-E5-2 states the bias's direction only where a final's checkpoint moves, and sweep-only cells
+  get "not established" (the E5-review ruling I5 of the template review); label and list fixes.
+- **§10** recounts the unlabelled clauses by a stated rule; **§11** gains the scripts' commits
+  and `inputs` maps.
 
 ---
 
@@ -216,6 +233,18 @@ is an incident: stop and log it.
 - **Per-cell values** are copied from the scorecard's "Per-cell benefit" and "Signs and
   resolvability" tables (also 4 dp). They come from `benefit.csv` only when the scorecard does not
   print them.
+- **The exploratory analyses' numbers** (`{{e1.…}}`, `{{e2.…}}`, `{{e5.…}}`, §8) are printed by
+  one fixed rule, `scorecard.fmt`'s (scorecard.py:683-696 at `02175a0`): 4 decimals; `undefined`
+  for an undefined value, which E2's and E5's JSON write as null (`scorecard.fmt` would print a
+  null as "—"; here it is `undefined`); counts as integers, with a comma between thousands
+  ("10,000"). E1 writes its numbers already printed by `scorecard.fmt` (`fmt = scorecard.fmt`,
+  e1.py:130 at `18fe632`), so they are copied unchanged. E2 and E5 write full-precision floats
+  (canonical JSON, 12 significant digits), and the filler prints them by this rule. A state, and so
+  the template it selects, comes from the script's code field (`e1.template`;
+  `e2.e2b.per_domain[d].reading_l2.code` and `e2.e2b.pooled.reading_c6.code`;
+  `template_fields["T-E5-1 or T-E5-2"]`), never from a printed number. *Why:* a δ of 0.09996
+  reads `within`, but prints as 0.1000; the code field has already settled the comparison at full
+  precision (RD-B9).
 - **LaTeX conversion is not rewording.** ρ → `$\rho$`, σ² → `$\sigma^2$`, figure and citation
   keys, and en-dashes are typography.
 
@@ -249,6 +278,12 @@ is an incident: stop and log it.
 - The export's `deciding_controls.h5` is not H5's verdict as `scorecard.md` prints it, read with
   `_` as a space (the code's `not_supported` is printed "not supported"). Then the export and the
   scorecard come from different runs.
+- Exploratory analysis E2 was run from a version of `e2.py` other than `39e5c92`, the commit whose
+  keys and states §8 was checked against on 2026-12-03 (§11 records the commit).
+- Exploratory analysis E5 was run a second time, with `--fractions-remeasured` (§8), and that run's
+  `readings.P` or `readings.E` differs from the first run's.
+- `e1.structural_concordant_replicates` − `e1.discarded_replicates` < 1,001, so the inference in
+  T-E1-2's mandatory clause does not follow (§8).
 
 ### 0.7 The no-rewording rule
 
@@ -1206,26 +1241,31 @@ cannot be reached on this grid, by the P0 facts and H5's resampling layout, not 
 T-E1-3 would need all 10,000 replicates discarded. The reading is T-E1-2, or T-E1-4. The statistic
 and the reading rule are unchanged, and the paper reports Exploratory analysis E1 as structurally
 uninformative about separation. The run's own count is `{{e1.structural_concordant_replicates}}`
-(E1's script, `explore/e1` from `0792f9e`).
-- **T-E1-1** [Δρ̂_E1 ≥ 0.10 and lower bound > 0] (structurally unreachable on the complete grid;
-  see the clarification): "Exploratory analysis E1: Δρ̂_E1 =
+(E1's script, `docs/paper/exploratory/e1/e1.py`, approved at `18fe632` on branch `explore/e1`).
+The template used is the one the field `e1.template` names (`T-E1-1` … `T-E1-4`; e1.py:121-126
+and 319 at `18fe632`); the bracketed conditions below are the rule that field encodes. The
+numbers are printed by §0.4's rule for the exploratory analyses.
+- **T-E1-1** [`e1.template` = `T-E1-1`: Δρ̂_E1 ≥ 0.10 and lower bound > 0] (structurally
+  unreachable on this grid; see the clarification): "Exploratory analysis E1: Δρ̂_E1 =
   {{e1.delta}}, one-sided 90% lower bound {{e1.bound}}. On this grid the filed count ranked
   benefit beyond what n_data · n_pred explains. On the complete grid this outcome needs exact
   ties in d, or a grid that lost time-series weight (`exploratory-plan.md` §3). It is
   exploratory, is never promoted and changes no verdict."
-- **T-E1-2** [lower bound ≤ 0]: "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
+- **T-E1-2** [`e1.template` = `T-E1-2`: lower bound ≤ 0]: "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
   lower bound {{e1.bound}}. The count's ranking of benefit is not separable from the dimension
   product, so any H1 or H5 success is equally explained by dimension."
   - **Mandatory with T-E1-2** (the clarification of 2026-12-03): "This reading was fixed before
     any benefit existed: in {{e1.structural_concordant_replicates}} of H5's 10,000 replicates,
     |U| and the mode dimension order the cells identically within every domain, so the lower
     bound cannot exceed 0 whatever the benefits. Exploratory analysis E1 therefore cannot show
-    separation on this grid; it is reported, and it decides nothing."
-- **T-E1-3** [otherwise, defined] (structurally unreachable on the complete grid; see the
-  clarification): "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
+    separation on this grid; it is reported, and it decides nothing." The count is printed with a
+    comma between thousands, like "10,000". If `e1.structural_concordant_replicates` −
+    `e1.discarded_replicates` < 1,001, the inference does not follow: stop (§0.6).
+- **T-E1-3** [`e1.template` = `T-E1-3`: otherwise, defined] (structurally unreachable on this
+  grid; see the clarification): "Exploratory analysis E1: Δρ̂_E1 = {{e1.delta}}, one-sided 90%
   lower bound {{e1.bound}}. The count is not separated from the dimension product, which gives no
   support for content beyond dimension. This is not a partial pass."
-- **T-E1-4** [no defined domain]: "Exploratory analysis E1 is undefined: {{e1.reason}}."
+- **T-E1-4** [`e1.template` = `T-E1-4`: no defined domain]: "Exploratory analysis E1 is undefined: {{e1.reason}}."
 - Mandatory with each: "ρ_pooled(n_modes) = {{e1.rho_modes}} (95% CI [{{e1.ci.lo}},
   {{e1.ci.hi}}]). Before any result, the filed predictions fixed that on the complete grid, without
   exact ties in d, Δρ̂_E1 cannot exceed 0.096 (`exploratory-plan.md` §3)."
@@ -1233,17 +1273,19 @@ uninformative about separation. The run's own count is `{{e1.structural_concorda
 **Exploratory analysis E2: where e\* sits, and whether L2 and control C6 ride on it
 (`exploratory-plan.md` §4).** The reading rule is §4.2's, copied here with its 0.10 margin so
 that the sentences are fixed before the data. The `{{e2.…}}` fields come from its script,
-`docs/paper/exploratory/e2/e2.py` (written at `c75c778` on branch `explore/e2`; its README says
+`docs/paper/exploratory/e2/e2.py` (approved at `39e5c92` on branch `explore/e2`; its README says
 how to run it). It is run once, on the CPU, after the final scorecard has written `benefit.csv`
-and `predictors.csv`, and its output digest (`digest.txt`) goes in §11. Before it reads any
+and `predictors.csv`, and the sha256 of its `digest.txt` goes in §11, with its `inputs` map. Before it reads any
 Δ_fix, it must reproduce the scorecard's H4 L2 and ρ(|U|, d) per domain, and H5's Δρ̂ for
 control C6 with its paired drop, bit for bit. If that check or an input check fails, it exits
 non-zero and writes nothing: no Exploratory analysis E2 sentence is then filled, and the exit
 code goes in §11.
 - **Fields.** `{{e2.path}}` is the key path `path` in the script's `e2_summary.json`, for
   example `{{e2.e2b.pooled.delta_c6}}`; `[d]` is a domain key, as in §0.3. The keys and states
-  below are those of `c75c778`; a later version of the script is checked against them before the
-  fill.
+  below are those of `e2.py` at `39e5c92`, checked on 2026-12-03 before any result. A run from any
+  other version of `e2.py` is a stop (§0.6), and §11 records the commit. Each number is printed by
+  §0.4's rule for the exploratory analyses (4 dp, `undefined` for null, counts as integers), and
+  each state is read from its `code` field, never from a printed number.
 - **States.** Exploratory analysis E2b's states are the script's reading codes: `ge_margin`
   (δ ≥ 0.10), `within` (strictly between −0.10 and 0.10), `le_minus_margin` (δ ≤ −0.10) and
   `undefined`. Ties within 10⁻⁹ are settled by `stats.at_least` and `stats.at_most` (RD-B9). The
@@ -1266,15 +1308,17 @@ code goes in §11.
   {{e2.e2a.sup.n_cells_any_early}} cells with at least one such seed and
   {{e2.e2a.sup.n_cells_all_early}} with all five. The e\* table (Appendix C) contains no benefit
   and no μ. It is an engineering fact about the stopping rule, so it has no reading rule."
-  A non-zero `e2.e2a.jepa.n_e_star_undefined` or `e2.e2a.sup.n_e_star_undefined` (a run with no
-  e\*) has no sentence: stop (§0.5, item 4).
+  - *[if `e2.e2a.jepa.n_e_star_undefined` or `e2.e2a.sup.n_e_star_undefined` > 0]* — append
+    "{{e2.e2a.jepa.n_e_star_undefined}} Arm P and {{e2.e2a.sup.n_e_star_undefined}} Arm S run(s)
+    diverged before any validation improvement and have no e\*; they count among the runs but
+    never as early."
 - **T-E2-2** [`e2.e2b.status` = `not_computable`]: "Exploratory analysis E2b is not computable:
   {{e2.e2b.reason}}." No other Exploratory analysis E2b sentence follows.
 
 **Per-domain sentences of Exploratory analysis E2b** (when `e2.e2b.status` = `computed`; one per
 domain, in domain order). The state is `e2.e2b.per_domain[d].reading_l2.code`. T-E2-d1 to d3
-open with "Exploratory analysis E2b, {{domain}}: on its {{e2.e2b.per_domain[d].n}} cells with
-Δ_fix, L2 is {{e2.e2b.per_domain[d].l2_fix}} at the fixed horizon and
+open with "Exploratory analysis E2b, {{domain}}: on its {{e2.e2b.per_domain[d].n}} cells in
+Exploratory analysis E2b, L2 is {{e2.e2b.per_domain[d].l2_fix}} at the fixed horizon and
 {{e2.e2b.per_domain[d].l2_0}} at Arm P seed 0's primary checkpoint, so δ_L2 =
 {{e2.e2b.per_domain[d].delta_l2}}." and continue:
 - **T-E2-d1** `ge_margin`: "Consistent with the e\* coupling inflating L2 in that domain."
@@ -1282,7 +1326,7 @@ open with "Exploratory analysis E2b, {{domain}}: on its {{e2.e2b.per_domain[d].n
 - **T-E2-d3** `le_minus_margin`: "The fixed horizon reads a *stronger* link. The coupling does not
   explain L2 there."
 - **T-E2-d4** `undefined`, alone: "Exploratory analysis E2b, {{domain}}: on its
-  {{e2.e2b.per_domain[d].n}} cells with Δ_fix, L2 is undefined on Δ_fix or on Δ_0 in that
+  {{e2.e2b.per_domain[d].n}} cells in Exploratory analysis E2b, L2 is undefined on Δ_fix or on Δ_0 in that
   domain."
 - Mandatory with each: "In {{e2.e2b.per_domain[d].n_cells_early_any}} of these cells some Arm P
   seed's e\* is inside or at the end of warm-up, and in
@@ -1290,18 +1334,21 @@ open with "Exploratory analysis E2b, {{domain}}: on its {{e2.e2b.per_domain[d].n
 
 **Pooled sentence of Exploratory analysis E2b** (when `e2.e2b.status` = `computed`, after the
 per-domain ones). The state is `e2.e2b.pooled.reading_c6.code`. T-E2-3 to T-E2-5 open with
-"Exploratory analysis E2b, pooled: H5's Δρ for control C6 is {{e2.e2b.pooled.delta_rho_fix}} at
-the fixed horizon and {{e2.e2b.pooled.delta_rho_0}} at Arm P seed 0's primary checkpoint, so
+"Exploratory analysis E2b, pooled: H5's statistic Δρ(|U|, control C6), recomputed on Exploratory
+analysis E2b's cells, is {{e2.e2b.pooled.delta_rho_fix}} at the fixed horizon and {{e2.e2b.pooled.delta_rho_0}} at Arm P seed 0's primary checkpoint, so
 δ_C6 = {{e2.e2b.pooled.delta_c6}}." and continue:
 - **T-E2-3** `ge_margin`: "Consistent with the coupling biasing H5's control C6 comparison
   against |U|. This is W3's predicted direction: control C6 looks stronger at the early endpoint."
 - **T-E2-4** `within`: "No sign of that bias at this resolution."
 - **T-E2-5** `le_minus_margin`: "The opposite: control C6 looks stronger at the fixed horizon."
-- **T-E2-6** `undefined`, alone: "Exploratory analysis E2b, pooled: H5's Δρ for control C6 has no
-  defined domain on Δ_fix or on Δ_0."
+- **T-E2-6** `undefined`, alone: "Exploratory analysis E2b, pooled: H5's statistic Δρ(|U|, control
+  C6), recomputed on Exploratory analysis E2b's cells, has no defined domain on Δ_fix or on Δ_0."
 - *[if `e2.e2b.pooled.dropped_fix` or `e2.e2b.pooled.dropped_0` is not empty, with T-E2-3 to
   T-E2-5]* — append "On Δ_fix, {{list: e2.e2b.pooled.dropped_fix}} is dropped from both sides of
   the comparison, and on Δ_0, {{list: e2.e2b.pooled.dropped_0}}."
+- *[if `e2.e2b.pooled.domain_sets_differ` is true, with T-E2-3 to T-E2-5]* — append "Δ_fix and
+  Δ_0 therefore pool different domains, so δ_C6 mixes the change of checkpoint with a change of
+  domain set, and its reading is not the checkpoint's effect alone."
 - Mandatory with each of T-E2-3 to T-E2-6: "These are single-seed, descriptive reads. Among 6
   cells, a Spearman change of 0.10 is about two adjacent swaps; among 9 cells, it is about six.
   W3's mechanism predicts the largest δ_L2 where exploratory analysis E2a flags early e\*. That
@@ -1311,25 +1358,32 @@ the fixed horizon and {{e2.e2b.pooled.delta_rho_0}} at Arm P seed 0's primary ch
 reconciled at `4cd2b77`, with its dated notes of 2026-12-03.)** The reading rule is §6b's, copied
 here so that the sentences are fixed before the data. The `{{e5.…}}` fields come from E5's script,
 `docs/paper/exploratory/e5/e5.py` (approved at `d2583f0`), which reads the training logs, with no
-GPU. Run E5 once, after the final scorecard; record its inputs digest. (E5 hashes each run's
-`events.jsonl` whole, and checkpoint GC appends to that file, so E5 runs after the last GC.) It must
-exist before the fill, and its output digest goes in §11. It prints, for each reading (E5-P, the
+GPU. Run E5 once without `--fractions-remeasured`, after the final scorecard. If that run's
+`readings.P.d26_flags_cells` is true and the GPU re-measurement is approved and runs, run E5 a
+second time with `--fractions-remeasured`. Every `{{e5.…}}` field is then read from the second
+run, whose `readings.P` and `readings.E` must equal the first run's, or stop (§0.6). (E5 hashes
+each run's `events.jsonl` whole, and checkpoint GC appends to that file, so E5 runs after the
+last GC.) It must exist before the fill, and §11 records each run's commit, `inputs` map and
+output digest. It writes, in `e5_summary.json`, for each reading (E5-P, the
 performance-core share, the realistic one; E5-E, the efficiency-core share, the upper bound) and
 each domain, how many Arm S runs, finals and LR-sweep points, would change their stop epoch or
 primary checkpoint. **A cell is affected (flagged) under a reading iff that reading moves at least
-one Arm S primary checkpoint in it, of a final or of an LR-sweep point** (controller ruling I4,
+one Arm S primary checkpoint in it, of a final or of an LR-sweep point** (E5-review ruling I4,
 2026-12-03, before any result). A run whose stop epoch moves while its checkpoint does not affects
 no cell, but is counted. D26's GPU re-measurement is triggered by the same condition under E5-P
-(`readings.P.d26_flags_cells`). For each affected cell it prints, as a proxy, Arm S's validation
-top-1 at the checkpoint it would have selected had it stopped at the earlier epoch, read from
-`train_log.csv` (ruling I2). It prints no Δ: an affected cell's earlier checkpoint was never kept.
+(`readings.P.d26_flags_cells`). For each affected cell in which a final's checkpoint moves, it
+writes, as a proxy, Arm S's validation top-1 at the checkpoint it would have selected had it
+stopped at the earlier epoch, read from `train_log.csv` (E5-review ruling I2). It writes no Δ: an
+affected cell's earlier checkpoint was never kept.
 - **Fields.** The fill reads `e5_summary.json`, never E5's stdout, whose per-domain numbers count
-  moved checkpoints, not changed runs. Each field is the key named here:
+  moved checkpoints, not changed runs. Each number is printed by §0.4's rule for the exploratory
+  analyses (4 dp, `undefined` for null, counts as integers), and the template is chosen by its
+  code field, never from a printed number. Each field is the key named here:
   - the choice between T-E5-1 and T-E5-2: `template_fields["T-E5-1 or T-E5-2"]`, which is
     `readings.P.template`: T-E5-2 iff `readings.P.flags_cells`;
   - `{{e5.p.n_changed}}`, `{{e5.e.n_changed}}`: `template_fields["e5.p.n_changed"]`,
     `["e5.e.n_changed"]`, the runs whose stop epoch or primary checkpoint moves, stop-only runs
-    included;
+    included; a run's stop epoch is its `epochs_trained` (E5-review ruling I1);
   - `{{e5.p.n_stop_only}}`, `{{e5.e.n_stop_only}}`: `template_fields["e5.p.n_stop_only"]`,
     `["e5.e.n_stop_only"]`, the runs whose stop epoch moves while their checkpoint does not;
   - `{{e5.p.n_checkpoint_changed}}`: `readings.P.n_checkpoint_changed` (no `template_fields` key),
@@ -1337,7 +1391,11 @@ top-1 at the checkpoint it would have selected had it stopped at the earlier epo
   - `{{list: "domain n"}}`: `template_fields["e5.p.domains"]` in T-E5-2 and `["e5.e.domains"]` in
     T-E5-3, every domain in domain order, zeros included. Each counts `n_changed` per domain, so it
     goes with `{{e5.p.n_changed}}` or `{{e5.e.n_changed}}`;
-  - `{{e5.p.cells}}`: `template_fields["e5.p.cells"]`, which is `readings.P.affected_cells`;
+  - `{{e5.p.not_kept}}`: `readings.P.clauses.not_kept`, the affected cells in which an Arm S
+    final's checkpoint moves (e5.py:671 at `d2583f0`);
+  - `{{e5.p.sweep_only}}`: `readings.P.clauses.sweep_only`, the affected cells in which no final's
+    checkpoint moves and an LR-sweep point's truncation does (e5.py:672). The two lists together
+    are the affected cells, `template_fields["e5.p.cells"]` (= `readings.P.affected_cells`);
   - `{{e5.p.sweep_changed}}`: `readings.P.clauses.sweep_changed`, the affected cells where an
     LR-sweep point's truncation moves;
   - `{{e5.val_earlier}}`, `{{e5.val_primary}}`: `template_fields["e5.val_earlier"][c]` and
@@ -1369,9 +1427,17 @@ top-1 at the checkpoint it would have selected had it stopped at the earlier epo
   run, finals and LR-sweep points, with cap_S reduced by each cell's mask-draw share on a
   performance core (E5-P, the realistic reading). It changes the stop epoch or primary checkpoint of
   {{e5.p.n_changed}} Arm S run(s) ({{list: "domain n"}}), and moves the primary checkpoint of
-  {{e5.p.n_checkpoint_changed}} of them. In the affected cells, {{e5.p.cells}}, the primary Δ is
-  biased downward, against Arm P, whatever Δ's sign. This is a labelled sensitivity reading: it
-  changes no verdict and does not replace the primary Δ."
+  {{e5.p.n_checkpoint_changed}} of them. In the affected cells where an Arm S final's checkpoint
+  moves, {{list: e5.p.not_kept}}, the primary Δ is biased downward, against Arm P, whatever Δ's
+  sign. This is a labelled sensitivity reading: it changes no verdict and does not replace the
+  primary Δ."
+  - *[if `readings.P.clauses.not_kept` is empty: every affected cell is sweep-only]* — omit the
+    sentence "In the affected cells where an Arm S final's checkpoint moves, …, whatever Δ's
+    sign."; no direction is stated, and the sweep-only clause below stands alone (E5-review ruling
+    I5 of the template review).
+  - *[if `readings.P.clauses.sweep_only` is not empty]* — append "In {{list: e5.p.sweep_only}},
+    no Arm S final's checkpoint moves; there the bias could act only through the learning-rate
+    choice, and its direction is not established."
   - *[if some affected cell's earlier Arm S checkpoint was kept]* (unreachable under the 2026-12-03
     definition; see the dated note in `exploratory-plan.md` §6b) — append "With the earlier Arm S
     checkpoint, Δ is {{list: "cell_id {{e5.delta_earlier}} (primary {{delta}})"}}."
@@ -1383,7 +1449,8 @@ top-1 at the checkpoint it would have selected had it stopped at the earlier epo
   - *[if some affected cell has `sweep_changed`: `readings.P.clauses.sweep_changed` is not empty]* —
     append "In {{list: e5.p.sweep_changed}}, the truncation of an LR-sweep point moves earlier. A
     sweep validates only where it stops, so the value the learning-rate selection would have read
-    there was never computed, and E5 cannot say whether the selected rate would change."
+    there was never computed, and Exploratory analysis E5 cannot say whether the selected rate
+    would change."
   - *[if a GPU re-measurement was approved and ran: `remeasured.given` is true]* — append "The
     mask-draw share was then re-measured on the GPU ({{e5.gpu_h}} GPU-h; {{ledger entry}}):
     {{e5.remeasured}}. It is reported beside E5-P and changes no verdict."
@@ -1396,7 +1463,10 @@ top-1 at the checkpoint it would have selected had it stopped at the earlier epo
 - *Why the direction is stated whatever Δ's sign:* a cap that is too generous lets Arm S train
   longer and select a later checkpoint, which can only help Arm S in expectation. That pushes
   Δ = P − S down, whether Δ is positive (Arm P's advantage looks smaller) or negative (its deficit
-  looks larger). Saying "toward zero" would be true only for a positive Δ.
+  looks larger). Saying "toward zero" would be true only for a positive Δ. The argument needs a
+  final whose checkpoint moves, so the direction is stated only for those cells: in a sweep-only
+  cell the bias could act only through the learning-rate choice (E5-review ruling I5 of the
+  template review, 2026-12-03, before any result).
 
 **The as-implemented rules (disclosure; Appendix A).** The scorecard's header lists four rules
 the code applies that neither the pre-registration nor the frozen readings state
@@ -1584,7 +1654,7 @@ supported"; underpowered → "is underpowered"; not_estimable → "is not estima
 | Abstract | 2 (T-AB-1, T-AB-2) | — |
 | **Total** | **47** | **28** |
 
-In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 32 unlabelled `*[if …]*` clauses attached to single templates. Task A4 added seven of the latter: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states. Task TV (phase C) added one more, Exploratory analysis E2's dropped-domain clause, which goes with T-E2-3 to T-E2-5. Task TV (phase E) added three: T-E5-1's stop-only replacement, T-E5-2's sweep clause and T-E5-3's stop-only clause.
+In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c added in wave 3) and 30 unlabelled ones. *Counting rule:* an unlabelled clause is a list item that begins with `*[if …]*` or `*[otherwise …]*`. The five items whose condition has another form (the global gate's four, on `r_hat`, `flagged` and `discarded_splits`, and §9's `*[else]*`) and the stops are not counted. By this rule there were 22 at `02175a0`; the figures stated earlier (28, then 29 and 32) were never recounted and are withdrawn (fix round 1 of the template review, M4). Task A4 added seven of the 22: T-G-8's undetermined-reading clause, T-H1-3's ruling-A3 case, T-RC-1's undefined-count clause, T-E5-2's three, and T-TR-3's "otherwise". T-G-8 is still counted once, although it now has three states. Task TV added eight: in phase C, Exploratory analysis E2's dropped-domain clause, which goes with T-E2-3 to T-E2-5; in phase E, T-E5-1's stop-only replacement, T-E5-2's sweep clause and T-E5-3's stop-only clause; in fix round 1, T-E2-1's no-e\* clause, Exploratory analysis E2's domain-set clause, and T-E5-2's sweep-only omission and sweep-only clause.
 
 ---
 
@@ -1602,9 +1672,9 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 | the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 02175a0` over the six analysis files empty (§0.6; the original pin was `456537e`, re-pinned in §0.9) | |
 | ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | |
 | the framing the tree resolves to: headline (B1, B2 or B6) with its conditionals; B7 if any; chain clauses per domain (B3, B4, B0); H3 framing (B9, B5 or B8) | |
-| E1's script output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
-| Exploratory analysis E2's script commit and output digest (`digest.txt`), or its exit code if it wrote nothing (`exploratory-plan.md` §4) | |
-| E5's script commit, its inputs digest (the `inputs` map of `e5_summary.json`; E5 run once, after the final scorecard) and its output digest (the sha256 of `digest.txt`, which E5 prints), and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
+| E1's script commit (approved at `18fe632`) and output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
+| Exploratory analysis E2's script commit (approved at `39e5c92`; any other is a stop, §0.6), its `inputs` map (`e2_summary.json`) and the sha256 of its `digest.txt`, or its exit code if it wrote nothing (`exploratory-plan.md` §4) | |
+| E5's script commit; for each E5 run (the first, without `--fractions-remeasured`, after the final scorecard; and, if D26's re-measurement ran, the second, with it) its commit, its `inputs` map (`e5_summary.json`) and its output digest (the sha256 of `digest.txt`, which E5 prints); and the reading it reports (E5-P, E5-E; `exploratory-plan.md` §6b) | |
 | under B1 with the chain held only: the held-out confirmation's amendment (file, commit, filed before the two datasets' first GPU run), its result, its GPU-hours, and the template used (T-HO-1, T-HO-2 (a) or (b)) | |
 
 **Deviations** (one row per reworded sentence; each also gets a gate-ledger line):
