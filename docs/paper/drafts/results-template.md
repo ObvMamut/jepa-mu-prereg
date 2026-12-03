@@ -11,8 +11,10 @@ final scorecard runs: `src/jepa_mu/analysis/scorecard.py`, `confirm.py` (H1, H2)
 (H3, H4, anchor OK), `robustness.py` (H5, global gate, `frac_unstable_eq`), `benefit.py`
 (per-cell benefit, the exports) and `frozen.py` (thresholds, `READINGS`). The template was first
 written against `main` `5b64eab`. Of these files, `robustness.py`, `benefit.py` and `frozen.py`
-are unchanged since then. Every `file:line` below is that of `456537e`, except the few that §0.8
-marks "at `5b64eab`", which record what the code did when a discrepancy was found. The binding texts are
+are unchanged since then. Every `file:line` below is that of `456537e` (§0.9 maps each moved one
+to `02175a0`), except the few that §0.8 marks "at `5b64eab`", which record what the code did when
+a discrepancy was found, and those marked "at `02175a0`" (in §0.2 and §0.9), which cite code that
+D11 added after `456537e`. The binding texts are
 `prereg/preregistration.md` §5, §8, §10 and `prereg/amendment-1-g3-grid-freeze.md` (whose 30
 frozen readings are byte-identical to `frozen.READINGS`; checked 2026-11-30). The figure IDs are
 those of `docs/paper/figures.md` on branch `paper/figures` (commit `08a14b2`), and the section
@@ -66,6 +68,38 @@ report and no result value. The changes:
   sentences, T-E5-1 to T-E5-3.
 - **Cross-references** follow the consolidated Methods: the anchor reading is in Methods §4.1.1.
 
+**Re-verified 2026-12-03 against `main` `02175a0`, before any result.** After the pin `456537e`,
+three commits on `main` (`e50650b`, `88fc3ff`, `f54b978`) and the D11 export (`b41b83c`,
+`c219f93`; merged as `8e96935`) changed the analysis files named above. §0.6's stop condition
+therefore applied: the verdict inventory in §1 had to be re-verified before any filling. The
+reviser read no result: not `results/results.csv`, not `results/interim/`, not
+`results/scorecard.md`, no export and no `diamond_fields.json` under `results/`. No analysis
+command was run on real data. What was checked:
+
+- **Every hunk** of `git diff 456537e 02175a0` over the six files, each classified in §0.9: 12
+  hunks. Three change a docstring only. Five put a named constant where the same value stood. Four
+  are export-only, the D11 export. **None could change a verdict, a string printed in
+  `scorecard.md` or a byte of the three CSV exports.** `robustness.py`, `benefit.py` and
+  `frozen.py` are byte-identical.
+- **Every verdict state in §1 and §3–§9**, with its decision order, thresholds, tie helpers and
+  printed labels, against the code at `02175a0`. **No verdict logic changed.** A mechanical check
+  agrees. Drop the docstrings and replace the two domain-count constants by their value, 2: then
+  `confirm.py`, `secondary.py` and the three unchanged files parse to the same syntax tree at
+  `456537e` and at `02175a0`. In `scorecard.py`, 66 of its 69 top-level definitions are unchanged,
+  among them `evaluate`, `render`, `exports` and the tree. The other three, and the four
+  definitions D11 added, are the export's wiring (§0.9).
+- **The ◆ fields against the export** `results/diamond_fields.json`. All 14 keys, the
+  `deciding_controls` object and every `{{◆…}}` use were checked against `scorecard.diamond_fields`.
+  §0.4, §0.6 and §1.2 now say how a filler reads the export; §0.9 lists the four edits this took.
+- **Every `file:line` this template cites in a changed file.** Four lines were added near the top
+  of `confirm.py` and of `secondary.py`, so 42 citations moved. In `scorecard.py`, D11 added lines
+  only after line 1554, below every `456537e` line cited here. §0.9 maps each moved citation; the
+  body keeps its `456537e` numbers. *Why not rewrite them:* 42 numbers rewritten by hand invite
+  copy errors, and a map is checked once.
+
+§0.6's diff check is re-pinned to `02175a0`, so that any later change to the six files trips the
+stop condition again. §11's fill-record row that names the pin is re-pinned with it.
+
 ---
 
 ## 0. How to fill this
@@ -75,8 +109,8 @@ report and no result value. The changes:
 ```mermaid
 flowchart LR
   accTitle: How the results template is filled
-  accDescr: After P7 the final scorecard runs once and writes scorecard.md and three CSV exports. The figures tool reads the exports and re-evaluates the verdicts. The filler copies values from scorecard.md and the exports into the fixed sentences below, picking each sentence by the verdict string. Any change of wording goes to the deviation log and the gate ledger.
-  P7["P7 complete<br/>(gate ledger entry)"] --> SC["scorecard (once)<br/>results/scorecard.md<br/>grid.csv · benefit.csv · predictors.csv"]
+  accDescr: After P7 the final scorecard runs once and writes scorecard.md, three CSV exports and diamond_fields.json, which holds the ◆ fields. The figures tool reads the CSV exports and re-evaluates the verdicts. The filler copies values from scorecard.md and the exports into the fixed sentences below, picking each sentence by the verdict string. Any change of wording goes to the deviation log and the gate ledger.
+  P7["P7 complete<br/>(gate ledger entry)"] --> SC["scorecard (once)<br/>results/scorecard.md<br/>grid.csv · benefit.csv · predictors.csv<br/>diamond_fields.json (the ◆ fields)"]
   SC --> FIG["tools/figures.py --root .<br/>F2–F8 (re-checks the exports)"]
   SC --> PICK["pick the sentence<br/>by the verdict string"]
   PICK --> FILL["copy the fields<br/>(4-dp strings as printed)"]
@@ -89,7 +123,7 @@ flowchart LR
 
 | Step | Command (repository root, after P7) | Produces | Fields it supplies |
 |---|---|---|---|
-| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv`, `results/diamond_fields.json` (scorecard.py:1676-1687) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field; every `{{◆…}}` field, from `diamond_fields.json` (§1.2) |
+| 1 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I -m jepa_mu.analysis.scorecard` | `results/scorecard.md`, `results/grid.csv`, `results/benefit.csv`, `results/predictors.csv`, `results/diamond_fields.json` (scorecard.py:1676-1687 at `02175a0`) | every `{{h1.…}}` to `{{frac_eq.…}}` field, printed in `scorecard.md` (§1 says where); every `{{benefit.csv: …}}` and `{{predictors.csv: …}}` field; every `{{◆…}}` field, from `diamond_fields.json` (§1.2) |
 | 2 | `sha256sum results/scorecard.md results/{grid,benefit,predictors}.csv results/diamond_fields.json` | five digests | written into the §11 fill record before anything is copied |
 | 3 | `CUDA_VISIBLE_DEVICES= uv run --frozen python -I tools/figures.py --in results --out <DIR> --root .` (branch `paper/figures`, once merged) | F2–F8: CSVs plus pgfplots snippets | the figures. It refuses unless the exports regenerate byte-identically, so the figures and the sentences come from one grid |
 | 4 | only for a field marked ◆ whose printed value cannot settle it (§0.4); superseded for the ◆ fields by `results/diamond_fields.json` (§1.2) | the full-precision `Verdicts` object | see §0.4 |
@@ -122,7 +156,12 @@ is an incident: stop and log it.
   threshold. For example, a ρ of 0.49996 is printed as 0.5000 but counts as below 0.5. Copying the
   printed string adds no new rounding, and the scorecard's tie rule (RD-B9) has already decided
   the comparison.
-- **A ◆ derivation** (a count such as "in 2 of 3 domains") applies the threshold to the printed
+- **A ◆ field is read from `results/diamond_fields.json`** (§1.2 gives each key and the JSON
+  shape): the key is the field's name without the ◆, and `{{◆deciding_controls}}` is the list
+  `deciding_controls.controls`, not the whole object. The export decides every threshold at full
+  precision through the verdict's own tie helper, so the filler counts nothing by hand. The hand
+  derivation below is the rule the export implements, kept as a cross-check.
+  **A ◆ derivation** (a count such as "in 2 of 3 domains") applies the threshold to the printed
   4-dp value. Only when the printed value *equals* the threshold to 4 dp (for example "0.5000"
   against 0.5) does the filler read the full-precision value. This read-only call re-runs the same
   frozen streams, so it returns the same numbers. It was written 2026-11-30 and has **not** been
@@ -164,17 +203,21 @@ is an incident: stop and log it.
 
 - The scorecard refuses (exit ≠ 0): a partial run, no b1-anchor rows, a cells.csv copy that
   differs from the filed μ, and so on. No sentence is written. The refusal goes to the ledger.
-- Any file cited in the header was changed after `456537e`, checked with
-  `git diff 456537e -- src/jepa_mu/analysis/{scorecard,confirm,secondary,robustness,benefit,frozen}.py`.
-  A clean merge of `fix/analysis-prereg` into `main` leaves these files as they are at `456537e`,
-  so the diff is then empty.
+- Any file cited in the header was changed after `02175a0`, the re-verified pin (§0.9; the
+  original pin was `456537e`), checked with
+  `git diff 02175a0 -- src/jepa_mu/analysis/{scorecard,confirm,secondary,robustness,benefit,frozen}.py`.
+  A later merge that leaves these six files alone keeps the diff empty.
   The verdict inventory in §1 must then be re-verified against the new code before filling, and
   the re-verification logged.
 - A guard in a template fails (for example `G-H1-1`).
 - The fill reaches an UNRESOLVED marker that has no ledger ruling.
 - The fill reaches T-HO-1 or T-HO-2 while the held-out confirmation's amendment does not exist.
 - Under tree row 4, the controls that the row's printed label and its note name differ from
-  `◆deciding_controls` (§9, T-TR-4).
+  `◆deciding_controls`, which is the list `deciding_controls.controls` in
+  `results/diamond_fields.json` (§1.2; §9, T-TR-4).
+- The export's `deciding_controls.h5` is not H5's verdict as `scorecard.md` prints it, read with
+  `_` as a space (the code's `not_supported` is printed "not supported"). Then the export and the
+  scorecard come from different runs.
 
 ### 0.7 The no-rewording rule
 
@@ -224,6 +267,167 @@ C1–C3, was approved by the investigator on 2026-11-30 (`pre-result-rulings-202
 | **C3** "H1 holds, H5 fails" | row 4 needs H1 **and** H2 to pass (scorecard.py:626); with H2 failing, only row 5 (mixed) holds (627) | RQ §5 table (research-question.md:413): "H1 holds, H5 fails (1-epoch ties μ)" is the demotion branch | **Resolved (branch-map-v2 B6, §8 Q5, approved 2026-11-30).** "H1 holds, H5 fails" with H2 not passing is B6 "if H1 passed and H2 did not", which names H5's deciding controls; "one-epoch ties" only if control C6 falsified H5 |
 | **C4** what anchor OK shows | the scorecard's docstring (scorecard.py:53-56 at `5b64eab`): the anchor rules out "the code's fault". At `456537e` the docstring takes the narrower reading (scorecard.py:53-59) | agree with the code: ED §9 (experiment-design.md:574), RQ §5 (research-question.md:414). Disagree: outline B3 (outline:193-200), Methods §4.1.1, `figures.md` F5/F8 | **Resolved (ruling C4, provisional; the docstring now agrees).** Anchor OK "makes an implementation fault less likely but does not rule it out"; never "proves the code sound". C-A-c carries the sentence |
 
+### 0.9 Re-verification log (2026-12-03, before any result)
+
+§0.6 asks for this log when the six analysis files change after the pin. They changed after
+`456537e` in three commits on `main` (`e50650b`, `88fc3ff`, `f54b978`) and in the D11 export
+(`b41b83c`, `c219f93`; merged as `8e96935`). They were re-verified against `main` `02175a0`. The
+reviser read no result. At the fill, §11's row "re-verification of §1 against the code" cites
+this log.
+
+**Classes.** (a) docstring or comment only; (b) a named constant in place of a literal of the
+same value; (c) export-only: it writes a new file and changes no verdict and no existing output
+byte; (d) anything that could change a verdict, a printed string or an export byte. A (d) hunk
+would have stopped the fill.
+
+**The hunks** of `git diff 456537e 02175a0` over the six files (default context):
+
+| # | File | Lines at `456537e` | Lines at `02175a0` | Commit | What changed | Class |
+|---|---|---|---|---|---|---|
+| 1 | `confirm.py` | 144 | 144–148 | `88fc3ff`, `f54b978` | `_MIN_DOMAINS = 2` becomes `MIN_DOMAINS = 2`, public so that the figure captions can read it, under a comment that lists its four pre-registered uses | (b) |
+| 2 | `confirm.py` | 309, 312 | 313, 316 | `88fc3ff` | `_h1_verdict`'s two domain counts compare with `MIN_DOMAINS` | (b) |
+| 3 | `confirm.py` | 413, 415 | 417, 419 | `88fc3ff` | `_h2_verdict`'s scored-domain minimum and falsifying count compare with `MIN_DOMAINS` | (b) |
+| 4 | `scorecard.py` | 16 | 16 | `c219f93` | module docstring: only the ◆ export compares a statistic with a threshold | (a) |
+| 5 | `scorecard.py` | 58 | 58 | `e50650b` | module docstring: "Methods §4.2.7" becomes "Methods §4.1.1", where the anchor reading now is (C4) | (a) |
+| 6 | `scorecard.py` | 95–100 | 95–100 | `c219f93` | module docstring, "Exports": names `diamond_fields.json` | (a) |
+| 7 | `scorecard.py` | 128 | 128 | `b41b83c`, `c219f93` | imports `H1_RHO_DOM`, `H2_BA`, `H2_FALSIFY_LB` from `frozen`, read only by `diamond_fields` | (c) |
+| 8 | `scorecard.py` | 137 | 137 | `b41b83c` | imports `canonical_json`, used only to write the new file | (c) |
+| 9 | `scorecard.py` | after 1554; 1563–1564 | 1555–1624; 1630 | `b41b83c`, `c219f93` | new `DIAMOND`, `_H1_FALSIFY_RHO` (0.0, the literal `_h1_verdict` uses) and `diamond_fields` (1564–1613); new `_taken`, which `_refuse_out` now calls; the refused set gains `diamond_fields.json` | (c) |
+| 10 | `scorecard.py` | 1610–1622 | 1676–1693 | `b41b83c`, `c219f93` | `main` computes the ◆ bytes before any write (1679), writes `diamond_fields.json` after the three CSVs (1681–1682) and prints its path (1685); the `__main__` guard registers the running module under its import name (1692) | (c) |
+| 11 | `secondary.py` | after 200 | 201–204 | `88fc3ff`, `f54b978` | new `H3_MIN_ORDER_DOMAINS = 2`, with a comment that names its two uses | (b) |
+| 12 | `secondary.py` | 494, 499 | 498, 503 | `88fc3ff` | `_h3_verdict`'s `mismatches >= 2` and `matches >= 2` compare with `H3_MIN_ORDER_DOMAINS` | (b) |
+
+**Counts:** 12 hunks: (a) 3, (b) 5, (c) 4, (d) 0. `robustness.py`, `benefit.py` and `frozen.py`
+are byte-identical.
+
+*Why hunks 1–3 count as (b):* the constant already existed, as `_MIN_DOMAINS = 2`. It was
+renamed and kept its value, so every comparison reads the same 2, and no code reads the old name
+any more (`figures.py` changed with it). Hunks 11 and 12 replace the literal `2` with a constant
+whose value is 2.
+
+*Why hunks 7–10 count as (c):*
+
+- **Unchanged code.** In `scorecard.py`, 66 of the 69 top-level definitions are unchanged once
+  docstrings are dropped. Among them are `evaluate`, `render`, `exports`, `tree_paths`,
+  `row4_outcome`, `fmt` and every table writer. The three that changed are `_refuse_out`, `main`
+  and the `__main__` guard. D11 added four: `DIAMOND`, `_H1_FALSIFY_RHO`, `diamond_fields` and
+  `_taken`.
+- **`diamond_fields` reads and never writes.** It reads the verdicts and the inputs. It runs after
+  `render`. Its one lazy import, of `gate_blocks` for `SD_REVIEW_PTS`, loads seven modules whose
+  top levels define constants only. `exports` formats through `repr` and `csv`, so no global state
+  reaches its bytes.
+- **The refusal is unchanged.** `--out` must end in `.md`, so adding `diamond_fields.json` to the
+  refused set cannot refuse anything it did not refuse before. The refusal message is the same.
+- **One new printed line, outside `scorecard.md` and the exports.** The command's own output
+  lists one more written path. No step of §0.2 reads that output.
+- **One new way to fail, and it is a stop.** If `diamond_fields` raised, the run would stop before
+  writing anything, and §0.6 treats that as a refusal. Its helpers return False on NaN, and the
+  inputs it indexes have every domain, so it was not found to raise.
+- **D11's own test agrees.** It checks that `scorecard.md` and the three CSVs are the bytes the
+  code computes without the new file
+  (`test_diamond_final_run_writes_canonical_json_and_changes_no_export`).
+
+*Why none of hunks 1–6, 11 and 12 can reach an output:* the scorecard prints no docstring and no
+digest of its own source, and every changed comparison reads the same integer. This was also
+checked mechanically. Drop the docstrings and replace `_MIN_DOMAINS`, `MIN_DOMAINS` and
+`H3_MIN_ORDER_DOMAINS` by 2: `confirm.py`, `secondary.py`, `robustness.py`, `benefit.py` and
+`frozen.py` then parse to the same syntax tree at `456537e` and at `02175a0` (Python `ast`). A
+control copy with `MIN_DOMAINS = 3` was caught.
+
+**The ◆ fields against the export.** `scorecard.diamond_fields` (scorecard.py:1564-1613 at
+`02175a0`) computes all 14 fields of §1.2 under §1.2's names. Each rule applies the threshold and
+the tie helper that the verdict itself uses: `stats.at_least`, `stats.at_most`, the strict `>` of
+`SD_REVIEW_PTS`, and `robustness.deciding_controls`. For `h2.below_domains` the export uses
+`stats.below`, the exact complement of the pass's `stats.at_least`. Every `{{◆…}}` in this template
+names one of the 14 keys. Four template edits were needed so that the text reads the export as it
+is:
+
+1. §0.4 now leads with the lookup.
+2. §0.6 names `deciding_controls.controls`, and stops on an `h5` mismatch.
+3. §1.2 says that `deciding_controls.h5` is the code's name for the verdict (`not_supported`,
+   printed "not supported"), what `|count` means, and that the file holds no float.
+4. §1.2's `◆h1.n_high` rule no longer says "printed", because the export applies it at full
+   precision.
+
+**Moved-line map** (`456537e` → `02175a0`). The body's citations are those of `456537e`; this
+rule translates them:
+
+- `confirm.py`: lines 1–143 unchanged; 144 → 144–148; every line from 145 on, +4.
+- `secondary.py`: lines 1–200 unchanged; four lines inserted after 200; every line from 201 on,
+  +4.
+- `scorecard.py`: lines 1–1554 unchanged (16, 58, 95–100, 128 and 137 changed in place, none of
+  them cited). After 1554, D11 inserted code:
+
+  | Lines at `456537e` | Shift |
+  |---|---|
+  | 1555–1557 | +61 |
+  | 1558–1562 | +67 |
+  | 1563–1564 | become 1630 |
+  | 1565–1612 | +66 |
+  | 1613 | +67 |
+  | 1614–1621 | +69 |
+  | 1622 | +71 |
+
+  Only §0.2 cites a line after 1554. It cites the code D11 added, at `02175a0`'s numbers.
+- `robustness.py`, `benefit.py`, `frozen.py`: unchanged.
+
+Every citation of a moved line:
+
+| Where | At `456537e` | At `02175a0` |
+|---|---|---|
+| §0.8 A3 | confirm.py:309 | 313 |
+| §0.8 A4 | confirm.py:444-453 | 448-457 |
+| §0.8 B1 | secondary.py:494-498 | 498-502 |
+| §0.8 B2 | secondary.py:787-790 | 791-794 |
+| §1.1 H1 | confirm.py:151-165 | 155-169 |
+| §1.1 `h1_leverage` | confirm.py:364-381 | 368-385 |
+| §1.1 H2 | confirm.py:168-185 | 172-189 |
+| §1.1 H3 | secondary.py:210-238 | 214-242 |
+| §1.1 H4 | secondary.py:241-262 | 245-266 |
+| §1.1 anchor | secondary.py:265-271, 830-860 | 269-275, 834-864 |
+| §1.2 `◆h1.n_high` | confirm.py:308 | 312 |
+| §1.2 `◆h1.n_low` | confirm.py:311 | 315 |
+| §1.2 `◆h2.n_scored` | confirm.py:464 | 468 |
+| §1.2 `◆h2.res[d]` | confirm.py:443 | 447 |
+| §1.2 `◆h2.fals_domains` | confirm.py:415 | 419 |
+| §1.2 `◆h2.below_domains` | confirm.py:417 | 421 |
+| §1.2 `◆h3.n_match`, `◆h3.n_mismatch` | secondary.py:491-492 | 495-496 |
+| §3 `_h1_verdict` | confirm.py:292-314 | 296-318 |
+| §3 steps 1–4 | 305-306; 308-310; 311-313; 314 | 309-310; 312-314; 315-317; 318 |
+| §4 `_h2_verdict` | confirm.py:408-419 | 412-423 |
+| §4 steps 1–4 | 413-414; 415-416; 417-418; 419 | 417-418; 419-420; 421-422; 423 |
+| §4 domain status | confirm.py:437-464 | 441-468 |
+| §4 edge rule | confirm.py:447-450 | 451-454 |
+| §4 one-sided exclusion | confirm.py:451-453 | 455-457 |
+| §5 `_link` | secondary.py:707-721 | 711-725 |
+| §5 `_mediation` | secondary.py:724-734 | 728-738 |
+| §5 localizing calls | secondary.py:769-776 | 773-780 |
+| §5 the verdict | secondary.py:787-796 | 791-800 |
+| §5 C-H4-a | secondary.py:777-778 | 781-782 |
+| §5.1 anchor states | secondary.py:830-860 | 834-864 |
+| §6 `_h3_verdict` | secondary.py:482-501 | 486-505 |
+| §6 steps 1–4 | 494-495; 496-498; 499-500; 501 | 498-499; 500-502; 503-504; 505 |
+
+That is 42 citations: 41 ranges, with secondary.py:830-860 cited twice. A script checked that each
+range starts and ends on the same code at both commits; only the (b) lines differ, by the
+constant's name. Citations that did not move:
+
+- confirm.py:141 and 142;
+- secondary.py:48-57, 190 and 191;
+- every `scorecard.py` citation up to line 1554.
+
+Citations marked "at `5b64eab`" are a historical record and are not mapped.
+
+**Four citations were already one line off at `456537e`.** The code they describe is as the text
+says; only the numbers are off. They are corrected here rather than in the body:
+
+| Where | Cited | The line meant |
+|---|---|---|
+| §0.3, `scorecard.Verdicts` | scorecard.py:287-298 | 288-299 |
+| §0.8 C1, tree row 3 | scorecard.py:625 | 626 |
+| §0.8 C2, tree row 2 | scorecard.py:624 | 625 |
+| §0.8 C3, tree rows 4 and 5 | scorecard.py:626; 627 | 627; 628 |
+
 ---
 
 ## 1. Field dictionary and the verdict inventory
@@ -262,20 +466,24 @@ own tie helpers, so the §0.4 re-read for a value that sits on a threshold is no
 these fields. `deciding_controls` is an object, `{"h5": <H5's verdict>, "controls": [...]}`, so
 that the list says which of the two rules below produced it; `controls` is empty when H5 passes.
 Every `{{◆deciding_controls}}` placeholder, every `∈ ◆deciding_controls` trigger and the §0.6 and
-T-TR-4 comparison read `deciding_controls.controls`; `deciding_controls.h5` must equal the printed H5
-verdict (a cross-check). The keys are flat top-level names that contain a dot (read
+T-TR-4 comparison read `deciding_controls.controls`. `deciding_controls.h5` is H5's verdict as the
+code names it. It must equal the printed H5 verdict once `_` is read as a space (`scorecard._word`
+prints `not_supported` as "not supported"); if it does not, §0.6 stops the fill (a cross-check).
+The keys are flat top-level names that contain a dot (read
 `obj["h1.n_high"]`, not a nested `obj["h1"]["n_high"]`), and `h2.res[d]` and `h2.as_filed[d]` read
-`obj["h2.res"][d]` and `obj["h2.as_filed"][d]`.
+`obj["h2.res"][d]` and `obj["h2.as_filed"][d]`. `{{◆h2.fals_domains|count}}` is the length of the
+list `h2.fals_domains`. The export holds no float, only counts, booleans, domain and control names
+and H5's verdict, so canonical JSON's 12-digit rounding of floats never touches it.
 
 | Field | Rule (with the tie helper the verdict uses) | Code that computes it internally |
 |---|---|---|
-| `◆h1.n_high` | number of domains with printed `h1.rho_dom[d]` ≥ 0.5 (`stats.at_least`; `undefined` does not count) | confirm.py:308 |
+| `◆h1.n_high` | number of domains with `h1.rho_dom[d]` ≥ 0.5 (`stats.at_least`; `undefined` does not count) | confirm.py:308 |
 | `◆h1.n_low` | number of domains with `h1.rho_dom[d]` ≤ 0 (`stats.at_most`; `undefined` does not count) | confirm.py:311 |
 | `◆h1.low_domains` | those domains, in domain order | — |
 | `◆h2.n_scored` | number of entries in `h2.scored` | confirm.py:464 |
 | `◆h2.res[d]` | resolvable cells in domain d: the scorecard's line "Resolvable: ts k of n; …" (scorecard.py:1157-1175) | confirm.py:443 |
 | `◆h2.fals_domains` | the scored domains whose `h2.ci[d].lo` ≤ 0.5 (`stats.at_most`) | confirm.py:415 |
-| `◆h2.below_domains` | the scored domains whose `h2.ba[d]` < 0.75 | confirm.py:417 |
+| `◆h2.below_domains` | the scored domains whose `h2.ba[d]` < 0.75 (`stats.below`, the exact complement of the pass's `stats.at_least`) | confirm.py:417 |
 | `◆h2.as_filed[d]` | True iff d is scored and, in the scorecard's "Signs and resolvability" table, every row of d with Resolvable = yes has the same "Filed class" (+ or −). Then `h2.ba[d]` = 0.5000 and `h2.ci[d]` = [0.5000, 0.5000] (prereg §5 H2, computed-list item 4: "scored as filed") | not flagged anywhere |
 | `◆h3.n_match`, `◆h3.n_mismatch` | domains with H3b "match", and with "mismatch", from the H3b table (`undefined` counts as neither) | secondary.py:491-492 |
 | `◆h4.not_holding` | domains whose `h4.l1[d]` is `indeterminate` or `undefined` | — |
@@ -1212,7 +1420,7 @@ In addition there are 30 labelled conditional clauses (C-…; C-H1-i and C-H2-c 
 | `grid.csv` / `benefit.csv` / `predictors.csv` sha256 | |
 | `diamond_fields.json` sha256 | |
 | re-verification of §1 against the code (if needed, §0.6) | |
-| the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 456537e` over the six analysis files empty (§0.6) | |
+| the analysis code that ran: `fix/analysis-prereg` merged into `main` (merge commit), and `git diff 02175a0` over the six analysis files empty (§0.6; the original pin was `456537e`, re-pinned in §0.9) | |
 | ledger entries confirming the controller's rulings (A1, A3, A4, B3, C4) and the investigator's approval of `branch-map-v2.md` (C1–C3; `pre-result-rulings-2026-11-30.md`), entered before P7 | |
 | the framing the tree resolves to: headline (B1, B2 or B6) with its conditionals; B7 if any; chain clauses per domain (B3, B4, B0); H3 framing (B9, B5 or B8) | |
 | E1's script output digest, and its reproduction of H5's Δρ̂ and bounds (`exploratory-plan.md` §3) | |
