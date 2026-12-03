@@ -163,7 +163,7 @@ flowchart LR
 | 7 | **Instrumentation cost.** Per step, the wrapper adds two `perf_counter_ns`, two `thread_time_ns`, one `sched_getcpu`, a list append and, on CUDA, one event record; the meter subclass adds one list append. | yes | **Down, by under 0.01 % of the share.** These take a few µs; the getcpu and the extra event fall after the timed draw but inside the bracket, while steps take ≥ 50 ms. |
 | 8 | **Thermal state.** The real finals ran throttled: 65-100 % of their busy samples had a thermal slowdown, at a busy median of 74-75 °C and SM clocks of 1057-1402 MHz (each final's `gpu_log.csv`). On this laptop the CPU and the GPU share cooling and power (the EC clamps near 90 °C). The cells run back to back in `results/cells.csv` order (alphabetical by dataset, b1-b3), so later cells run hotter. | yes | **Net direction unknown.** GPU side **up**: a cooler GPU clocks higher and shortens a GPU-bound bracket while the draw is unchanged. CPU side **down**: a cooler CPU package draws the masks faster (W1's P/E readings show how sensitive the draw is to core speed), and host-bound steps shorten too. Which side wins is not known in advance. It is read per cell from the pre-declared conditions comparison (next section), which is disclosed and never used to adjust, drop or re-run a cell. |
 | 9 | **Core placement and host load.** The draw is host code, and its time depends on the core (W1's P and E readings) and the load. The real runs did not record their core. | yes | **Either way.** The main thread's core is sampled after every draw (`cpu`, `core_class`); `env.json` counts steps by core class, and the parent warns when any measured step drew on an E-core. `mask_cpu_over_wall_median` (the draw's thread CPU time over its wall time) falls below 1 when the draw was preempted. Keep the machine otherwise idle while it runs. |
-| 10 | **Code version.** The finals ran at `8578bfd` (p2), `75e3b2e` (p3), `5b64eab` (p4) and `3583f69` (p5). Since then, the only change under `train/`, `models/`, `data/`, `utils/`, `runner/run.py`, `monitor/` and `uv.lock` is `loop.py`'s determinism-warning routing (X100, `926c039`): `run_training` now passes the fused-attention backward's warn-only message through an `"always"` filter and a regex in `route()` (`loop.py:365-389`) on every step, where p2-p4 let Python's default filter suppress it after the first time. p5's commit already had it. | yes | **Down, negligible:** a few µs more per p2-p4 step against brackets of 54-258 ms, so at most about 0.1 % of the share (relative). Each final's `code_commit` and driver (its `meta.json`) are in `env.json`; all 24 finals ran on driver 595.112.07, which PF11 pins. |
+| 10 | **Code version.** The finals ran at `8578bfd` (p2), `75e3b2e` (p3), `5b64eab` (p4) and `3583f69` (p5). Since then, the only change under `train/`, `models/`, `data/`, `utils/`, `runner/run.py`, `monitor/` and `uv.lock` is `loop.py`'s determinism-warning routing (X100, `926c039`): `run_training` now passes the fused-attention backward's warn-only message through an `"always"` filter and a regex in `route()` (`loop.py:365-389`) on every step, where p2-p4 let Python's default filter suppress it after the first time. p5's commit already had it. | yes | **None:** torch emits this warning once per process (one per process in all 15 p2-p4 finals' logs), in step 0, which falls inside D26's warm-up (re-review N1). Each final's `code_commit` and driver (its `meta.json`) are in `env.json`; all 24 finals ran on driver 595.112.07, which PF11 pins. |
 
 What is **not** different: the arm, the config (byte-identical to the final's own copy), the
 seed, the data, the micro-batch, the dtype, the determinism flags, the loader, the per-epoch
@@ -303,7 +303,8 @@ setsid -f env CUDA_VISIBLE_DEVICES=0 uv run --frozen --offline --no-sync python 
 - **While it runs:** the parent's pid is in `docs/paper/exploratory/d26/out/.lock`, and
   `flock -n docs/paper/exploratory/d26/out/.lock true` fails (exit 1) for as long as the
   parent, or a cell process it started, is alive. Watch it that way, not with `pgrep -f`.
-- **To stop it:** send SIGTERM to that pid. The running cell is killed and its attempt closed.
+- **To stop it:** send SIGTERM to that pid, after checking with the `flock -n` test above that the run is still alive (a dead parent's pid may have been reused). The running cell is killed and its attempt closed.
+- **A PF11 failure** (the environment fingerprint differs from the baseline) needs a decision, not a retry: the driver or torch changed under the study.
 - **Re-run only after the previous parent has exited.** The lock refuses a second one anyway.
 - **An optional pilot** (≈ 2 min) uses the same `--out` with `--cells sc35__b3`. The ledger
   counts it, and the full run then skips the cell.
@@ -331,8 +332,6 @@ setsid -f env CUDA_VISIBLE_DEVICES=0 uv run --frozen --offline --no-sync python 
   - commit `out/` under `docs/paper/exploratory/d26/`;
   - run E5 with `--fractions-remeasured docs/paper/exploratory/d26/out/fractions_remeasured.csv`,
     disclosing `summary.csv`'s ratios beside reading G.
-- **Then** commit `out/` under `docs/paper/exploratory/d26/` and run E5 with
-  `--fractions-remeasured docs/paper/exploratory/d26/out/fractions_remeasured.csv`.
 
 ## Tests
 
