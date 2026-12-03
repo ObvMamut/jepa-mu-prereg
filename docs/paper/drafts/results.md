@@ -21,6 +21,7 @@ anything was copied and matches gate ledger Entry 22.
 | `results/diamond_fields.json` | `089c7944a72d0c7ff7f9c5bcb259c352cba573fc31f099f6b0f1e2ba5a2e8d5b` |
 | `docs/paper/exploratory/e1/out/e1.json` (E1 at `18fe632`) | `ff44c443543bf98dfa61cef5f96506ee726d21ed99ac1bffb57b9ef8bcdaa080` |
 | `docs/paper/exploratory/e2/out/e2_summary.json` (E2 at `39e5c92`) | `2a61cb28ca1b354701ee2add6f6cebc3d0556d057a27672a6f954824940f851f` |
+| `docs/paper/exploratory/e5/out-g/e5_summary.json` (E5's second run, at `29ee682`; on `main` at `69055a2`) | `6626d0c072f3c7ef6a2dfe6a34314c428dc842aed608fd0f6ae16ce00d5370e9` |
 
 **What is where.**
 
@@ -29,8 +30,10 @@ anything was copied and matches gate ledger Entry 22.
   frac_unstable_eq, the realized count, exploratory analyses E1, E2 and E5, the as-implemented
   rules and the context endpoints. The template places them in Appendix C, which has no draft
   yet, so the build stops before that heading. The paper pass moves them.
-- **Exploratory analysis E5 is deferred.** Its D26 re-measurement was triggered by its first
-  run, and every E5 field is read from its second run (template §8, §0.6).
+- **Exploratory analysis E5** is filled from its second run, which has reading G, as template §8
+  and §0.6 require. That run's `readings.P` and `readings.E` equal the first run's. The GPU-hours
+  are D26's charge (`docs/paper/exploratory/d26/out/env.json`, `budget.charged_gpu_h`), which gate
+  ledger Entry 23 records.
 - The abstract's confirmatory sentence belongs to `abstract.md`, and the framing to the
   Discussion. Neither file is edited here. The template's §11 records the framing.
 
@@ -175,7 +178,9 @@ Exploratory analysis E2b, pooled: H5's statistic Δρ(|U|, control C6), recomput
 
 ### Exploratory analysis E5: is Arm S's compute cap too generous?
 
-**[E5 pending: filled from E5's second run, after the D26 re-measurement; results-template §8, §0.6]**
+Exploratory analysis E5 re-applied the frozen Arm S stop rule to the training logs of every Arm S run, finals and LR-sweep points, with cap_S reduced by each cell's mask-draw share on a performance core (E5-P, the realistic reading). It changes the stop epoch or primary checkpoint of 59 Arm S runs (time series 28, audio 22 and tabular 9), and moves the primary checkpoint of 26 of them. In the affected cells where an Arm S final's checkpoint moves, `jannis__b1`, `pendigits__b1`, `sc35__b1` and `sc35__b2`, the primary Δ is biased downward, against Arm P, whatever Δ's sign. This is a labelled sensitivity reading: it changes no verdict and does not replace the primary Δ. In `adult__b1`, `adult__b2`, `audiomnist__b2`, `audiomnist__b3`, `elecdev__b1`, `elecdev__b2`, `elecdev__b3`, `forda__b2`, `forda__b3`, `helena__b1`, `pendigits__b2` and `pendigits__b3`, no Arm S final's checkpoint moves; there the bias could act only through the learning-rate choice, and its direction is not established. Where the earlier checkpoint was not kept, the proxy is Arm S's validation top-1 at the checkpoint it would have selected had it stopped at the earlier epoch, read from its training log, with no probe re-run: `jannis__b1` 70.6882 (at the primary checkpoint 70.8225), `pendigits__b1` 98.7450 (at the primary checkpoint 98.7717), `sc35__b1` 92.0709 (at the primary checkpoint 92.1791) and `sc35__b2` 93.9705 (at the primary checkpoint 94.0046). A proxy is not a Δ. In `adult__b1`, `adult__b2`, `audiomnist__b2`, `audiomnist__b3`, `elecdev__b1`, `elecdev__b2`, `elecdev__b3`, `forda__b2`, `forda__b3`, `helena__b1`, `pendigits__b1`, `pendigits__b2` and `pendigits__b3`, the truncation of an LR-sweep point moves earlier. A sweep validates only where it stops, so the value the learning-rate selection would have read there was never computed, and Exploratory analysis E5 cannot say whether the selected rate would change. The mask-draw share was then re-measured on the GPU (0.3040 GPU-h; gate ledger Entry 23): 30 Arm S primary checkpoints move, in `adult__b1`, `adult__b2`, `audiomnist__b2`, `audiomnist__b3`, `elecdev__b1`, `elecdev__b2`, `elecdev__b3`, `forda__b1`, `forda__b2`, `forda__b3`, `helena__b1`, `jannis__b1`, `pendigits__b1`, `pendigits__b2`, `pendigits__b3`, `sc35__b1` and `sc35__b2`; 63 runs change their stop epoch or primary checkpoint (time series 32, audio 22 and tabular 9). It is reported beside E5-P and changes no verdict.
+
+On an efficiency core, the stated upper bound (E5-E), 83 Arm S runs would change their stop epoch or primary checkpoint (time series 33, audio 34 and tabular 16). The trainer's threads were observed on performance cores during the grid, so E5-P is the realistic reading (`exploratory-plan.md` §6b). Of the 83 runs under E5-E, 28 would stop earlier on the same checkpoint.
 
 ### The as-implemented rules
 
