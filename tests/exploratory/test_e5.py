@@ -17,11 +17,18 @@ twice over:
 2. at cap x (1 - f) the replay of the *first* log predicts exactly what the trainer itself does
    when re-run from scratch at that cap: "a smaller cap only stops the same trajectory earlier"
    (exploratory-plan.md §6b) is checked, not assumed.
+
+Definitions under test (controller rulings I1 and I4, 2026-12-03, before any result): the stop
+epoch is ``epochs_trained``, so a change of stop reason alone is no change; a cell is flagged iff
+a reading moves at least one Arm S primary checkpoint in it (a final's, or a sweep point's
+truncation weights); a stop epoch that moves while the checkpoint does not is counted, never
+flagged.
 """
 
 import csv
 import dataclasses
 import importlib.util
+import itertools
 import json
 import math
 import shutil
@@ -36,16 +43,23 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tests" / "train"))  # the trainer tests' tiny harness
 
 from fixtures.grid_root import grid_config, make_root
-from test_train_jepa import _tiny_recipe, events, process_state, tiny_data  # noqa: F401
+from test_train_jepa import (  # noqa: F401
+    _Crash,
+    _tiny_recipe,
+    crash_after_step,
+    events,
+    process_state,
+    tiny_data,
+)
 from test_train_supervised import ident, sup_cfg, sweep_cfg
 
-from jepa_mu.analysis.scorecard import BENEFIT_CSV_COLUMNS
+from jepa_mu.runner import run as runner_run
 from jepa_mu.runner import sweep
 from jepa_mu.runner.resolve import DataCfg, derived_path
 from jepa_mu.train import loop as tl
 from jepa_mu.train import supervised as ts
 from jepa_mu.utils.hashing import sha256_file
-from jepa_mu.utils.log import atomic_write_json
+from jepa_mu.utils.log import atomic_write_json, decode_csv_lines, encode_csv_line
 
 SCRIPT = REPO / "docs" / "paper" / "exploratory" / "e5" / "e5.py"
 CPU = torch.device("cpu")
@@ -75,7 +89,8 @@ def tiny(monkeypatch):
 
 def meter(profile: Callable[[int], float]):
     """A ``GpuSecondsMeter`` stand-in charging ``profile(e)`` GPU-seconds for epoch e (the loop
-    calls ``epoch_total`` exactly once per epoch, a divergence's included)."""
+    calls ``epoch_total`` exactly once per epoch, a divergence's included). The count restarts in
+    each process, as a real meter's does."""
 
     class _Meter:
         def __init__(self, device):
@@ -133,7 +148,7 @@ def outcome_key(out, primary_epoch):
 
 
 def stop_key(s):
-    return (s.stopped_by, s.epochs_trained, s.best_epoch, s.primary_epoch)
+    return (s.stopped_by, s.stop_epoch, s.best_epoch, s.primary_epoch)
 
 
 def ten(e):
@@ -168,25 +183,45 @@ SCENARIOS = {
     "plateau_over_cap": (False, 4, 112.0, ten, flat, None),
     # a rising top-1 and a cap that never binds: the hard ceiling 3 x 4 = 12
     "ceiling": (False, 4, 1e6, ten, rising, None),
+    # the cap and the hard ceiling at the same boundary, 12 (120 + 5 >= 125): the cap wins
+    "cap_ceiling": (False, 4, 125.0, ten, rising, None),
+    # the plateau and the hard ceiling at 12 (best epoch 4, patience 8): the plateau wins
+    "plateau_ceiling": (False, 4, 1e6, ten, peak_at(4), None),
+    # schedule 8 (patience 8, floor 11): best epoch 6, so the patience clause binds at 14, past
+    # the floor, where the cap ties it (140 + 5 >= 145); the plateau wins
+    "patience": (False, 8, 145.0, ten, peak_at(6), None),
     # a NaN validation at epoch 7, before the cap's epoch 9: diverged, primary = epoch 6
     "val_nan": (False, 4, 95.0, ten, nan_at(7), None),
-    # a NaN train loss at optimizer step 33, inside epoch 9 (no row 9): diverged
+    # a NaN validation at epoch 1: diverged before any improvement, primary = init.pt
+    "val_nan_e1": (False, 4, 95.0, ten, nan_at(1), None),
+    # a NaN train loss at optimizer step 33, inside epoch 9 (no row 9): diverged at stop epoch 8
     "loss_nan": (False, 4, 95.0, ten, rising, 8 * SPE + 1),
+    # a NaN train loss inside epoch 1: a header-only log, diverged, primary = init.pt
+    "loss_nan_e1": (False, 4, 95.0, ten, rising, 1),
     # a sweep point: plateau off, truncated at the first boundary with cum >= cap / 4
     "sweep": (True, 4, 130.0, lambda e: 7.5 + 2.5 * (e % 2), flat, None),
+    # a sweep point truncated at exactly cum == cap / 4 (30 at epoch 3): equality truncates
+    "sweep_quarter": (True, 4, 120.0, ten, flat, None),
     # a sweep point whose cap never truncates: the hard ceiling 3 x 2 = 6
     "sweep_ceiling": (True, 2, 1e6, ten, flat, None),
     # a sweep point whose only validation is NaN: diverged at its truncation, primary = init.pt
     "sweep_val_nan": (True, 4, 130.0, ten, lambda e: math.nan, None),
+    # a sweep point whose train loss goes NaN in epoch 3, before its truncation at 4
+    "sweep_loss_nan": (True, 4, 130.0, ten, flat, 2 * SPE + 1),
 }
+
+
+def scenario_cfg(name, cap=None):
+    is_sweep, sched, cap_s, *_ = SCENARIOS[name]
+    make = sweep_cfg if is_sweep else sup_cfg
+    return make(schedule_epochs=sched, max_epochs=3 * sched, compute_cap_gpu_s=cap or cap_s)
 
 
 @pytest.mark.parametrize("name", sorted(SCENARIOS))
 def test_replay_is_the_trainers_stop_rule(name, tiny, monkeypatch, tmp_path):
     """The script's replay against the trainer itself, at f = 0 and at three reduced caps."""
-    is_sweep, sched, cap, gpu, value_at, nan_step = SCENARIOS[name]
-    make = sweep_cfg if is_sweep else sup_cfg
-    cfg = make(schedule_epochs=sched, max_epochs=3 * sched, compute_cap_gpu_s=cap)
+    _, _, cap, gpu, value_at, nan_step = SCENARIOS[name]
+    cfg = scenario_cfg(name)
     data = tiny_data()
     out, primary = train(
         monkeypatch, cfg, data, tmp_path / "f0", gpu=gpu, value_at=value_at, nan_loss_step=nan_step
@@ -196,6 +231,7 @@ def test_replay_is_the_trainers_stop_rule(name, tiny, monkeypatch, tmp_path):
     for f in FS:
         f0, cf = e5.replay_run(rows, spec, cap, f)
         assert stop_key(f0) == outcome_key(out, primary), "f_cell = 0 must reproduce the run"
+        assert f0.stop_epoch == len(rows), "the log ends at the recorded stop"
         assert cf.stop_epoch <= f0.stop_epoch, "a smaller cap can only stop earlier"
         cap_f = cap * (1.0 - f)
         out_f, primary_f = train(
@@ -210,7 +246,7 @@ def test_replay_is_the_trainers_stop_rule(name, tiny, monkeypatch, tmp_path):
         if cf.val_known:
             assert stop_key(cf) == outcome_key(out_f, primary_f), f"f = {f}"
         else:  # a sweep truncated where it never validated: a NaN there would read diverged
-            assert (cf.epochs_trained, cf.best_epoch) == (out_f.epochs_trained, None)
+            assert (cf.stop_epoch, cf.best_epoch) == (out_f.epochs_trained, None)
             assert (out_f.stopped_by, primary_f) in {
                 (cf.stopped_by, cf.primary_epoch), ("diverged", 0)}  # fmt: skip
         # the re-run's log is the first log's prefix: the same trajectory, stopped earlier
@@ -222,34 +258,111 @@ def test_replay_is_the_trainers_stop_rule(name, tiny, monkeypatch, tmp_path):
 
 
 def test_the_scenarios_cover_every_stop_and_some_change(tiny, monkeypatch, tmp_path):
-    """The scenarios above are not vacuous: they reach every Arm S stop reason at f = 0 and the
-    reduced caps move some stop epochs and some primaries."""
-    reasons, moved_stop, moved_primary = set(), 0, 0
-    for name, (is_sweep, sched, cap, gpu, value_at, nan_step) in SCENARIOS.items():
-        make = sweep_cfg if is_sweep else sup_cfg
-        cfg = make(schedule_epochs=sched, max_epochs=3 * sched, compute_cap_gpu_s=cap)
+    """The scenarios above are not vacuous: they reach every Arm S stop reason at f = 0, and at
+    f = 0.2 they move these stop epochs and these primaries, and change one stop reason only."""
+    reasons, moved_stop, moved_primary, reason_only = set(), set(), set(), set()
+    for name, (_, _, cap, gpu, value_at, nan_step) in SCENARIOS.items():
+        cfg = scenario_cfg(name)
         data = tiny_data()
         train(monkeypatch, cfg, data, tmp_path / name, gpu=gpu, value_at=value_at,
               nan_loss_step=nan_step)  # fmt: skip
         rows = e5.read_train_log(tmp_path / name / "train_log.csv")
         f0, cf = e5.replay_run(rows, e5.StopSpec.of(cfg, data.spe), cap, 0.2)
         reasons.add(f0.stopped_by)
-        moved_stop += cf.stop_epoch != f0.stop_epoch
-        moved_primary += cf.primary_epoch != f0.primary_epoch
+        if cf.stop_epoch != f0.stop_epoch:
+            moved_stop.add(name)
+        if cf.primary_epoch != f0.primary_epoch:
+            moved_primary.add(name)
+        if cf.stopped_by != f0.stopped_by and (cf.stop_epoch, cf.primary_epoch) == (
+            f0.stop_epoch, f0.primary_epoch):  # fmt: skip
+            reason_only.add(name)
     assert reasons == {"plateau", "compute_cap", "hard_ceiling", "diverged"}
-    assert moved_stop >= 4 and moved_primary >= 2
+    assert moved_stop == {"cap", "plateau_over_cap", "cap_ceiling", "patience", "sweep",
+                          "sweep_val_nan"}  # fmt: skip
+    assert moved_primary == {"cap_ceiling", "sweep", "sweep_val_nan"}
+    # I1: died inside epoch 9 at f = 0, stopped by the cap at 8 at f = 0.2: the same 8 epochs
+    assert reason_only == {"loss_nan"}
+
+
+def test_a_reason_only_change_is_no_change():
+    """I1 (the reviewer's probe): a final with 8 rows that died inside epoch 9 stops at epoch 8,
+    its ``epochs_trained`` (supervised.py:314-316). At a 20 % smaller cap it stops by the cap at 8
+    with the same primary: only the reason differs, and that is no change."""
+    spec = e5.StopSpec(sweep=False, plateau_stop=True, schedule_epochs=4, max_epochs=12, spe=SPE)
+    rows = tuple(e5.LogRow(e, e * SPE, e / 100, True, e, 10.0 * e) for e in range(1, 9))
+    f0, cf = e5.replay_run(rows, spec, 95.0, 0.2)
+    assert (f0.stopped_by, cf.stopped_by) == ("diverged", "compute_cap")
+    assert f0.stop_epoch == cf.stop_epoch == 8 and f0.primary_epoch == cf.primary_epoch == 8
 
 
 def test_replay_refuses_a_log_the_rule_does_not_produce(tiny, monkeypatch, tmp_path):
     """The logged ``improved`` / ``best_epoch`` columns are re-derived on every row; a row the
-    frozen rule would not have written is an inconsistency, never silently accepted."""
+    frozen rule would not have written is an inconsistency, never silently accepted. So is a
+    sweep row with a top-1 where the sweep did not stop."""
     cfg = sup_cfg(schedule_epochs=4, max_epochs=12, compute_cap_gpu_s=95.0)
     data = tiny_data()
-    train(monkeypatch, cfg, data, tmp_path, gpu=ten, value_at=peak_at(6))
-    rows = list(e5.read_train_log(tmp_path / "train_log.csv"))
+    train(monkeypatch, cfg, data, tmp_path / "final", gpu=ten, value_at=peak_at(6))
+    rows = list(e5.read_train_log(tmp_path / "final" / "train_log.csv"))
     rows[3] = dataclasses.replace(rows[3], best_epoch=2)
     with pytest.raises(e5.Inconsistent, match="best_epoch"):
         e5.replay_run(tuple(rows), e5.StopSpec.of(cfg, data.spe), 95.0, 0.1)
+    cfg = scenario_cfg("sweep_loss_nan")  # diverged inside epoch 3: no row validated
+    train(monkeypatch, cfg, data, tmp_path / "sweep", gpu=ten, value_at=flat,
+          nan_loss_step=2 * SPE + 1)  # fmt: skip
+    rows = list(e5.read_train_log(tmp_path / "sweep" / "train_log.csv"))
+    rows[-1] = dataclasses.replace(rows[-1], val=0.5)
+    with pytest.raises(e5.Inconsistent, match="only where it stopped"):
+        e5.replay_run(tuple(rows), e5.StopSpec.of(cfg, data.spe), 130.0, 0.1)
+
+
+def test_a_resumed_run_replays_from_its_own_log(tiny, monkeypatch, tmp_path):
+    """A final that crashes in epoch 7 (its last checkpoint at 5), resumes with a meter that
+    charges the resumed epochs differently, crashes again in its stop phase (before primary.pt),
+    and replays the stop. The replay of its final log reproduces it, and each counterfactual
+    equals a fresh trainer run charged this log's own per-epoch GPU-seconds."""
+    cfg = sup_cfg(schedule_epochs=4, max_epochs=12, compute_cap_gpu_s=95.0, force_epochs=(5,),
+                  heartbeat_s=0.0)  # fmt: skip
+    data = tiny_data()
+    run_dir = tmp_path / "run"
+    value_at = peak_at(6)
+
+    def attempt(beat):
+        monkeypatch.setattr(tl, "GpuSecondsMeter", meter(lambda e: 10.0 + (e % 3)))
+        arm = ts.SupArm(cfg, data, device=CPU, fresh=not tl.has_checkpoint(run_dir))
+        scripted(value_at)(arm)
+        return tl.run_training(cfg, run_dir, arm, data, device=CPU, identity=ident(cfg),
+                               beat=beat)  # fmt: skip
+
+    with pytest.raises(_Crash):
+        attempt(crash_after_step(6 * SPE + 1))
+    real = tl.write_weights
+
+    def crash_on_primary(path, *a, **k):
+        if Path(path).name == "primary.pt":
+            raise _Crash("simulated crash before primary.pt")
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(tl, "write_weights", crash_on_primary)
+    with pytest.raises(_Crash):
+        attempt(lambda fields: None)
+    monkeypatch.setattr(tl, "write_weights", real)
+    out = attempt(lambda fields: None)
+    assert out.resumed
+    primary = events(run_dir, "stop")[-1]["primary_step"] // data.spe
+    rows = e5.read_train_log(run_dir / "train_log.csv")
+    spec = e5.StopSpec.of(cfg, data.spe)
+    f0, _ = e5.replay_run(rows, spec, 95.0, 0.0)
+    assert stop_key(f0) == outcome_key(out, primary)
+    per_epoch = [rows[0].gpu_s_cum] + [
+        b.gpu_s_cum - a.gpu_s_cum for a, b in itertools.pairwise(rows)
+    ]
+    assert per_epoch != [10.0 + (e % 3) for e in range(1, len(rows) + 1)]  # the resume shows
+    for f in FS:
+        _, cf = e5.replay_run(rows, spec, 95.0, f)
+        o, p = train(monkeypatch, dataclasses.replace(cfg, compute_cap_gpu_s=95.0 * (1.0 - f)),
+                     data, tmp_path / f"re{f}", gpu=lambda e: per_epoch[e - 1],
+                     value_at=value_at)  # fmt: skip
+        assert stop_key(cf) == outcome_key(o, p), f
 
 
 # --------------------------------------------------------------------------- 2. the W1 shares
@@ -285,7 +398,10 @@ def test_fractions_refuse_a_duplicate_median(tmp_path):
 def test_real_frozen_arm_s_configs_load(tmp_path):
     """The script reads a run's horizon through the runner's own reader (frozen layer + derived
     layer). Checked on two committed grid configs, a tabular final and a TS sweep point, with a
-    made-up derived file (no real derived value is read)."""
+    made-up derived file (no real derived value is read). The run-directory copies it checks are
+    the runner's file names."""
+    assert (e5.RUN_CONFIG, e5.DERIVED_COPY) == (runner_run.RUN_CONFIG, runner_run.DERIVED_FILE)
+    assert e5.SUMMARY_FILE == runner_run.SUMMARY_FILE and e5.EVENTS == tl.EVENTS
     root = make_root(tmp_path)
     for run_id in ("p5-adult-b1-sup-s0", "p2-forda-b1-sup-s0-lrA"):
         shutil.copyfile(REPO / "configs" / "runs" / f"{run_id}.yaml",
@@ -350,8 +466,10 @@ def creep(e):
 
 PLANS = {
     # TS. cap 112 at 10 GPU-s per epoch: the finals stop at 11 (compute_cap, or plateau when
-    # flat), s2 diverges at 7 (val NaN), s3 inside epoch 9 (train loss). P (7 %) moves the cap
-    # to epoch 10 and E (25 %) to 8; no final's best epoch is cut, so only stop epochs move.
+    # flat), s2 diverges at 7 (val NaN), s3 inside epoch 9 (train loss; stop epoch 8). P (7 %)
+    # moves the cap to epoch 10 and E (25 %) to 8; no final's best epoch is cut, so only stop
+    # epochs move (stop-only: counted, never flagged). Under E, s3 stops by the cap at 8: the
+    # same 8 epochs and primary as its divergence, so no change at all (I1).
     "forda__b1": CellPlan(
         2,
         112.0,
@@ -366,7 +484,7 @@ PLANS = {
         flat,
     ),
     # TS. A cap that never binds: the hard ceiling (rising) or the plateau (flat) at f = 0 and
-    # under both readings.
+    # under every reading.
     "elecdev__b2": CellPlan(
         7,
         1e6,
@@ -397,8 +515,10 @@ PCT = {
     "P": {"forda__b1": 7.0, "elecdev__b2": 7.0, "adult__b1": 6.0, "audiomnist__b1": 3.0},
     "E": {"forda__b1": 25.0, "elecdev__b2": 25.0, "adult__b1": 30.0, "audiomnist__b1": 30.0},
 }
+# a GPU re-measurement (reading G): FordA's stop epochs move (cap 98.56 -> epoch 10), nothing
+# else; so G changes runs but flags no cell
+GPU = {"forda__b1": 12.0, "elecdev__b2": 0.0, "adult__b1": 1.0, "audiomnist__b1": 1.0}
 ZERO = {r: dict.fromkeys(PCT[r], 0.0) for r in PCT}
-DELTAS = {"forda__b1": 2.5, "elecdev__b2": -0.5, "adult__b1": -1.25, "audiomnist__b1": 0.75}
 FINALS, POINTS = tuple(f"s{k}" for k in range(5)), ("s0-lrA", "s0-lrB")
 
 
@@ -434,17 +554,8 @@ def write_fractions(root, pct):
         write_fraction_file(root / e5.W1 / name, pct[reading])
 
 
-def share(pct, reading, cell):
-    return float(repr(pct[reading][cell])) / 100.0  # exactly the script's parse
-
-
-def write_benefit(root, deltas):
-    path = root / "results" / "benefit.csv"
-    with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, BENEFIT_CSV_COLUMNS, restval="", lineterminator="\n")
-        w.writeheader()
-        for cell, d in deltas.items():
-            w.writerow({"cell_id": cell, "delta": repr(d), "domain": "x"})
+def share(pct, cell):
+    return float(repr(pct[cell])) / 100.0  # exactly the script's parse
 
 
 def trainer_cfg(cfg, cap=None):
@@ -470,10 +581,11 @@ def schedule_of(plan, run_id):
     return plan.finals[int(run_id.rsplit("-s", 1)[1])]
 
 
-def build_root(tmp_path, monkeypatch, plans, pct, *, deltas=None):
+def build_root(tmp_path, monkeypatch, plans, pct):
     """A scratch ``--root``: config layers, short-cap dataset layers, the frozen Arm S grid
     configs (finals s0-s4, sweep points lrA/lrB), their derived layers, ``cell_budgets.csv``,
-    the two W1 share files, and ``runs/`` written by the trainer. Returns (root, truth): truth
+    the two W1 share files, and ``runs/`` written by the trainer, with the run-directory copies
+    of the config and the derived file that ``runner.run`` makes. Returns (root, truth): truth
     maps each run id to the trainer's (RunOutcome, primary epoch)."""
     root = make_root(tmp_path / "root")
     for cell_id in plans:
@@ -502,20 +614,22 @@ def build_root(tmp_path, monkeypatch, plans, pct, *, deltas=None):
             out, primary = train(monkeypatch, trainer_cfg(cfg), data, run_dir, gpu=plan.gpu,
                                  value_at=value_at, nan_loss_step=nan_step)  # fmt: skip
             truth[run_id] = (out, primary)
-            atomic_write_json(run_dir / "train_summary.json", {  # as runner.run writes it
+            # runner.run's first-start copies (R20), then its summary
+            shutil.copyfile(root / "configs" / "runs" / f"{run_id}.yaml",
+                            run_dir / runner_run.RUN_CONFIG)  # fmt: skip
+            shutil.copyfile(derived_path(run_id, root), run_dir / runner_run.DERIVED_FILE)
+            atomic_write_json(run_dir / "train_summary.json", {
                 **dataclasses.asdict(out), "primary_path": "primary.pt", "hfix_path": None,
                 "run_id": run_id, "kind": cfg.run.kind, "spe": data.spe, "device": "cpu",
                 "end_utc": "2026-12-03T00:00:00Z", "thermal": None,
                 **ts.sup_summary_fields(out, cfg),
             })  # fmt: skip
     write_fractions(root, pct)
-    if deltas is not None:
-        write_benefit(root, deltas)
     return root, truth
 
 
-def run_main(root, out):
-    return e5.main(["--root", str(root), "--out", str(out)])
+def run_main(root, out, *extra):
+    return e5.main(["--root", str(root), "--out", str(out), *extra])
 
 
 def read_runs_csv(out):
@@ -527,14 +641,18 @@ def summary_of(out):
     return json.loads((out / e5.SUMMARY_JSON).read_text(encoding="utf-8"))
 
 
+def by_domain(rd, key):
+    return {d: v[key] for d, v in rd["by_domain"].items()}
+
+
 def _int(s):
     return None if s == "" else int(s)
 
 
-def test_f0_reproduces_every_fixture_run(tiny, monkeypatch, tmp_path):
+def test_f0_reproduces_every_fixture_run(tiny, monkeypatch, tmp_path, capsys):
     """The required sanity check: with f_cell = 0 under both readings, the script reproduces every
     fixture run's recorded stop (reason, epoch, best epoch) and primary checkpoint exactly, and
-    reports no change anywhere. No cell is affected, so ``benefit.csv`` is not needed."""
+    reports no change anywhere. No reading G without ``--fractions-remeasured``, and it says so."""
     root, truth = build_root(tmp_path, monkeypatch, PLANS, ZERO)
     out = tmp_path / "out"
     assert run_main(root, out) == 0
@@ -543,9 +661,9 @@ def test_f0_reproduces_every_fixture_run(tiny, monkeypatch, tmp_path):
     for r in rows:
         o, primary = truth[r["run_id"]]
         want = (o.stopped_by, o.epochs_trained, o.best_epoch, primary)
-        assert (r["rec_stopped_by"], int(r["rec_epochs_trained"]), _int(r["rec_best_epoch"]),
+        assert (r["rec_stopped_by"], int(r["rec_stop_epoch"]), _int(r["rec_best_epoch"]),
                 int(r["rec_primary_epoch"])) == want  # fmt: skip
-        assert (r["cf_stopped_by"], int(r["cf_epochs_trained"]), _int(r["cf_best_epoch"]),
+        assert (r["cf_stopped_by"], int(r["cf_stop_epoch"]), _int(r["cf_best_epoch"]),
                 int(r["cf_primary_epoch"])) == want  # fmt: skip
         assert r["changed"] == "False" and float(r["cap_reduced"]) == float(r["cap_s"])
     s = summary_of(out)
@@ -555,55 +673,83 @@ def test_f0_reproduces_every_fixture_run(tiny, monkeypatch, tmp_path):
         "plateau", "compute_cap", "hard_ceiling", "diverged"}  # fmt: skip
     for reading in ("P", "E"):
         rd = s["readings"][reading]
-        assert rd["n_changed"] == 0 and rd["affected_cells"] == [] and rd["template"] == "T-E5-1"
-        assert {d: v["n_runs"] for d, v in rd["by_domain"].items()} == {
-            "ts": 14, "audio": 7, "tab": 7}  # fmt: skip
-    assert "results/benefit.csv" not in s["inputs"]
+        assert rd["n_changed"] == rd["n_checkpoint_changed"] == rd["n_stop_only"] == 0
+        assert rd["flags_cells"] is False and rd["affected_cells"] == []
+        assert rd["template"] == "T-E5-1"
+        assert by_domain(rd, "n_runs") == {"ts": 14, "audio": 7, "tab": 7}
+    assert s["readings"]["P"]["d26_flags_cells"] is False
+    assert s["template_fields"]["T-E5-1 or T-E5-2"] == "T-E5-1"
+    assert "G" not in s["readings"] and s["remeasured"]["given"] is False
+    assert s["template_fields"]["e5.remeasured"] is None
+    assert "G: no --fractions-remeasured" in capsys.readouterr().out
+    assert not any("benefit" in k for k in s["inputs"])
 
 
-def test_counts_cells_and_the_trainer_agree(tiny, monkeypatch, tmp_path):
-    """Non-zero shares. Every counterfactual the script prints is checked against the trainer
-    re-run from scratch at cap_S x (1 - f_cell); then the per-domain counts and the per-cell
-    reading (kept: Δ beside Δ; proxy: Arm S val top-1; sweep-only) that the template fills."""
-    root, _ = build_root(tmp_path, monkeypatch, PLANS, PCT, deltas=DELTAS)
+def test_counts_cells_and_the_trainer_agree(tiny, monkeypatch, tmp_path, capsys):
+    """Non-zero shares. Every P and E counterfactual the script prints is checked against the
+    trainer re-run from scratch at cap_S x (1 - f_cell); then the counts per domain, the flagged
+    cells (a moved checkpoint flags, a moved stop epoch alone does not), their bases (proxy,
+    sweep_only), the template fields, and reading G from ``--fractions-remeasured``."""
+    root, _ = build_root(tmp_path, monkeypatch, PLANS, PCT)
+    remeasured = tmp_path / "remeasured.csv"
+    write_fraction_file(remeasured, GPU)
     out = tmp_path / "out"
-    assert run_main(root, out) == 0
+    assert run_main(root, out, "--fractions-remeasured", str(remeasured)) == 0
     rows = read_runs_csv(out)
+    assert len(rows) == 3 * 28
     by = {(r["reading"], r["run_id"]): r for r in rows}
+    pct = {**PCT, "G": GPU}
     for (reading, run_id), r in by.items():
         cell_id = r["cell_id"]
-        plan, f = PLANS[cell_id], share(PCT, reading, cell_id)
+        plan, f = PLANS[cell_id], share(pct[reading], cell_id)
         assert float(r["f_cell"]) == f and float(r["cap_reduced"]) == plan.cap * (1.0 - f)
+        if reading == "G":
+            continue  # the same replay; its counts are checked below
         frozen = sweep.read_frozen_config(run_id, root=root, derived=derived_path(run_id, root))
         cfg = trainer_cfg(frozen, cap=plan.cap * (1.0 - f))
         value_at, nan_step = schedule_of(plan, run_id)
         o, primary = train(monkeypatch, cfg, cell_data(cell_id, plan),
                            tmp_path / "rerun" / reading / run_id, gpu=plan.gpu,
                            value_at=value_at, nan_loss_step=nan_step)  # fmt: skip
-        assert (r["cf_stopped_by"], int(r["cf_epochs_trained"]), _int(r["cf_best_epoch"]),
+        assert (r["cf_stopped_by"], int(r["cf_stop_epoch"]), _int(r["cf_best_epoch"]),
                 int(r["cf_primary_epoch"])) == (o.stopped_by, o.epochs_trained, o.best_epoch,
                                                 primary), (reading, run_id)  # fmt: skip
     s = summary_of(out)
-    p, e = s["readings"]["P"], s["readings"]["E"]
-    # P: forda s0, s1, s4 (stop only; s2 and s3 diverge first); adult all 5 finals; audio sweeps
-    assert {d: v["n_changed"] for d, v in p["by_domain"].items()} == {"ts": 3, "audio": 2, "tab": 5}
-    assert p["n_changed"] == 10 and p["n_changed_sweep"] == 2 and p["template"] == "T-E5-2"
-    assert p["affected_cells"] == ["adult__b1", "audiomnist__b1", "forda__b1"]
+    p, e, g = (s["readings"][k] for k in "PEG")
+    # P: forda s0, s1, s4 stop only; adult s0, s4 checkpoint, s1-s3 stop only; audio both sweeps
+    assert (p["n_changed"], p["n_checkpoint_changed"], p["n_stop_only"]) == (10, 4, 6)
+    assert by_domain(p, "n_changed") == {"ts": 3, "audio": 2, "tab": 5}
+    assert by_domain(p, "n_checkpoint_changed") == {"ts": 0, "audio": 2, "tab": 2}
+    assert by_domain(p, "n_stop_only") == {"ts": 3, "audio": 0, "tab": 3}
+    assert (p["n_checkpoint_changed_finals"], p["n_checkpoint_changed_sweep"]) == (2, 2)
+    assert p["n_primary_changed"] == p["n_checkpoint_changed"]
+    # I4: FordA's stop epochs move under P but no checkpoint does: counted, not flagged
+    assert p["flags_cells"] is True and p["d26_flags_cells"] is True
+    assert p["template"] == "T-E5-2"
+    assert p["affected_cells"] == ["adult__b1", "audiomnist__b1"]
     assert {c: p["cells"][c]["basis"] for c in p["affected_cells"]} == {
-        "forda__b1": "kept", "adult__b1": "proxy", "audiomnist__b1": "sweep_only"}  # fmt: skip
-    assert p["clauses"] == {"kept": ["forda__b1"], "not_kept": ["adult__b1"],
-                            "sweep_only": ["audiomnist__b1"]}  # fmt: skip
-    # E: forda s3 now stops at 8 before its NaN step too; adult and audio change all 7 runs
-    assert {d: v["n_changed"] for d, v in e["by_domain"].items()} == {"ts": 4, "audio": 7, "tab": 7}
-    assert e["n_changed"] == 18
-    # kept: the earlier stop keeps the evaluated primary, so Δ is the primary Δ exactly
-    kept = p["cells"]["forda__b1"]
-    assert kept["delta_primary"] == kept["delta_earlier"] == DELTAS["forda__b1"]
-    assert kept["val_primary"] is None and kept["val_earlier"] is None
+        "adult__b1": "proxy", "audiomnist__b1": "sweep_only"}  # fmt: skip
+    assert p["clauses"] == {"not_kept": ["adult__b1"], "sweep_only": ["audiomnist__b1"],
+                            "sweep_changed": ["audiomnist__b1"]}  # fmt: skip
+    # E: I1 - forda s3 stops at 8 either way (diverged inside epoch 9, or the cap at 8)
+    assert (e["n_changed"], e["n_checkpoint_changed"], e["n_stop_only"]) == (17, 9, 8)
+    assert by_domain(e, "n_changed") == {"ts": 3, "audio": 7, "tab": 7}
+    assert by_domain(e, "n_checkpoint_changed") == {"ts": 0, "audio": 4, "tab": 5}
+    assert e["affected_cells"] == ["adult__b1", "audiomnist__b1"] and e["template"] == "T-E5-2"
+    assert e["clauses"] == {"not_kept": ["adult__b1", "audiomnist__b1"], "sweep_only": [],
+                            "sweep_changed": ["adult__b1", "audiomnist__b1"]}  # fmt: skip
+    s3 = by[("E", "p2-forda-b1-sup-s3")]
+    assert (s3["rec_stopped_by"], s3["cf_stopped_by"]) == ("diverged", "compute_cap")
+    assert s3["rec_stop_epoch"] == s3["cf_stop_epoch"] == "8" and s3["changed"] == "False"
+    # G: the re-measured share moves FordA's stop epochs only: three runs change, nothing flags
+    assert (g["n_changed"], g["n_checkpoint_changed"], g["n_stop_only"]) == (3, 0, 3)
+    assert g["flags_cells"] is False and g["affected_cells"] == [] and g["template"] == "T-E5-1"
+    assert "d26_flags_cells" not in g and "d26_flags_cells" not in e
+    assert s["remeasured"]["given"] is True
+    assert s["inputs"][s["remeasured"]["path"]] == sha256_file(remeasured)
     # proxy: the mean over the 5 finals of val top-1 (points) at the recorded primary and at the
-    # earlier stop's primary, from the logs; no Δ
+    # checkpoint Arm S would have selected had it stopped earlier, from the logs; no Δ
     proxy = p["cells"]["adult__b1"]
-    assert proxy["delta_primary"] == DELTAS["adult__b1"] and proxy["delta_earlier"] is None
     finals = [by[("P", i)] for i in run_ids("adult__b1")[:5]]
     fin = [schedule_of(PLANS["adult__b1"], i)[0] for i in run_ids("adult__b1")[:5]]
     rec = [v(int(r["rec_primary_epoch"])) for v, r in zip(fin, finals, strict=True)]
@@ -611,26 +757,64 @@ def test_counts_cells_and_the_trainer_agree(tiny, monkeypatch, tmp_path):
     assert proxy["val_primary"] == pytest.approx(100 * sum(rec) / 5, abs=1e-9)
     assert proxy["val_earlier"] == pytest.approx(100 * sum(cf) / 5, abs=1e-9)
     assert proxy["val_earlier"] < proxy["val_primary"]
-    assert sorted(proxy["finals_primary_changed"]) == ["p2-adult-b1-sup-s0", "p2-adult-b1-sup-s4"]
-    # sweep-only: the truncation moved, its val count there was never logged; nothing to fill
+    assert (proxy["val_n_finals"], proxy["val_finals_excluded"]) == (5, [])
+    assert proxy["finals_primary_changed"] == ["p2-adult-b1-sup-s0", "p2-adult-b1-sup-s4"]
+    assert proxy["finals_stop_only"] == [f"p2-adult-b1-sup-s{k}" for k in (1, 2, 3)]
+    assert proxy["sweep_changed"] is False and proxy["sweep_points_changed"] == []
+    assert "delta_earlier" not in proxy and "delta_primary" not in proxy
+    # sweep-only: the truncation moved; its top-1 there was never logged; no value to fill
     only = p["cells"]["audiomnist__b1"]
-    assert only["sweep_changed"] is True and only["delta_earlier"] is None
-    assert only["val_earlier"] is None
+    assert only["sweep_changed"] is True and only["val_earlier"] is None
+    assert only["sweep_points_changed"] == [f"p2-audiomnist-b1-sup-{x}" for x in POINTS]
     moved = [by[("P", i)] for i in run_ids("audiomnist__b1")[5:]]
-    assert all(r["changed"] == "True" and r["cf_val_known"] == "False" for r in moved)
+    assert all(r["primary_changed"] == "True" and r["cf_val_known"] == "False" for r in moved)
     assert all(r["val_earlier"] == "" and r["earlier_ckpt_kept"] == "False" for r in moved)
+    # a stop-only run keeps its evaluated checkpoint
+    f0r = by[("P", "p2-forda-b1-sup-s0")]
+    assert (f0r["stop_changed"], f0r["primary_changed"], f0r["stop_only"]) == (
+        "True", "False", "True")  # fmt: skip
+    assert f0r["earlier_ckpt_kept"] == "True"
     # the literal reading of the plan's proxy, row e' of train_log.csv, is printed per run
     s0 = by[("P", "p2-adult-b1-sup-s0")]
     assert float(s0["val_at_cf_stop_epoch"]) == rising(int(s0["cf_stop_epoch"]))
-    # inputs are pinned by sha256
-    assert s["inputs"]["results/benefit.csv"] == sha256_file(root / "results" / "benefit.csv")
-    log = f"runs/{run_ids('adult__b1')[0]}/train_log.csv"
-    assert s["inputs"]["runs"][log] == sha256_file(root / log)
+    # the template's fields, by their exact names
+    tf = s["template_fields"]
+    assert tf["T-E5-1 or T-E5-2"] == "T-E5-2" and tf["e5.p.cells"] == p["affected_cells"]
+    assert (tf["e5.p.n_changed"], tf["e5.e.n_changed"]) == (10, 17)
+    assert tf["e5.p.domains"] == by_domain(p, "n_changed")
+    assert tf["e5.e.domains"] == by_domain(e, "n_changed")
+    assert tf["e5.val_earlier"] == {"adult__b1": proxy["val_earlier"]}
+    assert tf["e5.val_primary"] == {"adult__b1": proxy["val_primary"]}
+    assert tf["e5.remeasured"]["n_checkpoint_changed"] == 0 and tf["e5.gpu_h"] is None
+    # every input under the root is pinned by sha256
+    for rel in ("results/cell_budgets.csv", "configs/runs/p2-adult-b1-sup-s0.yaml",
+                "configs/derived/p2-adult-b1-sup-s0.json", "configs/backbones/b1.yaml",
+                *(f"runs/p2-adult-b1-sup-s0/{n}" for n in (
+                    "train_log.csv", "train_summary.json", "events.jsonl", "config.yaml",
+                    "derived.json"))):  # fmt: skip
+        assert s["inputs"][rel] == sha256_file(root / rel), rel
+    said = capsys.readouterr().out
+    assert "e5: P:" in said and "e5: G:" in said
+
+
+def test_the_proxy_averages_the_finals_that_have_a_value(tiny, monkeypatch, tmp_path):
+    """A final that diverged before any improvement keeps init.pt, which has no logged top-1: the
+    proxy averages the other finals, at both checkpoints, and names the one left out."""
+    plan = PLANS["adult__b1"]
+    finals = (*plan.finals[:3], (nan_at(1), None), plan.finals[4])
+    root, _ = build_root(tmp_path, monkeypatch, {"adult__b1": dataclasses.replace(
+        plan, finals=finals)}, PCT)  # fmt: skip
+    out = tmp_path / "out"
+    assert run_main(root, out) == 0
+    proxy = summary_of(out)["readings"]["P"]["cells"]["adult__b1"]
+    assert (proxy["val_n_finals"], proxy["val_finals_excluded"]) == (4, ["p2-adult-b1-sup-s3"])
+    assert proxy["val_primary"] == pytest.approx(100 * (0.09 + 0.2 + 0.4 + 0.09) / 4, abs=1e-9)
+    assert proxy["val_earlier"] == pytest.approx(100 * (0.08 + 0.2 + 0.4 + 0.08) / 4, abs=1e-9)
 
 
 def test_digest_lists_every_output(tiny, monkeypatch, tmp_path):
     plans = {"adult__b1": PLANS["adult__b1"]}
-    root, _ = build_root(tmp_path, monkeypatch, plans, PCT, deltas=DELTAS)
+    root, _ = build_root(tmp_path, monkeypatch, plans, PCT)
     out = tmp_path / "out"
     assert run_main(root, out) == 0
     lines = (out / e5.DIGEST).read_text(encoding="utf-8").splitlines()
@@ -654,7 +838,7 @@ def one_cell(tiny, monkeypatch, tmp_path, tmp_path_factory):
     if "root" not in _ONE_CELL:
         base = tmp_path_factory.mktemp("e5-one-cell")
         _ONE_CELL["root"], _ = build_root(base, monkeypatch, {"adult__b1": PLANS["adult__b1"]},
-                                          PCT, deltas=DELTAS)  # fmt: skip
+                                          PCT)  # fmt: skip
     root = tmp_path / "root"
     shutil.copytree(_ONE_CELL["root"], root)
     return root
@@ -669,7 +853,9 @@ def one_cell(tiny, monkeypatch, tmp_path, tmp_path_factory):
         "runs/p2-adult-b1-sup-s3/train_log.csv",
         "runs/p2-adult-b1-sup-s0-lrB/train_summary.json",
         "configs/derived/p2-adult-b1-sup-s1.json",
-        "results/benefit.csv",  # adult__b1 is affected, so its primary Δ is required
+        "runs/p2-adult-b1-sup-s2/events.jsonl",
+        "runs/p2-adult-b1-sup-s4/derived.json",
+        "runs/p2-adult-b1-sup-s0-lrA/config.yaml",
     ],
 )
 def test_missing_input_is_exit_2(one_cell, tmp_path, capsys, missing):
@@ -685,6 +871,32 @@ def test_no_arm_s_config_is_exit_2(tmp_path, capsys):
     assert "Arm S" in capsys.readouterr().err
 
 
+def test_a_missing_or_partial_remeasured_file_is_exit_2(one_cell, tmp_path, capsys):
+    out = tmp_path / "out"
+    assert run_main(one_cell, out, "--fractions-remeasured", str(tmp_path / "no.csv")) == 2
+    assert "missing" in capsys.readouterr().err and not out.exists()
+    partial = tmp_path / "partial.csv"
+    write_fraction_file(partial, {"forda__b1": 5.0})  # no adult__b1 row
+    assert run_main(one_cell, out, "--fractions-remeasured", str(partial)) == 2
+    err = capsys.readouterr().err
+    assert "missing" in err and "adult__b1" in err and not out.exists()
+
+
+def test_out_inside_the_inputs_or_a_file_is_exit_2(one_cell, tmp_path, capsys):
+    """M4: an ``--out`` that is the root, or lies in its results/, runs/, configs/ or the W1
+    directory, is refused before anything is read; so is an existing file."""
+    for out in (one_cell, one_cell / "results" / "e5", one_cell / "runs" / "x",
+                one_cell / "configs", one_cell / e5.W1 / "out"):  # fmt: skip
+        before = sorted(p.name for p in out.parent.iterdir())
+        assert run_main(one_cell, out) == 2, out
+        assert "--out" in capsys.readouterr().err
+        assert sorted(p.name for p in out.parent.iterdir()) == before
+    a_file = tmp_path / "file"
+    a_file.write_text("x", encoding="utf-8")
+    assert run_main(one_cell, a_file) == 2
+    assert "--out" in capsys.readouterr().err and a_file.read_text(encoding="utf-8") == "x"
+
+
 def _edit_summary(root, run, /, **fields):
     path = root / "runs" / run / "train_summary.json"
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -697,6 +909,33 @@ def _edit_budget(root, cap):
     path.write_text(text, encoding="utf-8")
 
 
+def _edit_stop_event(root, run, **fields):
+    path = root / "runs" / run / "events.jsonl"
+    lines = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        doc = json.loads(line)
+        if doc["kind"] == "stop":
+            doc = {**doc, **fields}
+        lines.append(json.dumps(doc, sort_keys=True))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _append(root, rel, data):
+    path = root / rel
+    path.write_bytes(path.read_bytes() + data)
+
+
+def _extend_log(root, run):
+    """One more row after the recorded stop: epoch n + 1, as if the run had gone on."""
+    path = root / "runs" / run / "train_log.csv"
+    table = decode_csv_lines(path.read_bytes())
+    head, last = table[0], dict(zip(table[0], table[-1], strict=True))
+    n = int(last["epoch"])
+    last.update(epoch=str(n + 1), step=str((n + 1) * SPE),
+                gpu_s_cum=repr(float(last["gpu_s_cum"]) + 10.0))  # fmt: skip
+    _append(root, path.relative_to(root), encode_csv_line([last[c] for c in head]))
+
+
 @pytest.mark.parametrize(
     "edit, match",
     [
@@ -705,8 +944,16 @@ def _edit_budget(root, cap):
         (lambda r: _edit_summary(r, "p2-adult-b1-sup-s2", stopped_by="plateau"), "f_cell = 0"),
         (lambda r: _edit_summary(r, "p2-adult-b1-sup-s0", best_epoch=3), "f_cell = 0"),
         (lambda r: _edit_summary(r, "p2-adult-b1-sup-s0", run_id="p2-adult-b1-sup-s4"), "run_id"),
+        # M2: the primary is read from the trainer's stop event, not derived
+        (lambda r: _edit_stop_event(r, "p2-adult-b1-sup-s1", primary_step=3 * SPE), "f_cell = 0"),
+        (lambda r: _edit_stop_event(r, "p2-adult-b1-sup-s1", primary_step=17), "primary_step"),
+        # M1: the log goes on past the stop the rule replays
+        (lambda r: _extend_log(r, "p2-adult-b1-sup-s0"), "past"),
         # the cap a run trained against is not the cell's cap_S
         (lambda r: _edit_budget(r, 86.5), "cap"),
+        # M3: the run did not train on the committed derived file or config
+        (lambda r: _append(r, "runs/p2-adult-b1-sup-s3/derived.json", b" "), "derived.json"),
+        (lambda r: _append(r, "runs/p2-adult-b1-sup-s0-lrA/config.yaml", b"\n"), "config.yaml"),
     ],
 )
 def test_inconsistent_input_is_exit_3(one_cell, tmp_path, capsys, edit, match):

@@ -2,7 +2,8 @@
 
 **Exploratory (pre-declared 2026-11-30); never a verdict.** Written and tested on synthetic
 fixtures only, on 2026-12-03, before any final result existed. It changes no H1-H5 verdict and
-never replaces the primary Δ.
+never replaces the primary Δ. Its definitions follow the controller's rulings of 2026-12-03 (fix
+round 1, I1-I4), also made before any result.
 
 The question
 ------------
@@ -14,15 +15,19 @@ same trajectory earlier, so the check is exact on the existing logs, with no GPU
 The statistic, as the plan fixes it
 -----------------------------------
 For every Arm S run of the grid, the 5 finals and the LR-sweep points of each cell, re-apply the
-frozen stop rule to the run's own ``train_log.csv`` with ``cap_S x (1 - f_cell)``, under two
-readings of f_cell:
+frozen stop rule to the run's own ``train_log.csv`` with ``cap_S x (1 - f_cell)``, under each
+reading of f_cell:
 
-* **E5-P**: the share on a performance core, the realistic reading (``bench_fractions_pcore.csv``);
-* **E5-E**: the share on an efficiency core, the stated upper bound (``bench_fractions_ecore.csv``).
+* **E5-P** (``P``): the share on a performance core, the realistic reading
+  (``bench_fractions_pcore.csv``);
+* **E5-E** (``E``): the share on an efficiency core, the stated upper bound
+  (``bench_fractions_ecore.csv``);
+* **G**, only with ``--fractions-remeasured``: the share from the GPU re-measurement that D26
+  allows when E5-P flags cells (same schema; the ledger, not E5, records its GPU-hours).
 
-f_cell is ``share_of_P_step_pct / 100`` of the cell's ``stat == median`` row (the plan's "at most
-7.6 %" and "about 27 %" are medians). The rule re-applied is the trainer's, decision for decision
-(``train.loop._Training._stop_reason``, the stopper update in ``_epoch``, the primary in ``_stop``):
+f_cell is ``share_of_P_step_pct / 100`` of the cell's ``stat == median`` row. The rule re-applied
+is the trainer's, decision for decision (``train.loop._Training._stop_reason``, the stopper update
+in ``_epoch``, the primary in ``_stop``):
 
 * a final: per epoch, the A15 plateau stopper in max mode on the logged val top-1 (relative
   threshold 1e-3, patience ``patience_for(schedule)``, warm-up floor
@@ -36,55 +41,80 @@ f_cell is ``share_of_P_step_pct / 100`` of the cell's ``stat == median`` row (th
   loss, which leaves no row).
 
 The pure pieces are imported from ``jepa_mu.train.stopping`` and ``jepa_mu.train.optim``; only
-their order is mirrored here, because the trainer makes the decision inline. Every row's logged
-``improved`` and ``best_epoch`` are re-derived and must match, and at the recorded cap (f_cell = 0)
-the replay must reproduce each run's recorded stop and primary (``train_summary.json``) exactly, or
-nothing is written (exit 3). Comparisons are the trainer's own; no RD-B9 tie tolerance applies.
+their order is mirrored here, because the trainer makes the decision inline. Comparisons are the
+trainer's own; no RD-B9 tie tolerance applies.
+
+Definitions (rulings I1, I4)
+----------------------------
+* **Stop epoch** = ``epochs_trained``, the epoch boundaries reached (``supervised.py:314-316``):
+  a divergence inside epoch n + 1 stops at n. A change of stop reason alone, with the same stop
+  epoch and the same primary, is no change.
+* **Primary checkpoint** = the epoch whose weights are ``primary.pt`` (0: ``init.pt``).
+* A run **changes** if its stop epoch or its primary checkpoint moves; it is **stop-only** if its
+  stop epoch moves and its checkpoint does not; its **checkpoint moves** if its primary does.
+* A cell is **flagged** under a reading iff that reading moves at least one Arm S primary
+  checkpoint in it, of a final or of an LR-sweep point (a sweep point's truncation weights). A
+  stop-only run is counted and flags nothing. T-E5-1 iff E5-P flags no cell, else T-E5-2; D26's
+  GPU re-measurement trigger is the same condition under E5-P (``d26_flags_cells``).
+
+Checks before anything is reported
+----------------------------------
+For every run: its derived cap equals ``cell_budgets.csv``'s cap_S exactly, and the run
+directory's ``derived.json`` and ``config.yaml`` are byte-identical to the committed files (so
+the trainer used that cap and that horizon); every log row's ``improved`` and ``best_epoch`` are
+the rule's; the log ends where the rule stops at the recorded cap; and that stop reproduces the
+run's record exactly: ``stopped_by``, ``epochs_trained`` and ``best_epoch`` from
+``train_summary.json``, the primary from the trainer's last ``stop`` event (``primary_step`` =
+spe x primary epoch). Any failure: nothing is written (exit 3).
 
 Reported (per reading)
 ----------------------
-* per domain, how many Arm S runs, finals and sweep points, change their stop epoch or their
-  primary checkpoint;
-* for each cell where any changes, one *basis*:
+* per domain, the runs (finals and sweep points) that change, whose checkpoint moves, and that
+  are stop-only;
+* the flagged cells, each with one *basis*:
 
-  - ``kept``: every changed final keeps its primary checkpoint (only its stop epoch moves), so the
-    earlier Arm S checkpoint is the evaluated ``primary.pt`` itself and Δ with it is the primary
-    Δ exactly (``results/benefit.csv`` column ``delta``, printed beside it);
   - ``proxy``: some final's primary moves to an earlier epoch. Checkpoint GC (user page §9.6)
     keeps only ``init.pt``, ``primary.pt`` and ``hfix.pt``, so that checkpoint was not kept and
-    has no probe result. The proxy, from ``train_log.csv`` with no probe re-run, is the mean over
-    the cell's 5 Arm S finals of val top-1 (points) at the earlier stop's primary
-    (``val_earlier``), beside the same mean at the recorded primaries (``val_primary``). A proxy
-    is not a Δ;
-  - ``sweep_only``: only sweep truncations move. A sweep validates only at its truncation, so the
-    count the LR selection would have read at the earlier truncation was never logged: no Δ and
-    no proxy can be formed.
+    has no probe result. The proxy (ruling I2), from ``train_log.csv`` with no probe re-run, is
+    Arm S's val top-1 at the checkpoint it would have selected had it stopped at the earlier
+    epoch: the mean, in points, over the cell's finals that have a logged top-1 at both
+    checkpoints (``val_earlier``), beside the same mean at the recorded primaries
+    (``val_primary``). A proxy is not a Δ. A final left out (its primary is ``init.pt``, which
+    has no logged top-1) is named; the means are null only if no final qualifies;
+  - ``sweep_only``: no final's primary moves; some sweep point's truncation does. A sweep
+    validates only at its truncation, so the top-1 the LR selection would have read there was
+    never logged: no value can be formed, and E5 cannot say whether the selected LR would change.
 
-  ``e5_runs.csv`` also prints, per run, the literal "val top-1 at the earlier stop epoch" (row
-  e' of the log; ``val_at_cf_stop_epoch``).
+  A final whose primary does not move keeps ``primary.pt``, the evaluated checkpoint, so "Δ with
+  the earlier checkpoint where it was kept" is always the primary Δ itself; E5 reads no Δ.
+  ``e5_runs.csv`` also prints, per run, the literal "val top-1 at the earlier stop epoch" (row e'
+  of the log; ``val_at_cf_stop_epoch``).
 
-What it reads (all under ``--root``, read-only)
-----------------------------------------------
+What it reads (under ``--root``; it writes nothing there but one lock file)
+--------------------------------------------------------------------------
 * ``configs/runs/p{2-5}-*-sup-s*.yaml``: the frozen Arm S grid configs, finals and sweep points,
   with ``configs/derived/{run_id}.json``, through the runner's own reader
-  (``runner.sweep.read_frozen_config``);
-* ``results/cell_budgets.csv``: cap_S per cell (``runner.sweep.cell_cap_s``); each run's derived
-  ``compute_cap_gpu_s`` must equal it exactly;
+  (``runner.sweep.read_frozen_config``, which also reads ``configs/backbones/{bb}.yaml`` and
+  ``results/cells.csv`` if it exists);
+* ``results/cell_budgets.csv``: cap_S per cell (``runner.sweep.cell_cap_s``, whose shared lock
+  creates ``results/cell_budgets.csv.lock`` if it is absent: the one write under ``--root``);
 * ``docs/paper/exploratory/w1/bench_fractions_{pcore,ecore}.csv``: the W1 shares (P0-era
   engineering measurements);
-* ``runs/{run_id}/train_log.csv`` and ``train_summary.json`` of every Arm S run;
-* ``results/benefit.csv`` (written by the final scorecard), only if some cell is affected under
-  either reading.
+* per Arm S run, ``runs/{run_id}/``: ``train_log.csv``, ``train_summary.json``, ``events.jsonl``,
+  ``config.yaml`` and ``derived.json``;
+* the ``--fractions-remeasured`` file, if given.
 
 What it writes (into ``--out``)
 -------------------------------
 ``e5_runs.csv`` (one row per reading and run; floats as ``repr``), ``e5_summary.json`` (canonical
-JSON: the counts, the per-cell readings, the template the results fill uses, every input's
-sha256) and ``digest.txt`` (sha256 of both). Exit 0 done; 2 a usage error or a required input is
-missing; 3 an input is inconsistent. On 2 or 3 nothing is written.
+JSON: the counts, the flagged cells, the template fields, every input's sha256) and
+``digest.txt`` (sha256 of both; the sha256 of ``digest.txt`` itself, printed on stdout, is the
+output digest the fill record cites). ``--out`` may not be ``--root`` or lie in its
+``results/``, ``runs/``, ``configs/`` or W1 directory. Exit 0 done; 2 a usage error or a missing
+input; 3 an inconsistent input. On 2 or 3 nothing is written.
 
     uv run --frozen --offline --no-sync python -I docs/paper/exploratory/e5/e5.py \\
-        --root <repo-root> --out <dir>
+        --root <repo-root> --out <dir> [--fractions-remeasured <csv>]
 """
 
 from __future__ import annotations
@@ -98,7 +128,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from jepa_mu.analysis.benefit import BENEFIT_COLUMNS
 from jepa_mu.analysis.frozen import DOMAIN_ORDER
 from jepa_mu.runner.plan import RunId, parse_run_id
 from jepa_mu.runner.resolve import CELL_PHASES, ConfigError, RunConfig, derived_path
@@ -109,7 +138,7 @@ from jepa_mu.runner.sweep import (
     cell_cap_s,
     read_frozen_config,
 )
-from jepa_mu.train.loop import TRAIN_LOG, TRAIN_LOG_COLUMNS
+from jepa_mu.train.loop import EVENTS, TRAIN_LOG, TRAIN_LOG_COLUMNS
 from jepa_mu.train.optim import warmup_epochs
 from jepa_mu.train.stopping import (
     PlateauStopper,
@@ -120,6 +149,7 @@ from jepa_mu.train.stopping import (
 from jepa_mu.utils.hashing import canonical_json, sha256_file, write_sha256_manifest
 from jepa_mu.utils.log import (
     atomic_write_bytes,
+    complete_lines,
     decode_csv_lines,
     encode_csv_line,
     format_cell,
@@ -130,21 +160,23 @@ LABEL = "Exploratory (pre-declared 2026-11-30); never a verdict"
 PLAN = "docs/paper/exploratory-plan.md §6b"
 W1 = Path("docs/paper/exploratory/w1")
 READINGS = {"P": "bench_fractions_pcore.csv", "E": "bench_fractions_ecore.csv"}
+REMEASURED = "G"  # the optional third reading (--fractions-remeasured)
 READING_NAMES = {
     "P": "E5-P: the mask-draw share on a performance core (the realistic reading)",
     "E": "E5-E: the mask-draw share on an efficiency core (the stated upper bound)",
+    "G": "G: the mask-draw share re-measured on the GPU (D26), from --fractions-remeasured",
 }
 FRACTION_STAT, FRACTION_COLUMN = "median", "share_of_P_step_pct"
-BENEFIT_REL = Path("results/benefit.csv")
+RUN_CONFIG, DERIVED_COPY = "config.yaml", "derived.json"  # runner.run's run-directory copies
+OUT_FORBIDDEN = (Path("results"), Path("runs"), Path("configs"), W1)
 RUNS_CSV, SUMMARY_JSON, DIGEST = "e5_runs.csv", "e5_summary.json", "digest.txt"
 EXIT_OK, EXIT_MISSING, EXIT_INCONSISTENT = 0, 2, 3
 RUN_COLUMNS = (
     "reading", "run_id", "cell_id", "domain", "kind", "seed", "lr_point", "f_cell", "cap_s",
     "cap_reduced", "spe",
-    "rec_stopped_by", "rec_stop_epoch", "rec_epochs_trained", "rec_best_epoch",
-    "rec_primary_epoch",
-    "cf_stopped_by", "cf_stop_epoch", "cf_epochs_trained", "cf_best_epoch", "cf_primary_epoch",
-    "cf_val_known", "stop_changed", "primary_changed", "changed", "earlier_ckpt_kept",
+    "rec_stopped_by", "rec_stop_epoch", "rec_best_epoch", "rec_primary_epoch",
+    "cf_stopped_by", "cf_stop_epoch", "cf_best_epoch", "cf_primary_epoch", "cf_val_known",
+    "stop_changed", "primary_changed", "stop_only", "changed", "earlier_ckpt_kept",
     "val_primary", "val_earlier", "val_at_cf_stop_epoch",
 )  # fmt: skip
 
@@ -214,17 +246,22 @@ class LogRow:
 
 @dataclass(frozen=True)
 class Stop:
-    """Where a run stops. ``stop_epoch`` is the epoch of the stop decision; for a divergence
-    inside an epoch (no row) it is that epoch, one past ``epochs_trained``. ``primary_epoch`` is
+    """Where a run stops. ``epochs_trained`` is the stop epoch (ruling I1). ``at_boundary`` is
+    False only for a divergence inside the next epoch, which leaves no row. ``primary_epoch`` is
     the epoch whose weights are ``primary.pt`` (0: ``init.pt``). ``val_known`` is False only for
     a sweep truncated, counterfactually, at an epoch that never validated."""
 
     stopped_by: str
-    stop_epoch: int
     epochs_trained: int
     best_epoch: int | None
     primary_epoch: int
     val_known: bool = True
+    at_boundary: bool = True
+
+    @property
+    def stop_epoch(self) -> int:
+        """``supervised.py:314-316``: "The stop epoch is ``outcome.epochs_trained``"."""
+        return self.epochs_trained
 
     def recorded_key(self) -> tuple:
         return (self.stopped_by, self.epochs_trained, self.best_epoch, self.primary_epoch)
@@ -254,13 +291,20 @@ def _primary(stopper: PlateauStopper, reason: str, e: int) -> int:
 
 
 def replay(
-    rows: Sequence[LogRow], spec: StopSpec, cap: float, *, validated_epoch: int | None
+    rows: Sequence[LogRow],
+    spec: StopSpec,
+    cap: float,
+    *,
+    recorded: bool = False,
+    validated_epoch: int | None = None,
 ) -> Stop:
     """Re-run ``loop._Training._epoch``'s stop decision over the logged rows against ``cap``.
 
-    ``validated_epoch`` matters for a sweep only: the one epoch whose ``val_metric`` the run
-    computed (its own truncation). A sweep stopped anywhere else never validated there, so its
-    top-1 is unknown (``Stop.val_known`` False) and it is not read as a NaN.
+    A sweep validates only where it stops. ``recorded``: this is the run's own cap, so a sweep
+    validated wherever the replay stops it, and a logged top-1 anywhere else is an
+    inconsistency. Otherwise only ``validated_epoch`` (the recorded truncation, None if the run
+    diverged inside an epoch) has a logged top-1; a sweep stopped anywhere else never validated
+    there, so its top-1 is unknown (``Stop.val_known`` False) and it is not read as a NaN.
     """
     if not (math.isfinite(cap) and cap > 0):
         raise ValueError(f"cap {cap!r} is not a finite GPU-second count > 0")
@@ -269,15 +313,17 @@ def replay(
         e = row.epoch
         if row.step != e * spec.spe:
             raise Inconsistent(f"epoch {e}: step {row.step} != {e} x spe {spec.spe}")
-        if spec.sweep and e != validated_epoch and row.val is not None:
-            raise Inconsistent(f"epoch {e}: a sweep logs a val_metric only where it stopped")
-        # A sweep decides its stop before validating (C G-8); a final validates every epoch.
-        reason = stop_reason(e, row.gpu_s_cum, stopper, spec, cap) if spec.sweep else None
-        value, known = None, True
-        if not spec.sweep or (reason is not None and e == validated_epoch):
-            value = math.nan if row.val is None else row.val
-        elif reason is not None:
-            known = False
+        known = True
+        if spec.sweep:
+            # A sweep decides its stop before validating (C G-8); a final validates every epoch.
+            reason = stop_reason(e, row.gpu_s_cum, stopper, spec, cap)
+            validates = reason is not None and (recorded or e == validated_epoch)
+            if row.val is not None and not validates:
+                raise Inconsistent(f"epoch {e}: a sweep logs a val_metric only where it stopped")
+            known = reason is None or validates
+            value = (math.nan if row.val is None else row.val) if validates else None
+        else:
+            reason, value = None, math.nan if row.val is None else row.val
         diverged = value is not None and not math.isfinite(value)
         improved = False if diverged or spec.sweep else stopper.update(e, value)
         if (improved, stopper.best_epoch) != (row.improved, row.best_epoch):
@@ -290,20 +336,20 @@ def replay(
         elif not spec.sweep:
             reason = stop_reason(e, row.gpu_s_cum, stopper, spec, cap)
         if reason is not None:
-            return Stop(reason, e, e, stopper.best_epoch, _primary(stopper, reason, e), known)
+            return Stop(reason, e, stopper.best_epoch, _primary(stopper, reason, e), known)
     # No boundary stopped the run: it diverged inside the next epoch, before that epoch's row
-    # (a non-finite train loss or grad norm; loop._epoch returns "diverged" with no row).
+    # (a non-finite train loss or grad norm; loop._epoch returns "diverged" with no row). Its
+    # stop epoch is the last boundary it reached (I1).
     n = len(rows)
-    return Stop("diverged", n + 1, n, stopper.best_epoch, _primary(stopper, "diverged", n))
+    best = stopper.best_epoch
+    return Stop("diverged", n, best, _primary(stopper, "diverged", n), at_boundary=False)
 
 
 def replay_run(rows: Sequence[LogRow], spec: StopSpec, cap: float, f: float) -> tuple[Stop, Stop]:
-    """(the replay at the recorded cap, the replay at ``cap x (1 - f)``) of one run's log.
-
-    At the recorded cap a sweep validated at its last row, if it stopped at a row at all; the
-    counterfactual knows a top-1 only there."""
-    f0 = replay(rows, spec, cap, validated_epoch=rows[-1].epoch if rows else None)
-    validated = f0.stop_epoch if f0.stop_epoch <= len(rows) else None
+    """(the replay at the recorded cap, the replay at ``cap x (1 - f)``) of one run's log. At the
+    reduced cap a sweep knows a top-1 only at the recorded truncation, if it reached one."""
+    f0 = replay(rows, spec, cap, recorded=True)
+    validated = f0.epochs_trained if f0.at_boundary else None
     cf = replay(rows, spec, cap * (1.0 - f), validated_epoch=validated)
     return f0, cf
 
@@ -345,10 +391,10 @@ def read_train_log(path: Path) -> tuple[LogRow, ...]:
 
 
 def read_fractions(path: Path) -> dict[str, float]:
-    """``{cell_id: f_cell}`` from a W1 bench file: ``share_of_P_step_pct / 100`` of each
-    ``stat == median`` row, one per (slug, backbone)."""
+    """``{cell_id: f_cell}`` from a share file (W1's, or a re-measurement in its schema):
+    ``share_of_P_step_pct / 100`` of each ``stat == median`` row, one per (slug, backbone)."""
     if not path.is_file():
-        raise MissingInput(f"no W1 bench file {path}")
+        raise MissingInput(f"no share file {path}")
     out: dict[str, float] = {}
     with path.open(newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
@@ -400,6 +446,22 @@ def load_config(root: Path, run_id: str) -> RunConfig:
         raise Inconsistent(f"{run_id}: {e}") from None
 
 
+def check_run_copies(root: Path, run_id: str) -> None:
+    """The run trained on the committed config and derived file: ``runner.run`` copies both into
+    the run directory at the first start and refuses a restart if either changed (RUNCFG, C
+    G-11), so the copies must be byte-identical to the committed files (review M3)."""
+    run_dir = root / "runs" / run_id
+    for name, source in (
+        (RUN_CONFIG, root / "configs" / "runs" / f"{run_id}.yaml"),
+        (DERIVED_COPY, derived_path(run_id, root)),
+    ):
+        copy = run_dir / name
+        if not copy.is_file():
+            raise MissingInput(f"no {copy}")
+        if copy.read_bytes() != source.read_bytes():
+            raise Inconsistent(f"{copy} differs from {source}: the run did not train on it")
+
+
 def read_summary(path: Path, run_id: str, cfg: RunConfig) -> dict:
     if not path.is_file():
         raise MissingInput(f"no {path}")
@@ -417,42 +479,22 @@ def read_summary(path: Path, run_id: str, cfg: RunConfig) -> dict:
     return doc
 
 
-def recorded_key(summary: dict) -> tuple:
-    """(stopped_by, epochs_trained, best_epoch, primary epoch) as the run recorded them; the
-    primary epoch follows ``loop._stop``: the best epoch, else init.pt (0) after a divergence,
-    else the final weights."""
-    best, stopped_by = summary["best_epoch"], summary.get("stopped_by")
-    primary = (
-        best if best is not None else 0 if stopped_by == "diverged" else summary["epochs_trained"]
-    )
-    return (stopped_by, summary["epochs_trained"], best, primary)
-
-
-def read_deltas(path: Path, cells: Sequence[str]) -> dict[str, float | None]:
-    """The primary Δ (``benefit.csv`` column ``delta``, points) of each of ``cells``."""
+def recorded_primary(path: Path, spe: int) -> int:
+    """The primary epoch the trainer recorded: its last ``stop`` event's ``primary_step`` / spe
+    (``loop._stop``; review M2). Read-only: a torn last line is ignored, never cut."""
     if not path.is_file():
-        raise MissingInput(
-            f"no {path}: the final scorecard writes it, and the primary Δ of the affected "
-            f"cells {list(cells)} is printed beside E5's reading"
-        )
-    with path.open(newline="", encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        if not set(BENEFIT_COLUMNS) <= set(reader.fieldnames or ()):
-            raise Inconsistent(f"{path}: not a benefit.csv (header {reader.fieldnames})")
-        rows: dict[str, str] = {}
-        for row in reader:
-            if row["cell_id"] in rows:
-                raise Inconsistent(f"{path}: cell {row['cell_id']} appears twice")
-            rows[row["cell_id"]] = row["delta"]
-    out = {}
-    for cell in cells:
-        if cell not in rows:
-            raise Inconsistent(f"{path}: no row for the affected cell {cell}")
-        try:
-            out[cell] = None if rows[cell] == "" else float(rows[cell])
-        except ValueError:
-            raise Inconsistent(f"{path}: {cell}: delta {rows[cell]!r}") from None
-    return out
+        raise MissingInput(f"no {path}")
+    try:
+        docs = [json.loads(line) for line in complete_lines(path.read_bytes())]
+    except ValueError as e:
+        raise Inconsistent(f"{path}: {e}") from None
+    stops = [d for d in docs if d.get("kind") == "stop" and d.get("source") == "trainer"]
+    if not stops:
+        raise Inconsistent(f"{path}: no trainer stop event")
+    step = stops[-1].get("primary_step")
+    if type(step) is not int or step < 0 or step % spe:
+        raise Inconsistent(f"{path}: primary_step {step!r} is not a multiple of spe {spe}")
+    return step // spe
 
 
 # --------------------------------------------------------------------------- the analysis
@@ -480,6 +522,9 @@ class RunResult:
     def primary_changed(self, r: str) -> bool:
         return self.cf[r].primary_epoch != self.f0.primary_epoch
 
+    def stop_only(self, r: str) -> bool:
+        return self.stop_changed(r) and not self.primary_changed(r)
+
     def changed(self, r: str) -> bool:
         return self.stop_changed(r) or self.primary_changed(r)
 
@@ -498,6 +543,7 @@ def analyse_run(root: Path, rid: RunId, fractions: dict[str, dict[str, float]]) 
         )
     if cfg.dataset.domain not in DOMAIN_ORDER:
         raise Inconsistent(f"{run_id}: domain {cfg.dataset.domain!r} is not one of {DOMAIN_ORDER}")
+    check_run_copies(root, run_id)
     run_dir = root / "runs" / run_id
     rows = read_train_log(run_dir / TRAIN_LOG)
     summary = read_summary(run_dir / SUMMARY_FILE, run_id, cfg)
@@ -505,98 +551,161 @@ def analyse_run(root: Path, rid: RunId, fractions: dict[str, dict[str, float]]) 
         spec = StopSpec.of(cfg, summary.get("spe"))
     except ValueError as e:
         raise Inconsistent(str(e)) from None
+    primary = recorded_primary(run_dir / EVENTS, spec.spe)
     try:
         f0, _ = replay_run(rows, spec, cap, 0.0)
     except Inconsistent as e:
         raise Inconsistent(f"{run_id}: {e}") from None
-    if f0.recorded_key() != recorded_key(summary):
+    if f0.epochs_trained != len(rows):
+        raise Inconsistent(
+            f"{run_id}: the frozen rule stops at epoch {f0.epochs_trained} ({f0.stopped_by}), "
+            f"but {TRAIN_LOG} goes on past it, to epoch {len(rows)}"
+        )
+    recorded = (
+        summary.get("stopped_by"),
+        summary["epochs_trained"],
+        summary["best_epoch"],
+        primary,
+    )
+    if f0.recorded_key() != recorded:
         raise Inconsistent(
             f"{run_id}: the frozen rule at the recorded cap (f_cell = 0) gives (stopped_by, "
-            f"epochs_trained, best_epoch, primary epoch) = {f0.recorded_key()}, but "
-            f"{SUMMARY_FILE} records {recorded_key(summary)}"
+            f"epochs_trained, best_epoch, primary epoch) = {f0.recorded_key()}, but the run "
+            f"recorded {recorded} ({SUMMARY_FILE}; the primary from {EVENTS})"
         )
     res = RunResult(rid, cfg.dataset.domain, cfg.run.kind, cap, spec.spe, rows, f0)
-    for reading, name in READINGS.items():
-        if cell not in fractions[reading]:
-            raise MissingInput(f"{W1 / name} has no {FRACTION_STAT} row for {cell}")
-        f = fractions[reading][cell]
-        res.f[reading] = f
-        res.cf[reading] = replay_run(rows, spec, cap, f)[1]
+    for reading, shares in fractions.items():
+        if cell not in shares:
+            raise MissingInput(
+                f"reading {reading}'s share file has no {FRACTION_STAT} row for {cell}"
+            )
+        res.f[reading] = shares[cell]
+        res.cf[reading] = replay_run(rows, spec, cap, shares[cell])[1]
     return res
 
 
 def _counts(results: Sequence[RunResult], r: str) -> dict:
     changed = [x for x in results if x.changed(r)]
+    moved = [x for x in results if x.primary_changed(r)]
     return {
         "n_runs": len(results),
         "n_changed": len(changed),
         "n_changed_finals": sum(x.kind == "final" for x in changed),
         "n_changed_sweep": sum(x.kind == "sweep" for x in changed),
         "n_stop_changed": sum(x.stop_changed(r) for x in results),
-        "n_primary_changed": sum(x.primary_changed(r) for x in results),
+        "n_checkpoint_changed": len(moved),
+        "n_checkpoint_changed_finals": sum(x.kind == "final" for x in moved),
+        "n_checkpoint_changed_sweep": sum(x.kind == "sweep" for x in moved),
+        "n_primary_changed": len(moved),  # the pre-ruling name of n_checkpoint_changed, kept
+        "n_stop_only": sum(x.stop_only(r) for x in results),
     }
 
 
-def _mean_points(vals: Sequence[float | None]) -> float | None:
-    """100 x the mean of finite fractions (val top-1 -> points, Δ's unit); None if any is not."""
-    if not vals or any(v is None or not math.isfinite(v) for v in vals):
-        return None
-    return 100.0 * math.fsum(vals) / len(vals)
+def _proxy(finals: Sequence[RunResult], r: str) -> dict:
+    """The proxy's means (points) over the finals with a logged top-1 at both checkpoints."""
+    pairs, left_out = [], []
+    for x in finals:
+        rec, cf = x.val(x.f0.primary_epoch), x.val(x.cf[r].primary_epoch)
+        if rec is None or cf is None or not (math.isfinite(rec) and math.isfinite(cf)):
+            left_out.append(str(x.run))
+        else:
+            pairs.append((rec, cf))
+    n = len(pairs)
+    return {
+        "val_primary": 100.0 * math.fsum(p for p, _ in pairs) / n if n else None,
+        "val_earlier": 100.0 * math.fsum(c for _, c in pairs) / n if n else None,
+        "val_n_finals": n,
+        "val_finals_excluded": sorted(left_out),
+    }
 
 
-def _cell(results: Sequence[RunResult], r: str, deltas: dict[str, float | None]) -> dict:
-    """One affected cell's reading (module docstring, "Reported")."""
+def _cell(results: Sequence[RunResult], r: str) -> dict:
+    """One flagged cell's reading (module docstring, "Reported")."""
     finals = [x for x in results if x.kind == "final"]
     moved_primary = sorted(str(x.run) for x in finals if x.primary_changed(r))
-    stop_only = sorted(str(x.run) for x in finals if x.changed(r) and not x.primary_changed(r))
-    sweeps = sorted(str(x.run) for x in results if x.kind == "sweep" and x.changed(r))
-    basis = "proxy" if moved_primary else "kept" if stop_only else "sweep_only"
-    cell = results[0].run.cell_id
-    delta = deltas[cell]
+    stop_only = sorted(str(x.run) for x in finals if x.stop_only(r))
+    sweeps = sorted(str(x.run) for x in results if x.kind == "sweep" and x.primary_changed(r))
+    basis = "proxy" if moved_primary else "sweep_only"
+    first = results[0]
+    if basis == "proxy":
+        proxy = _proxy(finals, r)
+    else:  # no final's checkpoint moved: there is no proxy to form
+        proxy = {"val_primary": None, "val_earlier": None, "val_n_finals": 0,
+                 "val_finals_excluded": []}  # fmt: skip
     return {
-        "domain": results[0].domain,
-        "f_cell": results[0].f[r],
-        "cap_s": results[0].cap,
-        "cap_reduced": results[0].cap * (1.0 - results[0].f[r]),
+        "domain": first.domain,
+        "f_cell": first.f[r],
+        "cap_s": first.cap,
+        "cap_reduced": first.cap * (1.0 - first.f[r]),
         "basis": basis,
         "changed_runs": sorted(str(x.run) for x in results if x.changed(r)),
+        "checkpoint_changed_runs": sorted(str(x.run) for x in results if x.primary_changed(r)),
         "finals_primary_changed": moved_primary,
         "finals_stop_only": stop_only,
         "sweep_points_changed": sweeps,
         "sweep_changed": bool(sweeps),
         "n_finals": len(finals),
-        "delta_primary": delta,
-        "delta_earlier": delta if basis == "kept" else None,
-        "val_primary": _mean_points([x.val(x.f0.primary_epoch) for x in finals])
-        if basis == "proxy"
-        else None,
-        "val_earlier": _mean_points([x.val(x.cf[r].primary_epoch) for x in finals])
-        if basis == "proxy"
-        else None,
+        **proxy,
     }
 
 
-def _reading(results: Sequence[RunResult], r: str, deltas: dict[str, float | None]) -> dict:
+def _reading(results: Sequence[RunResult], r: str) -> dict:
     by_cell: dict[str, list[RunResult]] = {}
     for x in results:
         by_cell.setdefault(x.run.cell_id, []).append(x)
-    affected = sorted(c for c, xs in by_cell.items() if any(x.changed(r) for x in xs))
-    cells = {c: _cell(by_cell[c], r, deltas) for c in affected}
-    counts = _counts(results, r)
-    return {
+    flagged = sorted(c for c, xs in by_cell.items() if any(x.primary_changed(r) for x in xs))
+    cells = {c: _cell(by_cell[c], r) for c in flagged}
+    out = {
         "name": READING_NAMES[r],
-        "fractions": f"{W1 / READINGS[r]}: {FRACTION_COLUMN} / 100, stat {FRACTION_STAT}",
-        **counts,
+        **_counts(results, r),
         "by_domain": {d: _counts([x for x in results if x.domain == d], r) for d in DOMAIN_ORDER},
-        "affected_cells": affected,
+        "flags_cells": bool(flagged),
+        "affected_cells": flagged,
         "cells": cells,
-        # results-template.md: T-E5-1 when nothing changes, else T-E5-2 with its clauses
-        "template": "T-E5-1" if counts["n_changed"] == 0 else "T-E5-2",
+        # ruling I4: T-E5-1 iff the reading moves no Arm S primary checkpoint
+        "template": "T-E5-2" if flagged else "T-E5-1",
         "clauses": {
-            "kept": [c for c in affected if cells[c]["basis"] == "kept"],
-            "not_kept": [c for c in affected if cells[c]["basis"] == "proxy"],
-            "sweep_only": [c for c in affected if cells[c]["basis"] == "sweep_only"],
+            "not_kept": [c for c in flagged if cells[c]["basis"] == "proxy"],
+            "sweep_only": [c for c in flagged if cells[c]["basis"] == "sweep_only"],
+            "sweep_changed": [c for c in flagged if cells[c]["sweep_changed"]],
         },
+    }
+    if r == "P":
+        out["d26_flags_cells"] = bool(flagged)  # D26's GPU re-measurement trigger (I4)
+    return out
+
+
+def _template_fields(readings: dict) -> dict:
+    """The fields of results-template.md §8 (T-E5-1..3) as worded on 2026-12-03, by their exact
+    names, each with the one value it takes (review M5). ``{{list: "domain n"}}`` is
+    ``e5.p.domains`` / ``e5.e.domains``. No reading prints a Δ: ``e5.delta_earlier`` has no
+    value under ruling I4 (a final whose checkpoint was kept did not move). ``e5.gpu_h`` comes
+    from the ledger, not from E5."""
+    p, e, g = readings["P"], readings["E"], readings.get(REMEASURED)
+
+    def domains(rd):
+        return {d: rd["by_domain"][d]["n_changed"] for d in DOMAIN_ORDER}
+
+    remeasured = None
+    if g is not None:
+        keys = ("n_changed", "n_checkpoint_changed", "n_stop_only", "affected_cells")
+        remeasured = {
+            **{k: g[k] for k in keys},
+            "domains": {d: g["by_domain"][d]["n_checkpoint_changed"] for d in DOMAIN_ORDER},
+        }
+    not_kept = p["clauses"]["not_kept"]
+    return {
+        "T-E5-1 or T-E5-2": p["template"],
+        "e5.p.n_changed": p["n_changed"],
+        "e5.p.domains": domains(p),
+        "e5.p.cells": p["affected_cells"],
+        "e5.val_earlier": {c: p["cells"][c]["val_earlier"] for c in not_kept},
+        "e5.val_primary": {c: p["cells"][c]["val_primary"] for c in not_kept},
+        "e5.delta_earlier": None,
+        "e5.e.n_changed": e["n_changed"],
+        "e5.e.domains": domains(e),
+        "e5.remeasured": remeasured,
+        "e5.gpu_h": None,
     }
 
 
@@ -607,10 +716,9 @@ def _run_row(x: RunResult, r: str) -> list[str]:
         for v in (
             r, str(x.run), x.run.cell_id, x.domain, x.kind, x.run.seed, x.run.suffix or "",
             x.f[r], x.cap, x.cap * (1.0 - x.f[r]), x.spe,
-            x.f0.stopped_by, x.f0.stop_epoch, x.f0.epochs_trained, x.f0.best_epoch,
-            x.f0.primary_epoch,
-            cf.stopped_by, cf.stop_epoch, cf.epochs_trained, cf.best_epoch, cf.primary_epoch,
-            cf.val_known, x.stop_changed(r), x.primary_changed(r), changed,
+            x.f0.stopped_by, x.f0.stop_epoch, x.f0.best_epoch, x.f0.primary_epoch,
+            cf.stopped_by, cf.stop_epoch, cf.best_epoch, cf.primary_epoch, cf.val_known,
+            x.stop_changed(r), x.primary_changed(r), x.stop_only(r), changed,
             # the earlier stop's primary is a kept, evaluated checkpoint iff it is primary.pt
             (not x.primary_changed(r)) if changed else None,
             x.val(x.f0.primary_epoch),
@@ -620,61 +728,73 @@ def _run_row(x: RunResult, r: str) -> list[str]:
     ]  # fmt: skip
 
 
-def analyse(root: Path) -> tuple[dict, bytes]:
+def _label(path: Path, root: Path) -> str:
+    """``path`` relative to ``root`` if it lies there, else absolute (the summary's input keys)."""
+    return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+
+
+def analyse(root: Path, remeasured: Path | None = None) -> tuple[dict, bytes]:
     """The summary and the ``e5_runs.csv`` bytes. Raises ``MissingInput`` / ``Inconsistent``."""
     runs = arm_s_runs(root)
-    inputs: dict = {}
-    fractions = {}
-    for r, name in READINGS.items():
-        path = root / W1 / name
-        fractions[r] = read_fractions(path)
-        inputs[str(W1 / name)] = sha256_file(path)
+    share_files = {r: root / W1 / name for r, name in READINGS.items()}
+    if remeasured is not None:
+        share_files[REMEASURED] = remeasured
+    fractions = {r: read_fractions(path) for r, path in share_files.items()}
     budgets = root / CELL_BUDGETS_REL
     if not budgets.is_file():
         raise MissingInput(f"no {budgets}")
-    inputs[str(CELL_BUDGETS_REL)] = sha256_file(budgets)
     results = [analyse_run(root, rid, fractions) for rid in runs]
-    run_inputs = {}
+    # every file read, by sha256 (review M8)
+    read = [*share_files.values(), budgets]
+    cells_csv = root / "results" / "cells.csv"
+    if cells_csv.is_file():
+        read.append(cells_csv)
     for x in results:
-        for name in (TRAIN_LOG, SUMMARY_FILE):
-            rel = f"runs/{x.run}/{name}"
-            run_inputs[rel] = sha256_file(root / rel)
-    inputs["runs"] = run_inputs
-    affected = sorted({x.run.cell_id for x in results for r in READINGS if x.changed(r)})
-    deltas: dict[str, float | None] = {}
-    if affected:
-        deltas = read_deltas(root / BENEFIT_REL, affected)
-        inputs[str(BENEFIT_REL)] = sha256_file(root / BENEFIT_REL)
+        rid = str(x.run)
+        read += [root / "configs" / "runs" / f"{rid}.yaml", derived_path(rid, root),
+                 root / "configs" / "backbones" / f"{x.run.backbone}.yaml"]  # fmt: skip
+        read += [root / "runs" / rid / n for n in (TRAIN_LOG, SUMMARY_FILE, EVENTS, RUN_CONFIG,
+                                                   DERIVED_COPY)]  # fmt: skip
+    inputs = {_label(p, root): sha256_file(p) for p in read}
+    readings = {r: _reading(results, r) for r in fractions}
     summary = {
         "analysis": "E5",
         "label": LABEL,
         "plan": PLAN,
+        "rulings": "controller rulings I1-I4 of 2026-12-03 (fix round 1), before any result",
         "question": "Is Arm S's compute cap too generous? (gap N3)",
         "statistic": (
             "per Arm S run (finals and LR-sweep points), the frozen stop rule (A15 plateau with "
             "its warm-up floor, the compute cap, the hard ceiling; a sweep's truncation at "
-            "cap / 4) re-applied to its train_log.csv with cap_S x (1 - f_cell); a run changes "
-            "if its stop epoch or its primary checkpoint changes"
+            "cap / 4) re-applied to its train_log.csv with cap_S x (1 - f_cell); the stop epoch "
+            "is epochs_trained; a run changes if its stop epoch or its primary checkpoint moves; "
+            "a cell is flagged iff at least one Arm S primary checkpoint in it moves"
         ),
         "script_sha256": sha256_file(Path(__file__)),
-        "inputs": inputs,
+        "inputs": dict(sorted(inputs.items())),
         "n_runs": len(results),
         "f0": {
             "n_reproduced": len(results),
             "what": "at the recorded cap (f_cell = 0) the replay reproduces every run's recorded "
-            "stopped_by, epochs_trained, best_epoch and primary checkpoint",
+            "stopped_by, epochs_trained, best_epoch (train_summary.json) and primary checkpoint "
+            "(its last stop event), and its log ends at that stop",
         },
-        "readings": {r: _reading(results, r, deltas) for r in READINGS},
+        "remeasured": {"given": False, "note": "no --fractions-remeasured given: no reading G"}
+        if remeasured is None
+        else {"given": True, "path": _label(remeasured, root)},
+        "readings": readings,
+        "template_fields": _template_fields(readings),
         "units": {
-            "delta": "points (benefit.csv)",
-            "val_primary, val_earlier": "points: 100 x the mean over the cell's Arm S finals of "
-            "the logged val top-1 at their primary checkpoint (recorded / at the earlier stop); "
-            "a proxy, not a Δ",
+            "val_primary, val_earlier": "points: 100 x the mean over the cell's Arm S finals "
+            "with a logged top-1 at both checkpoints of the val top-1 at the recorded primary / "
+            "at the checkpoint Arm S would have selected had it stopped at the earlier epoch; a "
+            "proxy, not a Δ",
             "e5_runs.csv val_*": "the logged val top-1 fraction",
+            "stop epochs": "epochs_trained, the epoch boundaries reached",
         },
     }
     table = encode_csv_line(RUN_COLUMNS) + b"".join(
-        encode_csv_line(_run_row(x, r)) for r in READINGS for x in results
+        encode_csv_line(_run_row(x, r)) for r in fractions for x in results
     )
     return summary, table
 
@@ -686,30 +806,54 @@ def write_outputs(out: Path, summary: dict, table: bytes) -> str:
     return write_sha256_manifest([out / RUNS_CSV, out / SUMMARY_JSON], root=out, out=out / DIGEST)
 
 
+def out_refusal(out: Path, root: Path) -> str | None:
+    """Why ``--out`` is refused (review M4), or None: it is ``--root`` itself, lies in one of
+    its input directories, or exists and is not a directory."""
+    if out == root or any(out == root / d or (root / d) in out.parents for d in OUT_FORBIDDEN):
+        return f"--out {out} is --root or lies in its inputs ({', '.join(map(str, OUT_FORBIDDEN))})"
+    if out.exists() and not out.is_dir():
+        return f"--out {out} exists and is not a directory"
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="e5.py",
         description="Exploratory analysis E5 (exploratory-plan.md §6b): Arm S's stop rule "
         "re-applied to its logs with cap_S x (1 - f_cell). " + LABEL + ".",
     )
-    ap.add_argument("--root", type=Path, required=True, help="the repository root (read-only)")
+    ap.add_argument("--root", type=Path, required=True, help="the repository root (read)")
     ap.add_argument("--out", type=Path, required=True, help="the output directory")
+    ap.add_argument(
+        "--fractions-remeasured",
+        type=Path,
+        default=None,
+        help="a re-measured share file in the W1 schema (its median rows): reading G",
+    )
     args = ap.parse_args(argv)
+    root, out = args.root.resolve(), args.out.resolve()
+    refusal = out_refusal(out, root)
+    if refusal is not None:
+        print(f"e5: usage: {refusal}; refused", file=sys.stderr)
+        return EXIT_MISSING
+    remeasured = None if args.fractions_remeasured is None else args.fractions_remeasured.resolve()
     try:
-        summary, table = analyse(args.root.resolve())
+        summary, table = analyse(root, remeasured)
     except MissingInput as e:
         print(f"e5: missing input: {e}", file=sys.stderr)
         return EXIT_MISSING
     except Inconsistent as e:
         print(f"e5: inconsistent input: {e}", file=sys.stderr)
         return EXIT_INCONSISTENT
-    digest = write_outputs(args.out, summary, table)
-    for r in READINGS:
-        rd = summary["readings"][r]
-        doms = ", ".join(f"{d} {rd['by_domain'][d]['n_changed']}" for d in DOMAIN_ORDER)
-        print(f"e5: {r}: {rd['n_changed']} of {rd['n_runs']} Arm S runs change ({doms}); "
-              f"affected cells {rd['affected_cells']}; {rd['template']}")  # fmt: skip
-    print(f"e5: wrote {args.out / RUNS_CSV}, {args.out / SUMMARY_JSON}; digest.txt sha256 {digest}")
+    digest = write_outputs(out, summary, table)
+    for r, rd in summary["readings"].items():
+        doms = ", ".join(f"{d} {rd['by_domain'][d]['n_checkpoint_changed']}" for d in DOMAIN_ORDER)
+        print(f"e5: {r}: {rd['n_checkpoint_changed']} of {rd['n_runs']} Arm S checkpoints move "
+              f"({doms}); {rd['n_stop_only']} stop-only; flagged cells {rd['affected_cells']}; "
+              f"{rd['template']}")  # fmt: skip
+    if REMEASURED not in summary["readings"]:
+        print(f"e5: {REMEASURED}: no --fractions-remeasured given; no reading {REMEASURED}")
+    print(f"e5: wrote {out / RUNS_CSV}, {out / SUMMARY_JSON}; digest.txt sha256 {digest}")
     return EXIT_OK
 
 
