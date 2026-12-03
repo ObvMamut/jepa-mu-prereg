@@ -3219,4 +3219,109 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
     - the "Who is who" naming that build.py drops;
     - D13 at submission.
 
-<!-- Next: Entry 23 — the exploratory analyses E1, E2 and E5 on the real root, the figures and the template fill; or the first failure. -->
+## Entry 23 — After the final scorecard: exploratory E1, E2 and E5 on the real root, the figures, the results fill, and D26's GPU re-measurement with E5's second run (2026-12-03)
+
+- **Event:** the work the final scorecard unlocks (Entry 22's open items), plus D26's GPU re-measurement, whose trigger fired
+- **Date (UTC):** 2026-12-03, about 17:00Z to 18:55Z on the laptop clock. The laptop was 358 s slow at 16:54:28Z. Every "Z" below is laptop time.
+- **Decided by:**
+  - **The pre-declared plan** (`docs/paper/exploratory-plan.md`, D25) and the results template, for E1, E2, E5, the figures and the fill.
+  - **The user's pre-approval of D26** (Entry 17 batch: "E5's conditional GPU re-measurement is pre-approved: at most 2 GPU-h, after P6, from the reserve, and only if E5's log check flags cells").
+  - **The controller,** for the rulings listed below.
+- **Evidence:**
+  - `docs/paper/exploratory/{e1,e2,e5}/out/`, `docs/paper/exploratory/e5/out-g/`, `docs/paper/exploratory/d26/out/` and their `digest.txt` files
+  - `docs/paper/latex/figures/`, `docs/paper/drafts/results.md`, and §11 of the results template
+  - the review files, kept in the controller's workspace
+- **Outcome:**
+  1. **E1, E2 and E5 (first run) on the real root,** run at `ae04205`. Each script is byte-identical to its approved commit: `18fe632`, `39e5c92` and `d2583f0`. All three exited 0 (17:00:39–17:04:11Z). Records commit `6729769`.
+     - **E1** reads **T-E1-2** (ties or is beaten). Δρ̂_E1 = −0.0520, with a one-sided 90 % lower bound of −0.0682. ρ_pooled(n_modes) = 0.2610, 95 % CI [0.0425, 0.6354].
+       - The structural count is 2,712 replicates, with 0 discarded, so template §0.6's E1 condition holds (2,712 ≥ 1,001).
+       - E1 cross-checked `results/scorecard.md` and refused nothing.
+       - The sha256 of `digest.txt` is `9f07b22894cea70e6fe16d8188e1a2d655f865135f170689c1eb72f84903d9a5`.
+     - **E2:**
+       - **The early-stop counts.** For Arm P, e\* ≤ W_ep in 45 of 72 runs. For Arm S, 22 of 120. No run lacks an e\*.
+       - **The L2 readings.** ts is `within`; audio and tab are `le_minus_margin`.
+       - **The pooled C6 reading** is `le_minus_margin`, and `domain_sets_differ` = false.
+       - The sha256 of `digest.txt` is `b9f11d8d37dea7516141d0cd2d3888c3fdf4358313dd30878373fa1cbd1350a1`.
+     - **E5's first run** reads as follows.
+       - **E5-P:** 26 of 168 Arm S primary checkpoints move, plus 33 stop-only runs. It flags 16 cells: 4 where a final's checkpoint moves, and 12 sweep-only. **`readings.P.d26_flags_cells` = true, so D26 is triggered.**
+       - **E5-E:** 55 of 168 checkpoints move.
+       - The sha256 of `digest.txt` is `c54a614b92d71b9a49dbb495a8426e1cfce47529b0269fc4c27b1c3dd5559586`.
+  2. **The figures**, F2–F8: `tools/figures.py --in results --out docs/paper/latex/figures --root .` ran at `6729769` (17:05:40–17:09:39Z), exit 0.
+     - With `--root`, the tool refuses unless the exports regenerate byte-identically, so the figures and the sentences come from one grid.
+     - It wrote 23 files. Records commit `fe5ab44`.
+  3. **The results fill** (`paper/results-fill`): `7d1ae2f`, `4d60525`, `cd27df6`, then `201508b` for the E5 block. It was merged into `main` as `f36929a`, and `98c7799` for the E5 block.
+     - **Templates selected:**
+       - H1: T-H1-2(a);
+       - H2: T-H2-1(b), plus T-H2-s1 in all three domains;
+       - H4: T-H4-2, with T-A-3;
+       - H3: T-H3-1(a);
+       - H5: T-H5-1, with its C6 clause;
+       - the tree: T-TR-1n, T-TR-5 and T-TR-6;
+       - the abstract sentence: T-AB-2;
+       - framing: B6, B7, B3 in each domain, and B5;
+       - E1: T-E1-2;
+       - E2: T-E2-1, d2/d3/d3 and T-E2-5;
+       - E5: T-E5-2 with the sweep-only, proxy, sweep-changed and GPU clauses, then T-E5-3.
+     - **No stop condition fired, and no sentence was reworded:** 0 deviations.
+     - **Independent review:** approved, 0 Critical. A re-fill script compared every used paragraph verbatim, and a planted-edit control caught every planted edit. The E5 block's scoped review approved it too: selection, triggers both ways, values, verbatim text, §0.6 and §11; it confirmed ruling 4 below.
+     - **The build** typesets §5 from `results.md`. LaTeX: exit 0, 149 pages, 0 warnings.
+  4. **D26, the GPU re-measurement of Arm P's mask-draw share** (exploratory-plan §6b's D26 note; E5's reading G).
+     - **The script.** It is `docs/paper/exploratory/d26/remeasure.py` (`explore/d26`: `b631caf`, `259d951`, `14a277b`), written and tested on the CPU **after the results existed**. It measures timing only and reads no benefit, verdict or accuracy value.
+       - It times the trainer's own `mask_indices` call (`jepa.py:238`) inside the trainer's own GPU-seconds event pair (`loop.py:786-807`).
+       - Each cell is built from its real final's config, and the script checks that its per-step times sum to the trainer's `gpu_s`.
+       - Before each cell it runs the runner's launch checks PF09–PF11, and it holds a lock on its output directory.
+     - **Review:** an independent review found 2 Important issues (a one-sided heat claim; no launch checks or lock). Both were fixed, and the re-review approved.
+     - **The conditions rule was declared before any GPU run:**
+       - each cell's measured/real step-time ratio, busy-clock ratio and temperature are disclosed beside reading G;
+       - every cell is used as measured;
+       - a cell is re-run only on a mechanical failure.
+     - **Merged** into `main` as `3d65a41`.
+     - **The run,** at `3d65a41`, detached: a pilot on `sc35__b3` (18:19:54–18:21:17Z), then the other 23 cells (18:21:30–18:38:36Z). Exit 0, 24 of 24 cells.
+       - **GPU time charged: 1,094.32 GPU-s = 0.3040 GPU-h** (0.303978299425; the 4-dp figure the fill cites), of the 2 GPU-h D26 allows. The trainer's own bracketed seconds are 693.2 s of that.
+       - **Median shares:** ts 2.90–7.70 %, audio 4.38–5.93 %, tab 0.67–2.06 %.
+       - **Conditions against the real finals:** step time 0.884–1.040×, busy SM clock 0.911–1.260×, busy temperature 68.5–75 °C. In 14 measured steps the masks were drawn on an efficiency core.
+       - Records commit `29ee682`.
+  5. **E5's second run** (`--fractions-remeasured docs/paper/exploratory/d26/out/fractions_remeasured.csv`, 18:39:22Z at `29ee682`, exit 0).
+     - **Reading G:** 30 of 168 checkpoints move, plus 33 stop-only runs, in 17 cells (`forda__b1` is added).
+     - **Template §0.6 holds:** `readings.P` and `readings.E` are byte-equal to the first run's.
+     - The sha256 of `digest.txt` is `4591fdc0df35157933fc203ff0041df7efafe5dcf11778d07b042aa080f2fb2f`. Records commit `69055a2`.
+  6. **The GPU budget.**
+     - Spent before this entry: 77.062 GPU-h (Entry 21, `results/budget.csv`). P7 was uncharged, CPU only.
+     - D26 adds **0.304 GPU-h** from the reserve (see ruling 2), for a total of **77.366 GPU-h of the 300 GPU-h budget**. VRAM stayed within the 4 GB card.
+- **Controller rulings:**
+  1. **D26 was run under the pre-approval.** The trigger fired, and the plan routes it to reading G.
+     - The script was written after the results. It measures timing only, so it is outcome-independent, and it is labelled as written after the results.
+     - *Cost if wrong:* 0.3 GPU-h and one exploratory reading.
+  2. **D26's GPU time is recorded here, not in `results/budget.csv`.**
+     - *Why:* the budget ledger's `CATEGORIES` (`runner/budget.py`) has no exploratory category. Adding one would change the runner, the weekly monitor and their tests after the results.
+     - *What follows:* the paper's compute totals must add these 0.304 GPU-h.
+     - *Cost if wrong:* a total missing 0.3 h; this line prevents that.
+  3. **T-H5-1's C6 clause was kept verbatim.** The filler and the reviewer both found it false for this outcome:
+     - "control C6 ranks benefit as well as |U| or better", while Δρ̂ = +0.1866 and only the bound, −0.0909, is ≤ 0;
+     - "the paper leads with the mediator chain and theory scoping", which contradicts the tree, read as B6 with B3 "if anchor not OK".
+
+     Under the template's §0.7 a change is a logged deviation, and that is the investigator's ruling. *Cost if wrong:* one false sentence in the draft until the user rules.
+  4. **", from its `domains`"** in reading G's sentence (template l.1411-1412) is a source note, not paper text. The parallel sentence at l.1460 has the same list with no such note. So it was omitted, and this is not a deviation.
+  5. **D26's condition ratios are not in §5,** because the template has no slot for them. They go to the paper pass, beside reading G (Methods or Appendix), as the pre-declared rule requires.
+- **Commit / tag:** this entry's commit. It relies on `6729769`, `fe5ab44`, `f36929a`, `3d65a41`, `29ee682`, `69055a2` and `98c7799`.
+- **Open items carried forward:**
+  - **The user:**
+    - rule on T-H5-1's C6 clause: keep it with a ledger note, or log a deviation (§0.7);
+    - push the commits after `6c99ac8`, which are the post-result records, ledger entries, fill and D26 (not pushed);
+    - the abstract sentence, T-AB-2, goes into `abstract.md` at the paper pass.
+  - **The paper pass:**
+    - an Appendix C draft, which carries E1, E2, E5 and the other §8 material, so it can be typeset;
+    - internal reference keys in fixed sentences;
+    - D26's condition ratios beside reading G;
+    - the stale README and `main.tex` notes, and `build.py`'s unused template code;
+    - the 7.6 % leftovers in Methods and Threats;
+    - the threat label "E2" colliding with exploratory E2;
+    - the D11 R3 docstring nit;
+    - the "Who is who" naming that build.py drops;
+    - D26's review leftovers N2 and N3;
+    - the compute total including D26;
+    - D13 at submission.
+  - The weekly scoop by 2026-12-10.
+  - Amendment 2 (held-out confirmation): not applicable. The tree is B6, not B1.
+
+<!-- Next: Entry 24 — the investigator's ruling on T-H5-1's C6 clause, the push of the post-result commits, and the paper pass; or the first failure. -->
