@@ -787,9 +787,9 @@ inside the timed step. CUDA events count the time the GPU sits idle while the ho
 P's step waits for the GPU twice before its optimizer step, so the draw barely overlaps GPU work;
 Arm S has no host-side mask work. Arm P's GPU-seconds, and with them cap_S, are therefore inflated
 by the time of the mask draw. A CPU micro-benchmark of the sampler against the pilot's measured
-step times (an engineering measurement that reads no training outcome) bounds the draw at 4.2–7.6 %
-of Arm P's step in the time-series and audio datasets and at most 1.5 % in tabular, so **cap_S is
-up to 8.2 % too generous to Arm S**. That bound assumes the trainer's main thread on a performance
+step times (an engineering measurement that reads no training outcome) bounds the draw at 4.5–7.7 %
+of Arm P's step in the time-series and audio datasets and at about 1.5 % in tabular, so **cap_S is
+up to 8.3 % too generous to Arm S**. That bound assumes the trainer's main thread on a performance
 core; on an efficiency core the share could reach about 27 %. A placement sample during one Arm P
 run found the trainer's two busiest threads on performance cores in all 30 samples, so the
 performance-core bound is the realistic one and the efficiency-core figure a stated upper bound.

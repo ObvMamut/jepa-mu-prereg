@@ -48,7 +48,7 @@ table in Methods §3.
 
 | # | Threat | Main mitigation | Main residual |
 |---|---|---|---|
-| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine and regime; throughput checks; no mid-run pauses; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; the thermal effect is not estimated; Arm P's mask draw makes Arm S's cap up to 8.2 % too generous |
+| I1 | Compute is matched in measured GPU time on a throttling laptop | one machine and regime; throughput checks; no mid-run pauses; an exact log-only check of the mask-draw bias (exploratory analysis E5) | GPU-seconds are not FLOPs; the thermal effect is not estimated; Arm P's mask draw makes Arm S's cap up to 8.3 % too generous |
 | I2 | The primary checkpoint is selected by a pretext signal | a frozen rule; a recorded review; the fixed-horizon re-read | the re-read has one seed; the arms select asymmetrically; L2 and control C6 can be coupled to an early checkpoint |
 | I3 | The cosine runs to the cap, and the plateau rule truncates it | the same fixed curve for both arms; the fixed-horizon re-read | the primaries are un-annealed, and the re-read is asymmetric |
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
@@ -120,9 +120,10 @@ sampling among them. A later pre-registration pin (A20) put Arm P's per-step mas
 process, and the code draws it inside the timed step. CUDA events count the time the GPU sits
 idle while the host works, and Arm S has no host-side mask work, so Arm P's GPU-seconds, and with
 them Arm S's cap, are inflated by the draw. A CPU micro-benchmark of the sampler against the
-pilot's step times (an engineering measurement) bounds the draw at 4.2–7.6 % of Arm P's step in
-time series and audio and at most 1.5 % in tabular, so the cap is up to 8.2 % too generous to Arm
-S with the trainer on a performance core, and up to about 27 % on an efficiency core. The trainer
+pilot's step times (an engineering measurement) bounds the draw at 4.5–7.7 % of Arm P's step in
+time series and audio and at about 1.5 % in tabular, so the cap is up to 8.3 % too generous to Arm
+S with the trainer on a performance core, and up to about 37 % on an efficiency core (where the
+draw's share reaches about 27 %). The trainer
 was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The
 bias favours Arm S, so in expectation it lowers Δ = P − S whatever Δ's sign: in an affected cell
 the primary Δ understates Arm P's advantage, or overstates its deficit (Methods §4.3.3).
