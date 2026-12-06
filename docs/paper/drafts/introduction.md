@@ -1,37 +1,38 @@
 # Draft — §1 Introduction
 
-**Status.** Drafted 2026-11-30, while phase P4 of the training grid is running. **The verdicts of
-H1–H5 are not known, and nothing below reports one.** No benefit estimate, correlation or sign
-from the grid appears in this draft, including from the read-only interim reports
-(`results/interim/`), which stay powerless. Every number that will come from the final results
-is a placeholder `[[TBD: …]]`. Revised again on 2026-11-30 (task A4), before any result, to apply
-the investigator's pre-result rulings (`pre-result-rulings-2026-11-30.md`): title T1, and a gauge
-only under B1 with the chain held and the held-out confirmation passed.
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft (`6c99ac8`, pushed). That
+draft was written on 2026-11-30 while P4 was running, before any result, with one alternative per
+framing of `docs/paper/branch-map-v2.md` in its outcome block and two marked gauge paragraphs; it
+stays in git history as the record of what was written before the data. This version keeps the
+framing the decision tree resolved to (results-template §11): headline **B6** with its conditional
+"if neither H1 nor H2 passed", **B7** (the "scoring only" case: 19 cells resolvable, no domain
+scored; neither of the draft's two cause conditionals applies, since both need fewer than 12
+resolvable cells), **B3** with its conditional "if anchor OK is false or could not be evaluated",
+naming time series, audio and tabular, and **B5**. The gauge paragraphs (B1 only) are gone, and so
+are every other alternative and every marker. The title is T1, as under every outcome.
 
-**How the outcome-dependent text is marked (revised 2026-11-30, wave 3).**
+**Where the numbers come from.**
 
-- **Where the alternatives are.** The outcome paragraph after "The realised outcome is the
-  following" is written in alternatives, one per framing of `docs/paper/outline.md` §4. The
-  framings are derived from the verdict code in `docs/paper/branch-map-v2.md`. A realised outcome
-  picks:
-  - one headline (B1, B2 or B6);
-  - B7 if H2 is underpowered;
-  - one chain clause for each domain that did not hold (B3, B4 or B0);
-  - one H3 framing (B9, B5 or B8).
-- **How they are marked.** Each alternative is a plain paragraph between `<!-- B# -->` and
-  `<!-- /B# -->`. A variant inside a framing is a conditional, `<!-- B#, if … -->`.
-- **They compose.** Every alternative is written to stand beside every alternative of the other
-  layers, so no preamble can be false beside another branch. That was the old B3–B7 group's
-  problem.
-- **At writing time (M7),** keep the realised alternatives in that order, and delete the rest and
-  the markers.
-- **The gauge paragraph** after the contributions is marked for B1 with the chain held, in two
-  variants (rulings 1 and 3 of `pre-result-rulings-2026-11-30.md`): the pre-registered held-out
-  confirmation passed (the gauge, always with "here the gauge reads a dimension count"), or it
-  failed or did not run (no gauge). No count changes with it.
+- The verdicts, H2's counts and H3's interaction share with its CI: `results/scorecard.md` (the
+  Verdicts table; the H2 line "19 sign-resolvable cells … scored domains: none"; the H3 table's
+  `sigma2_bc` row).
+- The GPU-hours: 77.366 for the whole study, which is `results/budget.csv`'s 77.062 (gate ledger
+  Entry 21) plus D26's 0.3040 (Entry 23, ruling 2); 69.094 for the phases P2–P7, which is
+  77.062 − 7.968, the P1 total of Entry 8 (P7 was uncharged, CPU only, Entry 22).
+- The 353 training runs: the phase gates' completed runs, 135 + 45 + 45 + 135 + 6 = 366 for P2–P6
+  (Entries 15, 16, 17, 19, 21), less the 72 Arm R runs, which train no encoder (3 per cell × 24,
+  `results/benefit.csv` `arm_r_n`), plus P1's 59 (the 51 p1a and 8 p1b training configs, Entry 8).
+- The end of P2–P7 in Figure 1: P7 ran on 2026-12-03 (Entry 22).
 
-Every other sentence is meant to stay true under every framing. The statistics are named apart, as
-the ruling on r2 W2 requires:
+**One sentence was changed** (logged for the controller as a framing deviation): the B3 anchor
+conditional said "The anchor cells did not show that growth", and "that growth" pointed into the
+dropped "if anchor OK" paragraph. It now names the growth in that paragraph's words, and says
+"did not both show", because one anchor cell (`cifar100__b3`) did show it.
+
+**One placeholder is left:** "[[TBD: archive and URL]]" in contribution 5. No archive or URL
+exists yet; whether the remote is opened and a supplement shipped is decided at submission (D13).
+
+The statistics are named apart, as the ruling on r2 W2 requires:
 
 - the unstable-mode count **|U|** for H1, H4 and H5;
 - the unstable fraction **f** for H2;
@@ -49,7 +50,7 @@ with neither key nor † is in the survey without one. Every ID below was re-fet
 Atom API on 2026-11-30, in one request at 08:46Z and, for 2103.06944, a second one at 08:57Z
 (UTC). Every fetched title matches its bib entry or the title recorded in `review-r1.md` §1,
 and 2610.02344 is still v1. Each use was checked against the fetched abstract, and for 2609.35473 against the full text. All but one ID are in `review-r1.md` §1. The exception is 2609.35473 (†),
-read in full (abstract and the v2 full text) on 2026-11-30 (`related-work-addendum-2026-11-30.md` §1, re-checked against the HTML in the B4 report). The full text confirms this use: the paper's statistic is read from trained encoders, it predicts CER rather than benefit over scratch, and its "benefit" means the choice of pretraining data.
+read in full (abstract and the v2 full text) on 2026-11-30 (`related-work-addendum-2026-11-30.md` §1, re-checked against the HTML in the B4 report). The full text confirms this use: the paper's statistic is read from trained encoders, it predicts CER rather than benefit over scratch, and its "benefit" means the choice of pretraining data. No citation was added at M7.
 
 ---
 
@@ -89,10 +90,9 @@ the same tuning budget, since unmatched comparisons have overstated progress bef
 [arXiv:2610.32067, `jeon2026controlled`]. And all of it must be repeated for every candidate
 backbone, because the benefit can depend on the backbone. At the scale of most transplant studies,
 where pretraining costs hours on one GPU, the expense lies in this controlled comparison, not in
-the pretraining run. Here, answering it for 24 dataset–backbone pairs took
-[[TBD: GPU-hours spent on the grid phases P2–P7]] GPU-hours. Existing tools do not remove the
-cost. Label-free quality metrics such as effective rank [arXiv:2210.02885, `garrido2022rankme`]
-need a trained model, and across 260 vision models the reliability of every such metric depended
+the pretraining run. Here, answering it for 24 dataset–backbone pairs took 69.094 GPU-hours.
+Existing tools do not remove the cost. Label-free quality metrics such as effective rank
+[arXiv:2210.02885, `garrido2022rankme`] need a trained model, and across 260 vision models the reliability of every such metric depended
 on architecture and training objective [arXiv:2608.23182, `arputharaj2026comparative`].
 Transferability estimators such as LEEP [arXiv:2002.12462†] and LogME [arXiv:2102.11005†] rank
 checkpoints that already exist, not models that have yet to be pretrained. The accounts of domain
@@ -180,8 +180,7 @@ timestamped the same way before the first grid run. An append-only ledger record
 each gate and on what evidence, including where confirmations were delegated rather than reviewed
 item by item. Everything ran on one laptop GPU, an NVIDIA RTX 3050 with 4 GB of VRAM, so every
 number is a single-GPU-type number. The 300 GPU-hour budget was fixed before the question was
-chosen, and the study used [[TBD: total GPU-hours, P1 included]] of it, over
-[[TBD: number of training runs]] training runs.
+chosen, and the study used 77.366 GPU-hours of it, over 353 training runs.
 
 Because the predictions came first, every outcome is informative, and the claims each outcome
 would allow were written down before any training (§6). If both confirmatory hypotheses pass and
@@ -200,176 +199,25 @@ fine-tuning, about teacher-free JEPA objectives such as SIGReg
 [arXiv:2511.08544, `balestriero2025lejepa`], or about scales where pretraining costs weeks. At
 the scale tested, the decision a gauge could change is the choice of backbone, not whether a
 pretraining run can be skipped. The realised outcome is the following. Of the two confirmatory
-hypotheses, H1, the within-domain rank of benefit by |U|, [[TBD: passed / was not supported /
-was falsified]], and H2, the sign of benefit from f, [[TBD: passed / was not supported / was
-falsified / was declared underpowered]].
+hypotheses, H1, the within-domain rank of benefit by |U|, was falsified, and H2, the sign of
+benefit from f, was declared underpowered.
 
-<!-- B1 -->
-Both confirmatory hypotheses passed. Within domains, |U| ranked benefit with a pooled estimate of
-[[TBD: ρ̂ (95% CI)]] and a Spearman of at least +0.5 in [[TBD: k]] of 3 domains, and the frozen
-per-domain thresholds on f predicted the sign of benefit at a balanced accuracy of
-[[TBD: per scored domain, with CIs and class counts]]. |U| also beat each of the six
-pre-registered controls, the one-epoch diagnostic among them, by the pre-registered margin. What
-the rank result shows is limited by the fact stated above: μ's count, which at our initialisation
-orders cells as their mode dimension does, ranks benefit. A product of the two dimension counts
-could beat each one alone, so an H5 pass against controls C4 and C5 does not separate stability
-from dimension, and on this grid the pre-declared exploratory analysis E1 cannot show the count
-beating its mode dimension [[TBD: E1's Δρ̂ and bound, labelled exploratory]]. The sign result is
-the one that is not a dimension ordering by construction, because f divides the count by that
-dimension.
-<!-- /B1 -->
-
-<!-- B1, if both links held in every domain -->
-Both links of the mediator chain held in every domain [[TBD: L1 and L2 per domain]]: |U| ranked
-the realised early collapse, and early collapse ranked benefit. Within the domains and scale
-tested, the prediction travels the route the theory names, with the same limit: at our
-initialisation the count that starts the route orders cells as their mode dimension does.
-<!-- /B1 -->
-
-<!-- B1, if the chain did not hold in every domain -->
-The mediator chain did not hold in every domain, as the clauses below report. We therefore do
-not claim that |U| predicts benefit through the route the theory names: in our grid it is an
-empirical predictor, which at our initialisation orders cells as their mode dimension does, and
-whose route is not established.
-<!-- /B1 -->
-
-<!-- B2 -->
-Both confirmatory hypotheses passed: |U|, which at our initialisation orders cells as their mode
-dimension does, ranked benefit within domains
-[[TBD: pooled ρ̂ (95% CI); k of 3 domains]], and f predicted its sign
-[[TBD: balanced accuracy per scored domain]]. But |U| did not beat
-[[TBD: the deciding control(s), each with Δρ̂ and its one-sided 90% bound]] by the
-pre-registered margin, so its value beyond [[TBD: it / them]] is not established, and we do not
-claim a gauge.
-<!-- /B2 -->
-
-<!-- B2, if control C6 is among the controls that falsified H5 -->
-The one-epoch training diagnostic matched or beat |U|: the one-sided lower bound of |U|'s
-advantage over it was at most 0. As pre-committed, we withdraw the "before any training" framing and lead with the
-mediator chain. The predictive power we measured was not shown to exceed that of a reading taken
-after one epoch of training, so it is not shown to need the a-priori theory.
-<!-- /B2 -->
-
-<!-- B2, if H5 was not supported, or was falsified only by controls other than C6 -->
-For each deciding control, |U| was either not reliably ahead (the lower bound of its advantage
-was at most 0) or ahead by less than the pre-registered margin of 0.10
-[[TBD: which, for each control]]. Neither reading shows that the control does as well as |U|.
-<!-- /B2 -->
-
-<!-- B2, if control C4 or C5 is among the deciding controls -->
-This is the outcome §4.2.8 anticipates: within each domain, |U| is almost a function of its
-data-side and predictor-side factors.
-<!-- /B2 -->
-
-<!-- B6 -->
 The pre-registered positive result needs both confirmatory hypotheses to pass, and it was not
-reached: the results are mixed.
-<!-- /B6 -->
+reached: the results are mixed. Neither confirmatory hypothesis passed, and we claim neither μ's
+rank nor its sign prediction on this grid. H2 was declared underpowered: 19 of 24 cells were
+sign-resolvable and 0 domains could be scored, so we make no sign-accuracy claim of any kind. The
+pre-registration forecast this outcome as likely unless benefits were about 3 points or more in
+most cells of at least two domains.
 
-<!-- B6, if H1 passed and H2 did not -->
-|U|, which at our initialisation orders cells as their mode dimension does, ranked benefit within
-domains [[TBD: pooled ρ̂ (95% CI); k of 3 domains]], but f did not
-predict its sign. H1 and H2 read different summaries of μ, which order the cells differently
-within domains (on the filed rows, Spearman(|U|, f) is 0.22 in time series, −0.43 in audio and
-0.77 in tabular), so this split is a statement about the summary as well as about the theory
-(§7.2, threat C7). [[TBD: H5 verdict; name the deciding controls, and say that the one-epoch
-diagnostic matched |U| only if control C6 falsified H5.]]
-<!-- /B6 -->
+The first link failed in time series, audio and tabular: there, |U| at initialisation did not rank
+the realised early collapse. The initialisation-time estimator or the theory does not transport
+there, and the design cannot say which. The CIFAR-100 anchor cells did not both show the early rank
+growth of the theory's home regime, so the pre-registered tree does not read the failure as a
+theory-scoping null, and the anchors do not make an implementation fault less likely.
 
-<!-- B6, if H2 passed and H1 did not -->
-f, the summary that divides out the mode dimension, predicted the sign of benefit
-[[TBD: balanced accuracy per scored domain]], but |U| did not
-rank it within domains. H1 and H2 read different summaries of μ, which order the cells
-differently within domains (on the filed rows, Spearman(|U|, f) is 0.22 in time series, −0.43
-in audio and 0.77 in tabular), so this split is a statement about the summary as well as about
-the theory (§7.2, threat C7).
-<!-- /B6 -->
-
-<!-- B6, if neither H1 nor H2 passed -->
-Neither confirmatory hypothesis passed, and we claim neither μ's rank nor its sign prediction on
-this grid.
-<!-- /B6 -->
-
-<!-- B6, if neither passed and both links held in every domain -->
-Both links of the mediator chain held in every domain, yet |U| did not rank benefit. Each link
-holds at ρ ≥ 0.7, and two correlations of 0.7 do not force the direct one above 0, so a signal
-that weakens along the chain contradicts neither link.
-<!-- /B6 -->
-
-<!-- B7 -->
-H2 was declared underpowered: [[TBD: n]] of 24 cells were sign-resolvable and [[TBD: m]]
-domains could be scored, so we make no sign-accuracy claim of any kind. The pre-registration
-forecast this outcome as likely unless benefits were about 3 points or more in most cells of at
-least two domains.
-<!-- /B7 -->
-
-<!-- B7, if fewer than 12 cells resolved and the realised standard errors exceeded the planned envelope -->
-The realised per-cell standard errors of the benefit (median [[TBD: x]] points) exceeded the
-planned 0.9–1.5-point envelope: the design was underpowered against the seed noise it met.
-<!-- /B7 -->
-
-<!-- B7, if fewer than 12 cells resolved and the realised standard errors stayed within the planned envelope -->
-The realised standard errors (median [[TBD: x]] points) stayed within the planned envelope, so
-the cause is the size of the benefits, not noise.
-<!-- /B7 -->
-
-<!-- B3 -->
-The first link failed in [[TBD: domains]]: there, |U| at initialisation did not rank the realised
-early collapse. The initialisation-time estimator or the theory does not transport there, and the
-design cannot say which.
-<!-- /B3 -->
-
-<!-- B3, if anchor OK -->
-Both CIFAR-100 anchor cells showed the early rank growth of the theory's home regime, which makes
-an implementation fault less likely but does not rule it out.
-<!-- /B3 -->
-
-<!-- B3, if anchor OK is false or could not be evaluated -->
-The anchor cells [[TBD: did not show / could not show]] that growth, so the pre-registered tree
-does not read the failure as a theory-scoping null, and the anchors do not make an implementation
-fault less likely.
-<!-- /B3 -->
-
-<!-- B4 -->
-In [[TBD: domains]] the first link held and the second failed: early stability, as |U| predicts
-it, did not rank benefit there, and we find no support for it as the mechanism of our grid's
-backbone effects. With six to nine cells per domain, this is a failure to find support, not
-evidence of absence.
-<!-- /B4 -->
-
-<!-- B4, if the first link held in all three domains -->
-|U|, which here orders cells as their mode dimension does, ranked the realised early collapse in
-all three domains, so where the second link failed, early collapse was not what decided
-transplant benefit in our grid.
-<!-- /B4 -->
-
-<!-- B0 -->
-In [[TBD: domains]] the chain stayed open
-[[TBD: L1 indeterminate or undefined / L2 indeterminate or undefined / mediation failed or
-undefined]], so it localises nothing there.
-<!-- /B0 -->
-
-<!-- B9 -->
-H3 passed: main effects carry most of the grid's non-seed variance, and the predictor-side
-scalar T_b ordered the backbones as their fitted effects in [[TBD: k]] of 3 domains. This is
-consistent with a backbone-aware mechanism for the backbone effects in our grid. The match is
-T_b's ordering, not that of |U|, which ranks the backbones differently (§4.2.6).
-<!-- /B9 -->
-
-<!-- B5 -->
-Interactions carry [[TBD: share (CI)]] of the grid's non-seed variance, more than the main
-effects combined. Our filed counts are additive in log to within 0.2 % of their variance, so they
-cannot follow such a grid: a property of our initialisation, not of the theory.
-<!-- /B5 -->
-
-<!-- B8 -->
-H3 [[TBD: was not supported / was not estimable / was falsified by its ordering clause]], so we
-make no claim about the mechanism of the backbone effects in our grid.
-<!-- /B8 -->
-
-<!-- B8, if H3 was falsified by its ordering clause -->
-In the pre-registration's words, μ then predicts, but not through its claimed factorisation.
-<!-- /B8 -->
+Interactions carry 0.7797 (95% CI [0.3265, 1.0000]) of the grid's non-seed variance, more than the
+main effects combined. Our filed counts are additive in log to within 0.2 % of their variance, so
+they cannot follow such a grid: a property of our initialisation, not of the theory.
 
 Each of the following contributions stands whatever the verdicts are.
 
@@ -398,23 +246,6 @@ Each of the following contributions stands whatever the verdicts are.
    controls and thresholds; the frozen μ code and its verifier; the benefit grid with every seed;
    the full singular-value logs of every pretraining run, so that any rank aggregate can be
    recomputed without retraining; and the gate ledger [[TBD: archive and URL]].
-
-<!-- B1, if both links held in every domain and the held-out confirmation passed -->
-Under this outcome, and because the pre-registered two-dataset held-out confirmation also passed
-[[TBD: the two datasets; the amendment's criterion and the result]], the study yields a
-corollary, scoped to the domains and scale tested: |U| is a CPU-only reading, filed before
-training and confirmed under pre-registration, for choosing a backbone in small-scale
-transplants. We call this use a pre-flight gauge. At our initialisation its within-domain ordering
-is that of the mode dimension, so here the gauge reads a dimension count; that it reads stability
-beyond dimension is not shown.
-<!-- /B1 -->
-
-<!-- B1, if the held-out confirmation failed or did not run (both links held in every domain) -->
-Before any result we committed, for this outcome, to a pre-registered two-dataset held-out
-confirmation before claiming any gauge. It [[TBD: failed: the amendment's criterion and the result
-/ did not run: the reason]], so we claim no gauge. The result above stands on the 24 cells that
-tested it; whether |U| can choose a backbone beyond them is not shown.
-<!-- /B1 -->
 
 Section 2 positions the study, Section 3 restates the μ theory, and Section 4 gives the
 pre-registered design. Section 5 reports the grid first, because every later analysis indexes
@@ -446,7 +277,7 @@ flowchart TB
         T0["P0: μ for 77 cells<br/>2026-11-18"] --> T1["G1: prereg-v1 tagged,<br/>pushed, receipt recorded<br/>2026-11-18"]
         T1 --> T2["P1 pilot: first<br/>GPU training run<br/>2026-11-19"]
         T2 --> T3["G2, G3 + amendment 1<br/>(prereg-v1.1), G4<br/>2026-11-20"]
-        T3 --> T4["P2–P7: grid and probes<br/>2026-11-20 → [[TBD: end date]]"]
+        T3 --> T4["P2–P7: grid and probes<br/>2026-11-20 → 2026-12-03"]
     end
 
     design ~~~ tl
@@ -464,6 +295,9 @@ flowchart TB
 ---
 
 ## Why this framing (note for the reader; not paper text)
+
+*Written before any result; it explains how the pre-result draft was designed, and it is
+unchanged at M7.*
 
 1. **The problem comes first, the theory second.** Theorists and practitioners both feel one
    pain: they cannot tell in advance whether pretraining will help. Opening with it gives both
