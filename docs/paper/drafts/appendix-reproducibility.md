@@ -1,6 +1,17 @@
 # Draft — Appendix D: compute, environment, determinism and incidents
 
-**Status.** Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft (`6c99ac8`), for the
+outcome the scorecard printed (headline B6, with B7, B3 and B5). The appendix states engineering
+facts only, so no sentence of it depends on the framing. Its placeholders were filled from gate
+ledger Entries 22 and 23 (P7, the fourth push, the final scorecard, D26's 0.3040 GPU-h and the
+study total of 77.366 GPU-h), `results/budget.csv` at `6c99ac8` (the longest run), the runs' own
+records under `runs/` (`meta.json`: the kernel; `events.jsonl`: the CPU-stage and CPU-row wall
+times, the 60 % alerts and the cool-down requests; `gpu_log.csv`: P5's hardware slowdown) and,
+for the xie2026jepa locator, the methods task's full-text read of 2026-12-06. Two placeholders
+remain, both for the release at submission (D13, not yet ruled): its URL and tag (§D.7, step 1)
+and its place and form ("What we release").
+
+*Earlier revisions.* Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and
 P7 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`,
 items X6, X7, X9–X11 and O13). A third revision, on 2026-12-03 after the P6 gate, fills the
 incident record through P6 (§D.4.4, and every incident count that depends on it) from ledger
@@ -19,15 +30,14 @@ number below is one of three kinds, and each says which:
    consoles, or from the determinism record `results/determinism/2026-11-21-sdpa-cuda/`.
 2. **A design constant** of the frozen specification. These are cited by spec section: 02 is
    training, 05 experiments and 06 engineering.
-3. **A placeholder**, `[[TBD: …]]`, for anything that only the finished grid or a later ledger
-   entry can supply.
+3. **A placeholder**, `[[TBD: …]]`. Since M7 only the release (D13) is one.
 
 This appendix states engineering facts only. It contains no benefit, correlation or sign
 result. Those live in the scorecard (§5), which is computed once, after P7.
 
 **Sources.** 06 §1, §4–§8 (engineering); 02 §1.2, §1.6, §2.2, §7, §8 (training); 05 §5.5–§5.6
-(the phase gate and the degradation ladder); `research/constraints.md` (hardware); and ledger
-Entries 6–21.
+(the phase gate and the degradation ladder); `research/constraints.md` (hardware); ledger
+Entries 6–23; and, where the ledger carries no total, the runs' own records under `runs/`.
 
 ---
 
@@ -42,7 +52,7 @@ budget, throughput and the literature before the next phase may start.
 ```mermaid
 flowchart LR
     accTitle: The gate sequence of the study
-    accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 to P6 are done, and the P7 evaluation sweep follows.
+    accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 to P6 ran this way, then the P7 evaluation sweep, then the scorecard, computed once.
 
     P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
     G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal re-bench"]
@@ -54,11 +64,12 @@ flowchart LR
     P7 --> SC["scorecard, computed once"]
 ```
 
-At the time of writing (2026-12-03), P2 to P6 have passed their gates: P2 and P3 at Entries 15
-and 16, P4 on 2026-12-01 (Entry 17), P5 on 2026-12-02 (Entry 19) and P6 on 2026-12-03 (Entry
-21). The investigator ruled at each gate. P7 runs next, from `main` (Entry 21). As of `main` at
-`02175a0` (2026-12-03), both of the P6 gate's merges have landed: `p6-run` as `728799e` and
-`fix/diamond-export` as `8e96935`. `[[TBD: P7's date]]`
+P2 to P6 passed their gates: P2 and P3 at Entries 15 and 16, P4 on 2026-12-01 (Entry 17), P5
+on 2026-12-02 (Entry 19) and P6 on 2026-12-03 (Entry 21). The investigator ruled at each gate.
+Both of the P6 gate's merges landed in `main` before P7: `p6-run` as `728799e` and
+`fix/diamond-export` as `8e96935`. P7 ran on 2026-12-03 at `02175a0` on `main`; its one CPU row
+ended with exit 0 at 10:55:07Z (Entry 22). The scorecard was then computed once, the same day,
+at `6c99ac8` (Entry 22).
 
 ---
 
@@ -151,9 +162,11 @@ incidents 2 and 3), and it still matched `b53193c155ca` both times.
   - *The driver through P6.* The fingerprint, which includes the driver version, still matched
     the baseline before the P5 and P6 smokes (Entries 18, 20). After that, each queue launch
     and relaunch would have refused a changed driver (PF11), and all of them went ahead.
-  - *The kernel through P6.* No later entry reads the kernel. At the P4 gate the investigator
-    ruled out any system package update until P6 ended (D23, Entry 17).
-    `[[TBD: the kernel version at the end of P6]]`
+  - *The kernel through P6.* No later gate entry reads the kernel. At the P4 gate the
+    investigator ruled out any system package update until P6 ended (D23, Entry 17). The runs'
+    own records show that none happened: every attempt of P2–P6 records kernel 6.18.63_1 in its
+    run's `meta.json` (§D.1.3), the last P6 run (`p6-cifar100-b3-jepa-s2`, ended
+    2026-12-03T07:11:34Z) included, and every one of those runs records driver 595.112.07.
 - **The wall clock.** No NTP daemon runs on this laptop. We measured the clock offset against
   GitHub's `Date` header at the gates instead. The local clock read **320–329 s behind**
   between 2026-11-18 and 2026-11-20 (Entries 6–9, 14). The later readings show it drifting:
@@ -224,7 +237,7 @@ The ledger charges **wall time per attempt**. An attempt is one process start of
 `wall_s` is the attempt's `CLOCK_MONOTONIC` lifetime, so time spent suspended is excluded while
 work later lost to a crash is included. One exception: an attempt found dead at the next queue
 start is charged only up to its last write (incident 7 below). The rationale is that "spent"
-means GPU time that is gone, whether or not it produced a result (06 §8.1, D22).
+means GPU time that is gone, whether or not it produced a result (06 §8.1; closure register D22).
 
 A second meter, `cuda_gpu_s`, accumulates the CUDA-event time bracketing each training step:
 forward, backward, the optimizer step and the EMA update. That meter drives the compute
@@ -257,8 +270,8 @@ snapshots, checkpoint I/O, process start-up and the GPU evaluation stage.
 | Not charged | Why | Size |
 |---|---|---|
 | The μ pipeline (P0) | CPU only, float64, single-threaded | 0 GPU-h. `predict` took 16 min 4 s of CPU, and the full bitwise `verify` 15–18 min (Entry 6) |
-| The CPU evaluation stage (linear and kNN probe fits) | it runs in a separate CPU process with the GPU hidden. A CPU step must not hold the GPU slot | `[[TBD: total CPU-stage wall time from the status files]]` |
-| CPU queue rows (`p*-lrsel-*`, `p*-cap-*`, `p7-reeval`) | LR selection, compute-cap computation and the final re-evaluation are CPU-only. Their wall time goes to `status.json` and a `note` event, never to the GPU ledger | `[[TBD]]` |
+| The CPU evaluation stage (linear and kNN probe fits) | it runs in a separate CPU process with the GPU hidden. A CPU step must not hold the GPU slot | **1.677 h** (6,035 s) over 365 stages in P2–P6, summed from the `re_eval` notes in the runs' `events.jsonl` |
+| CPU queue rows (`p*-lrsel-*`, `p*-cap-*`, `p7-reeval`) | LR selection, compute-cap computation and the final re-evaluation are CPU-only. Their wall time goes to `status.json` and a `note` event, never to the GPU ledger | **22.7 s** over 73 rows: 48 `lrsel` rows, 24 `cap` rows and `p7-reeval` (8.0 s), summed from their `uncharged_row` notes |
 | Queue downtime, inter-run cooldowns, suspends | no attempt is alive, so nothing is metered | §D.4.4 lists the downtime |
 | CPU rehearsals | a CPU queue refuses to start against the real ledger, and needs a scratch one (06 §8.1) | 0 GPU-h |
 | **The attention-determinism diagnostic** (§D.3.5) | run by hand outside the queue, on 2026-11-21 from 21:52:55Z to 21:54:20Z | **85 s of GPU time (≈ 0.024 h), uncharged, disclosed here and in Entry 16** |
@@ -293,8 +306,10 @@ wall hours at `5b64eab`, the commit that recorded the P4 smoke, computed read-on
 | P4, SpeechCommands | 18.577 | 0.080 |
 | P5, tabular | 32.261 | 0.135 |
 | P6, the CIFAR-100 anchor | 7.084 | 0.070 (both smokes, the failed one included, §D.3.4) |
-| P7, the final evaluation sweep | not yet run; its queue is one uncharged CPU row (Entry 21) | — |
+| P7, the final evaluation sweep | 0: one uncharged CPU row, run on 2026-12-03 (Entry 22) | — |
 | **Grid total through P6** | **77.062 h of 300 (25.7 %)** | |
+| D26's GPU re-measurement for exploratory analysis E5, after the scorecard | 0.3040 (Entry 23; not in `results/budget.csv`) | — |
+| **Study total** | **77.366 h of 300 (25.8 %)** | |
 
 **How the P4–P6 rows are computed.** The ledger reports the cumulative spend at each phase gate:
 37.717 h at P4, 69.978 h at P5 and 77.062 h at P6 (Entries 17, 19, 21). Each phase's hours are
@@ -309,8 +324,13 @@ included) plus 0.070 h of smoke, sum to 0.001 h more than the difference. P5's h
 stopped on the plateau rule at epoch 30, and only seed 0 ran to the 200-epoch horizon (Entries
 20, 21).
 
-`[[TBD: the final total, if a later GPU run is charged: E5's re-measurement (at most 2 GPU-h,
-only if its log check flags cells) or amendment 2's held-out runs (only if its trigger holds)]]`
+**The final total.** One GPU run was charged after P6: D26's re-measurement of reading G for
+exploratory analysis E5, 1,094.32 GPU-s = 0.3040 GPU-h of the 2 GPU-h that D26 allowed (Entry
+23). It is recorded in Entry 23, not in `results/budget.csv`, whose categories have no
+exploratory row (Entry 23, controller ruling 2). Amendment 2's held-out runs did not run: their
+trigger needs H1, H2 and H5 to pass with the mediator chain held in every domain, and H1 was
+falsified (amendment 2 §4; Entry 23). The study's total is therefore 77.062 + 0.3040 = **77.366 GPU-h of
+the 300 GPU-h budget (25.8 %)**.
 
 **Projection against the plan.** G3 priced every run at its epoch cap, so its projection was
 deliberately conservative (the investigator's decision, closure Q7):
@@ -327,7 +347,8 @@ deliberately conservative (the investigator's decision, closure Q7):
 - No gate through P6 activated the degradation ladder: every projection was below 240 h, so the
   budget item read "no action" each time (Entries 17, 19, 21). The 77.062 h spent by the P6
   gate is 32.1 % of the 240 h working cap and 25.7 % of the 300 h budget.
-  `[[TBD: the final projection, if anything is charged after P6]]`
+- Nothing planned remained after P6, and the only later charge is D26's 0.3040 h. The final
+  total, 77.366 h, is 32.2 % of the 240 h working cap and 25.8 % of the 300 h budget.
 
 ---
 
@@ -346,10 +367,8 @@ reproduce our numbers":
    config, the seed rule and the step counter. A resumed run therefore consumes the identical
    stream (02 §7.2).
 3. **Cross-GPU-type reproducibility is not claimed.** Identical JEPA configurations have been
-   reported to move by up to 4 probe points between GPU types [arXiv:2609.32481, `xie2026jepa`]
-   `[[TBD: pin the section; the figure is from the project survey's full-text read, while the
-   abstract reports only GPU-matched comparisons ("19 points on the same kind of GPU")]]`. All
-   our numbers are single-GPU-type numbers.
+   reported to move by up to 4 probe points between GPU types [arXiv:2609.32481, `xie2026jepa`,
+   §4 and Appendix N]. All our numbers are single-GPU-type numbers.
 
 ### D.3.2 Seeding
 
@@ -774,7 +793,8 @@ projected the grid to ≈ 62 GB, which is above the halt line (06 §8.3, Flag 25
 - 13 `prev.pt` files, 1.66 GB (Entry 9);
 - the 184 checkpoints of the two P2 smoke attempts, **9.73 GB** (Entry 15);
 - the P3 smoke's 38 checkpoints, 2.16 GB (Entry 15);
-- the P4 smoke's checkpoints (`[[TBD: bytes; Entries 17–21 do not record them]]`);
+- the P4 smoke's checkpoints, under the same standing rule (Entry 16); no entry records their
+  size;
 - the P5 smoke's 74 checkpoints, 3.5 GB (Entry 18);
 - the passing P6 smoke's 28 checkpoints, 1.9 GB (Entry 20);
 - the failed P6 smoke's 20 checkpoints, 1.4 GB, at the P6 gate (Entry 21). The standing rule
@@ -871,9 +891,9 @@ four instruments:
    |---|---|---|---|---|---|
    | P2 | 108 | **0.979** | 1.233 | 1.810 | 0 / 0 |
    | P3 | 36 | **0.903** | 0.996 | 1.040 | 0 / 0 |
-   | P4 | 36 | **0.2455** (the halted row); 0.871 over the other 35 | 0.907 (the other 35) | 1.033 | 1 / `[[TBD]]` |
-   | P5 | 108 | **0.681** | 0.953 | 1.062 | 2 / `[[TBD]]` |
-   | P6 | 6 | **1.028** | 1.030 | 1.119 | 0 / `[[TBD]]` |
+   | P4 | 36 | **0.2455** (the halted row); 0.871 over the other 35 | 0.907 (the other 35) | 1.033 | 1 / 1 |
+   | P5 | 108 | **0.681** | 0.953 | 1.062 | 2 / 0 |
+   | P6 | 6 | **1.028** | 1.030 | 1.119 | 0 / 0 |
 
    A ratio above 1 means the run trained faster than its pilot reference. The halt is
    one-sided, so only the minimum matters for it.
@@ -886,15 +906,19 @@ four instruments:
      and 0.6814 (incidents 8 and 9). The 26 trained rows after the laptop's rear was raised ran
      at 1.023–1.054 (Entries 18, 19).
    - *P6.* All six checks passed, with no thermal event (Entries 20, 21).
-   - Entries 17–21 do not count the 60 % alerts of P4–P6, hence the placeholders; the one alert
-     they record is the halted P4 row's. Arm R, cap and LR-selection rows have no throughput
-     check, so the counts are of trained rows.
+   - Entries 17–21 do not count the 60 % alerts of P4–P6, so those counts are the
+     `throughput_alert` events in the runs' `events.jsonl`: one in P4, the halted row's (which
+     Entry 17 records), and none in P5 or P6. The same files hold one throughput check per
+     trained row, 36, 108 and 6, as in the table. Arm R, cap and LR-selection rows have no
+     throughput check, so the counts are of trained rows.
 
 **The cooldown rule.** If hardware slowdown persists for more than 10 min, the queue inserts a
 15-min idle gap between runs, never inside one. A pause inside a run would distort the GPU-seconds
 the compute matching reads. As of 2026-11-30 the rule had never fired, in agreement with the
-absence of hardware slowdown. P6 also ran with 0 % hardware slowdown (Entry 21).
-`[[TBD: P5; Entries 18 and 19 name only software slowdown]]` The cool-downs in P5 are a
+absence of hardware slowdown. P6 also ran with 0 % hardware slowdown (Entry 21). Entries 18
+and 19 name only software slowdown for P5, and the runs' records agree: none of the 11,556
+GPU-log samples of P5's 135 GPU runs shows hardware thermal slowdown (`gpu_log.csv`), and no
+P2–P6 run logged a cool-down request (`events.jsonl`). The cool-downs in P5 are a
 different mechanism: the investigator's ruling that each heat halt gets a cool-down (CPU below
 60 °C and GPU below 55 °C for 60 s) and then a relaunch, with no hold (Entries 18, 19; §D.4.4).
 The P6 smokes and launch likewise started only after a cool-down (Entries 19, 20).
@@ -916,7 +940,8 @@ expect Arm S to stop at different epochs, because its cap is measured GPU time (
 **The steps.** Run every Python command as
 `uv run --frozen --offline --no-sync python -I …` from the repository root.
 
-1. **Get the code at a frozen tag.** Clone the release `[[TBD: release URL and tag]]`. The
+1. **Get the code at a frozen tag.** Clone the release
+   `[[TBD: release URL and tag, set at submission (D13, not yet ruled)]]`. The
    freeze tags are `prereg-v1` (μ and the predictions) and `prereg-v1.1` (the grid). Then check
    `sha256sum -c prereg/MANIFEST-v1.1.sha256`. Its 138 lines must all read OK.
 2. **Build the environment.** Run `uv sync --frozen`. It installs Python 3.12 and
@@ -939,12 +964,15 @@ expect Arm S to stop at different epochs, because its cap is measured GPU time (
 7. **Watch and gate.** `tools/status.py` prints one line per row. `tools/gate_block.py` renders
    each phase gate's checklist from the records.
 
-**The expected cost.** 77.062 h of charged wall time through P6 (§D.2.3;
-`[[TBD: the final total]]`), in which no single run
-exceeds `[[TBD: longest run]]`. The calendar time at our rate was `[[TBD: grid start to P7
-end]]`, including the outages in §D.4.4.
+**The expected cost.** 77.062 h of charged wall time through P6, and 77.366 h with D26's
+re-measurement after it (§D.2.3). No single run exceeds 3.105 h: the longest,
+`p6-cifar100-b3-jepa-s0`, charged 11,176 s in one attempt (`results/budget.csv`). The calendar
+time at our rate was 12 days 15 h, from P2's queue launch on 2026-11-20 at 19:45:24Z (Entry 14)
+to the end of P7's row on 2026-12-03 at 10:55:07Z (Entry 22), both by the laptop's clock,
+including the outages in §D.4.4.
 
-**What we release.** `[[TBD]]`:
+**What we release.** `[[TBD: the release's place and form, set at submission (D13, not yet
+ruled)]]`:
 
 - the code at the freeze tags;
 - the frozen pre-registration with its manifests and GitHub receipts;
@@ -960,8 +988,8 @@ end]]`, including the outages in §D.4.4.
 
 - **It is an audit trail, not a brochure.** A pre-registered study's credibility rests on a
   reader being able to check that nothing moved after the data that could have moved it. So
-  every engineering number here points to the ledger entry or file it came from. Every number
-  the grid has not produced yet is a visible `[[TBD]]`, never a guess.
+  every engineering number here points to the ledger entry or file it came from. Where no
+  record exists (the P4 smoke's checkpoint bytes), the text says so instead of guessing.
 - **Failures are listed beside successes, on purpose.** The blind determinism check, the three
   smoke defects, the OOM kill the operator caused, and the 200-hour idle outage all
   appear. A reproducibility appendix that lists only what went right reads as advertising.
