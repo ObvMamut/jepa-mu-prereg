@@ -59,18 +59,25 @@ on the exact commit that will run it, and ends at a gate that checks completenes
 budget, throughput and the literature before the next phase may start.
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: The gate sequence of the study
     accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 to P6 ran this way, then the P7 evaluation sweep, then the scorecard, computed once.
 
-    P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
-    G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal re-bench"]
-    P1 --> G2["G2: pass"] --> G3["G3: grid at L0-A"] --> G4["G4: no scoop"]
-    G4 --> A1["amendment 1<br/>prereg-v1.1<br/>received 2026-11-20 19:50Z"]
-    A1 --> C2["env baseline,<br/>cohort 2"]
-    C2 --> PH["for each of P2…P6:<br/>smoke on the exact commit<br/>→ queue → phase gate"]
-    PH --> P7["P7: final evaluation<br/>sweep and audits"]
-    P7 --> SC["scorecard, computed once"]
+    subgraph gates[" "]
+        direction LR
+        P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
+        G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal<br/>re-bench"]
+        P1 --> G2["G2: pass"] --> G3["G3: grid<br/>at L0-A"] --> G4["G4: no scoop"]
+    end
+    subgraph grid[" "]
+        direction LR
+        A1["amendment 1<br/>prereg-v1.1<br/>received 2026-11-20 19:50Z"]
+        A1 --> C2["env baseline,<br/>cohort 2"]
+        C2 --> PH["for each of P2…P6:<br/>smoke on the exact commit<br/>→ queue → phase gate"]
+        PH --> P7["P7: final evaluation<br/>sweep and audits"]
+        P7 --> SC["scorecard, computed once"]
+    end
+    gates --> grid
 ```
 
 P2 to P6 passed their gates: P2 and P3 at Entries 15 and 16, P4 on 2026-12-01 (Entry 17), P5

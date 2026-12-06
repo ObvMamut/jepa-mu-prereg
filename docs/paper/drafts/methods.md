@@ -401,7 +401,7 @@ figure's boxes; §4.7.3 gives the details.
 
 ```mermaid
 flowchart LR
-    accTitle: The frozen mu pipeline
+    accTitle: The frozen μ pipeline
     accDescr: The data side turns a pinned train subsample of raw tokens and a pinned mask distribution into per-mode data factors r_k. The predictor side turns 64 pinned initialisation draws into per-mode predictor factors t_l. Each pair's product is compared strictly with 1, per draw, and the per-draw counts are averaged into the primary statistic and its secondaries, which are written as canonical JSON and hashed.
 
     X["train subsample, raw tokens<br/>n = min(n_train, 20,000)<br/>uncentred Σ (float64)"] --> DS["Σ₁₁ = Σ ⊙ P, Σ_X1 = Σ·diag(ρ)<br/>eigh → a_k, v_k; c_k = v_kᵀΣ_X1v_k<br/>r_k = |c_k| / a_k"]

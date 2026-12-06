@@ -153,9 +153,8 @@ and reused it (Entries 15, 16).
 
 ```mermaid
 gantt
-    accTitle: Freezes, receipts and grid phases, 18 to 22 November 2026
+    accTitle: Freezes, receipts and the first grid phases, 18 to 21 November 2026 (UTC)
     accDescr: P0 computes mu on the CPU on 18 November and prereg-v1 is tagged and received by GitHub that evening. The P1 pilot runs on the GPU from the evening of 19 November to the early morning of 20 November. G3 freezes the grid at midday on 20 November, prereg-v1.1 is tagged mid-afternoon, the P2 smoke runs in the evening, and GitHub receives the amendment just before the P2 queue's first row. P2 and P3 then run, each closed by a phase gate on 21 November.
-    title Freezes, receipts and the first grid phases (UTC)
     dateFormat YYYY-MM-DD HH:mm
     axisFormat %d %b %Hh
     section Stage A

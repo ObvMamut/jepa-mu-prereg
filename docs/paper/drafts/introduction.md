@@ -329,7 +329,7 @@ flowchart TB
         T0["P0: μ for 77 cells<br/>2026-11-18"] --> T1["G1: prereg-v1 tagged,<br/>pushed, receipt recorded<br/>2026-11-18"]
         T1 --> T2["P1 pilot: first<br/>GPU training run<br/>2026-11-19"]
         T2 --> T3["G2, G3 + amendment 1<br/>(prereg-v1.1), G4<br/>2026-11-20"]
-        T3 --> T4["P2–P7: grid and probes<br/>2026-11-20 → 2026-12-03"]
+        T3 --> T4["P2–P7: grid, anchor (P6)<br/>and probes<br/>2026-11-20 → 2026-12-03"]
     end
 
     design ~~~ tl
