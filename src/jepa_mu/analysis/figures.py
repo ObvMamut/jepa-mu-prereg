@@ -1844,16 +1844,17 @@ def _f6_tex(ex: Exports, shares: Table, order: Table) -> Figure:
 
 
 CAPTION_F7 = (
-    r"$\mu$ against the trivial controls (H5, secondary). For each control, the paired-bootstrap "
-    r"$\Delta\rho = \rho_{\mathrm{pooled}}(\mu) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$ "
+    r"The count $|U|$ against the trivial controls (H5, secondary). For each control, the "
+    r"paired-bootstrap "
+    r"$\Delta\rho = \rho_{\mathrm{pooled}}(|U|) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$ "
     rf"(dot) and its one-sided {100 - H5_BOUND_PCTL:g}\% lower bound (the "
     rf"{H5_BOUND_PCTL:g}th percentile; left whisker end). Solid line: 0; dashed line: the "
     rf"pre-registered margin {H5_MARGIN:.2f}. H5 passes only if every control has "
     rf"$\Delta\hat\rho \ge {H5_MARGIN:.2f}$ with its bound above 0; a control whose bound is "
-    r"at or below 0 ties or beats $\mu$ and falsifies H5, which for the one-epoch slope (C6) "
-    r"retracts the `before any training' framing. A domain where a control is constant is "
-    r"dropped for both $\mu$ and that control, and a bound left undefined by discarded "
-    r"replicates is noted (at right)."
+    r"at or below 0 falsifies H5, since $|U|$ is then not shown to beat it; for the one-epoch "
+    r"slope (control C6) the pre-registration then withdraws the `before any training' "
+    r"framing. A domain where a control is constant is dropped for both $|U|$ and that "
+    r"control, and a bound left undefined by discarded replicates is noted (at right)."
 )
 
 
@@ -1880,7 +1881,7 @@ def _f7_tex(ex: Exports, t: Table) -> Figure:
 \begin{{axis}}[jf, width=0.62\linewidth, height=4.6cm, y dir=reverse, ymin=-0.6, ymax={_num(len(recs) - 0.4)},
   xmin={_num(lo)}, xmax={_num(hi)}, ytick={{{_ticks(range(len(recs)))}}},
   yticklabels={{{_labels([CONTROL_NAME[r["control"]] for r in recs])}}},
-  xlabel={{$\Delta\rho = \rho_{{\mathrm{{pooled}}}}(\mu) - |\rho_{{\mathrm{{pooled}}}}(\mathrm{{control}})|$}}]
+  xlabel={{$\Delta\rho = \rho_{{\mathrm{{pooled}}}}(|U|) - |\rho_{{\mathrm{{pooled}}}}(\mathrm{{control}})|$}}]
 \jfvline{{jf zero}}{{0}}
 \jfvline{{jf bar}}{{{_num(H5_MARGIN)}}}
 \addplot[forget plot, jf dot, error bars/x dir=minus, error bars/x explicit, error bars/error mark=|,
@@ -1905,7 +1906,7 @@ CAPTION_F8 = (
     r"where anchor OK was evaluated (anchor OK asks whether every lower bound is above 0); an "
     r"anchor without a slope, and the reason anchor OK is not evaluated when it is not, are "
     r"noted below. Evidence that the code implements its specification comes from the oracle "
-    r"comparison and the clean-room audits (App. D), not from this figure."
+    r"comparison (\S 4.2.1) and the clean-room audits (App.~A.9.2), not from this figure."
 )
 
 
