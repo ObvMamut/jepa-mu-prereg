@@ -97,7 +97,7 @@ sweep of 2026-12-03, gate ledger Entry 21).
 > pre-registration a positive result is claimed only when both pass, so the result is reported as
 > mixed. At the pre-registered checkpoints, JEPA's frozen-probe benefit was negative in 23 of 24
 > cells, including all 19 sign-resolvable cells. H2 was underpowered: in every domain the
-> resolvable cells shared one sign, so no domain could be scored and we make no sign claim. The
+> resolvable cells shared one sign, so no domain could be scored and we make no sign-prediction claim. The
 > first mediator link failed in time series, audio and tabular: |U| did not rank realised early
 > collapse there. The CIFAR-100 anchor check also did not pass, so a wrong instrument, a theory
 > that does not transport and an implementation fault remain open. Backbone × dataset

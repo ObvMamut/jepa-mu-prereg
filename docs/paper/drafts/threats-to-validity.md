@@ -368,9 +368,9 @@ Three consequences follow, and none depends on the sign of any result:
 - The fixed-horizon read is ladder item 3, so a budget emergency could have dropped it (05 §5.6).
   The ladder was never activated: no phase gate projected the study above 240 GPU-h (Entries
   15–17, 19 and 21), and Δ_fix is available for all 24 cells (§5.1).
-- How many runs the rule reads early is now known: Arm P's e\* fell inside or at the end of
-  warm-up in 45 of 72 runs (17 cells with at least one such seed, 13 with all three; exploratory
-  analysis E2a, Appendix C). How much this moves each cell's Δ is not: the fixed-horizon read has
+- How many runs the rule reads early is known from exploratory analysis E2a: Arm P's e\* fell
+  inside or at the end of warm-up in 45 of 72 runs (17 cells with at least one such seed, 13 with
+  all three; Appendix C). How much this moves each cell's Δ is not: the fixed-horizon read has
   one seed and is asymmetric (threat I3). One cell crossed the trigger in P2, and none in P3.
   In P4 one more did, `sc35__b1`, where the validation-loss minimum of two of the three Arm P
   seeds fell inside the 4-epoch warm-up; the review again found no bug and recorded the fact
@@ -618,8 +618,10 @@ residuals (Methods §4.2.2, §4.2.4; the values in §4.7.3):
 **Not covered.**
 
 - **If L1 fails, or H1 or H2 does not pass,** this design cannot tell "the init-time estimator is
-  the wrong instrument here" from "the theory does not transport here". The paper says both, and
-  the mediator chain can say which link failed, not why.
+  the wrong instrument here" from "the theory does not transport here". The paper gives both as
+  H4's pre-registered reading; with anchor OK false, as here, the tree adopts neither, and an
+  implementation fault is not made less likely (§5.4.1). The mediator chain can say which link
+  failed, not why.
 - **If H1 or H2 passes,** the success may reflect dimension more than stability, in every domain
   and not only in saturated cells. A product of two dimension counts could beat each one alone,
   so an H5 pass against controls C4 and C5 does not separate stability from dimension. H5's
@@ -660,8 +662,8 @@ No fine-tuning endpoint is measured.
 - The attentive deltas are context, never an input to H1–H5. They are also ladder item 2, the
   second thing the ladder would have cut. The ladder was never activated (threat I2), so they
   are reported for every domain (Appendix C).
-- The realised attentive-minus-linear gap on Arm P is 4.1683 points in time series, 28.5671 in
-  audio and 3.6959 in tabular (Appendix C); with no Arm S counterpart, it bears on what the linear
+- The attentive-minus-linear gap at Arm P seed 0's primary checkpoint averages 4.1683 points in
+  time series, 28.5671 in audio and 3.6959 in tabular (one seed; Appendix C); with no Arm S counterpart, it bears on what the linear
   probe reads, not on Δ.
 
 ### C3. Benefit is measured against a specific Arm S

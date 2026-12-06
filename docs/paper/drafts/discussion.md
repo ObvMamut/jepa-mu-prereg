@@ -399,9 +399,8 @@ there the count tends to order the realised early-rank slopes in reverse. It is 
 between the two readings.
 
 The CIFAR-100 anchor cells did not both show the early rank growth of the theory's home regime
-(§5.4.1). The pre-registered tree therefore does not read the failure as a
-theory-scoping null, although H4's own verdict word is one (§5.4), and we report it as H4's
-verdict only. The anchors also do not make an
+(§5.4.1). §5.4 prints H4's label for these domains, "theory-scoping null"; without anchor OK
+the tree does not adopt it as a reading, and we report it as H4's verdict only. The anchors also do not make an
 implementation fault less likely: the evidence for the implementation rests on the oracle
 comparison and the re-implementations alone.
 
@@ -496,16 +495,18 @@ primary checkpoint. In the four cells, Arm S's validation top-1 at the earlier c
 0.0267–0.1343 points below its recorded primary's (Appendix C); a proxy is not a Δ.
 E5 never changes a verdict and never replaces the primary Δ. Exploratory analysis E2's
 fixed-horizon re-reads of L2 and of the comparison with control C6 are single-seed, descriptive
-reads (by E2b's pre-declared readings, the fixed horizon reads a stronger L2 link in audio and
-tabular, and "control C6 looks stronger at the fixed horizon", δ_C6 = -0.5509; Appendix C), and
+reads (by E2b's pre-declared readings, L2 is higher at the fixed horizon in audio, -0.3143
+against -0.9429, and in tabular, 0.5667 against 0.0167, which the rule calls a stronger link; and
+"control C6 looks stronger at the fixed horizon", δ_C6 = -0.5509; Appendix C), and
 H4's and H5's verdicts stand as computed.
 
 **Where Arm P was read (exploratory, descriptive).** The sign in §5.1 is the sign at the
 pre-registered checkpoints. Arm P's primary checkpoint fell inside or at the end of the
 learning-rate warm-up in 45 of 72 runs, and in all three seeds of 13 of the 24 cells (exploratory
-analysis E2a); there the plateau rule fired at the earliest epoch it allows (Methods §4.3.3). The
-pre-registered fixed-horizon read Δ_fix is above Δ in 22 of 24 cells and positive in 5 (Appendix
-C), but it rests on one seed and sets an annealed Arm P against un-annealed Arm S primaries
+analysis E2a; Arm S's checkpoint, chosen by validation accuracy, did so in 22 of 120 runs); there
+the plateau rule fired at the earliest epoch it allows (Methods §4.3.3). The
+pre-registered fixed-horizon read Δ_fix is above Δ in 22 of 24 cells, but still negative in 19 and
+positive in 5 (Appendix C); it rests on one seed and sets an annealed Arm P against un-annealed Arm S primaries
 (threats I3, S4). Arm P's mean probe accuracy is below its cell's random-initialisation floor in
 11 of 24 cells (Figure F2b; Appendix B). These describe what the endpoint read. No pre-registered
 analysis separates the checkpoint rule from the objective, so we attribute the negative Δ to
@@ -559,8 +560,9 @@ readings, as built, to choose backbones in the domains where they failed.
    domain-fit accounts proposed so far [arXiv:2603.22649; arXiv:2609.35473†] are untouched.
 6. **It does not say whether JEPA pretraining helps.** The grid itself reports, cell by cell, the
    sign at the pre-registered checkpoints: Arm P was below Arm S in all 19 sign-resolvable cells,
-   and seed noise left the sign open in the other 5 (§5.1). Whether that holds at other checkpoints
-   is not tested (§6.3; threat I2).
+   and seed noise left the sign open in the other 5 (§5.1). No other checkpoint was tested; at the
+   one other pre-registered read, the single-seed fixed horizon, Δ_fix is negative in 19 cells and
+   positive in 5 (§6.3; threat I2).
 
 **What stands under every outcome.** We release the following, so that any result can be checked
 and built on:

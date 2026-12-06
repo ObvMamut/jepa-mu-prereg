@@ -610,7 +610,7 @@ There are four.
   "before any training" headline. It adds the pre-registration's own reading of "ties or beats"
   as "not shown to beat". It does not make the pre-registration's third consequence of one-epoch
   parity, that "collapse diagnostics, not the a-priori theory, carry the predictive power"
-  (prereg §5 H5), because that would be false here: control C6's pooled |ρ| with benefit is
+  (prereg §5 H5), because the data do not support it here: control C6's pooled |ρ| with benefit is
   0.0223 (H1's ρ_pooled minus Δρ̂, 0.2089 − 0.1866), and §5.6 says so. A first version of the
   sentence also said that "the data do not show control C6 ranking benefit as well as |U|"; that
   clause compared the two in |U|'s favour, which no test did, and it was deleted. The deviation was
@@ -645,14 +645,17 @@ two whole-paper reviews of the assembled draft:
     implementation fault is not made less likely. The abstract adds "The CIFAR-100 anchor check
     also did not pass, so a wrong instrument, a theory that does not transport and an
     implementation fault remain open." §7's summary row for threat C1 adds that, with anchor OK
-    false, a null cannot be separated from an implementation fault either. §1's paragraph on what
+    false, a null cannot be separated from an implementation fault either, and threat C1's body,
+    which said "The paper says both", now gives both causes as H4's pre-registered reading, which
+    the tree does not adopt here. §1's paragraph on what
     each outcome would mean now says that a first-link failure is a scoping result only "if the
     anchor check passes", as the tree's row 1 requires.
   - **"Theory-scoping null", in Methods Table 4, §6.2 and §8.** §5.4 prints H4's verdict word,
     "returns a theory-scoping null", while §5.4.1 and the tree withhold the tree row of that name.
     Table 4's H4 row now glosses the label: the paper reads it as "the theory does not transport
-    there" only under tree row 1, which needs anchor OK. §6.2 adds "although H4's own verdict word
-    is one (§5.4)", and §8 reports the failure "as H4's verdict only, not as the tree's scoping
+    there" only under tree row 1, which needs anchor OK. §6.2 says that §5.4 prints H4's label for
+    these domains, "theory-scoping null", and that without anchor OK the tree does not adopt it as
+    a reading, and §8 reports the failure "as H4's verdict only, not as the tree's scoping
     result". §5 is unchanged.
   - **Why H2 is underpowered, in the abstract, §1, §6.4 and §8.** In the abstract and §1 the
     pre-written sentence gave only the counts ("19 of 24 cells resolvable, 0 domains scored"); in
@@ -701,7 +704,9 @@ two whole-paper reviews of the assembled draft:
     the paper's wording for the one-epoch reframe. The paper states the reframe in H5's own terms
     instead.
   - **Labels.** In §A.3, "C2" became "change C2 of prereg §15 C", which is neither control C2 nor
-    threat C2. The captions of Figures F3 and F5 write the count |U|, not μ. §A.8 now says where
+    threat C2. The captions and axes of Figures F3 and F5 write the count |U|, not μ. The
+    abstract's "we make no sign claim" became "no sign-prediction claim", because it follows the
+    sentence that states the sign. §A.8 now says where
     the one branch number in the text appears. In the diagrams: Figure F1's last timeline box
     read "P2–P7: grid and probes", although P6 is the CIFAR-100 anchor, outside the grid, and it
     now reads "grid, anchor (P6) and probes"; the chart in §A.1.3 was titled "to 22 November",
@@ -712,27 +717,31 @@ two whole-paper reviews of the assembled draft:
     §1 and §8, and in §6.2's "For practitioners"; each says that it is the sign at the
     pre-registered checkpoints.
   - **Where Arm P was read.** The paper's own pre-declared outputs give the context of that sign,
-    and it is now stated: in §1, that Arm P's checkpoint fell inside or at the end of its
-    learning-rate warm-up in 45 of 72 runs; in §6.3, a paragraph labelled exploratory and
-    descriptive (exploratory analysis E2a's counts; Δ_fix above Δ in 22 of 24 cells and positive
-    in 5; Arm P below its cell's random-initialisation floor in 11 of 24), which attributes the
-    negative Δ to neither the checkpoint rule nor the objective; in threat I2, the realised count
+    and it is now stated, with the counts on both sides: in §1, that Arm P's checkpoint fell inside
+    or at the end of its learning-rate warm-up in 45 of 72 runs, and that no pre-registered
+    analysis separates that rule from the objective, so the negative sign is attributed to
+    neither; in §6.3, a paragraph labelled exploratory and descriptive (exploratory analysis E2a's
+    counts for both arms, Arm S's 22 of 120 beside Arm P's 45 of 72; Δ_fix above Δ in 22 of 24
+    cells, but still negative in 19 and positive in 5; Arm P below its cell's
+    random-initialisation floor in 11 of 24), which attributes the negative Δ to neither the
+    checkpoint rule nor the objective; in §6.4, that at the one other pre-registered read Δ_fix is
+    negative in 19 cells and positive in 5; in threat I2, the realised count
     in place of "How many cells are affected is not known"; and in Appendix B, a second table of
     per-arm accuracies and floors, so that the floor count can be checked.
   - **H5 in the Discussion (§6.2).** The resolved headline block had no H5 sentence. The added
     one uses the pre-written per-control wording, with control C6's point estimate.
   - **One paragraph on the exploratory analyses (§6.3).** It restates only the reading rules that
     `docs/paper/exploratory-plan.md` fixed before any result, with numbers from Appendix C. It
-    now also quotes exploratory analysis E2b's pre-declared readings, including "control C6
-    looks stronger at the fixed horizon" with δ_C6 = −0.5509, as a single-seed, fixed-horizon,
+    now also quotes exploratory analysis E2b's pre-declared readings, with the L2 values at both
+    checkpoints and "control C6 looks stronger at the fixed horizon" with δ_C6 = −0.5509, as a single-seed, fixed-horizon,
     exploratory read and not as H5's verdict.
   - **Why H2 was not decided by noise, in §1 and §6.2.** After the pre-registered forecast, §1
     and §6.2 add that here H2 was underpowered for a different reason: 19 cells resolved, all
     with one sign. §6.2's three paragraphs on known risks to H2 (the pretrained arm's seed
     variance, tabular noise, the audio spread) each add that the risk did not decide H2 here.
   - **Context.** §6.2 adds that the tabular interval of the first link lies wholly below 0.
-    Threat C2 adds the realised attentive-minus-linear gaps. Methods §4.1.1 defines the cell
-    identifiers. The caption of Figure F2 adds that the d interval is not the resolvability test.
+    Threat C2 adds the attentive-minus-linear gaps at Arm P seed 0's primary checkpoint. Methods §4.1.1 defines the cell
+    identifiers, and §3.4 names its first one in words. The caption of Figure F2 adds that the d interval is not the resolvability test.
 - **Two removals.** The abstract printed "the results are mixed" twice. Its second sentence, from
   the headline block, was dropped. And when the review fixes took the abstract over its 250-word
   budget, the abstract draft's own pre-declared overflow step (c) shortened the release sentence
