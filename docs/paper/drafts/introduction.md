@@ -242,11 +242,13 @@ cells, including all 19 sign-resolvable cells. H2 was declared underpowered: no 
 scored, because in every domain the sign-resolvable cells all had the same sign, so balanced
 accuracy was undefined and each domain was excluded (edge rule). We therefore make no sign-accuracy
 claim of any kind. The pre-registration forecast this outcome as likely unless benefits were about
-3 points or more in most cells of at least two domains.
+3 points or more in most cells of at least two domains. Here it was underpowered for a different
+reason: 19 cells resolved, all with one sign (§5.3).
 
 The first link failed in time series, audio and tabular: there, |U| at initialisation did not rank
-the realised early collapse. The initialisation-time estimator or the theory does not transport
-there, and the design cannot say which. The CIFAR-100 anchor cells did not both show the early rank
+the realised early collapse. H4's pre-registered reading of such a failure is a scoping null:
+the theory, or our initialisation-time estimator, does not transport there, and the design cannot
+say which. The CIFAR-100 anchor cells did not both show the early rank
 growth of the theory's home regime, so the pre-registered tree does not read the failure as a
 theory-scoping null, and the anchors do not make an implementation fault less likely.
 

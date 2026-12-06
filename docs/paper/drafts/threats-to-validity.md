@@ -75,7 +75,7 @@ table in Methods §3.
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
 | I5 | Single-GPU, non-bitwise risk | an attention bitwise diagnostic; resume tests; the capture fix | within-process, one-step evidence; the claim is same-machine only |
 | I6 | Mid-study fixes to the instrument | test-first fixes, each recorded in the ledger | classified by people who had seen the interims |
-| C1 | μ at initialisation, not after equilibration; dimension and saturation; one data-side draw | a scoped claim; the trigger rule; the equilibrium readout; pre-declared exploratory comparisons | a null cannot separate "wrong instrument" from "no transport"; a success cannot separate stability from dimension |
+| C1 | μ at initialisation, not after equilibration; dimension and saturation; one data-side draw | a scoped claim; the trigger rule; the equilibrium readout; pre-declared exploratory comparisons | a null cannot separate "wrong instrument" from "no transport"; with anchor OK false, nor from an implementation fault (§5.4.1); a success cannot separate stability from dimension |
 | C2 | Benefit is defined by a probe | kNN and attentive context; a pinned protocol | no fine-tuning endpoint |
 | C3 | Benefit is measured against a specific Arm S | equal tuning; the same schedule; the Arm R floor | no augmentation, and a 2-point LR sweep |
 | C4 | Backbone and predictor are entangled | side-ablated μ controls | no full factorial; μ's two backbone orderings disagree |

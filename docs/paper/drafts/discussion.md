@@ -328,9 +328,11 @@ count should rank how fast the representations' rank grows early in training. It
 three domains, time series, audio and tabular (§5.4): there the initialisation-time count, as
 estimated here, does not rank the realised early collapse.
 
-Two readings fit, and the design cannot separate them. Either the theory does not transport to
-these substrates, or the initialisation-time estimator is the wrong instrument there. The second
-reading has specific support:
+H4's pre-registered reading names two causes, and the design cannot separate them: either the
+theory does not transport to these substrates, or the initialisation-time estimator is the wrong
+instrument there. Because the anchor check did not pass (below), the tree does not adopt that
+reading, and an implementation fault stays open beside both. Within the reading, the second cause
+has specific support:
 
 - **The source's own scope.** It validates the initialisation-time quantity's link to rank on
   tabular data only. For images it calls the quantity null and measures its mediator after the
@@ -369,7 +371,8 @@ most specific target for follow-up work. It is not a verdict between the two rea
 
 The CIFAR-100 anchor cells did not both show the early rank growth of the theory's home regime
 (§5.4.1). The pre-registered tree therefore does not read the failure as a
-theory-scoping null, and we report it as H4's verdict only. The anchors also do not make an
+theory-scoping null, although H4's own verdict word is one (§5.4), and we report it as H4's
+verdict only. The anchors also do not make an
 implementation fault less likely: the evidence for the implementation rests on the oracle
 comparison and the re-implementations alone.
 
