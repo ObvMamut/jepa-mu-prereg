@@ -1238,8 +1238,9 @@ $$
 - **The tree is flat.** Each row reads its verdict fields directly, and rows can co-occur: row 3
   does not read L1 or L2, so it can hold together with row 1 or row 2. Row 4 fires for any H5 that
   does not pass, falsified or not supported, and its label names the control or controls that
-  decided H5; the paper uses the one-epoch reframe ("the one-epoch diagnostic ties
-  $\lvert U\rvert$") only when control C6 is among them. The abstract claims a positive result only
+  decided H5; the paper uses the one-epoch reframe only when control C6 is among them, and then
+  states it in H5's own terms, with Δρ̂ and its bound, rather than in the label's word "ties"
+  (§5.6). The abstract claims a positive result only
   if H1 and H2 both pass. <!-- CODE NOTE: A3 (H1 pass), A4 (H2 exclusion order), B3 (tree row 4 label): aligned on branch fix/analysis-prereg at 456537e, merged after the P4 gate (Entry 18); see §4.8.2 -->
 
 #### 4.6.4 Where amendment 1 reads the prereg-v1 text differently
