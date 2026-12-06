@@ -1,42 +1,98 @@
 # Draft — §6 Discussion
 
-**Status.** Drafted 2026-11-30, while phase P4 of the training grid is running. **The verdicts of
-H1–H5 are not known, and nothing below reports one.** No benefit estimate, correlation or sign
-from the grid appears here, including from the read-only interim reports (`results/interim/`),
-which stay powerless. Every number the final grid will supply is a placeholder `[[TBD: …]]`.
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft, which is pushed at `6c99ac8`
+and stays in git history as the record of what was written before the data. The verdicts are now
+known (`results/scorecard.md`, final run of 2026-12-03), and §6.2 keeps only the framing the
+decision tree resolved to (results template §11, "the framing the tree resolves to"):
 
-Revised again the same day (task A4), still before any result: under B1 with the chain held, the
-gauge now needs the pre-registered held-out confirmation to pass, and a failed or unrun
-confirmation has its own paragraph (the investigator's rulings 1 and 3,
-`pre-result-rulings-2026-11-30.md`). The C6 parity sentences say "matched or beat", since a
-falsifying bound covers both.
+- **the headline B6, "if neither"**: H1 falsified and H2 underpowered (tree row 5);
+- **B7, "if scoring only"**: 19 of 24 cells sign-resolvable (12 needed), but 0 domains scored (2
+  needed), because the edge rule excluded all three;
+- **B3, "if anchor not OK"**, in time series, audio and tabular: L1 fails in each, and anchor OK
+  is no, so tree row 1 does not hold;
+- **B5**: the grid is interaction-dominated (tree row 6).
 
-Revised the same day (wave 3), before any result:
+**Sources of the filled placeholders.** Every number is copied as printed; none is recomputed.
 
-- §6.2 now follows the layered framings of `docs/paper/branch-map-v2.md`, which are derived from
-  the verdict code. The eight uncovered blocks (U1–U8) are resolved into those framings.
-- Review r2's items F1, F2, O2, W1, W2 and W4 are applied, together with the coordinator's
-  dimension fact.
-- The reviser read no interim report and no result value.
+- `results/scorecard.md`:
+  - the H1 and H2 verdict words (Verdicts table);
+  - H2's 19 resolvable cells and its three "excluded (edge)" domains (H2 section);
+  - the sign of each resolvable cell (Signs and resolvability: all 19 are "−");
+  - H3's interaction share, 0.7797, with its 95 % CI [0.3265, 1.0000] (H3 table, row `sigma2_bc`);
+  - the anchor CIs behind "did not both show" (Anchor OK table: `cifar100__b1` [-0.9907, 0.0264],
+    `cifar100__b3` [0.1445, 3.6773]).
+- `docs/paper/drafts/results.md`: §5.3, §5.4 and §5.4.1, and its Appendix C part (pointers only).
+- `results/gate-ledger.md`, Entry 21: the most recent scoop sweep (3 December 2026, ruled clean).
+- `git log` of `docs/paper/outline.md` and `docs/paper/branch-map-v2.md`: the claim table was
+  last edited in `8febd16`, on 30 November 2026, when the investigator's pre-result rulings were
+  applied.
+- Pointers only: `research/question/experiment-design.md` §10 (the risk register) and Methods
+  §4.2.5 (the equilibrium readout).
 
-**How to assemble it at M7.**
+The two added passages (D5, D6 below) take their numbers from the same sources:
+- D5 uses the scorecard's H5 table: control C6 has Δρ̂ 0.1866 with a 90% bound of -0.0909; the
+  deciding controls are C1, C2, C3, C5 and C6.
+- D6 uses `results.md`'s Appendix C part:
+  - E1: Δρ̂_E1 -0.0520, with a bound of -0.0682;
+  - E5: the four cells where an Arm S final's checkpoint moves, and reading G's 30 checkpoints and
+    63 runs.
 
-- §6.1, §6.3, §6.4 and §6.5 hold under every outcome. A sentence inside them that needs a
-  particular framing is marked with it.
-- §6.2 opens with a shared paragraph. After it, keep, in this order:
-  1. exactly one headline block (B1, B2 or B6), with every conditional under it that holds;
-  2. the B7 block and its conditionals, if H2 was declared underpowered;
-  3. one chain block for each kind of per-domain clause that holds in some domain (B3, B4 or B0),
-     naming its domains, with its conditionals. There is none if the chain held in every domain;
-  4. exactly one H3 block (B9, B5 or B8).
-- Every block opens with `<!-- B# -->` and closes with `<!-- /B# -->`. A variant is a
-  conditional, `<!-- B#, if … -->`. Delete the blocks that did not happen and every marker.
-- Every block is written to stand beside every block of the other layers, so no splice
-  sentences are needed.
+The pre-result draft's only exploratory slot, E1's estimate, sat in the dropped B1 block.
+
+**Framing deviations at assembly.** Four pre-result sentences were false or self-contradictory for
+this outcome. Each was changed minimally to a true sentence (D1–D4), and two passages were added
+(D5, D6). The controller accepted all six on 2026-12-06 (Appendix A.4.7; gate ledger Entry 24):
+
+1. §6.1: "during the last training phase" became "during phase P4 of the training grid" (P5 and P6
+   trained after 30 November).
+2. §6.2, B6 "if neither": "this is weak evidence of absence at moderate effect sizes" became "H1's
+   failure is weak evidence of absence at moderate effect sizes, and an underpowered H2 is no
+   evidence at all about sign prediction". Beside B7, the old sentence was a claim against f.
+3. §6.2, B3 "if anchor not OK": the placeholder's "did not show" became "did not both show",
+   because `cifar100__b3`'s slope interval lies above 0 and only `cifar100__b1`'s reaches 0.
+4. §6.4, item 4: "It is a statement about the design's resolution" became "It is a statement about
+   what the design could score". 19 of 24 cells resolved; H2 failed to score because every
+   resolvable cell in each domain had the same sign.
+5. §6.2, added: "The count against the controls", H5's verdict in the branch map's per-control
+   wording, with control C6's point estimate (R-C6), from §5.6. The resolved headline, B6 "if
+   neither", has no H5 sentence of its own.
+6. §6.3, added: "Exploratory analyses (Appendix C)", one paragraph that restates the reading rules
+   `exploratory-plan.md` fixed before any result for E1 (l.245, l.291–296), E5 (l.720–725) and E2
+   (l.401–406), with numbers copied from `results.md`'s Appendix C part.
+
+**How it was assembled.**
+
+- §6.1, §6.3, §6.4 and §6.5 are kept whole. §6.5's list of outcome-specific work keeps the items of
+  B3, B5 and B7.
+- §6.2 keeps, in order:
+  1. the shared paragraph;
+  2. B6, then B6 "if neither H1 nor H2 passed";
+  3. B7, then B7 "if tabular could not be scored" and B7 "if audio could not be scored";
+  4. B3, then B3 "if audio is among the failing domains", B3 "if tabular is among the failing
+     domains" and B3 "if anchor OK is false or could not be evaluated";
+  5. the added H5 paragraph (D5);
+  6. B5.
+- §6.3 carries the added exploratory paragraph (D6), after the equilibrium-readout paragraph.
+- Dropped as untaken:
+  - B1 and its four conditionals;
+  - B2 and its five conditionals;
+  - B6 "rank only", "sign only", and "neither passed and both links held";
+  - B7's two "fewer than 12 cells resolved" conditionals;
+  - B3 "if anchor OK" and B3 "if H1 or H2 passed";
+  - B4 and B0, each with its conditionals;
+  - B9, and B8 with its conditional.
+- Every marker was removed, so `--branch all` and `--branch B6,B7,B3,B5` typeset the same text.
+
+**Before the results.** Drafted 2026-11-30 during phase P4, and revised twice the same day, still
+before any result: wave 3 put §6.2 into the layered framings of `docs/paper/branch-map-v2.md` and
+applied review r2's items F1, F2, O2, W1, W2 and W4 and the dimension fact; task A4 applied the
+investigator's rulings 1 and 3 (`pre-result-rulings-2026-11-30.md`). No reviser read an interim
+report or a result value.
 
 **Labels.**
 
-- Framing labels (B0–B9, defined in `branch-map-v2.md`) appear only in markers.
+- Framing labels (B0–B9, defined in `branch-map-v2.md`) appear only in these notes; the paper text
+  has none.
 - Backbone families are named in the paper text (the Transformer, the convolutional network, the
   MLP-Mixer), because the specs call them B1–B3.
 - The text writes "control C1" … "control C6" for H5's controls, "threat C1" … "threat C7" and
@@ -52,8 +108,8 @@ Revised the same day (wave 3), before any result:
 
 "μ" alone names the theory's quantity, never a tested statistic.
 
-**Facts used, none of them outcomes.** These were filed or computed before any training result,
-and they are in Methods, §7 or `exploratory-plan.md`:
+**Facts used that were fixed before any result.** These were filed or computed before any
+training result, and they are in Methods, §7 or `exploratory-plan.md`:
 
 - the saturation count, 10 of 24 primary cells (Methods §3.4);
 - the dimension fact: within every domain, |U| and the mode dimension n_data · n_pred order no
@@ -68,19 +124,21 @@ and they are in Methods, §7 or `exploratory-plan.md`:
 - exploratory analysis E3's data-side re-draw (threat C1);
 - the pre-registered power statements (`04-evaluation.md` §7.7).
 
-No numeral in this draft comes from a grid run.
+The only numerals from the results are those listed under "Sources" above.
 
 **Citation provenance.** House style `[arXiv:ID, bibkey]`. Every ID is already cited, verified, in
 `introduction.md` or `related-work.md`, and none is new. All were re-fetched from the arXiv Atom
 API in one `id_list` request on 2026-11-30 at 09:57Z. Each fetched title matches, and 2610.02344
-is still v1. 2609.35473 (†) is used only as the introduction uses it.
+is still v1. 2609.35473 (†) is used only as the introduction uses it. M7 added no citation. The
+dropped blocks took three citations with them: `wang2026rank`, `rabby2026graph` and
+`gupta2026joint`.
 
-### Reading aid (not a paper figure): how §6.2 is assembled
+### Reading aid (not a paper figure): how §6.2 was assembled
 
 ```mermaid
 flowchart TB
-    accTitle: The four layers from which section 6.2 is assembled
-    accDescr: A shared paragraph states both confirmatory verdicts. Layer A keeps exactly one headline block. B1 is kept when H1, H2 and H5 all pass. B2 is kept when H1 and H2 pass but H5 does not. B6 is kept when H1 and H2 do not both pass. Layer B keeps B7 only when H2 is underpowered, which can happen only beside B6. Layer C keeps one block per kind of per-domain chain clause: B3 where the first link failed, B4 where the first link held and the second failed, and B0 where the chain stayed open. It keeps nothing where the chain held. Layer D keeps exactly one H3 block: B9 for a pass, B5 for an interaction-dominated grid, and B8 otherwise.
+    accTitle: The four layers from which section 6.2 was assembled, with the path this outcome took
+    accDescr: A shared paragraph states both confirmatory verdicts. Layer A keeps exactly one headline block. B1 is kept when H1, H2 and H5 all pass. B2 is kept when H1 and H2 pass but H5 does not. B6 is kept when H1 and H2 do not both pass. Layer B keeps B7 only when H2 is underpowered, which can happen only beside B6. Layer C keeps one block per kind of per-domain chain clause: B3 where the first link failed, B4 where the first link held and the second failed, and B0 where the chain stayed open. It keeps nothing where the chain held. Layer D keeps exactly one H3 block: B9 for a pass, B5 for an interaction-dominated grid, and B8 otherwise. This outcome took the outlined path: the shared paragraph, B6, B7, B3 in all three domains, and B5.
 
     CS["Shared paragraph<br/>H1 verdict (|U|) · H2 verdict (f)"]
     subgraph A["Layer A · headline (exactly one)"]
@@ -106,14 +164,17 @@ flowchart TB
     classDef pos fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef mid fill:#dbeafe,stroke:#2563eb,color:#1e3a5f
     classDef null fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    classDef taken stroke:#111827,stroke-width:4px
     class B1,B9 pos
     class B2,B6,B7,B0,B8,CS mid
     class B3,B4,B5 null
+    class CS,B6,B7,B3,B5 taken
 ```
 
 The headline layer is the verdict code's own trio of tree rows 3, 4 and 5, which are mutually
 exclusive and exhaustive. The coverage proof in `branch-map-v2.md` §6 checks that every
-combination of verdicts lands on exactly one block per layer.
+combination of verdicts lands on exactly one block per layer. The heavy outlines mark the blocks
+this outcome kept.
 
 ---
 
@@ -127,22 +188,26 @@ quantity it had never been tested against: the frozen-probe benefit of JEPA pret
 matched training from scratch. We also asked this of the theory's quantity *at initialisation*,
 because a pre-flight reading cannot wait for training.
 
-Before any training run, we wrote down which claims each outcome would license
-[[TBD: pointer to the per-outcome claim table in Appendix A]]. Later edits changed that table's
-wording, never its verdict rules:
+Before any training run, we wrote down which claims each outcome would license (outline §4, which
+restates the outcome map `docs/paper/branch-map-v2.md`; both are in the released repository).
+Later edits changed that table's wording, never its verdict rules:
 
 - Two edits, made after the interim peeks, removed unsupported priority wording and corrected one
   citation's reading.
-- A third edit was made on 30 November 2026, during the last training phase and before any final
-  result; its author read no interim report.
+- A third edit was made on 30 November 2026, during phase P4 of the training grid and before any
+  final result; its author read no interim report.
   - It re-derived the outcome readings from the frozen verdict code, so that every combination of
     verdicts has exactly one pre-written reading. Where the first table had left a combination
     without a reading, the new reading narrows the hypothesis's own pre-registered wording.
   - It added the dimension limit stated below.
 
-[[TBD: confirm at M7 that no further edit to the claim table was made.]] This section reads the
-realised verdicts against those claims and nothing else. Any interpretation the table did not
-anticipate appears only in a paragraph labelled exploratory.
+Later the same day, still before any final result, the investigator approved the re-derived table
+with rulings that narrowed it once more: a gauge may be claimed only under the positive reading
+with the chain held, and only after a pre-registered held-out confirmation passes. The table has
+not been edited since. Sentences of the paper that had to change after the results are logged as
+deviations (Appendix A.4.7). This section reads the realised verdicts against those claims and
+nothing else. Any interpretation the table did not anticipate appears only in a paragraph labelled
+exploratory.
 
 For each outcome we ask three questions:
 
@@ -207,170 +272,15 @@ that hedge. All of them rest on one search, which we state once here:
   is computed before training but predicts which mask works best within JEPA
   [arXiv:2609.32481, `xie2026jepa`].
 - **Its limits.** The search is not exhaustive. Two queries return only their newest hits, hits
-  were triaged from their abstracts, and the sweep will be re-run at submission [[TBD: date and
-  outcome of the submission sweep]].
+  were triaged from their abstracts, and the sweep will be re-run at submission (its most recent
+  run, on 3 December 2026, was ruled clean; Entry 21).
 
 ### 6.2 The realised outcome
 
-Of the two confirmatory hypotheses, H1, that |U| ranks benefit within domains,
-[[TBD: passed / was not supported / was falsified]], and H2, that f predicts its sign,
-[[TBD: passed / was not supported / was falsified / was declared underpowered]]. We read these
-first, then the mediator chain domain by domain, then the backbone question.
+Of the two confirmatory hypotheses, H1, that |U| ranks benefit within domains, was falsified, and
+H2, that f predicts its sign, was declared underpowered. We read these first, then the mediator
+chain domain by domain, then the backbone question.
 
-<!-- B1 -->
-**The theory outside its home regime.**
-
-Drive-vs-Decay was validated as an account of early collapse. On tabular data, its
-initialisation-time count tracks the rank the representations reach [arXiv:2610.02344,
-`costa2026drive`]. Our result carries that count to a new target in three new domains.
-
-- Under pre-registration, |U|, computed at initialisation, ranked the frozen-probe benefit of JEPA
-  pretraining within domains [[TBD: pooled ρ̂ (95% CI); k of 3 domains]] (H1).
-- The unstable fraction f predicted the benefit's sign [[TBD: balanced accuracy per scored
-  domain]] (H2).
-- |U| beat each of the six pre-registered controls, the one-epoch diagnostic among them, by the
-  pre-registered margin (H5).
-
-The theory was never validated against this target. To our knowledge (§6.1), this is the first
-test of it outside its home regime.
-
-Two qualifications limit what the pass says about the theory's *mechanism*, as distinct from its
-usefulness.
-
-1. **The count orders cells as their mode dimension does** (§6.1). The rank result is a result
-   about μ's count as it stands at our initialisation, whose within-domain ordering is that of
-   n_data · n_pred with the ties broken. This grid cannot show the count carrying stability
-   content beyond that dimension. An H5 pass against controls C4 and C5 does not separate the
-   two, and exploratory analysis E1 cannot reach the margin here
-   [[TBD: E1's estimate, labelled exploratory]]. The sign result is the one that is not a
-   dimension ordering by construction, because f divides that dimension out.
-2. **The decoupling is loose.** The theory proves its stability results under a spectral
-   decoupling that holds only loosely on our time-series and audio inputs (threat C6; §6.3).
-
-The pass shows that the theory's count, computed by its formula, predicts the benefit here. It
-does not show that the count predicts it for the reason the theory gives.
-
-**For practitioners.**
-
-Within the domains and the scale tested, |U| ranks candidate dataset–backbone pairs by their
-expected frozen-probe benefit, and f, against a per-domain threshold, says which pairs are likely
-to gain. Both are computed on a CPU from the training inputs and the predictor's initialisation.
-Two limits apply under every variant.
-
-1. **The sign rule is relative.** The threshold is the median of f over a domain's cells. The
-   rule therefore needs a set of candidate pairs in the domain to rank. It says nothing about the
-   theory's absolute boundary μ = 1, which every primary cell exceeds at our initialisation
-   (Methods §4.2.6).
-2. **It is not a way to save compute at scale.** At the scale tested, pretraining costs hours.
-   Nothing here licenses extrapolation to scales where skipping a run would matter (§6.3).
-
-Whether the reading can serve as a screen depends on the mediator chain and, where the chain
-holds, on a held-out confirmation committed before any result.
-<!-- /B1 -->
-
-<!-- B1, if both links held in every domain -->
-Both links of the mediator chain held in every domain [[TBD: L1 and L2 per domain]]: |U| ranked
-the realised early collapse, and early collapse ranked the benefit. Within the domains and scale
-tested, the prediction travels the route the theory names, although the count that starts it
-orders cells as their mode dimension does.
-
-Before any result, we committed to claim a gauge under this outcome only after a pre-registered
-confirmation on two held-out datasets, named from the pre-listed alternates with predictions filed
-before their first GPU run. *Why a held-out test:* the 24 cells both suggested the reading and
-tested it, and a gauge is a claim about cells nobody has run yet.
-<!-- /B1 -->
-
-<!-- B1, if both links held in every domain and the held-out confirmation passed -->
-That confirmation passed [[TBD: the two datasets; the amendment's criterion and the result]]. For
-a practitioner, this yields a scoped corollary, which we call a pre-flight gauge: a CPU-only
-reading for choosing a backbone in small-scale transplants. Here the gauge reads a dimension
-count. That it reads stability beyond dimension is not shown, and the mode dimension alone orders
-the cells of each domain the same way wherever it does not tie. To our knowledge (§6.1), it is the
-first predictor of JEPA transplant benefit that is computed before training and confirmed under
-pre-registration, on the grid and on two held-out datasets.
-<!-- /B1 -->
-
-<!-- B1, if the held-out confirmation failed or did not run (both links held in every domain) -->
-That confirmation [[TBD: failed: the amendment's criterion and the result / did not run: the
-reason]], so we claim no gauge. The grid result stands on the 24 cells that tested it. Two
-held-out datasets test whether the reading carries beyond the grid, not whether it held on the
-grid, so this is not a failure of H1, H2 or H5.
-<!-- /B1 -->
-
-<!-- B1, if the chain did not hold in every domain -->
-The mediator chain did not hold in every domain; the chain paragraphs below say where and how. In
-our grid, |U| is therefore an empirical predictor of benefit whose route is not established. We
-claim neither that the theory's mechanism explains the prediction nor a gauge.
-<!-- /B1 -->
-
-<!-- B2 -->
-**The theory outside its home regime.**
-
-Both confirmatory hypotheses passed. |U|, which at our initialisation orders cells as their mode
-dimension does (§6.1), ranked benefit within domains [[TBD: pooled ρ̂ (95% CI); k of 3 domains]],
-and f predicted its sign [[TBD: balanced accuracy per scored domain]]. But |U| did not beat
-[[TBD: the deciding control(s), each with Δρ̂ and its one-sided 90% bound]] by the
-pre-registered margin (H5 [[TBD: falsified / not supported]]). Its value beyond
-[[TBD: it / them]] is therefore not established. The pre-registered positive reading, which
-needs H5 to pass, is not reached, and we claim no gauge.
-
-**For practitioners.**
-
-For ranking benefit in our grid, [[TBD: the deciding control(s)]] [[TBD: was / were]] not shown
-to do worse than |U|. What that means depends on which control decided H5, below.
-<!-- /B2 -->
-
-<!-- B2, if H5 was falsified -->
-For each control that falsified H5, the one-sided 90 % lower bound of |U|'s advantage was at most
-0: |U| was not shown to beat it. That is a failure to show an advantage, not evidence that the
-control predicts better.
-<!-- /B2 -->
-
-<!-- B2, if H5 was not supported -->
-For each deciding control, |U| was ahead, with a one-sided 90 % lower bound above 0, but by less
-than the pre-registered margin of 0.10. The control was not shown to do as well as |U|; the
-margin H5 asks for was not cleared.
-<!-- /B2 -->
-
-<!-- B2, if control C1, C2 or C3 is among the deciding controls -->
-A statistic of the data alone ([[TBD: dataset size / spectral-decay slope / intrinsic-dimension
-slope]]) was not shown to do worse than |U|. This is the "it is just the spectrum" objection that
-H5 was built to test, and on this grid it stands.
-<!-- /B2 -->
-
-<!-- B2, if control C4 or C5 is among the deciding controls -->
-|U| was not shown to add anything over one of μ's own halves, so the pairing of data and
-predictor that the theory contributes was not shown to matter here. This is the outcome Methods
-§4.2.8 anticipates: within each domain, |U| is almost a function of its data-side and
-predictor-side factors.
-<!-- /B2 -->
-
-<!-- B2, if control C6 is among the controls that falsified H5 -->
-The one-epoch diagnostic, the slope of effective rank over each pretraining run's first epoch,
-matched or beat |U|. Read against the theory, this is a result about the instrument, not about the
-mechanism. The slope *is* the realised early dynamics that μ is meant to forecast, measured
-directly instead of computed in advance. As we committed to before any run
-[[TBD: pointer to the pre-written claim]], we withdraw the claim of a gauge that works before any
-training. Early-collapse diagnostics predict transplant benefit here, and the a-priori theory was
-not shown to add to one epoch of training. Whether the theory explains *why* the diagnostic works
-is beyond what this design can show.
-
-The practical reading is cheaper than the full controlled comparison, but it is not free: train
-each candidate for one epoch and read the slope of its effective rank. Three cautions apply.
-
-1. **The diagnostic has no verdict of its own.** It entered the study only as a competitor to the
-   count, never as a hypothesis with thresholds.
-2. **Read its sign.** H5 compares |U| with the *magnitude* of each control's correlation, so the
-   direction in which the diagnostic predicts has to be read from its sign:
-   [[TBD: sign of its within-domain correlation with benefit]].
-3. **It can be coupled to checkpoint selection.** The slope is read early in the same runs whose
-   primary checkpoint a pretext signal selects (threat I2).
-
-Rank-based monitors also have documented failure modes [arXiv:2610.09647, `wang2026rank`;
-arXiv:2608.20516, `rabby2026graph`]. That is why our logs pair them with a retrieval audit.
-<!-- /B2 -->
-
-<!-- B6 -->
 **The theory outside its home regime.**
 
 The pre-registered positive reading needs both confirmatory hypotheses to pass, and it was not
@@ -381,48 +291,18 @@ passed, if either, and from the chain paragraphs below.
 
 No gauge is claimed. The released grid gives, cell by cell, the size and sign of JEPA's benefit at
 this scale, which a practitioner can consult directly.
-<!-- /B6 -->
 
-<!-- B6, if H1 passed and H2 did not -->
-|U|, which at our initialisation orders cells as their mode dimension does (§6.1), ranked benefit
-within domains [[TBD: pooled ρ̂ (95% CI); k of 3 domains]], but f did not predict its sign (H2
-[[TBD: verdict]]). The two summaries order cells differently within domains (§6.1), so this split
-is a statement about the summary as well as about the theory (threat C7).
-[[TBD: H5's verdict. If it is not a pass, name the deciding controls, and say that the one-epoch
-diagnostic matched or beat |U| only if control C6 falsified H5.]]
-<!-- /B6 -->
-
-<!-- B6, if H2 passed and H1 did not -->
-f predicted the sign of benefit [[TBD: balanced accuracy per scored domain]], but |U| did not
-rank it within domains (H1 [[TBD: verdict]]). The two summaries order cells differently within
-domains (§6.1), so this split is a statement about the summary as well as about the theory
-(threat C7). f divides the count by the mode dimension, so the reading that passed is the one
-that is not a dimension ordering by construction. That it carries stability content is not shown.
-H5 compares the count, not f, with the controls, so its verdict ([[TBD: verdict]]) concerns the
-statistic that did not pass H1.
-<!-- /B6 -->
-
-<!-- B6, if neither H1 nor H2 passed -->
 Neither confirmatory hypothesis passed, and we claim neither μ's rank nor its sign prediction on
-this grid. By the pre-registered power statements, this is weak evidence of absence at moderate
-effect sizes (§6.4).
-<!-- /B6 -->
+this grid. By the pre-registered power statements, H1's failure is weak evidence of absence at
+moderate effect sizes, and an underpowered H2 is no evidence at all about sign prediction (§6.4).
 
-<!-- B6, if neither passed and both links held in every domain -->
-Both links of the mediator chain held in every domain, yet |U| did not rank the benefit directly.
-Each link holds at ρ ≥ 0.7, and two correlations of 0.7 do not force the direct one above 0. So,
-with six to nine cells per domain, a signal that weakens along the chain contradicts neither link.
-The first link holding everywhere is the theory's own claim on its own target, reported as H4's
-verdict. The extension to benefit failed, but at no single link.
-<!-- /B6 -->
-
-<!-- B7 -->
 **Sign testability.**
 
-H2 was declared underpowered. [[TBD: n]] of 24 cells were sign-resolvable and [[TBD: m]] domains
-could be scored, against pre-registered minimums of 12 and 2 [[TBD: the name and the reason of
-each excluded domain]]. Under its own falsification clause, H2 then gives no verdict, and we make
-no sign-accuracy claim of any kind, for f or against it.
+H2 was declared underpowered. 19 of 24 cells were sign-resolvable and 0 domains could be scored,
+against pre-registered minimums of 12 and 2 (time series, audio and tabular were each excluded by
+the edge rule: every sign-resolvable cell in the domain had the same true sign, negative, so its
+balanced accuracy was undefined; §5.3). Under its own falsification clause, H2 then gives no
+verdict, and we make no sign-accuracy claim of any kind, for f or against it.
 
 For the theory, this means that its phase reading was not tested; it did not fail. That reading
 says the cells placed in a domain's upper half by f benefit and those in its lower half do not.
@@ -433,42 +313,20 @@ initialisation.) The pre-registration forecast this outcome as likely unless ben
 One mechanism that inflates the pretrained arm's seed variance is known. The rule that selects its
 checkpoint can turn a small difference in *when* the validation loss bottoms out into a large
 difference in *what* the probe reads (threat I2).
-<!-- /B7 -->
 
-<!-- B7, if fewer than 12 cells resolved and the realised standard errors exceeded the planned envelope -->
-The realised per-cell standard errors of the benefit (median [[TBD: x]] points, range
-[[TBD: range]]) exceeded the planned 0.9–1.5-point envelope, so the design was underpowered
-against the seed noise it met. That is information for practitioners in itself. At this scale,
-the sign of JEPA's benefit over a matched baseline was often unresolvable even with three
-pretraining and five scratch seeds per cell. Comparisons with fewer seeds should be read with that
-in mind.
-<!-- /B7 -->
-
-<!-- B7, if fewer than 12 cells resolved and the realised standard errors stayed within the planned envelope -->
-The realised standard errors (median [[TBD: x]] points) stayed within the planned 0.9–1.5-point
-envelope. Too few cells were resolvable because their benefits were small, not because the noise
-exceeded plan. At this scale, JEPA's gain or loss over the matched baseline was smaller than the
-design could resolve in most cells.
-<!-- /B7 -->
-
-<!-- B7, if tabular could not be scored -->
 That tabular data might be noise-limited was disclosed as an accepted residual risk before any
 run (threat S3): published tabular JEPA benefits are small and flat-negative [arXiv:2609.25541,
 `jeon2026jepa`].
-<!-- /B7 -->
 
-<!-- B7, if audio could not be scored -->
 That the audio spread might be too narrow at our token resolution was listed as a risk before any
-run [[TBD: pointer to the risk register in Appendix A]].
-<!-- /B7 -->
+run (experiment-design §10, the risk register).
 
-<!-- B3 -->
 **Where the first link failed.**
 
 The first link is the theory's own validated claim, carried to new substrates: the unstable-mode
-count should rank how fast the representations' rank grows early in training. It failed in
-[[TBD: domain(s)]]: there the initialisation-time count, as estimated here, does not rank the
-realised early collapse.
+count should rank how fast the representations' rank grows early in training. It failed in all
+three domains, time series, audio and tabular (§5.4): there the initialisation-time count, as
+estimated here, does not rank the realised early collapse.
 
 Two readings fit, and the design cannot separate them. Either the theory does not transport to
 these substrates, or the initialisation-time estimator is the wrong instrument there. The second
@@ -494,137 +352,39 @@ reasons:
 
 The source's published boundary is, in any case, tabular.
 
-**For practitioners.** In [[TBD: domain(s)]], the initialisation-time count should not be used
+**For practitioners.** In all three domains, the initialisation-time count should not be used
 to choose a backbone; the controlled comparison is still needed. The released benefit grid, with
 every seed, gives a reference for the size and sign of JEPA's benefit at this scale there.
 
 **The route to the backbone effects.** Where the first link failed, the count cannot be tested as
 the mechanism of the backbone effects, because it does not track the early dynamics through which
 it would act.
-<!-- /B3 -->
 
-<!-- B3, if audio is among the failing domains -->
 Our audio cells are an image-like token grid, the setting in which the source itself calls the
 initialisation-time quantity null.
-<!-- /B3 -->
 
-<!-- B3, if tabular is among the failing domains -->
 Helena and Jannis are among the datasets on which the source reports its count tracking effective
 rank (Methods §3.2). A failure there sits on a substrate the source validated, which makes it the
 most specific target for follow-up work. It is not a verdict between the two readings.
-<!-- /B3 -->
 
-<!-- B3, if anchor OK -->
-Both CIFAR-100 anchor cells showed the early rank growth of the theory's home regime. That makes
-an implementation fault less likely, but it does not rule one out. With the anchor qualifier met,
-the pre-registered tree reads the failure as a theory-scoping null. To our knowledge (§6.1), it
-is the first scoping result for the theory outside its home regime. It maps where the theory's
-initialisation-time quantity, as estimated here, stops tracking early collapse, and follow-ups of
-the theory can engage with that map.
-<!-- /B3 -->
-
-<!-- B3, if anchor OK is false or could not be evaluated -->
-The CIFAR-100 anchor cells [[TBD: did not show / could not show]] the early rank growth of the
-theory's home regime. The pre-registered tree therefore does not read the failure as a
+The CIFAR-100 anchor cells did not both show the early rank growth of the theory's home regime
+(§5.4.1). The pre-registered tree therefore does not read the failure as a
 theory-scoping null, and we report it as H4's verdict only. The anchors also do not make an
 implementation fault less likely: the evidence for the implementation rests on the oracle
 comparison and the re-implementations alone.
-<!-- /B3 -->
 
-<!-- B3, if H1 or H2 passed -->
-In [[TBD: domain(s)]], a confirmatory prediction held while the count failed to rank the early
-collapse through which the theory says it acts. The prediction did not travel the pre-registered
-route there. We claim neither the bridge nor, in those domains, a mechanism. Any account of how the
-count predicts there would be exploratory.
-<!-- /B3 -->
+**The count against the controls.** H5, a secondary hypothesis that cannot rescue a failed
+confirmatory family, was falsified: the one-sided 90 % lower bound on |U|'s advantage over each of
+control C1, control C2, control C3, control C5 and control C6 was ≤ 0. Against the one-epoch
+diagnostic, control C6, |U| was ahead at the point estimate (Δρ̂ = 0.1866, one-sided 90 % lower
+bound -0.0909) but was not shown to beat it. As the pre-registration commits for this case, we
+withdraw any "before any training" framing (§5.6).
 
-<!-- B4 -->
-**Where the first link held and the second failed.**
-
-In [[TBD: domain(s)]], |U| at initialisation, which orders cells as their mode dimension does,
-ranked the realised early growth of rank ([[TBD: ρ (95% CI) per domain]]). On its own target, then,
-the theory's count transports to these substrates, though part of what transports may be
-dimension rather than stability (§6.1).
-
-What failed there is the extension: the realised early collapse did not rank the frozen-probe
-benefit ([[TBD: link-2 verdicts]]). We find no support for early-phase stability as what decides
-transplant benefit in those domains. With six to nine cells per domain, this is a failure to find
-support, not evidence of absence.
-
-This agrees with a single-domain observation: JEPA objectives on health records trained stably,
-without collapse, and still underperformed [arXiv:2610.29528, `gupta2026joint`]. Here the same
-gap appears against a prediction filed before training.
-
-**For practitioners.** Stable early training is not evidence that pretraining will pay off.
-Monitoring early collapse, or computing the count, tells a practitioner whether the
-representations will grow. In those domains, it did not tell them whether a frozen probe will read
-more from those representations than from a matched scratch model. That decision still needs the
-controlled comparison.
-
-**The route to the backbone effects.** If early stability were the mechanism behind
-backbone-dependent benefit, its route would run through early collapse. In those domains that
-route is cut at the second link, so we find no support for early stability, or for the count that
-predicts it, as the mechanism of the backbone effects we measured there. The forecasting study
-that raised the puzzle used a different instantiation and task
-[arXiv:2609.31680, `feng2026joint`], so whether the same holds there is open.
-<!-- /B4 -->
-
-<!-- B4, if audio is among those domains -->
-That includes the audio cells, whose image-like token grid is the closest of our settings to the
-images on which the source calls the initialisation-time quantity null. We do not read this as
-contradicting the source, whose image experiments differ from ours in data, models and scale.
-<!-- /B4 -->
-
-<!-- B4, if the first link held in all three domains -->
-|U|, which here orders cells as their mode dimension does, ranked the realised early collapse in
-all three domains. Read with the pre-registration's mechanism-level clause, early collapse was not
-the bottleneck for transplant benefit in [[TBD: the domains where the second link failed]] of our
-grid.
-<!-- /B4 -->
-
-<!-- B4, if H1 or H2 passed -->
-A confirmatory prediction held although, in [[TBD: domain(s)]], early collapse did not rank the
-benefit. The prediction did not travel the pre-registered route there. We claim neither the bridge
-nor, in those domains, a mechanism. Any account of how the count predicts there would be
-exploratory.
-<!-- /B4 -->
-
-<!-- B0 -->
-**Where the chain stayed open.**
-
-In [[TBD: domain(s)]] the chain neither held nor failed [[TBD: the first link was indeterminate or
-undefined / the second link was indeterminate or undefined / the mediation check failed or was
-undefined]]. Each link fails if its ρ is below 0.4 or the lower bound of its interval is at most
-0, and holds if its ρ is at least 0.7 and it has not failed. In between it is indeterminate, and
-an undefined correlation meets neither clause. H4 localises a failure only when a link fails or
-holds, so the chain localises nothing there. Neither the scoping reading
-nor the mechanism-level reading applies, and we report the per-domain verdicts with their
-intervals and no claim attached.
-<!-- /B0 -->
-
-<!-- B0, if H4's exploratory flag is set (mediation failed in every informative domain, with at least two) -->
-The count's own correlation with benefit exceeded that of the realised trajectory in every
-informative domain. In the pre-registration's words, this would contradict the mediation account
-itself. We report it as exploratory, beside the dimension reading of §6.1.
-<!-- /B0 -->
-
-<!-- B9 -->
 **The backbone dependence.**
 
-H3 passed. Main effects carried [[TBD: share (95% CI)]] of the benefit's non-seed variance, and
-μ's predictor-side scalar T_b ordered the backbone families as their fitted effects did in
-[[TBD: k]] of 3 domains. The match is T_b's ordering, not that of |U|, which orders the families
-differently (§6.1). It is consistent with a backbone-aware mechanism for the backbone effects in
-our grid. It does not explain the forecasting result that motivated the question
-[arXiv:2609.31680, `feng2026joint`], which concerns another instantiation and task.
-<!-- /B9 -->
-
-<!-- B5 -->
-**The backbone dependence.**
-
-Interactions carried [[TBD: share (95% CI)]] of the benefit's non-seed variance, more than the
-main effects combined (H3 falsified through its interaction clause). The decomposition separates
-seed noise out, so this is a property of the benefit grid, not of noise.
+Interactions carried 0.7797 (95% CI [0.3265, 1.0000]) of the benefit's non-seed variance, more
+than the main effects combined (H3 falsified through its interaction clause). The decomposition
+separates seed noise out, so this is a property of the benefit grid, not of noise.
 
 Our filed counts are, to within 0.2 % of their variance, additive in log across dataset and
 backbone (Methods §4.2.4), so they cannot follow a benefit grid dominated by interactions. The
@@ -639,23 +399,6 @@ has to be settled dataset by dataset.
 
 The backbone dependence in our grid needs an account that can express interactions. Our filed
 counts, as built at this initialisation, are not one.
-<!-- /B5 -->
-
-<!-- B8 -->
-**The backbone dependence.**
-
-H3 [[TBD: was not supported / was not estimable / was falsified by its ordering clause]]. The
-variance decomposition (backbone main effects [[TBD: share]], dataset main effects
-[[TBD: share]], interactions [[TBD: share]]) is reported in §5 under that verdict, and we make no
-claim about the mechanism of the backbone effects in our grid.
-<!-- /B8 -->
-
-<!-- B8, if H3 was falsified by its ordering clause -->
-T_b ordered the families differently from their fitted effects in [[TBD: domains]] while H1
-passed. In the pre-registration's words, μ then predicts, but not through its claimed
-factorisation. This outcome was possible by construction, because |U| and T_b order the families
-differently before any data (§6.1).
-<!-- /B8 -->
 
 ### 6.3 Limits that hold under every outcome
 
@@ -701,8 +444,22 @@ ways:
   wrong instrument" from "the theory does not transport".
 
 A readout that rescales the predictor to the source's equilibrium scale is reported beside every
-cell [[TBD: §5 pointer]]. It was made an exploratory secondary after its values had been seen, so
-it carries no claim under any outcome.
+cell (Methods §4.2.5; its correlation with benefit is in Appendix C). It was made an exploratory
+secondary after its values had been seen, so it carries no claim under any outcome.
+
+**Exploratory analyses (Appendix C).** These readings are exploratory: each rule was fixed before
+any result, and none changes a verdict. Exploratory analysis E1 compares |U| with the mode
+dimension under H5's rules, and it reads *ties or is beaten* (Δρ̂_E1 = -0.0520, one-sided 90%
+lower bound -0.0682). The count's ranking of benefit is not separable from the dimension product,
+and we claim no stability content beyond dimension. That reading was fixed by the grid before any
+benefit existed (§6.1). Exploratory analysis E5 re-applied Arm S's frozen stop rule with its
+compute cap reduced by each cell's mask-draw share. Under its realistic reading, an Arm S final's
+checkpoint moves in `jannis__b1`, `pendigits__b1`, `sc35__b1` and `sc35__b2`, and there the
+primary Δ is biased downward, against Arm P, whatever its sign. With the share re-measured on the
+GPU, 30 Arm S primary checkpoints move and 63 runs change their stop epoch or primary checkpoint.
+E5 never changes a verdict and never replaces the primary Δ. Exploratory analysis E2's
+fixed-horizon re-reads of L2 and of the comparison with control C6 are single-seed, descriptive
+reads, and H4's and H5's verdicts stand as computed.
 
 **The count's uncertainty (threat C1).** The filed standard deviation of |U| covers the
 predictor-side Monte Carlo draws only. Exploratory analysis E3 re-drew the data side once. In
@@ -745,8 +502,8 @@ readings, as built, to choose backbones in the domains where they failed.
 3. **It is weak evidence of absence at moderate effect sizes.** By the pre-registered power
    statements, at a per-run standard deviation of 1.5 points, H1 detects a true within-domain
    correlation of about 0.6 less than half the time, and one of 0.66–0.81 in 80–93 % of cases.
-4. **An underpowered H2 is no evidence at all about sign prediction.** It is a statement about the
-   design's resolution.
+4. **An underpowered H2 is no evidence at all about sign prediction.** It is a statement about what
+   the design could score.
 5. **It does not show that no pre-training-time predictor of benefit exists.** Other quantities,
    other estimators of μ (for instance one at the equilibrium scale), and the
    domain-fit accounts proposed so far [arXiv:2603.22649; arXiv:2609.35473†] are untouched.
@@ -791,12 +548,10 @@ The future work is ordered from what follows from any outcome to what follows fr
 
 Some future work follows from one outcome only:
 
-- <!-- B1, if the held-out confirmation failed or did not run (both links held in every domain) --> a new pre-registered held-out test of the reading on further datasets, since ours [[TBD: failed / did not run]];
-- <!-- B2, if control C6 is among the controls that falsified H5 --> a pre-registered test of the one-epoch diagnostic as a hypothesis with thresholds of its own;
-- <!-- B3 --> a failing domain whose substrate the source validated, as the sharpest test between the two readings;
-- <!-- B4 --> what, other than early stability, decides whether a frozen probe reads more from a pretrained encoder;
-- <!-- B5 --> accounts that can express backbone × dataset interactions;
-- <!-- B7 --> fewer cells with more seeds and larger test sets, so that sign becomes resolvable.
+- a failing domain whose substrate the source validated, as the sharpest test between the two
+  readings;
+- accounts that can express backbone × dataset interactions;
+- fewer cells with more seeds and larger test sets, so that sign becomes resolvable.
 
 ---
 
@@ -851,6 +606,18 @@ Some future work follows from one outcome only:
 9. **Every "first" carries "to our knowledge", and the search behind it is stated once (§6.1).**
    That includes its limits: capped queries, abstract-only triage, and a re-run due at submission.
    The hedge is only honest if the reader can see what it rests on.
-10. **No grid number appears.** The facts used were all filed or computed before any training
-    result, and are in Methods, §7 or `exploratory-plan.md`. Nothing here comes from the interim
-    reports.
+10. **Until M7, no grid number appeared.** The facts used were all filed or computed before any
+    training result, and are in Methods, §7 or `exploratory-plan.md`. Nothing here comes from the
+    interim reports. At M7 the placeholders were filled from the final scorecard and §5, copied as
+    printed, and the blocks of the outcomes that did not happen were deleted. The text that remains
+    is the pre-result text, apart from four logged changes and two logged additions, each ruled on
+    by the controller (Status note). That is the point of writing every reading before the data:
+    the assembly could only choose among sentences and fill their slots. Where something new was
+    needed (H5's reading, the exploratory analyses), it was added only on a ruling, in wording
+    taken from the branch map and from rules filed before any result.
+11. **Why some true-but-awkward sentences stayed.** A kept block can carry a sentence that is true
+    but was written with another cause in mind. B7's tabular and audio sentences, for example,
+    recall risks disclosed before any run (noise, a narrow spread), while H2 here failed to score
+    because every resolvable cell had the same sign. They stay because their triggers hold and
+    neither is false. Rewording them would be the after-the-fact editing the assembly exists to
+    prevent, so the controller rules on them instead.
