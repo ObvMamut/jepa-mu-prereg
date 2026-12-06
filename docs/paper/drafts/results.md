@@ -6,8 +6,9 @@
 never reworded: each sentence was selected by the verdict string printed in `results/scorecard.md`
 (template §0.5), each field was copied by the template's §0.4 rules, and every clause whose trigger
 holds was appended in the listed order. The template's IDs, triggers, untaken alternatives and notes
-are dropped. The fill record, with the digests and the framing, is the template's §11. No sentence
-was reworded, so the deviation log is empty.
+are dropped. The fill record, with the digests and the framing, is the template's §11. At the fill
+no sentence was reworded. Since then four sentences were changed after the fill, each logged in the
+template's §11 (rows 1–4; row 1 amended in the M7 fix round of 2026-12-06).
 
 **Sources.** All of them are committed on `main` at `6729769`. Each digest was re-hashed before
 anything was copied and matches gate ledger Entry 22.
@@ -31,7 +32,11 @@ anything was copied and matches gate ledger Entry 22.
   rules and the context endpoints. Since M7 (2026-12-06) the build typesets that part as the
   paper's Appendix C, with D26's disclosure table after the E5 block.
 - **Deviations since the fill** (template §11; Appendix A §A.4.7): 1, the H5 paragraph's C6
-  clause; 2, an added §5.1 sentence on the sign of Δ; 3, the §5.4.1 pointer.
+  clause (amended in the M7 fix round: the clause "; the data do not show control C6 ranking
+  benefit as well as |U|" is deleted, and a sentence says why the pre-registration's third
+  consequence of parity is not drawn); 2, an added §5.1 sentence on the sign of Δ; 3, the §5.4.1
+  pointer; 4, the key "W3" → "r2 W3" in Appendix C's E2b clause (made in `0fea24f`, logged in the
+  fix round).
 - **Exploratory analysis E5** is filled from its second run, which has reading G, as template §8
   and §0.6 require. That run's `readings.P` and `readings.E` equal the first run's. The GPU-hours
   are D26's charge (`docs/paper/exploratory/d26/out/env.json`, `budget.charged_gpu_h`), which gate
@@ -128,7 +133,7 @@ Predictor-side-only μ (control C5): Δρ̂ = -0.0567, one-sided 90% lower bound
 
 One-epoch RankMe slope (control C6): Δρ̂ = 0.1866, one-sided 90% lower bound -0.0909; |U| is not shown to beat it.
 
-H5 is falsified: against control C1, control C2, control C3, control C5 and control C6, the paired-bootstrap one-sided 90% lower bound of Δρ = ρ_pooled(|U|) − |ρ_pooled(control)| is at or below 0, so |U| is not shown to beat them (Figure F7). Against the one-epoch diagnostic (control C6), |U| is ahead at the point estimate but is not shown to beat it (Δρ̂ = 0.1866, one-sided 90% lower bound -0.0909); the data do not show control C6 ranking benefit as well as |U|. The pre-registration reads "any control ties or beats μ" as "μ is not shown to beat it" (prereg §5 H5), so it scores this as one-epoch parity, and by the pre-registration that parity removes the 'before any training' headline. The mediator-chain lead that the pre-registration attaches to this parity belongs to the pre-declared framing in which H1 and H2 both pass; this paper's framing is the decision tree's, below.
+H5 is falsified: against control C1, control C2, control C3, control C5 and control C6, the paired-bootstrap one-sided 90% lower bound of Δρ = ρ_pooled(|U|) − |ρ_pooled(control)| is at or below 0, so |U| is not shown to beat them (Figure F7). Against the one-epoch diagnostic (control C6), |U| is ahead at the point estimate but is not shown to beat it (Δρ̂ = 0.1866, one-sided 90% lower bound -0.0909). The pre-registration reads "any control ties or beats μ" as "μ is not shown to beat it" (prereg §5 H5), so it scores this as one-epoch parity, and by the pre-registration that parity removes the 'before any training' headline. The pre-registration's further consequence of one-epoch parity, that collapse diagnostics rather than the a-priori theory carry the predictive power (prereg §5 H5), is not drawn here: control C6's own pooled correlation with benefit is near zero (|ρ_pooled| = 0.2089 − 0.1866 = 0.0223). The mediator-chain lead that the pre-registration attaches to this parity belongs to the pre-declared framing in which H1 and H2 both pass; this paper's framing is the decision tree's, below.
 
 Control C4 is 1,024 in every audio cell, so its Spearman there is undefined. The audio domain is dropped from both sides of the comparison of |U| with control C4, which becomes (9 ρ_TS + 9 ρ_TAB)/18 (prereg §8).
 

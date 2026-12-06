@@ -30,23 +30,23 @@
   "diagrams": {
     "introduction-1.pdf": {
       "draft": "docs/paper/drafts/introduction.md",
-      "line": 297,
+      "line": 313,
       "kind": "flowchart",
       "title": "Figure F1, the design and its timeline",
       "wrapping_width": 120,
-      "sha256": "63ca9af3f2da28d81d8d65787e1339444d9e76895570297d4fe016e31deebac2"
+      "sha256": "19958960c3b4a0878ba71e68def67cb7683dfb407df505da1b7cd3c350b52d7e"
     },
     "methods-1.pdf": {
       "draft": "docs/paper/drafts/methods.md",
-      "line": 392,
+      "line": 402,
       "kind": "flowchart",
-      "title": "The frozen mu pipeline",
+      "title": "The frozen μ pipeline",
       "wrapping_width": 120,
-      "sha256": "ef104abe6505b8bc62a1b321f0202805243ac432d726bbd6755b0c66583658bc"
+      "sha256": "f322a6ab129dd1f018bcfb2250ad07085e625f7813b071cf721b3a75d8fe0eff"
     },
     "methods-2.pdf": {
       "draft": "docs/paper/drafts/methods.md",
-      "line": 920,
+      "line": 930,
       "kind": "flowchart",
       "title": "The order of runs inside one grid cell",
       "wrapping_width": 120,
@@ -54,7 +54,7 @@
     },
     "threats-to-validity-1.pdf": {
       "draft": "docs/paper/drafts/threats-to-validity.md",
-      "line": 387,
+      "line": 400,
       "kind": "flowchart",
       "title": "Where a time-series run is read, relative to its learning-rate schedule",
       "wrapping_width": 120,
@@ -62,15 +62,15 @@
     },
     "appendix-preregistration-1.pdf": {
       "draft": "docs/paper/drafts/appendix-preregistration.md",
-      "line": 144,
+      "line": 154,
       "kind": "gantt",
-      "title": "Freezes, receipts and grid phases, 18 to 22 November 2026",
+      "title": "Freezes, receipts and the first grid phases, 18 to 21 November 2026 (UTC)",
       "wrapping_width": 120,
-      "sha256": "50de7c56b29bbaf7f205dc001a5f534875667590b5d60b5c478ae0a4192a25b1"
+      "sha256": "05df44cf5f61132d0240cefee349da6e0f5bb45829bff8c550720efcbd1c6259"
     },
     "appendix-preregistration-2.pdf": {
       "draft": "docs/paper/drafts/appendix-preregistration.md",
-      "line": 204,
+      "line": 213,
       "kind": "flowchart",
       "title": "How the two freezes certify themselves",
       "wrapping_width": 400,
@@ -78,15 +78,15 @@
     },
     "appendix-reproducibility-1.pdf": {
       "draft": "docs/paper/drafts/appendix-reproducibility.md",
-      "line": 52,
+      "line": 61,
       "kind": "flowchart",
       "title": "The gate sequence of the study",
       "wrapping_width": 120,
-      "sha256": "4cd876e262104ec5ff8bb3c47e3eeb01307fa26c031cb7124cc7df7764f3aaba"
+      "sha256": "11878c509b88912d6c25b590a25d2f978d89ec14fcf868e576c299d027938bc9"
     },
     "appendix-reproducibility-2.pdf": {
       "draft": "docs/paper/drafts/appendix-reproducibility.md",
-      "line": 637,
+      "line": 656,
       "kind": "stateDiagram-v2",
       "title": "A queue row's lifecycle, with the study's real interruptions",
       "wrapping_width": 400,

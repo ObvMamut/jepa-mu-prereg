@@ -4,8 +4,8 @@
 % Needs in the preamble: \usepackage{pgfplots} \usepgfplotslibrary{groupplots}
 % \pgfplotsset{compat=1.18}. Data folder: \newcommand{\jepafigdir}{<dir>} (default .).
 % Caption draft (hedged: it holds under every outcome branch of outline Sec. 4):
-%   The mediator chain (H4, secondary, localizing). Top row, L1: each grid cell's filed $\mu$
-%   count (a log axis when every count is positive) against its early-rank slope (centred RankMe
+%   The mediator chain (H4, secondary, localizing). Top row, L1: each grid cell's filed count
+%   $|U|$ (a log axis when every count is positive) against its early-rank slope (centred RankMe
 %   per epoch over epochs 0--5, mean over the three Arm P seeds). The right panel shows the
 %   CIFAR-100 anchor cells as context only: the source theory calls the init-time quantity null on
 %   images, so the anchors are not a check that the code is right. Bottom row, L2: the early-rank
@@ -13,8 +13,8 @@
 %   at the panel edge, labelled. Panel titles: the domain's Spearman $\rho$ for that link with its
 %   95\% bootstrap CI. Strip: each link's pre-registered reading per domain (a link fails at $\rho
 %   < 0.4$ or a CI lower bound $\le 0$, checked first, and holds at $\rho \ge 0.7$; mediation
-%   holds where $|\rho(\mathrm{slope}, d)| \ge |\rho(\mu, d)| - 0.1$ and is uninformative where
-%   $|\rho(\mu, d)| < 0.1$). The strip localizes a failure on whichever link it falls; a null here
+%   holds where $|\rho(\mathrm{slope}, d)| \ge |\rho(|U|, d)| - 0.1$ and is uninformative where
+%   $|\rho(|U|, d)| < 0.1$). The strip localizes a failure on whichever link it falls; a null here
 %   is a result, not a missing one.
 \providecommand{\jepafigdir}{.}%
 \definecolor{jfInk}{HTML}{191919}%     primary ink

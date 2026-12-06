@@ -21,6 +21,14 @@ in its own text, and drops its "removed before submission" sentences, since it s
 as Appendix A.10.2. Its pointer to task reports X102 and X103, which are not in the repository, now
 names Entry 17 and the merge commit `95151f7` (Entry 18).
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+Three sentences of the design text change, and no part of the design. Table 4's H4 row glosses the
+label "scoping null": the paper reads it as "the theory does not transport there" only under tree
+row 1, which needs anchor OK (B-I3). §4.3.3's budget-censored flag is written for a negative Δ
+(B-M5). §4.1.1 defines the cell identifiers (B-M8). The μ-pipeline diagram's printed title writes
+μ, not "mu" (DIAG's concern 4); it is re-rendered.
+
 *History.* Drafted 2026-11-18, before the gate-1 freeze. Revised 2026-11-30 against the frozen
 design, the pre-registration `prereg-v1` (frozen 2026-11-18) and its amendment 1, the gate-3 grid
 freeze (`prereg-v1.1`, filed 2026-11-20), and against referee review r2 (`review-r2.md`).
@@ -263,7 +271,9 @@ threshold after the freeze. Appendix A.6 lists who decided what.
 
 The benefit grid crosses three backbone families with eight datasets in three domains, for 24
 cells: time series (FordA, ElectricDevices, PenDigits), audio (SpeechCommands v0.02 with 35
-classes, AudioMNIST) and tabular (Adult, Helena, Jannis). CIFAR-100 is a reference cell outside
+classes, AudioMNIST) and tabular (Adult, Helena, Jannis). A cell is written `dataset__bN`: `sc35`
+is SpeechCommands (35 classes), `elecdev` ElectricDevices, and b1, b2 and b3 are the Transformer,
+the convolutional network and the MLP-Mixer. CIFAR-100 is a reference cell outside
 the grid, the theory's home turf in one sense only: the source paper ran its I-JEPA experiments
 there, although its quantitative initialisation-time validation is tabular. Its $\mu$ is filed
 with all three backbones, but it is trained with B1 and B3 only, in the JEPA arm alone, three
@@ -391,7 +401,7 @@ figure's boxes; §4.7.3 gives the details.
 
 ```mermaid
 flowchart LR
-    accTitle: The frozen mu pipeline
+    accTitle: The frozen μ pipeline
     accDescr: The data side turns a pinned train subsample of raw tokens and a pinned mask distribution into per-mode data factors r_k. The predictor side turns 64 pinned initialisation draws into per-mode predictor factors t_l. Each pair's product is compared strictly with 1, per draw, and the per-draw counts are averaged into the primary statistic and its secondaries, which are written as canonical JSON and hashed.
 
     X["train subsample, raw tokens<br/>n = min(n_train, 20,000)<br/>uncentred Σ (float64)"] --> DS["Σ₁₁ = Σ ⊙ P, Σ_X1 = Σ·diag(ρ)<br/>eigh → a_k, v_k; c_k = v_kᵀΣ_X1v_k<br/>r_k = |c_k| / a_k"]
@@ -875,7 +885,7 @@ the case the fixed-horizon read Δ_fix exists for (§4.4.4; threats I2, I3).
 
 **The budget-censored flag.** A cell in which every Arm S seed hits the cap is flagged as
 budget-censored: its Arm S stopped because the budget ran out, not because it plateaued, so its
-benefit may overstate the gap to a fully trained Arm S. The pre-registration names the compute cap
+Δ may be higher, more favourable to Arm P, than against a fully trained Arm S. The pre-registration names the compute cap
 and does not say whether the hard ceiling also counts as "the cap", so the flag counts
 compute-cap stops only, and the wider reading, which also counts the hard ceiling, is reported
 beside it as a disclosure. The flag needs every one of the five Arm S seeds' stops: one seed that
@@ -1192,7 +1202,7 @@ lower bound; rules are checked on the full data, and the bootstrap supplies only
 | **H1** (confirmatory) | $\rho_{\mathrm{dom}} = \rho(\lvert U\rvert, d)$ per domain over complete cells; $\rho_{\mathrm{pooled}}$ (Eq. 20); nested cluster bootstrap, B = 10,000. Leave-one-dataset-out ranges reported, never decisive | $\rho_{\mathrm{dom}} \ge 0.5$ in ≥ 2 of 3 domains **and** point $\rho_{\mathrm{pooled}} > 0$ **and** lower > 0 | lower ≤ 0, **or** $\rho_{\mathrm{dom}} \le 0$ in ≥ 2 of 3 domains | **not supported**. An undefined $\rho_{\mathrm{dom}}$ meets neither "2 of 3" clause; with no defined domain, not supported |
 | **H2** (confirmatory) | balanced accuracy BA = ½(TPR + TNR) per domain over sign-resolvable cells (Eq. 17); predicted positive iff $f \ge \theta^*_{\mathrm{dom}}$, true positive iff $\hat\Delta > 0$; CI from a bootstrap stratified by true class | every **scored** domain has **point** BA ≥ 0.75; no CI condition | BA lower ≤ 0.5 in ≥ 2 scored domains | in order, first match reported: (1) **underpowered** if < 12 of the 24 cells resolve or < 2 domains are scored; (2) falsified; (3) pass; (4) **not supported**. Scored = not excluded, ≥ 6 resolvable cells; excluded by the edge rule, then the one-sided rule (§4.2.6) |
 | **H3** (secondary) | (a) random-effects decomposition of $d$ over backbone × dataset (Eq. 21); main share $(\sigma^2_B + \sigma^2_D)/(\sigma^2_B + \sigma^2_D + \sigma^2_{BC})$; CIs B = 2,000, seeds only. (b) per domain, the order of the fitted backbone effects against $T_b$'s; an exact tie is a mismatch | (a) point main share ≥ 0.60 **and** (b) matches in ≥ 2 of 3 domains | $\sigma^2_{BC} > \sigma^2_B + \sigma^2_D$ (interaction-dominated), **or** (b) mismatches in ≥ 2 domains **and** H1 passes | **not estimable** iff every component ≤ 0 and (b) does not falsify (§4.6.4); else **not supported**. (b) undefined where a backbone has no usable cell |
-| **H4** (secondary, localizing) | per domain L1 = $\rho(\lvert U\rvert, \text{slope})$, L2 = $\rho(\text{slope}, d)$, one nested bootstrap with slope and $d$ sharing resampled P seeds; mediation on points: $\lvert\rho(\text{slope}, d)\rvert \ge \lvert\rho(\lvert U\rvert, d)\rvert - 0.1$ | L1 **holds** in all 3 domains **and** mediation holds or is uninformative in every domain. A link fails iff point < 0.4 or lower ≤ 0 (checked first), holds iff point ≥ 0.7, else indeterminate | per domain, not global: L1 fails, **scoping null** ("the theory does not transport there"); L1 holds and L2 fails, **mechanism null** | summary: pass, else scoping null if any domain has one, else mechanism null, else **not supported**; per-domain calls always reported. Mediation uninformative where $\lvert\rho(\lvert U\rvert, d)\rvert < 0.1$. "$\lvert U\rvert$ consistently beats the trajectory" (mediation fails in every informative domain, with ≥ 2 informative) is flagged exploratory. Undefined ρ: as H1 |
+| **H4** (secondary, localizing) | per domain L1 = $\rho(\lvert U\rvert, \text{slope})$, L2 = $\rho(\text{slope}, d)$, one nested bootstrap with slope and $d$ sharing resampled P seeds; mediation on points: $\lvert\rho(\text{slope}, d)\rvert \ge \lvert\rho(\lvert U\rvert, d)\rvert - 0.1$ | L1 **holds** in all 3 domains **and** mediation holds or is uninformative in every domain. A link fails iff point < 0.4 or lower ≤ 0 (checked first), holds iff point ≥ 0.7, else indeterminate | per domain, not global: L1 fails, **scoping null** (H4's label; the paper reads it as "the theory does not transport there" only under tree row 1, which needs anchor OK); L1 holds and L2 fails, **mechanism null** | summary: pass, else scoping null if any domain has one, else mechanism null, else **not supported**; per-domain calls always reported. Mediation uninformative where $\lvert\rho(\lvert U\rvert, d)\rvert < 0.1$. "$\lvert U\rvert$ consistently beats the trajectory" (mediation fails in every informative domain, with ≥ 2 informative) is flagged exploratory. Undefined ρ: as H1 |
 | **Anchor OK** (qualifier of tree row 1) | per anchor cell, CI of the mean early-rank slope over its 3 Arm P seeds, B = 10,000 | every anchor cell in the study has lower > 0 (B1 alone if the budget ladder drops B3). With 3 seeds the lowest seed is drawn three times in 1/27 of replicates, more than 2.5 %, so the lower bound is that seed's slope and OK amounts to all three slopes positive (data-free) | not OK otherwise | rows with missing slopes: not evaluable, and tree row 1 does not hold |
 | **H5** (secondary) | for each control $c \in$ {C1, …, C6}, $\Delta\rho_c$ (Eq. 22); paired cluster bootstrap, $\lvert U\rvert$ and all controls sharing every replicate, control C6 from the same resampled P seeds as $d$; one-sided 90 % lower bound | every control has point $\Delta\rho_c \ge 0.10$ **and** bound > 0 | some control has bound ≤ 0 | **not supported**. Audio leaves the comparison with control C4 on both sides, $(9\rho_{\mathrm{TS}} + 9\rho_{\mathrm{TAB}})/18$ (§4.2.8); a replicate with no defined domain is discarded and counted; a control with no defined domain makes H5 unable to pass; control C3 enters by its slope $m$ |
 | **Global gate** (secondary, demoted) | $\rho(\lvert U\rvert, d)$ over every complete grid cell; disattenuated $\rho/\sqrt{\hat R}$, $\hat R = 2\bar r/(1 + \bar r)$ from 30 fixed seed splits (1P+3S against 2P+2S); no draws | point ≥ 0.7 | never falsifies H1 | $\hat R \le 0$: not estimable; $\lvert\rho_{\mathrm{dis}}\rvert > 1$ reported and flagged |

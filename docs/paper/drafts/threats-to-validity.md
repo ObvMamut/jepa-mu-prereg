@@ -12,6 +12,16 @@ that have now happened move into the past tense. The external-validity threats a
 E1–E4 to Z1–Z4, so that they no longer share a letter with exploratory analyses E1–E5. The
 M7 report lists every change: `.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`.
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+§7.0's C1 row adds that, with anchor OK false, a null cannot be separated from an implementation
+fault either (B-C1). I2's "Not covered" gives the realised count in place of "How many cells are
+affected is not known": 45 of 72 Arm P runs, 17 cells with one such seed or more, 13 with all
+three (B-I1; `docs/paper/exploratory/e2/out/e2a_cells.csv`). C2's "Not covered" adds the realised
+attentive-minus-linear gaps on Arm P, 4.1683, 28.5671 and 3.6959 points (B-M12, extended from
+audio to all three domains; `results/scorecard.md`, attentive table). C3's direction sentence is
+written for a negative Δ (B-M5).
+
 *History before the results.* Drafted 2026-11-30, during P4, before any hypothesis had been
 evaluated. It expands the outline's ten threats (written 2026-11-09 and revised 2026-11-18) with
 what the study had learned about its own instrument since the first GPU run. The verdicts of
@@ -75,7 +85,7 @@ table in Methods §3.
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
 | I5 | Single-GPU, non-bitwise risk | an attention bitwise diagnostic; resume tests; the capture fix | within-process, one-step evidence; the claim is same-machine only |
 | I6 | Mid-study fixes to the instrument | test-first fixes, each recorded in the ledger | classified by people who had seen the interims |
-| C1 | μ at initialisation, not after equilibration; dimension and saturation; one data-side draw | a scoped claim; the trigger rule; the equilibrium readout; pre-declared exploratory comparisons | a null cannot separate "wrong instrument" from "no transport"; a success cannot separate stability from dimension |
+| C1 | μ at initialisation, not after equilibration; dimension and saturation; one data-side draw | a scoped claim; the trigger rule; the equilibrium readout; pre-declared exploratory comparisons | a null cannot separate "wrong instrument" from "no transport"; with anchor OK false, nor from an implementation fault (§5.4.1); a success cannot separate stability from dimension |
 | C2 | Benefit is defined by a probe | kNN and attentive context; a pinned protocol | no fine-tuning endpoint |
 | C3 | Benefit is measured against a specific Arm S | equal tuning; the same schedule; the Arm R floor | no augmentation, and a 2-point LR sweep |
 | C4 | Backbone and predictor are entangled | side-ablated μ controls | no full factorial; μ's two backbone orderings disagree |
@@ -358,7 +368,10 @@ Three consequences follow, and none depends on the sign of any result:
 - The fixed-horizon read is ladder item 3, so a budget emergency could have dropped it (05 §5.6).
   The ladder was never activated: no phase gate projected the study above 240 GPU-h (Entries
   15–17, 19 and 21), and Δ_fix is available for all 24 cells (§5.1).
-- How many cells are affected is not known. One cell crossed the trigger in P2, and none in P3.
+- How many runs the rule reads early is now known: Arm P's e\* fell inside or at the end of
+  warm-up in 45 of 72 runs (17 cells with at least one such seed, 13 with all three; exploratory
+  analysis E2a, Appendix C). How much this moves each cell's Δ is not: the fixed-horizon read has
+  one seed and is asymmetric (threat I3). One cell crossed the trigger in P2, and none in P3.
   In P4 one more did, `sc35__b1`, where the validation-loss minimum of two of the three Arm P
   seeds fell inside the 4-epoch warm-up; the review again found no bug and recorded the fact
   (Entry 17). None did in P5 or P6 (Entries 19 and 21). A cell below the trigger can still carry
@@ -647,6 +660,9 @@ No fine-tuning endpoint is measured.
 - The attentive deltas are context, never an input to H1–H5. They are also ladder item 2, the
   second thing the ladder would have cut. The ladder was never activated (threat I2), so they
   are reported for every domain (Appendix C).
+- The realised attentive-minus-linear gap on Arm P is 4.1683 points in time series, 28.5671 in
+  audio and 3.6959 in tabular (Appendix C); with no Arm S counterpart, it bears on what the linear
+  probe reads, not on Δ.
 
 ### C3. Benefit is measured against a specific Arm S
 
@@ -671,8 +687,8 @@ specification says so (02 §2.1):
 
 **Not covered.**
 
-- A stronger or longer-trained Arm S could change Δ's sign in any cell. Our claims are about
-  benefit over *this* matched baseline.
+- A stronger or longer-trained Arm S would lower Δ, so it could change the sign only of
+  `forda__b3` (§5.1). Our claims are about benefit over *this* matched baseline.
 - The tuning "parity" is in runs and rule, not in GPU-seconds: each arm gets the same number of
   sweep runs, each read at a quarter of its own horizon, so a cell whose Arm P plateaus early
   gives Arm S a small cap and short sweep runs (Methods §4.3.4).

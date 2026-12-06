@@ -21,6 +21,20 @@ columns Δ̂, the hybrid interval, "resolvable" and d were then checked against 
 equal, the interval once the scorecard's space after its comma is removed. `delta_se` is the one
 column the scorecard does not print.
 
+*M7 fix round* (2026-12-06, task M7-FIX; whole-paper review B, B-I1, the controller's ruling item
+8). A second table adds, per cell, the mean Arm P and Arm S linear-probe test top-1 and the Arm R
+floor, so that the count in §6.3 (Arm P below its cell's floor in 11 of 24 cells) can be checked in
+the text, not only in Figure F2b. Its values are `docs/paper/latex/figures/f2b_arm_floor.csv`
+(sha256 `cde1fbad…`), which the figure pipeline wrote from the scorecard's exports and which
+regenerates byte for byte (`tools/figures.py --in results --root <main checkout>`, re-run in the
+fix round). Before printing, the uncommitted script checked every row: `arm_r_floor` equals
+`benefit.csv`'s exactly, `arm_p_acc − arm_s_acc` equals `benefit.csv`'s `delta` to 1e-9, and each
+per-arm mean equals the mean over training seeds of the mean over probe seeds of `results/grid.csv`'s
+primary linear `top1_acc` × 100 (largest difference 1.4e-14). Rows are in `benefit.csv`'s
+`position` order, values printed with `f"{x:.4f}"`, domains spelled as in the first table. The floor
+column equals the scorecard's "Arm R floor (pts)" strings. The script is in the fix report
+(`.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-FIX-report.md`).
+
 ---
 
 ## Appendix B: Per-cell benefit
@@ -59,6 +73,39 @@ cell resolvable.
 | `sc35__b1` | audio | -68.1024 | 8.3395 | [-103.9699,-32.2348] | yes | -8.1440 |
 | `sc35__b2` | audio | -48.8529 | 1.5780 | [-55.5591,-42.1467] | yes | -31.0064 |
 | `sc35__b3` | audio | -45.8499 | 0.8389 | [-49.2613,-42.4385] | yes | -52.6696 |
+
+The second table gives, per cell, the mean linear-probe test top-1 of the Arm P runs and of the
+Arm S runs at their primary checkpoints and the Arm R floor, in points at 4 decimals, as the
+figure pipeline exports them for Figure F2b (`docs/paper/latex/figures/f2b_arm_floor.csv`, from
+the scorecard's `grid.csv`; the floor equals `benefit.csv`'s `arm_r_floor`, and Arm P minus
+Arm S equals its Δ̂ before rounding).
+
+| Cell | Domain | Arm P (pts) | Arm S (pts) | Arm R floor (pts) |
+|---|---|---|---|---|
+| `adult__b1` | tabular | 85.6129 | 86.0599 | 85.6322 |
+| `adult__b2` | tabular | 85.4297 | 86.0169 | 85.1067 |
+| `adult__b3` | tabular | 85.7630 | 85.8395 | 85.7141 |
+| `audiomnist__b1` | audio | 56.8444 | 98.0867 | 61.9130 |
+| `audiomnist__b2` | audio | 91.3852 | 99.5633 | 93.2889 |
+| `audiomnist__b3` | audio | 90.0574 | 98.2367 | 87.4630 |
+| `elecdev__b1` | time-series | 51.6693 | 65.3482 | 52.6002 |
+| `elecdev__b2` | time-series | 61.2502 | 63.7055 | 52.3480 |
+| `elecdev__b3` | time-series | 61.9044 | 63.0346 | 58.7055 |
+| `forda__b1` | time-series | 77.8535 | 91.4293 | 82.1296 |
+| `forda__b2` | time-series | 89.7643 | 93.9444 | 84.9916 |
+| `forda__b3` | time-series | 91.9613 | 90.5202 | 78.5354 |
+| `helena__b1` | tabular | 32.0696 | 38.1737 | 35.3180 |
+| `helena__b2` | tabular | 29.5268 | 39.0889 | 34.7274 |
+| `helena__b3` | tabular | 35.9119 | 38.0428 | 36.5442 |
+| `jannis__b1` | tabular | 65.8340 | 71.2068 | 66.8969 |
+| `jannis__b2` | tabular | 64.8023 | 72.9958 | 64.3319 |
+| `jannis__b3` | tabular | 67.4927 | 71.9747 | 66.3031 |
+| `pendigits__b1` | time-series | 78.9626 | 96.9945 | 83.2380 |
+| `pendigits__b2` | time-series | 96.0168 | 98.2047 | 96.9284 |
+| `pendigits__b3` | time-series | 96.0549 | 97.7168 | 94.7176 |
+| `sc35__b1` | audio | 24.6009 | 92.7033 | 16.7550 |
+| `sc35__b2` | audio | 45.1492 | 94.0021 | 43.6468 |
+| `sc35__b3` | audio | 45.1360 | 90.9859 | 25.5833 |
 
 ---
 

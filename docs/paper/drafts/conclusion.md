@@ -9,6 +9,14 @@ framing the decision tree resolved to (results-template §11): headline **B6**, 
 OK is false or could not be evaluated", naming time series, audio and tabular, and **B5**. Every
 other alternative and every marker is gone.
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+The sign sentence opens "At the pre-registered checkpoints," (B-I1). B3's two sentences now read
+as one statement with the H4 label: "H4 reads such a failure as a scoping null, that the theory or
+our initialisation-time estimator does not transport there, and the design cannot say which. The
+anchor check did not pass, so we report the failure as H4's verdict only, not as the tree's scoping
+result, and an implementation fault is not made less likely." (B-C1, B-I3, A-M4).
+
 **How it was assembled.** In the pre-result draft's order: the opening paragraph with both
 confirmatory verdicts; the B6 paragraph, joined to the opening because its "needs both" refers to
 the two hypotheses just named (none of its conditionals holds: they need a pass, or the chain held
@@ -59,13 +67,15 @@ results are mixed.
 
 Too few domains could be scored for H2 to give a verdict (19 of 24 cells sign-resolvable, in 0
 scored domains), so we make no claim about predicting the sign of benefit. In each domain the
-sign-resolvable cells all had the same sign, so the edge rule excluded the domain. JEPA's
-frozen-probe benefit was negative in 23 of 24 cells, including all 19 sign-resolvable cells.
+sign-resolvable cells all had the same sign, so the edge rule excluded the domain. At the
+pre-registered checkpoints, JEPA's frozen-probe benefit was negative in 23 of 24 cells, including
+all 19 sign-resolvable cells.
 
 In time series, audio and tabular, the count failed the chain's first step: it did not rank the
-realised early collapse. The design cannot say whether the theory does not transport there or our
-initialisation-time estimator is the wrong instrument, so we say both. The anchor check did not
-pass, so we report the failure as a verdict on the chain only, not as a scoping result.
+realised early collapse. H4 reads such a failure as a scoping null, that the theory or our
+initialisation-time estimator does not transport there, and the design cannot say which. The
+anchor check did not pass, so we report the failure as H4's verdict only, not as the tree's scoping
+result, and an implementation fault is not made less likely.
 
 The benefit grid was dominated by backbone × dataset interactions. Our filed counts are additive in
 log at this initialisation, so they cannot follow it. In our grid the backbone question has to be

@@ -20,6 +20,18 @@ source (`docs/paper/latex/diagrams/`): its heading now names the figure, a capti
 follows the diagram, the text cites "(Figure F1)", and the diagram's accessibility title no
 longer calls it a draft.
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+B3's base sentence now gives the scoping reading as H4's pre-registered reading ("H4's
+pre-registered reading of such a failure is a scoping null: …"), and the anchor sentence that
+withholds it stays (B-C1). After the sign sentence: "This is the benefit at the pre-registered
+checkpoints; Arm P's fell inside or at the end of its learning-rate warm-up in 45 of 72 runs (§6.3;
+threat I2)." (B-I1; exploratory analysis E2a, `docs/paper/exploratory/e2/out/e2a_cells.csv`).
+After B7's forecast: "Here it was underpowered for a different reason: 19 cells resolved, all with
+one sign (§5.3)." (B-M2). The scoop pointer is "(query in Appendix A.1.2; gate ledger Entry 11)"
+(A-M1). Figure F1's last timeline box reads "P2–P7: grid, anchor (P6) and probes", since P6 is the
+CIFAR-100 anchor, outside the grid; the diagram is re-rendered.
+
 **Where the numbers come from.**
 
 - The verdicts, H2's counts and H3's interaction share with its CI: `results/scorecard.md` (the
@@ -92,7 +104,7 @@ the embedding of a masked part of an input from the embedding of the visible res
 carried from images to most other modalities with few changes: to audio spectrograms
 [arXiv:2311.15830, `fei2023jepa`], to time series [arXiv:2509.25449, `ennadir2025joint`] and to
 tabular data [arXiv:2410.05016, `thimonier2024t`]. Between 2 and 20 November 2026, 63
-arXiv submissions mentioned JEPA (query and hash in Appendix D; gate ledger Entry 11). There is
+arXiv submissions mentioned JEPA (query in Appendix A.1.2; gate ledger Entry 11). There is
 no established way to know in advance whether a transplant will pay off. A 2026 series of careful studies
 finds JEPA's benefit
 unstable across backbones and, against other pretraining objectives, often absent. Across nine
@@ -238,15 +250,19 @@ benefit from f, was declared underpowered.
 The pre-registered positive result needs both confirmatory hypotheses to pass, and it was not
 reached: the results are mixed. Neither confirmatory hypothesis passed, and we claim neither μ's
 rank nor its sign prediction on this grid. JEPA's frozen-probe benefit was negative in 23 of 24
-cells, including all 19 sign-resolvable cells. H2 was declared underpowered: no domain could be
+cells, including all 19 sign-resolvable cells. This is the benefit at the pre-registered
+checkpoints; Arm P's fell inside or at the end of its learning-rate warm-up in 45 of 72 runs
+(§6.3; threat I2). H2 was declared underpowered: no domain could be
 scored, because in every domain the sign-resolvable cells all had the same sign, so balanced
 accuracy was undefined and each domain was excluded (edge rule). We therefore make no sign-accuracy
 claim of any kind. The pre-registration forecast this outcome as likely unless benefits were about
-3 points or more in most cells of at least two domains.
+3 points or more in most cells of at least two domains. Here it was underpowered for a different
+reason: 19 cells resolved, all with one sign (§5.3).
 
 The first link failed in time series, audio and tabular: there, |U| at initialisation did not rank
-the realised early collapse. The initialisation-time estimator or the theory does not transport
-there, and the design cannot say which. The CIFAR-100 anchor cells did not both show the early rank
+the realised early collapse. H4's pre-registered reading of such a failure is a scoping null:
+the theory, or our initialisation-time estimator, does not transport there, and the design cannot
+say which. The CIFAR-100 anchor cells did not both show the early rank
 growth of the theory's home regime, so the pre-registered tree does not read the failure as a
 theory-scoping null, and the anchors do not make an implementation fault less likely.
 
@@ -313,7 +329,7 @@ flowchart TB
         T0["P0: μ for 77 cells<br/>2026-11-18"] --> T1["G1: prereg-v1 tagged,<br/>pushed, receipt recorded<br/>2026-11-18"]
         T1 --> T2["P1 pilot: first<br/>GPU training run<br/>2026-11-19"]
         T2 --> T3["G2, G3 + amendment 1<br/>(prereg-v1.1), G4<br/>2026-11-20"]
-        T3 --> T4["P2–P7: grid and probes<br/>2026-11-20 → 2026-12-03"]
+        T3 --> T4["P2–P7: grid, anchor (P6)<br/>and probes<br/>2026-11-20 → 2026-12-03"]
     end
 
     design ~~~ tl

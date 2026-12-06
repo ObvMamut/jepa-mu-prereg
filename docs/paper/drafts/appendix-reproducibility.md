@@ -11,6 +11,15 @@ for the xie2026jepa locator, the methods task's full-text read of 2026-12-06. Tw
 remain, both for the release at submission (D13, not yet ruled): its URL and tag (§D.7, step 1)
 and its place and form ("What we release").
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+§D.1's largest peak VRAM was P1's 1.832 GiB, stale since P6. It is now 1.846 GiB, in the P6
+anchor finals `p6-cifar100-b3-jepa-s0` and `-s1` (`peak_vram_bytes` = 1,982,353,408 in each
+`train_summary.json`, the largest of the 521 under `runs/`), and the smoke list runs through P6
+(`results/smoke/p2.json` to `p6.json`; review A, A-C1). The gate-sequence diagram (§D.0) printed
+at 3.8 pt; it is laid out as two rows, with every node's text kept, and re-rendered (DIAG's
+concern 1).
+
 *Earlier revisions.* Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and
 P7 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`,
 items X6, X7, X9–X11 and O13). A third revision, on 2026-12-03 after the P6 gate, fills the
@@ -50,18 +59,25 @@ on the exact commit that will run it, and ends at a gate that checks completenes
 budget, throughput and the literature before the next phase may start.
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: The gate sequence of the study
     accDescr: P0 computes mu on the CPU and G1 freezes it, received by GitHub on 2026-11-18. The P1 pilot on the GPU feeds G2, which passed, and G3, which froze the grid at level L0-A. G4 found no scoop, and amendment 1 was received by GitHub on 2026-11-20 before any grid run. The environment baseline was re-recorded as cohort 2. Each grid phase P2 to P6 runs a smoke test, then the queue, then a phase gate. P2 to P6 ran this way, then the P7 evaluation sweep, then the scorecard, computed once.
 
-    P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
-    G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal re-bench"]
-    P1 --> G2["G2: pass"] --> G3["G3: grid at L0-A"] --> G4["G4: no scoop"]
-    G4 --> A1["amendment 1<br/>prereg-v1.1<br/>received 2026-11-20 19:50Z"]
-    A1 --> C2["env baseline,<br/>cohort 2"]
-    C2 --> PH["for each of P2…P6:<br/>smoke on the exact commit<br/>→ queue → phase gate"]
-    PH --> P7["P7: final evaluation<br/>sweep and audits"]
-    P7 --> SC["scorecard, computed once"]
+    subgraph gates[" "]
+        direction LR
+        P0["P0: μ on CPU<br/>0 GPU-h"] --> G1["G1: μ freeze<br/>prereg-v1<br/>received 2026-11-18 19:28Z"]
+        G1 --> P1["P1 pilot<br/>timings, smoke pair,<br/>thermal<br/>re-bench"]
+        P1 --> G2["G2: pass"] --> G3["G3: grid<br/>at L0-A"] --> G4["G4: no scoop"]
+    end
+    subgraph grid[" "]
+        direction LR
+        A1["amendment 1<br/>prereg-v1.1<br/>received 2026-11-20 19:50Z"]
+        A1 --> C2["env baseline,<br/>cohort 2"]
+        C2 --> PH["for each of P2…P6:<br/>smoke on the exact commit<br/>→ queue → phase gate"]
+        PH --> P7["P7: final evaluation<br/>sweep and audits"]
+        P7 --> SC["scorecard, computed once"]
+    end
+    gates --> grid
 ```
 
 P2 to P6 passed their gates: P2 and P3 at Entries 15 and 16, P4 on 2026-12-01 (Entry 17), P5
@@ -90,10 +106,13 @@ measurement (§D.3.1).
 | Power | mains only. The launch preflight refuses to start a run on battery (PF09) | §D.4 |
 | OS | Void Linux, runit as init, elogind for logins and power keys, kernel 6.18.63_1 | no systemd, so no user services. The queue is a detached user process (§D.4.3) |
 
-The largest peak VRAM of any run so far is **1.832 GiB** (P1). The phase smokes measured
-0.17–1.01 GiB per shape for P2, 0.55–1.64 GiB for P3 and 0.55–1.64 GiB for P4 (Entries 8, 14
-and 15; `results/smoke/p4.json`). Every grid cell therefore trains at the binding batch of 256
-with no gradient accumulation: the micro-batch is 256 in every (cell, arm) pair (Entry 10).
+The largest peak VRAM of any run is **1.846 GiB**, in the P6 anchor finals
+`p6-cifar100-b3-jepa-s0` and `-s1` (`peak_vram_bytes` in each run's `train_summary.json`); the
+largest in the P1 pilot was 1.832 GiB (Entry 8). The phase smokes measured 0.17–1.01 GiB per
+shape for P2, 0.55–1.64 GiB for P3 and for P4, 0.18–1.47 GiB for P5 and 1.02–1.82 GiB for P6
+(Entries 14, 15, 18 and 20; `results/smoke/p2.json` to `p6.json`). Every grid cell therefore
+trains at the binding batch of 256 with no gradient accumulation: the micro-batch is 256 in every
+(cell, arm) pair (Entry 10).
 
 ### D.1.2 The pinned software stack
 
