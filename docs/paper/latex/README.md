@@ -28,10 +28,11 @@ library. The Makefile still runs it through the project environment
 ```mermaid
 flowchart LR
     accTitle: The two steps of the paper build
-    accDescr: build.py reads the markdown drafts and the bibliography and writes one LaTeX file per draft into build, using pandoc for the markdown itself. latexmk then compiles main.tex, which inputs those files, runs bibtex, and writes build/main.pdf.
+    accDescr: build.py reads the markdown drafts, the bibliography and the caption drafts in the figure snippets' headers, and writes one LaTeX file per draft into build, using pandoc for the markdown itself, plus a file of figure captions. latexmk then compiles main.tex, which inputs those files, runs bibtex, and writes build/main.pdf.
     D["docs/paper/drafts/*.md"] --> B["build.py<br/>project conventions<br/>+ pandoc"]
     R["docs/paper/references.bib<br/>(else research bib)"] --> B
-    B --> T["build/*.tex<br/>build/references.bib<br/>build/unicode.tex"]
+    F["figures/*.tex<br/>(caption drafts in<br/>their headers)"] --> B
+    B --> T["build/*.tex<br/>build/references.bib<br/>build/unicode.tex<br/>build/figcaptions.tex"]
     M["main.tex<br/>preamble, title, figures"] --> L["latexmk<br/>pdflatex + bibtex"]
     T --> L
     L --> P["build/main.pdf"]
@@ -48,7 +49,7 @@ before and after pandoc runs:
 | `---` between sections | Dropped | In LaTeX a thematic break prints a stray rule. |
 | Hand-written heading numbers (`### 4.2.1 …`, `## D.0 …`, `## Appendix C: …`) | Strips them and lets LaTeX number the headings, then **checks** that LaTeX's number equals the draft's, warning on each mismatch. A `.0` start (`7.0`, `D.0`) sets the counter so LaTeX also counts from 0. | The prose cross-refers by number ("§4.2.3", "Appendix D.1.4"). If LaTeX numbered differently, every such reference would silently point to the wrong place. |
 | A draft whose `##` headings are subsections (threats §7, appendices A and D) | Emits the `\section{…}` itself, titled from the table at the top of `build.py` | Those drafts put the section's name in their H1 title, which is front matter. |
-| Appendix material inside a body draft: Methods `### 4.7 … (appendix material)` and `### 4.8 … (appendix material)`; the results' `## Appendix C: …` part | Splits `results.md` at `## Appendix C` (`RESULTS_APPENDIX`): the part before it is §5 (`build/results-template.tex`, a name kept from when §5 was the boxed template), and the part from it on is Appendix C (`build/results-appendix.tex`, which `main.tex` inputs after Appendix B's stub). Splits `methods.md` at `### 4.7` (`METHODS_APPENDIX` in `build.py`). §3–§4.6 stay in the body (`build/methods.tex`); §4.7–§4.8 become `build/methods-appendix.tex`, which `main.tex` inputs right after Appendix A, so they are typeset as its last subsections, A.9 and A.10. The new numbers are computed from the number of `## A.n` subsections in `appendix-preregistration.md`. Every prose reference to a moved subsection, in any draft, is renumbered in the build: "Methods §4.7.6" prints "Appendix A.9.6", and "§4.7.3" prints "§A.9.3". The "(appendix material)" tag is dropped from the moved headings. The report lists the mapping and the count of references renumbered | The draft keeps Methods in one file, so its cross-references stay checkable while the text is edited, but in the paper a reader wants §4 to end with the design. Provenance, deviations and the anchor tables are evidence for the appendix that documents the pre-registration. The markdown is never edited: the split happens only in `build/`. |
+| Appendix material inside a body draft: Methods `### 4.7 … (appendix material)` and `### 4.8 … (appendix material)`; the results' `## Appendix C: …` part | Splits `results.md` at `## Appendix C` (`RESULTS_APPENDIX`): the part before it is §5 (`build/results-template.tex`, a name kept from when §5 was the boxed template), and the part from it on is Appendix C (`build/results-appendix.tex`, which `main.tex` inputs after Appendix B, `build/appendix-benefit.tex`). Splits `methods.md` at `### 4.7` (`METHODS_APPENDIX` in `build.py`). §3–§4.6 stay in the body (`build/methods.tex`); §4.7–§4.8 become `build/methods-appendix.tex`, which `main.tex` inputs right after Appendix A, so they are typeset as its last subsections, A.9 and A.10. The new numbers are computed from the number of `## A.n` subsections in `appendix-preregistration.md`. Every prose reference to a moved subsection, in any draft, is renumbered in the build: "Methods §4.7.6" prints "Appendix A.9.6", and "§4.7.3" prints "§A.9.3". The "(appendix material)" tag is dropped from the moved headings. The report lists the mapping and the count of references renumbered | The draft keeps Methods in one file, so its cross-references stay checkable while the text is edited, but in the paper a reader wants §4 to end with the design. Provenance, deviations and the anchor tables are evidence for the appendix that documents the pre-registration. The markdown is never edited: the split happens only in `build/`. |
 | Mermaid diagrams | A grey placeholder box naming the diagram (its `accTitle`) and quoting its description (`accDescr`). A `### Figure N (…)` heading right above a diagram becomes the box's title. | pdflatex cannot run mermaid. Rendering them would need a headless browser (mermaid-cli), a new dependency. They are drawn properly at M7. |
 | ``[arXiv:ID, `key`]``, `[arXiv:ID]`, `[arXiv:ID†]`, `;`-lists, and ``[arXiv:ID, `key`, Appendix B.3]`` | `\citep{key}`; a bare ID is looked up by `eprint` in the bibliography; a locator becomes `\citep[Appendix B.3]{key}`. An ID with no bib entry prints as a red `[arXiv:ID]` and is listed in the report. | Citing by arXiv ID keeps the drafts checkable against the arXiv API; the paper needs BibTeX keys. |
 | `[[TBD: …]]`, `{{field}}`, `[TBD-…]` (also inside backticks) | A red `\tbd{…}` | A missing number must be impossible to miss in the PDF. |
@@ -119,8 +120,19 @@ Entry 23), and with `--root` it refuses unless the exports regenerate byte for b
 the snippets are sized for a full-width `figure*` in a two-column layout and have not been checked
 at this single-column width.
 
-Each figure's caption is still a red `\tbd`: the snippet's header carries a hedged caption draft
-to start from.
+**Captions.** Each snippet's comment header carries a caption draft, written by the figure
+pipeline from the `CAPTION_*` constants in `src/jepa_mu/analysis/figures.py` and hedged to hold
+under every outcome branch. `build.py` copies each draft, verbatim, into
+`build/figcaptions.tex` as a macro `\jepacap@<snippet>`, and `\figstub` prints it as the
+figure's caption (its short title argument only feeds the list of figures). The caption is read
+from the snippet rather than copied into `main.tex` so that it cannot drift from the figure: a
+regenerated snippet brings its caption with it. The thresholds a caption states are formatted from
+the frozen constants, and `tests/analysis/test_analysis_figures.py`
+(`test_captions_format_the_frozen_thresholds`, `test_f4_caption_states_h2_checks_in_the_codes_order`)
+checks them in the `CAPTION_*` constants. That test does not read the snippets, so a snippet
+left behind after a caption change would still print its old caption; regenerating the figures
+is what keeps the two equal. A snippet without a usable draft keeps a red `\tbd` caption, and
+the build report warns.
 
 ## Reading the build report
 
@@ -144,7 +156,9 @@ alternatives, citations and placeholders were found, and every warning. Three ki
   preamble. Editorial instructions inside paper text ("Keep the sentence of each branch below
   that applies … and delete the rest") are not applied; they print, or are lost, as written.
 - **Code blocks** print verbatim (wrapped). Placeholders inside them stay literal.
-- **Appendix B** has no draft; `main.tex` holds a red stub for it so that Appendix C (the
-  results' appendix part) and the reproducibility appendix keep their letters C and D.
+- **Figure F2b** (the Arm R floor, `figures/f2b_arm_floor.tex`) has a snippet and a caption
+  draft, and §5.1 cites it, but `main.tex` places no `\figstub` for it: F2–F8 are numbered
+  Figures 2–8, and where F2b goes (a panel of Figure 2 or a figure of its own) is a layout
+  decision still open.
 - **Layout** is the plain one-column article class. A venue style, `figure*` placement and
   final float tuning belong to M7.

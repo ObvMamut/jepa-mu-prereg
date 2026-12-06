@@ -9,8 +9,17 @@ plus 0.3040 GPU-h for the post-result GPU re-measurement of the mask draw). Sent
 events that have since happened (gate 3's open question, the P4-gate confirmations, the
 analysis-code merge) move into the past tense; N3's efficiency-core slowdown is corrected to the
 core-pinned benchmark files (`exploratory-plan.md` §6b, erratum of 2026-12-03); and one bare
-"E5" gets its full label. The M7 report lists every change:
-`.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`.
+"E5" gets its full label. The M7 reports list every change: for the assembly,
+`.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`, and for the polish below,
+`.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-POLISH-report.md`.
+
+*M7 polish* (2026-12-06, task M7-POLISH, before the whole-paper review). The body's six editorial
+HTML comments (code notes A1–A4 and B3, open items N1, N2, N4 and N5), which the build typeset as
+orange boxes, are removed. §4.8.2 already stated each item; it now also says that every item is
+closed and how (the open items' labels; N4's ruling at the P4 gate), defines the two kinds of note
+in its own text, and drops its "removed before submission" sentences, since it stays in the paper
+as Appendix A.10.2. Its pointer to task reports X102 and X103, which are not in the repository, now
+names Entry 17 and the merge commit `95151f7` (Entry 18).
 
 *History.* Drafted 2026-11-18, before the gate-1 freeze. Revised 2026-11-30 against the frozen
 design, the pre-registration `prereg-v1` (frozen 2026-11-18) and its amendment 1, the gate-3 grid
@@ -48,10 +57,11 @@ placeholder index at the end says where each formerly open value came from.
 "07 D13", frozen readings "RD-B8", gate-ledger entries, closure questions, line anchors `pr:N` and
 `am1:N`, code paths) are collected in §4.8, keyed by subsection (§4.7, itself appendix material,
 keeps its anchors inline); Appendix A.8 maps each family to
-its file and freeze tag. Two kinds of editorial note are removed before submission: a *code note*
-(the code at commit `5b64eab` departs from the pre-registration on an item the controller has
-ruled; the pre-registration text is the plan) and an *open item* (a difference found while
-drafting, with no ruling yet). The body marks each with a short HTML comment; §4.8.2 states them.
+its file and freeze tag. Two kinds of editorial note are stated in §4.8.2: a *code note* (the code
+at commit `5b64eab` departs from the pre-registration on an item the controller has ruled; the
+pre-registration text is the plan) and an *open item* (a difference found while drafting, before
+its ruling). Until the M7 polish the body also marked each with a short HTML comment; every item
+is now closed, and §4.8.2 says how.
 Label hygiene: "control C*n*" is one of H5's controls, "threat C*n*" or "threat I*n*" an item of
 §7, and "exploratory analysis E*n*" an analysis of `exploratory-plan.md`.
 
@@ -771,7 +781,7 @@ the plateau decision. One continuation per cell keeps the read affordable.
 **Divergence.** A run whose training or validation loss becomes non-finite stops at once; its
 primary checkpoint is the best finite-validation checkpoint so far, or step 0, and it is probed
 like any other, never re-seeded, re-tuned or dropped, so the cell keeps its seed count (a diverged
-seed 0 leaves Δ_fix missing). <!-- OPEN ITEM: N5, divergence also fires on a non-finite gradient norm; see §4.8.2 -->
+seed 0 leaves Δ_fix missing).
 
 #### 4.3.3 Matching compute: cap_S
 
@@ -840,7 +850,7 @@ closer to this boundary than to the next. The run stops at the first of three ev
 plateau (the mirror rule), the compute cap, or a hard ceiling of 3 × the Arm P epoch cap (Table 3),
 a guard against runaway that should never bind. When two fire at the same boundary the priority is
 plateau > compute cap > hard ceiling, and the reason is logged. Past the Arm P cap, Arm S's learning
-rate holds at $\eta_{\min}$. <!-- OPEN ITEM: N2, the prereg's copy of the rule omits "predicted from the running mean epoch time"; see §4.8.2 -->
+rate holds at $\eta_{\min}$.
 
 **How the stop rules fired, as run** (an engineering record from the phase gates: stop epochs and
 stop reasons only, no probe and no benefit). The floor $W_{\mathrm{ep}} + p$ of Eq. 14 turned out
@@ -870,7 +880,7 @@ and does not say whether the hard ceiling also counts as "the cap", so the flag 
 compute-cap stops only, and the wider reading, which also counts the hard ceiling, is reported
 beside it as a disclosure. The flag needs every one of the five Arm S seeds' stops: one seed that
 stopped otherwise clears it, and a cell in which a seed left no rows and every other seed hit the
-cap is reported as undetermined. Neither reading enters a verdict. <!-- CODE NOTE: A1, computed on branch fix/analysis-prereg at 456537e, merged after the P4 gate (Entry 18); see §4.8.2 -->
+cap is reported as undetermined. Neither reading enters a verdict.
 
 #### 4.3.4 The equal-tuning-budget learning-rate sweep
 
@@ -1034,7 +1044,7 @@ None of these enters a confirmatory verdict (prereg §10.3).
   test, $k \in \{10, 20, 200\}$, votes weighted by $\exp(s/\tau)$ with $\tau = 0.07$, ties to the
   smallest class index. It gives a per-cell $d_{\mathrm{kNN},k}$ by Eq. 16, and the
   pre-registration reports it by "ranks only", through "the within-domain Spearman of a kNN-based
-  benefit column". <!-- OPEN ITEM: N1, which Spearman the kNN column feeds; ruled at the P4 gate, keep the code's statistic and disclose it (Entry 17); see §4.8.2 -->
+  benefit column".
 - **The attentive-probe delta.** On Arm P's seed-0 primary checkpoint of each grid cell, a small
   attentive probe (four learned queries, 4 heads, then BatchNorm and a linear head; §4.4.2's recipe,
   on the GPU) gives the domain mean of (attentive − linear) test accuracy, with its parameter
@@ -1110,7 +1120,7 @@ on the centred spectrum, with $i$ indexing the descending-sorted singular values
 primary setting is $\kappa = 1$ at $t$ = the end of epoch 5; the inequality is strict, and the
 per-cell value is the mean over the three seeds, a float. The pre-listed secondaries, $\kappa = 2$
 and $t$ = epoch 2, are **reported and never promoted**. No hypothesis reads the count: H4's L1 uses
-the slope. <!-- CODE NOTE: A2, the per-cell mean and the secondaries are reported on branch fix/analysis-prereg at 456537e, merged after the P4 gate (Entry 18); N4, the unlisted kappa = 2, t = 2 combination is computed and not printed; see §4.8.2 -->
+the slope.
 
 #### 4.5.5 Where the mediators enter
 
@@ -1241,7 +1251,7 @@ $$
   decided H5; the paper uses the one-epoch reframe only when control C6 is among them, and then
   states it in H5's own terms, with Δρ̂ and its bound, rather than in the label's word "ties"
   (§5.6). The abstract claims a positive result only
-  if H1 and H2 both pass. <!-- CODE NOTE: A3 (H1 pass), A4 (H2 exclusion order), B3 (tree row 4 label): aligned on branch fix/analysis-prereg at 456537e, merged after the P4 gate (Entry 18); see §4.8.2 -->
+  if H1 and H2 both pass.
 
 #### 4.6.4 Where amendment 1 reads the prereg-v1 text differently
 
@@ -1850,15 +1860,18 @@ Appendix A, after the family map of Appendix A.8.
 
 #### 4.8.2 Code notes and open items
 
-These notes are removed before submission, once their items close. The body marks each with an
-HTML comment at the place it concerns.
+A *code note* records a point where the analysis code at `5b64eab` departed from the
+pre-registration on an item the controller ruled; the pre-registration text is the plan. An *open
+item* records a difference found while drafting, before it had a ruling. Each note names, in
+parentheses, the subsection it concerns; the first note gives the status of all of them.
 
-- **Where these code notes stand.** A1–A4 and B3 are fixed on branch `fix/analysis-prereg` at
-  `456537e` (task reports X102 and X103). `main` stayed at `5b64eab` while P4 ran; the branch
-  merged after the P4 gate (Entry 18), before any verdict was computed. The analysis code does
-  not touch training, so the merge changed no run. At the P4 gate the investigator also confirmed
-  the controller's rulings A1–A4 and B3, ruled on N1 (below), and ruled that N2, N3 and N5 are
-  disclosed, not amended (Entry 17). The notes go at submission.
+- **Where these notes stand.** A1–A4 and B3 are fixed on branch `fix/analysis-prereg` at
+  `456537e` (Entry 17 records the branch and its head). `main` stayed at `5b64eab` while P4 ran;
+  the branch merged after the P4 gate, as merge commit `95151f7` (Entry 18), before any verdict
+  was computed. The analysis code does not touch training, so the merge changed no run. At the P4
+  gate the investigator also confirmed the controller's rulings A1–A4 and B3, ruled on N1 and,
+  with A2, on N4 (below), and ruled that N2, N3 and N5 are disclosed, not amended (Entry 17).
+  Every item below is therefore closed; none is still open.
 - **A1, code note (§4.3.3; Table 4).** At `5b64eab` no analysis module computes the budget-censored
   flag. At `456537e` the scorecard computes it from each Arm S run's stop reason, under both
   readings of "the cap": `budget_censored_cap` (`compute_cap` only) is the flag, and
@@ -1880,18 +1893,18 @@ HTML comment at the place it concerns.
 - **B3, code note (Table 4, tree row 4).** Row 4 fires for any H5 that does not pass, as RD-B10
   freezes. Its label at `5b64eab`, "1-epoch diagnostic ties μ", is specific to control C6. At
   `456537e` the printed label names the control(s) that decided H5 (controller ruling B3).
-- **N1, open item (§4.4.5).** The code reads the kNN Spearman as
+- **N1, closed by ruling (§4.4.5).** The code reads the kNN Spearman as
   $\rho(d_{\mathrm{kNN},k}, d)$ per domain and $k$, the agreement of the kNN-based benefit with the
   linear-probe benefit (`analysis/benefit.py` `knn_rho`). That is an engineering reading (digest B
   G9), not a frozen one; the pre-registration text can also be read as
   $\rho(\lvert U\rvert, d_{\mathrm{kNN},k})$, H1's statistic on the kNN column. No verdict depends on
   the choice. At the P4 gate the investigator ruled to keep the code's statistic and disclose it
   (Entry 17), so the paper reports $\rho(d_{\mathrm{kNN},k}, d)$ (Appendix C).
-- **N2, open item (§4.3.3).** The pre-registration's copy of the Arm S stop rule (pr:2029–2031)
-  omits "predicted from the running mean epoch time". The canonical 02 text at the freeze carries it
-  (02 §2.2, A26; pr:1952 makes 02 canonical), and the code follows 02 (`train/stopping.py:116–125`).
-  No online rule can know the next epoch's GPU-seconds before running it, so this is a gap in the
-  copied text, not a change in behaviour.
+- **N2, closed by disclosure (§4.3.3).** The pre-registration's copy of the Arm S stop rule
+  (pr:2029–2031) omits "predicted from the running mean epoch time". The canonical 02 text at the
+  freeze carries it (02 §2.2, A26; pr:1952 makes 02 canonical), and the code follows 02
+  (`train/stopping.py:116–125`). No online rule can know the next epoch's GPU-seconds before
+  running it, so this is a gap in the copied text, not a change in behaviour.
 - **N3, closed by disclosure (§4.3.3).** The GPU-seconds bracket (`train/loop.py:762–770`) wraps the
   whole training step, including Arm P's mask draw (`train/jepa.py:238`) and the two host
   synchronisations (`train/jepa.py:254, 257`); `train/checkpoint.py:396–451` documents that CUDA
@@ -1913,16 +1926,17 @@ HTML comment at the place it concerns.
   `bench_fractions_pcore.csv` and `bench_fractions_ecore.csv`; the report quotes the unpinned
   run's slightly different ones (`exploratory-plan.md` §6b, erratum of 2026-12-03). cap_S is read
   only by Arm S's stop test (`train/loop.py:874`), which is why exploratory analysis E5 (`exploratory-plan.md` §6b) can check the bias exactly from the
-  logs. This note goes at submission; the §4.3.3 disclosure stays.
-- **N4, open item (§4.5.4).** `trajectory_summary` also computes a fourth combination, $\kappa = 2$
-  at $t = 2$, which the pre-registration does not list. At `456537e` the scorecard does not print
-  it and discloses that in its header, with three other as-implemented rules. If it is ever
-  reported, it is labelled exploratory.
-- **N5, open item (§4.3.2).** The code also declares divergence on a non-finite global gradient
-  norm, before the optimizer step (`train/jepa.py` `train_step`; 02 ruling R10, written after the
-  freeze). The pre-registration names only the losses. The check can move a divergence about one
-  optimizer step earlier, before damaged weights reach the next loss; it does not change which
-  checkpoint is primary.
+  logs.
+- **N4, closed by ruling (§4.5.4).** `trajectory_summary` also computes a fourth combination,
+  $\kappa = 2$ at $t = 2$, which the pre-registration does not list. At `456537e` the scorecard
+  does not print it and discloses that in its header, with three other as-implemented rules. If it
+  is ever reported, it is labelled exploratory. The investigator confirmed this rule at the P4
+  gate, with A2 (Entry 17), and the final scorecard does not print the combination.
+- **N5, closed by disclosure (§4.3.2).** The code also declares divergence on a non-finite global
+  gradient norm, before the optimizer step (`train/jepa.py` `train_step`; 02 ruling R10, written
+  after the freeze). The pre-registration names only the losses. The check can move a divergence
+  about one optimizer step earlier, before damaged weights reach the next loss; it does not change
+  which checkpoint is primary.
 
 #### 4.8.3 Anchors by subsection
 
