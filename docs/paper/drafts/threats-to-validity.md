@@ -650,6 +650,9 @@ No fine-tuning endpoint is measured.
 - The attentive deltas are context, never an input to H1–H5. They are also ladder item 2, the
   second thing the ladder would have cut. The ladder was never activated (threat I2), so they
   are reported for every domain (Appendix C).
+- The realised attentive-minus-linear gap on Arm P is 4.1683 points in time series, 28.5671 in
+  audio and 3.6959 in tabular (Appendix C); with no Arm S counterpart, it bears on what the linear
+  probe reads, not on Δ.
 
 ### C3. Benefit is measured against a specific Arm S
 
@@ -674,8 +677,8 @@ specification says so (02 §2.1):
 
 **Not covered.**
 
-- A stronger or longer-trained Arm S could change Δ's sign in any cell. Our claims are about
-  benefit over *this* matched baseline.
+- A stronger or longer-trained Arm S would lower Δ, so it could change the sign only of
+  `forda__b3` (§5.1). Our claims are about benefit over *this* matched baseline.
 - The tuning "parity" is in runs and rule, not in GPU-seconds: each arm gets the same number of
   sweep runs, each read at a quarter of its own horizon, so a cell whose Arm P plateaus early
   gives Arm S a small cap and short sweep runs (Methods §4.3.4).

@@ -263,7 +263,9 @@ threshold after the freeze. Appendix A.6 lists who decided what.
 
 The benefit grid crosses three backbone families with eight datasets in three domains, for 24
 cells: time series (FordA, ElectricDevices, PenDigits), audio (SpeechCommands v0.02 with 35
-classes, AudioMNIST) and tabular (Adult, Helena, Jannis). CIFAR-100 is a reference cell outside
+classes, AudioMNIST) and tabular (Adult, Helena, Jannis). A cell is written `dataset__bN`: `sc35`
+is SpeechCommands (35 classes), `elecdev` ElectricDevices, and b1, b2 and b3 are the Transformer,
+the convolutional network and the MLP-Mixer. CIFAR-100 is a reference cell outside
 the grid, the theory's home turf in one sense only: the source paper ran its I-JEPA experiments
 there, although its quantitative initialisation-time validation is tabular. Its $\mu$ is filed
 with all three backbones, but it is trained with B1 and B3 only, in the JEPA arm alone, three
@@ -875,7 +877,7 @@ the case the fixed-horizon read Δ_fix exists for (§4.4.4; threats I2, I3).
 
 **The budget-censored flag.** A cell in which every Arm S seed hits the cap is flagged as
 budget-censored: its Arm S stopped because the budget ran out, not because it plateaued, so its
-benefit may overstate the gap to a fully trained Arm S. The pre-registration names the compute cap
+Δ may be higher, more favourable to Arm P, than against a fully trained Arm S. The pre-registration names the compute cap
 and does not say whether the hard ceiling also counts as "the cap", so the flag counts
 compute-cap stops only, and the wider reading, which also counts the hard ceiling, is reported
 beside it as a disclosure. The flag needs every one of the five Arm S seeds' stops: one seed that

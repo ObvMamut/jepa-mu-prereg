@@ -92,7 +92,7 @@ the embedding of a masked part of an input from the embedding of the visible res
 carried from images to most other modalities with few changes: to audio spectrograms
 [arXiv:2311.15830, `fei2023jepa`], to time series [arXiv:2509.25449, `ennadir2025joint`] and to
 tabular data [arXiv:2410.05016, `thimonier2024t`]. Between 2 and 20 November 2026, 63
-arXiv submissions mentioned JEPA (query and hash in Appendix D; gate ledger Entry 11). There is
+arXiv submissions mentioned JEPA (query in Appendix A.1.2; gate ledger Entry 11). There is
 no established way to know in advance whether a transplant will pay off. A 2026 series of careful studies
 finds JEPA's benefit
 unstable across backbones and, against other pretraining objectives, often absent. Across nine

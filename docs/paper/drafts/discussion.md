@@ -284,8 +284,8 @@ chain domain by domain, then the backbone question.
 **The theory outside its home regime.**
 
 The pre-registered positive reading needs both confirmatory hypotheses to pass, and it was not
-reached: the results are mixed. What the theory's extension earned is read from which hypothesis
-passed, if either, and from the chain paragraphs below.
+reached: the results are mixed. Neither passed, so the extension earned no confirmatory support
+here; the chain paragraphs below say where it broke.
 
 **For practitioners.**
 
@@ -305,22 +305,27 @@ the edge rule: every sign-resolvable cell in the domain had the same true sign, 
 balanced accuracy was undefined; §5.3). Under its own falsification clause, H2 then gives no
 verdict, and we make no sign-accuracy claim of any kind, for f or against it.
 
-For the theory, this means that its phase reading was not tested; it did not fail. That reading
+For the theory, this means that its phase reading was not tested, and H2 gives no verdict on it,
+for or against. That reading
 says the cells placed in a domain's upper half by f benefit and those in its lower half do not.
 (H2 never tested the absolute boundary μ = 1, which every primary cell exceeds at our
 initialisation.) The pre-registration forecast this outcome as likely unless benefits were about
-3 points or more in most cells of at least two domains.
+3 points or more in most cells of at least two domains. Here it was underpowered for a different
+reason: 19 cells resolved, all with one sign (§5.3).
 
 One mechanism that inflates the pretrained arm's seed variance is known. The rule that selects its
 checkpoint can turn a small difference in *when* the validation loss bottoms out into a large
-difference in *what* the probe reads (threat I2).
+difference in *what* the probe reads (threat I2). Here seed variance did not decide H2: 19 cells
+resolved, above the 12 needed.
 
 That tabular data might be noise-limited was disclosed as an accepted residual risk before any
 run (threat S3): published tabular JEPA benefits are small and flat-negative [arXiv:2609.25541,
-`jeon2026jepa`].
+`jeon2026jepa`]. Here 8 of the 9 tabular cells resolved, all with one sign, so noise did not
+decide the domain's exclusion.
 
 That the audio spread might be too narrow at our token resolution was listed as a risk before any
-run (experiment-design §10, the risk register).
+run (experiment-design §10, the risk register). Here all 6 audio cells resolved, all with one sign,
+so the spread did not decide the exclusion.
 
 **Where the first link failed.**
 
@@ -340,12 +345,12 @@ has specific support:
   predictor has equilibrated [arXiv:2610.02344, `costa2026drive`].
 - **Saturation and dimension.** Our count is saturated in 10 of 24 cells, and within each domain
   it orders cells as their mode dimension does (§6.1).
-- **Loose decoupling.** The decoupling the theory assumes is loose on our time-series and audio
-  inputs (threat C6).
+- **Loose decoupling.** The decoupling the theory assumes is loose on every primary dataset
+  except Helena and Jannis (threat C6).
 
 **What the implementation evidence is.** The evidence that our code implements the theory's
 specification comes from the oracle comparison against the released code and from the
-clean-room re-implementations (Methods §4.2.1; Appendix D). The smoke pair that passed gate G2 is
+clean-room re-implementations (Methods §4.2.1; Appendix A.9.2). The smoke pair that passed gate G2 is
 a sanity check on the implementation, not a reproduction of the source's boundary, for two
 reasons:
 
@@ -368,7 +373,9 @@ initialisation-time quantity null.
 
 Helena and Jannis are among the datasets on which the source reports its count tracking effective
 rank (Methods §3.2). A failure there sits on a substrate the source validated, which makes it the
-most specific target for follow-up work. It is not a verdict between the two readings.
+most specific target for follow-up work. In tabular the L1 interval lies wholly below 0 (§5.4):
+there the count tends to order the realised early-rank slopes in reverse. It is not a verdict
+between the two readings.
 
 The CIFAR-100 anchor cells did not both show the early rank growth of the theory's home regime
 (§5.4.1). The pre-registered tree therefore does not read the failure as a
@@ -388,7 +395,9 @@ withdraw any "before any training" framing (§5.6).
 
 Interactions carried 0.7797 (95% CI [0.3265, 1.0000]) of the benefit's non-seed variance, more
 than the main effects combined (H3 falsified through its interaction clause). The decomposition
-separates seed noise out, so this is a property of the benefit grid, not of noise.
+separates seed noise out, so this is a property of the benefit grid in effect-size units, not of
+sampling noise; d's scale, the pooled seed SD, itself ranges from 0.1169 to 8.3623 points across
+cells.
 
 Our filed counts are, to within 0.2 % of their variance, additive in log across dataset and
 backbone (Methods §4.2.4), so they cannot follow a benefit grid dominated by interactions. The
@@ -505,11 +514,11 @@ Relating the residual to the count's per-domain performance would be exploratory
 ### 6.4 What a null result does and does not show
 
 Every prediction in this study was filed and timestamped before training. A failed prediction is
-therefore a clean falsification of that prediction, and it cannot be explained away by a choice
+therefore a procedurally clean falsification of that prediction, and it cannot be explained away by a choice
 made after seeing it.
 
-**What a null shows.** A null shows that μ's filed summaries, |U| and f, did not predict the
-frozen-probe benefit in the way H1 and H2 required, in these 24 cells. Through the mediator chain,
+**What a null shows.** A null shows that |U| did not rank the frozen-probe benefit as H1 required,
+and f could not be scored as H2 required, in these 24 cells. Through the mediator chain,
 it also shows at which link the expected route broke. That is enough to rule out using these
 readings, as built, to choose backbones in the domains where they failed.
 
