@@ -48,6 +48,8 @@ The grid has 24 cells: 3 backbones × 8 datasets, 9 time-series, 6 audio and 9 t
 
 19 of the 24 cells are sign-resolvable: their hybrid 95% interval for Δ, Δ̂ ± t₀.₉₇₅,df · SE, excludes 0 strictly (5 of 9 time-series, 6 of 6 audio, 8 of 9 tabular cells; Figure F2, heavy outline).
 
+All 19 sign-resolvable cells have Δ̂ < 0: in each, the Arm P runs' mean test top-1 is below the Arm S runs'. Over all 24 cells, Δ̂ < 0 in 23; the exception, `forda__b3` (Δ̂ = 1.4411), is not sign-resolvable (Figure F2).
+
 The retrieval audit flagged no Arm P primary as degenerate (prereg §10.3).
 
 2 cells have an arm seed SD above the 4-point review trigger (`pendigits__b1` (Arm P, 6.8638) and `sc35__b1` (Arm P, 14.4789)). The trigger opens a review that may only look for a bug or record a fact. It changed no threshold, seed or arm (05 §4.4; gate ledger Entries 15 and 17). Power was planned at seed SDs of about 1–2 pts (threat S2).
