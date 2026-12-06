@@ -21,6 +21,14 @@ in its own text, and drops its "removed before submission" sentences, since it s
 as Appendix A.10.2. Its pointer to task reports X102 and X103, which are not in the repository, now
 names Entry 17 and the merge commit `95151f7` (Entry 18).
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+Three sentences of the design text change, and no part of the design. Table 4's H4 row glosses the
+label "scoping null": the paper reads it as "the theory does not transport there" only under tree
+row 1, which needs anchor OK (B-I3). §4.3.3's budget-censored flag is written for a negative Δ
+(B-M5). §4.1.1 defines the cell identifiers (B-M8). The μ-pipeline diagram's printed title writes
+μ, not "mu" (DIAG's concern 4); it is re-rendered.
+
 *History.* Drafted 2026-11-18, before the gate-1 freeze. Revised 2026-11-30 against the frozen
 design, the pre-registration `prereg-v1` (frozen 2026-11-18) and its amendment 1, the gate-3 grid
 freeze (`prereg-v1.1`, filed 2026-11-20), and against referee review r2 (`review-r2.md`).

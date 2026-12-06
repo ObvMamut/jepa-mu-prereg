@@ -20,6 +20,18 @@ source (`docs/paper/latex/diagrams/`): its heading now names the figure, a capti
 follows the diagram, the text cites "(Figure F1)", and the diagram's accessibility title no
 longer calls it a draft.
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+B3's base sentence now gives the scoping reading as H4's pre-registered reading ("H4's
+pre-registered reading of such a failure is a scoping null: …"), and the anchor sentence that
+withholds it stays (B-C1). After the sign sentence: "This is the benefit at the pre-registered
+checkpoints; Arm P's fell inside or at the end of its learning-rate warm-up in 45 of 72 runs (§6.3;
+threat I2)." (B-I1; exploratory analysis E2a, `docs/paper/exploratory/e2/out/e2a_cells.csv`).
+After B7's forecast: "Here it was underpowered for a different reason: 19 cells resolved, all with
+one sign (§5.3)." (B-M2). The scoop pointer is "(query in Appendix A.1.2; gate ledger Entry 11)"
+(A-M1). Figure F1's last timeline box reads "P2–P7: grid, anchor (P6) and probes", since P6 is the
+CIFAR-100 anchor, outside the grid; the diagram is re-rendered.
+
 **Where the numbers come from.**
 
 - The verdicts, H2's counts and H3's interaction share with its CI: `results/scorecard.md` (the

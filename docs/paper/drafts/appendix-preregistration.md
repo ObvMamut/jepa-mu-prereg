@@ -10,6 +10,16 @@ row for P7, the fourth push and the scorecard. §A.8 now maps every pointer kind
 uses (review M1), and names §7's external-validity threats Z1–Z4. One placeholder remains, for
 the release at submission (D13, not yet ruled): whether the remote is opened (§A.2.4).
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in gate ledger Entry 24). §A.4.7 counts four
+template deviations, adds the "r2 W3" key (A-I3), says what deviation 1 adds and that the
+pre-registration's third consequence of one-epoch parity is not drawn (B-I4), names the abstract
+and §1 in the H2 bullet (A-I4), fixes "§3" to "§4.6.3" (A-M3), and lists every change of the fix
+round outside §5. §A.3's "C2" is "change C2 of prereg §15 C" (A-M7). §A.8's last sentence says
+where the one branch number in the text appears (B-M7). §A.1.3's chart drops its own title line,
+which repeated the diagram title, and its title says "18 to 21 November 2026 (UTC)", the date of
+its last event, the P3 gate at 23:43Z (DIAG's concern 3); it is re-rendered.
+
 *Earlier revisions.* Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and P7
 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`, item
 CL2): §A.8 maps the paper's internal pointers to their sources. A third, on 2026-12-03 after the

@@ -12,6 +12,16 @@ that have now happened move into the past tense. The external-validity threats a
 E1–E4 to Z1–Z4, so that they no longer share a letter with exploratory analyses E1–E5. The
 M7 report lists every change: `.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`.
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+§7.0's C1 row adds that, with anchor OK false, a null cannot be separated from an implementation
+fault either (B-C1). I2's "Not covered" gives the realised count in place of "How many cells are
+affected is not known": 45 of 72 Arm P runs, 17 cells with one such seed or more, 13 with all
+three (B-I1; `docs/paper/exploratory/e2/out/e2a_cells.csv`). C2's "Not covered" adds the realised
+attentive-minus-linear gaps on Arm P, 4.1683, 28.5671 and 3.6959 points (B-M12, extended from
+audio to all three domains; `results/scorecard.md`, attentive table). C3's direction sentence is
+written for a negative Δ (B-M5).
+
 *History before the results.* Drafted 2026-11-30, during P4, before any hypothesis had been
 evaluated. It expands the outline's ten threats (written 2026-11-09 and revised 2026-11-18) with
 what the study had learned about its own instrument since the first GPU run. The verdicts of

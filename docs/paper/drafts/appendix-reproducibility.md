@@ -11,6 +11,15 @@ for the xie2026jepa locator, the methods task's full-text read of 2026-12-06. Tw
 remain, both for the release at submission (D13, not yet ruled): its URL and tag (§D.7, step 1)
 and its place and form ("What we release").
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+§D.1's largest peak VRAM was P1's 1.832 GiB, stale since P6. It is now 1.846 GiB, in the P6
+anchor finals `p6-cifar100-b3-jepa-s0` and `-s1` (`peak_vram_bytes` = 1,982,353,408 in each
+`train_summary.json`, the largest of the 521 under `runs/`), and the smoke list runs through P6
+(`results/smoke/p2.json` to `p6.json`; review A, A-C1). The gate-sequence diagram (§D.0) printed
+at 3.8 pt; it is laid out as two rows, with every node's text kept, and re-rendered (DIAG's
+concern 1).
+
 *Earlier revisions.* Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and
 P7 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`,
 items X6, X7, X9–X11 and O13). A third revision, on 2026-12-03 after the P6 gate, fills the

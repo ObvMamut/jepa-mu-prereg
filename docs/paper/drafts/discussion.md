@@ -12,6 +12,27 @@ decision tree resolved to (results template §11, "the framing the tree resolves
   is no, so tree row 1 does not hold;
 - **B5**: the grid is interaction-dominated (tree row 6).
 
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+In §6.2: the extension's sentence says neither hypothesis passed (B-M14); "For practitioners"
+under the headline gives the sign at the pre-registered checkpoints (B-I2); the phase reading gets
+"H2 gives no verdict on it, for or against" (B-M1); the forecast sentence gains B-M2's sentence;
+the three paragraphs on known risks to H2 each say the risk did not decide H2 here (B-I6: 19 ≥ 12;
+tabular 8 of 9 resolved; audio 6 of 6); "Where the first link failed" gives the scoping reading as
+H4's pre-registered reading, which the tree does not adopt, with an implementation fault open
+(B-C1); the decoupling bullet says "every primary dataset except Helena and Jannis" (B-M15); the
+pointer is "Appendix A.9.2" (A-M2); the Helena and Jannis paragraph adds that the tabular L1
+interval lies wholly below 0 (B-M11, worded "tends to order … in reverse", since the point
+estimate is −0.5167); the anchor paragraph adds "although H4's own verdict word is one (§5.4)"
+(A-M4, B-I3); and the interaction share is "in effect-size units, not of sampling noise", with
+d's scale, 0.1169–8.3623 points (B-M4). In §6.3: D26's reach is the four finals and the 26 sweep
+points, with the proxies' size (B-I5); E2's sentence quotes E2b's pre-declared readings, with
+δ_C6 = -0.5509 as printed in Appendix C (B-I4); and a new paragraph, "Where Arm P was read
+(exploratory, descriptive)", gives E2a's warm-up counts, Δ_fix's counts and the floor count, and
+attributes the negative Δ to neither the checkpoint rule nor the objective (B-I1). In §6.4: "a
+procedurally clean falsification", "What a null shows" for each statistic (B-M6), and item 6 gives
+the sign at the pre-registered checkpoints (A-I2, B-I2).
+
 **Sources of the filled placeholders.** Every number is copied as printed; none is recomputed.
 
 - `results/scorecard.md`:
