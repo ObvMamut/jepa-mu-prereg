@@ -46,9 +46,9 @@ before and after pandoc runs:
 | Front matter: the `# Draft — …` title and the status, sources and provenance notes | Drops everything before the first `##` heading | These notes are for the investigator. They describe the draft, they are not the paper. |
 | Closing notes: `## Why this framing (note for the reader; not paper text)`, `## Why it's written this way`, `## Placeholder index`, `## Positioning summary …` | Drops a `##` section whose title starts with "Why", "Placeholder index" or "Positioning summary", any section titled "…not paper text" or "note for the reader", and any section that opens with *"A note for the … not … the paper"* | Same reason. The rule is in `NOT_PAPER_*` at the top of `build.py`. |
 | `---` between sections | Dropped | In LaTeX a thematic break prints a stray rule. |
-| Hand-written heading numbers (`### 4.2.1 …`, `## D.0 …`, `## 2. §5.1 …`) | Strips them and lets LaTeX number the headings, then **checks** that LaTeX's number equals the draft's, warning on each mismatch. A `.0` start (`7.0`, `D.0`) sets the counter so LaTeX also counts from 0. | The prose cross-refers by number ("§4.2.3", "Appendix D.1.4"). If LaTeX numbered differently, every such reference would silently point to the wrong place. |
-| A draft whose `##` headings are subsections (threats §7, appendices A and D, the results template) | Emits the `\section{…}` itself, titled from the table at the top of `build.py` | Those drafts put the section's name in their H1 title, which is front matter. |
-| Appendix material inside a body draft: Methods `### 4.7 … (appendix material)` and `### 4.8 … (appendix material)` | Splits `methods.md` at `### 4.7` (`METHODS_APPENDIX` in `build.py`). §3–§4.6 stay in the body (`build/methods.tex`); §4.7–§4.8 become `build/methods-appendix.tex`, which `main.tex` inputs right after Appendix A, so they are typeset as its last subsections, A.9 and A.10. The new numbers are computed from the number of `## A.n` subsections in `appendix-preregistration.md`. Every prose reference to a moved subsection, in any draft, is renumbered in the build: "Methods §4.7.6" prints "Appendix A.9.6", and "§4.7.3" prints "§A.9.3". The "(appendix material)" tag is dropped from the moved headings. The report lists the mapping and the count of references renumbered | The draft keeps Methods in one file, so its cross-references stay checkable while the text is edited, but in the paper a reader wants §4 to end with the design. Provenance, deviations and the anchor tables are evidence for the appendix that documents the pre-registration. The markdown is never edited: the split happens only in `build/`. |
+| Hand-written heading numbers (`### 4.2.1 …`, `## D.0 …`, `## Appendix C: …`) | Strips them and lets LaTeX number the headings, then **checks** that LaTeX's number equals the draft's, warning on each mismatch. A `.0` start (`7.0`, `D.0`) sets the counter so LaTeX also counts from 0. | The prose cross-refers by number ("§4.2.3", "Appendix D.1.4"). If LaTeX numbered differently, every such reference would silently point to the wrong place. |
+| A draft whose `##` headings are subsections (threats §7, appendices A and D) | Emits the `\section{…}` itself, titled from the table at the top of `build.py` | Those drafts put the section's name in their H1 title, which is front matter. |
+| Appendix material inside a body draft: Methods `### 4.7 … (appendix material)` and `### 4.8 … (appendix material)`; the results' `## Appendix C: …` part | Splits `results.md` at `## Appendix C` (`RESULTS_APPENDIX`): the part before it is §5 (`build/results-template.tex`, a name kept from when §5 was the boxed template), and the part from it on is Appendix C (`build/results-appendix.tex`, which `main.tex` inputs after Appendix B's stub). Splits `methods.md` at `### 4.7` (`METHODS_APPENDIX` in `build.py`). §3–§4.6 stay in the body (`build/methods.tex`); §4.7–§4.8 become `build/methods-appendix.tex`, which `main.tex` inputs right after Appendix A, so they are typeset as its last subsections, A.9 and A.10. The new numbers are computed from the number of `## A.n` subsections in `appendix-preregistration.md`. Every prose reference to a moved subsection, in any draft, is renumbered in the build: "Methods §4.7.6" prints "Appendix A.9.6", and "§4.7.3" prints "§A.9.3". The "(appendix material)" tag is dropped from the moved headings. The report lists the mapping and the count of references renumbered | The draft keeps Methods in one file, so its cross-references stay checkable while the text is edited, but in the paper a reader wants §4 to end with the design. Provenance, deviations and the anchor tables are evidence for the appendix that documents the pre-registration. The markdown is never edited: the split happens only in `build/`. |
 | Mermaid diagrams | A grey placeholder box naming the diagram (its `accTitle`) and quoting its description (`accDescr`). A `### Figure N (…)` heading right above a diagram becomes the box's title. | pdflatex cannot run mermaid. Rendering them would need a headless browser (mermaid-cli), a new dependency. They are drawn properly at M7. |
 | ``[arXiv:ID, `key`]``, `[arXiv:ID]`, `[arXiv:ID†]`, `;`-lists, and ``[arXiv:ID, `key`, Appendix B.3]`` | `\citep{key}`; a bare ID is looked up by `eprint` in the bibliography; a locator becomes `\citep[Appendix B.3]{key}`. An ID with no bib entry prints as a red `[arXiv:ID]` and is listed in the report. | Citing by arXiv ID keeps the drafts checkable against the arXiv API; the paper needs BibTeX keys. |
 | `[[TBD: …]]`, `{{field}}`, `[TBD-…]` (also inside backticks) | A red `\tbd{…}` | A missing number must be impossible to miss in the PDF. |
@@ -67,8 +67,13 @@ cross-references settle. That is why it is used instead of a fixed number of pdf
 
 ## Branch selection
 
-The verdicts of H1–H5 are not known yet, so the drafts carry alternatives, one per outcome
-branch of `docs/paper/outline.md` §4. The drafts mark them in HTML comments:
+The drafts were written before the verdicts of H1–H5 were known, so they carried alternatives,
+one per outcome branch of `docs/paper/branch-map-v2.md` (B0–B9). At M7 (2026-12-06) they are
+assembled for the outcome that happened, the framing B6, B7, B3 and B5 (results template §11):
+the markers and the untaken alternatives are removed, so `--branch all` and
+`--branch B6,B7,B3,B5` typeset the same text. The pre-result drafts, markers included, stay in
+git history at `6c99ac8`, and the build still reads them. The drafts mark the alternatives in
+HTML comments:
 
 | Marker | Meaning | Where it is used |
 |---|---|---|
@@ -94,30 +99,28 @@ conclusion). A conditional inside a branch block is one paragraph.
   branches are selected, and it then replaces the standalone block of the branch it splices in.
   This follows the markers literally, so it is only as good as the markers: see the limits below.
 
-The results template (`results-template.md`) has no branch markers. Its sentences are chosen by
-verdict strings, not by branch, so every template is typeset in a green box titled with its ID
-(T-H1-1, C-H5-a, …) whatever `--branch` says.
+§5 is typeset from `results.md`, the results template filled from the final scorecard (its
+sentences were selected by verdict strings, not by branch, so it never carried branch markers).
+The template itself, `results-template.md`, is not typeset; it is the pre-result record.
 
 ## Figures
 
-F1 is the introduction's mermaid schematic, shown as a placeholder box. F2–F8 are stubs in
-`main.tex` (`\figstub`): each is a framed box naming the figure, its planned content
-(`outline.md` §5) and the section it serves.
+F1 is the introduction's mermaid schematic, shown as a placeholder box. F2–F8 are placed by
+`\figstub` in `main.tex`: each checks for its snippet `figures/<snippet>.tex` and `\input`s it,
+and only when the snippet is missing does it print a framed box naming the figure, its planned
+content (`outline.md` §5) and the section it serves.
 
-The figure pipeline (branch `paper/figures`, `docs/paper/figures.md`) writes, per figure, tidy
-CSVs plus a pgfplots snippet such as `f3_rank_transport.tex`. `main.tex` is already set up for
-them: it loads `pgfplots` with the `groupplots` library and `compat=1.18`, and defines
-`\jepafigdir` as `figures`. Each stub checks for `figures/<snippet>.tex` and `\input`s it when it
-exists, so including the real figures needs no edit to `main.tex`. Copy the generated folder to
-`docs/paper/latex/figures/`, CSVs included, and rebuild. Two cautions:
+The figure pipeline (`tools/figures.py`, `docs/paper/figures.md`) writes, per figure, tidy CSVs
+plus a pgfplots snippet such as `f3_rank_transport.tex`. `main.tex` loads `pgfplots` with the
+`groupplots` library and `compat=1.18`, and defines `\jepafigdir` as `figures`. The snippets in
+`figures/` are the real ones: `tools/figures.py --in results --out docs/paper/latex/figures
+--root .` wrote them from the final scorecard's exports (records commit `fe5ab44`, gate ledger
+Entry 23), and with `--root` it refuses unless the exports regenerate byte for byte. One caution:
+the snippets are sized for a full-width `figure*` in a two-column layout and have not been checked
+at this single-column width.
 
-- the snippets are sized for a full-width `figure*` in a two-column layout and have not been
-  checked at this single-column width;
-- the pipeline currently produces figures from **synthetic** data only. Do not copy those into
-  `figures/`, or the draft will show made-up plots.
-
-Each stub's caption is a red `\tbd`: the snippet's header carries a hedged caption draft to start
-from.
+Each figure's caption is still a red `\tbd`: the snippet's header carries a hedged caption draft
+to start from.
 
 ## Reading the build report
 
@@ -135,19 +138,13 @@ alternatives, citations and placeholders were found, and every warning. Three ki
 - **Mermaid diagrams** are placeholders, not drawings (see the table above).
 - **The arXiv abstract field** is plain text, with no citations or LaTeX. The abstract here
   cites Drive-vs-Decay with `\citep`; the submission form needs it as "(arXiv:2610.02344)".
-- **Selecting co-occurring branches in the introduction**: its B5 and B7 sentences sit inside
-  the B3–B7 group, after a preamble ("The bridge is not established as a whole…") that is wrong
-  beside B1. `--branch B1,B5` therefore prints that preamble. The abstract solves this with
-  separate splice sentences; the introduction would need the same.
-- **Editorial instructions inside paper text**: "Keep the sentence of each branch below that
-  applies … and delete the rest" (introduction, B3–B7) and "change "five" to "six"" (in a
-  marker) are not applied. They print, or are lost, as written.
-- **Template filling**: the results template is shown with all its variants; nothing fills
-  `{{fields}}` from the scorecard.
+- **Branch selection on the pre-result drafts** (`6c99ac8`) has two known limits, which the M7
+  assembly made moot for the current drafts. The introduction's B5 and B7 sentences sit inside
+  the B3–B7 group, after a preamble that is wrong beside B1, so `--branch B1,B5` prints that
+  preamble. Editorial instructions inside paper text ("Keep the sentence of each branch below
+  that applies … and delete the rest") are not applied; they print, or are lost, as written.
 - **Code blocks** print verbatim (wrapped). Placeholders inside them stay literal.
-- **The draft's internal numbers** inside the results template (`### 5.1 Anchor OK` under §5.4)
-  do not match LaTeX's, and the report says so.
-- **Appendices B and C** have no drafts; `main.tex` holds red stubs for them so that the
-  reproducibility appendix keeps its letter D.
+- **Appendix B** has no draft; `main.tex` holds a red stub for it so that Appendix C (the
+  results' appendix part) and the reproducibility appendix keep their letters C and D.
 - **Layout** is the plain one-column article class. A venue style, `figure*` placement and
   final float tuning belong to M7.

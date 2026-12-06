@@ -30,8 +30,9 @@
 \usepackage{xcolor}
 
 % ---------------------------------------------------------- figures (pgfplots)
-% The figure pipeline (branch paper/figures, docs/paper/figures.md) writes one
-% pgfplots snippet + CSVs per figure. These three lines are what its snippets need.
+% The figure pipeline (tools/figures.py, docs/paper/figures.md) writes one pgfplots
+% snippet + CSVs per figure into figures/, from the final scorecard's exports (records
+% commit fe5ab44). These three lines are what its snippets need.
 \usepackage{pgfplots}
 \usepgfplotslibrary{groupplots}
 \pgfplotsset{compat=1.18}
@@ -60,7 +61,7 @@
 \setlength{\emergencystretch}{3em}% fewer overfull lines in text with long tokens
 
 % ---------------------------------------------------- draft-only visible markers
-% \tbd{...}: a value the finished grid will supply ([[TBD: ...]], {{field}}, [TBD-...]).
+% \tbd{...}: a placeholder not filled yet ([[TBD: ...]], {{field}}, [TBD-...]).
 % \unmappedcite{...}: an arXiv ID with no entry in the bibliography yet.
 % \unicodemissing{...}: a character build.py has no LaTeX mapping for.
 \definecolor{tbdred}{HTML}{C62828}
@@ -92,14 +93,6 @@
   fonttitle=\sffamily\small\bfseries, coltitle=white, title={#2}, draftpars, #1}
 \DeclareRobustCommand{\branchtag}[1]{%
   {\setlength{\fboxsep}{1pt}\colorbox{branchframe}{\textcolor{white}{\sffamily\scriptsize\bfseries #1}}}}
-
-% The results template (results-template.md): one box per pre-committed sentence,
-% titled with its template ID (T-H1-1 ...), so the draft PDF shows every variant.
-\definecolor{tplframe}{HTML}{2E7D32}
-\definecolor{tplback}{HTML}{F1F8E9}
-\newtcolorbox{templatebox}[1]{breakable, enhanced, colframe=tplframe, colback=tplback,
-  boxrule=0.6pt, arc=1pt, left=4pt, right=4pt, top=2pt, bottom=2pt,
-  fonttitle=\sffamily\small\bfseries, coltitle=white, title={#1}, draftpars}
 
 % Mermaid diagrams are not rendered: build.py puts this box in their place.
 \newtcolorbox{diagramstub}[1]{breakable, enhanced, colframe=stubframe, colback=stubback,
@@ -162,7 +155,7 @@
 \input{build/related-work}      % §2
 \input{build/methods}           % §3 background, §4 design
 
-\input{build/results-template}  % §5
+\input{build/results-template}  % §5: results.md before its "## Appendix C" heading
 \setcounter{figure}{1}% so that F2 is Figure 2: F1 is the introduction's schematic
 % Figures F2--F7 serve §5 (outline §5). Floats: LaTeX places them near here.
 \figstub{F2}{f2_benefit_grid}{The benefit grid}
@@ -206,11 +199,9 @@
 
 \section{Per-cell tables}\label{sec:appendix-tables}
 \tbd{Appendix B (outline §3.1): all seeds, all arms, kNN and attentive deltas, retrieval
-audits, Arm R floors. Filled from P7; no draft yet.}
+audits, Arm R floors. No draft yet.}
 
-\section{Sensitivity analyses}\label{sec:appendix-sensitivity}
-\tbd{Appendix C (outline §3.1): the fixed-horizon re-read, the disattenuated global
-Spearman, probe-protocol details. No draft yet.}
+\input{build/results-appendix}         % Appendix C: results.md from its "## Appendix C" heading
 
 % F8 serves §4 and Appendix C (outline §5).
 \figstub{F8}{f8_anchor_smoke}{Smoke pair and anchors}

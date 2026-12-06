@@ -146,7 +146,7 @@ Tree row 5 holds: the confirmatory pair did not both pass (H1 is falsified, H2 i
 
 Tree row 6 holds: the grid is interaction-dominated (H3, §5.5).
 
-## Appendix C: secondary, exploratory and context outputs
+## Appendix C: Secondary, exploratory and context outputs
 
 ### The global gate (secondary, demoted)
 
