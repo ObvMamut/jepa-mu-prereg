@@ -1,6 +1,35 @@
 # Draft — Methods (outline §3 and §4: background, design, protocol and statistical plan)
 
-**Status.** Drafted 2026-11-18, before the gate-1 freeze. Revised 2026-11-30 against the frozen
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft pushed at `6c99ac8`, for the
+framing the decision tree resolved to (B6 as the headline, B7, B3 in all three domains, and B5;
+results template §11). Methods states the pre-registered design, so it carries no branch blocks
+and its design text is unchanged. Its one open placeholder, the GPU-hours actually spent, is
+filled from `results/budget.csv` and gate-ledger Entries 21–23 (77.062 GPU-h for the study's runs
+plus 0.3040 GPU-h for the post-result GPU re-measurement of the mask draw). Sentences about
+events that have since happened (gate 3's open question, the P4-gate confirmations, the
+analysis-code merge) move into the past tense; N3's efficiency-core slowdown is corrected to the
+core-pinned benchmark files (`exploratory-plan.md` §6b, erratum of 2026-12-03); and one bare
+"E5" gets its full label. The M7 reports list every change: for the assembly,
+`.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`, and for the polish below,
+`.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-POLISH-report.md`.
+
+*M7 polish* (2026-12-06, task M7-POLISH, before the whole-paper review). The body's six editorial
+HTML comments (code notes A1–A4 and B3, open items N1, N2, N4 and N5), which the build typeset as
+orange boxes, are removed. §4.8.2 already stated each item; it now also says that every item is
+closed and how (the open items' labels; N4's ruling at the P4 gate), defines the two kinds of note
+in its own text, and drops its "removed before submission" sentences, since it stays in the paper
+as Appendix A.10.2. Its pointer to task reports X102 and X103, which are not in the repository, now
+names Entry 17 and the merge commit `95151f7` (Entry 18).
+
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+Three sentences of the design text change, and no part of the design. Table 4's H4 row glosses the
+label "scoping null": the paper reads it as "the theory does not transport there" only under tree
+row 1, which needs anchor OK (B-I3). §4.3.3's budget-censored flag is written for a negative Δ
+(B-M5). §4.1.1 defines the cell identifiers (B-M8). The μ-pipeline diagram's printed title writes
+μ, not "mu" (DIAG's concern 4); it is re-rendered.
+
+*History.* Drafted 2026-11-18, before the gate-1 freeze. Revised 2026-11-30 against the frozen
 design, the pre-registration `prereg-v1` (frozen 2026-11-18) and its amendment 1, the gate-3 grid
 freeze (`prereg-v1.1`, filed 2026-11-20), and against referee review r2 (`review-r2.md`).
 Consolidated the same day (pass M7): §4.3–§4.6, first drafted in `methods-protocol.md`, are
@@ -20,25 +49,27 @@ sentence corrected the same day at the boundary $e^* = W_{\mathrm{ep}}$, after a
 fact-check kept outside the repository
 (`docs/paper/drafts/reports/2026-12-03-disclosures-r4-report.md`, "Round 3", M7).
 
-**No benefit, probe or hypothesis outcome appears in this draft**, and none will until the
-hypotheses are evaluated, once, after P7. Every number below is one of five kinds, and the kind
-is stated where it appears: (i) a published number of the source paper, attributed to it; (ii) a
-design constant of the frozen specification; (iii) a data-free computation on the pinned
-predictor initialisation, the synthetic test fixtures or the upstream mask collator, labelled as
-such; (iv) a value filed by the frozen pipeline at P0 (a prediction, a control or an audit, never
-an outcome), or an engineering measurement (timing, memory, epoch caps, GPU-hours, a CPU
-micro-benchmark), each with its source; (v) an explicit placeholder, `[TBD-RESULTS]`, known only
-after training. The placeholder index at the end says where each formerly open value came from.
+**No benefit, probe or hypothesis outcome appears in this draft.** The hypotheses were evaluated
+once, after P7, and their outcomes are in §5, not here. Every number below is one of four kinds,
+and the kind is stated where it appears: (i) a published number of the source paper, attributed
+to it; (ii) a design constant of the frozen specification; (iii) a data-free computation on the
+pinned predictor initialisation, the synthetic test fixtures or the upstream mask collator,
+labelled as such; (iv) a value filed by the frozen pipeline at P0 (a prediction, a control or an
+audit, never an outcome), or an engineering measurement (timing, memory, epoch caps, GPU-hours, a
+CPU micro-benchmark), each with its source. A fifth kind, an explicit placeholder known only after
+training, is gone: its one instance, the GPU-hours actually spent, was filled at M7. The
+placeholder index at the end says where each formerly open value came from.
 
 **Conventions.** The body cites paper sections and the pre-registration by section ("prereg
 §10.7") and amendment 1 by name. Project-internal pointers (specification decisions such as
 "07 D13", frozen readings "RD-B8", gate-ledger entries, closure questions, line anchors `pr:N` and
 `am1:N`, code paths) are collected in §4.8, keyed by subsection (§4.7, itself appendix material,
 keeps its anchors inline); Appendix A.8 maps each family to
-its file and freeze tag. Two kinds of editorial note are removed before submission: a *code note*
-(the code at commit `5b64eab` departs from the pre-registration on an item the controller has
-ruled; the pre-registration text is the plan) and an *open item* (a difference found while
-drafting, with no ruling yet). The body marks each with a short HTML comment; §4.8.2 states them.
+its file and freeze tag. Two kinds of editorial note are stated in §4.8.2: a *code note* (the code
+at commit `5b64eab` departs from the pre-registration on an item the controller has ruled; the
+pre-registration text is the plan) and an *open item* (a difference found while drafting, before
+its ruling). Until the M7 polish the body also marked each with a short HTML comment; every item
+is now closed, and §4.8.2 says how.
 Label hygiene: "control C*n*" is one of H5's controls, "threat C*n*" or "threat I*n*" an item of
 §7, and "exploratory analysis E*n*" an analysis of `exploratory-plan.md`.
 
@@ -206,7 +237,8 @@ decays about as fast as $i^{-2}$; 58 of 108 synthetic cells reach a saturated fr
 least 0.99. Near saturation the count is essentially (valid data modes) × (valid predictor
 modes): it measures dimensions, not stability. P0 answered whether real spectra put primary cells
 there, before the freeze (prereg §7, §13). Ten of the 24 primary cells are saturated
-($f \ge 0.99$): all six audio cells, the three ElectricDevices cells and `forda__b2`. No tabular
+($f \ge 0.99$): all six audio cells, the three ElectricDevices cells and FordA with the
+convolutional network (`forda__b2`; §4.1.1 defines the cell identifiers). No tabular
 cell is (the tabular maximum is 0.9897), and the primary fractions span 0.7065 to 1. Within each
 domain the count orders the primary cells almost exactly as the number of valid pairs does:
 Spearman($\lvert U\rvert$, $n_{\mathrm{data}} n_{\mathrm{pred}}$) is 1.000, 0.956 and 0.996 for
@@ -240,7 +272,9 @@ threshold after the freeze. Appendix A.6 lists who decided what.
 
 The benefit grid crosses three backbone families with eight datasets in three domains, for 24
 cells: time series (FordA, ElectricDevices, PenDigits), audio (SpeechCommands v0.02 with 35
-classes, AudioMNIST) and tabular (Adult, Helena, Jannis). CIFAR-100 is a reference cell outside
+classes, AudioMNIST) and tabular (Adult, Helena, Jannis). A cell is written `dataset__bN`: `sc35`
+is SpeechCommands (35 classes), `elecdev` ElectricDevices, and b1, b2 and b3 are the Transformer,
+the convolutional network and the MLP-Mixer. CIFAR-100 is a reference cell outside
 the grid, the theory's home turf in one sense only: the source paper ran its I-JEPA experiments
 there, although its quantitative initialisation-time validation is tabular. Its $\mu$ is filed
 with all three backbones, but it is trained with B1 and B3 only, in the JEPA arm alone, three
@@ -264,7 +298,7 @@ pilot's measured rates, the full grid projected to 131.4 GPU-h (matrix) and 153.
 so the first combination, L0-A, passed: full SpeechCommands, all three tabular slots, 24 cells. The sweep estimate, 32.4 GPU-h, exceeded the 25 h cut, so
 the sweep runs at two points, {3e-4, 1e-3}, for every cell and both arms. No domain's filed
 predictions over its post-G3 cells are one-sided, so H2 scores at most three domains; how many it
-does score depends on outcomes that do not exist yet. Epoch caps are in Table 3. After gate 3 the grid can
+would score depended on outcomes that did not exist at gate 3. Epoch caps are in Table 3. After gate 3 the grid can
 shrink only by a smaller, pre-ordered budget ladder that never cuts seeds, arms or a domain
 (§4.7.1).
 
@@ -368,7 +402,7 @@ figure's boxes; §4.7.3 gives the details.
 
 ```mermaid
 flowchart LR
-    accTitle: The frozen mu pipeline
+    accTitle: The frozen μ pipeline
     accDescr: The data side turns a pinned train subsample of raw tokens and a pinned mask distribution into per-mode data factors r_k. The predictor side turns 64 pinned initialisation draws into per-mode predictor factors t_l. Each pair's product is compared strictly with 1, per draw, and the per-draw counts are averaged into the primary statistic and its secondaries, which are written as canonical JSON and hashed.
 
     X["train subsample, raw tokens<br/>n = min(n_train, 20,000)<br/>uncentred Σ (float64)"] --> DS["Σ₁₁ = Σ ⊙ P, Σ_X1 = Σ·diag(ρ)<br/>eigh → a_k, v_k; c_k = v_kᵀΣ_X1v_k<br/>r_k = |c_k| / a_k"]
@@ -758,7 +792,7 @@ the plateau decision. One continuation per cell keeps the read affordable.
 **Divergence.** A run whose training or validation loss becomes non-finite stops at once; its
 primary checkpoint is the best finite-validation checkpoint so far, or step 0, and it is probed
 like any other, never re-seeded, re-tuned or dropped, so the cell keeps its seed count (a diverged
-seed 0 leaves Δ_fix missing). <!-- OPEN ITEM: N5, divergence also fires on a non-finite gradient norm; see §4.8.2 -->
+seed 0 leaves Δ_fix missing).
 
 #### 4.3.3 Matching compute: cap_S
 
@@ -816,7 +850,7 @@ it reports, as a labelled proxy with no probe re-run, Arm S's validation top-1 a
 would have selected had it stopped at the earlier epoch, beside the same at the recorded primary,
 both from `train_log.csv`. It reports no Δ: a moved checkpoint was never kept, and re-creating it
 would mean re-training. The proxy is evidence on the bias's direction and rough size, on
-validation data, not a measured change in the test-set Δ. E5 never changes a verdict and never replaces the primary Δ.
+validation data, not a measured change in the test-set Δ. Exploratory analysis E5 never changes a verdict and never replaces the primary Δ.
 The other host work inside the bracket, two synchronisations and the input copy, is shared by
 both arms.
 
@@ -827,7 +861,7 @@ closer to this boundary than to the next. The run stops at the first of three ev
 plateau (the mirror rule), the compute cap, or a hard ceiling of 3 × the Arm P epoch cap (Table 3),
 a guard against runaway that should never bind. When two fire at the same boundary the priority is
 plateau > compute cap > hard ceiling, and the reason is logged. Past the Arm P cap, Arm S's learning
-rate holds at $\eta_{\min}$. <!-- OPEN ITEM: N2, the prereg's copy of the rule omits "predicted from the running mean epoch time"; see §4.8.2 -->
+rate holds at $\eta_{\min}$.
 
 **How the stop rules fired, as run** (an engineering record from the phase gates: stop epochs and
 stop reasons only, no probe and no benefit). The floor $W_{\mathrm{ep}} + p$ of Eq. 14 turned out
@@ -852,12 +886,12 @@ the case the fixed-horizon read Δ_fix exists for (§4.4.4; threats I2, I3).
 
 **The budget-censored flag.** A cell in which every Arm S seed hits the cap is flagged as
 budget-censored: its Arm S stopped because the budget ran out, not because it plateaued, so its
-benefit may overstate the gap to a fully trained Arm S. The pre-registration names the compute cap
+Δ may be higher, more favourable to Arm P, than against a fully trained Arm S. The pre-registration names the compute cap
 and does not say whether the hard ceiling also counts as "the cap", so the flag counts
 compute-cap stops only, and the wider reading, which also counts the hard ceiling, is reported
 beside it as a disclosure. The flag needs every one of the five Arm S seeds' stops: one seed that
 stopped otherwise clears it, and a cell in which a seed left no rows and every other seed hit the
-cap is reported as undetermined. Neither reading enters a verdict. <!-- CODE NOTE: A1, computed on branch fix/analysis-prereg at 456537e, merge pending after P4; see §4.8.2 -->
+cap is reported as undetermined. Neither reading enters a verdict.
 
 #### 4.3.4 The equal-tuning-budget learning-rate sweep
 
@@ -1021,7 +1055,7 @@ None of these enters a confirmatory verdict (prereg §10.3).
   test, $k \in \{10, 20, 200\}$, votes weighted by $\exp(s/\tau)$ with $\tau = 0.07$, ties to the
   smallest class index. It gives a per-cell $d_{\mathrm{kNN},k}$ by Eq. 16, and the
   pre-registration reports it by "ranks only", through "the within-domain Spearman of a kNN-based
-  benefit column". <!-- OPEN ITEM: N1, which Spearman the kNN column feeds; not reported until ruled; see §4.8.2 -->
+  benefit column".
 - **The attentive-probe delta.** On Arm P's seed-0 primary checkpoint of each grid cell, a small
   attentive probe (four learned queries, 4 heads, then BatchNorm and a linear head; §4.4.2's recipe,
   on the GPU) gives the domain mean of (attentive − linear) test accuracy, with its parameter
@@ -1097,7 +1131,7 @@ on the centred spectrum, with $i$ indexing the descending-sorted singular values
 primary setting is $\kappa = 1$ at $t$ = the end of epoch 5; the inequality is strict, and the
 per-cell value is the mean over the three seeds, a float. The pre-listed secondaries, $\kappa = 2$
 and $t$ = epoch 2, are **reported and never promoted**. No hypothesis reads the count: H4's L1 uses
-the slope. <!-- CODE NOTE: A2, the per-cell mean and the secondaries are reported on branch fix/analysis-prereg at 456537e, merge pending after P4; N4, the unlisted kappa = 2, t = 2 combination is computed and not printed; see §4.8.2 -->
+the slope.
 
 #### 4.5.5 Where the mediators enter
 
@@ -1169,7 +1203,7 @@ lower bound; rules are checked on the full data, and the bootstrap supplies only
 | **H1** (confirmatory) | $\rho_{\mathrm{dom}} = \rho(\lvert U\rvert, d)$ per domain over complete cells; $\rho_{\mathrm{pooled}}$ (Eq. 20); nested cluster bootstrap, B = 10,000. Leave-one-dataset-out ranges reported, never decisive | $\rho_{\mathrm{dom}} \ge 0.5$ in ≥ 2 of 3 domains **and** point $\rho_{\mathrm{pooled}} > 0$ **and** lower > 0 | lower ≤ 0, **or** $\rho_{\mathrm{dom}} \le 0$ in ≥ 2 of 3 domains | **not supported**. An undefined $\rho_{\mathrm{dom}}$ meets neither "2 of 3" clause; with no defined domain, not supported |
 | **H2** (confirmatory) | balanced accuracy BA = ½(TPR + TNR) per domain over sign-resolvable cells (Eq. 17); predicted positive iff $f \ge \theta^*_{\mathrm{dom}}$, true positive iff $\hat\Delta > 0$; CI from a bootstrap stratified by true class | every **scored** domain has **point** BA ≥ 0.75; no CI condition | BA lower ≤ 0.5 in ≥ 2 scored domains | in order, first match reported: (1) **underpowered** if < 12 of the 24 cells resolve or < 2 domains are scored; (2) falsified; (3) pass; (4) **not supported**. Scored = not excluded, ≥ 6 resolvable cells; excluded by the edge rule, then the one-sided rule (§4.2.6) |
 | **H3** (secondary) | (a) random-effects decomposition of $d$ over backbone × dataset (Eq. 21); main share $(\sigma^2_B + \sigma^2_D)/(\sigma^2_B + \sigma^2_D + \sigma^2_{BC})$; CIs B = 2,000, seeds only. (b) per domain, the order of the fitted backbone effects against $T_b$'s; an exact tie is a mismatch | (a) point main share ≥ 0.60 **and** (b) matches in ≥ 2 of 3 domains | $\sigma^2_{BC} > \sigma^2_B + \sigma^2_D$ (interaction-dominated), **or** (b) mismatches in ≥ 2 domains **and** H1 passes | **not estimable** iff every component ≤ 0 and (b) does not falsify (§4.6.4); else **not supported**. (b) undefined where a backbone has no usable cell |
-| **H4** (secondary, localizing) | per domain L1 = $\rho(\lvert U\rvert, \text{slope})$, L2 = $\rho(\text{slope}, d)$, one nested bootstrap with slope and $d$ sharing resampled P seeds; mediation on points: $\lvert\rho(\text{slope}, d)\rvert \ge \lvert\rho(\lvert U\rvert, d)\rvert - 0.1$ | L1 **holds** in all 3 domains **and** mediation holds or is uninformative in every domain. A link fails iff point < 0.4 or lower ≤ 0 (checked first), holds iff point ≥ 0.7, else indeterminate | per domain, not global: L1 fails, **scoping null** ("the theory does not transport there"); L1 holds and L2 fails, **mechanism null** | summary: pass, else scoping null if any domain has one, else mechanism null, else **not supported**; per-domain calls always reported. Mediation uninformative where $\lvert\rho(\lvert U\rvert, d)\rvert < 0.1$. "$\lvert U\rvert$ consistently beats the trajectory" (mediation fails in every informative domain, with ≥ 2 informative) is flagged exploratory. Undefined ρ: as H1 |
+| **H4** (secondary, localizing) | per domain L1 = $\rho(\lvert U\rvert, \text{slope})$, L2 = $\rho(\text{slope}, d)$, one nested bootstrap with slope and $d$ sharing resampled P seeds; mediation on points: $\lvert\rho(\text{slope}, d)\rvert \ge \lvert\rho(\lvert U\rvert, d)\rvert - 0.1$ | L1 **holds** in all 3 domains **and** mediation holds or is uninformative in every domain. A link fails iff point < 0.4 or lower ≤ 0 (checked first), holds iff point ≥ 0.7, else indeterminate | per domain, not global: L1 fails, **scoping null** (H4's label; the paper reads it as "the theory does not transport there" only under tree row 1, which needs anchor OK); L1 holds and L2 fails, **mechanism null** | summary: pass, else scoping null if any domain has one, else mechanism null, else **not supported**; per-domain calls always reported. Mediation uninformative where $\lvert\rho(\lvert U\rvert, d)\rvert < 0.1$. "$\lvert U\rvert$ consistently beats the trajectory" (mediation fails in every informative domain, with ≥ 2 informative) is flagged exploratory. Undefined ρ: as H1 |
 | **Anchor OK** (qualifier of tree row 1) | per anchor cell, CI of the mean early-rank slope over its 3 Arm P seeds, B = 10,000 | every anchor cell in the study has lower > 0 (B1 alone if the budget ladder drops B3). With 3 seeds the lowest seed is drawn three times in 1/27 of replicates, more than 2.5 %, so the lower bound is that seed's slope and OK amounts to all three slopes positive (data-free) | not OK otherwise | rows with missing slopes: not evaluable, and tree row 1 does not hold |
 | **H5** (secondary) | for each control $c \in$ {C1, …, C6}, $\Delta\rho_c$ (Eq. 22); paired cluster bootstrap, $\lvert U\rvert$ and all controls sharing every replicate, control C6 from the same resampled P seeds as $d$; one-sided 90 % lower bound | every control has point $\Delta\rho_c \ge 0.10$ **and** bound > 0 | some control has bound ≤ 0 | **not supported**. Audio leaves the comparison with control C4 on both sides, $(9\rho_{\mathrm{TS}} + 9\rho_{\mathrm{TAB}})/18$ (§4.2.8); a replicate with no defined domain is discarded and counted; a control with no defined domain makes H5 unable to pass; control C3 enters by its slope $m$ |
 | **Global gate** (secondary, demoted) | $\rho(\lvert U\rvert, d)$ over every complete grid cell; disattenuated $\rho/\sqrt{\hat R}$, $\hat R = 2\bar r/(1 + \bar r)$ from 30 fixed seed splits (1P+3S against 2P+2S); no draws | point ≥ 0.7 | never falsifies H1 | $\hat R \le 0$: not estimable; $\lvert\rho_{\mathrm{dis}}\rvert > 1$ reported and flagged |
@@ -1225,9 +1259,10 @@ $$
 - **The tree is flat.** Each row reads its verdict fields directly, and rows can co-occur: row 3
   does not read L1 or L2, so it can hold together with row 1 or row 2. Row 4 fires for any H5 that
   does not pass, falsified or not supported, and its label names the control or controls that
-  decided H5; the paper uses the one-epoch reframe ("the one-epoch diagnostic ties
-  $\lvert U\rvert$") only when control C6 is among them. The abstract claims a positive result only
-  if H1 and H2 both pass. <!-- CODE NOTE: A3 (H1 pass), A4 (H2 exclusion order), B3 (tree row 4 label): aligned on branch fix/analysis-prereg at 456537e, merge pending after P4; see §4.8.2 -->
+  decided H5; the paper uses the one-epoch reframe only when control C6 is among them, and then
+  states it in H5's own terms, with Δρ̂ and its bound, rather than in the label's word "ties"
+  (§5.6). The abstract claims a positive result only
+  if H1 and H2 both pass.
 
 #### 4.6.4 Where amendment 1 reads the prereg-v1 text differently
 
@@ -1776,8 +1811,8 @@ each derived file against its row before the run trains (Appendix D.1.5, check P
 the "ledger record" the pre-registration requires (prereg §10.7; reading RD-C4). The gate ledger
 ties the record to each gate: Entries 15 and 16 cite the commits that hold the derived layer, and
 from Entry 17 on every phase-gate entry also mirrors sha256(`results/derived.csv`) and its row count
-(adjudication ADJ-1b, a controller ruling stated here as the plan and provisional until the P4
-gate). The amendment's tag, `prereg-v1.1`, names commit `245cfd7`. It was pushed together with
+(adjudication ADJ-1b, a controller ruling that the investigator confirmed at the P4 gate; ledger
+Entry 17). The amendment's tag, `prereg-v1.1`, names commit `245cfd7`. It was pushed together with
 `main` and a new branch at `8578bfd`, a descendant of `245cfd7` that starts P2, and GitHub recorded
 that push at **2026-11-20T19:50:30Z** (server), before the first grid run (ledger Entry 14;
 Appendix A.1.4). Two delegations must be disclosed with it. The gate-1 confirmations of prereg
@@ -1802,8 +1837,15 @@ amendment 1). The 110.3 s per epoch that amendment 1's pricing table gives for S
 B3 in the JEPA arm is a thermally discounted pricing rate, not a measurement. Under the checkpoint
 rule (at the first epoch boundary at least 10 min after the previous checkpoint; prereg §10.7) a
 crash therefore loses at most about 10 min plus one such epoch of training. Peak memory is in
-§4.1.3. These are projections, and each later phase gate re-projects from measured rates
-`[TBD-RESULTS: GPU-hours actually spent]`.
+§4.1.3. Gate 3's figures were projections. Each later phase gate re-projected the study from
+measured rates, and none projected it above 240 GPU-h, so the budget ladder was never applied
+(ledger Entries 15–17, 19 and 21). The study's runs spent **77.062 GPU-h** in all, including the
+pilot, the phase smokes, the learning-rate sweeps and the GPU evaluation stages
+(`results/budget.csv`; ledger Entry 21). The final evaluation sweep, P7, ran on the CPU and was
+not charged (ledger Entry 22). After the results, the pre-approved GPU re-measurement of Arm P's
+mask-draw share (§4.3.3), reported in threat I1 and Appendix C, added 0.3040 GPU-h, which the
+ledger records outside `results/budget.csv` (ledger Entry 23). The total is **77.366 of the 300
+GPU-hours**.
 
 ### 4.8 Anchors (appendix material)
 
@@ -1824,23 +1866,28 @@ Appendix A, after the family map of Appendix A.8.
 - "07 D*n*", "07 Flag *n*", "02 R*n*" and the like are decisions, flags and plan rulings of the
   specifications `docs/architecture/01-model.md` … `07-mu-estimator.md`; "Entry *n*" is gate-ledger
   entry *n*. Appendix A.8 maps every family to its file and freeze tag.
-- Controller rulings A3, B3, C4 and ADJ-1b are stated in the body as the plan; each is provisional
-  until the investigator confirms it at the P4 gate.
+- Controller rulings A3, B3, C4 and ADJ-1b are stated in the body as the plan; the investigator
+  confirmed each at the P4 gate (Entry 17).
 
 #### 4.8.2 Code notes and open items
 
-These notes are removed before submission, once their items close. The body marks each with an
-HTML comment at the place it concerns.
+A *code note* records a point where the analysis code at `5b64eab` departed from the
+pre-registration on an item the controller ruled; the pre-registration text is the plan. An *open
+item* records a difference found while drafting, before it had a ruling. Each note names, in
+parentheses, the subsection it concerns; the first note gives the status of all of them.
 
-- **Where these code notes stand.** A1–A4 and B3 are fixed on branch `fix/analysis-prereg` at
-  `456537e` (task reports X102 and X103). `main` stays at `5b64eab` while P4 runs; the branch
-  merges after the P4 gate, before any verdict is computed. The analysis code does not touch
-  training, so the merge changes no run. The notes go once the merge is in `main`.
+- **Where these notes stand.** A1–A4 and B3 are fixed on branch `fix/analysis-prereg` at
+  `456537e` (Entry 17 records the branch and its head). `main` stayed at `5b64eab` while P4 ran;
+  the branch merged after the P4 gate, as merge commit `95151f7` (Entry 18), before any verdict
+  was computed. The analysis code does not touch training, so the merge changed no run. At the P4
+  gate the investigator also confirmed the controller's rulings A1–A4 and B3, ruled on N1 and,
+  with A2, on N4 (below), and ruled that N2, N3 and N5 are disclosed, not amended (Entry 17).
+  Every item below is therefore closed; none is still open.
 - **A1, code note (§4.3.3; Table 4).** At `5b64eab` no analysis module computes the budget-censored
   flag. At `456537e` the scorecard computes it from each Arm S run's stop reason, under both
   readings of "the cap": `budget_censored_cap` (`compute_cap` only) is the flag, and
   `budget_censored_cap_or_ceiling` (also `hard_ceiling`) is a disclosure (controller ruling A1,
-  provisional). Each is yes, no or undetermined, and both are in `benefit.csv`.
+  confirmed at the P4 gate). Each is yes, no or undetermined, and both are in `benefit.csv`.
 - **A2, code note (§4.5.4).** Each run's $\kappa = 1$, $t = 5$ count is computed and filed with its
   result rows (`mediators/snapshots.py` `trajectory_summary`; `eval/stage.py`). At `5b64eab` no
   analysis module forms the per-cell mean or reports the secondaries. At `456537e` the scorecard
@@ -1857,17 +1904,18 @@ HTML comment at the place it concerns.
 - **B3, code note (Table 4, tree row 4).** Row 4 fires for any H5 that does not pass, as RD-B10
   freezes. Its label at `5b64eab`, "1-epoch diagnostic ties μ", is specific to control C6. At
   `456537e` the printed label names the control(s) that decided H5 (controller ruling B3).
-- **N1, open item (§4.4.5).** The code reads the kNN Spearman as
+- **N1, closed by ruling (§4.4.5).** The code reads the kNN Spearman as
   $\rho(d_{\mathrm{kNN},k}, d)$ per domain and $k$, the agreement of the kNN-based benefit with the
   linear-probe benefit (`analysis/benefit.py` `knn_rho`). That is an engineering reading (digest B
   G9), not a frozen one; the pre-registration text can also be read as
   $\rho(\lvert U\rvert, d_{\mathrm{kNN},k})$, H1's statistic on the kNN column. No verdict depends on
-  the choice, but the paper reports neither until it is ruled.
-- **N2, open item (§4.3.3).** The pre-registration's copy of the Arm S stop rule (pr:2029–2031)
-  omits "predicted from the running mean epoch time". The canonical 02 text at the freeze carries it
-  (02 §2.2, A26; pr:1952 makes 02 canonical), and the code follows 02 (`train/stopping.py:116–125`).
-  No online rule can know the next epoch's GPU-seconds before running it, so this is a gap in the
-  copied text, not a change in behaviour.
+  the choice. At the P4 gate the investigator ruled to keep the code's statistic and disclose it
+  (Entry 17), so the paper reports $\rho(d_{\mathrm{kNN},k}, d)$ (Appendix C).
+- **N2, closed by disclosure (§4.3.3).** The pre-registration's copy of the Arm S stop rule
+  (pr:2029–2031) omits "predicted from the running mean epoch time". The canonical 02 text at the
+  freeze carries it (02 §2.2, A26; pr:1952 makes 02 canonical), and the code follows 02
+  (`train/stopping.py:116–125`). No online rule can know the next epoch's GPU-seconds before
+  running it, so this is a gap in the copied text, not a change in behaviour.
 - **N3, closed by disclosure (§4.3.3).** The GPU-seconds bracket (`train/loop.py:762–770`) wraps the
   whole training step, including Arm P's mask draw (`train/jepa.py:238`) and the two host
   synchronisations (`train/jepa.py:254, 257`); `train/checkpoint.py:396–451` documents that CUDA
@@ -1876,25 +1924,30 @@ HTML comment at the place it concerns.
   (pr:1971) then put the draw in the main process, once per step, and no specification recorded that
   it fell inside the timed path. The micro-benchmark made 200 calls per mask geometry; its shares
   are for the worst backbone per dataset and assume no overlap with GPU work; on an efficiency core
-  the sampler is 3.3–3.6× slower (the 27 % is FordA B2). The anchor has no Arm S, so there the
+  the sampler's median time is 3.26–3.67× its performance-core time in time series, audio, Adult
+  and Helena, and 2.85–2.89× for Jannis and CIFAR-100 (the core-pinned runs,
+  `bench_masks_ecore.csv` against `bench_masks_pcore.csv`; the 27 % is FordA B2). The anchor has no Arm S, so there the
   effect touches the budget only. The two host synchronisations sit between operations the
   pre-registered definition lists, and the input copy moves the same bytes per step in both arms.
   The bound and the placement sample are engineering evidence
   (`docs/paper/drafts/reports/2026-11-30-n3-matching-bias-report.md`;
   `docs/paper/exploratory/w1/`, including `psr-samples.txt`, sampled on 2026-11-30 during the Arm P sweep run
   `p4-sc35-b3-jepa-s0-lrA`, 15 samples at 20 s intervals; denominators from
-  `results/throughput_ref.csv`). cap_S is read only by Arm S's stop test (`train/loop.py:874`), which
-  is why exploratory analysis E5 (`exploratory-plan.md` §6b) can check the bias exactly from the
-  logs. This note goes at submission; the §4.3.3 disclosure stays.
-- **N4, open item (§4.5.4).** `trajectory_summary` also computes a fourth combination, $\kappa = 2$
-  at $t = 2$, which the pre-registration does not list. At `456537e` the scorecard does not print
-  it and discloses that in its header, with three other as-implemented rules. If it is ever
-  reported, it is labelled exploratory.
-- **N5, open item (§4.3.2).** The code also declares divergence on a non-finite global gradient
-  norm, before the optimizer step (`train/jepa.py` `train_step`; 02 ruling R10, written after the
-  freeze). The pre-registration names only the losses. The check can move a divergence about one
-  optimizer step earlier, before damaged weights reach the next loss; it does not change which
-  checkpoint is primary.
+  `results/throughput_ref.csv`). The shares in §4.3.3 come from W1's core-pinned files,
+  `bench_fractions_pcore.csv` and `bench_fractions_ecore.csv`; the report quotes the unpinned
+  run's slightly different ones (`exploratory-plan.md` §6b, erratum of 2026-12-03). cap_S is read
+  only by Arm S's stop test (`train/loop.py:874`), which is why exploratory analysis E5 (`exploratory-plan.md` §6b) can check the bias exactly from the
+  logs.
+- **N4, closed by ruling (§4.5.4).** `trajectory_summary` also computes a fourth combination,
+  $\kappa = 2$ at $t = 2$, which the pre-registration does not list. At `456537e` the scorecard
+  does not print it and discloses that in its header, with three other as-implemented rules. If it
+  is ever reported, it is labelled exploratory. The investigator confirmed this rule at the P4
+  gate, with A2 (Entry 17), and the final scorecard does not print the combination.
+- **N5, closed by disclosure (§4.3.2).** The code also declares divergence on a non-finite global
+  gradient norm, before the optimizer step (`train/jepa.py` `train_step`; 02 ruling R10, written
+  after the freeze). The pre-registration names only the losses. The check can move a divergence
+  about one optimizer step earlier, before damaged weights reach the next loss; it does not change
+  which checkpoint is primary.
 
 #### 4.8.3 Anchors by subsection
 
@@ -1937,7 +1990,7 @@ HTML comment at the place it concerns.
 | Table 4, H5 | §5 H5, pr:1105–1183 (Q6 1121–1132); §8, pr:1556–1563, 1581–1615 | ruling R-a; Q6 gloss | `analysis/robustness.py` `h5`, `_paired`, `_falsifies`, `_clears`, `deciding_controls`; analysis id 6 |
 | Table 4, global gate | §5 H1, pr:736–737; §10.6, pr:1902–1908 | — | `robustness.global_gate`, `disattenuate`; `stats.SPLITS` |
 | Table 4, `frac_unstable_eq` | §10.6, pr:1924–1932; RD-B8 (am1:224–230) | — | `robustness.frac_eq`; analysis id 7 |
-| Table 4, budget-censored | §10.7, pr:2031–2032 | code note A1 | none yet |
+| Table 4, budget-censored | §10.7, pr:2031–2032 | code note A1 | `analysis/scorecard.py` `budget_censored` (merged after the P4 gate, Entry 18) |
 | Table 4, tree | §10.6, pr:1943–1944; RD-B10 (am1:168–174) | 05 §8.1; ruling B3 | `analysis/scorecard.py` `tree_paths`, `TREE_ROWS` |
 | §4.6.3 reading notes | Q1 gloss pr:941–944; pr:1941–1942; Q6 gloss | r2 W1, W8; exploratory analysis E1 | W8 example checked with a pure-Python bootstrap, B = 10,000 |
 | §4.6.4 | H3: RD-B6 (am1:208–214) against pr:1049–1050, 1063–1064; H4: RD-B7 (am1:216–222) against pr:1075–1080; frozen at G3, am1:104–106 | — | `secondary._h3_verdict`; `secondary.h4` |
@@ -1948,7 +2001,9 @@ HTML comment at the place it concerns.
 ## Placeholder index
 
 Every placeholder except `[TBD-RESULTS]` was resolved on 2026-11-30 from frozen or append-only
-records; none of the resolved values is a training outcome.
+records; none of the resolved values is a training outcome. `[TBD-RESULTS]` was resolved at M7
+on 2026-12-06, from the same kind of record, and its value is an engineering measurement
+(GPU-hours), not an outcome either.
 
 | Placeholder | Produced by | Where it lands | Status (2026-11-30) |
 |---|---|---|---|
@@ -1961,4 +2016,4 @@ records; none of the resolved values is a training outcome.
 | `[TBD-P0: P0 wall-clock]` | P0 run log | §4.7.4 | resolved: prereg §17, §18; ledger Entry 6 |
 | `[TBD-FREEZE: closure, hashes, tag, timestamps, observed-at-freeze]` | freeze commit and ledger | §4.7.6 | resolved: prereg §3, §18; ledger Entry 6; the tag `prereg-v1` |
 | `[TBD-G3: slots, SC variant, tabular drop, H2 scored domains, measured projection]` | gate-3 amendment | §4.1.1, §4.7.1, §4.7.6 | resolved: amendment 1; ledger Entries 10 and 12 |
-| `[TBD-RESULTS]` | training | §4.7.6 | open until the grid finishes (P6) and the final evaluation sweep (P7) has run |
+| `[TBD-RESULTS]` | training | §4.7.6 | resolved at M7, 2026-12-06: `results/budget.csv` (77.062 GPU-h; ledger Entry 21), plus D26's 0.3040 GPU-h (ledger Entry 23, ruling 2), for 77.366 of 300 GPU-h; the ladder was never applied (ledger Entries 15–17, 19, 21) |

@@ -4,8 +4,8 @@
 % Needs in the preamble: \usepackage{pgfplots} \usepgfplotslibrary{groupplots}
 % \pgfplotsset{compat=1.18}. Data folder: \newcommand{\jepafigdir}{<dir>} (default .).
 % Caption draft (hedged: it holds under every outcome branch of outline Sec. 4):
-%   The mediator chain (H4, secondary, localizing). Top row, L1: each grid cell's filed $\mu$
-%   count (a log axis when every count is positive) against its early-rank slope (centred RankMe
+%   The mediator chain (H4, secondary, localizing). Top row, L1: each grid cell's filed count
+%   $|U|$ (a log axis when every count is positive) against its early-rank slope (centred RankMe
 %   per epoch over epochs 0--5, mean over the three Arm P seeds). The right panel shows the
 %   CIFAR-100 anchor cells as context only: the source theory calls the init-time quantity null on
 %   images, so the anchors are not a check that the code is right. Bottom row, L2: the early-rank
@@ -13,8 +13,8 @@
 %   at the panel edge, labelled. Panel titles: the domain's Spearman $\rho$ for that link with its
 %   95\% bootstrap CI. Strip: each link's pre-registered reading per domain (a link fails at $\rho
 %   < 0.4$ or a CI lower bound $\le 0$, checked first, and holds at $\rho \ge 0.7$; mediation
-%   holds where $|\rho(\mathrm{slope}, d)| \ge |\rho(\mu, d)| - 0.1$ and is uninformative where
-%   $|\rho(\mu, d)| < 0.1$). The strip localizes a failure on whichever link it falls; a null here
+%   holds where $|\rho(\mathrm{slope}, d)| \ge |\rho(|U|, d)| - 0.1$ and is uninformative where
+%   $|\rho(|U|, d)| < 0.1$). The strip localizes a failure on whichever link it falls; a null here
 %   is a result, not a missing one.
 \providecommand{\jepafigdir}{.}%
 \definecolor{jfInk}{HTML}{191919}%     primary ink
@@ -58,19 +58,19 @@
   width=0.29\linewidth, height=3.9cm, title style={align=center},
   legend style={at={(0,-0.34)}, anchor=north west, /tikz/every even column/.append style={column sep=8pt}},
   legend columns=4]
-\nextgroupplot[title={Time series\\{\scriptsize L1 $\rho$ = -0.67}\\{\scriptsize 95\% CI [-0.95, 0.47]}}, xlabel={$\mu$ count}, xmode=log, log ticks with fixed point, xtick={10000.0,100000.0}, ylabel={early-rank slope}]
+\nextgroupplot[title={Time series\\{\scriptsize L1 $\rho$ = -0.67}\\{\scriptsize 95\% CI [-0.95, 0.47]}}, xlabel={count $|U|$}, xmode=log, log ticks with fixed point, xtick={10000.0,100000.0}, ylabel={early-rank slope}]
 \addplot[forget plot, jf dot, y filter/.expression={(\thisrow{panel}==0 && \thisrow{complete}==1 && \thisrow{flagged}==0) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
 \addplot[forget plot, jf flagged, y filter/.expression={(\thisrow{panel}==0 && \thisrow{complete}==1 && \thisrow{flagged}==1) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
 \addplot[forget plot, jf hollow, y filter/.expression={(\thisrow{panel}==0 && \thisrow{complete}==0) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
-\nextgroupplot[title={Audio\\{\scriptsize L1 $\rho$ = 0.03}\\{\scriptsize 95\% CI [-0.49, 0.03]}}, xlabel={$\mu$ count}, xmode=log, log ticks with fixed point, xtick={100000.0,200000.0}]
+\nextgroupplot[title={Audio\\{\scriptsize L1 $\rho$ = 0.03}\\{\scriptsize 95\% CI [-0.49, 0.03]}}, xlabel={count $|U|$}, xmode=log, log ticks with fixed point, xtick={100000.0,200000.0}]
 \addplot[forget plot, jf dot, y filter/.expression={(\thisrow{panel}==1 && \thisrow{complete}==1 && \thisrow{flagged}==0) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
 \addplot[forget plot, jf flagged, y filter/.expression={(\thisrow{panel}==1 && \thisrow{complete}==1 && \thisrow{flagged}==1) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
 \addplot[forget plot, jf hollow, y filter/.expression={(\thisrow{panel}==1 && \thisrow{complete}==0) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
-\nextgroupplot[title={Tabular\\{\scriptsize L1 $\rho$ = -0.52}\\{\scriptsize 95\% CI [-0.95, -0.30]}}, xlabel={$\mu$ count}, xmode=log, log ticks with fixed point, xtick={3000.0,10000.0}]
+\nextgroupplot[title={Tabular\\{\scriptsize L1 $\rho$ = -0.52}\\{\scriptsize 95\% CI [-0.95, -0.30]}}, xlabel={count $|U|$}, xmode=log, log ticks with fixed point, xtick={3000.0,10000.0}]
 \addplot[forget plot, jf dot, y filter/.expression={(\thisrow{panel}==2 && \thisrow{complete}==1 && \thisrow{flagged}==0) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
 \addplot[forget plot, jf flagged, y filter/.expression={(\thisrow{panel}==2 && \thisrow{complete}==1 && \thisrow{flagged}==1) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
 \addplot[forget plot, jf hollow, y filter/.expression={(\thisrow{panel}==2 && \thisrow{complete}==0) ? y : nan}] table[x=mu, y=early_rank_slope] {\jepafigdir/f5_mediator_chain.csv};
-\nextgroupplot[title={Anchors (context)}, xlabel={$\mu$ count}, xmode=log, log ticks with fixed point, xtick={200000.0,500000.0,1000000.0}, xmin=200000.0, xmax=1000000.0]
+\nextgroupplot[title={Anchors (context)}, xlabel={count $|U|$}, xmode=log, log ticks with fixed point, xtick={200000.0,500000.0,1000000.0}, xmin=200000.0, xmax=1000000.0]
 \addplot[forget plot, only marks, mark=diamond*, mark size=2.6pt, mark options={fill=jfOrange, draw=white},
   point meta=explicit symbolic, nodes near coords, every node near coord/.style={anchor=west, font=\scriptsize, text=jfInk},
   y filter/.expression={(\thisrow{panel}==3) ? y : nan}] table[x=mu, y=early_rank_slope, meta=backbone] {\jepafigdir/f5_mediator_chain.csv};
@@ -115,7 +115,7 @@
   major tick length=0pt, y dir=reverse, xmin=-0.3, xmax=2.7, ymin=-0.6, ymax=3.5,
   xtick={0,1,2}, xticklabels={{Time series},{Audio},{Tabular}}, xticklabel pos=upper,
   x tick label style={anchor=south west, xshift=-4pt, font=\scriptsize, text=jfInk},
-  ytick={0,1,2,3}, yticklabels={{L1 ($\mu$ $\rightarrow$ slope)},{L2 (slope $\rightarrow$ $d$)},{mediation},{localizing call}},
+  ytick={0,1,2,3}, yticklabels={{L1 ($|U|$ $\rightarrow$ slope)},{L2 (slope $\rightarrow$ $d$)},{mediation},{localizing call}},
   title={H4 readings per domain}]
 \addplot[forget plot, only marks, mark size=2.6pt, mark=*, mark options={fill=jfGood, draw=white}, y filter/.expression={(\thisrow{status_code}==0) ? y : nan}] table[x=col, y=row] {\jepafigdir/f5_links.csv};
 \addplot[forget plot, only marks, mark size=2.6pt, mark=*, mark options={fill=jfBad, draw=white}, y filter/.expression={(\thisrow{status_code}==1) ? y : nan}] table[x=col, y=row] {\jepafigdir/f5_links.csv};

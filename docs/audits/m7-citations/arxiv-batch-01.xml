@@ -1,0 +1,1465 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/mfsNrnG4nS6Tc1ShkPtIrM+U7uE</id>
+  <title>arXiv Query: search_query=&amp;id_list=1707.05589,1709.06560,1711.10337,1805.08974,1811.08883,1902.03545,1905.12784,1909.03004,2002.12462,2003.08505,2004.10964,2006.04647,2006.06882,2006.07733,2011.10566,2011.13377,2101.08134,2102.06810,2102.11005,2103.03098,2103.06944,2104.08878,2105.04906,2109.08203,2110.09348,2112.10740,2205.06226,2207.07048,2209.15007,2210.00638,2210.02885,2301.08243,2303.01986,2304.03456,2311.15830,2311.18807,2312.04000,2402.11337,2404.08471,2405.08679,2407.03475,2407.12210,2409.06612,2410.05016,2410.19560,2506.09985,2506.10178,2507.02915,2509.25449,2511.08544&amp;start=0&amp;max_results=50</title>
+  <updated>2026-12-06T19:05:55Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=&amp;start=0&amp;max_results=50&amp;id_list=1707.05589,1709.06560,1711.10337,1805.08974,1811.08883,1902.03545,1905.12784,1909.03004,2002.12462,2003.08505,2004.10964,2006.04647,2006.06882,2006.07733,2011.10566,2011.13377,2101.08134,2102.06810,2102.11005,2103.03098,2103.06944,2104.08878,2105.04906,2109.08203,2110.09348,2112.10740,2205.06226,2207.07048,2209.15007,2210.00638,2210.02885,2301.08243,2303.01986,2304.03456,2311.15830,2311.18807,2312.04000,2402.11337,2404.08471,2405.08679,2407.03475,2407.12210,2409.06612,2410.05016,2410.19560,2506.09985,2506.10178,2507.02915,2509.25449,2511.08544" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>50</opensearch:itemsPerPage>
+  <opensearch:totalResults>50</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2207.07048v1</id>
+    <title>Leakage and the Reproducibility Crisis in ML-based Science</title>
+    <updated>2022-07-14T16:44:59Z</updated>
+    <link href="https://arxiv.org/abs/2207.07048v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2207.07048v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The use of machine learning (ML) methods for prediction and forecasting has become widespread across the quantitative sciences. However, there are many known methodological pitfalls, including data leakage, in ML-based science. In this paper, we systematically investigate reproducibility issues in ML-based science. We show that data leakage is indeed a widespread problem and has led to severe reproducibility failures. Specifically, through a survey of literature in research communities that adopted ML methods, we find 17 fields where errors have been found, collectively affecting 329 papers and in some cases leading to wildly overoptimistic conclusions. Based on our survey, we present a fine-grained taxonomy of 8 types of leakage that range from textbook errors to open research problems.
+  We argue for fundamental methodological changes to ML-based science so that cases of leakage can be caught before publication. To that end, we propose model info sheets for reporting scientific claims based on ML models that would address all types of leakage identified in our survey. To investigate the impact of reproducibility errors and the efficacy of model info sheets, we undertake a reproducibility study in a field where complex ML models are believed to vastly outperform older statistical models such as Logistic Regression (LR): civil war prediction. We find that all papers claiming the superior performance of complex ML models compared to LR models fail to reproduce due to data leakage, and complex ML models don't perform substantively better than decades-old LR models. While none of these errors could have been caught by reading the papers, model info sheets would enable the detection of leakage in each case.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ME" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2022-07-14T16:44:59Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Sayash Kapoor</name>
+    </author>
+    <author>
+      <name>Arvind Narayanan</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2112.10740v1</id>
+    <title>Are Large-scale Datasets Necessary for Self-Supervised Pre-training?</title>
+    <updated>2021-12-20T18:41:32Z</updated>
+    <link href="https://arxiv.org/abs/2112.10740v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2112.10740v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Pre-training models on large scale datasets, like ImageNet, is a standard practice in computer vision. This paradigm is especially effective for tasks with small training sets, for which high-capacity models tend to overfit. In this work, we consider a self-supervised pre-training scenario that only leverages the target task data. We consider datasets, like Stanford Cars, Sketch or COCO, which are order(s) of magnitude smaller than Imagenet. Our study shows that denoising autoencoders, such as BEiT or a variant that we introduce in this paper, are more robust to the type and size of the pre-training data than popular self-supervised methods trained by comparing image embeddings.We obtain competitive performance compared to ImageNet pre-training on a variety of classification datasets, from different domains. On COCO, when pre-training solely using COCO images, the detection and instance segmentation performance surpasses the supervised ImageNet pre-training in a comparable setting.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-12-20T18:41:32Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Alaaeldin El-Nouby</name>
+    </author>
+    <author>
+      <name>Gautier Izacard</name>
+    </author>
+    <author>
+      <name>Hugo Touvron</name>
+    </author>
+    <author>
+      <name>Ivan Laptev</name>
+    </author>
+    <author>
+      <name>Hervé Jegou</name>
+    </author>
+    <author>
+      <name>Edouard Grave</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2304.03456v1</id>
+    <title>Rethinking Evaluation Protocols of Visual Representations Learned via Self-supervised Learning</title>
+    <updated>2023-04-07T03:03:19Z</updated>
+    <link href="https://arxiv.org/abs/2304.03456v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2304.03456v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Linear probing (LP) (and $k$-NN) on the upstream dataset with labels (e.g., ImageNet) and transfer learning (TL) to various downstream datasets are commonly employed to evaluate the quality of visual representations learned via self-supervised learning (SSL). Although existing SSL methods have shown good performances under those evaluation protocols, we observe that the performances are very sensitive to the hyperparameters involved in LP and TL. We argue that this is an undesirable behavior since truly generic representations should be easily adapted to any other visual recognition task, i.e., the learned representations should be robust to the settings of LP and TL hyperparameters. In this work, we try to figure out the cause of performance sensitivity by conducting extensive experiments with state-of-the-art SSL methods. First, we find that input normalization for LP is crucial to eliminate performance variations according to the hyperparameters. Specifically, batch normalization before feeding inputs to a linear classifier considerably improves the stability of evaluation, and also resolves inconsistency of $k$-NN and LP metrics. Second, for TL, we demonstrate that a weight decay parameter in SSL significantly affects the transferability of learned representations, which cannot be identified by LP or $k$-NN evaluations on the upstream dataset. We believe that the findings of this study will be beneficial for the community by drawing attention to the shortcomings in the current SSL evaluation schemes and underscoring the need to reconsider them.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-04-07T03:03:19Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Jae-Hun Lee</name>
+    </author>
+    <author>
+      <name>Doyoung Yoon</name>
+    </author>
+    <author>
+      <name>ByeongMoon Ji</name>
+    </author>
+    <author>
+      <name>Kyungyul Kim</name>
+    </author>
+    <author>
+      <name>Sangheum Hwang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2205.06226v3</id>
+    <title>The Mechanism of Prediction Head in Non-contrastive Self-supervised Learning</title>
+    <updated>2023-01-15T23:51:28Z</updated>
+    <link href="https://arxiv.org/abs/2205.06226v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2205.06226v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Recently the surprising discovery of the Bootstrap Your Own Latent (BYOL) method by Grill et al. shows the negative term in contrastive loss can be removed if we add the so-called prediction head to the network. This initiated the research of non-contrastive self-supervised learning. It is mysterious why even when there exist trivial collapsed global optimal solutions, neural networks trained by (stochastic) gradient descent can still learn competitive representations. This phenomenon is a typical example of implicit bias in deep learning and remains little understood.
+  In this work, we present our empirical and theoretical discoveries on non-contrastive self-supervised learning. Empirically, we find that when the prediction head is initialized as an identity matrix with only its off-diagonal entries being trainable, the network can learn competitive representations even though the trivial optima still exist in the training objective. Theoretically, we present a framework to understand the behavior of the trainable, but identity-initialized prediction head. Under a simple setting, we characterized the substitution effect and acceleration effect of the prediction head. The substitution effect happens when learning the stronger features in some neurons can substitute for learning these features in other neurons through updating the prediction head. And the acceleration effect happens when the substituted features can accelerate the learning of other weaker features to prevent them from being ignored. These two effects enable the neural networks to learn all the features rather than focus only on learning the stronger features, which is likely the cause of the dimensional collapse phenomenon. To the best of our knowledge, this is also the first end-to-end optimization guarantee for non-contrastive methods using nonlinear neural networks with a trainable prediction head and normalization.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2022-05-12T17:15:53Z</published>
+    <arxiv:comment>88 pages, comments welcome</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Zixin Wen</name>
+    </author>
+    <author>
+      <name>Yuanzhi Li</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2003.08505v3</id>
+    <title>A Metric Learning Reality Check</title>
+    <updated>2020-09-16T01:18:33Z</updated>
+    <link href="https://arxiv.org/abs/2003.08505v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2003.08505v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Deep metric learning papers from the past four years have consistently claimed great advances in accuracy, often more than doubling the performance of decade-old methods. In this paper, we take a closer look at the field to see if this is actually true. We find flaws in the experimental methodology of numerous metric learning papers, and show that the actual improvements over time have been marginal at best.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-03-18T23:28:04Z</published>
+    <arxiv:comment>Visit https://www.github.com/KevinMusgrave/powerful-benchmarker for supplementary material, including the source code, configuration files, log files, and interactive bayesian optimization plots</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Kevin Musgrave</name>
+    </author>
+    <author>
+      <name>Serge Belongie</name>
+    </author>
+    <author>
+      <name>Ser-Nam Lim</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2102.06810v4</id>
+    <title>Understanding self-supervised Learning Dynamics without Contrastive Pairs</title>
+    <updated>2021-10-08T02:41:50Z</updated>
+    <link href="https://arxiv.org/abs/2102.06810v4" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2102.06810v4" rel="related" type="application/pdf" title="pdf"/>
+    <summary>While contrastive approaches of self-supervised learning (SSL) learn representations by minimizing the distance between two augmented views of the same data point (positive pairs) and maximizing views from different data points (negative pairs), recent \emph{non-contrastive} SSL (e.g., BYOL and SimSiam) show remarkable performance {\it without} negative pairs, with an extra learnable predictor and a stop-gradient operation. A fundamental question arises: why do these methods not collapse into trivial representations? We answer this question via a simple theoretical study and propose a novel approach, DirectPred, that \emph{directly} sets the linear predictor based on the statistics of its inputs, without gradient training. On ImageNet, it performs comparably with more complex two-layer non-linear predictors that employ BatchNorm and outperforms a linear predictor by $2.5\%$ in 300-epoch training (and $5\%$ in 60-epoch). DirectPred is motivated by our theoretical study of the nonlinear learning dynamics of non-contrastive SSL in simple linear networks. Our study yields conceptual insights into how non-contrastive SSL methods learn, how they avoid representational collapse, and how multiple factors, like predictor networks, stop-gradients, exponential moving averages, and weight decay all come into play. Our simple theory recapitulates the results of real-world ablation studies in both STL-10 and ImageNet. Code is released https://github.com/facebookresearch/luckmatters/tree/master/ssl.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-02-12T22:57:28Z</published>
+    <arxiv:comment>Fix minor typo in Appendix</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yuandong Tian</name>
+    </author>
+    <author>
+      <name>Xinlei Chen</name>
+    </author>
+    <author>
+      <name>Surya Ganguli</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2101.08134v2</id>
+    <title>Zero-Cost Proxies for Lightweight NAS</title>
+    <updated>2021-03-19T10:43:12Z</updated>
+    <link href="https://arxiv.org/abs/2101.08134v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2101.08134v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Neural Architecture Search (NAS) is quickly becoming the standard methodology to design neural network models. However, NAS is typically compute-intensive because multiple models need to be evaluated before choosing the best one. To reduce the computational power and time needed, a proxy task is often used for evaluating each model instead of full training. In this paper, we evaluate conventional reduced-training proxies and quantify how well they preserve ranking between multiple models during search when compared with the rankings produced by final trained accuracy. We propose a series of zero-cost proxies, based on recent pruning literature, that use just a single minibatch of training data to compute a model's score. Our zero-cost proxies use 3 orders of magnitude less computation but can match and even outperform conventional proxies. For example, Spearman's rank correlation coefficient between final validation accuracy and our best zero-cost proxy on NAS-Bench-201 is 0.82, compared to 0.61 for EcoNAS (a recently proposed reduced-training proxy). Finally, we use these zero-cost proxies to enhance existing NAS search algorithms such as random search, reinforcement learning, evolutionary search and predictor-based search. For all search methodologies and across three different NAS datasets, we are able to significantly improve sample efficiency, and thereby decrease computation, by using our zero-cost proxies. For example on NAS-Bench-101, we achieved the same accuracy 4$\times$ quicker than the best previous result. Our code is made public at: https://github.com/mohsaied/zero-cost-nas.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.NE" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-01-20T13:59:52Z</published>
+    <arxiv:comment>ICLR 2021</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Mohamed S. Abdelfattah</name>
+    </author>
+    <author>
+      <name>Abhinav Mehrotra</name>
+    </author>
+    <author>
+      <name>Łukasz Dudziak</name>
+    </author>
+    <author>
+      <name>Nicholas D. Lane</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2109.08203v2</id>
+    <title>Torch.manual_seed(3407) is all you need: On the influence of random seeds in deep learning architectures for computer vision</title>
+    <updated>2023-05-11T21:36:07Z</updated>
+    <link href="https://arxiv.org/abs/2109.08203v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2109.08203v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In this paper I investigate the effect of random seed selection on the accuracy when using popular deep learning architectures for computer vision. I scan a large amount of seeds (up to $10^4$) on CIFAR 10 and I also scan fewer seeds on Imagenet using pre-trained models to investigate large scale datasets. The conclusions are that even if the variance is not very large, it is surprisingly easy to find an outlier that performs much better or much worse than the average.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-09-16T20:10:12Z</published>
+    <arxiv:comment>fixed typos</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>David Picard</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2311.18807v1</id>
+    <title>Pre-registration for Predictive Modeling</title>
+    <updated>2023-11-30T18:52:10Z</updated>
+    <link href="https://arxiv.org/abs/2311.18807v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2311.18807v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Amid rising concerns of reproducibility and generalizability in predictive modeling, we explore the possibility and potential benefits of introducing pre-registration to the field. Despite notable advancements in predictive modeling, spanning core machine learning tasks to various scientific applications, challenges such as overlooked contextual factors, data-dependent decision-making, and unintentional re-use of test data have raised questions about the integrity of results. To address these issues, we propose adapting pre-registration practices from explanatory modeling to predictive modeling. We discuss current best practices in predictive modeling and their limitations, introduce a lightweight pre-registration template, and present a qualitative study with machine learning researchers to gain insight into the effectiveness of pre-registration in preventing biased estimates and promoting more reliable research outcomes. We conclude by exploring the scope of problems that pre-registration can address in predictive modeling and acknowledging its limitations within this context.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ME" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-11-30T18:52:10Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jake M. Hofman</name>
+    </author>
+    <author>
+      <name>Angelos Chatzimparmpas</name>
+    </author>
+    <author>
+      <name>Amit Sharma</name>
+    </author>
+    <author>
+      <name>Duncan J. Watts</name>
+    </author>
+    <author>
+      <name>Jessica Hullman</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1905.12784v2</id>
+    <title>Intrinsic dimension of data representations in deep neural networks</title>
+    <updated>2019-10-28T11:19:47Z</updated>
+    <link href="https://arxiv.org/abs/1905.12784v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1905.12784v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Deep neural networks progressively transform their inputs across multiple processing layers. What are the geometrical properties of the representations learned by these networks? Here we study the intrinsic dimensionality (ID) of data-representations, i.e. the minimal number of parameters needed to describe a representation. We find that, in a trained network, the ID is orders of magnitude smaller than the number of units in each layer. Across layers, the ID first increases and then progressively decreases in the final layers. Remarkably, the ID of the last hidden layer predicts classification accuracy on the test set. These results can neither be found by linear dimensionality estimates (e.g., with principal component analysis), nor in representations that had been artificially linearized. They are neither found in untrained networks, nor in networks that are trained on randomized labels. This suggests that neural networks that can generalize are those that transform the data into low-dimensional, but not necessarily flat manifolds.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2019-05-29T23:36:34Z</published>
+    <arxiv:comment>NeurIPS 2019</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Alessio Ansuini</name>
+    </author>
+    <author>
+      <name>Alessandro Laio</name>
+    </author>
+    <author>
+      <name>Jakob H. Macke</name>
+    </author>
+    <author>
+      <name>Davide Zoccolan</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2507.02915v2</id>
+    <title>Audio-JEPA: Joint-Embedding Predictive Architecture for Audio Representation Learning</title>
+    <updated>2026-09-26T01:22:24Z</updated>
+    <link href="https://arxiv.org/abs/2507.02915v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2507.02915v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Building on the Joint-Embedding Predictive Architecture (JEPA) paradigm, a recent self-supervised learning framework that predicts latent representations of masked regions in high-level feature spaces, we propose Audio-JEPA (Audio Joint-Embedding Predictive Architecture), tailored specifically for audio data. Audio-JEPA uses a simple Vision Transformer backbone to predict latent representations of masked spectrogram patches rather than reconstructing raw audio. We pre-train on unlabeled AudioSet clips (10s, 32kHz) with random patch masking on mel-spectrograms. We evaluate on the X-ARES suite covering speech, music, and environmental sound tasks. Although our implementation is a straightforward translation of the original model to audio, the results still show comparable performance to wav2vec 2.0 and data2vec while using less than one-fifth of their training data and with no hyper-parameter tuning. All code and pretrained checkpoints are available on GitHub.</summary>
+    <category term="cs.SD" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.AS" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.SP" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-06-25T08:38:27Z</published>
+    <arxiv:primary_category term="cs.SD"/>
+    <arxiv:journal_ref>ICME 2025, Jun 2025, Nantes, France</arxiv:journal_ref>
+    <author>
+      <name>Ludovic Tuncay</name>
+      <arxiv:affiliation>IRIT-SAMoVA</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Etienne Labbé</name>
+      <arxiv:affiliation>IRIT-SAMoVA</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Emmanouil Benetos</name>
+      <arxiv:affiliation>QMUL</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Thomas Pellegrini</name>
+      <arxiv:affiliation>IRIT-SAMoVA</arxiv:affiliation>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2002.12462v2</id>
+    <title>LEEP: A New Measure to Evaluate Transferability of Learned Representations</title>
+    <updated>2020-08-14T02:33:25Z</updated>
+    <link href="https://arxiv.org/abs/2002.12462v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2002.12462v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We introduce a new measure to evaluate the transferability of representations learned by classifiers. Our measure, the Log Expected Empirical Prediction (LEEP), is simple and easy to compute: when given a classifier trained on a source data set, it only requires running the target data set through this classifier once. We analyze the properties of LEEP theoretically and demonstrate its effectiveness empirically. Our analysis shows that LEEP can predict the performance and convergence speed of both transfer and meta-transfer learning methods, even for small or imbalanced data. Moreover, LEEP outperforms recently proposed transferability measures such as negative conditional entropy and H scores. Notably, when transferring from ImageNet to CIFAR100, LEEP can achieve up to 30% improvement compared to the best competing method in terms of the correlations with actual transfer accuracy.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-02-27T22:02:20Z</published>
+    <arxiv:comment>Published at the International Conference on Machine Learning (ICML) 2020</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Cuong V. Nguyen</name>
+    </author>
+    <author>
+      <name>Tal Hassner</name>
+    </author>
+    <author>
+      <name>Matthias Seeger</name>
+    </author>
+    <author>
+      <name>Cedric Archambeau</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1909.03004v1</id>
+    <title>Show Your Work: Improved Reporting of Experimental Results</title>
+    <updated>2019-09-06T16:40:42Z</updated>
+    <link href="https://arxiv.org/abs/1909.03004v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1909.03004v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Research in natural language processing proceeds, in part, by demonstrating that new models achieve superior performance (e.g., accuracy) on held-out test data, compared to previous results. In this paper, we demonstrate that test-set performance scores alone are insufficient for drawing accurate conclusions about which model performs best. We argue for reporting additional details, especially performance on validation data obtained during model development. We present a novel technique for doing so: expected validation performance of the best-found model as a function of computation budget (i.e., the number of hyperparameter search trials or the overall training time). Using our approach, we find multiple recent model comparisons where authors would have reached a different conclusion if they had used more (or less) computation. Our approach also allows us to estimate the amount of computation required to obtain a given accuracy; applying it to several recently published results yields massive variation across papers, from hours to weeks. We conclude with a set of best practices for reporting experimental results which allow for robust future comparisons, and provide code to allow researchers to use our technique.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ME" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2019-09-06T16:40:42Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jesse Dodge</name>
+    </author>
+    <author>
+      <name>Suchin Gururangan</name>
+    </author>
+    <author>
+      <name>Dallas Card</name>
+    </author>
+    <author>
+      <name>Roy Schwartz</name>
+    </author>
+    <author>
+      <name>Noah A. Smith</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2006.06882v2</id>
+    <title>Rethinking Pre-training and Self-training</title>
+    <updated>2020-11-15T19:41:27Z</updated>
+    <link href="https://arxiv.org/abs/2006.06882v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2006.06882v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Pre-training is a dominant paradigm in computer vision. For example, supervised ImageNet pre-training is commonly used to initialize the backbones of object detection and segmentation models. He et al., however, show a surprising result that ImageNet pre-training has limited impact on COCO object detection. Here we investigate self-training as another method to utilize additional data on the same setup and contrast it against ImageNet pre-training. Our study reveals the generality and flexibility of self-training with three additional insights: 1) stronger data augmentation and more labeled data further diminish the value of pre-training, 2) unlike pre-training, self-training is always helpful when using stronger data augmentation, in both low-data and high-data regimes, and 3) in the case that pre-training is helpful, self-training improves upon pre-training. For example, on the COCO object detection dataset, pre-training benefits when we use one fifth of the labeled data, and hurts accuracy when we use all labeled data. Self-training, on the other hand, shows positive improvements from +1.3 to +3.4AP across all dataset sizes. In other words, self-training works well exactly on the same setup that pre-training does not work (using ImageNet to help COCO). On the PASCAL segmentation dataset, which is a much smaller dataset than COCO, though pre-training does help significantly, self-training improves upon the pre-trained model. On COCO object detection, we achieve 54.3AP, an improvement of +1.5AP over the strongest SpineNet model. On PASCAL segmentation, we achieve 90.5 mIOU, an improvement of +1.5% mIOU over the previous state-of-the-art result by DeepLabv3+.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-06-11T23:59:16Z</published>
+    <arxiv:comment>Accepted for publication at the Thirty-fourth Conference on Neural Information Processing Systems (NeurIPS 2020)</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Barret Zoph</name>
+    </author>
+    <author>
+      <name>Golnaz Ghiasi</name>
+    </author>
+    <author>
+      <name>Tsung-Yi Lin</name>
+    </author>
+    <author>
+      <name>Yin Cui</name>
+    </author>
+    <author>
+      <name>Hanxiao Liu</name>
+    </author>
+    <author>
+      <name>Ekin D. Cubuk</name>
+    </author>
+    <author>
+      <name>Quoc V. Le</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2102.11005v3</id>
+    <title>LogME: Practical Assessment of Pre-trained Models for Transfer Learning</title>
+    <updated>2021-06-23T11:13:43Z</updated>
+    <link href="https://arxiv.org/abs/2102.11005v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2102.11005v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper studies task adaptive pre-trained model selection, an underexplored problem of assessing pre-trained models for the target task and select best ones from the model zoo \emph{without fine-tuning}. A few pilot works addressed the problem in transferring supervised pre-trained models to classification tasks, but they cannot handle emerging unsupervised pre-trained models or regression tasks. In pursuit of a practical assessment method, we propose to estimate the maximum value of label evidence given features extracted by pre-trained models. Unlike the maximum likelihood, the maximum evidence is \emph{immune to over-fitting}, while its expensive computation can be dramatically reduced by our carefully designed algorithm. The Logarithm of Maximum Evidence (LogME) can be used to assess pre-trained models for transfer learning: a pre-trained model with a high LogME value is likely to have good transfer performance. LogME is \emph{fast, accurate, and general}, characterizing itself as the first practical method for assessing pre-trained models. Compared with brute-force fine-tuning, LogME brings at most $3000\times$ speedup in wall-clock time and requires only $1\%$ memory footprint. It outperforms prior methods by a large margin in their setting and is applicable to new settings. It is general enough for diverse pre-trained models (supervised pre-trained and unsupervised pre-trained), downstream tasks (classification and regression), and modalities (vision and language). Code is available at this repository: \href{https://github.com/thuml/LogME}{https://github.com/thuml/LogME}.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-02-22T13:58:11Z</published>
+    <arxiv:comment>13 pages (ICML 2021 camera ready version)</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Kaichao You</name>
+    </author>
+    <author>
+      <name>Yong Liu</name>
+    </author>
+    <author>
+      <name>Jianmin Wang</name>
+    </author>
+    <author>
+      <name>Mingsheng Long</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1811.08883v1</id>
+    <title>Rethinking ImageNet Pre-training</title>
+    <updated>2018-11-21T18:55:58Z</updated>
+    <link href="https://arxiv.org/abs/1811.08883v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1811.08883v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We report competitive results on object detection and instance segmentation on the COCO dataset using standard models trained from random initialization. The results are no worse than their ImageNet pre-training counterparts even when using the hyper-parameters of the baseline system (Mask R-CNN) that were optimized for fine-tuning pre-trained models, with the sole exception of increasing the number of training iterations so the randomly initialized models may converge. Training from random initialization is surprisingly robust; our results hold even when: (i) using only 10% of the training data, (ii) for deeper and wider models, and (iii) for multiple tasks and metrics. Experiments show that ImageNet pre-training speeds up convergence early in training, but does not necessarily provide regularization or improve final target task accuracy. To push the envelope we demonstrate 50.9 AP on COCO object detection without using any external data---a result on par with the top COCO 2017 competition results that used ImageNet pre-training. These observations challenge the conventional wisdom of ImageNet pre-training for dependent tasks and we expect these discoveries will encourage people to rethink the current de facto paradigm of `pre-training and fine-tuning' in computer vision.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2018-11-21T18:55:58Z</published>
+    <arxiv:comment>Technical report</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Kaiming He</name>
+    </author>
+    <author>
+      <name>Ross Girshick</name>
+    </author>
+    <author>
+      <name>Piotr Dollár</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1902.03545v1</id>
+    <title>Task2Vec: Task Embedding for Meta-Learning</title>
+    <updated>2019-02-10T06:27:25Z</updated>
+    <link href="https://arxiv.org/abs/1902.03545v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1902.03545v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We introduce a method to provide vectorial representations of visual classification tasks which can be used to reason about the nature of those tasks and their relations. Given a dataset with ground-truth labels and a loss function defined over those labels, we process images through a "probe network" and compute an embedding based on estimates of the Fisher information matrix associated with the probe network parameters. This provides a fixed-dimensional embedding of the task that is independent of details such as the number of classes and does not require any understanding of the class label semantics. We demonstrate that this embedding is capable of predicting task similarities that match our intuition about semantic and taxonomic relations between different visual tasks (e.g., tasks based on classifying different types of plants are similar) We also demonstrate the practical value of this framework for the meta-task of selecting a pre-trained feature extractor for a new task. We present a simple meta-learning framework for learning a metric on embeddings that is capable of predicting which feature extractors will perform well. Selecting a feature extractor with task embedding obtains a performance close to the best available feature extractor, while costing substantially less than exhaustively training and evaluating on all available feature extractors.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2019-02-10T06:27:25Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Alessandro Achille</name>
+    </author>
+    <author>
+      <name>Michael Lam</name>
+    </author>
+    <author>
+      <name>Rahul Tewari</name>
+    </author>
+    <author>
+      <name>Avinash Ravichandran</name>
+    </author>
+    <author>
+      <name>Subhransu Maji</name>
+    </author>
+    <author>
+      <name>Charless Fowlkes</name>
+    </author>
+    <author>
+      <name>Stefano Soatto</name>
+    </author>
+    <author>
+      <name>Pietro Perona</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2311.15830v3</id>
+    <title>A-JEPA: Joint-Embedding Predictive Architecture Can Listen</title>
+    <updated>2024-01-11T13:16:43Z</updated>
+    <link href="https://arxiv.org/abs/2311.15830v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2311.15830v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper presents that the masked-modeling principle driving the success of large foundational vision models can be effectively applied to audio by making predictions in a latent space. We introduce Audio-based Joint-Embedding Predictive Architecture (A-JEPA), a simple extension method for self-supervised learning from the audio spectrum. Following the design of I-JEPA, our A-JEPA encodes visible audio spectrogram patches with a curriculum masking strategy via context encoder, and predicts the representations of regions sampled at well-designed locations. The target representations of those regions are extracted by the exponential moving average of context encoder, \emph{i.e.}, target encoder, on the whole spectrogram. We find it beneficial to transfer random block masking into time-frequency aware masking in a curriculum manner, considering the complexity of highly correlated in local time and frequency in audio spectrograms. To enhance contextual semantic understanding and robustness, we fine-tune the encoder with a regularized masking on target datasets, instead of input dropping or zero. Empirically, when built with Vision Transformers structure, we find A-JEPA to be highly scalable and sets new state-of-the-art performance on multiple audio and speech classification tasks, outperforming other recent models that use externally supervised pre-training.</summary>
+    <category term="cs.SD" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.AS" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-11-27T13:53:53Z</published>
+    <arxiv:comment>arXiv admin note: text overlap with arXiv:2207.06405 by other authors</arxiv:comment>
+    <arxiv:primary_category term="cs.SD"/>
+    <author>
+      <name>Zhengcong Fei</name>
+    </author>
+    <author>
+      <name>Mingyuan Fan</name>
+    </author>
+    <author>
+      <name>Junshi Huang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2405.08679v1</id>
+    <title>Investigating Design Choices in Joint-Embedding Predictive Architectures for General Audio Representation Learning</title>
+    <updated>2024-05-14T15:00:09Z</updated>
+    <link href="https://arxiv.org/abs/2405.08679v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2405.08679v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper addresses the problem of self-supervised general-purpose audio representation learning. We explore the use of Joint-Embedding Predictive Architectures (JEPA) for this task, which consists of splitting an input mel-spectrogram into two parts (context and target), computing neural representations for each, and training the neural network to predict the target representations from the context representations. We investigate several design choices within this framework and study their influence through extensive experiments by evaluating our models on various audio classification benchmarks, including environmental sounds, speech and music downstream tasks. We focus notably on which part of the input data is used as context or target and show experimentally that it significantly impacts the model's quality. In particular, we notice that some effective design choices in the image domain lead to poor performance on audio, thus highlighting major differences between these two modalities.</summary>
+    <category term="cs.SD" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.AS" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-05-14T15:00:09Z</published>
+    <arxiv:comment>Self-supervision in Audio, Speech and Beyond workshop, IEEE International Conference on Acoustics, Speech, and Signal Processing, 2024</arxiv:comment>
+    <arxiv:primary_category term="cs.SD"/>
+    <author>
+      <name>Alain Riou</name>
+    </author>
+    <author>
+      <name>Stefan Lattner</name>
+    </author>
+    <author>
+      <name>Gaëtan Hadjeres</name>
+    </author>
+    <author>
+      <name>Geoffroy Peeters</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2407.03475v1</id>
+    <title>How JEPA Avoids Noisy Features: The Implicit Bias of Deep Linear Self Distillation Networks</title>
+    <updated>2024-07-03T19:43:12Z</updated>
+    <link href="https://arxiv.org/abs/2407.03475v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2407.03475v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Two competing paradigms exist for self-supervised learning of data representations. Joint Embedding Predictive Architecture (JEPA) is a class of architectures in which semantically similar inputs are encoded into representations that are predictive of each other. A recent successful approach that falls under the JEPA framework is self-distillation, where an online encoder is trained to predict the output of the target encoder, sometimes using a lightweight predictor network. This is contrasted with the Masked AutoEncoder (MAE) paradigm, where an encoder and decoder are trained to reconstruct missing parts of the input in the data space rather, than its latent representation. A common motivation for using the JEPA approach over MAE is that the JEPA objective prioritizes abstract features over fine-grained pixel information (which can be unpredictable and uninformative). In this work, we seek to understand the mechanism behind this empirical observation by analyzing the training dynamics of deep linear models. We uncover a surprising mechanism: in a simplified linear setting where both approaches learn similar representations, JEPAs are biased to learn high-influence features, i.e., features characterized by having high regression coefficients. Our results point to a distinct implicit bias of predicting in latent space that may shed light on its success in practice.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-07-03T19:43:12Z</published>
+    <arxiv:comment>Technical report</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Etai Littwin</name>
+    </author>
+    <author>
+      <name>Omid Saremi</name>
+    </author>
+    <author>
+      <name>Madhu Advani</name>
+    </author>
+    <author>
+      <name>Vimal Thilak</name>
+    </author>
+    <author>
+      <name>Preetum Nakkiran</name>
+    </author>
+    <author>
+      <name>Chen Huang</name>
+    </author>
+    <author>
+      <name>Joshua Susskind</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2006.04647v3</id>
+    <title>Neural Architecture Search without Training</title>
+    <updated>2021-06-11T14:31:02Z</updated>
+    <link href="https://arxiv.org/abs/2006.04647v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2006.04647v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The time and effort involved in hand-designing deep neural networks is immense. This has prompted the development of Neural Architecture Search (NAS) techniques to automate this design. However, NAS algorithms tend to be slow and expensive; they need to train vast numbers of candidate networks to inform the search process. This could be alleviated if we could partially predict a network's trained accuracy from its initial state. In this work, we examine the overlap of activations between datapoints in untrained networks and motivate how this can give a measure which is usefully indicative of a network's trained performance. We incorporate this measure into a simple algorithm that allows us to search for powerful networks without any training in a matter of seconds on a single GPU, and verify its effectiveness on NAS-Bench-101, NAS-Bench-201, NATS-Bench, and Network Design Spaces. Our approach can be readily combined with more expensive search methods; we examine a simple adaptation of regularised evolutionary search. Code for reproducing our experiments is available at https://github.com/BayesWatch/nas-without-training.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-06-08T14:53:56Z</published>
+    <arxiv:comment>Accepted at ICML 2021 for a long presentation</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Joseph Mellor</name>
+    </author>
+    <author>
+      <name>Jack Turner</name>
+    </author>
+    <author>
+      <name>Amos Storkey</name>
+    </author>
+    <author>
+      <name>Elliot J. Crowley</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2511.08544v3</id>
+    <title>LeJEPA: Provable and Scalable Self-Supervised Learning Without the Heuristics</title>
+    <updated>2025-11-14T08:38:32Z</updated>
+    <link href="https://arxiv.org/abs/2511.08544v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2511.08544v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Learning manipulable representations of the world and its dynamics is central to AI. Joint-Embedding Predictive Architectures (JEPAs) offer a promising blueprint, but lack of practical guidance and theory has led to ad-hoc R&amp;D. We present a comprehensive theory of JEPAs and instantiate it in {\bf LeJEPA}, a lean, scalable, and theoretically grounded training objective. First, we identify the isotropic Gaussian as the optimal distribution that JEPAs' embeddings should follow to minimize downstream prediction risk. Second, we introduce a novel objective--{\bf Sketched Isotropic Gaussian Regularization} (SIGReg)--to constrain embeddings to reach that ideal distribution. Combining the JEPA predictive loss with SIGReg yields LeJEPA with numerous theoretical and practical benefits: (i) single trade-off hyperparameter, (ii) linear time and memory complexity, (iii) stability across hyper-parameters, architectures (ResNets, ViTs, ConvNets) and domains, (iv) heuristics-free, e.g., no stop-gradient, no teacher-student, no hyper-parameter schedulers, and (v) distributed training-friendly implementation requiring only $\approx$50 lines of code. Our empirical validation covers 10+ datasets, 60+ architectures, all with varying scales and domains. As an example, using imagenet-1k for pretraining and linear evaluation with frozen backbone, LeJEPA reaches 79\% with a ViT-H/14. We hope that the simplicity and theory-friendly ecosystem offered by LeJEPA will reestablish self-supervised pre-training as a core pillar of AI research (\href{https://github.com/rbalestr-lab/lejepa}{GitHub repo}).</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-11-11T18:21:55Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Randall Balestriero</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2110.09348v3</id>
+    <title>Understanding Dimensional Collapse in Contrastive Self-supervised Learning</title>
+    <updated>2022-04-23T16:44:20Z</updated>
+    <link href="https://arxiv.org/abs/2110.09348v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2110.09348v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised visual representation learning aims to learn useful representations without relying on human annotations. Joint embedding approach bases on maximizing the agreement between embedding vectors from different views of the same image. Various methods have been proposed to solve the collapsing problem where all embedding vectors collapse to a trivial constant solution. Among these methods, contrastive learning prevents collapse via negative sample pairs. It has been shown that non-contrastive methods suffer from a lesser collapse problem of a different nature: dimensional collapse, whereby the embedding vectors end up spanning a lower-dimensional subspace instead of the entire available embedding space. Here, we show that dimensional collapse also happens in contrastive learning. In this paper, we shed light on the dynamics at play in contrastive learning that leads to dimensional collapse. Inspired by our theory, we propose a novel contrastive learning method, called DirectCLR, which directly optimizes the representation space without relying on an explicit trainable projector. Experiments show that DirectCLR outperforms SimCLR with a trainable linear projector on ImageNet.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-10-18T14:22:19Z</published>
+    <arxiv:comment>In Proceedings of the 10th International Conference on Learning Representations (ICLR) 2022</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <arxiv:journal_ref>ICLR 2022</arxiv:journal_ref>
+    <author>
+      <name>Li Jing</name>
+    </author>
+    <author>
+      <name>Pascal Vincent</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+    <author>
+      <name>Yuandong Tian</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2301.08243v3</id>
+    <title>Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture</title>
+    <updated>2023-04-13T17:59:37Z</updated>
+    <link href="https://arxiv.org/abs/2301.08243v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2301.08243v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper demonstrates an approach for learning highly semantic image representations without relying on hand-crafted data-augmentations. We introduce the Image-based Joint-Embedding Predictive Architecture (I-JEPA), a non-generative approach for self-supervised learning from images. The idea behind I-JEPA is simple: from a single context block, predict the representations of various target blocks in the same image. A core design choice to guide I-JEPA towards producing semantic representations is the masking strategy; specifically, it is crucial to (a) sample target blocks with sufficiently large scale (semantic), and to (b) use a sufficiently informative (spatially distributed) context block. Empirically, when combined with Vision Transformers, we find I-JEPA to be highly scalable. For instance, we train a ViT-Huge/14 on ImageNet using 16 A100 GPUs in under 72 hours to achieve strong downstream performance across a wide range of tasks, from linear classification to object counting and depth prediction.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.IV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-01-19T18:59:01Z</published>
+    <arxiv:comment>2023 IEEE/CVF International Conference on Computer Vision</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Mahmoud Assran</name>
+    </author>
+    <author>
+      <name>Quentin Duval</name>
+    </author>
+    <author>
+      <name>Ishan Misra</name>
+    </author>
+    <author>
+      <name>Piotr Bojanowski</name>
+    </author>
+    <author>
+      <name>Pascal Vincent</name>
+    </author>
+    <author>
+      <name>Michael Rabbat</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+    <author>
+      <name>Nicolas Ballas</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2209.15007v2</id>
+    <title>Understanding Collapse in Non-Contrastive Siamese Representation Learning</title>
+    <updated>2022-11-02T17:59:47Z</updated>
+    <link href="https://arxiv.org/abs/2209.15007v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2209.15007v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Contrastive methods have led a recent surge in the performance of self-supervised representation learning (SSL). Recent methods like BYOL or SimSiam purportedly distill these contrastive methods down to their essence, removing bells and whistles, including the negative examples, that do not contribute to downstream performance. These "non-contrastive" methods work surprisingly well without using negatives even though the global minimum lies at trivial collapse. We empirically analyze these non-contrastive methods and find that SimSiam is extraordinarily sensitive to dataset and model size. In particular, SimSiam representations undergo partial dimensional collapse if the model is too small relative to the dataset size. We propose a metric to measure the degree of this collapse and show that it can be used to forecast the downstream task performance without any fine-tuning or labels. We further analyze architectural design choices and their effect on the downstream performance. Finally, we demonstrate that shifting to a continual learning setting acts as a regularizer and prevents collapse, and a hybrid between continual and multi-epoch training can improve linear probe accuracy by as many as 18 percentage points using ResNet-18 on ImageNet. Our project page is at https://alexanderli.com/noncontrastive-ssl/.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.NE" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2022-09-29T17:59:55Z</published>
+    <arxiv:comment>Published at ECCV 2022. Project page at https://alexanderli.com/noncontrastive-ssl/</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Alexander C. Li</name>
+    </author>
+    <author>
+      <name>Alexei A. Efros</name>
+    </author>
+    <author>
+      <name>Deepak Pathak</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2210.02885v3</id>
+    <title>RankMe: Assessing the downstream performance of pretrained self-supervised representations by their rank</title>
+    <updated>2023-06-26T12:17:11Z</updated>
+    <link href="https://arxiv.org/abs/2210.02885v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2210.02885v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Joint-Embedding Self Supervised Learning (JE-SSL) has seen a rapid development, with the emergence of many method variations but only few principled guidelines that would help practitioners to successfully deploy them. The main reason for that pitfall comes from JE-SSL's core principle of not employing any input reconstruction therefore lacking visual cues of unsuccessful training. Adding non informative loss values to that, it becomes difficult to deploy SSL on a new dataset for which no labels can help to judge the quality of the learned representation. In this study, we develop a simple unsupervised criterion that is indicative of the quality of the learned JE-SSL representations: their effective rank. Albeit simple and computationally friendly, this method -- coined RankMe -- allows one to assess the performance of JE-SSL representations, even on different downstream datasets, without requiring any labels. A further benefit of RankMe is that it does not have any training or hyper-parameters to tune. Through thorough empirical experiments involving hundreds of training episodes, we demonstrate how RankMe can be used for hyperparameter selection with nearly no reduction in final performance compared to the current selection method that involve a dataset's labels. We hope that RankMe will facilitate the deployment of JE-SSL towards domains that do not have the opportunity to rely on labels for representations' quality assessment.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2022-10-05T12:13:04Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <arxiv:journal_ref>The Fortieth International Conference on Machine Learning, 2023, Honolulu, United States</arxiv:journal_ref>
+    <author>
+      <name>Quentin Garrido</name>
+      <arxiv:affiliation>LIGM</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Randall Balestriero</name>
+      <arxiv:affiliation>LIGM</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Laurent Najman</name>
+      <arxiv:affiliation>LIGM</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Yann Lecun</name>
+      <arxiv:affiliation>CIMS</arxiv:affiliation>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2402.11337v1</id>
+    <title>Learning by Reconstruction Produces Uninformative Features For Perception</title>
+    <updated>2024-02-17T17:08:16Z</updated>
+    <link href="https://arxiv.org/abs/2402.11337v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2402.11337v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Input space reconstruction is an attractive representation learning paradigm. Despite interpretability of the reconstruction and generation, we identify a misalignment between learning by reconstruction, and learning for perception. We show that the former allocates a model's capacity towards a subspace of the data explaining the observed variance--a subspace with uninformative features for the latter. For example, the supervised TinyImagenet task with images projected onto the top subspace explaining 90\% of the pixel variance can be solved with 45\% test accuracy. Using the bottom subspace instead, accounting for only 20\% of the pixel variance, reaches 55\% test accuracy. The features for perception being learned last explains the need for long training time, e.g., with Masked Autoencoders. Learning by denoising is a popular strategy to alleviate that misalignment. We prove that while some noise strategies such as masking are indeed beneficial, others such as additive Gaussian noise are not. Yet, even in the case of masking, we find that the benefits vary as a function of the mask's shape, ratio, and the considered dataset. While tuning the noise strategy without knowledge of the perception task seems challenging, we provide first clues on how to detect if a noise strategy is never beneficial regardless of the perception task.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-02-17T17:08:16Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Randall Balestriero</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2312.04000v1</id>
+    <title>LiDAR: Sensing Linear Probing Performance in Joint Embedding SSL Architectures</title>
+    <updated>2023-12-07T02:31:28Z</updated>
+    <link href="https://arxiv.org/abs/2312.04000v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2312.04000v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Joint embedding (JE) architectures have emerged as a promising avenue for acquiring transferable data representations. A key obstacle to using JE methods, however, is the inherent challenge of evaluating learned representations without access to a downstream task, and an annotated dataset. Without efficient and reliable evaluation, it is difficult to iterate on architectural and training choices for JE methods. In this paper, we introduce LiDAR (Linear Discriminant Analysis Rank), a metric designed to measure the quality of representations within JE architectures. Our metric addresses several shortcomings of recent approaches based on feature covariance rank by discriminating between informative and uninformative features. In essence, LiDAR quantifies the rank of the Linear Discriminant Analysis (LDA) matrix associated with the surrogate SSL task -- a measure that intuitively captures the information content as it pertains to solving the SSL task. We empirically demonstrate that LiDAR significantly surpasses naive rank based approaches in its predictive power of optimal hyperparameters. Our proposed criterion presents a more robust and intuitive means of assessing the quality of representations within JE architectures, which we hope facilitates broader adoption of these powerful techniques in various domains.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-12-07T02:31:28Z</published>
+    <arxiv:comment>Technical report</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Vimal Thilak</name>
+    </author>
+    <author>
+      <name>Chen Huang</name>
+    </author>
+    <author>
+      <name>Omid Saremi</name>
+    </author>
+    <author>
+      <name>Laurent Dinh</name>
+    </author>
+    <author>
+      <name>Hanlin Goh</name>
+    </author>
+    <author>
+      <name>Preetum Nakkiran</name>
+    </author>
+    <author>
+      <name>Joshua M. Susskind</name>
+    </author>
+    <author>
+      <name>Etai Littwin</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2404.08471v1</id>
+    <title>Revisiting Feature Prediction for Learning Visual Representations from Video</title>
+    <updated>2024-02-15T18:59:11Z</updated>
+    <link href="https://arxiv.org/abs/2404.08471v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2404.08471v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper explores feature prediction as a stand-alone objective for unsupervised learning from video and introduces V-JEPA, a collection of vision models trained solely using a feature prediction objective, without the use of pretrained image encoders, text, negative examples, reconstruction, or other sources of supervision. The models are trained on 2 million videos collected from public datasets and are evaluated on downstream image and video tasks. Our results show that learning by predicting video features leads to versatile visual representations that perform well on both motion and appearance-based tasks, without adaption of the model's parameters; e.g., using a frozen backbone. Our largest model, a ViT-H/16 trained only on videos, obtains 81.9% on Kinetics-400, 72.2% on Something-Something-v2, and 77.9% on ImageNet1K.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-02-15T18:59:11Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Adrien Bardes</name>
+    </author>
+    <author>
+      <name>Quentin Garrido</name>
+    </author>
+    <author>
+      <name>Jean Ponce</name>
+    </author>
+    <author>
+      <name>Xinlei Chen</name>
+    </author>
+    <author>
+      <name>Michael Rabbat</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+    <author>
+      <name>Mahmoud Assran</name>
+    </author>
+    <author>
+      <name>Nicolas Ballas</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2410.19560v1</id>
+    <title>Connecting Joint-Embedding Predictive Architecture with Contrastive Self-supervised Learning</title>
+    <updated>2024-10-25T13:48:12Z</updated>
+    <link href="https://arxiv.org/abs/2410.19560v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2410.19560v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In recent advancements in unsupervised visual representation learning, the Joint-Embedding Predictive Architecture (JEPA) has emerged as a significant method for extracting visual features from unlabeled imagery through an innovative masking strategy. Despite its success, two primary limitations have been identified: the inefficacy of Exponential Moving Average (EMA) from I-JEPA in preventing entire collapse and the inadequacy of I-JEPA prediction in accurately learning the mean of patch representations. Addressing these challenges, this study introduces a novel framework, namely C-JEPA (Contrastive-JEPA), which integrates the Image-based Joint-Embedding Predictive Architecture with the Variance-Invariance-Covariance Regularization (VICReg) strategy. This integration is designed to effectively learn the variance/covariance for preventing entire collapse and ensuring invariance in the mean of augmented views, thereby overcoming the identified limitations. Through empirical and theoretical evaluations, our work demonstrates that C-JEPA significantly enhances the stability and quality of visual representation learning. When pre-trained on the ImageNet-1K dataset, C-JEPA exhibits rapid and improved convergence in both linear probing and fine-tuning performance metrics.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.IV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.SP" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-10-25T13:48:12Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Shentong Mo</name>
+    </author>
+    <author>
+      <name>Shengbang Tong</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2506.10178v3</id>
+    <title>Attention, Please! Revisiting Attentive Probing Through the Lens of Efficiency</title>
+    <updated>2026-02-18T00:37:38Z</updated>
+    <link href="https://arxiv.org/abs/2506.10178v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2506.10178v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>As fine-tuning becomes impractical at scale, probing is emerging as the preferred evaluation protocol. However, standard linear probing can understate the capability of models whose pre-training optimizes local representations rather than an explicit global representation. This motivates attentive probing, an alternative that uses attention to selectively aggregate patch-level features. Despite growing adoption, attentive probing is still underexplored: existing approaches are often over-parameterized and computationally inefficient. In this work, we revisit attentive probing through the lens of the accuracy vs. parameter-efficiency trade-off. We present the first comprehensive study of existing methods, analyzing their design choices and benchmarking their performance. Building on these insights, we propose efficient probing (EP), a lightweight yet effective multi-query cross-attention mechanism that eliminates redundant projections and reduces the number of trainable parameters. Across multiple benchmarks and pre-training paradigms, EP consistently outperforms linear probing and previous attentive probing methods, and remains effective when combined with parameter-efficient fine-tuning. Beyond evaluation, our analysis uncovers emerging properties of EP, including complementary attention maps, which open new directions for leveraging probing beyond protocol design. Project page: https://vrg.fel.cvut.cz/ep/.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-06-11T21:10:26Z</published>
+    <arxiv:comment>Accepted at the International Conference on Learning Representations (ICLR) 2026. Code available at https://github.com/billpsomas/efficient-probing</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Bill Psomas</name>
+    </author>
+    <author>
+      <name>Dionysis Christopoulos</name>
+    </author>
+    <author>
+      <name>Eirini Baltzi</name>
+    </author>
+    <author>
+      <name>Ioannis Kakogeorgiou</name>
+    </author>
+    <author>
+      <name>Tilemachos Aravanis</name>
+    </author>
+    <author>
+      <name>Nikos Komodakis</name>
+    </author>
+    <author>
+      <name>Konstantinos Karantzalos</name>
+    </author>
+    <author>
+      <name>Yannis Avrithis</name>
+    </author>
+    <author>
+      <name>Giorgos Tolias</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2409.06612v1</id>
+    <title>Label-free Monitoring of Self-Supervised Learning Progress</title>
+    <updated>2024-09-10T16:04:10Z</updated>
+    <link href="https://arxiv.org/abs/2409.06612v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2409.06612v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised learning (SSL) is an effective method for exploiting unlabelled data to learn a high-level embedding space that can be used for various downstream tasks. However, existing methods to monitor the quality of the encoder -- either during training for one model or to compare several trained models -- still rely on access to annotated data. When SSL methodologies are applied to new data domains, a sufficiently large labelled dataset may not always be available. In this study, we propose several evaluation metrics which can be applied on the embeddings of unlabelled data and investigate their viability by comparing them to linear probe accuracy (a common metric which utilizes an annotated dataset). In particular, we apply $k$-means clustering and measure the clustering quality with the silhouette score and clustering agreement. We also measure the entropy of the embedding distribution. We find that while the clusters did correspond better to the ground truth annotations as training of the network progressed, label-free clustering metrics correlated with the linear probe accuracy only when training with SSL methods SimCLR and MoCo-v2, but not with SimSiam. Additionally, although entropy did not always have strong correlations with LP accuracy, this appears to be due to instability arising from early training, with the metric stabilizing and becoming more reliable at later stages of learning. Furthermore, while entropy generally decreases as learning progresses, this trend reverses for SimSiam. More research is required to establish the cause for this unexpected behaviour. Lastly, we find that while clustering based approaches are likely only viable for same-architecture comparisons, entropy may be architecture-independent.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-09-10T16:04:10Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <arxiv:journal_ref>IEEE Canadian Conference on Electrical and Computer Engineering (CCECE 2022), pp. 78-84</arxiv:journal_ref>
+    <author>
+      <name>Isaac Xu</name>
+    </author>
+    <author>
+      <name>Scott Lowe</name>
+    </author>
+    <author>
+      <name>Thomas Trappenberg</name>
+    </author>
+    <arxiv:doi>10.1109/CCECE49351.2022.9918377</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1109/CCECE49351.2022.9918377" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2410.05016v3</id>
+    <title>T-JEPA: Augmentation-Free Self-Supervised Learning for Tabular Data</title>
+    <updated>2025-05-03T06:48:53Z</updated>
+    <link href="https://arxiv.org/abs/2410.05016v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2410.05016v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervision is often used for pre-training to foster performance on a downstream task by constructing meaningful representations of samples. Self-supervised learning (SSL) generally involves generating different views of the same sample and thus requires data augmentations that are challenging to construct for tabular data. This constitutes one of the main challenges of self-supervision for structured data. In the present work, we propose a novel augmentation-free SSL method for tabular data. Our approach, T-JEPA, relies on a Joint Embedding Predictive Architecture (JEPA) and is akin to mask reconstruction in the latent space. It involves predicting the latent representation of one subset of features from the latent representation of a different subset within the same sample, thereby learning rich representations without augmentations. We use our method as a pre-training technique and train several deep classifiers on the obtained representation. Our experimental results demonstrate a substantial improvement in both classification and regression tasks, outperforming models trained directly on samples in their original data space. Moreover, T-JEPA enables some methods to consistently outperform or match the performance of traditional methods likes Gradient Boosted Decision Trees. To understand why, we extensively characterize the obtained representations and show that T-JEPA effectively identifies relevant features for downstream tasks without access to the labels. Additionally, we introduce regularization tokens, a novel regularization method critical for training of JEPA-based models on structured data.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-10-07T13:15:07Z</published>
+    <arxiv:comment>Accepted at ICLR 2025: https://openreview.net/forum?id=gx3LMRB15C</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Hugo Thimonier</name>
+    </author>
+    <author>
+      <name>José Lucas De Melo Costa</name>
+    </author>
+    <author>
+      <name>Fabrice Popineau</name>
+    </author>
+    <author>
+      <name>Arpad Rimmel</name>
+    </author>
+    <author>
+      <name>Bich-Liên Doan</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2303.01986v1</id>
+    <title>Towards Democratizing Joint-Embedding Self-Supervised Learning</title>
+    <updated>2023-03-03T14:55:44Z</updated>
+    <link href="https://arxiv.org/abs/2303.01986v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2303.01986v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Joint Embedding Self-Supervised Learning (JE-SSL) has seen rapid developments in recent years, due to its promise to effectively leverage large unlabeled data. The development of JE-SSL methods was driven primarily by the search for ever increasing downstream classification accuracies, using huge computational resources, and typically built upon insights and intuitions inherited from a close parent JE-SSL method. This has led unwittingly to numerous pre-conceived ideas that carried over across methods e.g. that SimCLR requires very large mini batches to yield competitive accuracies; that strong and computationally slow data augmentations are required. In this work, we debunk several such ill-formed a priori ideas in the hope to unleash the full potential of JE-SSL free of unnecessary limitations. In fact, when carefully evaluating performances across different downstream tasks and properly optimizing hyper-parameters of the methods, we most often -- if not always -- see that these widespread misconceptions do not hold. For example we show that it is possible to train SimCLR to learn useful representations, while using a single image patch as negative example, and simple Gaussian noise as the only data augmentation for the positive pair. Along these lines, in the hope to democratize JE-SSL and to allow researchers to easily make more extensive evaluations of their methods, we introduce an optimized PyTorch library for SSL.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-03-03T14:55:44Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Florian Bordes</name>
+    </author>
+    <author>
+      <name>Randall Balestriero</name>
+    </author>
+    <author>
+      <name>Pascal Vincent</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1805.08974v3</id>
+    <title>Do Better ImageNet Models Transfer Better?</title>
+    <updated>2019-06-17T16:25:07Z</updated>
+    <link href="https://arxiv.org/abs/1805.08974v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1805.08974v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Transfer learning is a cornerstone of computer vision, yet little work has been done to evaluate the relationship between architecture and transfer. An implicit hypothesis in modern computer vision research is that models that perform better on ImageNet necessarily perform better on other vision tasks. However, this hypothesis has never been systematically tested. Here, we compare the performance of 16 classification networks on 12 image classification datasets. We find that, when networks are used as fixed feature extractors or fine-tuned, there is a strong correlation between ImageNet accuracy and transfer accuracy ($r = 0.99$ and $0.96$, respectively). In the former setting, we find that this relationship is very sensitive to the way in which networks are trained on ImageNet; many common forms of regularization slightly improve ImageNet accuracy but yield penultimate layer features that are much worse for transfer learning. Additionally, we find that, on two small fine-grained image classification datasets, pretraining on ImageNet provides minimal benefits, indicating the learned features from ImageNet do not transfer well to fine-grained tasks. Together, our results show that ImageNet architectures generalize well across datasets, but ImageNet features are less general than previously suggested.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2018-05-23T06:12:35Z</published>
+    <arxiv:comment>CVPR 2019 Oral</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Simon Kornblith</name>
+    </author>
+    <author>
+      <name>Jonathon Shlens</name>
+    </author>
+    <author>
+      <name>Quoc V. Le</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2105.04906v3</id>
+    <title>VICReg: Variance-Invariance-Covariance Regularization for Self-Supervised Learning</title>
+    <updated>2022-01-28T12:23:37Z</updated>
+    <link href="https://arxiv.org/abs/2105.04906v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2105.04906v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Recent self-supervised methods for image representation learning are based on maximizing the agreement between embedding vectors from different views of the same image. A trivial solution is obtained when the encoder outputs constant vectors. This collapse problem is often avoided through implicit biases in the learning architecture, that often lack a clear justification or interpretation. In this paper, we introduce VICReg (Variance-Invariance-Covariance Regularization), a method that explicitly avoids the collapse problem with a simple regularization term on the variance of the embeddings along each dimension individually. VICReg combines the variance term with a decorrelation mechanism based on redundancy reduction and covariance regularization, and achieves results on par with the state of the art on several downstream tasks. In addition, we show that incorporating our new variance term into other methods helps stabilize the training and leads to performance improvements.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-05-11T09:53:21Z</published>
+    <arxiv:comment>Accepted at ICLR 2022</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Adrien Bardes</name>
+    </author>
+    <author>
+      <name>Jean Ponce</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2104.08878v2</id>
+    <title>Perspectives on Machine Learning from Psychology's Reproducibility Crisis</title>
+    <updated>2021-04-23T11:44:47Z</updated>
+    <link href="https://arxiv.org/abs/2104.08878v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2104.08878v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In the early 2010s, a crisis of reproducibility rocked the field of psychology. Following a period of reflection, the field has responded with radical reform of its scientific practices. More recently, similar questions about the reproducibility of machine learning research have also come to the fore. In this short paper, we present select ideas from psychology's reformation, translating them into relevance for a machine learning audience.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-04-18T15:17:35Z</published>
+    <arxiv:comment>Added acknowledgements; assorted minor edits</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Samuel J. Bell</name>
+    </author>
+    <author>
+      <name>Onno P. Kampman</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1709.06560v3</id>
+    <title>Deep Reinforcement Learning that Matters</title>
+    <updated>2019-01-30T04:21:41Z</updated>
+    <link href="https://arxiv.org/abs/1709.06560v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1709.06560v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In recent years, significant progress has been made in solving challenging problems across various domains using deep reinforcement learning (RL). Reproducing existing work and accurately judging the improvements offered by novel methods is vital to sustaining this progress. Unfortunately, reproducing results for state-of-the-art deep RL methods is seldom straightforward. In particular, non-determinism in standard benchmark environments, combined with variance intrinsic to the methods, can make reported results tough to interpret. Without significance metrics and tighter standardization of experimental reporting, it is difficult to determine whether improvements over the prior state-of-the-art are meaningful. In this paper, we investigate challenges posed by reproducibility, proper experimental techniques, and reporting procedures. We illustrate the variability in reported metrics and results when comparing against common baselines and suggest guidelines to make future results in deep RL more reproducible. We aim to spur discussion about how to ensure continued progress in the field by minimizing wasted effort stemming from results that are non-reproducible and easily misinterpreted.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2017-09-19T06:09:47Z</published>
+    <arxiv:comment>Accepted to the Thirthy-Second AAAI Conference On Artificial Intelligence (AAAI), 2018</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Peter Henderson</name>
+    </author>
+    <author>
+      <name>Riashat Islam</name>
+    </author>
+    <author>
+      <name>Philip Bachman</name>
+    </author>
+    <author>
+      <name>Joelle Pineau</name>
+    </author>
+    <author>
+      <name>Doina Precup</name>
+    </author>
+    <author>
+      <name>David Meger</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2506.09985v1</id>
+    <title>V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning</title>
+    <updated>2025-06-11T17:57:09Z</updated>
+    <link href="https://arxiv.org/abs/2506.09985v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2506.09985v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>A major challenge for modern AI is to learn to understand the world and learn to act largely by observation. This paper explores a self-supervised approach that combines internet-scale video data with a small amount of interaction data (robot trajectories), to develop models capable of understanding, predicting, and planning in the physical world. We first pre-train an action-free joint-embedding-predictive architecture, V-JEPA 2, on a video and image dataset comprising over 1 million hours of internet video. V-JEPA 2 achieves strong performance on motion understanding (77.3 top-1 accuracy on Something-Something v2) and state-of-the-art performance on human action anticipation (39.7 recall-at-5 on Epic-Kitchens-100) surpassing previous task-specific models. Additionally, after aligning V-JEPA 2 with a large language model, we demonstrate state-of-the-art performance on multiple video question-answering tasks at the 8 billion parameter scale (e.g., 84.0 on PerceptionTest, 76.9 on TempCompass). Finally, we show how self-supervised learning can be applied to robotic planning tasks by post-training a latent action-conditioned world model, V-JEPA 2-AC, using less than 62 hours of unlabeled robot videos from the Droid dataset. We deploy V-JEPA 2-AC zero-shot on Franka arms in two different labs and enable picking and placing of objects using planning with image goals. Notably, this is achieved without collecting any data from the robots in these environments, and without any task-specific training or reward. This work demonstrates how self-supervised learning from web-scale data and a small amount of robot interaction data can yield a world model capable of planning in the physical world.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-06-11T17:57:09Z</published>
+    <arxiv:comment>48 pages, 19 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Mido Assran</name>
+    </author>
+    <author>
+      <name>Adrien Bardes</name>
+    </author>
+    <author>
+      <name>David Fan</name>
+    </author>
+    <author>
+      <name>Quentin Garrido</name>
+    </author>
+    <author>
+      <name>Russell Howes</name>
+    </author>
+    <author>
+      <name> Mojtaba</name>
+    </author>
+    <author>
+      <name> Komeili</name>
+    </author>
+    <author>
+      <name>Matthew Muckley</name>
+    </author>
+    <author>
+      <name>Ammar Rizvi</name>
+    </author>
+    <author>
+      <name>Claire Roberts</name>
+    </author>
+    <author>
+      <name>Koustuv Sinha</name>
+    </author>
+    <author>
+      <name>Artem Zholus</name>
+    </author>
+    <author>
+      <name>Sergio Arnaud</name>
+    </author>
+    <author>
+      <name>Abha Gejji</name>
+    </author>
+    <author>
+      <name>Ada Martin</name>
+    </author>
+    <author>
+      <name>Francois Robert Hogan</name>
+    </author>
+    <author>
+      <name>Daniel Dugas</name>
+    </author>
+    <author>
+      <name>Piotr Bojanowski</name>
+    </author>
+    <author>
+      <name>Vasil Khalidov</name>
+    </author>
+    <author>
+      <name>Patrick Labatut</name>
+    </author>
+    <author>
+      <name>Francisco Massa</name>
+    </author>
+    <author>
+      <name>Marc Szafraniec</name>
+    </author>
+    <author>
+      <name>Kapil Krishnakumar</name>
+    </author>
+    <author>
+      <name>Yong Li</name>
+    </author>
+    <author>
+      <name>Xiaodong Ma</name>
+    </author>
+    <author>
+      <name>Sarath Chandar</name>
+    </author>
+    <author>
+      <name>Franziska Meier</name>
+    </author>
+    <author>
+      <name>Yann LeCun</name>
+    </author>
+    <author>
+      <name>Michael Rabbat</name>
+    </author>
+    <author>
+      <name>Nicolas Ballas</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2509.25449v1</id>
+    <title>Joint Embeddings Go Temporal</title>
+    <updated>2025-09-29T19:57:37Z</updated>
+    <link href="https://arxiv.org/abs/2509.25449v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2509.25449v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised learning has seen great success recently in unsupervised representation learning, enabling breakthroughs in natural language and image processing. However, these methods often rely on autoregressive and masked modeling, which aim to reproduce masked information in the input, which can be vulnerable to the presence of noise or confounding variables. To address this problem, Joint-Embedding Predictive Architectures (JEPA) has been introduced with the aim to perform self-supervised learning in the latent space. To leverage these advancements in the domain of time series, we introduce Time Series JEPA (TS-JEPA), an architecture specifically adapted for time series representation learning. We validate TS-JEPA on both classification and forecasting, showing that it can match or surpass current state-of-the-art baselines on different standard datasets. Notably, our approach demonstrates a strong performance balance across diverse tasks, indicating its potential as a robust foundation for learning general representations. Thus, this work lays the groundwork for developing future time series foundation models based on Joint Embedding.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-09-29T19:57:37Z</published>
+    <arxiv:comment>Accepted at the Workshop on Time Series in the Age of Large Models - NeurIPS 2024</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Sofiane Ennadir</name>
+    </author>
+    <author>
+      <name>Siavash Golkar</name>
+    </author>
+    <author>
+      <name>Leopoldo Sarra</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2210.00638v2</id>
+    <title>What shapes the loss landscape of self-supervised learning?</title>
+    <updated>2023-03-12T03:50:39Z</updated>
+    <link href="https://arxiv.org/abs/2210.00638v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2210.00638v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Prevention of complete and dimensional collapse of representations has recently become a design principle for self-supervised learning (SSL). However, questions remain in our theoretical understanding: When do those collapses occur? What are the mechanisms and causes? We answer these questions by deriving and thoroughly analyzing an analytically tractable theory of SSL loss landscapes. In this theory, we identify the causes of the dimensional collapse and study the effect of normalization and bias. Finally, we leverage the interpretability afforded by the analytical theory to understand how dimensional collapse can be beneficial and what affects the robustness of SSL against data imbalance.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="physics.data-an" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2022-10-02T21:46:16Z</published>
+    <arxiv:comment>Published at ICLR 2023</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Liu Ziyin</name>
+    </author>
+    <author>
+      <name>Ekdeep Singh Lubana</name>
+    </author>
+    <author>
+      <name>Masahito Ueda</name>
+    </author>
+    <author>
+      <name>Hidenori Tanaka</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2011.10566v1</id>
+    <title>Exploring Simple Siamese Representation Learning</title>
+    <updated>2020-11-20T18:59:33Z</updated>
+    <link href="https://arxiv.org/abs/2011.10566v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2011.10566v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Siamese networks have become a common structure in various recent models for unsupervised visual representation learning. These models maximize the similarity between two augmentations of one image, subject to certain conditions for avoiding collapsing solutions. In this paper, we report surprising empirical results that simple Siamese networks can learn meaningful representations even using none of the following: (i) negative sample pairs, (ii) large batches, (iii) momentum encoders. Our experiments show that collapsing solutions do exist for the loss and structure, but a stop-gradient operation plays an essential role in preventing collapsing. We provide a hypothesis on the implication of stop-gradient, and further show proof-of-concept experiments verifying it. Our "SimSiam" method achieves competitive results on ImageNet and downstream tasks. We hope this simple baseline will motivate people to rethink the roles of Siamese architectures for unsupervised representation learning. Code will be made available.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-11-20T18:59:33Z</published>
+    <arxiv:comment>Technical report, 10 pages</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Xinlei Chen</name>
+    </author>
+    <author>
+      <name>Kaiming He</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2006.07733v3</id>
+    <title>Bootstrap your own latent: A new approach to self-supervised Learning</title>
+    <updated>2020-09-10T09:46:02Z</updated>
+    <link href="https://arxiv.org/abs/2006.07733v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2006.07733v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We introduce Bootstrap Your Own Latent (BYOL), a new approach to self-supervised image representation learning. BYOL relies on two neural networks, referred to as online and target networks, that interact and learn from each other. From an augmented view of an image, we train the online network to predict the target network representation of the same image under a different augmented view. At the same time, we update the target network with a slow-moving average of the online network. While state-of-the art methods rely on negative pairs, BYOL achieves a new state of the art without them. BYOL reaches $74.3\%$ top-1 classification accuracy on ImageNet using a linear evaluation with a ResNet-50 architecture and $79.6\%$ with a larger ResNet. We show that BYOL performs on par or better than the current state of the art on both transfer and semi-supervised benchmarks. Our implementation and pretrained models are given on GitHub.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-06-13T22:35:21Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jean-Bastien Grill</name>
+    </author>
+    <author>
+      <name>Florian Strub</name>
+    </author>
+    <author>
+      <name>Florent Altché</name>
+    </author>
+    <author>
+      <name>Corentin Tallec</name>
+    </author>
+    <author>
+      <name>Pierre H. Richemond</name>
+    </author>
+    <author>
+      <name>Elena Buchatskaya</name>
+    </author>
+    <author>
+      <name>Carl Doersch</name>
+    </author>
+    <author>
+      <name>Bernardo Avila Pires</name>
+    </author>
+    <author>
+      <name>Zhaohan Daniel Guo</name>
+    </author>
+    <author>
+      <name>Mohammad Gheshlaghi Azar</name>
+    </author>
+    <author>
+      <name>Bilal Piot</name>
+    </author>
+    <author>
+      <name>Koray Kavukcuoglu</name>
+    </author>
+    <author>
+      <name>Rémi Munos</name>
+    </author>
+    <author>
+      <name>Michal Valko</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2004.10964v3</id>
+    <title>Don't Stop Pretraining: Adapt Language Models to Domains and Tasks</title>
+    <updated>2020-05-05T22:00:44Z</updated>
+    <link href="https://arxiv.org/abs/2004.10964v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2004.10964v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Language models pretrained on text from a wide variety of sources form the foundation of today's NLP. In light of the success of these broad-coverage models, we investigate whether it is still helpful to tailor a pretrained model to the domain of a target task. We present a study across four domains (biomedical and computer science publications, news, and reviews) and eight classification tasks, showing that a second phase of pretraining in-domain (domain-adaptive pretraining) leads to performance gains, under both high- and low-resource settings. Moreover, adapting to the task's unlabeled data (task-adaptive pretraining) improves performance even after domain-adaptive pretraining. Finally, we show that adapting to a task corpus augmented using simple data selection strategies is an effective alternative, especially when resources for domain-adaptive pretraining might be unavailable. Overall, we consistently find that multi-phase adaptive pretraining offers large gains in task performance.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-04-23T04:21:19Z</published>
+    <arxiv:comment>ACL 2020</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Suchin Gururangan</name>
+    </author>
+    <author>
+      <name>Ana Marasović</name>
+    </author>
+    <author>
+      <name>Swabha Swayamdipta</name>
+    </author>
+    <author>
+      <name>Kyle Lo</name>
+    </author>
+    <author>
+      <name>Iz Beltagy</name>
+    </author>
+    <author>
+      <name>Doug Downey</name>
+    </author>
+    <author>
+      <name>Noah A. Smith</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2011.13377v2</id>
+    <title>How Well Do Self-Supervised Models Transfer?</title>
+    <updated>2021-03-29T13:20:03Z</updated>
+    <link href="https://arxiv.org/abs/2011.13377v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2011.13377v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised visual representation learning has seen huge progress recently, but no large scale evaluation has compared the many models now available. We evaluate the transfer performance of 13 top self-supervised models on 40 downstream tasks, including many-shot and few-shot recognition, object detection, and dense prediction. We compare their performance to a supervised baseline and show that on most tasks the best self-supervised models outperform supervision, confirming the recently observed trend in the literature. We find ImageNet Top-1 accuracy to be highly correlated with transfer to many-shot recognition, but increasingly less so for few-shot, object detection and dense prediction. No single self-supervised method dominates overall, suggesting that universal pre-training is still unsolved. Our analysis of features suggests that top self-supervised learners fail to preserve colour information as well as supervised alternatives, but tend to induce better classifier calibration, and less attentive overfitting than supervised learners.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2020-11-26T16:38:39Z</published>
+    <arxiv:comment>CVPR 2021. Code available at https://github.com/linusericsson/ssl-transfer</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Linus Ericsson</name>
+    </author>
+    <author>
+      <name>Henry Gouk</name>
+    </author>
+    <author>
+      <name>Timothy M. Hospedales</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1707.05589v2</id>
+    <title>On the State of the Art of Evaluation in Neural Language Models</title>
+    <updated>2017-11-20T17:57:58Z</updated>
+    <link href="https://arxiv.org/abs/1707.05589v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1707.05589v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Ongoing innovations in recurrent neural network architectures have provided a steady influx of apparently state-of-the-art results on language modelling benchmarks. However, these have been evaluated using differing code bases and limited computational resources, which represent uncontrolled sources of experimental variation. We reevaluate several popular architectures and regularisation methods with large-scale automatic black-box hyperparameter tuning and arrive at the somewhat surprising conclusion that standard LSTM architectures, when properly regularised, outperform more recent models. We establish a new state of the art on the Penn Treebank and Wikitext-2 corpora, as well as strong baselines on the Hutter Prize dataset.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2017-07-18T12:35:53Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Gábor Melis</name>
+    </author>
+    <author>
+      <name>Chris Dyer</name>
+    </author>
+    <author>
+      <name>Phil Blunsom</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1711.10337v4</id>
+    <title>Are GANs Created Equal? A Large-Scale Study</title>
+    <updated>2018-10-29T15:34:15Z</updated>
+    <link href="https://arxiv.org/abs/1711.10337v4" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1711.10337v4" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Generative adversarial networks (GAN) are a powerful subclass of generative models. Despite a very rich research activity leading to numerous interesting GAN algorithms, it is still very hard to assess which algorithm(s) perform better than others. We conduct a neutral, multi-faceted large-scale empirical study on state-of-the art models and evaluation measures. We find that most models can reach similar scores with enough hyperparameter optimization and random restarts. This suggests that improvements can arise from a higher computational budget and tuning more than fundamental algorithmic changes. To overcome some limitations of the current metrics, we also propose several data sets on which precision and recall can be computed. Our experimental results suggest that future GAN research should be based on more systematic and objective evaluation procedures. Finally, we did not find evidence that any of the tested algorithms consistently outperforms the non-saturating GAN introduced in \cite{goodfellow2014generative}.</summary>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2017-11-28T15:19:53Z</published>
+    <arxiv:comment>NIPS'18: Added a section on the limitations of the study and additional empirical results</arxiv:comment>
+    <arxiv:primary_category term="stat.ML"/>
+    <author>
+      <name>Mario Lucic</name>
+    </author>
+    <author>
+      <name>Karol Kurach</name>
+    </author>
+    <author>
+      <name>Marcin Michalski</name>
+    </author>
+    <author>
+      <name>Sylvain Gelly</name>
+    </author>
+    <author>
+      <name>Olivier Bousquet</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2103.06944v2</id>
+    <title>Preregistering NLP Research</title>
+    <updated>2021-03-23T22:02:14Z</updated>
+    <link href="https://arxiv.org/abs/2103.06944v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2103.06944v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Preregistration refers to the practice of specifying what you are going to do, and what you expect to find in your study, before carrying out the study. This practice is increasingly common in medicine and psychology, but is rarely discussed in NLP. This paper discusses preregistration in more detail, explores how NLP researchers could preregister their work, and presents several preregistration questions for different kinds of studies. Finally, we argue in favour of registered reports, which could provide firmer grounds for slow science in NLP research. The goal of this paper is to elicit a discussion in the NLP community, which we hope to synthesise into a general NLP preregistration form in future research.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-03-11T20:44:31Z</published>
+    <arxiv:comment>Accepted at NAACL2021; pre-final draft, comments welcome</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Emiel van Miltenburg</name>
+    </author>
+    <author>
+      <name>Chris van der Lee</name>
+    </author>
+    <author>
+      <name>Emiel Krahmer</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2407.12210v2</id>
+    <title>A Closer Look at Benchmarking Self-Supervised Pre-training with Image Classification</title>
+    <updated>2024-07-18T00:18:44Z</updated>
+    <link href="https://arxiv.org/abs/2407.12210v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2407.12210v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised learning (SSL) is a machine learning approach where the data itself provides supervision, eliminating the need for external labels. The model is forced to learn about the data structure or context by solving a pretext task. With SSL, models can learn from abundant and cheap unlabeled data, significantly reducing the cost of training models where labels are expensive or inaccessible. In Computer Vision, SSL is widely used as pre-training followed by a downstream task, such as supervised transfer, few-shot learning on smaller labeled data sets, and/or unsupervised clustering. Unfortunately, it is infeasible to evaluate SSL methods on all possible downstream tasks and objectively measure the quality of the learned representation. Instead, SSL methods are evaluated using in-domain evaluation protocols, such as fine-tuning, linear probing, and k-nearest neighbors (kNN). However, it is not well understood how well these evaluation protocols estimate the representation quality of a pre-trained model for different downstream tasks under different conditions, such as dataset, metric, and model architecture. We study how classification-based evaluation protocols for SSL correlate and how well they predict downstream performance on different dataset types. Our study includes eleven common image datasets and 26 models that were pre-trained with different SSL methods or have different model backbones. We find that in-domain linear/kNN probing protocols are, on average, the best general predictors for out-of-domain performance. We further investigate the importance of batch normalization and evaluate how robust correlations are for different kinds of dataset domain shifts. We challenge assumptions about the relationship between discriminative and generative self-supervised methods, finding that most of their performance differences can be explained by changes to model backbones.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-07-16T23:17:36Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Markus Marks</name>
+    </author>
+    <author>
+      <name>Manuel Knott</name>
+    </author>
+    <author>
+      <name>Neehar Kondapaneni</name>
+    </author>
+    <author>
+      <name>Elijah Cole</name>
+    </author>
+    <author>
+      <name>Thijs Defraeye</name>
+    </author>
+    <author>
+      <name>Fernando Perez-Cruz</name>
+    </author>
+    <author>
+      <name>Pietro Perona</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2103.03098v1</id>
+    <title>Accounting for Variance in Machine Learning Benchmarks</title>
+    <updated>2021-03-01T22:39:49Z</updated>
+    <link href="https://arxiv.org/abs/2103.03098v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2103.03098v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Strong empirical evidence that one machine-learning algorithm A outperforms another one B ideally calls for multiple trials optimizing the learning pipeline over sources of variation such as data sampling, data augmentation, parameter initialization, and hyperparameters choices. This is prohibitively expensive, and corners are cut to reach conclusions. We model the whole benchmarking process, revealing that variance due to data sampling, parameter initialization and hyperparameter choice impact markedly the results. We analyze the predominant comparison methods used today in the light of this variance. We show a counter-intuitive result that adding more sources of variation to an imperfect estimator approaches better the ideal estimator at a 51 times reduction in compute cost. Building on these results, we study the error rate of detecting improvements, on five different deep-learning tasks/architectures. This study leads us to propose recommendations for performance comparisons.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2021-03-01T22:39:49Z</published>
+    <arxiv:comment>Submitted to MLSys2021</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Xavier Bouthillier</name>
+    </author>
+    <author>
+      <name>Pierre Delaunay</name>
+    </author>
+    <author>
+      <name>Mirko Bronzi</name>
+    </author>
+    <author>
+      <name>Assya Trofimov</name>
+    </author>
+    <author>
+      <name>Brennan Nichyporuk</name>
+    </author>
+    <author>
+      <name>Justin Szeto</name>
+    </author>
+    <author>
+      <name>Naz Sepah</name>
+    </author>
+    <author>
+      <name>Edward Raff</name>
+    </author>
+    <author>
+      <name>Kanika Madan</name>
+    </author>
+    <author>
+      <name>Vikram Voleti</name>
+    </author>
+    <author>
+      <name>Samira Ebrahimi Kahou</name>
+    </author>
+    <author>
+      <name>Vincent Michalski</name>
+    </author>
+    <author>
+      <name>Dmitriy Serdyuk</name>
+    </author>
+    <author>
+      <name>Tal Arbel</name>
+    </author>
+    <author>
+      <name>Chris Pal</name>
+    </author>
+    <author>
+      <name>Gaël Varoquaux</name>
+    </author>
+    <author>
+      <name>Pascal Vincent</name>
+    </author>
+  </entry>
+</feed>

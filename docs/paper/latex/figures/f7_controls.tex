@@ -4,14 +4,15 @@
 % Needs in the preamble: \usepackage{pgfplots} \usepgfplotslibrary{groupplots}
 % \pgfplotsset{compat=1.18}. Data folder: \newcommand{\jepafigdir}{<dir>} (default .).
 % Caption draft (hedged: it holds under every outcome branch of outline Sec. 4):
-%   $\mu$ against the trivial controls (H5, secondary). For each control, the paired-bootstrap
-%   $\Delta\rho = \rho_{\mathrm{pooled}}(\mu) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$ (dot)
-%   and its one-sided 90\% lower bound (the 10th percentile; left whisker end). Solid line: 0;
-%   dashed line: the pre-registered margin 0.10. H5 passes only if every control has
-%   $\Delta\hat\rho \ge 0.10$ with its bound above 0; a control whose bound is at or below 0 ties
-%   or beats $\mu$ and falsifies H5, which for the one-epoch slope (C6) retracts the `before any
-%   training' framing. A domain where a control is constant is dropped for both $\mu$ and that
-%   control, and a bound left undefined by discarded replicates is noted (at right).
+%   The count $|U|$ against the trivial controls (H5, secondary). For each control, the
+%   paired-bootstrap $\Delta\rho = \rho_{\mathrm{pooled}}(|U|) -
+%   |\rho_{\mathrm{pooled}}(\mathrm{control})|$ (dot) and its one-sided 90\% lower bound (the 10th
+%   percentile; left whisker end). Solid line: 0; dashed line: the pre-registered margin 0.10. H5
+%   passes only if every control has $\Delta\hat\rho \ge 0.10$ with its bound above 0; a control
+%   whose bound is at or below 0 falsifies H5, since $|U|$ is then not shown to beat it; for the
+%   one-epoch slope (control C6) the pre-registration then withdraws the `before any training'
+%   framing. A domain where a control is constant is dropped for both $|U|$ and that control, and
+%   a bound left undefined by discarded replicates is noted (at right).
 \providecommand{\jepafigdir}{.}%
 \definecolor{jfInk}{HTML}{191919}%     primary ink
 \definecolor{jfInkTwo}{HTML}{666666}%  secondary ink: ticks, labels, notes
@@ -53,7 +54,7 @@
 \begin{axis}[jf, width=0.62\linewidth, height=4.6cm, y dir=reverse, ymin=-0.6, ymax=5.6,
   xmin=-0.2688306905, xmax=0.2366071429, ytick={0.0,1.0,2.0,3.0,4.0,5.0},
   yticklabels={{C1 dataset size},{C2 spectral-decay slope},{C3 intrinsic dimension},{C4 data-side-only $\mu$},{C5 predictor-side-only $\mu$},{C6 one-epoch rank slope}},
-  xlabel={$\Delta\rho = \rho_{\mathrm{pooled}}(\mu) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$}]
+  xlabel={$\Delta\rho = \rho_{\mathrm{pooled}}(|U|) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$}]
 \jfvline{jf zero}{0}
 \jfvline{jf bar}{0.1}
 \addplot[forget plot, jf dot, error bars/x dir=minus, error bars/x explicit, error bars/error mark=|,

@@ -565,8 +565,8 @@ def test_captions_format_the_frozen_thresholds():
         "CAPTION_F5": [
             rf"a link fails at $\rho < {frozen.H4_FAIL:g}$",
             rf"holds at $\rho \ge {frozen.H4_HOLD:g}$",
-            rf"\ge |\rho(\mu, d)| - {frozen.H4_MED_MARGIN:g}$",
-            rf"uninformative where $|\rho(\mu, d)| < {frozen.H4_MED_MARGIN:g}$",
+            rf"\ge |\rho(|U|, d)| - {frozen.H4_MED_MARGIN:g}$",
+            rf"uninformative where $|\rho(|U|, d)| < {frozen.H4_MED_MARGIN:g}$",
         ],
         "CAPTION_F6": [
             f"($B$ = {frozen.B_H3:,})",

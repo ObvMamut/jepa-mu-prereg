@@ -1,6 +1,26 @@
 # Draft — Appendix A: the pre-registration protocol and its audit trail
 
-**Status.** Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and P7
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft (`6c99ac8`), for the
+outcome the scorecard printed (headline B6, with B7, B3 and B5). Apart from §A.4.7, which the
+controller writes, no sentence here depends on the outcome. Its placeholders were filled from
+gate ledger Entry 22 (the fourth push, received 2026-12-03T17:00:37Z, before the final
+scorecard), Entry 17 and the archived activity response it hashes (the `prereg-v1.1` receipt),
+Entry 23 (what is not pushed yet), and a re-run of §A.2.3's checks on 2026-12-06. §A.1.2 gains a
+row for P7, the fourth push and the scorecard. §A.8 now maps every pointer kind the typeset paper
+uses (review M1), and names §7's external-validity threats Z1–Z4. One placeholder remains, for
+the release at submission (D13, not yet ruled): whether the remote is opened (§A.2.4).
+
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in gate ledger Entry 24). §A.4.7 counts four
+template deviations, adds the "r2 W3" key (A-I3), says what deviation 1 adds and that the
+pre-registration's third consequence of one-epoch parity is not drawn (B-I4), names the abstract
+and §1 in the H2 bullet (A-I4), fixes "§3" to "§4.6.3" (A-M3), and lists every change of the fix
+round outside §5. §A.3's "C2" is "change C2 of prereg §15 C" (A-M7). §A.8's last sentence says
+where the one branch number in the text appears (B-M7). §A.1.3's chart drops its own title line,
+which repeated the diagram title, and its title says "18 to 21 November 2026 (UTC)", the date of
+its last event, the P3 gate at 23:43Z (DIAG's concern 3); it is re-rendered.
+
+*Earlier revisions.* Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and P7
 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`, item
 CL2): §A.8 maps the paper's internal pointers to their sources. A third, on 2026-12-03 after the
 P6 gate, adds the P6 smoke defect to §A.4.4 (Entry 20). A fourth, the same day, brings §A.1.2's
@@ -23,7 +43,8 @@ result, and none of the numbers from the two read-only interim reports (§A.5).
 - "prereg §n" is `prereg/preregistration.md` as frozen at `prereg-v1`; "05", "06" are
   `docs/architecture/05-experiments.md` and `06-engineering.md`;
 - "Appendix D" is the reproducibility appendix (compute, environment, determinism, incidents),
-  which this appendix cross-references rather than repeats.
+  which this appendix cross-references rather than repeats;
+- every other pointer kind the paper uses is mapped in §A.8, which is typeset (this note is not).
 
 **Two clocks.** Times written "Z" without a qualifier are UTC by the laptop's clock. The laptop
 has no NTP daemon (Entry 7, item 6). Its offset from GitHub's server clock was measured at the
@@ -93,8 +114,9 @@ cannot contain the hash of the commit that adds it (ledger header, "Hashes").
 | **Amendment 2 approved and filed** | **Entries 17, 18** | **2026-12-01**, approval 08:47:55Z | **`9edd1b3`** (09:01:26Z) | **`prereg-v1.2`**, tag object `c2a2aa0e…`, tagger date 09:01:26Z | **pushed with `main` at `3583f69`; received 09:40:14Z (Entry 18)** |
 | P5 smoke; P5 starts | Entry 18 | 2026-12-01, smoke 09:24:41Z–09:32:57Z at `de92d61`; queue launch 09:33:33Z | `3583f69` (09:33:15Z) | — | `main`'s head in that push, received 09:40:14Z (Entry 18) |
 | **Phase gate P5** | **Entry 19** | **2026-12-02**, ruling ≈ 22:42Z | `aa37131` (22:44:55Z); Entry 18 is `aa89cd8` (22:27:07Z) | — | both ancestors of `e9f3519`, received 2026-12-03T00:14:34Z (Entry 20) |
-| P6 smoke, two attempts; P6 starts | Entry 20 | 2026-12-02 23:08Z, smoke #1 at `e9f3519`, failed; 2026-12-03 00:01:57Z–00:04:39Z, smoke #2 at `dd07d05`; queue launch 00:07:07Z | `417348c` (00:04:52Z), on `p6-run`; entry `6ffce70` (07:14:50Z); both merged into `main` as `728799e` on 2026-12-03 | — | none as of `main` at `02175a0` (2026-12-03): `p6-run` was not pushed (Entry 20), and the last push of `main` had carried `e9f3519` (Entry 20) |
-| **Phase gate P6** | **Entry 21** | **2026-12-03**, ruling ≈ 09:20Z | `dc974bb` (09:22:12Z), on `p6-run`; merged into `main` as `728799e` on 2026-12-03 | — | none as of `main` at `02175a0` (2026-12-03). `[[TBD: the next push's receipt]]` |
+| P6 smoke, two attempts; P6 starts | Entry 20 | 2026-12-02 23:08Z, smoke #1 at `e9f3519`, failed; 2026-12-03 00:01:57Z–00:04:39Z, smoke #2 at `dd07d05`; queue launch 00:07:07Z | `417348c` (00:04:52Z), on `p6-run`; entry `6ffce70` (07:14:50Z); both merged into `main` as `728799e` on 2026-12-03 | — | ancestors of `dc974bb` (`p6-run`) and of `6c99ac8` (`main`), received 2026-12-03T17:00:37Z (Entry 22) |
+| **Phase gate P6** | **Entry 21** | **2026-12-03**, ruling ≈ 09:20Z | `dc974bb` (09:22:12Z), on `p6-run`; merged into `main` as `728799e` on 2026-12-03 | — | pushed as `p6-run` at `dc974bb`, with `main` at `6c99ac8`; received 2026-12-03T17:00:37Z (Entry 22) |
+| **P7; the fourth push; the final scorecard** | **Entry 22** | **2026-12-03**: P7's one CPU row ended at 10:55:07Z, at `02175a0`; the scorecard ran once, 16:55:01–16:58:43Z, at `6c99ac8` | `6c99ac8` (`main` after the P6 gate's merges) | — | **`main` at `6c99ac8` and eight branches, the scripts of exploratory analyses E1, E2 and E5 among them, received 17:00:37Z**; the scorecard started about 22 s later by GitHub's clock (Entry 22) |
 
 The tag messages, verbatim in their first lines (`git show --no-patch prereg-v1 prereg-v1.1`):
 
@@ -116,7 +138,9 @@ A fresh clone *from the remote* at `prereg-v1` then passed the manifest check (1
 full bitwise μ re-run (Entry 6). For `prereg-v1.1`, the receipt is the activity record of the
 `push` to `main` and the `branch_creation` of `phase3-grid`, both at `8578bfd`, which descends from
 `245cfd7` (Entry 14; `git merge-base --is-ancestor 245cfd7 8578bfd`). Its raw responses are not
-archived in the repository. `[[TBD: archive them, or say why they cannot be]]`
+archived in the repository. The activity response that carries both records at 19:50:30Z
+(server) was fetched on 2026-11-30 with that day's push receipt, and it is kept in the
+controller's workspace, which git excludes; Entry 17 records its sha256 (`a870cda6…`).
 
 The scoop sweeps that bracket the grid are part of this record. G4 ran eight fixed arXiv queries
 and filed the exact query strings, their result counts and the sha256 of each raw XML response.
@@ -129,9 +153,8 @@ and reused it (Entries 15, 16).
 
 ```mermaid
 gantt
-    accTitle: Freezes, receipts and grid phases, 18 to 22 November 2026
+    accTitle: Freezes, receipts and the first grid phases, 18 to 21 November 2026 (UTC)
     accDescr: P0 computes mu on the CPU on 18 November and prereg-v1 is tagged and received by GitHub that evening. The P1 pilot runs on the GPU from the evening of 19 November to the early morning of 20 November. G3 freezes the grid at midday on 20 November, prereg-v1.1 is tagged mid-afternoon, the P2 smoke runs in the evening, and GitHub receives the amendment just before the P2 queue's first row. P2 and P3 then run, each closed by a phase gate on 21 November.
-    title Freezes, receipts and the first grid phases (UTC)
     dateFormat YYYY-MM-DD HH:mm
     axisFormat %d %b %Hh
     section Stage A
@@ -247,7 +270,7 @@ directory, so the clone's own checkout is not touched. (`git archive <tag> | tar
 the same without registering a worktree.)
 
 ```sh
-# 0. A clone of the released repository.            [[TBD: release URL]]
+# 0. A clone of the released repository (Appendix D.7, step 1).
 git clone <release-url> jepa-mu && cd jepa-mu
 
 # 1. The tags. Each message names its commit, the UTC date and the hashes.
@@ -287,7 +310,11 @@ git worktree remove ../check-v1 && git worktree remove ../check-v11
 
 The second `git log` in step 5 is empty unless a later numbered amendment has been filed, in
 which case it lists exactly that amendment's commit, and the amendment says what it changed.
-`[[TBD: re-run at the release commit]]`
+We re-ran the checks on 2026-12-06 against `6c99ac8`, the commit of the final scorecard, reading
+the tagged trees through git. Both manifests' own hashes equal their tag messages; every line
+checks out (124 for MANIFEST-v1, 138 for MANIFEST-v1.1, and 135, 45, 45, 135 and 6 for the P2–P6
+config manifests); no v1 line changed; the first `git log` in step 5 is empty, and the second
+lists only `9edd1b3`, amendment 2 (§A.1.2).
 
 *Why step 3 hashes the manifest before checking it.* `sha256sum -c` alone shows only that the
 files match *a* manifest. Comparing the manifest's own hash with the tag message, and with the copy
@@ -314,8 +341,8 @@ At `5b64eab` the removed lines are of three kinds:
   in `193490a`).
 
 No recorded fact was edited. The last two kinds are nonetheless edits of committed text, which the
-ledger's header rule ("never edit or delete a past entry") does not allow for. <!-- LEDGER NOTE:
-the investigator may want a short correction entry that names these two completions. -->
+ledger's header rule ("never edit or delete a past entry") does not allow for. Entry 24 records
+both completions as corrections.
 
 ### A.2.4 What the hashes and receipts prove, and what they do not
 
@@ -323,7 +350,7 @@ the investigator may want a short correction entry that names these two completi
 - **They prove *when*, only up to GitHub's word.** The receipts are GitHub's own timestamps,
   copied into the repository by the project. The remote is private, so no outsider can query it
   now, and GitHub's short-lived event lists cannot be re-fetched later (prereg §2).
-  `[[TBD: whether the remote is opened at submission]]`
+  `[[TBD: whether the remote is opened at submission (D13, not yet ruled)]]`
 - **They cannot prove a negative.** That no GPU run preceded `prereg-v1`, and no grid run preceded
   `prereg-v1.1`, rests on the project's records: the budget ledger, the GPU logs, the environment
   baselines and the queue consoles (§A.1.4).
@@ -332,12 +359,13 @@ the investigator may want a short correction entry that names these two completi
   after its smoke has passed at that exact commit, and the queue halts if `HEAD` moves (Entry 14;
   Appendix D.1.5). A fix to training code mid-grid is an amendment (05 §4.4; §A.4.5).
 - **External timestamps arrive in batches, at the pushes.** After the amendment push (`8578bfd`)
-  the next three pushes were received on 2026-11-30 at 12:25:39Z, on 2026-12-01 at 09:40:14Z and
-  on 2026-12-03 at 00:14:34Z (Entries 17, 18, 20; §A.1.2). Between pushes, an entry is attested
-  by local git only. The P2 and P3 gate entries had no external timestamp for more than eight
-  days. As of `main` at `02175a0` (2026-12-03), Entries 20 and 21, made on `p6-run` and merged
-  into `main` as `728799e`, had none either, since the last push of `main` had carried
-  `e9f3519` (Entry 20). `[[TBD: the last push and its receipt before submission]]`
+  the next four pushes were received on 2026-11-30 at 12:25:39Z, on 2026-12-01 at 09:40:14Z, on
+  2026-12-03 at 00:14:34Z and on 2026-12-03 at 17:00:37Z (Entries 17, 18, 20, 22; §A.1.2).
+  Between pushes, an entry is attested by local git only. The P2 and P3 gate entries had no
+  external timestamp for more than eight days. Entries 20 and 21, made on `p6-run` and merged
+  into `main` as `728799e`, received theirs with the fourth push, which carried `main` at
+  `6c99ac8` and `p6-run` at `dc974bb` (Entry 22). No commit after `6c99ac8` has been pushed yet,
+  Entries 22 and 23 included (Entry 23).
 
 ---
 
@@ -398,10 +426,10 @@ last substantive edit, to RD-D8 (how phase-gate budget projections split Arm P's
 time-ratio), was committed at 23:02Z on 2026-11-19, after P1's thermal re-bench and its first
 smoke-pair run had finished (`d91aa7b`; `results/budget.csv`). That edit concerns budget
 bookkeeping at later gates, not a threshold or a G3 choice, and no benefit data existed at any
-point before P2 (Entry 12). <!-- LEDGER NOTE: Entry 9 says the readings were "filed during
-Phase 3, before any P1 measurement existed". Git shows RD-D8 edited at 2026-11-19 23:02:38Z
-(d91aa7b) and line citations in RD-B6/B7/B10/D8 at 22:28:01Z (bfa0d27), after the P1 re-bench
-ended at 22:02:38Z. A correction entry would fix the record. -->
+point before P2 (Entry 12). Entry 9's own wording, that the readings were "filed during Phase 3,
+before any P1 measurement existed", is therefore not exact: line citations in RD-B6, RD-B7, RD-B10
+and RD-D8 were added at 22:28Z (`bfa0d27`) and RD-D8 was edited at 23:02Z, after the re-bench
+ended at 22:02Z. Entry 24 records the correction.
 
 **The amendment-0 series was never used.** The prereg reserved `amendment-0-g1-confirmations.md`
 (tags `prereg-v1.0.n`) for any rejection of the G1 confirmations, to be filed before any GPU run
@@ -430,7 +458,8 @@ binding file, a spec, the upstream code or the plan said earlier. It has four pa
 Part C is the one a skeptic should read first. P0 computed μ, and no benefit data existed then or
 at any point before P2. From 14:58:54Z on, when the controller first read P0's outputs, the rule
 changes were made by parties who had seen μ, so each is listed with its timing. None moves a
-threshold, a filed prediction or θ\*. One of them, C2, was motivated by μ's values; it adds a
+threshold, a filed prediction or θ\*. One of them, change C2 of prereg §15 C, was motivated by
+μ's values; it adds a
 readout labelled exploratory that can never decide a hypothesis (prereg §15 C, "Why this is not a
 forking path"). The investigator's answers to the eight closure questions came at 14:57:05Z and
 14:58:35Z, after P0 had written its outputs but before the investigator or the controller had seen
@@ -557,6 +586,170 @@ steep curve. The rule was re-traced and had run exactly as written (02 A15; prer
 was recorded and nothing changed; the pre-registered fixed-horizon read is the protocol's own
 sensitivity analysis for this case (Entry 15). The investigator ruled on the gate. No numbers from
 the review appear here, because the review sits beside the read-only interim (§A.5).
+
+### A.4.7 After the results: deviations from the results template and the pre-written framings
+
+Every sentence of §5 was chosen before any result, from a pre-committed results template, and
+filled without rewording (`docs/paper/drafts/results-template.md` §0.7). A sentence that had to
+change after the results is a deviation, logged with its old and new text in the template's §11.
+There are four.
+
+- **H5's one-epoch clause (template T-H5-1).** The template's sentence for control C6 among H5's
+  deciding controls said that control C6 "ranks benefit as well as |U| or better", and that "the
+  paper leads with the mediator chain and theory scoping". For this outcome both statements are
+  false:
+  - **The point estimate favours |U|.** Δρ̂ = 0.1866 puts |U| ahead of control C6; only the
+    one-sided 90% lower bound, −0.0909, is at or below 0. The template had assumed that a
+    falsifying bound comes with a non-positive Δρ̂, and did not foresee this case.
+  - **The mediator-chain lead belongs to another branch.** The pre-declared framings attach the
+    pre-registration's mediator-chain reframe to the branch where H1 and H2 both pass. This
+    outcome resolved to the mixed branch instead (§5, "The decision tree").
+
+  The new sentence keeps the verdict, both numbers, "|U| is not shown to beat it", and the
+  pre-registered consequence that this parity, in the pre-registration's scoring, removes the
+  "before any training" headline. It adds the pre-registration's own reading of "ties or beats"
+  as "not shown to beat". It does not make the pre-registration's third consequence of one-epoch
+  parity, that "collapse diagnostics, not the a-priori theory, carry the predictive power"
+  (prereg §5 H5), because the data do not support it here: control C6's pooled |ρ| with benefit is
+  0.0223 (H1's ρ_pooled minus Δρ̂, 0.2089 − 0.1866), and §5.6 says so. A first version of the
+  sentence also said that "the data do not show control C6 ranking benefit as well as |U|"; that
+  clause compared the two in |U|'s favour, which no test did, and it was deleted. The deviation was
+  made on 2026-12-06 and amended the same day (Entry 24).
+- **The sign of Δ (an added sentence in §5.1).** The template had no sentence for the sign of the
+  pre-registered outcome measure. §5.3 says that each domain's resolvable cells "all have the same
+  true sign" without naming it, so the text never said that JEPA pretraining lost. The added
+  sentence counts the signs of the printed Δ̂ and the resolvability flag: all 19 sign-resolvable
+  cells and 23 of the 24 cells have Δ̂ < 0. It adds no statistic and no interpretation.
+- **A wrong pointer in §5.4.1, and the same pointer in §6.2.** "(Appendix D)" pointed to the
+  compute appendix. The re-implementation checks it names are in Appendix A.9.2. (The §6.2
+  pointer is not a template sentence; it is listed here because it is the same fix.)
+- **A key in Appendix C (template T-E2, mandatory clause).** "W3" became "r2 W3", the key that
+  Appendix A.8 maps to the referee review r2.
+
+The other sections were drafted before any result, as one block for every outcome framing
+(`docs/paper/branch-map-v2.md`, approved by the investigator on 2026-11-30), and were assembled
+after the results by keeping the resolved blocks and filling their placeholders. The pre-result
+drafts remain in the repository at `6c99ac8`. Where a kept sentence was false for this outcome, or
+left a result unstated, it was changed. Each change is listed here, including those made after
+two whole-paper reviews of the assembled draft:
+
+- **Corrections of statements that were false for this outcome.**
+  - **The anchor, in §1 and §6.2.** "The anchor cells did not show the early rank growth" became
+    "did not both show": one anchor cell showed it, and the qualifier needs both (§5.4.1).
+  - **The scoping reading, in the abstract, §1, §6.2, §8 and §7.** With anchor OK false, the tree
+    does not adopt H4's scoping reading of the first link's failure (§5.4.1). Yet §1 stated that
+    reading as fact ("The initialisation-time estimator or the theory does not transport there"),
+    §6.2 argued inside it ("Two readings fit"), §8 gave its two causes ("so we say both"), and
+    the abstract offered only those two causes. §1, §6.2 and §8 now give it as H4's
+    pre-registered reading, keep the anchor sentence that withholds it, and say that an
+    implementation fault is not made less likely. The abstract adds "The CIFAR-100 anchor check
+    also did not pass, so a wrong instrument, a theory that does not transport and an
+    implementation fault remain open." §7's summary row for threat C1 adds that, with anchor OK
+    false, a null cannot be separated from an implementation fault either, and threat C1's body,
+    which said "The paper says both", now gives both causes as H4's pre-registered reading, which
+    the tree does not adopt here. §1's paragraph on what
+    each outcome would mean now says that a first-link failure is a scoping result only "if the
+    anchor check passes", as the tree's row 1 requires.
+  - **"Theory-scoping null", in Methods Table 4, §6.2 and §8.** §5.4 prints H4's verdict word,
+    "returns a theory-scoping null", while §5.4.1 and the tree withhold the tree row of that name.
+    Table 4's H4 row now glosses the label: the paper reads it as "the theory does not transport
+    there" only under tree row 1, which needs anchor OK. §6.2 says that §5.4 prints H4's label for
+    these domains, "theory-scoping null", and that without anchor OK the tree does not adopt it as
+    a reading, and §8 reports the failure "as H4's verdict only, not as the tree's scoping
+    result". §5 is unchanged.
+  - **Why H2 is underpowered, in the abstract, §1, §6.4 and §8.** In the abstract and §1 the
+    pre-written sentence gave only the counts ("19 of 24 cells resolvable, 0 domains scored"); in
+    §6.4 and §8 it said "too few cells were sign-resolvable", "a statement about the design's
+    resolution" and "needs more seeds per cell". Each became the actual reason: 19 of 24 cells
+    resolved, but in every domain the resolvable cells shared one sign, so no domain could be
+    scored (§5.3).
+  - **What the nulls are evidence of, in §6.2.** "This is weak evidence of absence" covered both
+    confirmatory nulls. It now applies to H1 only. An underpowered H2 is no evidence about sign
+    prediction.
+  - **What the grid reports, in §6.4.** "where it helped, where it hurt, and where seed noise left
+    the sign open" implied cells where pretraining helped; no sign-resolvable cell has Δ̂ > 0
+    (§5.1). Item 6 now gives the sign at the pre-registered checkpoints.
+  - **How far the realistic Arm S cap reading reaches, in §6.3.** "30 Arm S primary checkpoints
+    move" read as if many finals moved. With the share re-measured on the GPU, a final's
+    checkpoint moves in four cells, one final in each, and the other 26 are LR-sweep points; the
+    paragraph now says so and gives the proxies' size, 0.0267–0.1343 points (Appendix C).
+  - **Sentences that said more than the data show.** In the abstract, "that governs early JEPA
+    collapse" became "proposed to govern early JEPA collapse". In §6.2:
+    - "What the theory's extension earned is read from which hypothesis passed, if either"
+      became "Neither passed, so the extension earned no confirmatory support here";
+    - "its phase reading was not tested; it did not fail" became "…was not tested, and H2 gives
+      no verdict on it, for or against";
+    - the decoupling the theory assumes, "loose on our time-series and audio inputs", is now
+      "loose on every primary dataset except Helena and Jannis", as §6.3 and threat C6 say (Adult's
+      filed residual is 0.161);
+    - the interaction share is "a property of the benefit grid in effect-size units, not of
+      sampling noise", with the range of d's scale, the pooled seed SD, 0.1169–8.3623 points (it
+      said "not of noise").
+
+    In §6.4, "a clean falsification" became "a procedurally clean falsification", and "What a null
+    shows" now says what each statistic did not do: |U| did not rank the benefit, and f could not
+    be scored.
+  - **Directions written for a positive Δ, in Methods §4.3.3 and threat C3.** A budget-censored
+    cell's benefit "may overstate the gap to a fully trained Arm S" became "its Δ may be higher,
+    more favourable to Arm P, than against a fully trained Arm S". "A stronger or longer-trained
+    Arm S could change Δ's sign in any cell" became "would lower Δ, so it could change the sign
+    only of `forda__b3`".
+  - **Facts and pointers.** In §6.1, "during the last training phase" became "during phase P4".
+    In §8, a pointer to a scorecard table that the paper does not have became "§5". In §1, the
+    compute and run-count sentence was made exact, and the scoop query's pointer, "(query and hash
+    in Appendix D)", became "(query in Appendix A.1.2)". In Appendix D.1, the largest peak VRAM,
+    stale since P6, became 1.846 GiB (the P6 anchor finals), and the list of smoke peaks now runs
+    through P6.
+  - **Methods' description of tree row 4, in §4.6.3.** It quoted the code label's word "ties" as
+    the paper's wording for the one-epoch reframe. The paper states the reframe in H5's own terms
+    instead.
+  - **Labels.** In §A.3, "C2" became "change C2 of prereg §15 C", which is neither control C2 nor
+    threat C2. The captions and axes of Figures F3 and F5 write the count |U|, not μ. The
+    abstract's "we make no sign claim" became "no sign-prediction claim", because it follows the
+    sentence that states the sign. §A.8 now says where
+    the one branch number in the text appears. In the diagrams: Figure F1's last timeline box
+    read "P2–P7: grid and probes", although P6 is the CIFAR-100 anchor, outside the grid, and it
+    now reads "grid, anchor (P6) and probes"; the chart in §A.1.3 was titled "to 22 November",
+    and its last event is the P3 gate on 21 November; the Methods diagram's title wrote "mu" for
+    μ.
+- **Additions.**
+  - **The sign of Δ.** The fact of the §5.1 sentence above is stated once each in the abstract,
+    §1 and §8, and in §6.2's "For practitioners"; each says that it is the sign at the
+    pre-registered checkpoints.
+  - **Where Arm P was read.** The paper's own pre-declared outputs give the context of that sign,
+    and it is now stated, with the counts on both sides: in §1, that Arm P's checkpoint fell inside
+    or at the end of its learning-rate warm-up in 45 of 72 runs, and that no pre-registered
+    analysis separates that rule from the objective, so the negative sign is attributed to
+    neither; in §6.3, a paragraph labelled exploratory and descriptive (exploratory analysis E2a's
+    counts for both arms, Arm S's 22 of 120 beside Arm P's 45 of 72; Δ_fix above Δ in 22 of 24
+    cells, but still negative in 19 and positive in 5; Arm P below its cell's
+    random-initialisation floor in 11 of 24), which attributes the negative Δ to neither the
+    checkpoint rule nor the objective; in §6.4, that at the one other pre-registered read Δ_fix is
+    negative in 19 cells and positive in 5; in threat I2, the realised count
+    in place of "How many cells are affected is not known"; and in Appendix B, a second table of
+    per-arm accuracies and floors, so that the floor count can be checked.
+  - **H5 in the Discussion (§6.2).** The resolved headline block had no H5 sentence. The added
+    one uses the pre-written per-control wording, with control C6's point estimate.
+  - **One paragraph on the exploratory analyses (§6.3).** It restates only the reading rules that
+    `docs/paper/exploratory-plan.md` fixed before any result, with numbers from Appendix C. It
+    now also quotes exploratory analysis E2b's pre-declared readings, with the L2 values at both
+    checkpoints and "control C6 looks stronger at the fixed horizon" with δ_C6 = −0.5509, as a single-seed, fixed-horizon,
+    exploratory read and not as H5's verdict.
+  - **Why H2 was not decided by noise, in §1 and §6.2.** After the pre-registered forecast, §1
+    and §6.2 add that here H2 was underpowered for a different reason: 19 cells resolved, all
+    with one sign. §6.2's three paragraphs on known risks to H2 (the pretrained arm's seed
+    variance, tabular noise, the audio spread) each add that the risk did not decide H2 here.
+  - **Context.** §6.2 adds that the tabular interval of the first link lies wholly below 0.
+    Threat C2 adds the attentive-minus-linear gaps at Arm P seed 0's primary checkpoint. Methods §4.1.1 defines the cell
+    identifiers, and §3.4 names its first one in words. The caption of Figure F2 adds that the d interval is not the resolvability test.
+- **Two removals.** The abstract printed "the results are mixed" twice. Its second sentence, from
+  the headline block, was dropped. And when the review fixes took the abstract over its 250-word
+  budget, the abstract draft's own pre-declared overflow step (c) shortened the release sentence
+  to "We release the grid with every seed."; the priority claim it drops stands in §1
+  (contribution 2).
+
+All of these changes were made on 2026-12-06 by the controller, under the investigator's
+delegation (§A.6), the last of them after the two whole-paper reviews. Entry 24 records them.
 
 ---
 
@@ -765,30 +958,41 @@ frozen at that tag (commit `8051120`); "at `prereg-v1.1`" means as frozen at the
 | Pointer | What it names | Where it lives |
 |---|---|---|
 | "01" … "07", with "§n" | the seven design specifications | `docs/architecture/01-model.md` … `07-mu-estimator.md`, at `prereg-v1` |
-| "07 D*n*" | decision D*n* of the μ-estimator specification, D1–D15 | `07-mu-estimator.md` §4 |
+| "07 D*n*", "07 R*n*" | decision D*n* of the μ-estimator specification, D1–D15, or an item R*n* resolved inside one (R5 sits in D5) | `07-mu-estimator.md` §4 |
 | "07 App. A", "07 App. B" | its data-free sanity check, and its oracle numbers | `07-mu-estimator.md`, appendices A and B |
 | "07 Flag *n*", "06 Flag *n*" | an item a specification flagged for the red-team review | the "Flags" section at the end of each specification |
 | "scope risk *n*" | a scope risk recorded under 07 D9 | `07-mu-estimator.md` §4, D9 |
 | "02 A*n*", "closure register A*n*" | a pre-freeze work order of class A, and where it was applied | `docs/superpowers/phase2-prep/closure-register.md` §3; the spec named before it |
-| "05 R*n*" | a Phase 2 plan ruling, recorded in the experiments specification | `05-experiments.md`, at the line citing it |
+| "05 R*n*", "02 R*n*", "plan ruling R*n*" | a Phase 2 plan ruling, recorded in the specification it changed | `05-experiments.md` or `02-training.md`, at the line citing it |
+| "99 §*n*", "red-team ruling *n*" | the red-team audit of the specifications; a ruling is one of the numbered issues it found and fixed | `docs/architecture/99-redteam-report.md`: the numbered issues in §2; §10 holds the Phase 3 findings, added after the freeze |
 | "G1" … "G4" | the design gates | `05-experiments.md` §1.2 and §4 |
 | ladder items, "L0-A" … "L2-C" | the degradation ladder and its levels | `05-experiments.md` §5.6; the frozen order in prereg §12.2 |
 | "SC-A", "SC-B", "SC-C" | the SpeechCommands variants that nest inside each ladder level | prereg §12.2; amendment 1 |
 | "prereg §*n*", "prereg §*n* H*k*" | a section of the pre-registration | `prereg/preregistration.md`, at `prereg-v1` |
-| "closure Q*n*" | the investigator's answer to pre-freeze closure question Q*n* (Q1–Q8) | prereg §16.2 |
+| "closure Q*n*", "Q*n* gloss" | the investigator's answer to pre-freeze closure question Q*n* (Q1–Q8), and the gloss written into the hypothesis it reads | prereg §16.2; the glosses in prereg §5 |
+| "closure register D*n*" | a class D item of the closure register: work deferred past the freeze | `docs/superpowers/phase2-prep/closure-register.md` §5 |
 | "R-a" | a controller ruling on the H5 clauses, which reads the investigator's Q6 answer | prereg §5 (H5, the glosses after Q6) and §15 part C |
 | "amendment 1" | the grid freeze | `prereg/amendment-1-g3-grid-freeze.md`, at `prereg-v1.1` |
 | "RD-A*n*" … "RD-D*n*" | one of the 30 readings filed with amendment 1, each implemented with no switch | amendment 1, "Readings"; the same text is `analysis.frozen.READINGS` in the frozen code |
 | "Entry *n*" | gate-ledger entry *n* | `results/gate-ledger.md`, append-only |
+| "D*n*" alone, mostly with an Entry | a ruling of the investigator: D1–D27 are the P4 gate page's questions, ruled in Call 1 (2026-11-30) and Calls A–C (2026-12-01), with D13 left for submission; D28 was ruled at the P5 gate | Entry 17 (D1–D27; the questions are §2 of `docs/paper/drafts/reports/2026-11-30-p4-gate-decision-page.md`) and Entry 19 (D28) |
+| "ruling A3", "B3", "C4", "ADJ-1b"; "code note A*n*"; "N*n*" | a controller ruling on the analysis code, a code note, or an open item (N1–N5) | Appendix A.10.2; the investigator confirmed the rulings at the P4 gate (D6–D9 and D17, Entry 17); N3's report is `docs/paper/drafts/reports/2026-11-30-n3-matching-bias-report.md` |
 | "PF01" … "PF11" (and "PF07b") | a check of the launch preflight | Appendix D.1.5 |
 | "RQ:*n*", "pr:*n*" | line *n* of the research question, or of the pre-registration | `research/question/research-question.md`, `prereg/preregistration.md`, both at `prereg-v1` |
+| "am1:*n*" | line *n* of amendment 1 | `prereg/amendment-1-g3-grid-freeze.md`, at `prereg-v1.1` |
 | "experiment-design §*n*", "decision memo" | the planning documents that preceded the specifications | `research/question/experiment-design.md`, `decision-memo.md` |
-| "E1" … "E4" in Methods | an exploratory analysis declared before any final result | `docs/paper/exploratory-plan.md` |
+| "constraints" | the hardware feasibility rubric every design choice was checked against | `research/constraints.md` |
+| "outline §*n*", "outline item *n*", "outline §4, B*n*" | the paper's outline, written before the experiments: §4 sets out the claims under each outcome branch, §7 numbers the threats it planned | `docs/paper/outline.md` |
+| "r2 W*n*", "r2 F*n*" | an item of the referee review r2 of the drafts: a methodological weakness (W) or a finding on fidelity to the pre-registration (F) | `docs/paper/drafts/review-r2.md`, §6 (W) and §3 (F) |
+| "digest B G*n*", "digest B T*n*" | a gap (G) or a test case (T) in the Phase 3 preparation digest of the analysis code | `docs/superpowers/phase3-prep/digests/B-analysis.md`, §4 (gaps) and §6 (test cases) |
+| "exploratory analysis E1" … "E5" | an exploratory analysis declared before any final result (E5 added on 2026-11-30 and ruled in at the P4 gate, D19) | `docs/paper/exploratory-plan.md` |
 
 Two families of labels reuse letters. H5's controls are C1–C6, while the threats of §7 are
-labelled C1–C7 and E1–E4; §7 writes the controls as "control C*n*" and the analyses as
+labelled C1–C7 and Z1–Z4; §7 writes the controls as "control C*n*" and the analyses as
 "exploratory analysis E*n*". The backbone families are B1–B3, while the outline's outcome
-branches are also numbered from B1; the paper names a branch by its verdicts, not by its number.
+branches are also numbered from B1; the paper names a branch by its verdicts, and a branch number
+appears only inside the source key "outline §4, B*n*" (once, in §5.3), which points to the
+outline's text for that branch.
 
 ---
 

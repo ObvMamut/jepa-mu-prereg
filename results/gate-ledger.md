@@ -3324,4 +3324,112 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
   - The weekly scoop by 2026-12-10.
   - Amendment 2 (held-out confirmation): not applicable. The tree is B6, not B1.
 
-<!-- Next: Entry 24 — the investigator's ruling on T-H5-1's C6 clause, the push of the post-result commits, and the paper pass; or the first failure. -->
+## Entry 24 — The paper pass (M7): the drafts assembled for the resolved framing, four template deviations and the framing changes, the citation re-check, two reviews and a fix round, the diagrams (2026-12-06)
+
+- **Event:** M7, the paper pass that Entry 23 carried forward.
+- **Date (UTC):** 2026-12-06.
+- **Decided by:**
+  - **The controller, under the investigator's delegation.** The investigator said "continue autonomously" and "please continue" on 2026-12-06, on top of the standing "no questions" directives. Entry 23 had left T-H5-1's C6 clause to the investigator; the controller ruled it under this delegation (ruling 1). **Every ruling below can be reversed by the investigator.**
+  - **The pre-declared framings** (`docs/paper/branch-map-v2.md`, approved by the investigator on 2026-11-30), and the results template's §0.7 and §11.
+- **Evidence:**
+  - the controller's workspace: briefs and reports `task-M7-{CITE,METH,DISC,FRONT,APPX,POLISH,DIAG,FIX}-{brief,report}.md` and the reviews `review-M7-{A,B}.md` and `review-M7-{A,B}-r2.md`;
+  - `docs/audits/m7-citations/`: the arXiv API responses fetched 2026-12-06 18:59:41Z–18:59:50Z, `fetch-log.json` and `citation-check.csv`;
+  - the results template's §11, and Appendix A §A.4.7 (`docs/paper/drafts/appendix-preregistration.md`).
+- **Outcome:**
+  1. **Assembly.** Each typeset draft keeps the blocks of the resolved framing (headline B6, with B7, B3 and B5), and its placeholders are filled from the records. The work was split into tasks:
+     - CITE: `f53867d`, then the controller's `025fc0e`;
+     - METH: `8c6f6ef`, `8c312d0` and `af73699`, then the controller's `9781e83`;
+     - DISC: `77dbae5` and `3f259e5`;
+     - FRONT: `5fefd26` and `8e89e38`;
+     - APPX: `7a41ced`, `14da9da`, `0fea24f`, `1bb53f5` and `17d346b`;
+     - POLISH: `e418e80` and `8d274b0`;
+     - DIAG: `3afc816`;
+     - FIX: `8457382` to `829e9a5`;
+     - controller commits: `429b31f`, `c12de57`, `ce0a617`, `f3e4e4f`, `abff088`, `c15f36c`, `b21aef0`, `3611de0`, `925d04b` and `bc51f8f`.
+
+     Each task was merged into `paper/m7` with `--no-ff`.
+  2. **Template deviations (template §11, rows 1–4; Appendix A §A.4.7):**
+     1. **§5.6, T-H5-1's C6 clause.** The clause was false for this outcome. It was replaced with H5's own terms (`429b31f`). The fix round then cut it back (`fcd353f`, review B-I4):
+        - the clause "the data do not show control C6 ranking benefit as well as |U|", which no test made, was deleted;
+        - one sentence now says why the pre-registration's further consequence of one-epoch parity is not drawn: control C6's own pooled |ρ| with benefit is 0.0223 = 0.2089 − 0.1866, which is exact from the printed estimates.
+     2. **§5.1:** an added sentence on the sign of Δ: Δ̂ < 0 in all 19 sign-resolvable cells and in 23 of 24 cells (`c12de57`).
+     3. **§5.4.1:** a pointer, "(Appendix D)" → "(Appendix A.9.2)" (`ce0a617`).
+     4. **Appendix C, the E2 mandatory clause:** a key, "W3" → "r2 W3" (`0fea24f`, logged in `fcd353f`).
+  3. **Framing changes outside §5.** Appendix A §A.4.7 lists them all: the corrections, the additions and one removal. The per-change lists, with old and new text, are D1–D6 (DISC), FD-1–FD-10 (FRONT), `9781e83` (METH), FD-DIAG-1 (DIAG) and FX-1–FX-52 (FIX), plus the controller's `c15f36c` and `3611de0`.
+     - **The largest of them** come from the reviews:
+       - **The scoping reading** of the first link's failure is now given as H4's pre-registered reading. The tree withholds it when anchor OK is false (B-C1).
+       - **The checkpoint context** goes beside the sign of Δ in the abstract, §1, §6 and §8, and in threat I2, and Appendix B gains a per-arm accuracy table (B-I1). These state no cause.
+       - **The abstract** is rebuilt at 250 words by its own rule, shortened by its pre-declared overflow step (c).
+  4. **Citations.**
+     - All 109 bib entries were re-fetched from the arXiv API: 109/109 OK.
+     - One fix: `yang2026re` gains the author Dalong Du (v2).
+     - 2610.02344 is still v1.
+     - The offline check (`check_citations.py`) prints "problems: none".
+     - At `abff088` its bare-ID scan follows arXiv's ID grammar. Appendix C's |U| values had produced 16 false positives. The counts are unchanged: 210 instances, 94 distinct IDs, CSV byte-identical.
+  5. **Reviews.** Two independent reviewers read the assembled paper at `1e2630e`:
+     - A (numbers and consistency): 1 Critical, 4 Important, 8 Minor;
+     - B (scientific referee): 1 Critical, 6 Important, 15 Minor.
+
+     The controller ruled on every finding (`task-M7-FIX-brief.md`). The rejected ones are B-M3, B-M7's footnotes (A.8 was made true instead) and B-M13. The fix round applied the rest.
+
+     **Re-review at `3611de0`:**
+     - **A** approved: every new number was re-verified, including the 72 values of Appendix B's arm table and 0.0223. It raised 5 Minor findings.
+     - **B** found 1 Important (B2-I1: the checkpoint context was one-sided; §1 read as an excuse, and §6.3 and §6.4 gave only the counts that favour Arm P) and 6 Minor.
+
+     All of these were applied in `bc51f8f` after the controller verified the counts: Δ_fix above Δ in 22 cells, negative in 19, positive in 5; Arm S read in warm-up in 22 of 120 runs. **B's round 3 at `bc51f8f`: approved.**
+  6. **Figures, diagrams and tables.**
+     - The captions are the snippets' caption drafts (`build/figcaptions.tex`).
+     - F7's caption follows R-C6 (ruling 5). F3, F5 and F7 say |U|, and F8 points to §4.2.1 and Appendix A.9.2.
+     - F2b is typeset.
+     - The eight Mermaid diagrams, Figure F1 among them, are vector renders: mermaid-cli 12.2.0 with the system Chromium, keyed by source hash in `docs/paper/latex/diagrams/index.json`. A stale render falls back to a placeholder box with a build warning.
+     - Figure captions print F1, F2, F2b … F8, as the text cites them. Tables print 1–6.
+     - Every snippet regeneration ran `tools/figures.py --in results --root <main checkout>`, CPU only. Each time, every output other than the intended snippets was byte-identical.
+  7. **Build and checks at `bc51f8f`.**
+     - **Clean LaTeX build:** exit 0, 156 pages. `main.log` has 0 LaTeX warnings and 0 undefined references, and all 50 fonts are embedded. What remains is the 5 D13 placeholders and one USER DECISION box.
+     - **`make check`:** `ruff check` and `ruff format --check` pass (272 files). pytest: 2,726 passed, 3 deselected, in 26 min 23 s. Exit 0.
+     - **`check_citations.py`:** problems: none.
+  8. **Compute:** M7 used no GPU. The total stays at **77.366 GPU-h of the 300 GPU-h budget** (77.062 in `results/budget.csv` + 0.304 for D26, Entry 23).
+- **Corrections to this ledger.** The header rule forbids editing a past entry, so these are recorded here:
+  1. **Entries 13 and 14:** each had a placeholder line completed after the entry's commit:
+     - Entry 13's "the replacement runs next … filled in below once written", in `5fd93b2`, 19 s after the entry's commit;
+     - Entry 14's "Attempt 2: recorded below once it has run", in `193490a`.
+
+     No recorded fact changed (Appendix A §A.2.3).
+  2. **Entry 9** says the 30 readings were "filed during Phase 3, before any P1 measurement existed". That is not exact:
+     - line citations in RD-B6, RD-B7, RD-B10 and RD-D8 were added at 22:28:01Z (`bfa0d27`);
+     - RD-D8 (how phase-gate budget projections split Arm P's measured time ratio) was edited at 23:02:38Z (`d91aa7b`);
+     - both came after P1's thermal re-bench ended at 22:02:38Z on 2026-11-19.
+
+     The edit concerns budget bookkeeping at later gates, not a threshold or a G3 choice. No benefit data existed before P2 (Entry 12).
+- **Controller rulings:**
+  1. **R-C6 and deviation 1.** For this outcome T-H5-1's C6 clause was false, so it became a logged deviation, stated in H5's own terms. It may never say that control C6 "matched / tied / did as well as / beat" |U|, and the mediator-chain lead is not applied (it belongs to B2).
+     - *Scope (clarified in the fix round):* R-C6 governs H5's verdict wording. E2b's printed exploratory reading ("control C6 looks stronger at the fixed horizon", δ_C6 = −0.5509) may be quoted as such in §6.3.
+     - *Cost if wrong:* one sentence in §5.6 and one in §6.3, both reversible.
+  2. **Deviations 2–4** are logged as above.
+     - *Why:* deviation 2 fills a template gap, since the text never stated the sign of the outcome measure. Deviations 3 and 4 are a wrong pointer and an unmapped key.
+     - *Cost if wrong:* three sentences.
+  3. **The framing changes** were accepted as listed in A.4.7.
+     - *Why:* each kept block was either false for this outcome or left a result unstated.
+     - *Cost if wrong:* text the investigator can revert. The pre-result drafts remain at `6c99ac8`.
+  4. **B-I1 was taken without its early-rank-slope sentence.** Next to a negative Δ, that sentence reads as a cause (collapse), which the B6 and B3 "Not claimed" lists forbid. No Δ_0 column goes into Appendix C, which stays template text.
+  5. **R-F7.** F7's caption said that a control at or below the bound "ties or beats μ", which for C6 breaks R-C6. It now says that such a control falsifies H5 because |U| is not shown to beat it. `figures.py` is not one of the six pinned analysis files (template §0.6).
+  6. **M2:** the decision tree stays in §5 (§5.7).
+  7. **D11 R3: won't fix.** `scorecard.py` is a pinned analysis file (§0.6).
+  8. **D26 N2 and N3: won't fix.** The run is complete, the issues concern a re-run and a test fixture only, and no number is affected.
+  9. **Values from the run records.** Values in Appendix D that come from `runs/` (kernel, CPU-stage time, CPU rows, alerts, P5 hardware slowdown) are kept and attributed to the run records. Readers can check them only if the run directories are released (D13).
+- **Commit / tag:** this entry's commit, on `paper/m7`, which is then merged into `main` with `--no-ff`. Nothing is pushed.
+- **Open items carried forward:**
+  - **The investigator:**
+    - **Review the delegated rulings** above: deviations 1–4 and the framing changes. All are reversible.
+    - **Push** the commits after `6c99ac8`. None is pushed; that is the investigator's call.
+    - **D13: the release.** Archive and URL, tag, what is released, and whether the private remote is opened. These are the five `\tbd` placeholders in §1, §8 and Appendices A and D. Appendix A also has one USER DECISION box: whether the paper names the private remote.
+    - **The author line** (`main.tex`).
+    - **arXiv submission** and the account. This is outward-facing, so it is the investigator's.
+  - **At submission:**
+    - refresh the submission sweep (the Discussion's fill uses the 2026-12-03 sweep);
+    - threat S6 names the 2026-12-03 push as the last one, so update it if anything is pushed;
+    - re-check 2610.02344's version;
+    - rerun `check_citations.py`.
+  - **The weekly scoop** by 2026-12-10.
+
+<!-- Next: Entry 25 — the investigator's review of the M7 rulings, the push, D13 and submission; or the first failure. -->

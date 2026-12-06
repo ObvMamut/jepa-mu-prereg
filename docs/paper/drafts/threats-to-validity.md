@@ -1,15 +1,36 @@
 # Draft — §7 Threats to validity (expands `docs/paper/outline.md` §7)
 
-**Status.** Drafted 2026-11-30, during P4, before any hypothesis has been evaluated. It expands
-the outline's ten threats (written 2026-11-09 and revised 2026-11-18) with what the study has
-learned about its own instrument since the first GPU run.
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft pushed at `6c99ac8`, for the
+framing the decision tree resolved to (B6 as the headline, B7, B3 in all three domains, and B5;
+results template §11). The section was written branch-neutral, so it carries no branch blocks
+and none was kept or dropped. Its eight placeholders are filled from gate-ledger Entries 15–23
+(the variance reviews, the budget projections, the ledger's account of every mid-study fix, and
+the last push), `docs/paper/drafts/results.md` (§5.1 and Appendix C), and the full text of
+arXiv:2609.32481, fetched on 2026-12-06. Threat I1 also gains the GPU re-measurement of the mask
+draw (`docs/paper/exploratory/d26/out/summary.csv`; Entry 23), and a few sentences about events
+that have now happened move into the past tense. The external-validity threats are renamed from
+E1–E4 to Z1–Z4, so that they no longer share a letter with exploratory analyses E1–E5. The
+M7 report lists every change: `.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`.
 
-The verdicts of H1–H5 are unknown. Every statement below either holds under every outcome
-branch of outline §4, or names the verdicts it assumes. The text quotes no benefit,
-correlation or sign result, interim or final. Placeholders `[[TBD: …]]` mark what only the
-finished grid can supply. Revised the same day (task A4), before any result: I1 follows
+*M7 fix round* (2026-12-06, task M7-FIX, after the two whole-paper reviews `review-M7-A.md` and
+`review-M7-B.md`; the controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24).
+§7.0's C1 row adds that, with anchor OK false, a null cannot be separated from an implementation
+fault either (B-C1). I2's "Not covered" gives the realised count in place of "How many cells are
+affected is not known": 45 of 72 Arm P runs, 17 cells with one such seed or more, 13 with all
+three (B-I1; `docs/paper/exploratory/e2/out/e2a_cells.csv`). C2's "Not covered" adds the realised
+attentive-minus-linear gaps on Arm P, 4.1683, 28.5671 and 3.6959 points (B-M12, extended from
+audio to all three domains; `results/scorecard.md`, attentive table). C3's direction sentence is
+written for a negative Δ (B-M5).
+
+*History before the results.* Drafted 2026-11-30, during P4, before any hypothesis had been
+evaluated. It expands the outline's ten threats (written 2026-11-09 and revised 2026-11-18) with
+what the study had learned about its own instrument since the first GPU run. The verdicts of
+H1–H5 were then unknown, so every statement below either holds under every outcome branch of
+outline §4, or names the verdicts it assumes. The text quotes no benefit, correlation or sign
+result, interim or final. Its placeholders marked what only the finished grid could supply.
+Revised the same day (task A4), before any result: I1 follows
 exploratory analysis E5 as reconciled in `exploratory-plan.md` §6b, and the gauge sentences in
-the decoupling threat and E1 follow the investigator's pre-result rulings 1 and 3. Revised again on
+the decoupling threat and Z1 (then labelled E1) follow the investigator's pre-result rulings 1 and 3. Revised again on
 2026-12-03, after the P6 gate and still before any result: I1 records the Arm S cap/clock finding
 (Entry 19), and I1, I4 and I6 count the incidents through P6 (Entries 17–21). A further
 revision the same day gives I5 the P5 and P6 smoke results (Entries 18, 20) and replaces I1's
@@ -49,9 +70,10 @@ We sort the threats into the four classical families:
 - **statistical conclusion:** are the decisions sound at this sample size, under these rules?
 
 The construct-validity labels C1–C7 name threats. They are unrelated to H5's controls C1–C6, which
-this section always writes as "control C1" … "control C6". Likewise, the external-validity
-labels E1–E4 are unrelated to the exploratory analyses E1–E5 of `exploratory-plan.md`, which
-this section always writes as "exploratory analysis E1" … "E5". The symbols $\lvert U\rvert$ (the
+this section always writes as "control C1" … "control C6". The external-validity threats are
+labelled Z1–Z4, a letter no other label in the paper uses, so that they cannot be confused with
+the exploratory analyses E1–E5 of `exploratory-plan.md`, which this section always writes as
+"exploratory analysis E1" … "E5". The symbols $\lvert U\rvert$ (the
 unstable count, H1's statistic) and $f$ (the unstable fraction, H2's) are those of the notation
 table in Methods §3.
 
@@ -63,19 +85,19 @@ table in Methods §3.
 | I4 | Interrupted runs | the bitwise resume path; reconciliation; no run dropped | the resumed runs were not re-run |
 | I5 | Single-GPU, non-bitwise risk | an attention bitwise diagnostic; resume tests; the capture fix | within-process, one-step evidence; the claim is same-machine only |
 | I6 | Mid-study fixes to the instrument | test-first fixes, each recorded in the ledger | classified by people who had seen the interims |
-| C1 | μ at initialisation, not after equilibration; dimension and saturation; one data-side draw | a scoped claim; the trigger rule; the equilibrium readout; pre-declared exploratory comparisons | a null cannot separate "wrong instrument" from "no transport"; a success cannot separate stability from dimension |
+| C1 | μ at initialisation, not after equilibration; dimension and saturation; one data-side draw | a scoped claim; the trigger rule; the equilibrium readout; pre-declared exploratory comparisons | a null cannot separate "wrong instrument" from "no transport"; with anchor OK false, nor from an implementation fault (§5.4.1); a success cannot separate stability from dimension |
 | C2 | Benefit is defined by a probe | kNN and attentive context; a pinned protocol | no fine-tuning endpoint |
 | C3 | Benefit is measured against a specific Arm S | equal tuning; the same schedule; the Arm R floor | no augmentation, and a 2-point LR sweep |
 | C4 | Backbone and predictor are entangled | side-ablated μ controls | no full factorial; μ's two backbone orderings disagree |
 | C5 | The rank mediators are contested | two-sided RankMe; the retrieval audit | the mediators are themselves instruments |
 | C6 | μ's data side assumes a shared basis that the data only loosely supply | the decoupling residual is measured and filed per row | the counts are tested outside the theory's decoupled regime, to a row-dependent degree |
 | C7 | H1 and H2 test two different summaries of μ | both are named, and their agreement is a P0 fact | a split verdict is a statement about the summary |
-| E1 | No upward extrapolation | the claim is framed as small-scale backbone selection | untestable here |
-| E2 | One JEPA instantiation | stated scope | teacher-free JEPAs untested |
-| E3 | Dataset selection | slot and alternate rules published | 8 datasets, not a sample |
-| E4 | One GPU type; constants derived from the hardware | pinned conventions; disclosure | tabular horizons are this laptop's |
+| Z1 | No upward extrapolation | the claim is framed as small-scale backbone selection | untestable here |
+| Z2 | One JEPA instantiation | stated scope | teacher-free JEPAs untested |
+| Z3 | Dataset selection | slot and alternate rules published | 8 datasets, not a sample |
+| Z4 | One GPU type; constants derived from the hardware | pinned conventions; disclosure | tabular horizons are this laptop's |
 | S1 | Small n | within-domain primaries; stated power | H1 is weak below ρ ≈ 0.6 |
-| S2 | Seed variance above the plan | a review trigger; fixed seeds | one cell already exceeded the trigger |
+| S2 | Seed variance above the plan | a review trigger; fixed seeds | two cells exceeded the trigger |
 | S3 | Tabular may be noise-limited | disclosed as a residual risk | it may contribute to sign analyses only |
 | S4 | Single-seed reads and Monte Carlo error | MC bands; a tie tolerance; labelled point estimates | Δ_fix has no CI |
 | S5 | Multiplicity, and a point-threshold pass rule | the confirmatory family is {H1, H2}, decided by fixed rules | no alpha spending; H2 can pass while a domain's interval includes 0.5 |
@@ -85,15 +107,15 @@ Where the outline's items went:
 
 | Outline item | Now |
 |---|---|
-| 1 | E1 |
-| 2 | E2 |
+| 1 | Z1 |
+| 2 | Z2 |
 | 3 | C2 |
 | 4 | S1 |
 | 5 | S3 |
 | 6 | C4 |
-| 7 | E4 and I5 |
+| 7 | Z4 and I5 |
 | 8 | S6 |
-| 9 | E3 |
+| 9 | Z3 |
 | 10 | C5 |
 
 I1–I6, C1, C3, C6, C7, S2, S4 and S5 are new. They come from what P0–P3 taught us about the
@@ -134,9 +156,15 @@ time series and audio and at most about 1.5 % (1.53 %, Adult b2) in tabular, so 
 8.3 % too generous to Arm
 S with the trainer on a performance core, and up to about 37 % on an efficiency core (where the
 draw's share reaches about 27 %). The trainer
-was observed on performance cores in all 30 busy-thread samples taken during one Arm P run. The
-bias favours Arm S, so in expectation it lowers Δ = P − S whatever Δ's sign: in a cell where a
-final's checkpoint moves, the primary Δ understates Arm P's advantage, or overstates its deficit;
+was observed on performance cores in all 30 busy-thread samples taken during one Arm P run.
+After the results existed, the share was re-measured on the GPU itself, under the investigator's
+pre-approval D26 (Entry 17); the re-measurement measures timing only. It timed the trainer's
+own mask draw inside the trainer's own GPU-seconds bracket, in each cell's real Arm P
+configuration, and puts the median share at 2.90–7.70 % in time series, 4.38–5.93 % in audio and
+0.67–2.06 % in tabular (Appendix C). It ran at 0.884–1.040× the real finals' step time and
+0.911–1.260× their busy SM clock (Entry 23). The tabular maximum, 2.06 %, is above the
+micro-benchmark's 1.53 %. The bias favours Arm S, so in expectation it lowers Δ = P − S whatever
+Δ's sign: in a cell where a final's checkpoint moves, the primary Δ understates Arm P's advantage, or overstates its deficit;
 where only an LR-sweep point's checkpoint moves, the bias can act only through the learning-rate
 choice, and its direction in that cell is not established (Methods §4.3.3).
 
@@ -191,11 +219,11 @@ choice, and its direction in that cell is not established (Methods §4.3.3).
 **Not covered.**
 
 - The mask-draw bias is bounded, not removed. The primary Δ keeps it, and exploratory analysis E5
-  never changes a verdict. Where E5 finds an Arm S checkpoint that would change, the earlier
-  checkpoint is never kept (checkpoints are garbage-collected), so its sensitivity read is the
-  validation-metric proxy, not a Δ; an approved GPU re-measurement re-measures the share, not the
-  Δ. In the cells where a final's checkpoint moves, the text states the direction, fixed in
-  advance: the primary Δ is biased downward,
+  never changes a verdict. Where exploratory analysis E5 finds an Arm S checkpoint that would
+  change, the earlier checkpoint is never kept (checkpoints are garbage-collected), so its
+  sensitivity read is the validation-metric proxy, not a Δ; the GPU re-measurement re-measured
+  the share, not the Δ. In the cells where a final's checkpoint moves, the text states the
+  direction, fixed in advance: the primary Δ is biased downward,
   against Arm P, whatever Δ's sign. The bias differs across cells, so it can also touch
   within-domain ranks.
 - **Parity under a GPU-second cap needs equal clocks, and laptop thermals broke it in two tabular
@@ -337,12 +365,20 @@ Three consequences follow, and none depends on the sign of any result:
 - The coupling of L2 and control C6 to an early e\* is bounded only by exploratory analysis E2,
   which inherits Δ_fix's
   single seed and is exploratory. The frozen verdicts of H4 and H5 are computed on Δ as filed.
-- The fixed-horizon read is ladder item 3, so a budget emergency could drop it (05 §5.6).
-  `[[TBD: whether the ladder was activated]]`
-- How many cells are affected is not known. One cell crossed the trigger in P2, and none in P3.
-  `[[TBD: P4–P6]]` A cell below the trigger can still carry the effect at a smaller size.
-- An endpoint-aligned selection rule for Arm P was not pre-registered. It is not reported, except
-  as an explicitly exploratory analysis if one is run at all.
+- The fixed-horizon read is ladder item 3, so a budget emergency could have dropped it (05 §5.6).
+  The ladder was never activated: no phase gate projected the study above 240 GPU-h (Entries
+  15–17, 19 and 21), and Δ_fix is available for all 24 cells (§5.1).
+- How many runs the rule reads early is known from exploratory analysis E2a: Arm P's e\* fell
+  inside or at the end of warm-up in 45 of 72 runs (17 cells with at least one such seed, 13 with
+  all three; Appendix C). How much this moves each cell's Δ is not: the fixed-horizon read has
+  one seed and is asymmetric (threat I3). One cell crossed the trigger in P2, and none in P3.
+  In P4 one more did, `sc35__b1`, where the validation-loss minimum of two of the three Arm P
+  seeds fell inside the 4-epoch warm-up; the review again found no bug and recorded the fact
+  (Entry 17). None did in P5 or P6 (Entries 19 and 21). A cell below the trigger can still carry
+  the effect at a smaller size.
+- An endpoint-aligned selection rule for Arm P was not pre-registered, and it is not reported.
+  No exploratory analysis of one was run: at the P4 gate the investigator ruled that none would
+  be added to exploratory analyses E1–E5 (Entry 17).
 
 ### I3. The cosine runs to the cap, and the plateau rule truncates it
 
@@ -438,7 +474,7 @@ op that has no deterministic CUDA kernel runs anyway, with a warning (06 §6.2).
 
 The capture that was meant to record those warnings never recorded the fused-attention
 backward's warning, in any P1–P4 run. The smoke's "zero determinism warnings" check was therefore blind
-for every attention shape until a fix that lands before P5 (Entry 16; Appendix D.3.5).
+for every attention shape until a fix that landed before P5 (Entry 16; Appendix D.3.5).
 
 If the warned-about kernel were non-deterministic at our shapes, three things would be wrong:
 
@@ -501,8 +537,9 @@ Every such fix is a decision taken mid-study.
   never a run's computation. Each was written test-first, or checked before and after on the
   defect's own artefacts, and recorded in a dated ledger entry (Entries 7, 14, 16 and 20).
 - **A separate track for code defects.** A code defect that does change computation would go
-  through the pre-registered mid-grid fix rule (05 §4.4) instead. No such defect has been found.
-  `[[TBD]]`
+  through the pre-registered mid-grid fix rule (05 §4.4) instead. No such defect was found, from
+  the P1 smoke through P6, the final evaluation sweep P7 and the scorecard, so no fix went
+  through that rule (Entries 7–22).
 
 **Not covered.** The classification of each fix, "evidence fix, not amendment", was made by the
 same people who had seen the read-only interims (threat S6). The P6 fix was ruled by the AI agent
@@ -581,8 +618,10 @@ residuals (Methods §4.2.2, §4.2.4; the values in §4.7.3):
 **Not covered.**
 
 - **If L1 fails, or H1 or H2 does not pass,** this design cannot tell "the init-time estimator is
-  the wrong instrument here" from "the theory does not transport here". The paper says both, and
-  the mediator chain can say which link failed, not why.
+  the wrong instrument here" from "the theory does not transport here". The paper gives both as
+  H4's pre-registered reading; with anchor OK false, as here, the tree adopts neither, and an
+  implementation fault is not made less likely (§5.4.1). The mediator chain can say which link
+  failed, not why.
 - **If H1 or H2 passes,** the success may reflect dimension more than stability, in every domain
   and not only in saturated cells. A product of two dimension counts could beat each one alone,
   so an H5 pass against controls C4 and C5 does not separate stability from dimension. H5's
@@ -621,7 +660,11 @@ No fine-tuning endpoint is measured.
 
 - Every claim is a frozen-probe claim, and fine-tuning may order the arms differently.
 - The attentive deltas are context, never an input to H1–H5. They are also ladder item 2, the
-  second thing the ladder would cut. `[[TBD: whether the ladder was activated]]`
+  second thing the ladder would have cut. The ladder was never activated (threat I2), so they
+  are reported for every domain (Appendix C).
+- The attentive-minus-linear gap at Arm P seed 0's primary checkpoint averages 4.1683 points in
+  time series, 28.5671 in audio and 3.6959 in tabular (one seed; Appendix C); with no Arm S counterpart, it bears on what the linear
+  probe reads, not on Δ.
 
 ### C3. Benefit is measured against a specific Arm S
 
@@ -646,8 +689,8 @@ specification says so (02 §2.1):
 
 **Not covered.**
 
-- A stronger or longer-trained Arm S could change Δ's sign in any cell. Our claims are about
-  benefit over *this* matched baseline.
+- A stronger or longer-trained Arm S would lower Δ, so it could change the sign only of
+  `forda__b3` (§5.1). Our claims are about benefit over *this* matched baseline.
 - The tuning "parity" is in runs and rule, not in GPU-seconds: each arm gets the same number of
   sweep runs, each read at a quarter of its own horizon, so a cell whose Arm P plateaus early
   gives Arm S a small cap and short sweep runs (Methods §4.3.4).
@@ -768,7 +811,7 @@ that one threshold works across cells whose pair counts differ by orders of magn
 
 ## 7.3 External validity
 
-### E1. No upward extrapolation (outline item 1)
+### Z1. No upward extrapolation (outline item 1)
 
 **Threat.** Everything is validated where pretraining costs hours on a 4 GB GPU. The regimes
 where a go/no-go gauge would save serious compute (video, robotics, ImageNet scale) are exactly
@@ -782,7 +825,7 @@ it carries the sentence "here the gauge reads a dimension count".
 
 **Not covered.** Whether anything here holds at scale is untested and unclaimed.
 
-### E2. One JEPA instantiation (outline item 2)
+### Z2. One JEPA instantiation (outline item 2)
 
 **Threat.** Only EMA-teacher, masked-latent JEPA training is studied
 [arXiv:2301.08243, `assran2023self`], as implemented in the EB-JEPA stack
@@ -793,7 +836,7 @@ it carries the sentence "here the gauge reads a dimension count".
 **Not covered.** Whether μ-like quantities govern teacher-free JEPAs, such as SIGReg/LeJEPA
 [arXiv:2511.08544, `balestriero2025lejepa`], is untested.
 
-### E3. Dataset selection (outline item 9)
+### Z3. Dataset selection (outline item 9)
 
 **Threat.** The eight dataset slots were chosen for test-set power and cost, not drawn at random
 from UCR/UEA/OpenML.
@@ -803,13 +846,12 @@ published in the pre-registration. G3 swapped and dropped nothing (Entry 10).
 
 **Not covered.** The claims are about these eight datasets.
 
-### E4. One GPU type, and design constants derived from the hardware (outline item 7, extended)
+### Z4. One GPU type, and design constants derived from the hardware (outline item 7, extended)
 
 **Threat.** All numbers come from one GPU type. Two published findings bear on that:
 
 - identical JEPA configurations have been reported to differ by up to 4 probe points across GPU
-  types [arXiv:2609.32481, `xie2026jepa`]
-  `[[TBD: pin the section; the figure is from the project survey's full-text read, while the abstract reports only GPU-matched comparisons ("19 points on the same kind of GPU")]]`;
+  types [arXiv:2609.32481, `xie2026jepa`, §4 and Appendix N];
 - undocumented conventions can decide reproduction outcomes
   [arXiv:2608.10145, `singh2026evaluation`].
 
@@ -860,7 +902,9 @@ weak evidence of absence.
 
 **Threat.** Power was planned for cell seed SDs of about 1–2 pts (experiment-design §8), with a
 review trigger at 4 pts (05 §5.5 item 3). In P2, one cell's Arm P seed SD exceeded the trigger.
-The mechanism is I2, not a bug (Entry 15). In P3, none did. `[[TBD: P4–P6]]`
+The mechanism is I2, not a bug (Entry 15). In P3, none did. In P4 one more cell did,
+`sc35__b1`, by the same mechanism (Entry 17), and in P5 and P6 none did (Entries 19 and 21).
+These are the two cells that §5.1 reports above the trigger.
 
 Larger-than-planned variance shrinks the set of sign-resolvable cells, which pushes H2 toward its
 "underpowered" verdict. Even at the planned variance the unresolvable band is wider than 1 pt:
@@ -991,8 +1035,10 @@ tunable.
    that runs about 5 min slow and has no NTP (Appendix D.1.4). Their order is reliable, but their
    absolute times are not externally attested.
 4. **The ledger's integrity.** The gate ledger is append-only by rule, not by mechanism. Its
-   integrity rests on the git history, and on the private remote up to the last push.
-   `[[TBD: the last push and receipt time before submission]]`
+   integrity rests on the git history, and on the private remote up to the last push. The last
+   push on record was received by GitHub at 2026-12-03T17:00:37Z (server time), with `main` at
+   `6c99ac8`, about 22 s before the final scorecard started (Entry 22). The ledger entries
+   written after it rest on the local git history alone until they are pushed.
 
 ---
 

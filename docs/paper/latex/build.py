@@ -17,12 +17,21 @@ the project-specific work around it, which pandoc cannot know about:
 3. map the citation forms [arXiv:ID, `key`] and [arXiv:ID] to \\citep{key}, looking
    keys up in docs/paper/references.bib (else research/literature/bibliography.bib).
 4. render the placeholders [[TBD: ...]], {{field}} and [TBD-...] as a red \\tbd{...}.
-5. replace mermaid diagrams by a placeholder box naming the diagram.
+5. typeset each mermaid diagram from its vector render in diagrams/ (render_diagrams.py
+   draws them with mermaid-cli), but only when diagrams/index.json lists the sha256 of that
+   exact block source; an edited or unrendered diagram falls back to a placeholder box and
+   a build-report warning. A "### Figure F1: ..." heading above a diagram makes it a
+   numbered figure, captioned by the "*Figure F1.*" paragraph below it.
 6. strip the hand-written heading numbers (LaTeX numbers sections itself) and check
    that LaTeX's numbering will agree with the numbers the drafts' prose refers to.
 7. move appendix material that a draft keeps in its body to the appendix: Methods
    §4.7-§4.8 are typeset as Appendix A.9-A.10, after the pre-registration appendix, and
    every prose reference to them ("§4.7.3", "Methods §4.7.6") is renumbered to match.
+   The filled results (results.md) are §5 up to their "## Appendix C" heading, and
+   Appendix C from it on.
+8. read the caption draft from each figure snippet's header (docs/paper/latex/figures/,
+   written by tools/figures.py) into build/figcaptions.tex, which main.tex's \\figstub
+   prints as the figure's caption.
 
 Everything it writes goes to docs/paper/latex/build/ (gitignored). It never edits a
 draft. Missing drafts get a stub section, so main.tex always compiles.
@@ -31,6 +40,8 @@ draft. Missing drafts get a stub section, so main.tex always compiles.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -42,6 +53,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]  # docs/paper/latex -> repository root
 DRAFTS = ROOT / "docs" / "paper" / "drafts"
 BUILD = HERE / "build"
+FIGURES = HERE / "figures"  # main.tex's \jepafigdir: the figure pipeline's snippets
+DIAGRAMS = HERE / "diagrams"  # the mermaid renders (render_diagrams.py)
+DIAGRAM_INDEX = DIAGRAMS / "index.json"  # render file -> sha256 of its block source
 PAPER_BIB = ROOT / "docs" / "paper" / "references.bib"
 RESEARCH_BIB = ROOT / "research" / "literature" / "bibliography.bib"
 
@@ -58,7 +72,7 @@ class Draft:
     `first` is the number (or appendix letter) LaTeX will give the draft's first
     section; build.py uses it only to check that the drafts' own numbers agree.
     `title` is used for a stub when the draft is missing, and for the \\section that
-    build.py emits when a draft's ## headings are subsections (threats, appendix D).
+    build.py emits when a draft's ## headings are subsections (threats, appendices A, D).
 
     A part of a draft: `source` names the draft file when it is not `name`, and `upto`
     / `after` (a heading regex) keep only the text before / from that heading on. A
@@ -69,7 +83,7 @@ class Draft:
     name: str
     title: str
     first: str
-    kind: str = "section"  # "abstract" | "section" | "template" | "continuation"
+    kind: str = "section"  # "abstract" | "section" | "continuation"
     source: str = ""  # the draft file's basename, when it differs from `name`
     upto: str = ""
     after: str = ""
@@ -83,9 +97,10 @@ class Draft:
 # material by the draft's own headings. They are typeset as the last subsections of
 # Appendix A, the pre-registration appendix they document; §4 ends at §4.6.
 METHODS_APPENDIX = r"^###\s+4\.7\s"
-# The filled results (results.md) end with the template's §8 outputs, which belong to
-# Appendix C. Appendix C has no draft yet, so §5 is typeset up to that heading. The part
-# keeps the name "results-template" because main.tex inputs build/results-template.tex.
+# The filled results (results.md) end with the template's §8 outputs under the heading
+# "## Appendix C: ...". §5 is the part before that heading and Appendix C the part from it
+# on. The §5 part keeps the name "results-template" because main.tex inputs
+# build/results-template.tex.
 RESULTS_APPENDIX = r"^##\s+Appendix C\b"
 
 PAPER = [
@@ -100,6 +115,9 @@ PAPER = [
     Draft("appendix-preregistration", "The pre-registration", "A"),
     Draft("methods-appendix", "The pre-registration", "A", kind="continuation",
           source="methods", after=METHODS_APPENDIX),
+    Draft("appendix-benefit", "Per-cell benefit", "B"),
+    Draft("results-appendix", "Secondary, exploratory and context outputs", "C",
+          source="results", after=RESULTS_APPENDIX),
     Draft("appendix-reproducibility", "Compute, environment, determinism and incidents", "D"),
 ]
 
@@ -119,18 +137,14 @@ NOTE_FIRST_LINE = re.compile(r"^\*?_?a note for the reader.*not (for )?the paper
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 # "1. Introduction", "2.1 The JEPA lineage", "D.1.1 The machine", "§7 Threats", "7.0 Overview"
 HEADING_NUMBER = re.compile(r"^(?:§\s*)?((?:[A-Z]|\d+)(?:\.\d+)+|\d+|[A-Z](?=\.\s))\.?\s+(.*)$")
-PAPER_SECTION_REF = re.compile(r"^§\s*(\d+(?:\.\d+)*)\s+(.*)$")
+# "Appendix C: Secondary, ..." (results.md's appendix part): the number is the letter.
+APPENDIX_HEADING = re.compile(r"^Appendix\s+([A-Z]):\s+(.*)$")
 
 
 def split_heading_number(title: str) -> tuple[str | None, str]:
-    """'2.1 The X' -> ('2.1', 'The X'). A draft-internal number followed by the paper's
-    own section ('2. §5.1 The benefit grid', the results template) yields the paper's."""
-    m = HEADING_NUMBER.match(title)
-    num, rest = (m.group(1), m.group(2)) if m else (None, title)
-    ref = PAPER_SECTION_REF.match(rest)
-    if ref:
-        return ref.group(1), ref.group(2)
-    return num, rest
+    """'2.1 The X' -> ('2.1', 'The X'); 'Appendix C: The X' -> ('C', 'The X')."""
+    m = APPENDIX_HEADING.match(title) or HEADING_NUMBER.match(title)
+    return (m.group(1), m.group(2)) if m else (None, title)
 
 
 FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
@@ -185,6 +199,7 @@ class Report:
     unmapped: dict[str, list[str]] = field(default_factory=dict)  # id -> drafts
     remapped: list[str] = field(default_factory=list)
     notes: dict[str, list[str]] = field(default_factory=dict)  # draft -> notes
+    tables: int = 0  # numbered table captions so far, in paper order (normalise_tables)
 
     def warn(self, draft: str, msg: str) -> None:
         line = f"[{draft}] {msg}"
@@ -355,8 +370,7 @@ def split_lines_outside_fences(lines: list[str]) -> list[bool]:
     return inside
 
 
-def keep_paper_text(name: str, text: str, report: Report,
-                    paper_refs_only: bool = False) -> tuple[list[str], str | None, int]:
+def keep_paper_text(name: str, text: str, report: Report) -> tuple[list[str], str | None, int]:
     """Drop front matter, reader notes and non-paper sections. Returns (lines, H1, offset)."""
     lines = text.split("\n")
     in_code = split_lines_outside_fences(lines)
@@ -401,7 +415,6 @@ def keep_paper_text(name: str, text: str, report: Report,
                 nxt = next((b for b in body[i + 1:] if b.strip()), "")
                 if (NOT_PAPER_ANY_LEVEL.search(title)
                         or (level == 2 and NOT_PAPER_LEVEL2.match(plain))
-                        or (paper_refs_only and level == 2 and not re.search(r"§\s*\d", title))
                         or NOTE_FIRST_LINE.match(nxt.strip())):
                     skip_level = level
                     report.note(name, f"dropped non-paper section: {'#' * level} {title}")
@@ -528,8 +541,16 @@ def renumber_refs(name: str, lines: list[str], mapping: dict[str, str], report: 
 # ----------------------------------------------------------------------- mermaid
 
 
-def replace_mermaid(name: str, lines: list[str], report: Report, line0: int) -> list[str]:
-    out: list[str] = []
+# A "### Figure F1: Title" heading right above a diagram makes it a numbered figure (the
+# float \label{fig:F1}), and the paragraph right below the diagram that opens with
+# "*Figure F1.*" is its caption. Any other diagram is inline and unnumbered.
+FIGURE_HEADING = re.compile(r"^Figure\s+(?P<id>F\d+[a-z]?)\s*[:.]\s*(?P<title>.+)$")
+FIGURE_CAPTION = re.compile(r"^\*Figure\s+(?P<id>F\d+[a-z]?)[.:]\*\s*(?P<text>.*)$", re.S)
+
+
+def mermaid_blocks(lines: list[str]) -> list[tuple[int, int, list[str]]]:
+    """Each mermaid block: (index of its opening fence, index of its closing fence, body)."""
+    blocks = []
     i = 0
     while i < len(lines):
         m = FENCE.match(lines[i])
@@ -539,38 +560,117 @@ def replace_mermaid(name: str, lines: list[str], report: Report, line0: int) -> 
             while j < len(lines) and not (lines[j].strip().startswith(fence)
                                           and not lines[j].strip()[len(fence):].strip()):
                 j += 1
-            src = lines[i + 1:j]
-            kind = next((s.strip().split()[0] for s in src if s.strip()), "diagram")
-            title = next((s.split(":", 1)[1].strip() for s in src
-                          if s.strip().startswith("accTitle:")), "")
-            descr = next((s.split(":", 1)[1].strip() for s in src
-                          if s.strip().startswith("accDescr:")), "")
-            # A "### Figure N (...)" heading right above the diagram names it; fold it in
-            # rather than leave a subsection called "Figure 1" in the paper.
-            k = len(out) - 1
-            while k >= 0 and not out[k].strip():
-                k -= 1
-            fig = None
-            if k >= 0:
-                h = HEADING.match(out[k])
-                if h and re.match(r"Figure\s+\d+", h.group(2)):
-                    fig = h.group(2)
-                    del out[k:]
-                    report.note(name, f"heading '{fig}' folded into its diagram placeholder")
-            label = title or fig or "untitled diagram"
-            head = f"{fig}: {title}" if fig and title else label
-            body = (f"Mermaid \\texttt{{{latex_escape(kind)}}} diagram, not rendered by the LaTeX "
-                    f"pipeline (source: \\texttt{{{latex_escape(name)}.md}}, line {line0 + i + 1}).")
+            blocks.append((i, j, lines[i + 1:j]))
+            i = j + 1
+            continue
+        i += 1
+    return blocks
+
+
+def mermaid_hash(src: list[str]) -> str:
+    """The sha256 that diagrams/index.json keys a render by: the block's body, the lines
+    between its fences joined by newlines, as replace_mermaid sees it."""
+    return hashlib.sha256("\n".join(src).encode("utf-8")).hexdigest()
+
+
+def source_line(file: str, src: list[str]) -> int:
+    """The line of docs/paper/drafts/<file>.md that opens the mermaid block `src`, or 0.
+
+    The paper-text filters drop lines (front matter, thematic breaks), so an index into the
+    filtered text is not a line of the draft; the block is found in the draft instead."""
+    raw = (DRAFTS / f"{file}.md").read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+    for k, line in enumerate(raw):
+        m = FENCE.match(line)
+        if m and m.group(3).strip().lower().startswith("mermaid") \
+                and raw[k + 1:k + 1 + len(src)] == src:
+            return k + 1
+    return 0
+
+
+def load_diagram_index(report: Report) -> dict[str, str]:
+    """diagrams/index.json as {sha256 of a block's source: its render's file name}."""
+    if not DIAGRAM_INDEX.exists():
+        report.warn("diagrams", f"{DIAGRAM_INDEX.relative_to(ROOT)} not found: every mermaid "
+                                "diagram is a placeholder box")
+        return {}
+    index = json.loads(DIAGRAM_INDEX.read_text(encoding="utf-8"))
+    return {entry["sha256"]: pdf for pdf, entry in index["diagrams"].items()}
+
+
+def replace_mermaid(draft: Draft, lines: list[str], report: Report, line0: int,
+                    renders: dict[str, str]) -> list[str]:
+    """Typeset each mermaid block from its render in diagrams/, else as a placeholder box.
+
+    A render is used only when diagrams/index.json lists the sha256 of this very block and
+    its PDF exists. A diagram edited since it was rendered therefore never prints its old
+    drawing: it falls back to the placeholder box, and the build report warns with the
+    draft line to re-render (README.md, "Diagrams")."""
+    name = draft.name
+    out: list[str] = []
+    pos = 0
+    for i, j, src in mermaid_blocks(lines):
+        out.extend(lines[pos:i])
+        pos = j + 1
+        kind = next((s.strip().split()[0] for s in src if s.strip()), "diagram")
+        title = next((s.split(":", 1)[1].strip() for s in src
+                      if s.strip().startswith("accTitle:")), "")
+        descr = next((s.split(":", 1)[1].strip() for s in src
+                      if s.strip().startswith("accDescr:")), "")
+        where = f"{draft.file}.md line {source_line(draft.file, src) or line0 + i + 1}"
+        # A "### Figure F1: Title" heading right above the diagram names it; fold it in
+        # rather than leave a subsection called "Figure F1" in the paper.
+        k = len(out) - 1
+        while k >= 0 and not out[k].strip():
+            k -= 1
+        fig = None
+        if k >= 0 and (h := HEADING.match(out[k])) and (fig := FIGURE_HEADING.match(h.group(2))):
+            del out[k:]
+            report.note(name, f"heading '{h.group(2)}' folded into its diagram")
+        label = (fig.group("title") if fig else title) or title or "untitled diagram"
+        render = renders.get(mermaid_hash(src))
+        if render is None or not (DIAGRAMS / render).exists():
+            why = ("diagrams/index.json has no render of this source (edited since it was "
+                   "rendered, or never rendered)" if render is None
+                   else f"diagrams/{render} is listed but missing")
+            report.warn(name, f"mermaid {kind} '{label}' at {where}: {why}; typeset as a "
+                              "placeholder box. Re-render it: README.md, 'Diagrams'")
+            head = f"Figure {fig.group('id')}: {label}" if fig else label
+            body = (f"Mermaid \\texttt{{{latex_escape(kind)}}} diagram with no current render "
+                    f"(source: \\texttt{{{latex_escape(where)}}}).")
             if descr:
                 body += f" \\emph{{Description:}} {latex_escape(descr)}"
             out.append(raw_block(f"\\begin{{diagramstub}}{{{latex_escape(head)}}}\n{body}\n"
                                  f"\\end{{diagramstub}}"))
-            report.note(name, f"mermaid {kind} at line {line0 + i + 1} -> placeholder box "
-                              f"'{label}'")
-            i = j + 1
             continue
-        out.append(lines[i])
-        i += 1
+        graphic = f"\\jepadiagramgraphic{{{(DIAGRAMS / render).relative_to(HERE).as_posix()}}}"
+        if fig is None:
+            out.append(raw_block(f"\\jepadiagram{{{latex_escape(label)}}}{{{graphic}}}"))
+            report.note(name, f"mermaid {kind} at {where} -> inline diagram {render}")
+            continue
+        # A numbered figure: its caption is the "*Figure F1.*" paragraph below the diagram.
+        fid = fig.group("id")
+        k = pos
+        while k < len(lines) and not lines[k].strip():
+            k += 1
+        end = k
+        while end < len(lines) and lines[end].strip():
+            end += 1
+        cap = FIGURE_CAPTION.match("\n".join(lines[k:end]))
+        caption = latex_escape(label) + "."
+        if cap and cap.group("id") == fid:
+            pos = end
+            caption += " " + run_pandoc(f"{name} (Figure {fid} caption)", cap.group("text"),
+                                        0, report).strip()
+        else:
+            report.warn(name, f"Figure {fid} at {where} has no '*Figure {fid}.*' caption "
+                              "paragraph right below it; its caption is its title only")
+        out.append(raw_block(
+            f"\\begin{{figure}}[tbp]\n\\centering\\jepafigid{{{fid}}}%\n{graphic}\n"
+            f"\\caption[{latex_escape(label)}]{{{caption}}}\n\\label{{fig:{fid}}}\n"
+            f"\\end{{figure}}"))
+        report.note(name, f"mermaid {kind} at {where} -> Figure {fid} ({render}), a float "
+                          "with its caption paragraph")
+    out.extend(lines[pos:])
     return out
 
 
@@ -921,6 +1021,14 @@ def normalise_tables(name: str, lines: list[str], report: Report) -> list[str]:
                 para = "\n".join(out[start:k + 1])
                 cm = TABLE_CAPTION.match(para)
                 if cm:
+                    # LaTeX numbers the captioned tables 1, 2, ... in paper order (an
+                    # uncaptioned one takes no number: postprocess). The prose cites the
+                    # draft's number ("Table 4"), so the two must agree.
+                    report.tables += 1
+                    if cm.group("num") != str(report.tables):
+                        report.warn(name, f"'Table {cm.group('num')}' is numbered "
+                                          f"{cm.group('num')} in the draft but LaTeX will "
+                                          f"number it {report.tables}")
                     rest = cm.group("rest").strip()
                     cap = "Table: **" + rest if not rest.startswith("**") else "Table: " + rest
                     cap = re.sub(r"\s*\n\s*", " ", cap)
@@ -993,84 +1101,6 @@ def split_row(row: str) -> list[str]:
         k += 1
     cells.append("".join(cur).strip())
     return cells
-
-
-TEMPLATE_START = re.compile(
-    r"^\*\*(?P<label>(?:T-[\w-]+|Conditional|Clauses|Mandatory clauses|Per-domain)[^*]*?)\*\*"
-    r"(?P<rest>.*)$")
-
-
-def box_templates(name: str, lines: list[str], report: Report) -> list[str]:
-    """The results template's convention: under each '§5.x' heading, a preamble for the
-    filler (the decision order in code), then templates. A template starts with a bold
-    label paragraph ('**T-H1-1 · pass** (step 2).') and runs to the next label; its
-    paper sentence is the blockquote, with conditional clauses and guards around it.
-
-    Typeset each template (and each clause list) in a labelled box, so the PDF shows
-    every pre-committed sentence with its ID. The filler-only preamble before the first
-    label of a (sub)section, and other bold-led notes between templates ('**Decision
-    order in code**', '**Control names**'), are dropped.
-    """
-    in_code = split_lines_outside_fences(lines)
-    out: list[str] = []
-    state = "drop"  # "drop" until the first label after a heading; then "box"
-    dropped = 0
-    n_boxes = 0
-    open_box = False
-    pending_break: set[int] = set()
-
-    def close() -> None:
-        nonlocal open_box
-        if open_box:
-            out.append(raw_block("\\end{templatebox}"))
-            open_box = False
-
-    for i, line in enumerate(lines):
-        if in_code[i]:
-            if state == "box":
-                out.append(line)
-            continue
-        if HEADING.match(line):
-            close()
-            out.append(line)
-            state = "drop"
-            continue
-        if i in pending_break:
-            out.append("")
-        para_start = i == 0 or not lines[i - 1].strip()
-        m = TEMPLATE_START.match(line) if para_start else None
-        if m:
-            close()
-            label = m.group("label").strip().rstrip(".:")
-            out.append(raw_block(f"\\begin{{templatebox}}{{{latex_escape(label)}}}"))
-            open_box = True
-            n_boxes += 1
-            state = "box"
-            rest = m.group("rest").strip()
-            if rest:
-                out.append(rest)
-                # The label's paragraph may continue on the next lines; a blockquote
-                # right after it must start a new block, not continue the paragraph.
-                j = i + 1
-                while j < len(lines) and lines[j].strip() and not lines[j].lstrip().startswith(">"):
-                    j += 1
-                if j < len(lines) and lines[j].lstrip().startswith(">"):
-                    pending_break.add(j)
-            elif i + 1 < len(lines) and lines[i + 1].lstrip().startswith(">"):
-                pending_break.add(i + 1)
-            continue
-        if para_start and line.startswith("**") and state == "box" and not line.startswith("**UNRESOLVED"):
-            close()
-            state = "drop"
-        if state == "box":
-            out.append(line)
-        elif line.strip():
-            dropped += 1
-    close()
-    report.note(name, f"results template: {n_boxes} template/clause box(es); dropped {dropped} "
-                      "line(s) of filler guidance (decision order in code, control names, "
-                      "section preambles)")
-    return out
 
 
 BROKEN_MATH = re.compile(r"(?:(?<=[\s|(])|^)\$(?=[^\s$])([^$\n]*?\\[^$\n]*?)\s+\$(?=[\s,.;:)|]|$)",
@@ -1314,14 +1344,27 @@ def postprocess(name: str, tex: str, report: Report) -> str:
 
     # The drafts' tables are wide: set them one size down (\small), and two sizes down
     # (\footnotesize) when they have six columns or more.
+    # longtable steps the table counter for every table, captioned or not, so an
+    # uncaptioned one would take a number and push every later "Table n" off the draft's
+    # numbering (which normalise_tables checks). main.tex's \uncaptionedtable gives the
+    # number back and keeps the table's hyperref anchor apart.
+    uncaptioned = 0
+
     def shrink(m: re.Match[str]) -> str:
+        nonlocal uncaptioned
         spec = m.group(0).split("\\toprule", 1)[0]
         wide = spec.count("\\real{") >= 6 or re.match(
             r"\\begin\{longtable\}\[\]\{@\{\}[lcr]{6,}@\{\}\}", spec)
         size = "\\footnotesize" if wide else "\\small"
-        return f"\\begingroup{size}\n" + m.group(0) + "\n\\endgroup"
+        give_back = ""
+        if "\\caption" not in m.group(0):
+            uncaptioned += 1
+            give_back = "\\uncaptionedtable\n"
+        return f"\\begingroup{size}\n{give_back}" + m.group(0) + "\n\\endgroup"
 
     tex = re.sub(r"\\begin\{longtable\}.*?\\end\{longtable\}", shrink, tex, flags=re.S)
+    if uncaptioned:
+        report.note(name, f"{uncaptioned} uncaptioned table(s): no table number taken")
 
     # Code blocks: pandoc writes plain verbatim, whose long lines (shell commands,
     # hashes) run off the page. fvextra's Verbatim wraps them, smaller.
@@ -1412,12 +1455,76 @@ def write_unicode_tex(texts: list[str], report: Report) -> None:
     (BUILD / "unicode.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# ------------------------------------------------------------------------ figures
+
+# tools/figures.py writes each snippet's caption draft into its comment header: this line,
+# then the caption (already LaTeX), one "%   "-indented line per wrapped line.
+CAPTION_HEAD = "% Caption draft"
+CAPTION_LINE = "%   "
+
+
+def write_figure_captions(report: Report) -> list[str]:
+    """build/figcaptions.tex: one \\jepacap@<snippet> macro per snippet's caption draft.
+
+    The drafts come from the figures module's CAPTION_* constants, whose pre-registered
+    thresholds a test checks (tests/analysis/test_analysis_figures.py). Reading them from the
+    snippets, instead of copying them into main.tex, keeps the printed caption the one the
+    snippet was generated with: a regenerated snippet brings its caption along. A snippet
+    without a usable draft gets no macro, and main.tex then prints a red \\tbd.
+    Returns the captions, for the unicode scan."""
+    lines = ["% Generated by build.py: the caption draft in each figure snippet's header",
+             "% (docs/paper/latex/figures/*.tex, written by tools/figures.py). main.tex's",
+             "% \\figstub prints \\jepacap@<snippet> as the caption."]
+    captions = []
+    for path in sorted(FIGURES.glob("*.tex")):
+        head = path.read_text(encoding="utf-8").split("\n")
+        start = next((i for i, ln in enumerate(head) if ln.startswith(CAPTION_HEAD)), None)
+        if start is None:
+            continue
+        body = []
+        for ln in head[start + 1:]:
+            if not ln.startswith(CAPTION_LINE):
+                break
+            body.append(ln[len(CAPTION_LINE):].strip())
+        caption = " ".join(body)
+        if not caption or "#" in caption or caption.count("{") != caption.count("}"):
+            report.warn("figures", f"{path.name}: no usable caption draft (empty, a '#', or "
+                                   "unbalanced braces); the figure keeps a red \\tbd caption")
+            continue
+        lines.append(f"\\expandafter\\def\\csname jepacap@{path.stem}\\endcsname{{{caption}}}")
+        captions.append(caption)
+        report.note("figures", f"caption draft of {path.name}: {len(caption.split())} words")
+    (BUILD / "figcaptions.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return captions
+
+
 # ------------------------------------------------------------------------- driver
+
+
+def paper_lines(draft: Draft, report: Report,
+                renumber: dict[str, str]) -> tuple[list[str], str | None, int]:
+    """A draft part's paper text, as the diagram step sees it.
+
+    Returns (lines, the draft's H1, the number of draft lines before lines[0], less the lines
+    the filters dropped): the front matter, the reader notes and the other part of a split
+    draft are gone, and references to moved subsections are renumbered. render_diagrams.py
+    calls this too, so it renders exactly the blocks that the build replaces."""
+    text = (DRAFTS / f"{draft.file}.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    lines, h1, offset = keep_paper_text(draft.name, text, report)
+    lines, cut = take_part(draft, lines, report)
+    continuation = draft.kind == "continuation"
+    lines = renumber_refs(draft.name, lines, renumber, report, headings=continuation)
+    if continuation:
+        # "(appendix material)" says where a heading belongs; in the appendix it is noise.
+        lines = [re.sub(r"\s*\(appendix material\)\s*$", "", ln) if HEADING.match(ln) else ln
+                 for ln in lines]
+    return lines, h1, offset + cut
 
 
 def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report,
                 renumber: dict[str, str] | None = None,
-                starts: dict[str, int] | None = None) -> str:
+                starts: dict[str, int] | None = None,
+                renders: dict[str, str] | None = None) -> str:
     path = DRAFTS / f"{draft.file}.md"
     slug = draft.name
     renumber = renumber or {}
@@ -1435,17 +1542,9 @@ def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report,
         # the next pass sees fences and headings where they are.
         return "\n".join(ls).split("\n")
 
-    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    lines, h1, offset = keep_paper_text(draft.name, text, report,
-                                        paper_refs_only=draft.kind == "template")
-    lines, cut = take_part(draft, lines, report)
+    lines, h1, line0 = paper_lines(draft, report, renumber)
     continuation = draft.kind == "continuation"
-    lines = renumber_refs(draft.name, lines, renumber, report, headings=continuation)
-    if continuation:
-        # "(appendix material)" says where a heading belongs; in the appendix it is noise.
-        lines = [re.sub(r"\s*\(appendix material\)\s*$", "", ln) if HEADING.match(ln) else ln
-                 for ln in lines]
-    lines = relines(replace_mermaid(draft.name, lines, report, offset + cut))
+    lines = relines(replace_mermaid(draft, lines, report, line0, renders or {}))
     quoted_abstract = draft.kind == "abstract" and any(ln.startswith(">") for ln in lines)
     if quoted_abstract:
         # The abstract draft's convention: the paper text (the shared opening and every
@@ -1487,8 +1586,6 @@ def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report,
         lines = relines(number_headings(draft.name, lines, plan, sec_num, report))
     lines = relines(normalise_tables(draft.name, lines, report))
     lines = fix_math_spacing(draft.name, lines, report)
-    if draft.kind == "template":
-        lines = relines(box_templates(draft.name, lines, report))
 
     md = "\n".join(lines) + "\n"
     md = convert_citations(draft.name, md, k2i, i2k, report)
@@ -1497,7 +1594,9 @@ def build_draft(draft: Draft, branch: set[str] | None, k2i, i2k, report: Report,
     (BUILD / "md" / f"{slug}.md").write_text(md, encoding="utf-8")
 
     tex = run_pandoc(draft.name, md, plan.shift, report)
-    tex = re.sub(r"\\label\{", f"\\\\label{{{slug}:", tex)
+    # Prefix pandoc's labels with the draft, but not a figure's: \label{fig:F1} is what
+    # main.tex's \figstub floats use too, one namespace for every figure id.
+    tex = re.sub(r"\\label\{(?!fig:)", f"\\\\label{{{slug}:", tex)
     tex = postprocess(draft.name, tex, report)
     part = f" (the part {'before' if draft.upto else 'from'} /{draft.upto or draft.after}/)" \
         if draft.upto or draft.after else ""
@@ -1539,8 +1638,10 @@ def main() -> int:
     present = []
     sources = list(dict.fromkeys(d.file for d in PAPER))
     renumber, starts = continuation_map(report)
+    renders = load_diagram_index(report)
     for d in PAPER:
-        tex = build_draft(d, branch, k2i, i2k, report, renumber=renumber, starts=starts)
+        tex = build_draft(d, branch, k2i, i2k, report, renumber=renumber, starts=starts,
+                          renders=renders)
         (BUILD / f"{d.name}.tex").write_text(tex, encoding="utf-8")
         texts.append(tex)
         if (DRAFTS / f"{d.file}.md").exists() and d.file not in present:
@@ -1555,6 +1656,7 @@ def main() -> int:
         f"\\newcommand{{\\builddrafts}}{{{len(present)} of {len(sources)}}}",
     ]
     (BUILD / "buildinfo.tex").write_text("\n".join(info) + "\n", encoding="utf-8")
+    texts += write_figure_captions(report)
     write_unicode_tex(texts, report)
 
     # A plain-text summary for whoever reads the build log later.

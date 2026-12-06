@@ -1249,7 +1249,9 @@ CAPTION_F2 = (
     r"hybrid $t$ interval for $\Delta$ excludes 0); \dag{} marks a cell with at least one of "
     r"its three Arm P runs flagged degenerate by the retrieval audit, which stays in every "
     r"statistic; an empty cell is incomplete (a run failed and could not be completed) and "
-    r"enters no rank statistic. A cell whose two arms are each constant has $d = \pm\infty$ "
+    r"enters no rank statistic. The $d$ interval is not the resolvability test; with 3 and 5 "
+    r"seeds it can exclude 0 where the hybrid interval for $\Delta$ does not. "
+    r"A cell whose two arms are each constant has $d = \pm\infty$ "
     r"(G10): it keeps its extreme rank in every statistic and is drawn as a neutral, labelled "
     r"tile, off the colour scale. The colour scale is symmetric about 0, and the printed sign "
     r"carries the polarity in greyscale. The figure selects nothing: it shows every grid cell, "
@@ -1383,7 +1385,7 @@ def _f2b_tex(ex: Exports, t: Table) -> Figure:
 
 CAPTION_F3 = (
     r"Within-domain rank transport (H1, confirmatory). One panel per domain: each grid cell's "
-    r"filed $\mu$ unstable-mode count (computed before any training, frozen at gate 1; a log "
+    r"filed unstable-mode count $|U|$ (computed before any training, frozen at gate 1; a log "
     r"axis when every count is positive, which keeps the rank order H1 reads) against its "
     r"benefit $d$, with the percentile 95\% CI; triangles mark cells with a degenerate-flagged "
     r"Arm P run (kept in every statistic), hollow circles incomplete cells (out of the ranks); a "
@@ -1477,7 +1479,7 @@ def _f3_tex(ex: Exports, marks: Table, summary: Table | None) -> Figure:
         fin = r" && \thisrow{d_unbounded}==0"
         log_mu = _mu_axis([r["mu"] for r in recs if r["panel"] == i]) if _mu_axis(every_mu) else ""
         panels.append(
-            rf"""\nextgroupplot[title={{{DOMAIN_NAME[dom]}}}, xlabel={{$\mu$ count}}{log_mu}{", ylabel={$d$ (pooled-SD units)}" if first else ""}]
+            rf"""\nextgroupplot[title={{{DOMAIN_NAME[dom]}}}, xlabel={{count $|U|$}}{log_mu}{", ylabel={$d$ (pooled-SD units)}" if first else ""}]
 {legend}\jfhline{{jf zero}}{{0}}
 {_zero_row("mu", data, sel)}\addplot[forget plot, jf dot, jf yci, {_filter(sel + r" && \thisrow{complete}==1 && \thisrow{flagged}==0" + fin)}]
   table[x=mu, y=d, {_yci("d_ci_lo", "d_ci_hi", "d")}] {data};
@@ -1493,7 +1495,7 @@ def _f3_tex(ex: Exports, marks: Table, summary: Table | None) -> Figure:
         tables.append(summary)
         s = _src(summary.name)
         panels.append(
-            rf"""\nextgroupplot[title={{Spearman $\rho(\mu, d)$}}, y dir=reverse, xmin=-1.1, xmax=1.1,
+            rf"""\nextgroupplot[title={{Spearman $\rho(|U|, d)$}}, y dir=reverse, xmin=-1.1, xmax=1.1,
   ymin=-0.6, ymax={_num(len(DOMAIN_ORDER) + 0.5)}, xtick={{-1,-0.5,0,0.5,1}}, xticklabels={{$-1$,,0,,1}},
   ytick={{{_ticks(range(len(DOMAIN_ORDER) + 1))}}}, axis y line*=right,
   yticklabels={{{_labels([DOMAIN_NAME[d] for d in DOMAIN_ORDER] + ["Pooled"])}}}, xlabel={{$\rho$}}]
@@ -1634,7 +1636,7 @@ def _f4_tex(ex: Exports, marks: Table, threshold: Table, summary: Table | None) 
 
 CAPTION_F5 = (
     r"The mediator chain (H4, secondary, localizing). Top row, L1: each grid cell's filed "
-    r"$\mu$ count (a log axis when every count is positive) against its early-rank slope "
+    r"count $|U|$ (a log axis when every count is positive) against its early-rank slope "
     r"(centred RankMe per epoch over epochs 0--5, mean over the three Arm P seeds). The right "
     r"panel shows the CIFAR-100 anchor cells as context only: the source theory calls the "
     r"init-time quantity null on images, so the anchors are not a check that the code is right. "
@@ -1643,8 +1645,8 @@ CAPTION_F5 = (
     r"domain's Spearman $\rho$ for that link with its 95\% bootstrap CI. Strip: each link's "
     r"pre-registered reading per domain (a link fails at $\rho < "
     rf"{H4_FAIL:g}$ or a CI lower bound $\le 0$, checked first, and holds at $\rho \ge "
-    rf"{H4_HOLD:g}$; mediation holds where $|\rho(\mathrm{{slope}}, d)| \ge |\rho(\mu, d)| - "
-    rf"{H4_MED_MARGIN:g}$ and is uninformative where $|\rho(\mu, d)| < {H4_MED_MARGIN:g}$). The "
+    rf"{H4_HOLD:g}$; mediation holds where $|\rho(\mathrm{{slope}}, d)| \ge |\rho(|U|, d)| - "
+    rf"{H4_MED_MARGIN:g}$ and is uninformative where $|\rho(|U|, d)| < {H4_MED_MARGIN:g}$). The "
     r"strip localizes a failure on whichever link it falls; a null here is a result, not a "
     r"missing one."
 )
@@ -1697,12 +1699,12 @@ def _f5_tex(ex: Exports, marks: Table, links: Table | None) -> Figure:
 
     for i, dom in enumerate(DOMAIN_ORDER):
         panels.append(
-            rf"""\nextgroupplot[title={{{title(DOMAIN_NAME[dom], dom, "L1")}}}, xlabel={{$\mu$ count}}{mu_axis(i)}{", ylabel={early-rank slope}" if i == 0 else ""}]
+            rf"""\nextgroupplot[title={{{title(DOMAIN_NAME[dom], dom, "L1")}}}, xlabel={{count $|U|$}}{mu_axis(i)}{", ylabel={early-rank slope}" if i == 0 else ""}]
 {cells(rf"\thisrow{{panel}}=={i}", "mu", "early_rank_slope")}"""
         )
     if has_anchor:
         panels.append(
-            rf"""\nextgroupplot[title={{Anchors (context)}}, xlabel={{$\mu$ count}}{mu_axis(ANCHOR_PANEL)}]
+            rf"""\nextgroupplot[title={{Anchors (context)}}, xlabel={{count $|U|$}}{mu_axis(ANCHOR_PANEL)}]
 \addplot[forget plot, only marks, mark=diamond*, mark size=2.6pt, mark options={{fill=jfOrange, draw=white}},
   point meta=explicit symbolic, nodes near coords, every node near coord/.style={{anchor=west, font=\scriptsize, text=jfInk}},
   {_filter(rf"\thisrow{{panel}}=={ANCHOR_PANEL}")}] table[x=mu, y=early_rank_slope, meta=backbone] {data};
@@ -1755,7 +1757,7 @@ def _f5_tex(ex: Exports, marks: Table, links: Table | None) -> Figure:
   major tick length=0pt, y dir=reverse, xmin=-0.3, xmax=2.7, ymin=-0.6, ymax=3.5,
   xtick={{0,1,2}}, xticklabels={{{_labels([DOMAIN_NAME[d] for d in DOMAIN_ORDER])}}}, xticklabel pos=upper,
   x tick label style={{anchor=south west, xshift=-4pt, font=\scriptsize, text=jfInk}},
-  ytick={{0,1,2,3}}, yticklabels={{{{L1 ($\mu$ $\rightarrow$ slope)}},{{L2 (slope $\rightarrow$ $d$)}},{{mediation}},{{localizing call}}}},
+  ytick={{0,1,2,3}}, yticklabels={{{{L1 ($|U|$ $\rightarrow$ slope)}},{{L2 (slope $\rightarrow$ $d$)}},{{mediation}},{{localizing call}}}},
   title={{H4 readings per domain}}]
 {dots}\addplot[forget plot, only marks, mark=none, point meta=explicit symbolic, nodes near coords,
   every node near coord/.style={{anchor=west, xshift=4pt, font=\scriptsize, text=jfInk}}] table[x=col, y=row, meta=status] {s};
@@ -1844,16 +1846,17 @@ def _f6_tex(ex: Exports, shares: Table, order: Table) -> Figure:
 
 
 CAPTION_F7 = (
-    r"$\mu$ against the trivial controls (H5, secondary). For each control, the paired-bootstrap "
-    r"$\Delta\rho = \rho_{\mathrm{pooled}}(\mu) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$ "
+    r"The count $|U|$ against the trivial controls (H5, secondary). For each control, the "
+    r"paired-bootstrap "
+    r"$\Delta\rho = \rho_{\mathrm{pooled}}(|U|) - |\rho_{\mathrm{pooled}}(\mathrm{control})|$ "
     rf"(dot) and its one-sided {100 - H5_BOUND_PCTL:g}\% lower bound (the "
     rf"{H5_BOUND_PCTL:g}th percentile; left whisker end). Solid line: 0; dashed line: the "
     rf"pre-registered margin {H5_MARGIN:.2f}. H5 passes only if every control has "
     rf"$\Delta\hat\rho \ge {H5_MARGIN:.2f}$ with its bound above 0; a control whose bound is "
-    r"at or below 0 ties or beats $\mu$ and falsifies H5, which for the one-epoch slope (C6) "
-    r"retracts the `before any training' framing. A domain where a control is constant is "
-    r"dropped for both $\mu$ and that control, and a bound left undefined by discarded "
-    r"replicates is noted (at right)."
+    r"at or below 0 falsifies H5, since $|U|$ is then not shown to beat it; for the one-epoch "
+    r"slope (control C6) the pre-registration then withdraws the `before any training' "
+    r"framing. A domain where a control is constant is dropped for both $|U|$ and that "
+    r"control, and a bound left undefined by discarded replicates is noted (at right)."
 )
 
 
@@ -1880,7 +1883,7 @@ def _f7_tex(ex: Exports, t: Table) -> Figure:
 \begin{{axis}}[jf, width=0.62\linewidth, height=4.6cm, y dir=reverse, ymin=-0.6, ymax={_num(len(recs) - 0.4)},
   xmin={_num(lo)}, xmax={_num(hi)}, ytick={{{_ticks(range(len(recs)))}}},
   yticklabels={{{_labels([CONTROL_NAME[r["control"]] for r in recs])}}},
-  xlabel={{$\Delta\rho = \rho_{{\mathrm{{pooled}}}}(\mu) - |\rho_{{\mathrm{{pooled}}}}(\mathrm{{control}})|$}}]
+  xlabel={{$\Delta\rho = \rho_{{\mathrm{{pooled}}}}(|U|) - |\rho_{{\mathrm{{pooled}}}}(\mathrm{{control}})|$}}]
 \jfvline{{jf zero}}{{0}}
 \jfvline{{jf bar}}{{{_num(H5_MARGIN)}}}
 \addplot[forget plot, jf dot, error bars/x dir=minus, error bars/x explicit, error bars/error mark=|,
@@ -1905,7 +1908,7 @@ CAPTION_F8 = (
     r"where anchor OK was evaluated (anchor OK asks whether every lower bound is above 0); an "
     r"anchor without a slope, and the reason anchor OK is not evaluated when it is not, are "
     r"noted below. Evidence that the code implements its specification comes from the oracle "
-    r"comparison and the clean-room audits (App. D), not from this figure."
+    r"comparison (\S 4.2.1) and the clean-room audits (App.~A.9.2), not from this figure."
 )
 
 
