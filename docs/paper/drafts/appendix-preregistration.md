@@ -558,6 +558,28 @@ was recorded and nothing changed; the pre-registered fixed-horizon read is the p
 sensitivity analysis for this case (Entry 15). The investigator ruled on the gate. No numbers from
 the review appear here, because the review sits beside the read-only interim (§A.5).
 
+### A.4.7 After the results: deviations from the results template
+
+Every sentence of §5 was chosen before any result, from a pre-committed results template, and
+filled without rewording (`docs/paper/drafts/results-template.md` §0.7). A sentence that had to
+change after the results is a deviation, logged with its old and new text in the template's §11.
+There is one.
+
+- **H5's one-epoch clause (template T-H5-1).** The template's sentence for control C6 among H5's
+  deciding controls said that control C6 "ranks benefit as well as |U| or better", and that "the
+  paper leads with the mediator chain and theory scoping". For this outcome both statements are
+  false:
+  - **The point estimate favours |U|.** Δρ̂ = 0.1866 puts |U| ahead of control C6; only the
+    one-sided 90% lower bound, −0.0909, is at or below 0. The template had assumed that a
+    falsifying bound comes with a non-positive Δρ̂, and did not foresee this case.
+  - **The mediator-chain lead belongs to another branch.** The pre-declared framings attach the
+    pre-registration's mediator-chain reframe to the branch where H1 and H2 both pass. This
+    outcome resolved to the mixed branch instead (§5, "The decision tree").
+
+  The new sentence keeps the verdict, both numbers, "|U| is not shown to beat it", and the
+  pre-registered consequence that this parity, in the pre-registration's scoring, removes the
+  "before any training" headline. The deviation was made on 2026-12-06 (Entry 24).
+
 ---
 
 ## A.5 Interim discipline
