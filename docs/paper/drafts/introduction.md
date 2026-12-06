@@ -233,8 +233,8 @@ would allow were written down before any training (§6). If both confirmatory hy
 substrates and a new target; whether its mechanism extends too is the mediator chain's question.
 If both pass but |U| does not clear that margin against some control, its value beyond that
 control is not established. A failure of the first link, |U| → realised early rank, in some
-domain would be a scoping result: the initialisation-time estimator or the theory does not
-transport there, and the design cannot say which. If the first link holds and the second fails,
+domain would, if the anchor check passes, be a scoping result: the initialisation-time estimator
+or the theory does not transport there, and the design cannot say which. If the first link holds and the second fails,
 early stability is predictable from |U| there, but we would find no support for it as what decides
 transplant benefit in our grid. A grid dominated by interactions could not be followed by our
 filed counts. The study can also end without a verdict on sign: if fewer than 12 of the 24 cells

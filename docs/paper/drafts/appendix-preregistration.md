@@ -645,7 +645,9 @@ two whole-paper reviews of the assembled draft:
     implementation fault is not made less likely. The abstract adds "The CIFAR-100 anchor check
     also did not pass, so a wrong instrument, a theory that does not transport and an
     implementation fault remain open." §7's summary row for threat C1 adds that, with anchor OK
-    false, a null cannot be separated from an implementation fault either.
+    false, a null cannot be separated from an implementation fault either. §1's paragraph on what
+    each outcome would mean now says that a first-link failure is a scoping result only "if the
+    anchor check passes", as the tree's row 1 requires.
   - **"Theory-scoping null", in Methods Table 4, §6.2 and §8.** §5.4 prints H4's verdict word,
     "returns a theory-scoping null", while §5.4.1 and the tree withhold the tree row of that name.
     Table 4's H4 row now glosses the label: the paper reads it as "the theory does not transport
