@@ -290,7 +290,8 @@ passed, if either, and from the chain paragraphs below.
 **For practitioners.**
 
 No gauge is claimed. The released grid gives, cell by cell, the size and sign of JEPA's benefit at
-this scale, which a practitioner can consult directly.
+this scale, which a practitioner can consult directly. At the pre-registered checkpoints it was
+negative wherever its sign resolved (§5.1); §6.3 states where those checkpoints sat.
 
 Neither confirmatory hypothesis passed, and we claim neither μ's rank nor its sign prediction on
 this grid. By the pre-registered power statements, H1's failure is weak evidence of absence at
@@ -459,10 +460,26 @@ benefit existed (§6.1). Exploratory analysis E5 re-applied Arm S's frozen stop 
 compute cap reduced by each cell's mask-draw share. Under its realistic reading, an Arm S final's
 checkpoint moves in `jannis__b1`, `pendigits__b1`, `sc35__b1` and `sc35__b2`, and there the
 primary Δ is biased downward, against Arm P, whatever its sign. With the share re-measured on the
-GPU, 30 Arm S primary checkpoints move and 63 runs change their stop epoch or primary checkpoint.
+GPU (reading G), a final's checkpoint moves in the same four cells, one final in each; the other 26
+of the 30 moved primary checkpoints are LR-sweep points, and 63 runs change their stop epoch or
+primary checkpoint. In the four cells, Arm S's validation top-1 at the earlier checkpoint is
+0.0267–0.1343 points below its recorded primary's (Appendix C); a proxy is not a Δ.
 E5 never changes a verdict and never replaces the primary Δ. Exploratory analysis E2's
 fixed-horizon re-reads of L2 and of the comparison with control C6 are single-seed, descriptive
-reads, and H4's and H5's verdicts stand as computed.
+reads (by E2b's pre-declared readings, the fixed horizon reads a stronger L2 link in audio and
+tabular, and "control C6 looks stronger at the fixed horizon", δ_C6 = -0.5509; Appendix C), and
+H4's and H5's verdicts stand as computed.
+
+**Where Arm P was read (exploratory, descriptive).** The sign in §5.1 is the sign at the
+pre-registered checkpoints. Arm P's primary checkpoint fell inside or at the end of the
+learning-rate warm-up in 45 of 72 runs, and in all three seeds of 13 of the 24 cells (exploratory
+analysis E2a); there the plateau rule fired at the earliest epoch it allows (Methods §4.3.3). The
+pre-registered fixed-horizon read Δ_fix is above Δ in 22 of 24 cells and positive in 5 (Appendix
+C), but it rests on one seed and sets an annealed Arm P against un-annealed Arm S primaries
+(threats I3, S4). Arm P's mean probe accuracy is below its cell's random-initialisation floor in
+11 of 24 cells (Figure F2b; Appendix B). These describe what the endpoint read. No pre-registered
+analysis separates the checkpoint rule from the objective, so we attribute the negative Δ to
+neither.
 
 **The count's uncertainty (threat C1).** The filed standard deviation of |U| covers the
 predictor-side Monte Carlo draws only. Exploratory analysis E3 re-drew the data side once. In
@@ -510,8 +527,10 @@ readings, as built, to choose backbones in the domains where they failed.
 5. **It does not show that no pre-training-time predictor of benefit exists.** Other quantities,
    other estimators of μ (for instance one at the equilibrium scale), and the
    domain-fit accounts proposed so far [arXiv:2603.22649; arXiv:2609.35473†] are untouched.
-6. **It does not say whether JEPA pretraining helps.** The grid itself reports, cell by cell, where
-   it helped, where it hurt, and where seed noise left the sign open.
+6. **It does not say whether JEPA pretraining helps.** The grid itself reports, cell by cell, the
+   sign at the pre-registered checkpoints: Arm P was below Arm S in all 19 sign-resolvable cells,
+   and seed noise left the sign open in the other 5 (§5.1). Whether that holds at other checkpoints
+   is not tested (§6.3; threat I2).
 
 **What stands under every outcome.** We release the following, so that any result can be checked
 and built on:

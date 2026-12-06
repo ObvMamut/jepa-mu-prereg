@@ -238,7 +238,9 @@ benefit from f, was declared underpowered.
 The pre-registered positive result needs both confirmatory hypotheses to pass, and it was not
 reached: the results are mixed. Neither confirmatory hypothesis passed, and we claim neither μ's
 rank nor its sign prediction on this grid. JEPA's frozen-probe benefit was negative in 23 of 24
-cells, including all 19 sign-resolvable cells. H2 was declared underpowered: no domain could be
+cells, including all 19 sign-resolvable cells. This is the benefit at the pre-registered
+checkpoints; Arm P's fell inside or at the end of its learning-rate warm-up in 45 of 72 runs
+(§6.3; threat I2). H2 was declared underpowered: no domain could be
 scored, because in every domain the sign-resolvable cells all had the same sign, so balanced
 accuracy was undefined and each domain was excluded (edge rule). We therefore make no sign-accuracy
 claim of any kind. The pre-registration forecast this outcome as likely unless benefits were about

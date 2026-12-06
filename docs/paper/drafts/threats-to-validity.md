@@ -358,7 +358,10 @@ Three consequences follow, and none depends on the sign of any result:
 - The fixed-horizon read is ladder item 3, so a budget emergency could have dropped it (05 §5.6).
   The ladder was never activated: no phase gate projected the study above 240 GPU-h (Entries
   15–17, 19 and 21), and Δ_fix is available for all 24 cells (§5.1).
-- How many cells are affected is not known. One cell crossed the trigger in P2, and none in P3.
+- How many runs the rule reads early is now known: Arm P's e\* fell inside or at the end of
+  warm-up in 45 of 72 runs (17 cells with at least one such seed, 13 with all three; exploratory
+  analysis E2a, Appendix C). How much this moves each cell's Δ is not: the fixed-horizon read has
+  one seed and is asymmetric (threat I3). One cell crossed the trigger in P2, and none in P3.
   In P4 one more did, `sc35__b1`, where the validation-loss minimum of two of the three Arm P
   seeds fell inside the 4-epoch warm-up; the review again found no bug and recorded the fact
   (Entry 17). None did in P5 or P6 (Entries 19 and 21). A cell below the trigger can still carry
