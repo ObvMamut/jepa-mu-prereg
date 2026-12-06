@@ -28,8 +28,10 @@ anything was copied and matches gate ledger Entry 22.
 - §5.1 to §5.6 and the decision tree are the paper's §5. The LaTeX build typesets them.
 - The part headed "Appendix C" holds the template's §8 outputs: the global gate,
   frac_unstable_eq, the realized count, exploratory analyses E1, E2 and E5, the as-implemented
-  rules and the context endpoints. The template places them in Appendix C, which has no draft
-  yet, so the build stops before that heading. The paper pass moves them.
+  rules and the context endpoints. Since M7 (2026-12-06) the build typesets that part as the
+  paper's Appendix C, with D26's disclosure table after the E5 block.
+- **Deviations since the fill** (template §11; Appendix A §A.4.7): 1, the H5 paragraph's C6
+  clause; 2, an added §5.1 sentence on the sign of Δ; 3, the §5.4.1 pointer.
 - **Exploratory analysis E5** is filled from its second run, which has reading G, as template §8
   and §0.6 require. That run's `readings.P` and `readings.E` equal the first run's. The GPU-hours
   are D26's charge (`docs/paper/exploratory/d26/out/env.json`, `budget.charged_gpu_h`), which gate
@@ -100,7 +102,7 @@ Anchor OK does not hold: the early-rank-slope CI of `cifar100__b1` reaches 0 or 
 
 With three seeds and 10,000 replicates, each anchor's lower bound is the smallest of its three seed slopes (digest B T12), so anchor OK amounts to all three seeds' slopes being positive.
 
-The anchor therefore does not make an implementation fault less likely. The evidence for the implementation rests on the oracle comparison and the clean-room re-implementations alone (Appendix D).
+The anchor therefore does not make an implementation fault less likely. The evidence for the implementation rests on the oracle comparison and the clean-room re-implementations alone (Appendix A.9.2).
 
 ## 5.5 H3 — factorization and the backbone ordering — Figure F6
 

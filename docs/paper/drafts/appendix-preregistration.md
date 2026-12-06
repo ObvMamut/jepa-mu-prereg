@@ -332,8 +332,8 @@ At `5b64eab` the removed lines are of three kinds:
   in `193490a`).
 
 No recorded fact was edited. The last two kinds are nonetheless edits of committed text, which the
-ledger's header rule ("never edit or delete a past entry") does not allow for. <!-- LEDGER NOTE:
-the investigator may want a short correction entry that names these two completions. -->
+ledger's header rule ("never edit or delete a past entry") does not allow for. Entry 24 records
+both completions as corrections.
 
 ### A.2.4 What the hashes and receipts prove, and what they do not
 
@@ -417,10 +417,10 @@ last substantive edit, to RD-D8 (how phase-gate budget projections split Arm P's
 time-ratio), was committed at 23:02Z on 2026-11-19, after P1's thermal re-bench and its first
 smoke-pair run had finished (`d91aa7b`; `results/budget.csv`). That edit concerns budget
 bookkeeping at later gates, not a threshold or a G3 choice, and no benefit data existed at any
-point before P2 (Entry 12). <!-- LEDGER NOTE: Entry 9 says the readings were "filed during
-Phase 3, before any P1 measurement existed". Git shows RD-D8 edited at 2026-11-19 23:02:38Z
-(d91aa7b) and line citations in RD-B6/B7/B10/D8 at 22:28:01Z (bfa0d27), after the P1 re-bench
-ended at 22:02:38Z. A correction entry would fix the record. -->
+point before P2 (Entry 12). Entry 9's own wording, that the readings were "filed during Phase 3,
+before any P1 measurement existed", is therefore not exact: line citations in RD-B6, RD-B7, RD-B10
+and RD-D8 were added at 22:28Z (`bfa0d27`) and RD-D8 was edited at 23:02Z, after the re-bench
+ended at 22:02Z. Entry 24 records the correction.
 
 **The amendment-0 series was never used.** The prereg reserved `amendment-0-g1-confirmations.md`
 (tags `prereg-v1.0.n`) for any rejection of the G1 confirmations, to be filed before any GPU run
@@ -577,12 +577,12 @@ was recorded and nothing changed; the pre-registered fixed-horizon read is the p
 sensitivity analysis for this case (Entry 15). The investigator ruled on the gate. No numbers from
 the review appear here, because the review sits beside the read-only interim (§A.5).
 
-### A.4.7 After the results: deviations from the results template
+### A.4.7 After the results: deviations from the results template and the pre-written framings
 
 Every sentence of §5 was chosen before any result, from a pre-committed results template, and
 filled without rewording (`docs/paper/drafts/results-template.md` §0.7). A sentence that had to
 change after the results is a deviation, logged with its old and new text in the template's §11.
-There is one.
+There are three.
 
 - **H5's one-epoch clause (template T-H5-1).** The template's sentence for control C6 among H5's
   deciding controls said that control C6 "ranks benefit as well as |U| or better", and that "the
@@ -598,6 +598,48 @@ There is one.
   The new sentence keeps the verdict, both numbers, "|U| is not shown to beat it", and the
   pre-registered consequence that this parity, in the pre-registration's scoring, removes the
   "before any training" headline. The deviation was made on 2026-12-06 (Entry 24).
+- **The sign of Δ (an added sentence in §5.1).** The template had no sentence for the sign of the
+  pre-registered outcome measure. §5.3 says that each domain's resolvable cells "all have the same
+  true sign" without naming it, so the text never said that JEPA pretraining lost. The added
+  sentence counts the signs of the printed Δ̂ and the resolvability flag: all 19 sign-resolvable
+  cells and 23 of the 24 cells have Δ̂ < 0. It adds no statistic and no interpretation.
+- **A wrong pointer in §5.4.1.** "(Appendix D)" pointed to the compute appendix. The
+  re-implementation checks it names are in Appendix A.9.2.
+
+The other sections were drafted before any result, as one block for every outcome framing
+(`docs/paper/branch-map-v2.md`, approved by the investigator on 2026-11-30), and were assembled
+after the results by keeping the resolved blocks and filling their placeholders. The pre-result
+drafts remain in the repository at `6c99ac8`. Where a kept sentence was false for this outcome, or
+left a result unstated, it was changed. Each change is listed here:
+
+- **Corrections of statements that were false for this outcome.**
+  - **The anchor, in §1 and §6.2.** "The anchor cells did not show the early rank growth" became
+    "did not both show": one anchor cell showed it, and the qualifier needs both (§5.4.1).
+  - **Why H2 is underpowered, in §6.4 and §8.** "Too few cells were sign-resolvable", "a statement
+    about the design's resolution" and "needs more seeds per cell" became the actual reason:
+    19 of 24 cells resolved, but in every domain the resolvable cells shared one sign, so no
+    domain could be scored (§5.3).
+  - **What the nulls are evidence of, in §6.2.** "This is weak evidence of absence" covered both
+    confirmatory nulls. It now applies to H1 only. An underpowered H2 is no evidence about sign
+    prediction.
+  - **Three facts.** In §6.1, "during the last training phase" became "during phase P4". In §8,
+    a pointer to a scorecard table that the paper does not have became "§5". In §1, the compute
+    and run-count sentence was made exact.
+  - **Methods' description of tree row 4, in §3.** It quoted the code label's word "ties" as the
+    paper's wording for the one-epoch reframe. The paper states the reframe in H5's own terms
+    instead.
+- **Additions.**
+  - **The sign of Δ.** The fact of the §5.1 sentence above is stated once each in the abstract,
+    §1 and §8.
+  - **H5 in the Discussion (§6.2).** The resolved headline block had no H5 sentence. The added
+    one uses the pre-written per-control wording, with control C6's point estimate.
+  - **One paragraph on the exploratory analyses (§6.3).** It restates only the reading rules that
+    `docs/paper/exploratory-plan.md` fixed before any result, with numbers from Appendix C.
+- **One removal.** The abstract printed "the results are mixed" twice. Its second sentence, from
+  the headline block, was dropped.
+
+All of these changes were made on 2026-12-06 by the controller, under the investigator's
+delegation (§A.6). Entry 24 records them.
 
 ---
 
