@@ -5,8 +5,8 @@ framing the decision tree resolved to (B6 as the headline, B7, B3 in all three d
 results template §11). The section positions the study and reports no result of ours, so it
 carries no branch blocks and none was kept or dropped. Its last placeholder, the section of
 arXiv:2609.32481 that reports the GPU-type difference (§2.5), is filled from the paper's full
-text (arXiv HTML of v1), fetched and read on 2026-12-06: §4 ("Images") and Appendix N
-("Hardware"). Three bare control labels now read "control C2" and "control C6". The M7 report
+text (arXiv HTML of v1), fetched and read on 2026-12-06: §4, the experimental setup's "Images"
+paragraph ("up to 4 points differently on H100 and RTX 5090"), and Appendix N ("Hardware"). Three bare control labels now read "control C2" and "control C6". The M7 report
 lists every change: `.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`.
 
 *History.* Drafted 2026-11-18, before the gate-1 freeze, when μ had not been computed on any
