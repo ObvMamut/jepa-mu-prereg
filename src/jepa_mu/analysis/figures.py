@@ -1249,7 +1249,9 @@ CAPTION_F2 = (
     r"hybrid $t$ interval for $\Delta$ excludes 0); \dag{} marks a cell with at least one of "
     r"its three Arm P runs flagged degenerate by the retrieval audit, which stays in every "
     r"statistic; an empty cell is incomplete (a run failed and could not be completed) and "
-    r"enters no rank statistic. A cell whose two arms are each constant has $d = \pm\infty$ "
+    r"enters no rank statistic. The $d$ interval is not the resolvability test; with 3 and 5 "
+    r"seeds it can exclude 0 where the hybrid interval for $\Delta$ does not. "
+    r"A cell whose two arms are each constant has $d = \pm\infty$ "
     r"(G10): it keeps its extreme rank in every statistic and is drawn as a neutral, labelled "
     r"tile, off the colour scale. The colour scale is symmetric about 0, and the printed sign "
     r"carries the polarity in greyscale. The figure selects nothing: it shows every grid cell, "
@@ -1383,7 +1385,7 @@ def _f2b_tex(ex: Exports, t: Table) -> Figure:
 
 CAPTION_F3 = (
     r"Within-domain rank transport (H1, confirmatory). One panel per domain: each grid cell's "
-    r"filed $\mu$ unstable-mode count (computed before any training, frozen at gate 1; a log "
+    r"filed unstable-mode count $|U|$ (computed before any training, frozen at gate 1; a log "
     r"axis when every count is positive, which keeps the rank order H1 reads) against its "
     r"benefit $d$, with the percentile 95\% CI; triangles mark cells with a degenerate-flagged "
     r"Arm P run (kept in every statistic), hollow circles incomplete cells (out of the ranks); a "
@@ -1634,7 +1636,7 @@ def _f4_tex(ex: Exports, marks: Table, threshold: Table, summary: Table | None) 
 
 CAPTION_F5 = (
     r"The mediator chain (H4, secondary, localizing). Top row, L1: each grid cell's filed "
-    r"$\mu$ count (a log axis when every count is positive) against its early-rank slope "
+    r"count $|U|$ (a log axis when every count is positive) against its early-rank slope "
     r"(centred RankMe per epoch over epochs 0--5, mean over the three Arm P seeds). The right "
     r"panel shows the CIFAR-100 anchor cells as context only: the source theory calls the "
     r"init-time quantity null on images, so the anchors are not a check that the code is right. "
@@ -1643,8 +1645,8 @@ CAPTION_F5 = (
     r"domain's Spearman $\rho$ for that link with its 95\% bootstrap CI. Strip: each link's "
     r"pre-registered reading per domain (a link fails at $\rho < "
     rf"{H4_FAIL:g}$ or a CI lower bound $\le 0$, checked first, and holds at $\rho \ge "
-    rf"{H4_HOLD:g}$; mediation holds where $|\rho(\mathrm{{slope}}, d)| \ge |\rho(\mu, d)| - "
-    rf"{H4_MED_MARGIN:g}$ and is uninformative where $|\rho(\mu, d)| < {H4_MED_MARGIN:g}$). The "
+    rf"{H4_HOLD:g}$; mediation holds where $|\rho(\mathrm{{slope}}, d)| \ge |\rho(|U|, d)| - "
+    rf"{H4_MED_MARGIN:g}$ and is uninformative where $|\rho(|U|, d)| < {H4_MED_MARGIN:g}$). The "
     r"strip localizes a failure on whichever link it falls; a null here is a result, not a "
     r"missing one."
 )
