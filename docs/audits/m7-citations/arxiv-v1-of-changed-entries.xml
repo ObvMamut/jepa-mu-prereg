@@ -1,0 +1,103 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/rbdvx1B1drLfb4KQ4ceioxQK7ps</id>
+  <title>arXiv Query: search_query=&amp;id_list=2611.27299v1,2611.22537v1,2611.18868v1&amp;start=0&amp;max_results=3</title>
+  <updated>2026-12-06T19:06:34Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=&amp;start=0&amp;max_results=3&amp;id_list=2611.27299v1,2611.22537v1,2611.18868v1" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>3</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2611.18868v1</id>
+    <title>SLICES: A Benchmark and Evaluation Framework for Self-Supervised Learning on Sparse ICU Time Series</title>
+    <updated>2026-11-13T19:16:06Z</updated>
+    <link href="https://arxiv.org/abs/2611.18868v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.18868v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Self-supervised learning (SSL) results for intensive care unit (ICU) time series are hard to compare when data processing, encoders, and adaptation vary together. We present SLICES, a benchmark and evaluation framework for comparing and extending SSL methods under a shared clinical setup. It fixes 24-hour value and observation-mask inputs, a Transformer encoder, patient-level splits, four endpoints, two adaptation protocols, and five matched seeds across MIMIC-IV, eICU-CRD, and their pooled union. Masked autoencoding (MAE), joint-embedding prediction (JEPA), and contrastive learning provide reference implementations. Among these objectives, MAE leads mean AUPRC in all nine frozen classification comparisons, also under converged probes, and in seven of nine fine-tuning comparisons. Fine-tuned MAE leads hospital mortality at full labels and scores higher than a supervised Transformer of the same architecture at every label fraction, and SSL fine-tuning gives the lowest length-of-stay error. Supervised baselines remain strong elsewhere: GRU-D leads 24-hour mortality and XGBoost leads acute kidney injury in all three regimes. Rankings depend on the adaptation protocol, the comparator set, and whether the probe loss matches the metric. A two-seed MIMIC-IV rerun with the maintained code stays within two across-seed SDs of the reference in all 48 downstream runs. The code repository supports new objectives, shared downstream evaluation, and regeneration of the reference results, so new SSL methods can be compared with these references under the same conditions. Generalization to unseen hospitals is not tested here and is the natural next extension.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-13T19:16:06Z</published>
+    <arxiv:comment>Accepted at the Machine Learning for Health (ML4H) Symposium 2026, Proceedings track (PMLR 346). 28 pages, 8 figures, 21 tables. Code: https://github.com/hannesill/SLICES/tree/ml4h-2026</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Hannes Ill</name>
+    </author>
+    <author>
+      <name>Dimitrios Proios</name>
+    </author>
+    <author>
+      <name>Leo Anthony Celi</name>
+    </author>
+    <author>
+      <name>Peter J. Schüffler</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.22537v1</id>
+    <title>Testing World Models on Actions They Have Never Seen: Held-Out Plans, Forecast Accuracy and Price Rules in Retail</title>
+    <updated>2026-11-17T10:29:02Z</updated>
+    <link href="https://arxiv.org/abs/2611.22537v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.22537v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>A world model is trusted to answer "what if": how its world responds to an action it has never seen. We give a test of that trust for any action-conditioned world model: actions held out of training by design and scored against a known answer; whether forecast accuracy predicts accuracy on those actions; and the same structure given to simpler models. We run it in retail, where the action is a price and promotion plan, across 2,853 fitted models. First, forecast accuracy is a fair guide between kinds of model (rank correlation with error on new plans 0.32 to 0.66) and a poor guide between versions of one world model: where merchants plan into high-demand weeks the link reverses, down to -0.69. Second, training the world model to learn the effect of actions (JEPA pretraining, a latent consistency check, adaptation at the plan date) leaves its error on new plans unchanged. Third, in generated worlds the recorded regular price and three price rules improve it. Given the same rules, a log-linear model is best when its curve can match the truth; in a world whose curve lies outside the rules, the world model with the rules is ahead of the log-linear model with the rules in 36 of 40 worlds, and does as well without its recurrent cell. On real data (Breakfast at the Frat, The Complete Journey and M5) the rules lower the world model's error on pure price cuts deeper than any it saw (0.63 to 0.56 on the Frat; 0.45 to 0.44, within chance, on The Complete Journey), but not on lasting price moves. Fourth, a small share of random test plans helps every model a little. In a generated dosing world, a stress test in a second domain, the first finding repeats, and the built-up drug level lowers the world model's error (2.86 to 1.91) though it still predicts only 0.12 to 0.32 of the true gain. The test carries to any domain where a world model is asked about actions outside its history.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-17T10:29:02Z</published>
+    <arxiv:comment>12 pages, 3 figures, 5 tables. Companion to arXiv:2611.20811</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Karthik Iyer</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.27299v1</id>
+    <title>Re-JEPA: Coupling Representation Prediction and Signal Reconstruction for State-Conditioned EMG Tracking</title>
+    <updated>2026-11-20T08:36:24Z</updated>
+    <link href="https://arxiv.org/abs/2611.27299v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.27299v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Improving continuous hand tracking from surface electromyography (sEMG) requires generalization across users and motion types while maintaining sensitivity to subtle movements. Joint-embedding predictive architectures (JEPAs) learn latent representation spaces through contextual prediction, but their effectiveness for tracking depends on which motion-relevant details these representations preserve and how those details are interpreted as the hand state evolves. We introduce Re-JEPA, a tracking framework that couples representation prediction with signal reconstruction and incorporates state-conditioned motion decoding. During pretraining without kinematic labels, Re-JEPA predicts continuous latent targets at multiple levels from visible EMG patches and reconstructs masked amplitude and phase attributes from the fused predictions. Signal reconstruction imposes an additional constraint on the contextual predictor, encouraging its outputs to retain information needed for signal recovery. For downstream tracking, the Gated Persistent Motion (GPM) decoder conditions EMG-token readout on recurrent state tokens and motion history, then generates continuous trajectories through gated state updates and incremental pose prediction. Under the emg2pose tracking protocol, Re-JEPA reduces angular MAE after full fine-tuning by approximately 10.3%, 19.3%, and 14.9% relative to vemg2pose on the cross-user, cross-stage, and joint cross-user-stage splits, respectively.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-20T08:36:24Z</published>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Yijian Yang</name>
+    </author>
+    <author>
+      <name>Tao Chen</name>
+    </author>
+    <author>
+      <name>Xiaodong Yang</name>
+    </author>
+    <author>
+      <name>Zongheng Guo</name>
+    </author>
+    <author>
+      <name>Heng Liu</name>
+    </author>
+    <author>
+      <name>Lun Shu</name>
+    </author>
+    <author>
+      <name>Chen Luo</name>
+    </author>
+    <author>
+      <name>Junhao Tu</name>
+    </author>
+    <author>
+      <name>Lei Shu</name>
+    </author>
+    <author>
+      <name>Mingzhou Wu</name>
+    </author>
+    <author>
+      <name>Yifan Liu</name>
+    </author>
+    <author>
+      <name>Zhuanghui Zhang</name>
+    </author>
+    <author>
+      <name>Zhenqiang Liu</name>
+    </author>
+    <author>
+      <name>Shilei Wen</name>
+    </author>
+  </entry>
+</feed>
