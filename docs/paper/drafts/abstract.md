@@ -24,6 +24,24 @@ FD-6, logged in `task-M7-FRONT-report.md`; Appendix A.4.7 and gate ledger Entry 
   resolvable, 0 domains scored)" went, since the added sentence carries the 19 and "no domain
   could be scored" carries the 0.
 
+**Changed in the M7 fix round** (2026-12-06, task M7-FIX, after two whole-paper reviews; the
+controller's rulings, recorded in Appendix A.4.7 and gate ledger Entry 24):
+
+- **The anchor (review B, B-C1).** The B3 sentence ended "…there, which fits either a wrong
+  instrument or a theory that does not transport." It now ends "…there." and is followed by "The
+  CIFAR-100 anchor check also did not pass, so a wrong instrument, a theory that does not transport
+  and an implementation fault remain open." The abstract's B3 block had no anchor conditional, so
+  it offered only the two readings that the tree withholds once anchor OK is false (§5.4.1).
+- **The checkpoints (B-I1).** FD-6's sentence now opens "At the pre-registered checkpoints,".
+- **The theory's claim (B-M10).** "that governs early JEPA collapse" became "proposed to govern
+  early JEPA collapse": the abstract no longer states the theory's claim as fact.
+- **The release sentence, by the pre-result draft's own overflow step (c).** With the three
+  changes above the assembly had 264 words. Steps (a) and (b) have nothing to act on here (no B8
+  block, no B7 cause conditional, one chain block), so step (c) was applied, as `6c99ac8`'s
+  `abstract.md` (l.27–30) words it: "(c) shorten the release sentence to "We release the grid with
+  every seed." The priority claim it drops is in the introduction (contribution 2)." The text is
+  the one review B proposed (`review-M7-B.md`, "The abstract"), plus B-M10.
+
 **How it was assembled.** The paper text is the blockquote; everything unquoted is a note. The
 pre-result draft's seven slots were filled in its order:
 
@@ -40,10 +58,10 @@ pre-result draft's seven slots were filled in its order:
    FD-6's reason;
 5. one chain block: B3, naming all three domains. The abstract's B3 has no anchor conditional;
 6. the H3 block: B5;
-7. the shared release sentence, unchanged.
+7. the shared release sentence, shortened in the M7 fix round by overflow step (c).
 
-The assembly has 248 words, so none of the overflow steps (a)–(c) was needed (see the word count
-below).
+The assembly had 248 words at M7, so no overflow step was needed then. The fix round's additions
+took it over 250, and step (c) brought it to 250 (see the word count below).
 
 **Naming and the dimension fact.**
 
@@ -70,42 +88,44 @@ sweep of 2026-12-03, gate ledger Entry 21).
 > Whether pretraining a joint-embedding predictive architecture (JEPA) beats training from
 > scratch on a new domain is hard to predict and backbone-dependent. Drive-vs-Decay
 > [arXiv:2610.02344, `costa2026drive`] defines a stability ratio μ, computable on a CPU before
-> training, that governs early JEPA collapse. Under pre-registration, we test whether μ at
+> training, proposed to govern early JEPA collapse. Under pre-registration, we test whether μ at
 > initialisation predicts the within-domain rank (via its unstable-mode count |U|) and sign (via
 > its unstable fraction f) of JEPA's frozen-probe benefit over matched from-scratch training, on
 > three backbone families × eight time-series, audio and tabular datasets. Predictions were
 > frozen before any GPU run, a mediator chain localises failures, and everything ran on one 4 GB
 > laptop GPU. Of the two confirmatory hypotheses, H1 is falsified and H2 is underpowered. By the
 > pre-registration a positive result is claimed only when both pass, so the result is reported as
-> mixed. JEPA's frozen-probe benefit was negative in 23 of 24 cells, including all 19
-> sign-resolvable cells. H2 was underpowered: in every domain the resolvable cells shared one
-> sign, so no domain could be scored and we make no sign claim. The first mediator link failed in
-> time series, audio and tabular: |U| did not rank realised early collapse there, which fits
-> either a wrong instrument or a theory that does not transport. Backbone × dataset interactions
-> dominated the grid (share 0.7797; H3 falsified), which our filed counts, log-additive at our
-> initialisation, cannot follow. We release the grid, to our knowledge the first cross-domain
-> controlled pretrain-versus-scratch grid with predictions filed before training, with every
-> seed.
+> mixed. At the pre-registered checkpoints, JEPA's frozen-probe benefit was negative in 23 of 24
+> cells, including all 19 sign-resolvable cells. H2 was underpowered: in every domain the
+> resolvable cells shared one sign, so no domain could be scored and we make no sign claim. The
+> first mediator link failed in time series, audio and tabular: |U| did not rank realised early
+> collapse there. The CIFAR-100 anchor check also did not pass, so a wrong instrument, a theory
+> that does not transport and an implementation fault remain open. Backbone × dataset
+> interactions dominated the grid (share 0.7797; H3 falsified), which our filed counts,
+> log-additive at our initialisation, cannot follow. We release the grid with every seed.
 
 ---
 
 ## Word count (measured)
 
-Measured on 2026-12-06 with the pre-result draft's rule: a word split over the blockquote lines,
-the same as `wc -w`, with the `>` marks removed. The assembly has **248 words**, within the
-250-word budget, so no overflow step was applied. Per part: the shared opening 104, T-AB-2 31,
-the FD-6 sentence 15, B7 with its reason 24, B3 32, B5 21 and the release sentence 21
-(104 + 31 + 15 + 24 + 32 + 21 + 21 = 248). Before FD-5 and FD-6 it had 237 (B6 11, B7 17).
+Measured on 2026-12-06, after the M7 fix round, with the pre-result draft's rule: a word split
+over the blockquote lines, the same as `wc -w`, with the `>` marks removed. The assembly has **250
+words**, exactly the 250-word budget, after overflow step (c). Per part: the shared opening 105,
+T-AB-2 31, the sign sentence 19, B7 with its reason 24, B3 with its anchor sentence 43 (19 + 24),
+B5 21 and the release sentence 7 (105 + 31 + 19 + 24 + 43 + 21 + 7 = 250). Before step (c) it had
+264 (release sentence 21). At M7, before the fix round, it had 248 (opening 104, sign sentence
+15, B3 32, release 21); before FD-5 and FD-6 it had 237 (B6 11, B7 17).
 
 For arXiv's plain-text abstract field, the `\citep` becomes "(arXiv:2610.02344)" on submission,
-because that field takes no citations or LaTeX. In that form the abstract has 1,640 characters
-(`wc -m`, no trailing newline), under arXiv's 1,920.
+because that field takes no citations or LaTeX. In that form the abstract has 1,629 characters
+and 249 words (`wc -m` and `wc -w`, the lines joined by spaces, no trailing newline), under arXiv's
+1,920 characters. The same measure gave 1,640 characters before the fix round.
 
 The pre-result word-count table and the enumeration of every possible assembly
 (`docs/paper/branch-map-v2-evidence/abstract_words.py`) are in `6c99ac8`. Its row for "B6
 neither" (without the chain-held conditional) ranged from 164 to 290 words before the overflow
-steps; this assembly, at 248, needed none. A further edit that adds words should re-check the
-250-word budget: two words remain.
+steps; this assembly needed step (c) after the fix round's additions. The budget is now full: a
+further edit that adds a word must remove one.
 
 ---
 
