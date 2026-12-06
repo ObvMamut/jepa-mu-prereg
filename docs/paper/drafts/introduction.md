@@ -11,6 +11,10 @@ resolvable cells), **B3** with its conditional "if anchor OK is false or could n
 naming time series, audio and tabular, and **B5**. The gauge paragraphs (B1 only) are gone, and so
 are every other alternative and every marker. The title is T1, as under every outcome.
 
+*M7 polish* (2026-12-06, task M7-POLISH). The roadmap's last sentence, the appendix pointer, now
+says what each appendix holds: Appendix B, the per-cell benefit table, was added, and Appendix A
+documents the pre-registration and both amendments rather than reproducing its text.
+
 **Where the numbers come from.**
 
 - The verdicts, H2's counts and H3's interaction share with its CI: `results/scorecard.md` (the
@@ -278,9 +282,10 @@ pre-registered design. Section 5 reports the grid first, because every later ana
 into it, then H1, H2, H4, H3 and H5; the mediator chain comes directly after the confirmatory
 hypotheses because it is what interprets a failure of either. Section 6 reads the realised
 outcome against the claims allowed in advance, Section 7 states the threats to validity, drafted
-before any result existed, and Section 8 concludes. Appendix A reproduces the pre-registration
-with its hashes, timestamps and amendment; Appendices B–D hold per-cell tables, sensitivity
-analyses and reproduction details.
+before any result existed, and Section 8 concludes. Appendix A documents the pre-registration
+with its hashes, timestamps and amendments; Appendix B tabulates every cell's benefit, Appendix C
+holds the secondary, exploratory and context outputs, and Appendix D the compute, environment,
+determinism and incident record, with what a reader needs to re-run the study.
 
 ### Figure 1 (draft schematic; the typeset figure is drawn at M7)
 
