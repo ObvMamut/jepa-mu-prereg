@@ -1,43 +1,49 @@
 # Draft — Abstract
 
-**Status.** Drafted 2026-11-30, while phase P4 of the training grid is running. **The verdicts of
-H1–H5 are not known, and nothing below reports one.** No benefit estimate, correlation or sign
-from the grid appears here, including from the read-only interim reports (`results/interim/`),
-which stay powerless. Every number the final grid will supply is a placeholder `[[TBD: …]]`.
-Revised the same day (wave 3), before any result: the blocks now follow the framings of
-`docs/paper/branch-map-v2.md`, which are derived from the verdict code, and the reviser read no
-interim report and no result value. Revised again the same day, still before any result, to apply
-the investigator's pre-result rulings (`pre-result-rulings-2026-11-30.md`): the gauge appears only
-under B1 with the chain held **and** the pre-registered held-out confirmation passed, always with
-"here the gauge reads a dimension count" (rulings 1 and 3), so "B1, if both links held" is now two
-blocks; and the C6 block says "matched or beat", since a falsifying bound covers both (05 Flag 24).
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft (`6c99ac8`, pushed). That
+draft was written on 2026-11-30, before any result, as one shared opening plus a block for every
+framing of `docs/paper/branch-map-v2.md`; it stays in git history as the record of what was written
+before the data. This version keeps only the blocks of the framing the decision tree resolved to
+(results-template §11): headline **B6**, **B7** "if scoring only", **B3** "if anchor not OK" in time
+series, audio and tabular, and **B5**. Every untaken block, every marker and every placeholder is
+gone. The placeholders were filled from `results/scorecard.md` (H2's resolvable count; the H3
+table's interaction share); the confirmatory sentence is the results fill's T-AB-2, taken verbatim
+from `task-FILL-report.md` §6 (the filled form of results-template §9's T-AB-2).
 
-**How to assemble it at M7.** The paper text is everything in blockquotes; everything unquoted is
-a note. Keep, in this order:
+**Changed beyond filling, by the controller's rulings of 2026-12-06** (framing deviations FD-5 and
+FD-6, logged in `task-M7-FRONT-report.md`; Appendix A.4.7 and gate ledger Entry 24 record them):
 
-1. the shared opening;
-2. the confirmatory sentence;
-3. exactly one headline block (B1, B2 or B6), with the conditionals under it that hold;
-4. the B7 block and its conditional, if H2 is underpowered;
-5. one chain block for each kind of clause that holds in some domain (B3, B4 or B0), naming the
-   domains;
-6. exactly one H3 block (B9, B5 or B8);
-7. the shared release sentence.
+- **FD-5.** B6's sentence "The pre-registered positive result was not reached: the results are
+  mixed." is dropped, because T-AB-2 already ends "…so the result is reported as mixed".
+- **FD-6.** A sentence is added after T-AB-2: "JEPA's frozen-probe benefit was negative in 23 of
+  24 cells, including all 19 sign-resolvable cells." It states, with the same numbers, the fact
+  that results-template deviation 2 added to §5.1 (`c12de57`; scorecard, signs table: 23 of 24
+  Δ̂ < 0, all 19 resolvable cells "−"). B7's sentence now gives the reason no domain was scored,
+  in §5.3's terms: "H2 was underpowered: in every domain the resolvable cells shared one sign, so
+  no domain could be scored and we make no sign claim." Its parenthesis "(19 of 24 cells
+  resolvable, 0 domains scored)" went, since the added sentence carries the 19 and "no domain
+  could be scored" carries the 0.
 
-**If an assembly exceeds 250 words**, apply these in order until it fits: (a) drop the B8 block
-and the B7 cause conditionals, which the introduction carries; (b) replace two or more chain
-blocks by the combined chain block; (c) shorten the release sentence to "We release the grid with
-every seed." The priority claim it drops is in the introduction (contribution 2). The table at the
-end checks that every assembly fits after these steps.
+**How it was assembled.** The paper text is the blockquote; everything unquoted is a note. The
+pre-result draft's seven slots were filled in its order:
 
-Delete every other block and every marker. Every block is written to stand beside every block of
-the other layers, so no splice sentences are needed. A variant inside a framing is a conditional
-marker, `<!-- B#, if … -->`.
+1. the shared opening, unchanged;
+2. the confirmatory sentence: T-AB-2 in place of the draft's own "Confirmatory results: …" form,
+   because results-template §9 makes the abstract's confirmatory sentence the filled form of
+   T-AB-1 / T-AB-2, and T-AB-2's trigger holds (H1 = falsified, H2 = underpowered);
+3. the headline: B6 alone, then dropped by FD-5 (above), with the FD-6 sentence in its place.
+   Its three conditionals do not hold: "if H1 passed and H2 did not" and "if H2 passed and H1 did
+   not" need a pass, and "if neither passed and both mediator links held in every domain" needs
+   the chain held, while L1 and L2 failed in every domain;
+4. B7, without a cause conditional: both conditionals need fewer than 12 resolvable cells, and 19
+   resolved. The abstract has no "if scoring only" conditional, so the B7 block stands alone, with
+   FD-6's reason;
+5. one chain block: B3, naming all three domains. The abstract's B3 has no anchor conditional;
+6. the H3 block: B5;
+7. the shared release sentence, unchanged.
 
-**What every assembly contains** (pr:1933-1934; r2 F1): the verdicts of both confirmatory
-hypotheses, H1 and H2, in the fixed confirmatory sentence, before any secondary result. A positive
-result is claimed only under B1 and B2, where both pass (pr:1943). Every other outcome says
-"mixed" (B6).
+The assembly has 248 words, so none of the overflow steps (a)–(c) was needed (see the word count
+below).
 
 **Naming and the dimension fact.**
 
@@ -45,24 +51,21 @@ result is claimed only under B1 and B2, where both pass (pr:1943). Every other o
   H5), and f = `frac_unstable` for H2. H3b reads μ's predictor-side scalar T_b.
 - At our initialisation, |U| orders the cells of each domain as their mode dimension does. That was
   established from the filed values on 2026-11-30, before any result (`exploratory-plan.md` §3).
-  So every block in which H1 passes says so, and no block claims stability content beyond
-  dimension.
+  No block here claims that H1 passed, so the dimension sentence has no host in this framing.
 
 **Which numbers are already facts.** The design (24 cells, three backbone families, eight
 datasets, three domains), the hardware (one 4 GB laptop GPU), the 300 GPU-hour budget, and the
 freeze before any GPU run are on record (`prereg/preregistration.md`; `results/gate-ledger.md`
-Entries 6 and 14). They are stated as facts. The "0.2 %" in B5 is a P0 fact (r2 W4, re-derived in
-`branch-map-v2.md` §6.2).
+Entries 6 and 14). They are stated as facts.
 
 **Citation.** One ID, in the house style: arXiv:2610.02344 (`costa2026drive`), re-fetched from the
 arXiv Atom API on 2026-11-30 at 09:57Z. Its title is "Drive vs. Decay: On the Training Dynamics of
-Joint-Embedding Predictive Architectures", and it is still v1.
-
-**Word budget.** ≤ 250 words for an assembled abstract. Counts are in the table at the end.
+Joint-Embedding Predictive Architectures", and it is still v1 (re-checked by the gate-day scoop
+sweep of 2026-12-03, gate ledger Entry 21).
 
 ---
 
-## Shared opening (every framing)
+## Abstract
 
 > Whether pretraining a joint-embedding predictive architecture (JEPA) beats training from
 > scratch on a new domain is hard to predict and backbone-dependent. Drive-vs-Decay
@@ -70,170 +73,46 @@ Joint-Embedding Predictive Architectures", and it is still v1.
 > training, that governs early JEPA collapse. Under pre-registration, we test whether μ at
 > initialisation predicts the within-domain rank (via its unstable-mode count |U|) and sign (via
 > its unstable fraction f) of JEPA's frozen-probe benefit over matched from-scratch training, on
-> three backbone families × eight time-series, audio and tabular datasets. Predictions were frozen
-> before any GPU run, a mediator chain localises failures, and everything ran on one 4 GB laptop
-> GPU.
-
-## The confirmatory sentence (every framing)
-
-> Confirmatory results: H1 (rank) [[TBD: passed / was not supported / was falsified]]; H2 (sign)
-> [[TBD: passed / was not supported / was falsified / was declared underpowered]].
-
----
-
-## Layer A — the headline (exactly one)
-
-<!-- B1 -->
-> |U| also beat six pre-registered controls, a one-epoch diagnostic among them, by the
-> pre-registered margin. But within each domain |U| orders cells as their mode dimension does, a
-> fact fixed before any result, so this grid cannot show stability content beyond dimension.
-
-<!-- B1, if both mediator links held in every domain and the held-out confirmation passed -->
-> Both mediator links held everywhere and a pre-registered two-dataset held-out confirmation
-> passed, so |U| is a CPU-only backbone gauge for small-scale transplants; here the gauge reads a
-> dimension count.
-
-<!-- B1, if the held-out confirmation failed or did not run (both mediator links held in every domain) -->
-> Both mediator links held everywhere, but a pre-registered two-dataset held-out confirmation
-> [[TBD: failed / did not run]], so we claim no gauge.
-
-<!-- B1, if the mediator chain did not hold in every domain -->
-> The mediator chain did not hold everywhere, so the prediction's route is not established; we
-> claim no gauge.
-
-<!-- B2 -->
-> But within each domain |U| orders cells as their mode dimension does, a fact fixed before any
-> result, and it did not beat [[TBD: deciding control(s)]] by the pre-registered margin, so its
-> added value is not established; we claim no gauge.
-
-<!-- B2, if the one-epoch diagnostic (control C6) is among the controls that falsified H5 -->
-> A one-epoch diagnostic matched or beat |U|, so, as pre-committed, we withdraw the "before any
-> training" framing.
-
-<!-- B6 -->
-> The pre-registered positive result was not reached: the results are mixed.
-
-<!-- B6, if H1 passed and H2 did not -->
-> |U|, which within each domain orders cells as their mode dimension does, ranked benefit, but f
-> did not predict its sign; the two summaries order cells differently.
-
-<!-- B6, if H2 passed and H1 did not -->
-> f predicted the sign of benefit, but |U| did not rank it; the two summaries order cells
-> differently.
-
-<!-- B6, if neither passed and both mediator links held in every domain -->
-> Both mediator links held everywhere, yet their thresholds did not compose into a rank
-> prediction.
-
-## Layer B — sign testability
-
-<!-- B7 -->
-> H2 was underpowered ([[TBD: n]] of 24 cells resolvable, [[TBD: m]] domains scored), so we make
-> no sign claim.
-
-<!-- B7, if fewer than 12 cells resolved and realised standard errors exceeded the planned envelope -->
-> Realised standard errors exceeded the planned 0.9–1.5 points.
-
-<!-- B7, if fewer than 12 cells resolved and realised standard errors stayed within the planned envelope -->
-> Realised standard errors stayed within the planned 0.9–1.5 points: benefits were too small to
-> resolve.
-
-## Layer C — the mediator chain (one block per kind of clause that holds)
-
-<!-- B3 -->
-> The first mediator link failed in [[TBD: domain(s)]]: |U| did not rank realised early collapse
-> there, which fits either a wrong instrument or a theory that does not transport.
-
-<!-- B4 -->
-> In [[TBD: domain(s)]], |U| ranked early collapse but early collapse did not rank benefit, so we
-> find no support for it as our grid's backbone mechanism there.
-
-<!-- B0 -->
-> In [[TBD: domain(s)]] the mediator chain neither held nor failed, so it localises nothing there.
-
-<!-- B3, B4, B0, if two or more chain blocks hold and the assembly exceeds 250 words: use this in place of them, keeping only the clauses that hold -->
-> The mediator chain failed at its first link in [[TBD: …]], failed at its second in
-> [[TBD: …]], and stayed open in [[TBD: …]].
-
-## Layer D — factorisation (B9 or B5; B8 may be omitted from the abstract)
-
-<!-- B9 -->
-> μ's predictor-side scalar ordered the backbones as their fitted effects (H3), consistent with a
-> backbone-aware mechanism for our grid's backbone effects.
-
-<!-- B5 -->
-> Backbone × dataset interactions dominated the grid ([[TBD: share]]; H3 falsified), which our
-> filed counts, log-additive at our initialisation, cannot follow.
-
-<!-- B8 -->
-> H3 [[TBD: verdict]], so we claim no backbone mechanism.
+> three backbone families × eight time-series, audio and tabular datasets. Predictions were
+> frozen before any GPU run, a mediator chain localises failures, and everything ran on one 4 GB
+> laptop GPU. Of the two confirmatory hypotheses, H1 is falsified and H2 is underpowered. By the
+> pre-registration a positive result is claimed only when both pass, so the result is reported as
+> mixed. JEPA's frozen-probe benefit was negative in 23 of 24 cells, including all 19
+> sign-resolvable cells. H2 was underpowered: in every domain the resolvable cells shared one
+> sign, so no domain could be scored and we make no sign claim. The first mediator link failed in
+> time series, audio and tabular: |U| did not rank realised early collapse there, which fits
+> either a wrong instrument or a theory that does not transport. Backbone × dataset interactions
+> dominated the grid (share 0.7797; H3 falsified), which our filed counts, log-additive at our
+> initialisation, cannot follow. We release the grid, to our knowledge the first cross-domain
+> controlled pretrain-versus-scratch grid with predictions filed before training, with every
+> seed.
 
 ---
 
-## The release sentence (every framing)
+## Word count (measured)
 
-> We release the grid, to our knowledge the first cross-domain controlled pretrain-versus-scratch
-> grid with predictions filed before training, with every seed.
+Measured on 2026-12-06 with the pre-result draft's rule: a word split over the blockquote lines,
+the same as `wc -w`, with the `>` marks removed. The assembly has **248 words**, within the
+250-word budget, so no overflow step was applied. Per part: the shared opening 104, T-AB-2 31,
+the FD-6 sentence 15, B7 with its reason 24, B3 32, B5 21 and the release sentence 21
+(104 + 31 + 15 + 24 + 32 + 21 + 21 = 248). Before FD-5 and FD-6 it had 237 (B6 11, B7 17).
 
----
+For arXiv's plain-text abstract field, the `\citep` becomes "(arXiv:2610.02344)" on submission,
+because that field takes no citations or LaTeX. In that form the abstract has 1,640 characters
+(`wc -m`, no trailing newline), under arXiv's 1,920.
 
-## Where the uncovered combinations went
-
-The eight `UNCOVERED` blocks of the first draft (U1–U8) are gone. Each combination now lands in one
-framing, as checked by the enumeration in `branch-map-v2.md` §6:
-
-| Case | What it was | Now |
-|---|---|---|
-| U1 | H1+H2 pass, links hold, H5 falsified by a control other than the one-epoch diagnostic | B2 (names the control; no one-epoch wording) |
-| U2 | H1+H2 pass, links hold, H5 not supported | B2 (names the control; never "ties") |
-| U3 | L1 indeterminate or undefined somewhere, failing nowhere | B0 |
-| U4 | H1 and/or H2 pass while a link fails | B1 "chain did not hold", B2 or B6, plus the B3 / B4 chain blocks |
-| U5 | links hold everywhere, H1 and H2 both fail | B6, conditional "neither passed and both links held" |
-| U6 | H3 falsified by its ordering clause, not supported, or not estimable | B8 |
-| U7 | H2 underpowered with standard errors inside the planned envelope | B7, conditional "stayed within" |
-| U8 | L1 fails somewhere and L2 fails where L1 held | the B3 and B4 chain blocks together |
-
----
-
-## Word counts (measured)
-
-Measured on 2026-11-30 with an awk word split over the blockquote lines, the same rule as `wc -w`.
-Markers are excluded, and placeholders are counted as written.
-
-Fixed parts: the shared opening has **104 words**, the confirmatory sentence **28** and the release
-sentence **21** (7 when shortened). Blocks: B1 42, with chain held and the held-out confirmation
-passed 29, chain held and the confirmation failed or not run 22, or chain open 18; B2 41, with
-control C6 17; B6 11, with rank only 27, sign only 18, or neither-and-held 15; B7 19, with a cause
-conditional 8 or 15; B3 29, B4 27, B0 15, combined chain block 24; B9 21, B5 21, B8 9.
-
-A script enumerated every assembly the framings allow: which headline, whether B7 can occur
-with it, which chain blocks, and which H3 block. It applied the overflow steps in order. The
-script is `docs/paper/branch-map-v2-evidence/abstract_words.py` (reported in `branch-map-v2.md`
-§6). Re-run on 2026-11-30 after the held-out split (task A4); the archived script knows one
-"chain held" headline, so the row for the held-out-failed block comes from a copy extended by
-that one headline, with nothing else changed. Its output:
-
-| Headline | Assemblies | Smallest (no chain, B7 or H3 block) | Largest as written | Largest after the overflow steps | Steps needed |
-|---|---|---|---|---|---|
-| B1 held, held-out passed | 3 | 224 | 245 | 245 | - |
-| B1 held, held-out failed or not run | 3 | 217 | 238 | 238 | - |
-| B1 open | 21 | 213 | 305 | 249 | -,a,ab,abc,ac |
-| B2 | 24 | 194 | 286 | 250 | -,a,ab |
-| B2 + C6 | 24 | 211 | 303 | 249 | -,ab,abc,ac |
-| B6 rank | 96 | 191 | 317 | 249 | -,a,ab,abc,ac |
-| B6 sign | 24 | 182 | 274 | 247 | -,ab |
-| B6 neither | 84 | 164 | 290 | 249 | -,a,ab |
-| B6 neither, held | 12 | 179 | 234 | 234 | - |
-
-Every assembly fits after the overflow steps; the largest is exactly 250. Steps: "-" = none
-needed; a, b and c as listed under *How to assemble it*. Any edit to a block changes these
-counts, so re-run the script after editing.
+The pre-result word-count table and the enumeration of every possible assembly
+(`docs/paper/branch-map-v2-evidence/abstract_words.py`) are in `6c99ac8`. Its row for "B6
+neither" (without the chain-held conditional) ranged from 164 to 290 words before the overflow
+steps; this assembly, at 248, needed none. A further edit that adds words should re-check the
+250-word budget: two words remain.
 
 ---
 
 ## Why it's written this way
 
-*A note for the investigator, not paper text.*
+*A note for the investigator, not paper text. Written before any result; it explains how the
+pre-result draft was designed, and it is unchanged at M7.*
 
 1. **One opening, layered endings.** The opening holds under every outcome: the problem, the
    theory, the test and the design. The verdict code decides four things independently: the
