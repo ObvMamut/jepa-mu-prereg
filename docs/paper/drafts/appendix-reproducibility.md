@@ -90,10 +90,13 @@ measurement (§D.3.1).
 | Power | mains only. The launch preflight refuses to start a run on battery (PF09) | §D.4 |
 | OS | Void Linux, runit as init, elogind for logins and power keys, kernel 6.18.63_1 | no systemd, so no user services. The queue is a detached user process (§D.4.3) |
 
-The largest peak VRAM of any run so far is **1.832 GiB** (P1). The phase smokes measured
-0.17–1.01 GiB per shape for P2, 0.55–1.64 GiB for P3 and 0.55–1.64 GiB for P4 (Entries 8, 14
-and 15; `results/smoke/p4.json`). Every grid cell therefore trains at the binding batch of 256
-with no gradient accumulation: the micro-batch is 256 in every (cell, arm) pair (Entry 10).
+The largest peak VRAM of any run is **1.846 GiB**, in the P6 anchor finals
+`p6-cifar100-b3-jepa-s0` and `-s1` (`peak_vram_bytes` in each run's `train_summary.json`); the
+largest in the P1 pilot was 1.832 GiB (Entry 8). The phase smokes measured 0.17–1.01 GiB per
+shape for P2, 0.55–1.64 GiB for P3 and for P4, 0.18–1.47 GiB for P5 and 1.02–1.82 GiB for P6
+(Entries 14, 15, 18 and 20; `results/smoke/p2.json` to `p6.json`). Every grid cell therefore
+trains at the binding batch of 256 with no gradient accumulation: the micro-batch is 256 in every
+(cell, arm) pair (Entry 10).
 
 ### D.1.2 The pinned software stack
 
