@@ -29,12 +29,19 @@ decision tree resolved to (results template §11, "the framing the tree resolves
 - Pointers only: `research/question/experiment-design.md` §10 (the risk register) and Methods
   §4.2.5 (the equilibrium readout).
 
-The section has no slot for exploratory analyses E1, E2 or E5 any more: the only one, E1's
-estimate, sat in the dropped B1 block. Their results are in Appendix C.
+The two added passages (D5, D6 below) take their numbers from the same sources:
+- D5 uses the scorecard's H5 table: control C6 has Δρ̂ 0.1866 with a 90% bound of -0.0909; the
+  deciding controls are C1, C2, C3, C5 and C6.
+- D6 uses `results.md`'s Appendix C part:
+  - E1: Δρ̂_E1 -0.0520, with a bound of -0.0682;
+  - E5: the four cells where an Arm S final's checkpoint moves, and reading G's 30 checkpoints and
+    63 runs.
+
+The pre-result draft's only exploratory slot, E1's estimate, sat in the dropped B1 block.
 
 **Framing deviations at assembly.** Four pre-result sentences were false or self-contradictory for
-this outcome. Each was changed minimally to a true sentence, and each awaits the controller's
-ruling (Appendix A.4.7; gate ledger Entry 24):
+this outcome. Each was changed minimally to a true sentence (D1–D4), and two passages were added
+(D5, D6). The controller accepted all six on 2026-12-06 (Appendix A.4.7; gate ledger Entry 24):
 
 1. §6.1: "during the last training phase" became "during phase P4 of the training grid" (P5 and P6
    trained after 30 November).
@@ -46,6 +53,12 @@ ruling (Appendix A.4.7; gate ledger Entry 24):
 4. §6.4, item 4: "It is a statement about the design's resolution" became "It is a statement about
    what the design could score". 19 of 24 cells resolved; H2 failed to score because every
    resolvable cell in each domain had the same sign.
+5. §6.2, added: "The count against the controls", H5's verdict in the branch map's per-control
+   wording, with control C6's point estimate (R-C6), from §5.6. The resolved headline, B6 "if
+   neither", has no H5 sentence of its own.
+6. §6.3, added: "Exploratory analyses (Appendix C)", one paragraph that restates the reading rules
+   `exploratory-plan.md` fixed before any result for E1 (l.245, l.291–296), E5 (l.720–725) and E2
+   (l.401–406), with numbers copied from `results.md`'s Appendix C part.
 
 **How it was assembled.**
 
@@ -57,7 +70,9 @@ ruling (Appendix A.4.7; gate ledger Entry 24):
   3. B7, then B7 "if tabular could not be scored" and B7 "if audio could not be scored";
   4. B3, then B3 "if audio is among the failing domains", B3 "if tabular is among the failing
      domains" and B3 "if anchor OK is false or could not be evaluated";
-  5. B5.
+  5. the added H5 paragraph (D5);
+  6. B5.
+- §6.3 carries the added exploratory paragraph (D6), after the equilibrium-readout paragraph.
 - Dropped as untaken:
   - B1 and its four conditionals;
   - B2 and its five conditionals;
@@ -358,6 +373,13 @@ theory-scoping null, and we report it as H4's verdict only. The anchors also do 
 implementation fault less likely: the evidence for the implementation rests on the oracle
 comparison and the re-implementations alone.
 
+**The count against the controls.** H5, a secondary hypothesis that cannot rescue a failed
+confirmatory family, was falsified: the one-sided 90 % lower bound on |U|'s advantage over each of
+control C1, control C2, control C3, control C5 and control C6 was ≤ 0. Against the one-epoch
+diagnostic, control C6, |U| was ahead at the point estimate (Δρ̂ = 0.1866, one-sided 90 % lower
+bound -0.0909) but was not shown to beat it. As the pre-registration commits for this case, we
+withdraw any "before any training" framing (§5.6).
+
 **The backbone dependence.**
 
 Interactions carried 0.7797 (95% CI [0.3265, 1.0000]) of the benefit's non-seed variance, more
@@ -424,6 +446,20 @@ ways:
 A readout that rescales the predictor to the source's equilibrium scale is reported beside every
 cell (Methods §4.2.5; its correlation with benefit is in Appendix C). It was made an exploratory
 secondary after its values had been seen, so it carries no claim under any outcome.
+
+**Exploratory analyses (Appendix C).** These readings are exploratory: each rule was fixed before
+any result, and none changes a verdict. Exploratory analysis E1 compares |U| with the mode
+dimension under H5's rules, and it reads *ties or is beaten* (Δρ̂_E1 = -0.0520, one-sided 90%
+lower bound -0.0682). The count's ranking of benefit is not separable from the dimension product,
+and we claim no stability content beyond dimension. That reading was fixed by the grid before any
+benefit existed (§6.1). Exploratory analysis E5 re-applied Arm S's frozen stop rule with its
+compute cap reduced by each cell's mask-draw share. Under its realistic reading, an Arm S final's
+checkpoint moves in `jannis__b1`, `pendigits__b1`, `sc35__b1` and `sc35__b2`, and there the
+primary Δ is biased downward, against Arm P, whatever its sign. With the share re-measured on the
+GPU, 30 Arm S primary checkpoints move and 63 runs change their stop epoch or primary checkpoint.
+E5 never changes a verdict and never replaces the primary Δ. Exploratory analysis E2's
+fixed-horizon re-reads of L2 and of the comparison with control C6 are single-seed, descriptive
+reads, and H4's and H5's verdicts stand as computed.
 
 **The count's uncertainty (threat C1).** The filed standard deviation of |U| covers the
 predictor-side Monte Carlo draws only. Exploratory analysis E3 re-drew the data side once. In
@@ -574,9 +610,11 @@ Some future work follows from one outcome only:
     training result, and are in Methods, §7 or `exploratory-plan.md`. Nothing here comes from the
     interim reports. At M7 the placeholders were filled from the final scorecard and §5, copied as
     printed, and the blocks of the outcomes that did not happen were deleted. The text that remains
-    is the pre-result text, apart from four logged deviations (Status note). That is the point of
-    writing every reading before the data: the assembly could only choose among sentences and fill
-    their slots, not write new ones.
+    is the pre-result text, apart from four logged changes and two logged additions, each ruled on
+    by the controller (Status note). That is the point of writing every reading before the data:
+    the assembly could only choose among sentences and fill their slots. Where something new was
+    needed (H5's reading, the exploratory analyses), it was added only on a ruling, in wording
+    taken from the branch map and from rules filed before any result.
 11. **Why some true-but-awkward sentences stayed.** A kept block can carry a sentence that is true
     but was written with another cause in mind. B7's tabular and audio sentences, for example,
     recall risks disclosed before any run (noise, a narrow spread), while H2 here failed to score
