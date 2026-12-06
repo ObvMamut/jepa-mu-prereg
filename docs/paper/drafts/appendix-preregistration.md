@@ -1,6 +1,16 @@
 # Draft — Appendix A: the pre-registration protocol and its audit trail
 
-**Status.** Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and P7
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft (`6c99ac8`), for the
+outcome the scorecard printed (headline B6, with B7, B3 and B5). Apart from §A.4.7, which the
+controller writes, no sentence here depends on the outcome. Its placeholders were filled from
+gate ledger Entry 22 (the fourth push, received 2026-12-03T17:00:37Z, before the final
+scorecard), Entry 17 and the archived activity response it hashes (the `prereg-v1.1` receipt),
+Entry 23 (what is not pushed yet), and a re-run of §A.2.3's checks on 2026-12-06. §A.1.2 gains a
+row for P7, the fourth push and the scorecard. §A.8 now maps every pointer kind the typeset paper
+uses (review M1), and names §7's external-validity threats Z1–Z4. One placeholder remains, for
+the release at submission (D13, not yet ruled): whether the remote is opened (§A.2.4).
+
+*Earlier revisions.* Drafted 2026-11-30, during phase P4 (SpeechCommands). The grid finishes at P6, and P7
 re-evaluates it. A second revision the same day applies referee review r2 (`review-r2.md`, item
 CL2): §A.8 maps the paper's internal pointers to their sources. A third, on 2026-12-03 after the
 P6 gate, adds the P6 smoke defect to §A.4.4 (Entry 20). A fourth, the same day, brings §A.1.2's
@@ -23,7 +33,8 @@ result, and none of the numbers from the two read-only interim reports (§A.5).
 - "prereg §n" is `prereg/preregistration.md` as frozen at `prereg-v1`; "05", "06" are
   `docs/architecture/05-experiments.md` and `06-engineering.md`;
 - "Appendix D" is the reproducibility appendix (compute, environment, determinism, incidents),
-  which this appendix cross-references rather than repeats.
+  which this appendix cross-references rather than repeats;
+- every other pointer kind the paper uses is mapped in §A.8, which is typeset (this note is not).
 
 **Two clocks.** Times written "Z" without a qualifier are UTC by the laptop's clock. The laptop
 has no NTP daemon (Entry 7, item 6). Its offset from GitHub's server clock was measured at the
@@ -93,8 +104,9 @@ cannot contain the hash of the commit that adds it (ledger header, "Hashes").
 | **Amendment 2 approved and filed** | **Entries 17, 18** | **2026-12-01**, approval 08:47:55Z | **`9edd1b3`** (09:01:26Z) | **`prereg-v1.2`**, tag object `c2a2aa0e…`, tagger date 09:01:26Z | **pushed with `main` at `3583f69`; received 09:40:14Z (Entry 18)** |
 | P5 smoke; P5 starts | Entry 18 | 2026-12-01, smoke 09:24:41Z–09:32:57Z at `de92d61`; queue launch 09:33:33Z | `3583f69` (09:33:15Z) | — | `main`'s head in that push, received 09:40:14Z (Entry 18) |
 | **Phase gate P5** | **Entry 19** | **2026-12-02**, ruling ≈ 22:42Z | `aa37131` (22:44:55Z); Entry 18 is `aa89cd8` (22:27:07Z) | — | both ancestors of `e9f3519`, received 2026-12-03T00:14:34Z (Entry 20) |
-| P6 smoke, two attempts; P6 starts | Entry 20 | 2026-12-02 23:08Z, smoke #1 at `e9f3519`, failed; 2026-12-03 00:01:57Z–00:04:39Z, smoke #2 at `dd07d05`; queue launch 00:07:07Z | `417348c` (00:04:52Z), on `p6-run`; entry `6ffce70` (07:14:50Z); both merged into `main` as `728799e` on 2026-12-03 | — | none as of `main` at `02175a0` (2026-12-03): `p6-run` was not pushed (Entry 20), and the last push of `main` had carried `e9f3519` (Entry 20) |
-| **Phase gate P6** | **Entry 21** | **2026-12-03**, ruling ≈ 09:20Z | `dc974bb` (09:22:12Z), on `p6-run`; merged into `main` as `728799e` on 2026-12-03 | — | none as of `main` at `02175a0` (2026-12-03). `[[TBD: the next push's receipt]]` |
+| P6 smoke, two attempts; P6 starts | Entry 20 | 2026-12-02 23:08Z, smoke #1 at `e9f3519`, failed; 2026-12-03 00:01:57Z–00:04:39Z, smoke #2 at `dd07d05`; queue launch 00:07:07Z | `417348c` (00:04:52Z), on `p6-run`; entry `6ffce70` (07:14:50Z); both merged into `main` as `728799e` on 2026-12-03 | — | ancestors of `dc974bb` (`p6-run`) and of `6c99ac8` (`main`), received 2026-12-03T17:00:37Z (Entry 22) |
+| **Phase gate P6** | **Entry 21** | **2026-12-03**, ruling ≈ 09:20Z | `dc974bb` (09:22:12Z), on `p6-run`; merged into `main` as `728799e` on 2026-12-03 | — | pushed as `p6-run` at `dc974bb`, with `main` at `6c99ac8`; received 2026-12-03T17:00:37Z (Entry 22) |
+| **P7; the fourth push; the final scorecard** | **Entry 22** | **2026-12-03**: P7's one CPU row ended at 10:55:07Z, at `02175a0`; the scorecard ran once, 16:55:01–16:58:43Z, at `6c99ac8` | `6c99ac8` (`main` after the P6 gate's merges) | — | **`main` at `6c99ac8` and eight branches, the scripts of exploratory analyses E1, E2 and E5 among them, received 17:00:37Z**; the scorecard started about 22 s later by GitHub's clock (Entry 22) |
 
 The tag messages, verbatim in their first lines (`git show --no-patch prereg-v1 prereg-v1.1`):
 
@@ -116,7 +128,9 @@ A fresh clone *from the remote* at `prereg-v1` then passed the manifest check (1
 full bitwise μ re-run (Entry 6). For `prereg-v1.1`, the receipt is the activity record of the
 `push` to `main` and the `branch_creation` of `phase3-grid`, both at `8578bfd`, which descends from
 `245cfd7` (Entry 14; `git merge-base --is-ancestor 245cfd7 8578bfd`). Its raw responses are not
-archived in the repository. `[[TBD: archive them, or say why they cannot be]]`
+archived in the repository. The activity response that carries both records at 19:50:30Z
+(server) was fetched on 2026-11-30 with that day's push receipt, and it is kept in the
+controller's workspace, which git excludes; Entry 17 records its sha256 (`a870cda6…`).
 
 The scoop sweeps that bracket the grid are part of this record. G4 ran eight fixed arXiv queries
 and filed the exact query strings, their result counts and the sha256 of each raw XML response.
@@ -247,7 +261,7 @@ directory, so the clone's own checkout is not touched. (`git archive <tag> | tar
 the same without registering a worktree.)
 
 ```sh
-# 0. A clone of the released repository.            [[TBD: release URL]]
+# 0. A clone of the released repository (Appendix D.7, step 1).
 git clone <release-url> jepa-mu && cd jepa-mu
 
 # 1. The tags. Each message names its commit, the UTC date and the hashes.
@@ -287,7 +301,11 @@ git worktree remove ../check-v1 && git worktree remove ../check-v11
 
 The second `git log` in step 5 is empty unless a later numbered amendment has been filed, in
 which case it lists exactly that amendment's commit, and the amendment says what it changed.
-`[[TBD: re-run at the release commit]]`
+We re-ran the checks on 2026-12-06 against `6c99ac8`, the commit of the final scorecard, reading
+the tagged trees through git. Both manifests' own hashes equal their tag messages; every line
+checks out (124 for MANIFEST-v1, 138 for MANIFEST-v1.1, and 135, 45, 45, 135 and 6 for the P2–P6
+config manifests); no v1 line changed; the first `git log` in step 5 is empty, and the second
+lists only `9edd1b3`, amendment 2 (§A.1.2).
 
 *Why step 3 hashes the manifest before checking it.* `sha256sum -c` alone shows only that the
 files match *a* manifest. Comparing the manifest's own hash with the tag message, and with the copy
@@ -323,7 +341,7 @@ the investigator may want a short correction entry that names these two completi
 - **They prove *when*, only up to GitHub's word.** The receipts are GitHub's own timestamps,
   copied into the repository by the project. The remote is private, so no outsider can query it
   now, and GitHub's short-lived event lists cannot be re-fetched later (prereg §2).
-  `[[TBD: whether the remote is opened at submission]]`
+  `[[TBD: whether the remote is opened at submission (D13, not yet ruled)]]`
 - **They cannot prove a negative.** That no GPU run preceded `prereg-v1`, and no grid run preceded
   `prereg-v1.1`, rests on the project's records: the budget ledger, the GPU logs, the environment
   baselines and the queue consoles (§A.1.4).
@@ -332,12 +350,13 @@ the investigator may want a short correction entry that names these two completi
   after its smoke has passed at that exact commit, and the queue halts if `HEAD` moves (Entry 14;
   Appendix D.1.5). A fix to training code mid-grid is an amendment (05 §4.4; §A.4.5).
 - **External timestamps arrive in batches, at the pushes.** After the amendment push (`8578bfd`)
-  the next three pushes were received on 2026-11-30 at 12:25:39Z, on 2026-12-01 at 09:40:14Z and
-  on 2026-12-03 at 00:14:34Z (Entries 17, 18, 20; §A.1.2). Between pushes, an entry is attested
-  by local git only. The P2 and P3 gate entries had no external timestamp for more than eight
-  days. As of `main` at `02175a0` (2026-12-03), Entries 20 and 21, made on `p6-run` and merged
-  into `main` as `728799e`, had none either, since the last push of `main` had carried
-  `e9f3519` (Entry 20). `[[TBD: the last push and its receipt before submission]]`
+  the next four pushes were received on 2026-11-30 at 12:25:39Z, on 2026-12-01 at 09:40:14Z, on
+  2026-12-03 at 00:14:34Z and on 2026-12-03 at 17:00:37Z (Entries 17, 18, 20, 22; §A.1.2).
+  Between pushes, an entry is attested by local git only. The P2 and P3 gate entries had no
+  external timestamp for more than eight days. Entries 20 and 21, made on `p6-run` and merged
+  into `main` as `728799e`, received theirs with the fourth push, which carried `main` at
+  `6c99ac8` and `p6-run` at `dc974bb` (Entry 22). No commit after `6c99ac8` has been pushed yet,
+  Entries 22 and 23 included (Entry 23).
 
 ---
 
@@ -787,28 +806,37 @@ frozen at that tag (commit `8051120`); "at `prereg-v1.1`" means as frozen at the
 | Pointer | What it names | Where it lives |
 |---|---|---|
 | "01" … "07", with "§n" | the seven design specifications | `docs/architecture/01-model.md` … `07-mu-estimator.md`, at `prereg-v1` |
-| "07 D*n*" | decision D*n* of the μ-estimator specification, D1–D15 | `07-mu-estimator.md` §4 |
+| "07 D*n*", "07 R*n*" | decision D*n* of the μ-estimator specification, D1–D15, or an item R*n* resolved inside one (R5 sits in D5) | `07-mu-estimator.md` §4 |
 | "07 App. A", "07 App. B" | its data-free sanity check, and its oracle numbers | `07-mu-estimator.md`, appendices A and B |
 | "07 Flag *n*", "06 Flag *n*" | an item a specification flagged for the red-team review | the "Flags" section at the end of each specification |
 | "scope risk *n*" | a scope risk recorded under 07 D9 | `07-mu-estimator.md` §4, D9 |
 | "02 A*n*", "closure register A*n*" | a pre-freeze work order of class A, and where it was applied | `docs/superpowers/phase2-prep/closure-register.md` §3; the spec named before it |
-| "05 R*n*" | a Phase 2 plan ruling, recorded in the experiments specification | `05-experiments.md`, at the line citing it |
+| "05 R*n*", "02 R*n*", "plan ruling R*n*" | a Phase 2 plan ruling, recorded in the specification it changed | `05-experiments.md` or `02-training.md`, at the line citing it |
+| "99 §*n*", "red-team ruling *n*" | the red-team audit of the specifications; a ruling is one of the numbered issues it found and fixed | `docs/architecture/99-redteam-report.md`: the numbered issues in §2; §10 holds the Phase 3 findings, added after the freeze |
 | "G1" … "G4" | the design gates | `05-experiments.md` §1.2 and §4 |
 | ladder items, "L0-A" … "L2-C" | the degradation ladder and its levels | `05-experiments.md` §5.6; the frozen order in prereg §12.2 |
 | "SC-A", "SC-B", "SC-C" | the SpeechCommands variants that nest inside each ladder level | prereg §12.2; amendment 1 |
 | "prereg §*n*", "prereg §*n* H*k*" | a section of the pre-registration | `prereg/preregistration.md`, at `prereg-v1` |
-| "closure Q*n*" | the investigator's answer to pre-freeze closure question Q*n* (Q1–Q8) | prereg §16.2 |
+| "closure Q*n*", "Q*n* gloss" | the investigator's answer to pre-freeze closure question Q*n* (Q1–Q8), and the gloss written into the hypothesis it reads | prereg §16.2; the glosses in prereg §5 |
+| "closure register D*n*" | a class D item of the closure register: work deferred past the freeze | `docs/superpowers/phase2-prep/closure-register.md` §5 |
 | "R-a" | a controller ruling on the H5 clauses, which reads the investigator's Q6 answer | prereg §5 (H5, the glosses after Q6) and §15 part C |
 | "amendment 1" | the grid freeze | `prereg/amendment-1-g3-grid-freeze.md`, at `prereg-v1.1` |
 | "RD-A*n*" … "RD-D*n*" | one of the 30 readings filed with amendment 1, each implemented with no switch | amendment 1, "Readings"; the same text is `analysis.frozen.READINGS` in the frozen code |
 | "Entry *n*" | gate-ledger entry *n* | `results/gate-ledger.md`, append-only |
+| "D*n*" alone, mostly with an Entry | a ruling of the investigator: D1–D27 are the P4 gate page's questions, ruled in Call 1 (2026-11-30) and Calls A–C (2026-12-01), with D13 left for submission; D28 was ruled at the P5 gate | Entry 17 (D1–D27; the questions are §2 of `docs/paper/drafts/reports/2026-11-30-p4-gate-decision-page.md`) and Entry 19 (D28) |
+| "ruling A3", "B3", "C4", "ADJ-1b"; "code note A*n*"; "N*n*" | a controller ruling on the analysis code, a code note, or an open item (N1–N5) | Appendix A.10.2; the investigator confirmed the rulings at the P4 gate (D6–D9 and D17, Entry 17); N3's report is `docs/paper/drafts/reports/2026-11-30-n3-matching-bias-report.md` |
 | "PF01" … "PF11" (and "PF07b") | a check of the launch preflight | Appendix D.1.5 |
 | "RQ:*n*", "pr:*n*" | line *n* of the research question, or of the pre-registration | `research/question/research-question.md`, `prereg/preregistration.md`, both at `prereg-v1` |
+| "am1:*n*" | line *n* of amendment 1 | `prereg/amendment-1-g3-grid-freeze.md`, at `prereg-v1.1` |
 | "experiment-design §*n*", "decision memo" | the planning documents that preceded the specifications | `research/question/experiment-design.md`, `decision-memo.md` |
-| "E1" … "E4" in Methods | an exploratory analysis declared before any final result | `docs/paper/exploratory-plan.md` |
+| "constraints" | the hardware feasibility rubric every design choice was checked against | `research/constraints.md` |
+| "outline §*n*", "outline item *n*", "outline §4, B*n*" | the paper's outline, written before the experiments: §4 sets out the claims under each outcome branch, §7 numbers the threats it planned | `docs/paper/outline.md` |
+| "r2 W*n*", "r2 F*n*" | an item of the referee review r2 of the drafts: a methodological weakness (W) or a finding on fidelity to the pre-registration (F) | `docs/paper/drafts/review-r2.md`, §6 (W) and §3 (F) |
+| "digest B G*n*", "digest B T*n*" | a gap (G) or a test case (T) in the Phase 3 preparation digest of the analysis code | `docs/superpowers/phase3-prep/digests/B-analysis.md`, §4 (gaps) and §6 (test cases) |
+| "exploratory analysis E1" … "E5" | an exploratory analysis declared before any final result (E5 added on 2026-11-30 and ruled in at the P4 gate, D19) | `docs/paper/exploratory-plan.md` |
 
 Two families of labels reuse letters. H5's controls are C1–C6, while the threats of §7 are
-labelled C1–C7 and E1–E4; §7 writes the controls as "control C*n*" and the analyses as
+labelled C1–C7 and Z1–Z4; §7 writes the controls as "control C*n*" and the analyses as
 "exploratory analysis E*n*". The backbone families are B1–B3, while the outline's outcome
 branches are also numbered from B1; the paper names a branch by its verdicts, not by its number.
 
