@@ -60,7 +60,7 @@
   width=0.27\linewidth, height=4.4cm,
   legend style={at={(0,-0.32)}, anchor=north west, /tikz/every even column/.append style={column sep=8pt}},
   legend columns=3]
-\nextgroupplot[title={Time series}, xlabel={$\mu$ count}, xmode=log, log ticks with fixed point, xtick={10000.0,100000.0}, ylabel={$d$ (pooled-SD units)}]
+\nextgroupplot[title={Time series}, xlabel={count $|U|$}, xmode=log, log ticks with fixed point, xtick={10000.0,100000.0}, ylabel={$d$ (pooled-SD units)}]
 \addlegendimage{jf dot}\addlegendentry{cell, 95\% CI}
 \addlegendimage{jf flagged}\addlegendentry{flagged Arm P run}
 \addlegendimage{jf hollow}\addlegendentry{incomplete (out of the ranks)}
@@ -77,7 +77,7 @@
 \addplot[forget plot, jf flagged, y filter/.expression={(\thisrow{panel}==0 && \thisrow{complete}==1 && \thisrow{flagged}==1 && \thisrow{d_unbounded}!=0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, only marks, mark=none, nodes near coords={$d = +\infty$ (G10)}, every node near coord/.style={anchor=west, xshift=2pt, font=\tiny, text=jfInkTwo}, y filter/.expression={(\thisrow{panel}==0 && \thisrow{complete}==1 && \thisrow{d_unbounded}>0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, only marks, mark=none, nodes near coords={$d = -\infty$ (G10)}, every node near coord/.style={anchor=west, xshift=2pt, font=\tiny, text=jfInkTwo}, y filter/.expression={(\thisrow{panel}==0 && \thisrow{complete}==1 && \thisrow{d_unbounded}<0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
-\nextgroupplot[title={Audio}, xlabel={$\mu$ count}, xmode=log, log ticks with fixed point, xtick={100000.0,200000.0}]
+\nextgroupplot[title={Audio}, xlabel={count $|U|$}, xmode=log, log ticks with fixed point, xtick={100000.0,200000.0}]
 \jfhline{jf zero}{0}
 \addplot[forget plot, draw=none, mark=none, y filter/.expression={(\thisrow{panel}==1) ? y : nan}] table[x=mu, y expr=0] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, jf dot, jf yci, y filter/.expression={(\thisrow{panel}==1 && \thisrow{complete}==1 && \thisrow{flagged}==0 && \thisrow{d_unbounded}==0) ? y : nan}]
@@ -91,7 +91,7 @@
 \addplot[forget plot, jf flagged, y filter/.expression={(\thisrow{panel}==1 && \thisrow{complete}==1 && \thisrow{flagged}==1 && \thisrow{d_unbounded}!=0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, only marks, mark=none, nodes near coords={$d = +\infty$ (G10)}, every node near coord/.style={anchor=west, xshift=2pt, font=\tiny, text=jfInkTwo}, y filter/.expression={(\thisrow{panel}==1 && \thisrow{complete}==1 && \thisrow{d_unbounded}>0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, only marks, mark=none, nodes near coords={$d = -\infty$ (G10)}, every node near coord/.style={anchor=west, xshift=2pt, font=\tiny, text=jfInkTwo}, y filter/.expression={(\thisrow{panel}==1 && \thisrow{complete}==1 && \thisrow{d_unbounded}<0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
-\nextgroupplot[title={Tabular}, xlabel={$\mu$ count}, xmode=log, log ticks with fixed point, xtick={3000.0,10000.0}]
+\nextgroupplot[title={Tabular}, xlabel={count $|U|$}, xmode=log, log ticks with fixed point, xtick={3000.0,10000.0}]
 \jfhline{jf zero}{0}
 \addplot[forget plot, draw=none, mark=none, y filter/.expression={(\thisrow{panel}==2) ? y : nan}] table[x=mu, y expr=0] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, jf dot, jf yci, y filter/.expression={(\thisrow{panel}==2 && \thisrow{complete}==1 && \thisrow{flagged}==0 && \thisrow{d_unbounded}==0) ? y : nan}]

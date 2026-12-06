@@ -1479,7 +1479,7 @@ def _f3_tex(ex: Exports, marks: Table, summary: Table | None) -> Figure:
         fin = r" && \thisrow{d_unbounded}==0"
         log_mu = _mu_axis([r["mu"] for r in recs if r["panel"] == i]) if _mu_axis(every_mu) else ""
         panels.append(
-            rf"""\nextgroupplot[title={{{DOMAIN_NAME[dom]}}}, xlabel={{$\mu$ count}}{log_mu}{", ylabel={$d$ (pooled-SD units)}" if first else ""}]
+            rf"""\nextgroupplot[title={{{DOMAIN_NAME[dom]}}}, xlabel={{count $|U|$}}{log_mu}{", ylabel={$d$ (pooled-SD units)}" if first else ""}]
 {legend}\jfhline{{jf zero}}{{0}}
 {_zero_row("mu", data, sel)}\addplot[forget plot, jf dot, jf yci, {_filter(sel + r" && \thisrow{complete}==1 && \thisrow{flagged}==0" + fin)}]
   table[x=mu, y=d, {_yci("d_ci_lo", "d_ci_hi", "d")}] {data};
@@ -1699,12 +1699,12 @@ def _f5_tex(ex: Exports, marks: Table, links: Table | None) -> Figure:
 
     for i, dom in enumerate(DOMAIN_ORDER):
         panels.append(
-            rf"""\nextgroupplot[title={{{title(DOMAIN_NAME[dom], dom, "L1")}}}, xlabel={{$\mu$ count}}{mu_axis(i)}{", ylabel={early-rank slope}" if i == 0 else ""}]
+            rf"""\nextgroupplot[title={{{title(DOMAIN_NAME[dom], dom, "L1")}}}, xlabel={{count $|U|$}}{mu_axis(i)}{", ylabel={early-rank slope}" if i == 0 else ""}]
 {cells(rf"\thisrow{{panel}}=={i}", "mu", "early_rank_slope")}"""
         )
     if has_anchor:
         panels.append(
-            rf"""\nextgroupplot[title={{Anchors (context)}}, xlabel={{$\mu$ count}}{mu_axis(ANCHOR_PANEL)}]
+            rf"""\nextgroupplot[title={{Anchors (context)}}, xlabel={{count $|U|$}}{mu_axis(ANCHOR_PANEL)}]
 \addplot[forget plot, only marks, mark=diamond*, mark size=2.6pt, mark options={{fill=jfOrange, draw=white}},
   point meta=explicit symbolic, nodes near coords, every node near coord/.style={{anchor=west, font=\scriptsize, text=jfInk}},
   {_filter(rf"\thisrow{{panel}}=={ANCHOR_PANEL}")}] table[x=mu, y=early_rank_slope, meta=backbone] {data};
