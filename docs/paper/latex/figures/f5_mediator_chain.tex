@@ -115,7 +115,7 @@
   major tick length=0pt, y dir=reverse, xmin=-0.3, xmax=2.7, ymin=-0.6, ymax=3.5,
   xtick={0,1,2}, xticklabels={{Time series},{Audio},{Tabular}}, xticklabel pos=upper,
   x tick label style={anchor=south west, xshift=-4pt, font=\scriptsize, text=jfInk},
-  ytick={0,1,2,3}, yticklabels={{L1 ($\mu$ $\rightarrow$ slope)},{L2 (slope $\rightarrow$ $d$)},{mediation},{localizing call}},
+  ytick={0,1,2,3}, yticklabels={{L1 ($|U|$ $\rightarrow$ slope)},{L2 (slope $\rightarrow$ $d$)},{mediation},{localizing call}},
   title={H4 readings per domain}]
 \addplot[forget plot, only marks, mark size=2.6pt, mark=*, mark options={fill=jfGood, draw=white}, y filter/.expression={(\thisrow{status_code}==0) ? y : nan}] table[x=col, y=row] {\jepafigdir/f5_links.csv};
 \addplot[forget plot, only marks, mark size=2.6pt, mark=*, mark options={fill=jfBad, draw=white}, y filter/.expression={(\thisrow{status_code}==1) ? y : nan}] table[x=col, y=row] {\jepafigdir/f5_links.csv};

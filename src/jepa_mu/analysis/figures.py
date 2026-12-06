@@ -1495,7 +1495,7 @@ def _f3_tex(ex: Exports, marks: Table, summary: Table | None) -> Figure:
         tables.append(summary)
         s = _src(summary.name)
         panels.append(
-            rf"""\nextgroupplot[title={{Spearman $\rho(\mu, d)$}}, y dir=reverse, xmin=-1.1, xmax=1.1,
+            rf"""\nextgroupplot[title={{Spearman $\rho(|U|, d)$}}, y dir=reverse, xmin=-1.1, xmax=1.1,
   ymin=-0.6, ymax={_num(len(DOMAIN_ORDER) + 0.5)}, xtick={{-1,-0.5,0,0.5,1}}, xticklabels={{$-1$,,0,,1}},
   ytick={{{_ticks(range(len(DOMAIN_ORDER) + 1))}}}, axis y line*=right,
   yticklabels={{{_labels([DOMAIN_NAME[d] for d in DOMAIN_ORDER] + ["Pooled"])}}}, xlabel={{$\rho$}}]
@@ -1757,7 +1757,7 @@ def _f5_tex(ex: Exports, marks: Table, links: Table | None) -> Figure:
   major tick length=0pt, y dir=reverse, xmin=-0.3, xmax=2.7, ymin=-0.6, ymax=3.5,
   xtick={{0,1,2}}, xticklabels={{{_labels([DOMAIN_NAME[d] for d in DOMAIN_ORDER])}}}, xticklabel pos=upper,
   x tick label style={{anchor=south west, xshift=-4pt, font=\scriptsize, text=jfInk}},
-  ytick={{0,1,2,3}}, yticklabels={{{{L1 ($\mu$ $\rightarrow$ slope)}},{{L2 (slope $\rightarrow$ $d$)}},{{mediation}},{{localizing call}}}},
+  ytick={{0,1,2,3}}, yticklabels={{{{L1 ($|U|$ $\rightarrow$ slope)}},{{L2 (slope $\rightarrow$ $d$)}},{{mediation}},{{localizing call}}}},
   title={{H4 readings per domain}}]
 {dots}\addplot[forget plot, only marks, mark=none, point meta=explicit symbolic, nodes near coords,
   every node near coord/.style={{anchor=west, xshift=4pt, font=\scriptsize, text=jfInk}}] table[x=col, y=row, meta=status] {s};

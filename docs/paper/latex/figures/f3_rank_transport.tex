@@ -105,7 +105,7 @@
 \addplot[forget plot, jf flagged, y filter/.expression={(\thisrow{panel}==2 && \thisrow{complete}==1 && \thisrow{flagged}==1 && \thisrow{d_unbounded}!=0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, only marks, mark=none, nodes near coords={$d = +\infty$ (G10)}, every node near coord/.style={anchor=west, xshift=2pt, font=\tiny, text=jfInkTwo}, y filter/.expression={(\thisrow{panel}==2 && \thisrow{complete}==1 && \thisrow{d_unbounded}>0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
 \addplot[forget plot, only marks, mark=none, nodes near coords={$d = -\infty$ (G10)}, every node near coord/.style={anchor=west, xshift=2pt, font=\tiny, text=jfInkTwo}, y filter/.expression={(\thisrow{panel}==2 && \thisrow{complete}==1 && \thisrow{d_unbounded}<0) ? y : nan}] table[x=mu, y=d_edge] {\jepafigdir/f3_rank_transport.csv};
-\nextgroupplot[title={Spearman $\rho(\mu, d)$}, y dir=reverse, xmin=-1.1, xmax=1.1,
+\nextgroupplot[title={Spearman $\rho(|U|, d)$}, y dir=reverse, xmin=-1.1, xmax=1.1,
   ymin=-0.6, ymax=3.5, xtick={-1,-0.5,0,0.5,1}, xticklabels={$-1$,,0,,1},
   ytick={0.0,1.0,2.0,3.0}, axis y line*=right,
   yticklabels={{Time series},{Audio},{Tabular},{Pooled}}, xlabel={$\rho$}]
