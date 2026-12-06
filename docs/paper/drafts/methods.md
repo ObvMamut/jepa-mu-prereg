@@ -237,7 +237,8 @@ decays about as fast as $i^{-2}$; 58 of 108 synthetic cells reach a saturated fr
 least 0.99. Near saturation the count is essentially (valid data modes) × (valid predictor
 modes): it measures dimensions, not stability. P0 answered whether real spectra put primary cells
 there, before the freeze (prereg §7, §13). Ten of the 24 primary cells are saturated
-($f \ge 0.99$): all six audio cells, the three ElectricDevices cells and `forda__b2`. No tabular
+($f \ge 0.99$): all six audio cells, the three ElectricDevices cells and FordA with the
+convolutional network (`forda__b2`; §4.1.1 defines the cell identifiers). No tabular
 cell is (the tabular maximum is 0.9897), and the primary fractions span 0.7065 to 1. Within each
 domain the count orders the primary cells almost exactly as the number of valid pairs does:
 Spearman($\lvert U\rvert$, $n_{\mathrm{data}} n_{\mathrm{pred}}$) is 1.000, 0.956 and 0.996 for
