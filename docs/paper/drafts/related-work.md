@@ -1,9 +1,17 @@
 # Draft — §2 Related work
 
-**Status.** Drafted 2026-11-18, before the gate-1 freeze, when μ had not been computed on any
-real dataset and no training run had taken place. Revised 2026-11-30 (next paragraph). It
-positions the study and reports no result of ours. Its one placeholder, `[TBD-FREEZE: …]` in
-§2.6, is now filled from Methods §4.7.6.
+**Status.** Assembled at M7 on 2026-12-06 from the pre-result draft pushed at `6c99ac8`, for the
+framing the decision tree resolved to (B6 as the headline, B7, B3 in all three domains, and B5;
+results template §11). The section positions the study and reports no result of ours, so it
+carries no branch blocks and none was kept or dropped. Its last placeholder, the section of
+arXiv:2609.32481 that reports the GPU-type difference (§2.5), is filled from the paper's full
+text (arXiv HTML of v1), fetched and read on 2026-12-06: §4 ("Images") and Appendix N
+("Hardware"). Three bare control labels now read "control C2" and "control C6". The M7 report
+lists every change: `.superpowers/sdd/2026-11-19-phase3-grid-stack/task-M7-METH-report.md`.
+
+*History.* Drafted 2026-11-18, before the gate-1 freeze, when μ had not been computed on any
+real dataset and no training run had taken place. Revised 2026-11-30 (next paragraph). Its
+first placeholder, the freeze details in §2.6, was filled from Methods §4.7.6.
 
 **Revision of 2026-11-30.** This revision weighs the literature addendum of that date
 (`related-work-addendum-2026-11-30.md`) item by item and integrates the items that sharpen the
@@ -234,7 +242,7 @@ constraining the encoder directly lowered the collapse rate over ten seeds from 
 After one epoch, encoder effective rank was 3.4 to 6.4 times the baseline's
 [arXiv:2611.21596†, `sun2026sadl`]. The paper proposes a loss, not a predictor, and its
 mechanism concerns regularisers placed after a projector, not the EMA teacher we test. It does,
-however, read effective rank after one epoch, the horizon of our C6 control. Collapse on
+however, read effective rank after one epoch, the horizon of our control C6. Collapse on
 transplant also occurs in our recipe class. When I-JEPA and V-JEPA 2 were adapted to
 handwriting lines, read as one-dimensional sequences of vertical patches, both collapsed early
 in training unless their EMA targets were instance-normalised per patch
@@ -346,8 +354,8 @@ pretraining data, not pretraining against none. This literature constrains us in
 two ways. It is why effective rank appears in our design only as a mediator, read in both
 directions and never as an endpoint. And it supplies our strongest trivial baselines. Our
 control C3 is the IdEst estimator, chosen because the comparative study found intrinsic
-dimension the most reliable. C2 is a spectral-decay slope of the raw data, with its fitting
-range pinned in advance. C6, a one-epoch effective-rank slope, is the cheapest
+dimension the most reliable. Control C2 is a spectral-decay slope of the raw data, with its fitting
+range pinned in advance. Control C6, a one-epoch effective-rank slope, is the cheapest
 post-initialisation competitor, and it is the one that tests our "before any training"
 headline.
 
@@ -409,9 +417,9 @@ for planning [arXiv:2610.19375, `cheung2026one`]. An independent reproduction of
 trained on roughly 25 US dollars of rented compute and evaluated entirely on one laptop CPU, found that
 the outcome hinged on four undocumented evaluation conventions that appear in no released
 configuration file [arXiv:2608.10145, `singh2026evaluation`]. The mask-recoverability study
-compares its masks on the same kind of GPU, and by the survey's full-text read it reports
-differences of up to four points between GPU types for identical configurations
-[arXiv:2609.32481, `xie2026jepa`] `[[TBD: pin the section at submission]]`. Hardware
+compares its masks on the same kind of GPU, and in its full text it reports differences of up
+to four points between GPU types for identical configurations
+[arXiv:2609.32481, `xie2026jepa`, §4 and Appendix N]. Hardware
 sensitivity of this kind is one reason our μ pipeline is CPU-only, float64 and bit-reproducible
 on its own machine.
 
