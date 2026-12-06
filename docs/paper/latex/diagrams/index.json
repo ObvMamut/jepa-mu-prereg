@@ -1,0 +1,96 @@
+{
+  "about": "Written by render_diagrams.py. build.py typesets diagrams/<pdf> in place of a mermaid block only when sha256 (of the block's body, the lines between its fences joined by newlines) matches; line is the block's line at render time. Each was rendered with mermaid_config plus its wrapping_width (flowchart and state).",
+  "mermaid_cli": "12.2.0",
+  "mermaid": "12.4.1",
+  "browser": "Chromium 157.0.8103.50",
+  "mermaid_config": {
+    "theme": "neutral",
+    "look": "classic",
+    "fontFamily": "\"DejaVu Sans\", sans-serif",
+    "themeVariables": {
+      "fontFamily": "\"DejaVu Sans\", sans-serif"
+    },
+    "deterministicIds": true,
+    "flowchart": {
+      "useMaxWidth": false,
+      "nodeSpacing": 15,
+      "rankSpacing": 20,
+      "padding": 5
+    },
+    "state": {
+      "useMaxWidth": false
+    },
+    "gantt": {
+      "useMaxWidth": false,
+      "fontSize": 13,
+      "sectionFontSize": 13,
+      "tickInterval": "12hour"
+    }
+  },
+  "diagrams": {
+    "introduction-1.pdf": {
+      "draft": "docs/paper/drafts/introduction.md",
+      "line": 297,
+      "kind": "flowchart",
+      "title": "Figure F1, the design and its timeline",
+      "wrapping_width": 120,
+      "sha256": "63ca9af3f2da28d81d8d65787e1339444d9e76895570297d4fe016e31deebac2"
+    },
+    "methods-1.pdf": {
+      "draft": "docs/paper/drafts/methods.md",
+      "line": 392,
+      "kind": "flowchart",
+      "title": "The frozen mu pipeline",
+      "wrapping_width": 120,
+      "sha256": "ef104abe6505b8bc62a1b321f0202805243ac432d726bbd6755b0c66583658bc"
+    },
+    "methods-2.pdf": {
+      "draft": "docs/paper/drafts/methods.md",
+      "line": 920,
+      "kind": "flowchart",
+      "title": "The order of runs inside one grid cell",
+      "wrapping_width": 120,
+      "sha256": "a851fc82e5e1f68c184f7b8c3f3dfa7f8c492c84e6e92b4b408d5da1c040cb03"
+    },
+    "threats-to-validity-1.pdf": {
+      "draft": "docs/paper/drafts/threats-to-validity.md",
+      "line": 387,
+      "kind": "flowchart",
+      "title": "Where a time-series run is read, relative to its learning-rate schedule",
+      "wrapping_width": 120,
+      "sha256": "237450868c1d32395ad22474e167d2c4f5c89d87a7453f4c09aad818dd1bda25"
+    },
+    "appendix-preregistration-1.pdf": {
+      "draft": "docs/paper/drafts/appendix-preregistration.md",
+      "line": 144,
+      "kind": "gantt",
+      "title": "Freezes, receipts and grid phases, 18 to 22 November 2026",
+      "wrapping_width": 120,
+      "sha256": "50de7c56b29bbaf7f205dc001a5f534875667590b5d60b5c478ae0a4192a25b1"
+    },
+    "appendix-preregistration-2.pdf": {
+      "draft": "docs/paper/drafts/appendix-preregistration.md",
+      "line": 204,
+      "kind": "flowchart",
+      "title": "How the two freezes certify themselves",
+      "wrapping_width": 400,
+      "sha256": "e0f0fa081a3a087d4cf1eee8ece59f558576c769e0da6c58936da07aad8c0fca"
+    },
+    "appendix-reproducibility-1.pdf": {
+      "draft": "docs/paper/drafts/appendix-reproducibility.md",
+      "line": 52,
+      "kind": "flowchart",
+      "title": "The gate sequence of the study",
+      "wrapping_width": 120,
+      "sha256": "4cd876e262104ec5ff8bb3c47e3eeb01307fa26c031cb7124cc7df7764f3aaba"
+    },
+    "appendix-reproducibility-2.pdf": {
+      "draft": "docs/paper/drafts/appendix-reproducibility.md",
+      "line": 637,
+      "kind": "stateDiagram-v2",
+      "title": "A queue row's lifecycle, with the study's real interruptions",
+      "wrapping_width": 400,
+      "sha256": "c475e45730dfdb0eaf91a6a63062b3f889f9a148e55a04d571a9fe2debbc8447"
+    }
+  }
+}

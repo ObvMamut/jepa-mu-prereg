@@ -15,6 +15,11 @@ are every other alternative and every marker. The title is T1, as under every ou
 says what each appendix holds: Appendix B, the per-cell benefit table, was added, and Appendix A
 documents the pre-registration and both amendments rather than reproducing its text.
 
+*M7 diagrams* (2026-12-06, task M7-DIAG). Figure 1 is typeset as Figure F1 from its mermaid
+source (`docs/paper/latex/diagrams/`): its heading now names the figure, a caption paragraph
+follows the diagram, the text cites "(Figure F1)", and the diagram's accessibility title no
+longer calls it a draft.
+
 **Where the numbers come from.**
 
 - The verdicts, H2's counts and H3's interaction share with its CI: `results/scorecard.md` (the
@@ -33,7 +38,7 @@ documents the pre-registration and both amendments rather than reproducing its t
   `results/benefit.csv` `arm_r_n`), plus P1's 59 (the 51 p1a and 8 p1b training configs, Entry 8):
   366 − 72 + 59 = 353. Smoke-test runs are not counted; the LR sweep points and the anchor runs
   are.
-- The end of P2–P7 in Figure 1: P7 ran on 2026-12-03 (Entry 22).
+- The end of P2–P7 in Figure F1: P7 ran on 2026-12-03 (Entry 22).
 
 **Changed beyond filling** (framing deviations, accepted or ordered by the controller's rulings of
 2026-12-06; logged in `task-M7-FRONT-report.md`, recorded in Appendix A.4.7 and gate ledger
@@ -174,7 +179,7 @@ evidence about the theory's extension and about our estimator, which the design 
 (§7.2, threat C1). It is not a refutation of the theory in its home regime. The mediator chain
 says which link failed, not why.
 
-The test is pre-registered, falsifiable and cheap (Figure 1). The grid crosses three backbone
+The test is pre-registered, falsifiable and cheap (Figure F1). The grid crosses three backbone
 families with eight datasets in three domains, for 24 cells. The families are a Transformer, a
 convolutional network and an MLP-Mixer, each a complete pinned recipe of 4–6M parameters. The
 datasets are FordA, ElectricDevices and PenDigits (time-series classification), SpeechCommands
@@ -287,11 +292,11 @@ with its hashes, timestamps and amendments; Appendix B tabulates every cell's be
 holds the secondary, exploratory and context outputs, and Appendix D the compute, environment,
 determinism and incident record, with what a reader needs to re-run the study.
 
-### Figure 1 (draft schematic; the typeset figure is drawn at M7)
+### Figure F1: The design and its timeline
 
 ```mermaid
 flowchart TB
-    accTitle: Figure 1 draft, the design and its timeline
+    accTitle: Figure F1, the design and its timeline
     accDescr: Top, the design. Before any training, on the CPU, the training data with its mask distribution and the predictor's initialisation distribution give mu for every cell. Link L1 goes from mu to the realised early rank logged in every pretraining run, and link L2 from that rank to the benefit, the frozen-probe accuracy of the JEPA arm minus that of the matched scratch arm. H1 and H2 test the direct prediction from mu to benefit. Bottom, the timeline. The P0 mu run and the gate-1 freeze on 18 November 2026 come before the first GPU training run on 19 November; the pilot, gate 2, gate 3 with amendment 1, and gate 4 come before the first grid run on 20 November.
 
     subgraph design["The design"]
@@ -322,6 +327,17 @@ flowchart TB
     class B out
     class T1,T3 gate
 ```
+
+*Figure F1.* Top, the design: before any training, on the CPU, the training split with its
+mask distribution and the predictor's initialisation distribution give μ for every cell as an
+unstable-mode count; link L1 runs from μ to the early rank realised in every pretraining run,
+link L2 runs from that rank to the benefit (the frozen-probe accuracy of the JEPA arm minus
+that of the scratch arm), and the dotted arrow is the direct prediction from μ to the benefit,
+which H1 tests by rank and H2 by sign. Bottom, the timeline (UTC): the P0 μ run and the gate-1
+freeze (prereg-v1) on 18 November 2026 come before the first GPU training run, the P1 pilot,
+on 19 November; gates 2, 3 and 4 and amendment 1 (prereg-v1.1) come before the first grid run
+on 20 November; and phases P2–P7 ran from 20 November to 3 December. Blue marks work on the
+CPU, green work on the GPU, yellow the gates and red the outcome measured.
 
 ---
 

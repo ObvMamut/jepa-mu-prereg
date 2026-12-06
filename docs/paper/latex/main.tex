@@ -27,6 +27,7 @@
 \usepackage{amsmath,amssymb}
 \usepackage{longtable,booktabs,array,calc}
 \usepackage{graphicx}
+\usepackage[export]{adjustbox}% max width / max totalheight keys for \includegraphics
 \usepackage{xcolor}
 
 % ---------------------------------------------------------- figures (pgfplots)
@@ -56,6 +57,14 @@
 \patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
 \makeatother
 \setlength{\LTcapwidth}{\linewidth}% table captions as wide as the text
+% \uncaptionedtable, which build.py puts before every table without a caption: longtable
+% steps the table counter for each table, so an uncaptioned one would take a number and
+% every later "Table n" of the drafts would print one too high. It gives the number back
+% (globally) and, inside the table's group, names the table's hyperref anchor apart, so it
+% never shares one with the captioned table that takes the number next.
+\newcounter{uncaptionedtable}
+\newcommand{\uncaptionedtable}{\addtocounter{table}{-1}\stepcounter{uncaptionedtable}%
+  \renewcommand{\theHtable}{uncaptioned.\arabic{uncaptionedtable}}}
 \usepackage{soul}% \st{} for ~~strikeout~~
 \usepackage{fvextra}% code blocks: build.py turns pandoc's verbatim into wrapping Verbatim
 \setlength{\emergencystretch}{3em}% fewer overfull lines in text with long tokens
@@ -94,10 +103,33 @@
 \DeclareRobustCommand{\branchtag}[1]{%
   {\setlength{\fboxsep}{1pt}\colorbox{branchframe}{\textcolor{white}{\sffamily\scriptsize\bfseries #1}}}}
 
-% Mermaid diagrams are not rendered: build.py puts this box in their place.
+% Mermaid diagrams. render_diagrams.py draws each one to a vector PDF in diagrams/, and
+% build.py typesets it only if diagrams/index.json lists the hash of that exact source.
+% \jepadiagramgraphic{file}: the drawing at its natural size (its labels are then 12 pt),
+% shrunk only if it is wider than the text or taller than 0.9 of the text height. Keep this
+% box in step with FIT_BOX in render_diagrams.py, which picks each render's label wrapping
+% so that its text is as large as possible once shrunk into it.
+% \jepadiagram{title}{graphic}: an inline, unnumbered diagram under its title, kept together.
+% A diagram that is a numbered figure (F1) is a figure float that build.py writes itself.
+\newcommand{\jepadiagramgraphic}[1]{%
+  \includegraphics[max width=\linewidth, max totalheight=0.9\textheight, keepaspectratio]{#1}}
+\newcommand{\jepadiagram}[2]{%
+  \par\medskip\noindent
+  \begin{minipage}{\linewidth}\centering
+    {\sffamily\small\bfseries #1\par}\smallskip
+    #2%
+  \end{minipage}\par\medskip}
+% A diagram with no current render (never rendered, or edited since): build.py puts this
+% box in its place and warns in build/build-report.txt.
 \newtcolorbox{diagramstub}[1]{breakable, enhanced, colframe=stubframe, colback=stubback,
   boxrule=0.6pt, arc=1pt, fonttitle=\sffamily\small\bfseries, coltitle=white,
   title={Diagram placeholder: #1}, fontupper=\small}
+
+% Figure ids. The text cites figures by the plan's ids (Figure F1, F2, F2b, ... F8), so a
+% caption prints the same id: \jepafigid{F2b}, inside a figure float, makes \thefigure (the
+% caption's number, \ref and the list of figures) read F2b. The float's group keeps the
+% change local; the figure counter still steps, so hyperref's anchors stay distinct.
+\newcommand{\jepafigid}[1]{\renewcommand{\thefigure}{#1}}
 
 % Figure stubs F2--F8. If the figure pipeline's snippet exists in \jepafigdir, it is
 % \input; otherwise a framed box names the figure and its planned content. The caption is
@@ -107,7 +139,7 @@
 %   #4 planned content (docs/paper/outline.md §5)            #5 section it serves
 \newcommand{\figstub}[5]{%
   \begin{figure}[htbp]
-    \centering
+    \centering\jepafigid{#1}%
     \IfFileExists{\jepafigdir/#2.tex}{%
       \input{\jepafigdir/#2.tex}%
     }{%
@@ -164,13 +196,18 @@
 \input{build/methods}           % §3 background, §4 design
 
 \input{build/results-template}  % §5: results.md before its "## Appendix C" heading
-\setcounter{figure}{1}% so that F2 is Figure 2: F1 is the introduction's schematic
-% Figures F2--F7 serve §5 (outline §5). Floats: LaTeX places them near here.
+% Figures F2--F7 serve §5 (outline §5); F2b, the Arm R floor, goes with F2 (§5.1).
+% Floats: LaTeX places them near here. F1 is the introduction's diagram (build.py).
 \figstub{F2}{f2_benefit_grid}{The benefit grid}
   {3\,$\times$\,8 annotated heatmap of the effect size $d$ (probe accuracy, Arm P minus Arm S,
    in pooled-SD units), with a per-cell CI glyph, sign-resolvable cells outlined, and the Arm R
    floor as a separate dot plot (snippet \texttt{f2b\_arm\_floor}). Fed by P2--P5 arms P and S
    and the P7 probes.}{§5.1}
+\figstub{F2b}{f2b_arm_floor}{The Arm R floor}
+  {Per cell, the Arm P mean and the Arm S mean linear-probe accuracy as dots on one accuracy
+   axis, with the Arm R floor (frozen random-initialisation encoders, up to three runs) as a
+   tick and a \dag{} beside the Arm P dot of a flagged cell; context only, it enters no test
+   (\texttt{docs/paper/figures.md}). Fed by P2--P5 arms P, S and R and the P7 probes.}{§5.1}
 \figstub{F3}{f3_rank_transport}{H1, within-domain rank transport}
   {One scatter per domain of the filed unstable-mode count against $d$ with its 95\% CI, and a
    forest panel of each domain's Spearman $\rho$ and the pooled estimate against the dashed
