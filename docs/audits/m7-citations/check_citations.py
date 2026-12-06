@@ -28,7 +28,18 @@ TYPESET = [
     "appendix-preregistration",
     "appendix-reproducibility",
 ]
-IDRE = re.compile(r"\d{4}\.\d{4,5}")
+# A new-style arXiv ID: YYMM.NNNN (April 2007 to 2014) or YYMM.NNNNN (2015 on), not part of a longer
+# number. The grammar check keeps table values such as 7731.765625 from passing as IDs.
+IDRE = re.compile(r"(?<![\d.])\d{4}\.\d{4,5}(?!\d)")
+
+
+def arxiv_shaped(i):
+    yy, mm, digits = int(i[:2]), int(i[2:4]), len(i) - 5
+    return 1 <= mm <= 12 and (yy, mm) >= (7, 4) and yy <= 29 and digits == (4 if yy < 15 else 5)
+
+
+def ids_in(text):
+    return [i for i in IDRE.findall(text) if arxiv_shaped(i)]
 
 
 def norm(s):
@@ -83,7 +94,7 @@ for name in sorted(files):
     text = files[name].read_text()
     for g in re.finditer(r"\[([^\]]*arXiv:[^\]]*)\]", text):
         for seg in g.group(1).split(";"):
-            ids = IDRE.findall(seg)
+            ids = ids_in(seg)
             keys = re.findall(r"`([^`]+)`", seg)
             n_cites += len(ids)
             for i in ids:
@@ -98,7 +109,7 @@ for name in sorted(files):
                     problems.append((name, "key not in bib", k))
                 elif ids and entries[k]["eprint"] not in ids:
                     problems.append((name, "key/ID mismatch", k, ids))
-    for i in IDRE.findall(text):  # any bare ID, not only inside brackets
+    for i in ids_in(text):  # any bare ID, not only inside brackets
         if i not in {e["eprint"] for e in entries.values()}:
             problems.append((name, "bare ID not in bib", i))
 
