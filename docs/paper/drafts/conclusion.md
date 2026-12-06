@@ -22,7 +22,7 @@ domain "excluded (edge)"); that every resolvable cell has the same sign is the s
 table (all 19 "−") and gate ledger Entry 22. The GPU-hours: 77.366, which is `results/budget.csv`'s
 77.062 (Entry 21) plus D26's 0.3040 (Entry 23, ruling 2).
 
-**Two passages changed beyond filling** (logged for the controller as framing deviations):
+**Passages changed beyond filling:**
 
 - The B7 paragraph said that too few *cells* were sign-resolvable, and that a sign test at this
   scale needs more seeds per cell. Neither is true here: 19 cells resolved, against 12 needed, and
@@ -32,6 +32,13 @@ table (all 19 "−") and gate ledger Entry 22. The GPU-hours: 77.366, which is `
   claimed" list forbids unless a B7 noise variant applies.
 - "(Table [[TBD]])" in the closing paragraph is "(§5)": the paper has no scorecard table, and §5
   reports the verdicts.
+- **Added by the controller's ruling of 2026-12-06 (FD-8):** the B7 paragraph ends "JEPA's
+  frozen-probe benefit was negative in 23 of 24 cells, including all 19 sign-resolvable cells.",
+  the fact that results-template deviation 2 added to §5.1 (`c12de57`; scorecard signs table),
+  with the same numbers and the same sentence as the abstract and §1.
+
+These are framing deviations FD-2, FD-3, FD-4 and FD-8 of `task-M7-FRONT-report.md`; the
+controller accepted or ordered each on 2026-12-06 (Appendix A.4.7, gate ledger Entry 24).
 
 **One placeholder is left:** "[[TBD: archive and URL]]" in the closing paragraph. No archive or URL
 exists yet; whether the remote is opened and a supplement shipped is decided at submission (D13).
@@ -52,7 +59,8 @@ results are mixed.
 
 Too few domains could be scored for H2 to give a verdict (19 of 24 cells sign-resolvable, in 0
 scored domains), so we make no claim about predicting the sign of benefit. In each domain the
-sign-resolvable cells all had the same sign, so the edge rule excluded the domain.
+sign-resolvable cells all had the same sign, so the edge rule excluded the domain. JEPA's
+frozen-probe benefit was negative in 23 of 24 cells, including all 19 sign-resolvable cells.
 
 In time series, audio and tabular, the count failed the chain's first step: it did not rank the
 realised early collapse. The design cannot say whether the theory does not transport there or our

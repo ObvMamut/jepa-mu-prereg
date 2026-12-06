@@ -6,10 +6,23 @@ framing of `docs/paper/branch-map-v2.md`; it stays in git history as the record 
 before the data. This version keeps only the blocks of the framing the decision tree resolved to
 (results-template §11): headline **B6**, **B7** "if scoring only", **B3** "if anchor not OK" in time
 series, audio and tabular, and **B5**. Every untaken block, every marker and every placeholder is
-gone. The placeholders were filled from `results/scorecard.md` (H2's resolvable count and scored
-domains; the H3 table's interaction share); the confirmatory sentence is the results fill's
-T-AB-2, taken verbatim from `task-FILL-report.md` §6 (the filled form of results-template §9's
-T-AB-2). No sentence was reworded.
+gone. The placeholders were filled from `results/scorecard.md` (H2's resolvable count; the H3
+table's interaction share); the confirmatory sentence is the results fill's T-AB-2, taken verbatim
+from `task-FILL-report.md` §6 (the filled form of results-template §9's T-AB-2).
+
+**Changed beyond filling, by the controller's rulings of 2026-12-06** (framing deviations FD-5 and
+FD-6, logged in `task-M7-FRONT-report.md`; Appendix A.4.7 and gate ledger Entry 24 record them):
+
+- **FD-5.** B6's sentence "The pre-registered positive result was not reached: the results are
+  mixed." is dropped, because T-AB-2 already ends "…so the result is reported as mixed".
+- **FD-6.** A sentence is added after T-AB-2: "JEPA's frozen-probe benefit was negative in 23 of
+  24 cells, including all 19 sign-resolvable cells." It states, with the same numbers, the fact
+  that results-template deviation 2 added to §5.1 (`c12de57`; scorecard, signs table: 23 of 24
+  Δ̂ < 0, all 19 resolvable cells "−"). B7's sentence now gives the reason no domain was scored,
+  in §5.3's terms: "H2 was underpowered: in every domain the resolvable cells shared one sign, so
+  no domain could be scored and we make no sign claim." Its parenthesis "(19 of 24 cells
+  resolvable, 0 domains scored)" went, since the added sentence carries the 19 and "no domain
+  could be scored" carries the 0.
 
 **How it was assembled.** The paper text is the blockquote; everything unquoted is a note. The
 pre-result draft's seven slots were filled in its order:
@@ -18,16 +31,18 @@ pre-result draft's seven slots were filled in its order:
 2. the confirmatory sentence: T-AB-2 in place of the draft's own "Confirmatory results: …" form,
    because results-template §9 makes the abstract's confirmatory sentence the filled form of
    T-AB-1 / T-AB-2, and T-AB-2's trigger holds (H1 = falsified, H2 = underpowered);
-3. the headline: B6 alone. Its three conditionals do not hold: "if H1 passed and H2 did not" and
-   "if H2 passed and H1 did not" need a pass, and "if neither passed and both mediator links held
-   in every domain" needs the chain held, while L1 and L2 failed in every domain;
+3. the headline: B6 alone, then dropped by FD-5 (above), with the FD-6 sentence in its place.
+   Its three conditionals do not hold: "if H1 passed and H2 did not" and "if H2 passed and H1 did
+   not" need a pass, and "if neither passed and both mediator links held in every domain" needs
+   the chain held, while L1 and L2 failed in every domain;
 4. B7, without a cause conditional: both conditionals need fewer than 12 resolvable cells, and 19
-   resolved. The abstract has no "if scoring only" conditional, so the B7 block stands alone;
+   resolved. The abstract has no "if scoring only" conditional, so the B7 block stands alone, with
+   FD-6's reason;
 5. one chain block: B3, naming all three domains. The abstract's B3 has no anchor conditional;
 6. the H3 block: B5;
 7. the shared release sentence, unchanged.
 
-The assembly has 237 words, so none of the overflow steps (a)–(c) was needed (see the word count
+The assembly has 248 words, so none of the overflow steps (a)–(c) was needed (see the word count
 below).
 
 **Naming and the dimension fact.**
@@ -58,36 +73,39 @@ sweep of 2026-12-03, gate ledger Entry 21).
 > training, that governs early JEPA collapse. Under pre-registration, we test whether μ at
 > initialisation predicts the within-domain rank (via its unstable-mode count |U|) and sign (via
 > its unstable fraction f) of JEPA's frozen-probe benefit over matched from-scratch training, on
-> three backbone families × eight time-series, audio and tabular datasets. Predictions were frozen
-> before any GPU run, a mediator chain localises failures, and everything ran on one 4 GB laptop
-> GPU. Of the two confirmatory hypotheses, H1 is falsified and H2 is underpowered. By the
+> three backbone families × eight time-series, audio and tabular datasets. Predictions were
+> frozen before any GPU run, a mediator chain localises failures, and everything ran on one 4 GB
+> laptop GPU. Of the two confirmatory hypotheses, H1 is falsified and H2 is underpowered. By the
 > pre-registration a positive result is claimed only when both pass, so the result is reported as
-> mixed. The pre-registered positive result was not reached: the results are mixed. H2 was
-> underpowered (19 of 24 cells resolvable, 0 domains scored), so we make no sign claim. The first
-> mediator link failed in time series, audio and tabular: |U| did not rank realised early collapse
-> there, which fits either a wrong instrument or a theory that does not transport. Backbone ×
-> dataset interactions dominated the grid (share 0.7797; H3 falsified), which our filed counts,
-> log-additive at our initialisation, cannot follow. We release the grid, to our knowledge the
-> first cross-domain controlled pretrain-versus-scratch grid with predictions filed before
-> training, with every seed.
+> mixed. JEPA's frozen-probe benefit was negative in 23 of 24 cells, including all 19
+> sign-resolvable cells. H2 was underpowered: in every domain the resolvable cells shared one
+> sign, so no domain could be scored and we make no sign claim. The first mediator link failed in
+> time series, audio and tabular: |U| did not rank realised early collapse there, which fits
+> either a wrong instrument or a theory that does not transport. Backbone × dataset interactions
+> dominated the grid (share 0.7797; H3 falsified), which our filed counts, log-additive at our
+> initialisation, cannot follow. We release the grid, to our knowledge the first cross-domain
+> controlled pretrain-versus-scratch grid with predictions filed before training, with every
+> seed.
 
 ---
 
 ## Word count (measured)
 
 Measured on 2026-12-06 with the pre-result draft's rule: a word split over the blockquote lines,
-the same as `wc -w`, with the `>` marks removed. The assembly has **237 words**, within the
-250-word budget, so no overflow step was applied. Per part: the shared opening 104, T-AB-2 31, B6
-11, B7 17, B3 32, B5 21 and the release sentence 21 (104 + 31 + 11 + 17 + 32 + 21 + 21 = 237).
+the same as `wc -w`, with the `>` marks removed. The assembly has **248 words**, within the
+250-word budget, so no overflow step was applied. Per part: the shared opening 104, T-AB-2 31,
+the FD-6 sentence 15, B7 with its reason 24, B3 32, B5 21 and the release sentence 21
+(104 + 31 + 15 + 24 + 32 + 21 + 21 = 248). Before FD-5 and FD-6 it had 237 (B6 11, B7 17).
 
 For arXiv's plain-text abstract field, the `\citep` becomes "(arXiv:2610.02344)" on submission,
-because that field takes no citations or LaTeX. In that form the abstract has 1,577 characters
-(`wc -m`), under arXiv's 1,920.
+because that field takes no citations or LaTeX. In that form the abstract has 1,640 characters
+(`wc -m`, no trailing newline), under arXiv's 1,920.
 
 The pre-result word-count table and the enumeration of every possible assembly
 (`docs/paper/branch-map-v2-evidence/abstract_words.py`) are in `6c99ac8`. Its row for "B6
 neither" (without the chain-held conditional) ranged from 164 to 290 words before the overflow
-steps; this assembly, at 237, needed none.
+steps; this assembly, at 248, needed none. A further edit that adds words should re-check the
+250-word budget: two words remain.
 
 ---
 

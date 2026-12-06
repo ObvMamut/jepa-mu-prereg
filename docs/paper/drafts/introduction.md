@@ -16,18 +16,39 @@ are every other alternative and every marker. The title is T1, as under every ou
 - The verdicts, H2's counts and H3's interaction share with its CI: `results/scorecard.md` (the
   Verdicts table; the H2 line "19 sign-resolvable cells … scored domains: none"; the H3 table's
   `sigma2_bc` row).
-- The GPU-hours: 77.366 for the whole study, which is `results/budget.csv`'s 77.062 (gate ledger
-  Entry 21) plus D26's 0.3040 (Entry 23, ruling 2); 69.094 for the phases P2–P7, which is
-  77.062 − 7.968, the P1 total of Entry 8 (P7 was uncharged, CPU only, Entry 22).
+- The GPU-hours, all charged wall hours from the gate ledger's cumulative spend:
+  - 77.366 for the whole study: `results/budget.csv`'s 77.062 (gate ledger Entry 21) plus D26's
+    0.3040 (Entry 23, ruling 2);
+  - 62.010 for the 24 grid cells, phases P2–P5: 69.978 at the P5 gate (Entry 19) − 7.968, the P1
+    total (Entry 8). P7, the final re-evaluation, was uncharged and CPU-only (Entry 22);
+  - 7.084 for the two CIFAR-100 anchor cells, phase P6: 77.062 (Entry 21) − 69.978 (Entry 19).
+  These equal Appendix D's per-phase table: 5.935 + 5.237 + 18.577 + 32.261 = 62.010, and P6
+  7.084.
 - The 353 training runs: the phase gates' completed runs, 135 + 45 + 45 + 135 + 6 = 366 for P2–P6
   (Entries 15, 16, 17, 19, 21), less the 72 Arm R runs, which train no encoder (3 per cell × 24,
-  `results/benefit.csv` `arm_r_n`), plus P1's 59 (the 51 p1a and 8 p1b training configs, Entry 8).
+  `results/benefit.csv` `arm_r_n`), plus P1's 59 (the 51 p1a and 8 p1b training configs, Entry 8):
+  366 − 72 + 59 = 353. Smoke-test runs are not counted; the LR sweep points and the anchor runs
+  are.
 - The end of P2–P7 in Figure 1: P7 ran on 2026-12-03 (Entry 22).
 
-**One sentence was changed** (logged for the controller as a framing deviation): the B3 anchor
-conditional said "The anchor cells did not show that growth", and "that growth" pointed into the
-dropped "if anchor OK" paragraph. It now names the growth in that paragraph's words, and says
-"did not both show", because one anchor cell (`cifar100__b3`) did show it.
+**Changed beyond filling** (framing deviations, accepted or ordered by the controller's rulings of
+2026-12-06; logged in `task-M7-FRONT-report.md`, recorded in Appendix A.4.7 and gate ledger
+Entry 24):
+
+- **FD-1.** The B3 anchor conditional said "The anchor cells did not show that growth", and "that
+  growth" pointed into the dropped "if anchor OK" paragraph. It now names the growth in that
+  paragraph's words, and says "did not both show", because one anchor cell (`cifar100__b3`) did
+  show it.
+- **FD-7.** The results paragraph gains "JEPA's frozen-probe benefit was negative in 23 of 24
+  cells, including all 19 sign-resolvable cells.", the fact that results-template deviation 2
+  added to §5.1 (`c12de57`), with the same numbers. B7's first sentence now gives the reason no
+  domain was scored, in §5.3's words, in place of "19 of 24 cells were sign-resolvable and 0
+  domains could be scored, so …", whose 19 the added sentence carries.
+- **FD-9.** The cost sentence said the 24 pairs took the P2–P7 total, which includes the
+  CIFAR-100 anchor (P6). It now gives 62.010 GPU-hours for the 24 pairs and 7.084 for the anchor
+  cells.
+- **FD-10.** The run count now says what it counts: the pilot and the LR sweeps in, the smoke
+  tests and the evaluation-only Arm R runs out.
 
 **One placeholder is left:** "[[TBD: archive and URL]]" in contribution 5. No archive or URL
 exists yet; whether the remote is opened and a supplement shipped is decided at submission (D13).
@@ -90,9 +111,10 @@ the same tuning budget, since unmatched comparisons have overstated progress bef
 [arXiv:2610.32067, `jeon2026controlled`]. And all of it must be repeated for every candidate
 backbone, because the benefit can depend on the backbone. At the scale of most transplant studies,
 where pretraining costs hours on one GPU, the expense lies in this controlled comparison, not in
-the pretraining run. Here, answering it for 24 dataset–backbone pairs took 69.094 GPU-hours.
-Existing tools do not remove the cost. Label-free quality metrics such as effective rank
-[arXiv:2210.02885, `garrido2022rankme`] need a trained model, and across 260 vision models the reliability of every such metric depended
+the pretraining run. Here, answering it for 24 dataset–backbone pairs took 62.010 GPU-hours, and
+the CIFAR-100 reference cells outside the grid another 7.084. Existing tools do not remove the
+cost. Label-free quality metrics such as effective rank [arXiv:2210.02885, `garrido2022rankme`]
+need a trained model, and across 260 vision models the reliability of every such metric depended
 on architecture and training objective [arXiv:2608.23182, `arputharaj2026comparative`].
 Transferability estimators such as LEEP [arXiv:2002.12462†] and LogME [arXiv:2102.11005†] rank
 checkpoints that already exist, not models that have yet to be pretrained. The accounts of domain
@@ -180,7 +202,9 @@ timestamped the same way before the first grid run. An append-only ledger record
 each gate and on what evidence, including where confirmations were delegated rather than reviewed
 item by item. Everything ran on one laptop GPU, an NVIDIA RTX 3050 with 4 GB of VRAM, so every
 number is a single-GPU-type number. The 300 GPU-hour budget was fixed before the question was
-chosen, and the study used 77.366 GPU-hours of it, over 353 training runs.
+chosen, and the study used 77.366 GPU-hours of it, over 353 training runs, counting the pilot and
+the learning-rate sweeps but neither the smoke tests nor the evaluation-only runs behind the
+random-initialisation floors.
 
 Because the predictions came first, every outcome is informative, and the claims each outcome
 would allow were written down before any training (§6). If both confirmatory hypotheses pass and
@@ -204,10 +228,12 @@ benefit from f, was declared underpowered.
 
 The pre-registered positive result needs both confirmatory hypotheses to pass, and it was not
 reached: the results are mixed. Neither confirmatory hypothesis passed, and we claim neither μ's
-rank nor its sign prediction on this grid. H2 was declared underpowered: 19 of 24 cells were
-sign-resolvable and 0 domains could be scored, so we make no sign-accuracy claim of any kind. The
-pre-registration forecast this outcome as likely unless benefits were about 3 points or more in
-most cells of at least two domains.
+rank nor its sign prediction on this grid. JEPA's frozen-probe benefit was negative in 23 of 24
+cells, including all 19 sign-resolvable cells. H2 was declared underpowered: no domain could be
+scored, because in every domain the sign-resolvable cells all had the same sign, so balanced
+accuracy was undefined and each domain was excluded (edge rule). We therefore make no sign-accuracy
+claim of any kind. The pre-registration forecast this outcome as likely unless benefits were about
+3 points or more in most cells of at least two domains.
 
 The first link failed in time series, audio and tabular: there, |U| at initialisation did not rank
 the realised early collapse. The initialisation-time estimator or the theory does not transport
