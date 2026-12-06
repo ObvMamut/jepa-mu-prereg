@@ -870,7 +870,7 @@ and does not say whether the hard ceiling also counts as "the cap", so the flag 
 compute-cap stops only, and the wider reading, which also counts the hard ceiling, is reported
 beside it as a disclosure. The flag needs every one of the five Arm S seeds' stops: one seed that
 stopped otherwise clears it, and a cell in which a seed left no rows and every other seed hit the
-cap is reported as undetermined. Neither reading enters a verdict. <!-- CODE NOTE: A1, computed on branch fix/analysis-prereg at 456537e, merge pending after P4; see §4.8.2 -->
+cap is reported as undetermined. Neither reading enters a verdict. <!-- CODE NOTE: A1, computed on branch fix/analysis-prereg at 456537e, merged after the P4 gate (Entry 18); see §4.8.2 -->
 
 #### 4.3.4 The equal-tuning-budget learning-rate sweep
 
@@ -1034,7 +1034,7 @@ None of these enters a confirmatory verdict (prereg §10.3).
   test, $k \in \{10, 20, 200\}$, votes weighted by $\exp(s/\tau)$ with $\tau = 0.07$, ties to the
   smallest class index. It gives a per-cell $d_{\mathrm{kNN},k}$ by Eq. 16, and the
   pre-registration reports it by "ranks only", through "the within-domain Spearman of a kNN-based
-  benefit column". <!-- OPEN ITEM: N1, which Spearman the kNN column feeds; not reported until ruled; see §4.8.2 -->
+  benefit column". <!-- OPEN ITEM: N1, which Spearman the kNN column feeds; ruled at the P4 gate, keep the code's statistic and disclose it (Entry 17); see §4.8.2 -->
 - **The attentive-probe delta.** On Arm P's seed-0 primary checkpoint of each grid cell, a small
   attentive probe (four learned queries, 4 heads, then BatchNorm and a linear head; §4.4.2's recipe,
   on the GPU) gives the domain mean of (attentive − linear) test accuracy, with its parameter
@@ -1110,7 +1110,7 @@ on the centred spectrum, with $i$ indexing the descending-sorted singular values
 primary setting is $\kappa = 1$ at $t$ = the end of epoch 5; the inequality is strict, and the
 per-cell value is the mean over the three seeds, a float. The pre-listed secondaries, $\kappa = 2$
 and $t$ = epoch 2, are **reported and never promoted**. No hypothesis reads the count: H4's L1 uses
-the slope. <!-- CODE NOTE: A2, the per-cell mean and the secondaries are reported on branch fix/analysis-prereg at 456537e, merge pending after P4; N4, the unlisted kappa = 2, t = 2 combination is computed and not printed; see §4.8.2 -->
+the slope. <!-- CODE NOTE: A2, the per-cell mean and the secondaries are reported on branch fix/analysis-prereg at 456537e, merged after the P4 gate (Entry 18); N4, the unlisted kappa = 2, t = 2 combination is computed and not printed; see §4.8.2 -->
 
 #### 4.5.5 Where the mediators enter
 
@@ -1240,7 +1240,7 @@ $$
   does not pass, falsified or not supported, and its label names the control or controls that
   decided H5; the paper uses the one-epoch reframe ("the one-epoch diagnostic ties
   $\lvert U\rvert$") only when control C6 is among them. The abstract claims a positive result only
-  if H1 and H2 both pass. <!-- CODE NOTE: A3 (H1 pass), A4 (H2 exclusion order), B3 (tree row 4 label): aligned on branch fix/analysis-prereg at 456537e, merge pending after P4; see §4.8.2 -->
+  if H1 and H2 both pass. <!-- CODE NOTE: A3 (H1 pass), A4 (H2 exclusion order), B3 (tree row 4 label): aligned on branch fix/analysis-prereg at 456537e, merged after the P4 gate (Entry 18); see §4.8.2 -->
 
 #### 4.6.4 Where amendment 1 reads the prereg-v1 text differently
 
