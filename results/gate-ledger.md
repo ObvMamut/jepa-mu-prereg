@@ -3432,4 +3432,39 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
     - rerun `check_citations.py`.
   - **The weekly scoop** by 2026-12-10.
 
-<!-- Next: Entry 25 — the investigator's review of the M7 rulings, the push, D13 and submission; or the first failure. -->
+## Entry 25 — The investigator's close-out: no arXiv submission, an AI disclosure in the README, the push prepared (2026-12-07)
+
+- **Event:** the investigator's decisions on Entry 24's open items.
+- **Date (UTC):** 2026-12-07, about 06:25Z on the laptop clock.
+- **Decided by:** the investigator, verbatim: "i dont want to publish on arvix 165 pages of ai math slop, and even less if it didn't find anything worth publishing, prepare for the push to github add a small AI disclosure : AI was used in this project". (The PDF has 156 pages.)
+- **Outcome:**
+  1. **No arXiv submission.** The paper is not submitted, so the open items that existed only for submission are closed:
+     - D13 (the release archive, URL and tag): the five `\tbd` placeholders and Appendix A's USER DECISION box stay unfilled;
+     - the author line (`main.tex`);
+     - the arXiv account;
+     - Entry 24's "at submission" list (the sweep refresh, threat S6's last-push sentence, the 2610.02344 version, the `check_citations.py` rerun);
+     - the weekly scoop sweep, which guarded priority before a submission.
+
+     The drafts and the LaTeX source stay in `docs/paper/` as the record. Threat S6 names the 2026-12-03 push as the last one, and it is not updated.
+  2. **The M7 rulings** (Entry 24: deviations 1–4 and the framing changes) were not reviewed by the investigator. They stand as delegated and remain reversible.
+  3. **The AI disclosure.** `README.md` gains a section "AI disclosure" holding the investigator's sentence verbatim: "AI was used in this project." The paper's Appendix A already names the AI agent that operated the study (`docs/paper/drafts/appendix-preregistration.md`, "Who is who"), and it is unchanged.
+  4. **Two documents updated to the final state:**
+     - `README.md` replaces "targeting an arXiv publication" with the outcome: the verdicts, and the draft not submitted;
+     - `docs/00-PROJECT.md` §3 gains a final-state note above its table, which is kept as the 2026-11-30 history.
+  5. **The push, prepared.**
+     - *What is unpushed:* `main` is 67 commits ahead of `origin/main` (`6c99ac8`), before this entry's commit.
+     - *Audit of those 67 commits:*
+       - every author and committer is `ObvMamut <obvmamut@proton.me>`;
+       - no attribution trailer. The one grep hit is the commit text "Regenerated with tools/figures.py";
+       - no secret-shaped string in the added lines, and no sensitive file name tracked;
+       - the largest changed file is 0.75 MB (`docs/paper/exploratory/d26/out/steps_raw.csv`).
+     - *The remote:* `ObvMamut/jepa-mu-prereg`, private.
+     - *What would be pushed:* `main` only. Every other local-only branch is merged into `main`, except three leftover agent branches (`worktree-agent-*`), which are not pushed. Every tag is already on the remote.
+     - *Not yet pushed.* The push waits for the investigator's go.
+  6. **Compute:** none. The total stays at **77.366 GPU-h of the 300 GPU-h budget** (Entry 24).
+- **Commit / tag:** this entry's commit, with `README.md` and `docs/00-PROJECT.md`, on `main`.
+- **Open items carried forward:**
+  - **The investigator:** the go for the push, and whether the remote stays private.
+  - **Optional housekeeping:** delete the merged local branches and the three agent branches.
+
+<!-- Next: Entry 26 — the push and its receipt, if recorded; or the first later event. -->

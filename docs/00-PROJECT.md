@@ -74,6 +74,13 @@ section; review 1 §4.4 called the un-frozen alternative "a garden of forking pa
 
 ## 3. Current state
 
+**Final state (2026-12-07): the study is complete and will not be submitted.**
+
+- **Grid.** Every phase, P1–P7, ran, using 77.366 of 300 GPU-h.
+- **Verdicts.** The final scorecard: H1, H3 and H5 falsified; H2 underpowered; H4 a scoping null; the CIFAR-100 anchor check did not pass (`results/scorecard.md`; gate ledger Entry 22).
+- **Paper.** The paper pass (M7) is merged (Entry 24). On 2026-12-07 the investigator decided not to submit it to arXiv (Entry 25). The drafts and the LaTeX source stay in `docs/paper/` as the record, so the release placeholders in them stay unfilled.
+- **This section.** The table and the lists below are the state as of 2026-11-30, kept as history. The gate ledger (`results/gate-ledger.md`) is the authoritative record of everything after that.
+
 | Pipeline stage | Status | Artifact |
 |---|---|---|
 | Literature survey (9 slices, ~180 verified papers) | ✅ done | `research/literature/00…08` |
