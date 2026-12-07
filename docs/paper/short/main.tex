@@ -127,7 +127,7 @@ FordA, ElectricDevices and PenDigits (time-series classification), SpeechCommand
 \citep{assran2023self}, implemented against the EB-JEPA stack \citep{terver2026lightweight} (3
 seeds). Arm~S trains the same embedding and trunk from scratch with a linear head (5 seeds), its
 compute capped at the mean GPU time of Arm~P's seeds. The arms share the optimiser, a schedule
-whose length is the dataset's epoch cap (a fixed maximum number of epochs), a two-point
+whose length is the dataset's epoch cap (Arm~P's fixed maximum number of epochs), a two-point
 learning-rate sweep and a validation-plateau stopping rule. Arm~P's checkpoint is its epoch of
 lowest validation JEPA loss, Arm~S's its epoch of best validation accuracy, and the same frozen
 linear probe (3 probe seeds) reads both. The benefit $\Delta$ is Arm~P's mean test top-1 minus
