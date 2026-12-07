@@ -3522,4 +3522,31 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
 - **Commit / tag:** this entry's commit, on `main`.
 - **Open items carried forward:** none.
 
-<!-- Next: Entry 28 — the first later event, if any. -->
+## Entry 28 — README rewrite and the MIT license (2026-12-07)
+
+- **Event:** a rewritten README, and the choice of a license.
+- **Date (UTC):** 2026-12-07.
+- **Decided by:** the investigator, verbatim:
+  - "update the README, make it good !";
+  - "push everything add MIT licence".
+- **Outcome:**
+  1. **`README.md` was rewritten.** It now covers:
+     - the question and the short answer;
+     - a plain-language account of the idea;
+     - the verdict table and the 24-cell benefit grid;
+     - what the study does and does not say about Drive-vs-Decay;
+     - how to check the pre-registration tags;
+     - how to reproduce, a map of the repository, and the compute.
+
+     **Checks:**
+     - A script traced each number to `results/scorecard.md` or `docs/paper/short/main.tex`. All 24 grid values and their bold marks match.
+     - At `prereg-v1`, `sha256sum -c prereg/MANIFEST-v1.sha256` passes for all 124 files.
+     - `verify --hash-only` exits 0.
+
+     The framing rules of the M7 pass hold. The AI disclosure is kept verbatim.
+  2. **License: MIT.** The file `LICENSE` reads "Copyright (c) 2026 ObvMamut". `pyproject.toml` is unchanged.
+  3. **Compute:** none. The total stays at **77.366 GPU-h of the 300 GPU-h budget**.
+- **Commit / tag:** this entry's commit, on `main`. Pushed.
+- **Open items carried forward:** none.
+
+<!-- Next: Entry 29 — the first later event, if any. -->
