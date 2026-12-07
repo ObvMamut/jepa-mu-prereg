@@ -3467,4 +3467,30 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
   - **The investigator:** the go for the push, and whether the remote stays private.
   - **Optional housekeeping:** delete the merged local branches and the three agent branches.
 
-<!-- Next: Entry 26 — the push and its receipt, if recorded; or the first later event. -->
+## Entry 26 — The 5-page paper, its author and repository URL, and the push (2026-12-07)
+
+- **Event:** a 5-page version of the paper, and the investigator's go for the push.
+- **Date (UTC):** 2026-12-07.
+- **Decided by:** the investigator. They wrote, verbatim:
+  - "can you make the paper shorter : 5 pages max ?";
+  - "add the author as obvmamut, add github repo url and push everythinh".
+- **Outcome:**
+  1. **The 5-page paper.** `docs/paper/short/` (`main.tex`, and a `references.bib` whose 10 entries are byte-identical to `docs/paper/references.bib`).
+     - **Process.**
+       - A writer agent condensed the assembled drafts (`eaa224a`).
+       - An independent fact-check returned CHANGES: 1 Critical, 4 Important, 8 Minor. The Critical: the abstract gave the negative sign without the fixed-horizon read.
+       - Fix round `d341373`. The one figure was replaced by a table of the 24 effect sizes, because its interval labels overlapped.
+       - The re-review approved, with one Minor, fixed in `b0ed443`.
+     - **Checks.** The reviewer traced every number to `results/scorecard.md` or the drafts, by script for the 24 table values. All nine framing rules of the M7 pass hold.
+     - **The 156-page paper is unchanged**, and stays the full record.
+  2. **The author line and the URL.** In the short paper, the author is "ObvMamut", the investigator's git identity. The data-availability sentence gives `https://github.com/ObvMamut/jepa-mu-prereg`. Three words were cut from that sentence to keep 5 pages; its meaning is unchanged.
+     - Build: rc 0, 5 pages, 0 Warning/undefined lines, no overfull boxes.
+     - The long paper's author line stays unfilled (Entry 25).
+  3. **The push.**
+     - **What goes:** `main`, and every local branch already merged into `main`. The three `worktree-agent-*` branches are left out: `git cherry` shows that each of their commits is already in `main` under another hash (`263b94d`, `06831e6`, `e31c1be`, `e21716d`, `0917565`).
+     - **The remote stays private.** The URL in the short paper therefore resolves only for accounts with access.
+  4. **Compute:** none. The total stays at **77.366 GPU-h of the 300 GPU-h budget**.
+- **Commit / tag:** this entry's commit, with the author and URL edit, on `main`. Pushed with everything above.
+- **Open items carried forward:** none. Making the repository public is the investigator's choice; it would make the URL resolve for readers.
+
+<!-- Next: Entry 27 — the first later event, if any. -->
