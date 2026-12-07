@@ -1,0 +1,325 @@
+% main.tex -- the short (at most 5 pages) version of the paper.
+%
+% The full record is the long paper in docs/paper/latex/, built from docs/paper/drafts/*.md;
+% it is untouched. This file is self-contained: no build.py, no generated inputs.
+% Every number comes from results/scorecard.md or the assembled drafts; the fact table that
+% maps each one to its source line is in the task report.
+%
+% Build (from this folder):
+%   latexmk -pdf -outdir=build -interaction=nonstopmode -halt-on-error main.tex
+% Engine: pdflatex, packages from a standard TeX Live.
+
+\documentclass[11pt]{article}
+
+% ---------------------------------------------------------------------- fonts, input
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{textcomp}
+\usepackage{microtype}
+\usepackage[margin=1in]{geometry}
+
+% ------------------------------------------------------------------ maths, tables
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx}
+\usepackage{xcolor}
+
+% ---------------------------------------------------------- figures (pgfplots)
+% The one figure is the long paper's F2 snippet, reused as is (never edited here).
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18}
+\newcommand{\jepafigdir}{../latex/figures}% the snippets and their CSVs
+
+% ---------------------------------------------------------------------- citations
+\usepackage[authoryear,round]{natbib}
+\setlength{\bibsep}{1pt}
+\renewcommand{\bibfont}{\footnotesize}
+
+% ------------------------------------------------------- compact run-in paragraph heads
+% article's \paragraph with half its space before (3.25ex -> 1.5ex), to fit five pages.
+\makeatletter
+\renewcommand\paragraph{\@startsection{paragraph}{4}{\z@}%
+  {1.5ex \@plus 0.5ex \@minus .2ex}{-1em}{\normalfont\normalsize\bfseries}}
+\makeatother
+
+% ------------------------------------------------------------------ house macros
+\newcommand{\U}{\ensuremath{\lvert U\rvert}}% the unstable-mode count
+\newcommand{\pooled}{\rho_{\mathrm{pooled}}}
+
+% -------------------------------------------------------------------- hyperref last
+\usepackage[hidelinks,unicode]{hyperref}
+\urlstyle{same}
+\hypersetup{pdftitle={Does a Stability Ratio Predict When JEPA Pretraining Helps?
+  A Pre-Registered Test of Drive-vs-Decay Beyond Its Home Regime}}
+
+\title{Does a Stability Ratio Predict When JEPA Pretraining Helps?\\
+  A Pre-Registered Test of Drive-vs-Decay Beyond Its Home Regime}
+\author{[Author]}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Whether pretraining a joint-embedding predictive architecture (JEPA) helps is hard to
+predict. Drive-vs-Decay \citep{costa2026drive} defines a stability ratio $\mu$, computable on a CPU
+before training and proposed to govern early JEPA collapse. Under pre-registration, we test
+whether $\mu$ at initialisation predicts the within-domain rank (H1) and sign (H2) of JEPA's
+frozen-probe benefit over matched from-scratch training, in 24 backbone--dataset cells in three
+domains. H1 is falsified and H2 is underpowered, so the result is mixed. At the
+pre-registered checkpoints, the benefit was negative in 23 of 24 cells, including all 19
+sign-resolvable cells. Those checkpoints fell inside or at the end of the learning-rate warm-up in
+45 of 72 JEPA and 22 of 120 scratch runs; we give the sign no cause. $\mu$'s unstable-mode count
+ranked early collapse in no domain, and an anchor check failed, so the cause is open.
+Backbone--dataset interactions dominated.
+\end{abstract}
+
+
+% =====================================================================================
+\section{Introduction}
+
+Joint-embedding predictive architectures (JEPAs) learn by predicting, in representation space,
+the embedding of a masked part of an input from the embedding of the visible rest
+\citep{assran2023self}. Needing no hand-crafted augmentations, the recipe has been carried to audio
+\citep{fei2023jepa}, time series \citep{ennadir2025joint} and tabular data
+\citep{thimonier2024t}. Whether a transplant pays off is hard to know in advance. Across nine
+backbones and eleven time-series forecasting benchmarks, one JEPA instantiation gave consistent
+gains over training from scratch for some backbones and consistent losses for others, even on the
+same dataset \citep{feng2026joint}; on a tabular foundation-model prior, a stabilised JEPA term
+trailed plain value prediction across 147 datasets \citep{jeon2026jepa}. Finding out takes a
+controlled comparison with a matched from-scratch baseline, per backbone. Label-free metrics such
+as effective rank \citep{garrido2022rankme} need a trained model, and the closest instrument
+computed before training predicts which mask works best within JEPA, not whether to pretrain
+\citep{xie2026jepa}.
+
+Drive-vs-Decay \citep{costa2026drive} linearises the coupled encoder--predictor gradient flow
+around the collapsed solution and finds, on each mode, a drive $\gamma$ from the structure the
+mask leaves predictable and a decay $\sigma$ toward the constant solution. It proposes that a mode
+escapes collapse when its stability ratio $\mu = \gamma/\sigma$ exceeds 1, and $\mu$ can be
+computed before training, without a GPU. We test a short bridge: if the modes that escape
+collapse early carry the structure a frozen probe later reads, then within a domain the
+dataset--backbone pairs with more unstable modes should gain more from pretraining. Through its
+predictor-side factor, $\mu$ is also backbone-aware. Such a \emph{pre-flight gauge} is what we
+test, not assume.
+
+The test is pre-registered: every prediction and threshold was filed and timestamped before any
+GPU run. Neither confirmatory hypothesis passed, so the result is mixed. The count also failed to
+rank realised early collapse, and because our anchor check failed, the design cannot say why. We
+use $\mu$ at initialisation, mostly on new substrates, to predict an outcome the theory was never
+validated against, so this is not a test of the theory in its home regime.
+
+% =====================================================================================
+\section{Setup}
+
+\paragraph{The predictor.} Under approximate spectral decoupling, $\mu$ factorises over pairs of a
+data mode $k$ and a predictor mode $\ell$ as $\mu_{k\ell} = r_k\,t_\ell$. The data factor $r_k$
+comes from second moments of the raw training inputs under the mask distribution, the predictor
+factor $t_\ell$ from the predictor's initialisation distribution. The unstable-mode count \U{} is
+the number of pairs with $\mu_{k\ell} > 1$, averaged over 64 predictor draws, and the unstable
+fraction $f = \U/(n_{\mathrm{data}}\,n_{\mathrm{pred}})$ divides it by the number of valid mode
+pairs. Both were computed at the pinned initialisation, on the CPU, for all 77 cells that could
+ever enter the study, in about sixteen minutes.
+
+\paragraph{The grid.} Three backbone families, a Transformer (b1), a convolutional network (b2)
+and an MLP-Mixer (b3), each a pinned recipe of 4--6M parameters, are crossed with eight datasets:
+FordA, ElectricDevices and PenDigits (time-series classification), SpeechCommands and AudioMNIST
+(audio), and Adult, Helena and Jannis (tabular). That gives 24 cells: 9 time-series, 6 audio and
+9 tabular. CIFAR-100, outside the grid, is the anchor, trained with b1 and b3 in Arm~P only.
+
+\paragraph{Arms and benefit.} Arm~P pretrains with an EMA-teacher JEPA of the I-JEPA class
+\citep{assran2023self}, implemented against the EB-JEPA stack \citep{terver2026lightweight} (3
+seeds). Arm~S trains the same embedding and trunk from scratch with a linear head (5 seeds), its
+compute capped at the mean GPU time of Arm~P's seeds. The arms share the optimiser, schedule, a
+two-point learning-rate sweep and a validation-plateau stopping rule. Arm~P's checkpoint is its
+epoch of lowest validation JEPA loss, Arm~S's its epoch of best validation accuracy, and the same
+frozen linear probe (3 probe seeds) reads both. The benefit $\Delta$ is Arm~P's mean test top-1
+minus Arm~S's, in percentage points; $d = \Delta/s_{\mathrm{pooled}}$ is in units of the cell's
+seed noise. A cell is \emph{sign-resolvable} if its 95\% hybrid interval for $\Delta$ (a bootstrap
+standard error with Welch--Satterthwaite degrees of freedom) excludes 0. Arm~P's seed~0 also
+continues to the epoch cap, giving a fixed-horizon benefit $\Delta_{\mathrm{fix}}$. No seed is
+dropped.
+
+\paragraph{Hypotheses.} Each carries a rule fixed in advance; $\rho$ is Spearman's.
+\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+\item \textbf{H1} (confirmatory): \U{} ranks $d$ within domains. Pass: $\rho_{\mathrm{dom}} \ge 0.5$
+  in 2 of 3 domains and a pooled $\rho$ with 95\% CI lower bound above 0; falsified if that bound
+  is $\le 0$.
+\item \textbf{H2} (confirmatory): the cells whose $f$ is at or above their domain's median $f$ are
+  those with positive benefit. Pass: balanced accuracy $\ge 0.75$ in every scored domain;
+  underpowered below 12 resolvable cells or 2 scored domains.
+\item \textbf{H3}: $d$ factorises into backbone and dataset effects. It is falsified if the
+  interaction variance exceeds the two main effects combined.
+\item \textbf{H4}: \U{} ranks Arm~P's early-rank slope (effective rank, RankMe, over epochs 0--5;
+  link L1), which ranks $d$ (L2). A link fails at $\rho < 0.4$ or a CI lower bound $\le 0$.
+\item \textbf{H5}: \U{} beats six trivial controls, among them each half of $\mu$ alone and a
+  one-epoch RankMe slope, by 0.10 in pooled $\rho$, with a one-sided 90\% lower bound above 0.
+\item \textbf{Anchor OK} (qualifier): both CIFAR-100 anchor cells' early-rank-slope CIs lie above
+  0, which would make an implementation fault less likely.
+\end{itemize}
+
+\paragraph{Pre-registration.} On 18 November 2026, before any training run of any arm, $\mu$ for
+every cell, the thresholds, the controls and the analysis rules were hashed into a manifest,
+committed, tagged and pushed to a private remote that recorded a server-side receipt time.
+Amendment~1 (20 November, before the first grid run) fixed the grid from pilot timing alone and
+froze two readings of the verdict rules. Amendment~2 (1 December, before the final scorecard)
+added a held-out confirmation, to run only if H1, H2 and H5 passed with the chain held; it did not
+run. A positive result needs both confirmatory hypotheses. The scorecard ran once, on 3 December.
+
+\paragraph{Compute.} The study used 77.366 of the 300 GPU-hours budgeted, on one NVIDIA RTX 3050
+laptop GPU with 4\,GB of VRAM, over 353 training runs (counting the pilot and the learning-rate
+sweeps, not the smoke tests). The largest peak VRAM of any run is 1.846\,GiB.
+
+% =====================================================================================
+\section{Results}
+
+\begin{table}[t]
+\centering\small
+\caption{The pre-registered verdicts and their deciding numbers, as the final scorecard prints
+them. CIs are 95\% percentile bootstrap intervals. TS: time series; tab.: tabular.}
+\label{tab:verdicts}
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X@{}}
+\toprule
+Test (role) & Verdict & Deciding numbers \\
+\midrule
+H1 (confirmatory) & falsified &
+  $\pooled = 0.2089$, CI $[-0.0107, 0.6233]$: lower bound at or below 0 \\
+H2 (confirmatory) & underpowered &
+  19 of 24 cells resolvable (12 needed); 0 domains scored (2 needed) \\
+H3 (secondary) & falsified &
+  Interaction share 0.7797, CI $[0.3265, 1.0000]$ \\
+H4 (secondary) & scoping null &
+  L1 $\rho(\U, \text{slope})$: $-0.6667$ (TS), $0.0286$ (audio), $-0.5167$ (tab.) \\
+H5 (secondary) & falsified &
+  Control C5: $\Delta\hat\rho = -0.0567$, one-sided 90\% bound $-0.2188$ \\
+Anchor OK (qualifier) & false &
+  Slope CI: CIFAR-100 b1 $[-0.9907, 0.0264]$; b3 $[0.1445, 3.6773]$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The confirmatory verdicts.} H1 is falsified: its pooled CI's lower bound is below 0
+(Table~\ref{tab:verdicts}). Within domains, $\rho(\U, d)$ is 0.4667 in time series, $-0.7143$ in
+audio and 0.5667 in tabular. At the planned seed noise, H1's pre-registered power is 0.44 at a
+true within-domain $\rho$ of about 0.6, so this is weak evidence of absence at moderate effect
+sizes.
+H2 is underpowered: 19 of the 24 cells are sign-resolvable (5 of 9 time-series, 6 of 6 audio and 8
+of 9 tabular), but in every domain the resolvable cells share one sign, so balanced accuracy is
+undefined and no domain can be scored. We make no sign-prediction claim, and the result is mixed.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}[c]{0.52\linewidth}
+  \centering
+  % The snippet draws one layer each for incomplete, flagged and infinite-d cells. This grid
+  % has none, so those layers are empty by design; log them as Info, not as a Warning.
+  \pgfplotsset{/pgfplots/warning/plot without coordinates/.code={%
+    \PackageInfo{pgfplots}{empty F2 layer (expected: no such cells in this grid)}}}%
+  \input{../latex/figures/f2_benefit_grid.tex}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.45\linewidth}
+  \caption{The benefit grid: every pre-registered cell, one per (dataset, backbone) pair; b1, b2
+  and b3 are the Transformer, the convolutional network and the MLP-Mixer. Colour and printed
+  value give the effect size $d$, the mean Arm~P (JEPA) linear-probe test top-1 minus the mean
+  Arm~S (from scratch) top-1 in pooled seed-SD units, with its percentile 95\% cluster-bootstrap
+  CI below it, printed to two decimals (the record keeps four). A heavy outline marks a
+  sign-resolvable cell, whose hybrid $t$ interval for $\Delta$ excludes 0. The $d$ interval is
+  not that test: with 3 and 5 seeds it can exclude 0 where the interval for $\Delta$ does not.
+  All 24 cells are complete.}
+  \label{fig:grid}
+\end{minipage}
+\end{figure}
+
+\paragraph{The sign of the benefit, and where it was read.} At the pre-registered checkpoints,
+JEPA's frozen-probe benefit was negative in 23 of 24 cells, including all 19 sign-resolvable
+cells (Figure~\ref{fig:grid}). The exception, FordA with b3 ($\Delta = 1.4411$ points), is not
+sign-resolvable. Where the checkpoints sat differs between the arms: Arm~P's fell inside, or at
+the end of, its learning-rate warm-up in 45 of 72 runs, and Arm~S's in 22 of 120. At the
+fixed-horizon read, which rests on one Arm~P seed per cell, the benefit is still
+negative in 19 cells and positive in 5. No pre-registered analysis separates the checkpoint rule
+from the objective, so we attribute the negative sign to neither.
+
+\paragraph{The mediator chain and the anchor.} The first link failed in every domain
+(Table~\ref{tab:verdicts}); in tabular its CI, $[-0.9527, -0.3038]$, lies wholly below 0. At
+initialisation, then, the count did not rank the realised early collapse. The second link failed
+too: $\rho(\text{slope}, d)$ is $-0.6167$, $-0.3714$ and $0.1000$ in time series, audio and
+tabular. H4's pre-registered reading of an L1 failure, that the theory or our initialisation-time
+estimator does not transport to these substrates, needs anchor OK, and the anchor did not pass:
+the b1 anchor cell's CI has its lower bound below 0. Three readings therefore remain open: a wrong instrument, a
+theory that does not transport, and an implementation fault. The evidence for our implementation
+rests on an oracle comparison with the source's released code and on clean-room
+re-implementations.
+
+\paragraph{Interactions (H3).} Backbone $\times$ dataset interactions carried 0.7797 of the
+benefit's non-seed variance, more than the two main effects combined ($\sigma^2_{BC} = 190.0795$
+against $\sigma^2_B = 0.0000$ and $\sigma^2_D = 53.7057$), so H3 is falsified: which
+backbone gains most depends on the dataset (Figure~\ref{fig:grid}). Our filed counts, log-additive
+at our initialisation to within 0.2\% of their variance, cannot follow such a grid. That
+additivity is a property of our filed counts, not of the theory: a count that compares each
+$\mu_{k\ell}$ with 1 can create interactions.
+
+\paragraph{The controls (H5).} H5 is falsified on control C5, the predictor-side half of $\mu$
+alone: $\Delta\rho = \pooled(\U) - \lvert\pooled(\mathrm{C5})\rvert$ has a one-sided 90\% lower
+bound of $-0.2188$, so \U{} is not shown to beat it. The bound is at or below 0 for five of the
+six controls, the one-epoch RankMe slope (C6) among them, so, as pre-registered for that case, we
+withdraw any ``before any training'' framing.
+
+% =====================================================================================
+\section{Limitations}
+
+\paragraph{$\mu$ at initialisation, not after equilibration.} We test $\mu$ at initialisation,
+as a pre-flight reading must. The source paper validates its
+initialisation-time relation between the count and effective rank on tabular data only; for images
+it measures its mediator after the predictor has equilibrated and calls the initialisation-time
+quantity null. Our audio cells are an image-like token grid. But L1 failed in tabular too, where
+Helena and Jannis are among the datasets on which the source reports its count tracking effective
+rank: the most specific target for follow-up.
+
+\paragraph{\U{} is close to a dimension count.} Within each domain, \U{} ranks the cells almost
+exactly as the number of valid mode pairs $n_{\mathrm{data}}\,n_{\mathrm{pred}}$ does (Spearman
+1.000, 0.956 and 0.996 in time series, audio and tabular), as we found from the filed values
+before any result. Even a pass of H1 could not have shown ranking information beyond dimension.
+The fraction $f$ divides the dimension out.
+
+\paragraph{Saturation.} At our pinned initialisation the count is saturated ($f \ge 0.99$) in 10
+of the 24 cells. We found this before the freeze and disclosed it rather than tune the
+initialisation away.
+
+\paragraph{The failed anchor.} With anchor OK false, the three readings of the L1 failure cannot be
+separated. We do not claim that the theory fails to transport, nor re-test it on its own
+configurations.
+
+\paragraph{The checkpoint rule.} Arm~P's checkpoint is chosen by a pretext signal, validation
+JEPA loss; Arm~S's by validation accuracy, closer to the endpoint. In one reviewed
+cell, a small difference in when the loss bottomed out became a large difference in what the
+probe read. The fixed-horizon read rests on one seed and sets an annealed Arm~P against
+un-annealed Arm~S checkpoints, so the sign we report is the sign at the pre-registered
+checkpoints.
+
+\paragraph{One laptop, small models.} Everything ran on one 4\,GB GPU, with backbones of 4--6M
+parameters, one JEPA class and a frozen linear probe at one layer. We claim nothing about
+fine-tuning, other JEPA objectives, or scales where pretraining costs weeks.
+
+% =====================================================================================
+\section{Conclusion}
+
+Does $\mu$, computed on a CPU before training, say where JEPA pretraining pays off? H1 was
+falsified and H2 was underpowered, so the result is mixed. At the pre-registered checkpoints,
+which fell inside or at the end of the warm-up in 45 of 72 Arm~P runs and 22 of 120 Arm~S runs,
+the benefit was negative in 23 of 24 cells; at the fixed horizon it was negative in 19 and
+positive in 5. We give that sign no cause. The count did not rank early collapse in any domain,
+and with the anchor failing, why stays open. In our grid the backbone question has to be settled
+dataset by dataset, and it needs an account that can express interactions. The whole test used
+77.366 of 300 GPU-hours on one 4\,GB laptop GPU.
+
+\paragraph{Data and code availability.} The filed $\mu$ predictions with the code that recomputes
+them, the benefit grid with every seed, the singular-value logs of every pretraining run and the
+gate ledger are released at [repository URL].
+
+\paragraph{AI disclosure.} AI was used in this project. The gate ledger in the repository records
+which decisions were made by the investigator and which were delegated.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
