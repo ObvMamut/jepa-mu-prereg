@@ -3493,4 +3493,33 @@ The Arm S compute cap is in GPU-seconds (cap_S, the mean of the three Arm P seed
 - **Commit / tag:** this entry's commit, with the author and URL edit, on `main`. Pushed with everything above.
 - **Open items carried forward:** none. Making the repository public is the investigator's choice; it would make the URL resolve for readers.
 
-<!-- Next: Entry 27 — the first later event, if any. -->
+## Entry 27 — Branch clean-up: one branch, `main` (2026-12-07)
+
+- **Event:** the investigator asked that the branches be consolidated.
+- **Date (UTC):** 2026-12-07.
+- **Decided by:** the investigator, verbatim: "30 branches ???!!! god damn !! just merge everything wallah".
+- **Outcome:**
+  1. **Nothing needed merging.**
+     - 29 of the 32 non-`main` branches are ancestors of `main` (`git merge-base --is-ancestor`).
+     - The three `worktree-agent-*` branches are not ancestors, but `git cherry main` finds no change in them that is missing from `main` (Entry 26).
+  2. **GitHub's default branch** moves from `phase1-p0` to `main`.
+  3. **Deletions.**
+     - The 15 agent worktrees under `.claude/worktrees/` are removed. None had uncommitted work; the only untracked file was an empty `results/budget.csv.lock`.
+     - All 32 non-`main` branches are deleted, locally and on `origin`.
+     - The tags `prereg-v1`, `prereg-v1.1` and `prereg-v1.2` are kept.
+  4. **Recovery.** Each deleted branch and its last commit, so any of them can be recreated with `git branch <name> <commit>`:
+     - `explore/d26` `d7d73fd`, `explore/e1` `18fe632`, `explore/e2` `39e5c92`, `explore/e5` `d2583f0`;
+     - `fix/analysis-prereg` `e50650b`, `fix/det-capture` `195104c`, `fix/diamond-export` `c219f93`, `fix/figure-captions` `2720def`;
+     - `integrate/pre-push` `6c99ac8`, `p6-run` `dc974bb`;
+     - `paper/disclosures-r4` `e6c77b8`, `paper/drafts-r2` `a8a5519`, `paper/drafts-r3` `bd88388`, `paper/figures` `3e75bfc`;
+     - `paper/m7` `86eb9c6`, `paper/m7-appx` `17d346b`, `paper/m7-cite` `025fc0e`, `paper/m7-diag` `3afc816`, `paper/m7-disc` `3f259e5`, `paper/m7-fix` `829e9a5`, `paper/m7-front` `8e89e38`, `paper/m7-meth` `9781e83`, `paper/m7-polish` `8d274b0`;
+     - `paper/related-work-r4` `dac10b9`, `paper/results-fill` `201508b`, `paper/template-reverify` `2dde9ad`;
+     - `phase1-p0` `9d034d0`, `phase2-train` `79adaa8`, `phase3-grid` `8578bfd`;
+     - `worktree-agent-a1362ec63a0f5fa5d` `836db15`, `worktree-agent-a4691c1d82156ac10` `f7df996`, `worktree-agent-ae6a2fb6906aec810` `4ae4d37`.
+
+     The first 29 stay reachable from `main`. The last three were never pushed, so they survive only in the local reflog until git prunes it.
+  5. **Compute:** none. The total stays at **77.366 GPU-h of the 300 GPU-h budget**.
+- **Commit / tag:** this entry's commit, on `main`.
+- **Open items carried forward:** none.
+
+<!-- Next: Entry 28 — the first later event, if any. -->
