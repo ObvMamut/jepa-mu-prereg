@@ -7,7 +7,8 @@ entirely on a single consumer laptop (RTX 3050, 4 GB VRAM).
 (arXiv:2610.02344), computed before any training, predicts where JEPA pretraining beats training
 from scratch. It did not: H1, H3 and H5 were falsified, H2 was underpowered, H4 was a scoping null,
 and the CIFAR-100 anchor check did not pass. Verdicts: `results/scorecard.md`. Every decision:
-`results/gate-ledger.md`. The paper draft in `docs/paper/` was not submitted.
+`results/gate-ledger.md`. The paper draft in `docs/paper/` was not submitted. A 5-page version is
+in `docs/paper/short/`.
 
 Pipeline: multi-agent literature survey → gap analysis → research question selection →
 hypotheses & experiment design → architecture specs → implementation → experiments → paper.
